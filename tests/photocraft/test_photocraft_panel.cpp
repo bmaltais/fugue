@@ -11,6 +11,7 @@
 #include <QtTest>
 
 #include "../test_paths.h"
+#include "photocraft/photocraft_actions.h"
 #include "photocraft/photocraft_companion.h"
 #include "photocraft/photocraft_json.h"
 #include "photocraft/photocraft_panel.h"
@@ -105,7 +106,7 @@ private slots:
     // --- the state table ---------------------------------------------------------------------------------------------------------
 
     void everyPhaseTakesExactlyItsEvents() {
-        const QList<Ev> look{Ev::Status, Ev::StatusFailed, Ev::NoCompanion};
+        const QList<Ev> look{Ev::Status, Ev::StatusFailed, Ev::NoCompanion, Ev::ActionChanged};
         const QList<QPair<Phase, QList<Ev>>> expected{
             {Phase::Checking, look},
             {Phase::Unavailable, look},
@@ -118,7 +119,7 @@ private slots:
             {Phase::Finished, look},
         };
         const QList<Ev> all{Ev::Status, Ev::StatusFailed, Ev::NoCompanion, Ev::Launch, Ev::Launched, Ev::LaunchFailed,
-                            Ev::FillStart, Ev::FillStep, Ev::FillProgress, Ev::FillBadLine, Ev::FillEnd, Ev::CancelAsked};
+                            Ev::FillStart, Ev::FillStep, Ev::FillProgress, Ev::FillBadLine, Ev::FillEnd, Ev::CancelAsked, Ev::ActionChanged};
         for (const auto &[phase, taken] : expected)
             for (Ev kind : all) {
                 QVERIFY2(takes(phase, kind) == taken.contains(kind), qPrintable(QStringLiteral("phase %1, event %2").arg(int(phase)).arg(int(kind))));
@@ -157,6 +158,50 @@ private slots:
         QVERIFY(state.reason.isEmpty());
         state = transition(state, Event::ofText(Ev::NoCompanion, QStringLiteral("not installed")));
         QCOMPARE(state.phase, Phase::Unavailable);
+    }
+
+    void aSelectionIsNeededOrNotByTheChosenActionAndOnePlaceDecidesIt() {
+        StatusReply picture = ready();
+        picture.selection.reset();
+        // The same status is NoSelection for an action that needs a selection and Ready for the ones that do not.
+        QCOMPARE(phaseOfStatus(picture, Need::Required), Phase::NoSelection);
+        QCOMPARE(phaseOfStatus(picture, Need::Optional), Phase::Ready);
+        QCOMPARE(phaseOfStatus(picture, Need::None), Phase::Ready);
+        picture.document.reset();
+        QCOMPARE(phaseOfStatus(picture, Need::None), Phase::NoDocument); // a picture is always needed
+        picture = ready();
+        picture.selection.reset();
+        State state = transition(inPhase(Phase::Checking), Event::ofStatus(picture));
+        QCOMPARE(state.phase, Phase::NoSelection);
+        // Choosing an action that needs none reads the last status again, with no new status, and back.
+        state = transition(state, Event::ofNeed(Need::None));
+        QCOMPARE(state.phase, Phase::Ready);
+        QCOMPARE(state.need, Need::None);
+        state = transition(state, Event::ofStatus(picture)); // the next status keeps the rule
+        QCOMPARE(state.phase, Phase::Ready);
+        state = transition(state, Event::ofNeed(Need::Required));
+        QCOMPARE(state.phase, Phase::NoSelection);
+        // Where there is no status to read the rule waits: the phase stays as it is.
+        State off = inPhase(Phase::NotRunning);
+        off = transition(off, Event::ofNeed(Need::Optional));
+        QCOMPARE(off.phase, Phase::NotRunning);
+        QCOMPARE(off.need, Need::Optional);
+        off = transition(off, Event::ofStatus(picture));
+        QCOMPARE(off.phase, Phase::Ready);
+        // A run that is going keeps the rule it started with.
+        state = transition(inPhase(Phase::Checking), Event::ofStatus(ready()));
+        Request asked;
+        asked.action = QStringLiteral("expand");
+        asked.result = ResultKind::Grow;
+        asked.inputs = {{QStringLiteral("side"), QStringLiteral("left")}, {QStringLiteral("amount"), QStringLiteral("50%")}};
+        state = transition(state, Event::ofRequest(asked));
+        QCOMPARE(state.phase, Phase::Running);
+        QVERIFY(sameState(transition(state, Event::ofNeed(Need::None)), state));
+        FillResult done;
+        done.outcome = Outcome::Done;
+        state = transition(state, Event::ofResult(done));
+        QCOMPARE(state.last.request.action, QStringLiteral("expand")); // the result keeps what was asked
+        QCOMPARE(state.last.request.inputs.size(), 2);
     }
 
     void startingPhotoCraftKeepsWhyItFailedUntilItRuns() {
@@ -294,6 +339,75 @@ private slots:
             QVERIFY2(line.kind == FillLine::Kind::Bad && !line.why.isEmpty(), bad);
         }
         QVERIFY(read("Traceback (most recent call last):").why.contains(QStringLiteral("Traceback")));
+    }
+
+    void theListOfActionsIsReadStrictlyAndAWordItDoesNotKnowLeavesOneOut() {
+        QString why;
+        auto rows = parseActions(R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "inputs": [], "result": "layer"},
+            {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "none", "seed": true,
+             "inputs": [{"name": "side", "choices": ["left", "right"], "default": "right"}, {"name": "amount", "choices": ["25%"], "default": null}], "result": "grow"},
+            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "document"},
+            {"name": "bounded", "fugue_action": "x", "selection": "bounds", "prompt": "none", "seed": false, "inputs": [], "result": "layer"},
+            {"name": "novel", "fugue_action": "x", "selection": "none", "prompt": "none", "seed": false, "inputs": [], "result": "video"}
+        ])", &why);
+        QVERIFY2(rows, qPrintable(why));
+        QCOMPARE(rows->size(), 3); // a selection or a result this version has no meaning for: the row is not for it
+        QCOMPARE(rows->at(0).fugueAction, QStringLiteral("generative-fill"));
+        QCOMPARE(rows->at(0).selection, Need::Required);
+        QCOMPARE(rows->at(0).prompt, Need::Required);
+        QVERIFY(rows->at(0).seed);
+        QCOMPARE(rows->at(1).result, ResultKind::Grow);
+        QCOMPARE(rows->at(1).inputs.size(), 2);
+        QCOMPARE(rows->at(1).inputs.at(0).choices, (QStringList{"left", "right"}));
+        QCOMPARE(rows->at(1).inputs.at(0).def, QStringLiteral("right"));
+        QVERIFY(rows->at(1).inputs.at(1).def.isEmpty());
+        QCOMPARE(rows->at(2).selection, Need::Optional);
+        QCOMPARE(rows->at(2).result, ResultKind::Document);
+        QVERIFY(parseActions("[]", &why) && parseActions("[]", &why)->isEmpty());
+        for (const char *bad : {"", "not json", "{}", R"({"name": "fill"})", "[1]", R"([{"name": "fill"}])",
+                                R"([{"name": "", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": true, "inputs": [], "result": "layer"}])",
+                                R"([{"name": "a", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": "yes", "inputs": [], "result": "layer"}])",
+                                R"([{"name": "a", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": true, "result": "layer"}])",
+                                R"([{"name": "a", "fugue_action": "a", "selection": 1, "prompt": "none", "seed": true, "inputs": [], "result": "layer"}])",
+                                R"([{"name": "a", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": true, "inputs": [{"name": "side"}], "result": "layer"}])",
+                                R"([{"name": "a", "fugue_action": "a", "selection": "none", "prompt": "none", "seed": true, "inputs": [{"name": "side", "choices": [3]}], "result": "layer"}])"}) {
+            why.clear();
+            QVERIFY2(!parseActions(bad, &why), bad);
+            QVERIFY2(!why.isEmpty(), bad);
+        }
+    }
+
+    void fugueWordsEachActionAndHidesWhatItHasNoWordsFor() {
+        const QList<ActionRow> rows = *parseActions(R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "inputs": [], "result": "layer"},
+            {"name": "teleport", "fugue_action": "x", "selection": "none", "prompt": "none", "seed": false, "inputs": [], "result": "layer"},
+            {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "none", "seed": true,
+             "inputs": [{"name": "side", "choices": ["left", "up", "bottom"], "default": "up"}, {"name": "mood", "choices": ["calm"], "default": "calm"},
+                        {"name": "amount", "choices": ["10%"], "default": "10%"}], "result": "grow"},
+            {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false,
+             "inputs": [{"name": "scale", "choices": ["4x", "2x"], "default": "2x"}], "result": "document"},
+            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}
+        ])", nullptr);
+        const QList<ShownAction> shown = shownActions(rows);
+        QStringList names;
+        for (const ShownAction &action : shown)
+            names << action.row.name;
+        QCOMPARE(names, (QStringList{"fill", "expand", "upscale", "cutout"})); // an action with no words is hidden, the rest keep the companion's order
+        QCOMPARE(shown.at(0).label, QStringLiteral("Generative fill"));
+        QCOMPARE(shown.at(0).verb, QStringLiteral("Fill"));
+        QCOMPARE(shown.at(3).label, QStringLiteral("Remove background")); // the task bar's name, and the button's verb is another word
+        QCOMPARE(shown.at(3).verb, QStringLiteral("Cut out"));
+        // An input with no words, and a choice with no words, are left out; an input with no choice left is left out whole.
+        QCOMPARE(shown.at(1).inputs.size(), 1);
+        QCOMPARE(shown.at(1).inputs.first().name, QStringLiteral("side"));
+        QCOMPARE(shown.at(1).inputs.first().choices.size(), 2);
+        QCOMPARE(shown.at(1).inputs.first().choices.at(1).text, QStringLiteral("Bottom"));
+        QCOMPARE(shown.at(1).inputs.first().def, QStringLiteral("left")); // the default was a choice Fugue cannot word: the first one stands
+        QCOMPARE(shown.at(2).inputs.first().choices.at(0).text, QStringLiteral("4×"));
+        QCOMPARE(shown.at(2).inputs.first().def, QStringLiteral("2x"));
+        QCOMPARE(wordsOfChoice(QStringLiteral("side"), QStringLiteral("right"), true), QStringLiteral("right"));
+        QVERIFY(wordsOfChoice(QStringLiteral("side"), QStringLiteral("up")).isEmpty());
     }
 
     // --- the companion found ------------------------------------------------------------------------------------------------------
@@ -514,7 +628,7 @@ private slots:
         QCOMPARE(panel.blocker(), QStringLiteral("Select an area in PhotoCraft."));
         panel.setPrompt(QStringLiteral("a fern"));
         QVERIFY(!panel.generate());
-        QVERIFY(m_scene->started("fill").isEmpty());
+        QVERIFY(m_scene->started("run").isEmpty());
     }
 
     void aFillShowsItsStatesItsFramesAndItsResult() {
@@ -545,7 +659,7 @@ sleep 0.25
         QVERIFY(panel.generate());
         QCOMPARE(panel.phaseName(), QStringLiteral("running"));
         QVERIFY(panel.running() && !panel.canGenerate());
-        QCOMPARE(panel.blocker(), QStringLiteral("A fill is going."));
+        QCOMPARE(panel.blocker(), QStringLiteral("A run is going."));
         QCOMPARE(panel.runWords(), QStringLiteral("Sending the picture…"));
         QCOMPARE(panel.progress(), qreal(-1));
         QTRY_COMPARE(panel.runWords(), QStringLiteral("Fugue is working · step 1 of 4"));
@@ -563,7 +677,7 @@ sleep 0.25
         // A line that is not an event is shown, and the fill goes on.
         QTRY_VERIFY(panel.problem().contains(QStringLiteral("this line is not JSON")));
         QCOMPARE(panel.phaseName(), QStringLiteral("running"));
-        QTRY_COMPARE(panel.runWords(), QStringLiteral("Placing the layer…"));
+        QTRY_COMPARE(panel.runWords(), QStringLiteral("Placing the result…"));
         QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QCOMPARE(ended.count(), 1);
         QCOMPARE(ended.first().first().toString(), QStringLiteral("done"));
@@ -574,9 +688,9 @@ sleep 0.25
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(panel.resultKind(), QStringLiteral("done"));
         // What was asked: the prompt and no seed (it is random), this Fugue.
-        QCOMPARE(m_scene->started("fill").size(), 1);
-        QVERIFY2(m_scene->started("fill").first().startsWith(QStringLiteral("fill --prompt a tall potted fern --json FUGUE_BIN=/opt/this/fugue")),
-                 qPrintable(m_scene->started("fill").first()));
+        QCOMPARE(m_scene->started("run").size(), 1);
+        QVERIFY2(m_scene->started("run").first().startsWith(QStringLiteral("run fill --prompt a tall potted fern --json FUGUE_BIN=/opt/this/fugue")),
+                 qPrintable(m_scene->started("run").first()));
     }
 
     void aFixedSeedIsSentAndTheNextFillClearsTheLastResult() {
@@ -592,7 +706,7 @@ sleep 0.25
         QVERIFY(panel.generate());
         QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
-        QVERIFY(m_scene->started("fill").first().contains(QStringLiteral("--prompt a fern --seed 1234 --json")));
+        QVERIFY(m_scene->started("run").first().contains(QStringLiteral("run fill --prompt a fern --seed 1234 --json")));
         m_scene->write("fill.script", "sleep 0.5\n");
         QVERIFY(panel.generate());
         QCOMPARE(panel.resultKind(), QString()); // the last result goes when the next fill starts
@@ -683,11 +797,13 @@ wait
         models.license = QStringLiteral("License: Apache-2.0.");
         models.canFetch = true;
         int fetched = 0;
-        panel.setReadiness([&models] { return models; }, [&fetched] { ++fetched; });
+        QStringList asked;
+        panel.setReadiness([&models, &asked](const QString &action) { asked << action; return models; }, [&fetched](const QString &) { ++fetched; });
         panel.refresh();
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
         panel.readinessChanged();
+        QCOMPARE(asked.last(), QStringLiteral("generative-fill")); // the models of the chosen action's Fugue action, as the task bar asks
         QCOMPARE(panel.modelsKind(), QStringLiteral("missing"));
         QCOMPARE(panel.modelsText(), QStringLiteral("Generative fill needs 3 models, 8.9 GB. License: Apache-2.0."));
         QVERIFY(panel.canGetReady());
@@ -705,11 +821,284 @@ wait
         models.kind = ModelsReadiness::Kind::Broken;
         models.reason = QStringLiteral("Generative fill needs the Segment pack.");
         panel.readinessChanged();
-        QCOMPARE(panel.blocker(), models.reason);
+        QCOMPARE(panel.blocker(), QStringLiteral("Generative fill cannot run."));
         models.kind = ModelsReadiness::Kind::Ready;
         panel.readinessChanged();
         QCOMPARE(panel.modelsText(), QStringLiteral("The models for Generative fill are here."));
         QVERIFY(panel.canGenerate());
+    }
+
+    // --- the actions ------------------------------------------------------------------------------------------------------------
+
+    void theCompanionsActionsAreReadOncePerCompanionBeforeTheFirstStatus() {
+        PhotoCraftPanel panel;
+        tune(panel);
+        QCOMPARE(panel.actionsKind(), QStringLiteral("loading"));
+        QVERIFY(!panel.canGenerate());
+        QCOMPARE(panel.blocker(), QStringLiteral("Looking for PhotoCraft…")); // the phase speaks first
+        panel.setActive(true);
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QCOMPARE(panel.actionsKind(), QStringLiteral("ready"));
+        QStringList names;
+        for (const QVariant &option : panel.actionOptions())
+            names << option.toMap().value("text").toString();
+        QCOMPARE(names, (QStringList{"Generative fill", "Remove", "Expand", "Upscale", "Remove background"})); // Fugue's words, the task bar's names
+        QCOMPARE(panel.action(), QStringLiteral("fill"));
+        QTest::qWait(150); // some polls go by
+        QCOMPARE(m_scene->started("actions").size(), 1);
+        QStringList order; // the list came before the first status
+        for (const QString &line : m_scene->calls())
+            if (line.section(' ', 1, 1) == QLatin1String("start"))
+                order << line.section(' ', 2, 2);
+        QCOMPARE(order.first(), QStringLiteral("actions"));
+        QCOMPARE(order.at(1), QStringLiteral("status"));
+        // Another companion is asked again; the same one is not.
+        const QString other = m_scene->dir.filePath("other.sh");
+        QVERIFY(QFile::copy(fake(), other));
+        QVERIFY(QFile::setPermissions(other, QFile::permissions(other) | QFile::ExeUser));
+        qputenv("FUGUE_PHOTOCRAFT", other.toUtf8());
+        QTRY_COMPARE(m_scene->started("actions").size(), 2);
+        // Or on a manual refresh.
+        panel.refreshActions();
+        QTRY_COMPARE(m_scene->started("actions").size(), 3);
+    }
+
+    void aListOfActionsFugueHasNoWordsForOrCannotReadIsSaid() {
+        m_scene->write("actions.json", R"([{"name": "teleport", "fugue_action": "x", "selection": "none", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}])");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setActive(true);
+        QTRY_COMPARE(panel.actionsKind(), QStringLiteral("none")); // an unknown name is hidden
+        QVERIFY(panel.actionOptions().isEmpty());
+        QVERIFY(panel.actionsProblem().contains(QStringLiteral("no action Fugue knows")));
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready")); // the status goes on
+        QVERIFY(!panel.canGenerate());
+        QCOMPARE(panel.blocker(), QStringLiteral("The companion has no action Fugue knows."));
+        // A list that is not one: an error in words, and Try again reads it once more.
+        m_scene->write("actions.json", "this is not json");
+        panel.refreshActions();
+        QTRY_COMPARE(panel.actionsKind(), QStringLiteral("failed"));
+        QVERIFY2(panel.actionsProblem().startsWith(QStringLiteral("The companion's actions could not be read: The list of actions is not JSON")),
+                 qPrintable(panel.actionsProblem()));
+        QCOMPARE(panel.blocker(), QStringLiteral("The companion's actions could not be read."));
+        QVERIFY(!panel.generate());
+        const int asked = m_scene->started("actions").size();
+        QTest::qWait(150);
+        QCOMPARE(m_scene->started("actions").size(), asked); // asked once: the polls do not loop on a list that fails
+        m_scene->write("actions.exit", "3");
+        m_scene->write("actions.err", "Traceback: boom\n");
+        panel.refreshActions();
+        QTRY_COMPARE(panel.actionsProblem(), QStringLiteral("The companion's actions could not be read: Traceback: boom"));
+        m_scene->remove("actions.exit");
+        m_scene->remove("actions.err");
+        m_scene->remove("actions.json");
+        panel.refreshActions();
+        QTRY_COMPARE(panel.actionsKind(), QStringLiteral("ready"));
+        QVERIFY(panel.actionsProblem().isEmpty());
+    }
+
+    void generateIsReadyByTheSelectionRuleOfTheChosenAction() {
+        m_scene->write("status.json", R"({"connected": true, "version": "0.23.1", "document": {"name": "nook.jpg", "width": 9, "height": 9}, "selection": null,
+                                         "reason": "There is no selection. Select an area in PhotoCraft first.", "code": "no_selection"})");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setPrompt(QStringLiteral("a fern"));
+        panel.setActive(true);
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-selection")); // Fill needs one
+        QCOMPARE(panel.blocker(), QStringLiteral("Select an area in PhotoCraft."));
+        QVERIFY(panel.statusLine().endsWith(QStringLiteral("nothing selected")));
+        panel.selectAction(QStringLiteral("remove")); // Remove needs one too
+        QCOMPARE(panel.phaseName(), QStringLiteral("no-selection"));
+        panel.selectAction(QStringLiteral("expand")); // Expand needs none: ready at once, with no new status
+        QCOMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.canGenerate());
+        QVERIFY(panel.blocker().isEmpty());
+        panel.selectAction(QStringLiteral("cutout")); // Remove background may use one and needs none
+        QCOMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.canGenerate());
+        panel.selectAction(QStringLiteral("upscale"));
+        QVERIFY(panel.canGenerate());
+        panel.selectAction(QStringLiteral("fill"));
+        QCOMPARE(panel.phaseName(), QStringLiteral("no-selection"));
+        QVERIFY(!panel.canGenerate());
+        // The next statuses keep the rule: Upscale stays ready while the poll says there is no selection.
+        panel.selectAction(QStringLiteral("upscale"));
+        const int asked = m_scene->started("status").size();
+        QTRY_VERIFY(m_scene->started("status").size() > asked + 1);
+        QCOMPARE(panel.phaseName(), QStringLiteral("ready"));
+        // No picture: no action goes, whatever it asks of a selection.
+        m_scene->write("status.json", R"({"connected": true, "version": "0.23.1", "document": null, "selection": null, "reason": "There is no document.", "code": "no_document"})");
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-document"));
+        QCOMPARE(panel.blocker(), QStringLiteral("Open a picture in PhotoCraft."));
+        // A name the list does not show, or a run that is going, changes nothing.
+        panel.selectAction(QStringLiteral("teleport"));
+        QCOMPARE(panel.action(), QStringLiteral("upscale"));
+    }
+
+    void theFormFollowsTheRowOfTheChosenAction() {
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        const auto inputNames = [&panel] {
+            QStringList names;
+            for (const QVariant &input : panel.inputs())
+                names << input.toMap().value("name").toString();
+            return names;
+        };
+        // Fill: a prompt that is needed, a seed, no inputs.
+        QCOMPARE(panel.verb(), QStringLiteral("Fill"));
+        QVERIFY(panel.showsPrompt() && panel.showsSeed() && panel.inputs().isEmpty());
+        QCOMPARE(panel.blocker(), QStringLiteral("Describe what to put in the selection."));
+        QCOMPARE(panel.promptLabel(), QStringLiteral("What to put in the selection"));
+        panel.selectAction(QStringLiteral("remove")); // a prompt that is optional: no blocker with none
+        QCOMPARE(panel.promptLabel(), QStringLiteral("Describe it (optional)"));
+        QCOMPARE(panel.verb(), QStringLiteral("Remove"));
+        QVERIFY(panel.showsPrompt() && panel.showsSeed());
+        QVERIFY(panel.canGenerate());
+        panel.selectAction(QStringLiteral("expand"));
+        QCOMPARE(panel.verb(), QStringLiteral("Expand"));
+        QVERIFY(!panel.showsPrompt() && panel.showsSeed());
+        QCOMPARE(inputNames(), (QStringList{"side", "amount"}));
+        const QVariantMap side = panel.inputs().at(0).toMap();
+        QCOMPARE(side.value("current").toString(), QStringLiteral("right")); // the companion's default
+        QCOMPARE(side.value("label").toString(), QStringLiteral("Grow the canvas on"));
+        QCOMPARE(side.value("options").toList().at(0).toMap().value("text").toString(), QStringLiteral("Left"));
+        QCOMPARE(side.value("options").toList().at(0).toMap().value("value").toString(), QStringLiteral("left"));
+        panel.selectAction(QStringLiteral("upscale"));
+        QCOMPARE(panel.verb(), QStringLiteral("Upscale"));
+        QVERIFY(!panel.showsPrompt() && !panel.showsSeed());
+        QCOMPARE(inputNames(), QStringList{"scale"});
+        panel.selectAction(QStringLiteral("cutout"));
+        QCOMPARE(panel.verb(), QStringLiteral("Cut out"));
+        QVERIFY(!panel.showsPrompt() && !panel.showsSeed() && panel.inputs().isEmpty());
+        QCOMPARE(panel.generateTip(), QStringLiteral("Remove background in PhotoCraft"));
+        panel.selectAction(QStringLiteral("fill"));
+        panel.setPrompt(QStringLiteral("a fern"));
+        QCOMPARE(panel.generateTip(), QStringLiteral("Generative fill in PhotoCraft (Enter)"));
+    }
+
+    void eachActionIsRunWithItsOwnArgumentsAndAnswersInItsOwnWords() {
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QString line; // what the companion was asked by the last run
+        const auto runOnce = [&](const QString &action, const QString &script) {
+            m_scene->write(action + ".script", script);
+            panel.selectAction(action);
+            QTRY_VERIFY(panel.canGenerate());
+            const int before = m_scene->started("run").size();
+            QVERIFY(panel.generate());
+            QTRY_VERIFY(!panel.resultKind().isEmpty());
+            QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            QCOMPARE(m_scene->started("run").size(), before + 1);
+            line = m_scene->started("run").last();
+        };
+        const auto done = [](const QString &extra) { return QStringLiteral(R"({"event": "done", %1 "seconds": {"out": 1, "fugue": 2, "back": 0.5}})").arg(extra) + "\n"; };
+        // Remove: the prompt only when there is one, and a fixed seed.
+        runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
+        QVERIFY2(line.startsWith(QStringLiteral("run remove --json ")), qPrintable(line)); // no prompt: none is sent
+        QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.5 s").arg(isolated(QStringLiteral("Removed"))));
+        panel.setPrompt(QStringLiteral("a clean wall"));
+        panel.setSeedMode(QStringLiteral("fixed"));
+        panel.setSeedText(QStringLiteral("77"));
+        runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
+        QVERIFY2(line.startsWith(QStringLiteral("run remove --prompt a clean wall --seed 77 --json ")), qPrintable(line));
+        // Expand: no prompt, the seed it takes, one --input for each choice, and its result in words of what was asked.
+        runOnce(QStringLiteral("expand"), done(R"("layer": null, "document": null,)"));
+        QVERIFY2(line.startsWith(QStringLiteral("run expand --seed 77 --input side=right --input amount=25% --json ")), qPrintable(line)); // no prompt although one was typed
+        QCOMPARE(panel.resultText(), QStringLiteral("Expanded right by 25% · 3.5 s"));
+        panel.setInput(QStringLiteral("side"), QStringLiteral("left"));
+        panel.setInput(QStringLiteral("amount"), QStringLiteral("50%"));
+        panel.setInput(QStringLiteral("side"), QStringLiteral("sideways")); // not a choice: nothing changes
+        panel.setInput(QStringLiteral("mood"), QStringLiteral("calm"));     // not an input
+        runOnce(QStringLiteral("expand"), done(QString()));
+        QVERIFY2(line.startsWith(QStringLiteral("run expand --seed 77 --input side=left --input amount=50% --json ")), qPrintable(line));
+        QCOMPARE(panel.resultText(), QStringLiteral("Expanded left by 50% · 3.5 s"));
+        // Upscale: no seed (it takes none, though one is fixed), a scale; a picture opened in PhotoCraft.
+        panel.selectAction(QStringLiteral("upscale"));
+        panel.setInput(QStringLiteral("scale"), QStringLiteral("4x"));
+        runOnce(QStringLiteral("upscale"), done(R"("layer": null, "document": "nook-4x.png",)"));
+        QVERIFY2(line.startsWith(QStringLiteral("run upscale --input scale=4x --json ")), qPrintable(line));
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 3.5 s").arg(isolated(QStringLiteral("nook-4x.png"))));
+        runOnce(QStringLiteral("upscale"), done(QString()));
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened a picture in PhotoCraft · 3.5 s"));
+        // Cut out: nothing but its name.
+        runOnce(QStringLiteral("cutout"), done(R"("layer": "Cutout",)"));
+        QVERIFY2(line.startsWith(QStringLiteral("run cutout --json ")), qPrintable(line));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.5 s").arg(isolated(QStringLiteral("Cutout"))));
+        // A refusal is the companion's plain words, as a failed line says it.
+        runOnce(QStringLiteral("remove"), QStringLiteral(R"({"event": "failed", "reason": "Select an area in PhotoCraft first.", "saved_to": null})") + "\n");
+        QCOMPARE(panel.resultKind(), QStringLiteral("failed"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Select an area in PhotoCraft first."));
+        // The words of a result do not change with the form.
+        panel.selectAction(QStringLiteral("expand"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Select an area in PhotoCraft first."));
+    }
+
+    void theChoiceOfActionIsKeptAcrossOpensAndTheChoiceOfEachInputWhileOpen() {
+        const QString kept = m_scene->dir.filePath("photocraft.json");
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            panel.setChoicePath(kept);
+            panel.refresh();
+            QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            QCOMPARE(panel.action(), QStringLiteral("fill")); // nothing kept yet: the companion's first
+            panel.selectAction(QStringLiteral("expand"));
+            panel.setInput(QStringLiteral("side"), QStringLiteral("top"));
+            panel.selectAction(QStringLiteral("upscale"));
+            panel.selectAction(QStringLiteral("expand")); // the choice of an input stays while the panel is open
+            QCOMPARE(panel.inputs().at(0).toMap().value("current").toString(), QStringLiteral("top"));
+        }
+        QFile file(kept);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(file.readAll()).object().value("action").toString(), QStringLiteral("expand"));
+        file.close();
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            panel.setChoicePath(kept);
+            panel.refresh();
+            QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            QCOMPARE(panel.action(), QStringLiteral("expand")); // as it was left
+            QCOMPARE(panel.verb(), QStringLiteral("Expand"));
+            QVERIFY(panel.canGenerate());
+        }
+        // A kept name the companion no longer lists falls back to its first, and is not lost: a companion that has it again shows it.
+        m_scene->write("photocraft.json", R"({"action": "teleport"})");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setChoicePath(kept);
+        panel.refresh();
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QCOMPARE(panel.action(), QStringLiteral("fill"));
+        m_scene->write("photocraft.json", "not json");
+        PhotoCraftPanel again;
+        again.setChoicePath(kept);
+        QVERIFY(again.action().isEmpty()); // a file that is not JSON keeps nothing, and nothing is listed yet
+    }
+
+    void theModelsAreThoseOfTheChosenActionAndAMissingPackSaysSoInWords() {
+        PhotoCraftPanel panel;
+        tune(panel);
+        QStringList asked;
+        ModelsReadiness models;
+        models.kind = ModelsReadiness::Kind::Ready;
+        panel.setReadiness([&](const QString &action) { asked << action; return models; }, [](const QString &) {});
+        panel.setActive(true);
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QCOMPARE(asked.last(), QStringLiteral("generative-fill"));
+        QCOMPARE(panel.modelsText(), QStringLiteral("The models for Generative fill are here."));
+        models.kind = ModelsReadiness::Kind::Broken;
+        models.reason = QStringLiteral("Needs the Remove background pack. Install it in Settings > Packs.");
+        panel.selectAction(QStringLiteral("cutout"));
+        QCOMPARE(asked.last(), QStringLiteral("remove-background-action")); // asked again for the new action
+        QCOMPARE(panel.modelsKind(), QStringLiteral("broken"));
+        QCOMPARE(panel.modelsText(), models.reason);
+        QCOMPARE(panel.blocker(), QStringLiteral("Remove background cannot run.")); // not the same words twice: the models line says why
+        QVERIFY(!panel.canGenerate());
     }
 
     void theSeedIsRandomOrFixedAndSteps() {

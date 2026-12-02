@@ -7,10 +7,13 @@ import Fugue
 import "../canvas"
 import "../kit"
 import "../apps"
+import "../settings"
 
 // Fugue beside PhotoCraft (#847, docs/photocraft-panel.md): a compact window that runs the companion (`fugue-photocraft`) and shows what it
-// says. Everything it shows is PhotoCraftPanel's (photocraft/photocraft_panel.h): the status line, the models, the fill's words, the last
-// result. This file draws that and sends what the person does: Start PhotoCraft, Get ready, Generate (Enter in the prompt), Cancel (Escape).
+// says. Everything it shows is PhotoCraftPanel's (photocraft/photocraft_panel.h): the status line, the action picker, the models, the run's
+// words, the last result. This file draws that and sends what the person does: Start PhotoCraft, a choice of action, Get ready, Generate
+// (Enter in the prompt), Cancel (Escape). The form follows the chosen action's row of the companion's list and holds no branch per action:
+// the prompt, the seed and one chooser for each input show or not as the row says, and Generate takes the action's verb.
 //
 // Made by `fugue photocraft` (main.cpp, alone: closing it ends the program) and by File > PhotoCraft panel… of the full window (Main.qml,
 // kept, a transient child of it as Settings is). About 90u wide (360px at text size 12), fixed in width and as tall as its parts: a window of
@@ -18,7 +21,7 @@ import "../apps"
 // "Fugue PhotoCraft", for a window rule (the app id is one for every window of the program).
 //
 // Keys (the main window's shortcuts are not active here, as in Settings: `ownKeys`): Enter in the prompt generates, Shift+Enter is a new
-// line; Escape cancels a fill that is going and otherwise does nothing, it never closes the window; Ctrl+W closes it, Ctrl+Q quits.
+// line; Escape cancels a run that is going and otherwise does nothing, it never closes the window; Ctrl+W closes it, Ctrl+Q quits.
 ApplicationWindow {
     id: win
     objectName: "photoCraftWindow"
@@ -61,6 +64,12 @@ ApplicationWindow {
         Qt.callLater(prompt.focusEdit)
     }
 
+    // The choosers are rebuilt only when what they list changes, not at each change of the panel (a keystroke in the prompt, a status).
+    readonly property string actionRowsKey: win.panel ? JSON.stringify(win.panel.actionOptions) : "[]"
+    readonly property var actionRows: JSON.parse(actionRowsKey)
+    readonly property string inputRowsKey: win.panel ? JSON.stringify(win.panel.inputs.map(row => ({name: row.name, label: row.label, options: row.options}))) : "[]"
+    readonly property var inputRows: JSON.parse(inputRowsKey)
+    readonly property bool formShown: win.panel !== null && win.panel.actionsKind === "ready"
     readonly property string phase: win.panel ? win.panel.phase : "checking"
     readonly property bool problemPhase: phase === "unavailable" || phase === "not-running" || phase === "starting"
 
@@ -75,7 +84,7 @@ ApplicationWindow {
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: event => {
-            // Cancel a fill that is going, and nothing else: Escape never closes this window.
+            // Cancel a run that is going, and nothing else: Escape never closes this window.
             if (win.panel && win.panel.running) {
                 win.panel.cancel()
                 event.accepted = true
@@ -145,7 +154,46 @@ ApplicationWindow {
                 Accessible.name: text
             }
 
-            // 2. The models of the fill and Get ready.
+            // 2. The action: the companion's list as the Settings window shows a choice (a few short texts a segmented chooser, more of them raised
+            // chips that wrap): one press, every action in sight. A companion that offers one action shows no picker.
+            Choices {
+                id: picker
+                objectName: "photoCraftActions"
+                Layout.fillWidth: true
+                visible: win.formShown && win.actionRows.length > 1
+                name: "photoCraftAction"
+                options: win.actionRows
+                current: win.panel ? win.panel.action : ""
+                enabled: win.panel !== null && !win.panel.running
+                opacity: enabled ? 1 : 0.6
+                onPicked: value => win.panel.selectAction(value)
+            }
+            KitNotice {
+                id: actionsProblem
+                objectName: "photoCraftActionsProblem"
+                Layout.fillWidth: true
+                visible: win.panel !== null && (win.panel.actionsKind === "failed" || win.panel.actionsKind === "none")
+                look: win.look
+                tone: "attention"
+                title: win.panel ? win.panel.actionsProblem : ""
+                dismissible: false
+                copyText: win.panel ? win.panel.actionsProblem : ""
+                actions: win.panel !== null && win.panel.actionsKind === "failed" ? tryAgain : null
+            }
+            Component {
+                id: tryAgain
+                ViewButton {
+                    objectName: "photoCraftActionsAgain"
+                    look: win.look
+                    compact: true
+                    glyph: "refresh-cw"
+                    text: qsTr("Try again")
+                    tip: qsTr("Read what the companion can do again")
+                    onTapped: win.panel.refreshActions()
+                }
+            }
+
+            // 3. The models of the chosen action and Get ready.
             RowLayout {
                 id: models
                 objectName: "photoCraftModels"
@@ -176,16 +224,17 @@ ApplicationWindow {
                     visible: win.panel !== null && win.panel.canGetReady
                     glyph: "download"
                     text: qsTr("Get ready")
-                    tip: qsTr("Download the models Generative fill needs")
+                    tip: qsTr("Download the models this action needs")
                     onTapped: win.panel.getReady()
                 }
             }
 
-            // 3. The prompt, the seed and Generate.
+            // 4. What the chosen action takes: the prompt, a chooser for each input, the seed, and Generate with the action's verb.
             Text {
                 horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
                 Layout.fillWidth: true
-                text: qsTr("What to put in the selection")
+                visible: win.panel !== null && win.panel.showsPrompt
+                text: win.panel ? win.panel.promptLabel : ""
                 color: win.look.label
                 font.pixelSize: win.look.labelSize
                 textFormat: Text.PlainText
@@ -194,6 +243,7 @@ ApplicationWindow {
                 id: prompt
                 objectName: "photoCraftPrompt"
                 Layout.fillWidth: true
+                visible: win.panel !== null && win.panel.showsPrompt
                 look: win.look
                 label: qsTr("Prompt")
                 minLines: 3
@@ -204,9 +254,44 @@ ApplicationWindow {
                 onEdited: value => { if (win.panel) win.panel.prompt = value }
                 onAccepted: win.generate()
             }
+            Repeater {
+                model: win.inputRows
+                delegate: ColumnLayout {
+                    id: chooser
+                    required property var modelData
+                    objectName: "photoCraftInputRow-" + modelData.name
+                    Layout.fillWidth: true
+                    spacing: win.u
+                    readonly property string current: {
+                        const rows = win.panel ? win.panel.inputs : []
+                        const row = rows.find(r => r.name === chooser.modelData.name)
+                        return row ? row.current : ""
+                    }
+                    Text {
+                        horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                        Layout.fillWidth: true
+                        text: chooser.modelData.label
+                        color: win.look.label
+                        font.pixelSize: win.look.labelSize
+                        textFormat: Text.PlainText
+                    }
+                    KitSegmented {
+                        objectName: "photoCraftInput-" + chooser.modelData.name
+                        look: win.look
+                        Layout.fillWidth: true
+                        options: chooser.modelData.options.map(o => o.text)
+                        optionNames: chooser.modelData.options.map(o => "photoCraftInput-" + chooser.modelData.name + "-" + o.value)
+                        currentIndex: Math.max(0, chooser.modelData.options.findIndex(o => o.value === chooser.current))
+                        text: chooser.modelData.label
+                        enabled: win.panel !== null && !win.panel.running
+                        onMoved: index => win.panel.setInput(chooser.modelData.name, chooser.modelData.options[index].value)
+                    }
+                }
+            }
             Text {
                 horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
                 Layout.fillWidth: true
+                visible: win.panel !== null && win.panel.showsSeed
                 text: qsTr("Seed")
                 color: win.look.label
                 font.pixelSize: win.look.labelSize
@@ -215,13 +300,14 @@ ApplicationWindow {
             PhotoCraftSeed {
                 objectName: "photoCraftSeedRow"
                 Layout.fillWidth: true
+                visible: win.panel !== null && win.panel.showsSeed
                 panel: win.panel
                 look: win.look
             }
             RowLayout {
                 id: generateRow
                 Layout.fillWidth: true
-                visible: win.panel !== null && !win.panel.running
+                visible: win.formShown && !win.panel.running
                 spacing: 2 * win.u
                 Text {
                     horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
@@ -241,13 +327,13 @@ ApplicationWindow {
                     // The surface's one primary follows the state: Start PhotoCraft while PhotoCraft is not running, Generate once it can go.
                     primary: win.panel !== null && win.panel.canGenerate
                     enabled: win.panel !== null && win.panel.canGenerate
-                    text: qsTr("Generate")
-                    tip: win.panel && win.panel.canGenerate ? qsTr("Fill the selection in PhotoCraft (Enter)") : (win.panel ? win.panel.blocker : "")
+                    text: win.panel ? win.panel.verb : ""
+                    tip: win.panel ? win.panel.generateTip : ""
                     onTapped: win.generate()
                 }
             }
 
-            // 4. A fill is going: the state in words, the newest preview frame, Cancel.
+            // 5. A run is going: the state in words, the newest preview frame, Cancel.
             RowLayout {
                 id: runRow
                 objectName: "photoCraftRun"
@@ -302,7 +388,7 @@ ApplicationWindow {
                         danger: true
                         enabled: win.panel !== null && !win.panel.cancelling
                         text: qsTr("Cancel")
-                        tip: qsTr("Stop the fill and leave the picture as it was (Escape)")
+                        tip: qsTr("Stop and leave the picture as it was (Escape)")
                         onTapped: win.panel.cancel()
                     }
                 }
@@ -319,7 +405,7 @@ ApplicationWindow {
                 copyText: win.panel ? win.panel.problem : ""
             }
 
-            // 5. The last result.
+            // 6. The last result.
             KitNotice {
                 id: result
                 objectName: "photoCraftResult"

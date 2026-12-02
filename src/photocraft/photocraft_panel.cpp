@@ -7,11 +7,13 @@
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QImage>
 #include <QProcessEnvironment>
 #include <QRandomGenerator>
 
 #include "canvas/canvas_actions.h"
+#include "engine/json.h"
 #include "engine/list_map.h"
 #include "photocraft/photocraft_json.h"
 
@@ -55,7 +57,8 @@ ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action)
             out.reason = map.value(QStringLiteral("reason")).toString();
         } else if (map.value(QStringLiteral("packMissing")).toBool()) {
             out.kind = ModelsReadiness::Kind::Broken;
-            out.reason = map.value(QStringLiteral("packText")).toString();
+            // In words, and where to go: the Packs page of Settings is where the task bar's Install… leads.
+            out.reason = QObject::tr("%1. Install it in Settings > Packs.").arg(map.value(QStringLiteral("packText")).toString());
         } else if (map.value(QStringLiteral("missing")).toInt() > 0) {
             out.kind = ModelsReadiness::Kind::Missing;
             out.missing = map.value(QStringLiteral("missing")).toInt();
@@ -89,6 +92,11 @@ PhotoCraftPanel::PhotoCraftPanel(QObject *parent) : QObject(parent) {
         dropProcess(m_launchProcess);
         dispatch(Event::ofText(Ev::LaunchFailed, tr("PhotoCraft did not start in %n seconds.", "", kLaunchLimitMs / 1000)));
     });
+    m_actionsLimit.setSingleShot(true);
+    connect(&m_actionsLimit, &QTimer::timeout, this, [this] {
+        if (m_actionsProcess)
+            actionsFailed(tr("The companion did not answer in %n seconds.", "", kActionsLimitMs / 1000));
+    });
     m_cancelLimit.setSingleShot(true);
     m_cancelLimit.setInterval(kCancelLimitMs);
     connect(&m_cancelLimit, &QTimer::timeout, this, [this] {
@@ -113,7 +121,7 @@ PhotoCraftPanel::~PhotoCraftPanel() {
             }
         }
     }
-    for (QProcess *process : {m_statusProcess, m_launchProcess})
+    for (QProcess *process : {m_statusProcess, m_launchProcess, m_actionsProcess})
         if (process) {
             process->disconnect(this);
             process->kill();
@@ -123,15 +131,33 @@ PhotoCraftPanel::~PhotoCraftPanel() {
 
 void PhotoCraftPanel::setPollInterval(int ms) { m_poll.setInterval(qMax(10, ms)); }
 
-void PhotoCraftPanel::setReadiness(std::function<ModelsReadiness()> read, std::function<void()> fetch) {
+void PhotoCraftPanel::setReadiness(std::function<ModelsReadiness(const QString &)> read, std::function<void(const QString &)> fetch) {
     // Not read here: the models of every action are looked for on disk when somebody first looks, and the window may never be shown.
     m_readModels = std::move(read);
     m_fetchModels = std::move(fetch);
 }
 
+void PhotoCraftPanel::readModels() {
+    const ShownAction *action = selected();
+    m_models = m_readModels && action ? m_readModels(action->row.fugueAction) : ModelsReadiness();
+}
+
 void PhotoCraftPanel::readinessChanged() {
-    m_models = m_readModels ? m_readModels() : ModelsReadiness();
+    readModels();
     emit changed();
+}
+
+void PhotoCraftPanel::setChoicePath(const QString &path) {
+    m_choicePath = path;
+    if (path.isEmpty())
+        return;
+    if (const Result<QJsonObject> read = readJsonObject(path))
+        m_wanted = read->value(QStringLiteral("action")).toString();
+}
+
+void PhotoCraftPanel::saveChoice() const {
+    if (!m_choicePath.isEmpty() && !m_wanted.isEmpty())
+        writeJsonFile(m_choicePath, QJsonObject{{"action", m_wanted}});
 }
 
 // --- what the window says -----------------------------------------------------------------------------------------
@@ -246,20 +272,26 @@ QString PhotoCraftPanel::blocker() const {
     case Phase::Starting: return tr("PhotoCraft is starting…");
     case Phase::NoDocument: return tr("Open a picture in PhotoCraft.");
     case Phase::NoSelection: return tr("Select an area in PhotoCraft.");
-    case Phase::Running: return tr("A fill is going.");
+    case Phase::Running: return tr("A run is going.");
     case Phase::Finished: return tr("Reading PhotoCraft again…");
     case Phase::Ready: break;
     }
+    const ShownAction *action = selected();
+    if (!action) {
+        if (m_listing == Listing::Failed)
+            return tr("The companion's actions could not be read.");
+        return m_listing == Listing::Ready ? tr("The companion has no action Fugue knows.") : tr("Reading what the companion can do…");
+    }
     if (m_fillProcess)
-        return tr("The last fill is still finishing.");
+        return tr("The last run is still finishing.");
     switch (m_models.kind) {
     case ModelsReadiness::Kind::Missing: return tr("Get the models first.");
     case ModelsReadiness::Kind::Downloading: return tr("The models are downloading.");
-    case ModelsReadiness::Kind::Broken: return m_models.reason.isEmpty() ? tr("Generative fill cannot run.") : m_models.reason;
+    case ModelsReadiness::Kind::Broken: return tr("%1 cannot run.").arg(action->label); // the models line above says why
     case ModelsReadiness::Kind::Unknown:
     case ModelsReadiness::Kind::Ready: break;
     }
-    if (m_prompt.trimmed().isEmpty())
+    if (action->row.prompt == Need::Required && m_prompt.trimmed().isEmpty())
         return tr("Describe what to put in the selection.");
     return {};
 }
@@ -291,7 +323,7 @@ QString PhotoCraftPanel::runWords() const {
     case Step::Generating:
         // The companion's count is an estimate and may be missing: a step is said only with its total.
         return run.of > 0 && run.at > 0 ? tr("Fugue is working · step %1 of %2").arg(run.at).arg(run.of) : tr("Fugue is working…");
-    case Step::HandingBack: return tr("Placing the layer…");
+    case Step::HandingBack: return tr("Placing the result…");
     }
     return {};
 }
@@ -321,14 +353,37 @@ QString PhotoCraftPanel::resultText() const {
     switch (last.outcome) {
     case Outcome::None:
         return {};
-    case Outcome::Done: {
-        const QString seconds = QString::number(last.seconds.total(), 'f', 1);
-        return last.layer.isEmpty() ? tr("Added a layer · %1 s").arg(seconds) : tr("Added layer “%1” · %2 s").arg(isolated(last.layer), seconds);
-    }
+    case Outcome::Done:
+        return resultWords();
     case Outcome::Failed:
-        return last.reason.isEmpty() ? tr("The fill did not finish.") : last.reason;
+        return last.reason.isEmpty() ? tr("The action did not finish.") : last.reason;
     case Outcome::Cancelled:
         return tr("Cancelled. The picture is as it was.");
+    }
+    return {};
+}
+
+// What a finished run says, by how its action answers (a layer, a grown canvas, another picture) and by what was asked, with the time.
+QString PhotoCraftPanel::resultWords() const {
+    const FillResult &last = m_state.last;
+    const QString seconds = QString::number(last.seconds.total(), 'f', 1);
+    switch (last.request.result) {
+    case ResultKind::Layer:
+        return last.layer.isEmpty() ? tr("Added a layer · %1 s").arg(seconds) : tr("Added layer “%1” · %2 s").arg(isolated(last.layer), seconds);
+    case ResultKind::Document:
+        return last.document.isEmpty() ? tr("Opened a picture in PhotoCraft · %1 s").arg(seconds)
+                                       : tr("Opened “%1” in PhotoCraft · %2 s").arg(isolated(last.document), seconds);
+    case ResultKind::Grow: {
+        QString side, amount;
+        for (const InputChoice &input : last.request.inputs) {
+            if (input.name == QLatin1String("side"))
+                side = wordsOfChoice(input.name, input.value, true);
+            else if (input.name == QLatin1String("amount"))
+                amount = wordsOfChoice(input.name, input.value, true);
+        }
+        return side.isEmpty() || amount.isEmpty() ? tr("Expanded the canvas · %1 s").arg(seconds)
+                                                  : tr("Expanded %1 by %2 · %3 s").arg(side, amount, seconds);
+    }
     }
     return {};
 }
@@ -349,9 +404,10 @@ QString PhotoCraftPanel::modelsText() const {
     case ModelsReadiness::Kind::Unknown:
         return {};
     case ModelsReadiness::Kind::Ready:
-        return tr("The models for Generative fill are here.");
+        return tr("The models for %1 are here.").arg(selected() ? selected()->label : QString());
     case ModelsReadiness::Kind::Missing: {
-        QString text = tr("Generative fill needs %n models, %1.", "", m_models.missing).arg(m_models.size);
+        // The task bar's own sentence.
+        QString text = tr("%1 needs %n models, %2.", "", m_models.missing).arg(selected() ? selected()->label : QString(), m_models.size);
         if (!m_models.license.isEmpty())
             text += QLatin1Char(' ') + m_models.license;
         return text;
@@ -365,7 +421,7 @@ QString PhotoCraftPanel::modelsText() const {
 }
 
 bool PhotoCraftPanel::canGetReady() const {
-    return m_models.kind == ModelsReadiness::Kind::Missing && m_models.canFetch && static_cast<bool>(m_fetchModels);
+    return m_models.kind == ModelsReadiness::Kind::Missing && m_models.canFetch && static_cast<bool>(m_fetchModels) && selected();
 }
 
 // --- the state ----------------------------------------------------------------------------------------------------
@@ -391,8 +447,7 @@ void PhotoCraftPanel::setActive(bool active) {
     if (active) {
         m_poll.start();
         QTimer::singleShot(0, this, &PhotoCraftPanel::refresh);
-        if (m_readModels)
-            m_models = m_readModels(); // the first time somebody looks
+        readModels(); // the first time somebody looks
     } else {
         m_poll.stop();
     }
@@ -400,7 +455,7 @@ void PhotoCraftPanel::setActive(bool active) {
 }
 
 void PhotoCraftPanel::refresh() {
-    if (m_statusProcess || m_launchProcess || running())
+    if (m_statusProcess || m_launchProcess || m_actionsProcess || running())
         return;
     requestStatus();
 }
@@ -442,10 +497,15 @@ void PhotoCraftPanel::abortStatus() {
 }
 
 void PhotoCraftPanel::requestStatus() {
-    if (m_statusProcess || m_launchProcess || running())
+    if (m_statusProcess || m_launchProcess || m_actionsProcess || running())
         return;
     if (!askFor())
         return;
+    // What the companion can do is asked first, once for each companion: the form is built from it, and a status reads against its choice.
+    if (m_lookup.argv != m_actionsFrom) {
+        requestActions();
+        return;
+    }
     QProcess *process = makeProcess(false);
     m_statusProcess = process;
     connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus how) {
@@ -545,15 +605,26 @@ bool PhotoCraftPanel::generate() {
     abortStatus();
     if (!askFor())
         return false;
-    QStringList arguments{QStringLiteral("fill"), QStringLiteral("--prompt"), m_prompt.trimmed()};
-    if (m_seedFixed)
+    const ShownAction &action = *selected();
+    QStringList arguments{QStringLiteral("run"), action.row.name};
+    Request request;
+    request.action = action.row.name;
+    request.result = action.row.result;
+    if (action.row.prompt != Need::None && !m_prompt.trimmed().isEmpty())
+        arguments << QStringLiteral("--prompt") << m_prompt.trimmed();
+    if (action.row.seed && m_seedFixed)
         arguments << QStringLiteral("--seed") << QString::number(m_seed);
+    for (const ShownInput &input : action.inputs) {
+        const QString value = choiceOf(action, input);
+        arguments << QStringLiteral("--input") << input.name + QLatin1Char('=') + value;
+        request.inputs.append({input.name, value});
+    }
     arguments << QStringLiteral("--json");
     m_fillBuffer.clear();
     m_fillErr.clear();
     m_cancelAsked = false;
     dropFrames();
-    dispatch(Event::plain(Ev::FillStart));
+    dispatch(Event::ofRequest(request));
     QProcess *process = makeProcess(true);
     m_fillProcess = process;
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] { if (process == m_fillProcess) readFillOutput(); });
@@ -671,7 +742,7 @@ void PhotoCraftPanel::cancel() {
 
 void PhotoCraftPanel::getReady() {
     if (canGetReady())
-        m_fetchModels();
+        m_fetchModels(selected()->row.fugueAction);
 }
 
 void PhotoCraftPanel::showSavedFile() {
@@ -684,6 +755,175 @@ void PhotoCraftPanel::showSavedFile() {
         m_opener(folder);
     else
         QDesktopServices::openUrl(folder);
+}
+
+// --- the actions ----------------------------------------------------------------------------------------------------
+
+const ShownAction *PhotoCraftPanel::selected() const {
+    for (const ShownAction &action : m_actions)
+        if (action.row.name == m_wanted)
+            return &action;
+    return m_actions.isEmpty() ? nullptr : &m_actions.first();
+}
+
+QString PhotoCraftPanel::actionsKind() const {
+    if (!m_actions.isEmpty())
+        return QStringLiteral("ready");
+    if (m_listing == Listing::Failed)
+        return QStringLiteral("failed");
+    return m_listing == Listing::Ready ? QStringLiteral("none") : QStringLiteral("loading");
+}
+
+QString PhotoCraftPanel::actionsProblem() const {
+    if (m_listing == Listing::Failed)
+        return m_actionsWhy;
+    if (m_listing == Listing::Ready && m_actions.isEmpty())
+        return tr("This companion offers no action Fugue knows. Update fugue-photocraft.");
+    return {};
+}
+
+QVariantList PhotoCraftPanel::actionOptions() const {
+    QVariantList options;
+    for (const ShownAction &action : m_actions)
+        options.append(QVariantMap{{"value", action.row.name}, {"text", action.label}});
+    return options;
+}
+
+QString PhotoCraftPanel::action() const { return selected() ? selected()->row.name : QString(); }
+QString PhotoCraftPanel::verb() const { return selected() ? selected()->verb : tr("Generate"); }
+bool PhotoCraftPanel::showsPrompt() const { return selected() && selected()->row.prompt != Need::None; }
+// A needed prompt says what it is for (Fill: what goes in the selection); one that is only allowed says it may be left empty.
+QString PhotoCraftPanel::promptLabel() const {
+    return selected() && selected()->row.prompt == Need::Optional ? tr("Describe it (optional)") : tr("What to put in the selection");
+}
+bool PhotoCraftPanel::showsSeed() const { return selected() && selected()->row.seed; }
+
+QString PhotoCraftPanel::generateTip() const {
+    if (!canGenerate())
+        return blocker();
+    const ShownAction *action = selected();
+    return action->row.prompt != Need::None ? tr("%1 in PhotoCraft (Enter)").arg(action->label) : tr("%1 in PhotoCraft").arg(action->label);
+}
+
+QString PhotoCraftPanel::choiceOf(const ShownAction &action, const ShownInput &input) const {
+    const QString chosen = m_choices.value(action.row.name + QLatin1Char('/') + input.name);
+    for (const ShownChoice &choice : input.choices)
+        if (choice.value == chosen)
+            return chosen;
+    return input.def;
+}
+
+QVariantList PhotoCraftPanel::inputs() const {
+    QVariantList out;
+    const ShownAction *action = selected();
+    if (!action)
+        return out;
+    for (const ShownInput &input : action->inputs) {
+        QVariantList options;
+        for (const ShownChoice &choice : input.choices)
+            options.append(QVariantMap{{"value", choice.value}, {"text", choice.text}});
+        out.append(QVariantMap{{"name", input.name}, {"label", input.label}, {"options", options}, {"current", choiceOf(*action, input)}});
+    }
+    return out;
+}
+
+// What the chosen action asks of a selection is told to the state; the models of the action are asked again.
+void PhotoCraftPanel::actionChanged() {
+    dispatch(Event::ofNeed(selected() ? selected()->row.selection : Need::Required));
+    readModels();
+    emit changed();
+}
+
+void PhotoCraftPanel::selectAction(const QString &name) {
+    if (running() || name == action())
+        return;
+    for (const ShownAction &candidate : m_actions)
+        if (candidate.row.name == name) {
+            m_wanted = name;
+            saveChoice();
+            actionChanged();
+            return;
+        }
+}
+
+void PhotoCraftPanel::setInput(const QString &name, const QString &value) {
+    const ShownAction *action = selected();
+    if (!action || running())
+        return;
+    for (const ShownInput &input : action->inputs) {
+        if (input.name != name)
+            continue;
+        for (const ShownChoice &choice : input.choices)
+            if (choice.value == value) {
+                m_choices.insert(action->row.name + QLatin1Char('/') + name, value);
+                emit changed();
+                return;
+            }
+    }
+}
+
+void PhotoCraftPanel::refreshActions() {
+    abortActions();
+    m_actionsFrom.clear();
+    QTimer::singleShot(0, this, &PhotoCraftPanel::refresh);
+}
+
+void PhotoCraftPanel::abortActions() {
+    m_actionsLimit.stop();
+    dropProcess(m_actionsProcess);
+}
+
+void PhotoCraftPanel::requestActions() {
+    m_actionsFrom = m_lookup.argv;
+    m_listing = Listing::Loading;
+    QProcess *process = makeProcess(false);
+    m_actionsProcess = process;
+    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus how) {
+        if (process == m_actionsProcess)
+            endActions(code, how);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart && process == m_actionsProcess)
+            actionsFailed(process->errorString());
+    });
+    process->start(m_lookup.argv.first(), m_lookup.argv.mid(1) + QStringList{QStringLiteral("actions"), QStringLiteral("--json")});
+    m_actionsLimit.start(kActionsLimitMs);
+    emit changed();
+}
+
+void PhotoCraftPanel::endActions(int exitCode, QProcess::ExitStatus how) {
+    QProcess *process = m_actionsProcess;
+    const QByteArray out = process->readAllStandardOutput();
+    const QByteArray err = process->readAllStandardError();
+    abortActions();
+    if (how != QProcess::NormalExit || exitCode != 0) {
+        const QString said = oneLineOf(err);
+        actionsFailed(said.isEmpty() ? tr("The companion ended with code %1.").arg(exitCode) : said);
+        return;
+    }
+    QString why;
+    const std::optional<QList<ActionRow>> rows = parseActions(out, &why);
+    if (!rows) {
+        actionsFailed(why);
+        return;
+    }
+    m_actions = shownActions(*rows);
+    m_listing = Listing::Ready;
+    m_actionsWhy.clear();
+    dispatch(Event::ofNeed(selected() ? selected()->row.selection : Need::Required));
+    if (m_active)
+        readModels();
+    emit changed();
+    requestStatus(); // the first status, now that the choice of action is known
+}
+
+void PhotoCraftPanel::actionsFailed(const QString &why) {
+    abortActions();
+    m_actions.clear();
+    m_listing = Listing::Failed;
+    m_actionsWhy = tr("The companion's actions could not be read: %1").arg(why);
+    actionChanged();
+    requestStatus();
 }
 
 // --- the seed -----------------------------------------------------------------------------------------------------

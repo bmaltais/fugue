@@ -67,6 +67,70 @@ private slots:
         qunsetenv("FUGUE_PHOTOCRAFT");
     }
 
+    // The form is the chosen action's row and nothing else: the prompt, the seed and one chooser for each input show or not as the row says,
+    // Generate takes the verb, and a selection is asked for only by the actions that need one.
+    void theFormChangesWithTheChosenAction() {
+        QTemporaryDir scene;
+        QTemporaryDir kept;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        write(scene.filePath("status.json"), R"({"connected": true, "version": "0.23.1", "document": {"name": "nook.jpg", "width": 9, "height": 9}, "selection": null, "reason": null, "code": "no_selection"})");
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setChoicePath(kept.filePath("photocraft.json"));
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        const auto pick = [&](const char *action) { QQuickItem *chip = find(window, QStringLiteral("photoCraftAction-") + QLatin1String(action)); QVERIFY(chip); tap(window, chip); };
+        const auto form = [&](bool prompt, bool seed, const QStringList &inputs) {
+            QCOMPARE(bool(find(window, "photoCraftPrompt")), prompt);
+            QCOMPARE(bool(find(window, "photoCraftSeedRow")), seed);
+            for (const char *name : {"side", "amount", "scale"})
+                QCOMPARE(bool(find(window, QStringLiteral("photoCraftInput-") + QLatin1String(name))), inputs.contains(QLatin1String(name)));
+        };
+
+        // Fill: the prompt, the seed, no chooser; it needs a selection and says so.
+        QTRY_VERIFY(find(window, "photoCraftActions"));
+        QTRY_COMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Fill"));
+        form(true, true, {});
+        // Remove: the same form, its own verb; it needs a selection too.
+        pick("remove");
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Remove"));
+        form(true, true, {});
+        QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
+        // Expand: no prompt, the seed, a side and an amount; no selection needed, so Generate is ready with none.
+        pick("expand");
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Expand"));
+        form(false, true, {"side", "amount"});
+        QVERIFY(find(window, "photoCraftInput-side-left") && find(window, "photoCraftInput-amount-50%"));
+        QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        QVERIFY(!find(window, "photoCraftBlocker"));
+        QCOMPARE(panel.inputs().at(0).toMap().value("current").toString(), QStringLiteral("right"));
+        tap(window, find(window, "photoCraftInput-side-bottom"));
+        QTRY_COMPARE(panel.inputs().at(0).toMap().value("current").toString(), QStringLiteral("bottom"));
+        // Upscale: no prompt, no seed, a scale.
+        pick("upscale");
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Upscale"));
+        form(false, false, {"scale"});
+        QVERIFY(find(window, "photoCraftInput-scale-4x"));
+        // Cut out: nothing but the button.
+        pick("cutout");
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Cut out"));
+        form(false, false, {});
+        QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        // The choice is kept for the next open.
+        QCOMPARE(panel.action(), QStringLiteral("cutout"));
+        pick("fill");
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Fill"));
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-selection"));
+        app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void eachStateShowsItsPieces() {
         QTemporaryDir scene;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
@@ -79,7 +143,7 @@ private slots:
         ModelsReadiness models;
         models.kind = ModelsReadiness::Kind::Ready;
         int fetched = 0;
-        panel.setReadiness([&models] { return models; }, [&fetched] { ++fetched; });
+        panel.setReadiness([&models](const QString &) { return models; }, [&fetched](const QString &) { ++fetched; });
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
         app.photoCraft = &panel;
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
@@ -97,9 +161,9 @@ private slots:
         QVERIFY(textOf(window, "photoCraftProblemBody").contains(QStringLiteral("fugue-photocraft")));
         QVERIFY(!find(window, "photoCraftStart"));
         QVERIFY(!find(window, "photoCraftStatus"));
-        QQuickItem *generate = find(window, "photoCraftGenerate");
-        QVERIFY(generate && !generate->isEnabled());
-        QVERIFY(!textOf(window, "photoCraftBlocker").isEmpty());
+        QVERIFY(!find(window, "photoCraftGenerate")); // nothing to build the form from: it is not shown
+        QVERIFY(!find(window, "photoCraftPrompt"));
+        QVERIFY(!find(window, "photoCraftActions"));
 
         // PhotoCraft is not running: Start PhotoCraft.
         write(scene.filePath("down"), "");
@@ -108,7 +172,7 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftStart"));
         QCOMPARE(noticeTitle(window, "photoCraftProblem"), QStringLiteral("PhotoCraft is not running with Fugue."));
         QVERIFY(find(window, "photoCraftStart")->isEnabled());
-        QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Start PhotoCraft first."));
+        QTRY_COMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Start PhotoCraft first.")); // the actions are read: the form is there
         tap(window, find(window, "photoCraftStart"));
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
 
@@ -117,8 +181,8 @@ private slots:
         QVERIFY(!find(window, "photoCraftProblem"));
         QVERIFY(textOf(window, "photoCraftStatus").startsWith(QStringLiteral("PhotoCraft 0.23.1 · ")));
         QVERIFY(textOf(window, "photoCraftStatus").endsWith(QStringLiteral(" · selection 200 × 330")));
-        QQuickItem *edit = find(window, "photoCraftPrompt-edit");
-        QVERIFY(edit);
+        QQuickItem *edit = nullptr;
+        QTRY_VERIFY((edit = find(window, "photoCraftPrompt-edit")));
         QTRY_VERIFY(edit->hasActiveFocus());
         QVERIFY(!find(window, "photoCraftGenerate")->isEnabled());
         QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Describe what to put in the selection."));
@@ -127,6 +191,8 @@ private slots:
         QVERIFY(!find(window, "photoCraftGetReady"));
         QVERIFY(find(window, "photoCraftSeedMode"));
         QVERIFY(!find(window, "photoCraftSeedLess")); // random: no number to step
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Fill"));
+        QVERIFY(find(window, "photoCraftActions"));
 
         // Shift+Enter is a new line; Enter runs.
         typeText(window, "a fern");
@@ -199,6 +265,18 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftGenerate")->mapToScene(QPointF(0, 0)).x() < window->width() / 2);
         QVERIFY(ltr > window->width() / 2);
         QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+
+        // The companion's list cannot be read: said, with Try again, and no form.
+        write(scene.filePath("actions.json"), "not json");
+        panel.refreshActions();
+        QTRY_VERIFY(find(window, "photoCraftActionsProblem"));
+        QVERIFY(noticeTitle(window, "photoCraftActionsProblem").startsWith(QStringLiteral("The companion's actions could not be read")));
+        QVERIFY(!find(window, "photoCraftGenerate") && !find(window, "photoCraftPrompt") && !find(window, "photoCraftActions"));
+        QFile::remove(scene.filePath("actions.json"));
+        QTRY_VERIFY(find(window, "photoCraftActionsAgain"));
+        tap(window, find(window, "photoCraftActionsAgain"));
+        QTRY_VERIFY(find(window, "photoCraftGenerate"));
+        QVERIFY(!find(window, "photoCraftActionsProblem"));
 
         // Hidden: no more asking.
         window->hide();

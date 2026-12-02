@@ -268,12 +268,13 @@ int main(int argc, char *argv[]) {
         workspace.registerCommands(commands);
         workspace.restore();
     }
-    // The PhotoCraft panel (#847): its models are the Canvas task bar's own question, asked of the same store and downloaded the same way. They are
+    // The PhotoCraft panel (#847): the models of its chosen action are the Canvas task bar's own question, asked of the same store and downloaded the same way. They are
     // read when the panel is first shown (the models of every action are looked for on disk then, never at the start of the full window).
     fugue::PhotoCraftPanel photoCraft;
     photoCraft.setSettingCommand([] { return fugue::currentSettings().photocraftCompanion; });
-    photoCraft.setReadiness([&canvasActions] { return fugue::readinessOfAction(canvasActions, QStringLiteral("generative-fill")); },
-                            [&canvasActions] { canvasActions.download(QStringLiteral("generative-fill")); });
+    photoCraft.setChoicePath(fugue::stateDir() + QStringLiteral("/photocraft.json"));
+    photoCraft.setReadiness([&canvasActions](const QString &action) { return fugue::readinessOfAction(canvasActions, action); },
+                            [&canvasActions](const QString &action) { canvasActions.download(action); });
     const auto readModels = [&photoCraft] {
         if (photoCraft.active())
             photoCraft.readinessChanged();
