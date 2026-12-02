@@ -1707,7 +1707,6 @@
   "Deselect": "Deselect",
   "Duplicate canvas": "Duplicate canvas",
   "Duplicate the canvas with its whole history": "Duplicate the canvas with its whole history",
-  "Edit in an external editor…": "Edit in an external editor…",
   "Export PSD…": "Export PSD…",
   "Export as…": "Export as…",
   "Export layers as files…": "Export layers as files…",
@@ -3306,5 +3305,70 @@
   "top": "top",
   "Upscale": "Upscale",
   "What to put in the selection": "What to put in the selection",
-  "%1 names “%2”, which is not there.": "%1 names “%2”, which is not there."
+  "%1 names “%2”, which is not there.": "%1 names “%2”, which is not there.",
+  "%1 could not be started.": "%1 could not be started.",
+  "%1 saved a change that needs your answer": "%1 saved a change that needs your answer",
+  "Answer…": "Answer…",
+  "Bring back from %1": "Bring back from %1",
+  "Bring back the layers": "Bring back the layers",
+  "Bring back the picture": "Bring back the picture",
+  "Choose what comes back from %1": "Choose what comes back from %1",
+  "Edit &in": "Edit &in",
+  "Edit in": "Edit in",
+  "Edit in %1": "Edit in %1",
+  "Editing in %1 · each save comes back as a revision": "Editing in %1 · each save comes back as a revision",
+  "Fugue cannot keep everything in this file. If its layers come back:": "Fugue cannot keep everything in this file. If its layers come back:",
+  "it could not be read": "it could not be read",
+  "Keep editing": "Keep editing",
+  "Nothing changed in the picture from %1.": "Nothing changed in the picture from %1.",
+  "Opening %1 needs the gio program (the glib tools), which is not installed.": "Opening %1 needs the gio program (the glib tools), which is not installed.",
+  "Open the shown revision as a .psd in an installed image editor; each save comes back as one new revision": "Open the shown revision as a .psd in an installed image editor; each save comes back as one new revision",
+  "Stop watching the file. It stays in the canvas's folder, and Edit in opens it again": "Stop watching the file. It stays in the canvas's folder, and Edit in opens it again",
+  "That editor is not installed any more.": "That editor is not installed any more.",
+  "The canvas changed in Fugue after it was opened in %1. Bringing this back replaces those changes; Undo gets them back.": "The canvas changed in Fugue after it was opened in %1. Bringing this back replaces those changes; Undo gets them back.",
+  "The canvas changed meanwhile; nothing was changed. Save again to bring it back.": "The canvas changed meanwhile; nothing was changed. Save again to bring it back.",
+  "The file for the editor could not be written.": "The file for the editor could not be written.",
+  "The folder for the editor's file could not be made.": "The folder for the editor's file could not be made.",
+  "The last save could not be read: %1": "The last save could not be read: %1",
+  "The layers from %1 are back.": "The layers from %1 are back.",
+  "The picture from %1 is back as one layer.": "The picture from %1 is back as one layer.",
+  "The picture is what %1 draws, as one layer.": "The picture is what %1 draws, as one layer.",
+  "There is no canvas to open.": "There is no canvas to open.",
+  "This file has no picture Fugue can read": "This file has no picture Fugue can read",
+  "%n adjustment layers are dropped: Fugue has none": {
+    "one": "%n adjustment layer is dropped: Fugue has none",
+    "other": "%n adjustment layers are dropped: Fugue has none"
+  },
+  "%n layers lose their effects (shadow, stroke, glow)": {
+    "one": "%n layer loses its effects (shadow, stroke, glow)",
+    "other": "%n layers lose their effects (shadow, stroke, glow)"
+  },
+  "%n vector masks are dropped": {
+    "one": "%n vector mask is dropped",
+    "other": "%n vector masks are dropped"
+  },
+  "%n layers lose their clipping to the layer below": {
+    "one": "%n layer loses its clipping to the layer below",
+    "other": "%n layers lose their clipping to the layer below"
+  },
+  "%n text layers become plain pixels": {
+    "one": "%n text layer becomes plain pixels",
+    "other": "%n text layers become plain pixels"
+  },
+  "%n smart objects become plain pixels": {
+    "one": "%n smart object becomes plain pixels",
+    "other": "%n smart objects become plain pixels"
+  },
+  "%n groups are flattened into plain layers": {
+    "one": "%n group is flattened into plain layers",
+    "other": "%n groups are flattened into plain layers"
+  },
+  "%n layers have a blend mode Fugue lacks and show as Normal": {
+    "one": "%n layer has a blend mode Fugue lacks and shows as Normal",
+    "other": "%n layers have a blend mode Fugue lacks and show as Normal"
+  },
+  "%n layers reach past the canvas and are cut off": {
+    "one": "%n layer reaches past the canvas and is cut off",
+    "other": "%n layers reach past the canvas and are cut off"
+  }
 }

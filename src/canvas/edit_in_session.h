@@ -26,7 +26,10 @@
 #include <QStringList>
 #include <QTimer>
 
+#include <QHash>
+
 #include <memory>
+#include <vector>
 
 #include "canvas/external_editors.h"
 #include "engine/canvas_psd.h"
@@ -73,6 +76,8 @@ public:
     QString problem() const { return m_problem; }
     // What the last bring-back said, in words.
     QString lastNotice() const { return m_notice; }
+    // Whether the last bring-back made a revision (false: the picture was the head's already).
+    bool lastMoved() const { return m_lastMoved; }
 
     // While Asking. BringPicture needs the merged picture (`preview().hasMerged`); KeepEditing leaves the file as it is until the
     // next save.
@@ -107,9 +112,48 @@ private:
     QByteArray m_pendingHash;
     mask::PsdImportPreview m_preview;
     bool m_moved = false;
+    bool m_lastMoved = false;
     QString m_problem, m_notice;
     QFileSystemWatcher m_watcher;
     QTimer m_settle;
+};
+
+// The sessions of the process, one per canvas (a second Canvas view of the same canvas shares it), and the editors installed.
+// A session lives on while the view shows another canvas; it ends when it is stopped, its editor cannot be started or its canvas
+// is deleted. The program is started through `launcher` (gio launch by default: a test gives its own and no program starts) and the
+// editors are read from `dataDirs` (the XDG data folders by default).
+class EditInSessions : public QObject {
+    Q_OBJECT
+public:
+    explicit EditInSessions(QObject *parent = nullptr);
+    // The one the app's views use.
+    static EditInSessions &shared();
+
+    void setLauncher(EditorLauncher launcher) { m_launcher = std::move(launcher); }
+    void setDataDirs(QStringList dirs);
+    // The editors that open a Photoshop file now (PhotoCraft first); read again at most every few seconds.
+    std::vector<ExternalEditor> editors();
+
+    // The running session of the canvas (Waiting or Asking), or null.
+    EditInSession *find(const QString &storeRoot, const QString &canvasId) const;
+    // Opens `revision` (the head when empty) of the canvas in the editor with this id, as EditInSession::open does; a session
+    // of another editor on the canvas is ended first. Returns why not, or empty.
+    QString start(const QString &storeRoot, const QString &canvasId, const QString &editorId, const QString &revision);
+    void stop(const QString &storeRoot, const QString &canvasId);
+
+signals:
+    void changed();
+    // A save of the canvas's file came back (or was nothing new): in words.
+    void landed(const QString &storeRoot, const QString &canvasId, const QString &notice, bool moved);
+
+private:
+    static QString keyOf(const QString &storeRoot, const QString &canvasId) { return storeRoot + QLatin1Char('|') + canvasId; }
+    EditorLauncher m_launcher;
+    QStringList m_dataDirs;
+    bool m_dirsGiven = false;
+    std::vector<ExternalEditor> m_editors;
+    qint64 m_editorsAt = 0;
+    QHash<QString, EditInSession *> m_sessions;
 };
 
 } // namespace fugue

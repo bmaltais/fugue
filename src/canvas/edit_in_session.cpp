@@ -1,10 +1,13 @@
 #include "canvas/edit_in_session.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+
+#include <QCoreApplication>
 
 #include "engine/canvas_export.h"
 #include "engine/canvas_psd.h"
@@ -176,6 +179,7 @@ void EditInSession::land(PsdBringBack what) {
     m_handled = m_pendingHash;
     m_pending.clear();
     m_problem.clear();
+    m_lastMoved = done->move.moved;
     if (!done->move.moved) {
         m_notice = tr("Nothing changed in the picture from %1.").arg(m_editor.name);
     } else {
@@ -238,6 +242,64 @@ QStringList EditInSession::lossLines() const {
         }
     }
     return lines;
+}
+
+EditInSessions::EditInSessions(QObject *parent) : QObject(parent), m_launcher(launchWithGio) {}
+
+EditInSessions &EditInSessions::shared() {
+    static EditInSessions *all = new EditInSessions(QCoreApplication::instance());
+    return *all;
+}
+
+void EditInSessions::setDataDirs(QStringList dirs) {
+    m_dataDirs = std::move(dirs);
+    m_dirsGiven = true;
+    m_editorsAt = 0;
+}
+
+std::vector<ExternalEditor> EditInSessions::editors() {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_editorsAt == 0 || now - m_editorsAt > 3000 || now < m_editorsAt) {
+        m_editors = editorsFor(psdMimeTypes(), m_dirsGiven ? m_dataDirs : xdgDataDirs());
+        m_editorsAt = now;
+    }
+    return m_editors;
+}
+
+EditInSession *EditInSessions::find(const QString &storeRoot, const QString &canvasId) const {
+    EditInSession *session = m_sessions.value(keyOf(storeRoot, canvasId));
+    return session && session->state() != EditInSession::State::Closed ? session : nullptr;
+}
+
+QString EditInSessions::start(const QString &storeRoot, const QString &canvasId, const QString &editorId, const QString &revision) {
+    const std::vector<ExternalEditor> installed = editors();
+    const auto editor = std::find_if(installed.begin(), installed.end(), [&](const ExternalEditor &e) { return e.id == editorId; });
+    if (editor == installed.end())
+        return tr("That editor is not installed any more.");
+    EditInSession *session = find(storeRoot, canvasId);
+    if (session && session->editor().id != editorId) {
+        session->stop();
+        session = nullptr;
+    }
+    if (!session) {
+        const QString key = keyOf(storeRoot, canvasId);
+        if (EditInSession *old = m_sessions.take(key))
+            old->deleteLater();
+        session = new EditInSession(storeRoot, canvasId, *editor, m_launcher, this);
+        m_sessions.insert(key, session);
+        connect(session, &EditInSession::changed, this, &EditInSessions::changed);
+        connect(session, &EditInSession::landed, this, [this, storeRoot, canvasId, session](const QString &notice) {
+            emit landed(storeRoot, canvasId, notice, session->lastMoved());
+        });
+    }
+    const QString why = session->open(revision);
+    emit changed();
+    return why;
+}
+
+void EditInSessions::stop(const QString &storeRoot, const QString &canvasId) {
+    if (EditInSession *session = find(storeRoot, canvasId))
+        session->stop();
 }
 
 } // namespace fugue

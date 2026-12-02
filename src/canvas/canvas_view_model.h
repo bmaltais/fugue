@@ -52,6 +52,7 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "canvas/canvas_history.h"
+#include "canvas/edit_in_session.h"
 #include "canvas/mask_layer.h"
 #include "canvas/selection_ants.h" // registers SelectionAnts for QML (the type registration finds a type through a header it includes)
 #include "canvas/checker_item.h" // registers CheckerItem for QML (the Canvas view's transparency squares; same reason)
@@ -110,6 +111,12 @@ class CanvasViewModel : public CanvasHistory {
     Q_PROPERTY(int maskIdle READ maskIdle WRITE setMaskIdle NOTIFY maskChanged)
     // [{id, label}] of the blend modes, Normal first.
     Q_PROPERTY(QVariantList blendModes READ blendModes CONSTANT)
+    // Edit in an external editor (#847, slice 8, canvas/edit_in_session.h): `editors` are the installed programs that open a Photoshop
+    // file, [{id, name, icon}], PhotoCraft first (empty: the menu hides the row). `editIn` is the canvas's session now: {active, asking,
+    // editor, editorId, status (the line to show while it waits), movedOn, losses (lines, counted), hasMerged, problem}; {active: false}
+    // when there is none. Asking is the question of a save that would lose something or replace what changed in Fugue meanwhile.
+    Q_PROPERTY(QVariantList editors READ editors NOTIFY editInChanged)
+    Q_PROPERTY(QVariantMap editIn READ editIn NOTIFY editInChanged)
 
 public:
     explicit CanvasViewModel(QObject *parent = nullptr);
@@ -286,6 +293,20 @@ public:
     // Reads the store again now (the watch does this on its own; a test and a person's refresh ask).
     Q_INVOKABLE void refresh();
 
+    // ---- Edit in (#847, slice 8) ----
+    QVariantList editors() const;
+    QVariantMap editIn() const;
+    // Opens the shown revision as a .psd in the editor `editorId` (one of `editors`) and brings each save back as one revision of
+    // the Head. False, with `error` in words, when it could not be started.
+    Q_INVOKABLE bool startEditIn(const QString &editorId);
+    // Ends the session of this canvas; its file stays.
+    Q_INVOKABLE void stopEditIn();
+    // The answer to the question of a save: "picture" (the editor's merged picture as one layer), "layers" (without what is lost) or
+    // "keep" (keep editing).
+    Q_INVOKABLE void answerEditIn(const QString &choice);
+    // The sessions this view uses (the app's own by default; a test gives its own).
+    void setEditIn(EditInSessions *sessions);
+
 signals:
     void followChanged();
     void choicesChanged();
@@ -295,6 +316,7 @@ signals:
     void layersChanged();
     void maskChanged();
     void transformChanged();
+    void editInChanged();
 
 private:
     // Stores the edit on the shown head and moves the view to it, with `select` as the selection there.
@@ -330,6 +352,7 @@ private:
     void rebuild();
     void updateRegion();
     void watch();
+    void editInLanded(const QString &root, const QString &canvas, const QString &notice, bool moved);
 
     WidgetEdit *m_edits = nullptr;
     QString m_follow;
@@ -363,6 +386,7 @@ private:
     QUrl m_xImage, m_xBase; // its original, and the canvas without it
     double m_xOpacity = 1;
     QString m_xOf;          // the revision they were made for
+    EditInSessions *m_editIn = nullptr;
     QPointer<MaskLayer> m_maskLayer;
     int m_maskTarget = -1;
     QString m_maskOf; // the revision whose mask `m_maskLayer` holds

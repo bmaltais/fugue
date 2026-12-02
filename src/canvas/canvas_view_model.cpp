@@ -36,6 +36,8 @@ QVariantMap choice(const QVariantMap &row) {
 } // namespace
 
 CanvasViewModel::CanvasViewModel(QObject *parent) : CanvasHistory(parent) {
+    setEditIn(&EditInSessions::shared());
+    connect(this, &CanvasHistory::canvasChanged, this, &CanvasViewModel::editInChanged);
     // A burst of file events (a revision is several files) is one refresh.
     m_settle.setSingleShot(true);
     m_settle.setInterval(120);
@@ -91,6 +93,8 @@ void CanvasViewModel::refresh() {
         for (const QVariant &row : std::as_const(m_layers))
             namesBefore << row.toMap().value("name").toString();
     reload();
+    if (EditInSession *session = m_editIn->find(storeRoot(), canvasId()))
+        session->headMoved(); // a question being asked says again whether the canvas moved on
     if (onHead && !m_head.isEmpty() && revisionB() != m_head)
         select(m_head); // a view on the head goes on to the new one
     // Moved by something else (this view's own accept, edits, undo and redo reload at once, so the watch finds no move):

@@ -127,6 +127,7 @@ QList<Row> defaultRows() {
         {"canvas-view.batch", QT_TRANSLATE_NOOP("Command", "Run a canvas action over every picture of a folder and save the results to another folder"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Batch…")},
         {"canvas-view.export-options", QT_TRANSLATE_NOOP("Command", "Export the shown revision as one picture with a format, quality, size and background, and a preview"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Export with quality and scale…")},
         {"canvas-view.export-layers", QT_TRANSLATE_NOOP("Command", "Export each layer of the shown revision as a picture file in a folder"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Export layers as files…")},
+        {"canvas-view.edit-in", QT_TRANSLATE_NOOP("Command", "Open the shown revision as a .psd in an installed image editor; each save comes back as one new revision"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Edit in")},
         {"canvas-view.rename", QT_TRANSLATE_NOOP("Command", "Rename the canvas"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Rename canvas…")},
         {"canvas-view.duplicate", QT_TRANSLATE_NOOP("Command", "Duplicate the canvas with its whole history"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Duplicate canvas")},
         {"canvas-view.clear", QT_TRANSLATE_NOOP("Command", "Clear the canvas: one undoable step that leaves one empty layer"), {}, {}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Clear canvas…")},

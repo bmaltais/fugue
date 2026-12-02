@@ -166,7 +166,9 @@ QVariantList canvasView() {
                  submenu(QT_TRANSLATE_NOOP("Menu", "&Automate"), {command("canvas-view.batch")}), separator(),
                  command("canvas-view.rename"), command("canvas-view.duplicate"),
                  planned(QT_TRANSLATE_NOOP("Menu", "Canvas size…"), 240),
-                 planned(QT_TRANSLATE_NOOP("Menu", "Edit in an external editor…"), 215), separator(),
+                 // One row per installed editor that opens a Photoshop file, put in by the view (CanvasView.qml menuItems): the
+                 // editor's name in a submenu, or "Edit in <name>" when there is one; none: left out (#847).
+                 submenu(QT_TRANSLATE_NOOP("Menu", "Edit &in"), {command("canvas-view.edit-in")}), separator(),
                  command("canvas-view.clear"), danger("canvas-view.delete"), separator(), command("canvas-view.close")}),
         submenu(QT_TRANSLATE_NOOP("Menu", "&Edit"),
                 {command("canvas-view.undo"), command("canvas-view.redo"), separator(),
