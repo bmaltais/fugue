@@ -206,6 +206,7 @@ Popup {
                         }
                         KitChip {
                             objectName: "modelSetupSearchAgain"
+                            x: LayoutMirroring.enabled ? parent.width - width : 0
                             look: sheet.look
                             bordered: true
                             text: qsTr("Search again")
@@ -348,6 +349,7 @@ Popup {
                     KitChip {
                         id: addFolder
                         objectName: "modelSetupAdd"
+                        x: LayoutMirroring.enabled ? rows.width - width : 0 // a Column does not mirror: at the start edge right to left too
                         look: sheet.look
                         bordered: true
                         text: qsTr("Add a folder…")
