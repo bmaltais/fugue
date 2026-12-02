@@ -287,6 +287,44 @@ private slots:
         QTRY_VERIFY(!r.find("runOnPopover")->property("opened").toBool());
     }
 
+    // A "Not on the default" row reads node, then an arrow to where it runs: right to left the row mirrors and the arrow points left, towards it.
+    void theDifferingRowsArrowPointsFromTheNodeToWhereItRuns_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void theDifferingRowsArrowPointsFromTheNodeToWhereItRuns() {
+        QFETCH(bool, mirrored);
+        Rig r("", defaultOnPod);
+        QVERIFY(r.app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft); // after open: the window's translator sets it from the language
+        QTRY_VERIFY(!r.runOn->asking());
+        QQuickItem *summary = nullptr;
+        QTRY_VERIFY((summary = r.itemNamed("runToolbarRunOn")));
+        QMetaObject::invokeMethod(summary, "show");
+        QList<QQuickItem *> rows;
+        QTRY_VERIFY(!(rows = r.itemsNamed("runOnDifferingRow")).isEmpty());
+        QQuickItem *arrow = nullptr, *title = nullptr, *where = nullptr;
+        const QVariantMap row = rows.first()->property("modelData").toMap(); // title: the node's, text: where it runs
+        for (QQuickItem *child : rows.first()->findChildren<QQuickItem *>()) {
+            const QString name = child->property("name").toString();
+            if (name.startsWith("chevron-"))
+                arrow = child;
+            else if (child->property("text").toString() == row.value("text").toString())
+                where = child;
+            else if (child->property("text").toString() == row.value("title").toString())
+                title = child;
+        }
+        QVERIFY(arrow && title && where);
+        QCOMPARE(arrow->property("name").toString(), QString(mirrored ? "chevron-left" : "chevron-right"));
+        const auto centre = [](QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, 0)).x(); };
+        // The node, the arrow, where it runs: from the start edge, and the arrow points the way the row reads.
+        QTRY_VERIFY(mirrored ? centre(title) > centre(arrow) && centre(arrow) > centre(where) // the popover lays out as it opens
+                             : centre(title) < centre(arrow) && centre(arrow) < centre(where));
+    }
+
     void theMarkShowsOnEveryNodeAProviderServesAndPillsOnlyTheOnesThatDiffer() {
         Rig r("", plainLocal);
         QVERIFY(r.app.open());
