@@ -3598,7 +3598,9 @@ run worker, prints the run id and returns; `--wait` stays attached and streams e
   instance is still a lane (a RunPod instance or a paired helper on another machine): one that has become this computer, another kind of
   instance, or is gone ends with `placed_elsewhere` before anything runs. A lane's worker does not ask ssh hosts to hash the files kept
   for them, and its scheduler does not ask one to describe itself (it never uses one, and either starts the host's session). Documented limits: an older Fugue lists plain files of `queue/` only, so it never sees
-  a lane's run (it cannot end it as dead), but its `runs events --follow` or `cancel` on a lane run ends that run as failed, and its `cache clear` sees only the engine lock (a clear of results can then take files from a lane run: the store lock is the new
+  a lane's run (it cannot end it as dead), but its `runs events --follow` or `cancel` on a lane run ends that run as failed, its start
+  of a worker (`sweepLive`) removes the `live.jsonl` of a lane run it does not see (the run goes on; a `--follow` of it then reads the
+  run's folder only), and its `cache clear` sees only the engine lock (a clear of results can then take files from a lane run: the store lock is the new
   Fugue's); and two CLI runs of one workflow in two lanes are not ordered.
 - The queue is shared by the window and all workers, because they share the GPU. It is a folder,
   `~/.local/state/fugue/queue/`, with one small file per waiting or active run, named so that
