@@ -14,6 +14,8 @@ namespace {
 struct ActionWords {
     const char *name;
     const char *label;
+    const char *promptLabel = nullptr;   // an action whose prompt is not "what to put in the selection" says what it is
+    const char *promptBlocker = nullptr;
 };
 constexpr ActionWords kActions[] = {
     {"fill", QT_TRANSLATE_NOOP("PhotoCraft", "Generative fill")},
@@ -21,6 +23,8 @@ constexpr ActionWords kActions[] = {
     {"expand", QT_TRANSLATE_NOOP("PhotoCraft", "Expand")},
     {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale")},
     {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background")},
+    {"create", QT_TRANSLATE_NOOP("PhotoCraft", "Create"), QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture"),
+     QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture.")},
 };
 
 struct InputWords {
@@ -33,6 +37,8 @@ constexpr InputWords kInputs[] = {
     {"scale", QT_TRANSLATE_NOOP("PhotoCraft", "Scale")},
     {"method", QT_TRANSLATE_NOOP("PhotoCraft", "Method")},
     {"repaint_margin", QT_TRANSLATE_NOOP("PhotoCraft", "Repaint margin")}, // the name of Fugue's own input: the Canvas task bar's Advanced popover says it too
+    {"size", QT_TRANSLATE_NOOP("PhotoCraft", "Size")},
+    {"result_as", QT_TRANSLATE_NOOP("PhotoCraft", "Result as")},
 };
 
 struct ChoiceWords {
@@ -53,6 +59,11 @@ constexpr ChoiceWords kChoices[] = {
     {"scale", "4x", QT_TRANSLATE_NOOP("PhotoCraft", "4×"), QT_TRANSLATE_NOOP("PhotoCraft", "4×")},
     {"method", "fast", QT_TRANSLATE_NOOP("PhotoCraft", "Fast"), QT_TRANSLATE_NOOP("PhotoCraft", "fast")},
     {"method", "best", QT_TRANSLATE_NOOP("PhotoCraft", "Best detail"), QT_TRANSLATE_NOOP("PhotoCraft", "best detail")},
+    {"size", "square", QT_TRANSLATE_NOOP("PhotoCraft", "Square"), QT_TRANSLATE_NOOP("PhotoCraft", "square")},
+    {"size", "landscape", QT_TRANSLATE_NOOP("PhotoCraft", "Landscape"), QT_TRANSLATE_NOOP("PhotoCraft", "landscape")},
+    {"size", "portrait", QT_TRANSLATE_NOOP("PhotoCraft", "Portrait"), QT_TRANSLATE_NOOP("PhotoCraft", "portrait")},
+    {"result_as", "image", QT_TRANSLATE_NOOP("PhotoCraft", "New image"), QT_TRANSLATE_NOOP("PhotoCraft", "a new image")},
+    {"result_as", "layer", QT_TRANSLATE_NOOP("PhotoCraft", "Layer in this image"), QT_TRANSLATE_NOOP("PhotoCraft", "a layer")},
 };
 
 QString said(const char *text) { return QCoreApplication::translate("PhotoCraft", text); }
@@ -84,6 +95,10 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
         ShownAction shown;
         shown.row = row;
         shown.label = said(words->label);
+        if (words->promptLabel)
+            shown.promptLabel = said(words->promptLabel);
+        if (words->promptBlocker)
+            shown.promptBlocker = said(words->promptBlocker);
         for (const ActionInput &input : row.inputs) {
             const InputWords *label = nullptr;
             for (const InputWords &candidate : kInputs)
@@ -115,6 +130,7 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
                 if (choice.value == input.def)
                     made.def = input.def;
             made.fugueActions = input.fugueActions;
+            made.results = input.results;
             if (!input.follows.isEmpty())
                 for (auto it = input.choicesBy.cbegin(); it != input.choicesBy.cend(); ++it) {
                     QList<ShownChoice> offered;

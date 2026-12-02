@@ -29,6 +29,28 @@ RouteRect clamped(const RouteRect &r, int width, int height) {
     return {left, top, right - left, bottom - top};
 }
 
+bool linksTo(const InputValue &value, const PortRef &output) {
+    if (value.kind() == InputValue::Kind::Link)
+        return value.from() == output;
+    if (value.kind() == InputValue::Kind::List) {
+        const QList<InputValue> items = value.items();
+        return std::any_of(items.cbegin(), items.cend(), [&](const InputValue &item) { return linksTo(item, output); });
+    }
+    return false;
+}
+
+// Whether a node reads the picture of the Region that takes the selection. The router's room round the selection and its scale are for an
+// action that redraws what is there (Generative fill, Harmonize); one that only takes the box (Create layer: a new picture fitted to it) keeps
+// the Region's own padding and scale.
+bool readsTheArea(const Document &document, const QString &region) {
+    const PortRef image{region, QStringLiteral("image")};
+    for (const Node &node : document.graph.nodes)
+        for (const InputValue &value : node.inputs)
+            if (linksTo(value, image))
+                return true;
+    return false;
+}
+
 } // namespace
 
 QVariantList packNeeds(const Document &document, const QList<CarriedPack> &carried, const Registry &registry) {
@@ -351,7 +373,9 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         if (const QString why = noPixelsReason(faces[size_t(at)]); !why.isEmpty())
             return makeError(QStringLiteral("input_invalid"), why);
     }
-    if (routed.action != RouteAction::None && !onLayer && !selects) {
+    // An action that does not read the picture under the selection (Create layer: a new picture in the selection's box, else the whole picture)
+    // wants the selection as it is, as a select action does: its Region keeps the workflow's own padding and scale.
+    if (routed.action != RouteAction::None && !onLayer && !selects && readsTheArea(entry.document, entry.graph.region)) {
         binding.padding = routed.padding;
         binding.scale = routed.scale;
     }

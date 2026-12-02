@@ -3404,5 +3404,21 @@
   "No image editor that opens a Photoshop file is installed.": "No image editor that opens a Photoshop file is installed.",
   "The layers cannot be brought back: %1": "The layers cannot be brought back: %1",
   "gio stopped with the code %1": "gio stopped with the code %1",
-  "The last save is larger than a canvas can take.": "The last save is larger than a canvas can take."
+  "The last save is larger than a canvas can take.": "The last save is larger than a canvas can take.",
+  "Describe the picture": "Describe the picture",
+  "Describe the picture.": "Describe the picture.",
+  "Landscape": "Landscape",
+  "Layer in this image": "Layer in this image",
+  "New image": "New image",
+  "Opened %n pictures in PhotoCraft · %1 s": {
+    "one": "Opened %n picture in PhotoCraft · %1 s",
+    "other": "Opened %n pictures in PhotoCraft · %1 s"
+  },
+  "Portrait": "Portrait",
+  "Result as": "Result as",
+  "a layer": "a layer",
+  "a new image": "a new image",
+  "landscape": "landscape",
+  "portrait": "portrait",
+  "square": "square"
 }

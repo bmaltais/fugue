@@ -73,7 +73,7 @@ bool sameVariations(const Variations &a, const Variations &b) {
 }
 
 bool sameResult(const FillResult &a, const FillResult &b) {
-    return a.outcome == b.outcome && a.settled == b.settled && a.keptCount == b.keptCount && a.keptIndex == b.keptIndex && sameVariations(a.variations, b.variations) && a.layer == b.layer && a.document == b.document && sameRequest(a.request, b.request) && a.reason == b.reason && a.savedTo == b.savedTo && a.seconds.out == b.seconds.out
+    return a.outcome == b.outcome && a.settled == b.settled && a.keptCount == b.keptCount && a.keptIndex == b.keptIndex && sameVariations(a.variations, b.variations) && a.layer == b.layer && a.document == b.document && a.documents == b.documents && sameRequest(a.request, b.request) && a.reason == b.reason && a.savedTo == b.savedTo && a.seconds.out == b.seconds.out
            && a.seconds.fugue == b.seconds.fugue && a.seconds.back == b.seconds.back;
 }
 

@@ -191,6 +191,7 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
         if (!selection.isString() || !prompt.isString() || !result.isString())
             return bad(QStringLiteral("needs a selection, a prompt and a result"));
         ActionRow row;
+        bool unknownResult = false; // a `results` word this version has no meaning for (below)
         row.name = name.toString();
         row.fugueAction = fugueAction.toString();
         row.seed = seed.toBool();
@@ -224,6 +225,24 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
                     if (!it.value().isString() || it.value().toString().isEmpty())
                         return bad(QStringLiteral("has a fugue_actions entry that is not an action name"));
                     made.fugueActions.insert(it.key(), it.value().toString());
+                }
+            }
+            // How each choice answers (Create's Result as): a word this version has no meaning for leaves the row out, as for `result`.
+            const QJsonValue resultsValue = input.value(QLatin1String("results"));
+            if (!resultsValue.isUndefined() && !resultsValue.isNull()) {
+                if (!resultsValue.isObject())
+                    return bad(QStringLiteral("has an input whose results is not an object"));
+                const QJsonObject byChoice = resultsValue.toObject();
+                for (auto it = byChoice.begin(); it != byChoice.end(); ++it) {
+                    const QString word = it.value().toString();
+                    if (word == QLatin1String("layer"))
+                        made.results.insert(it.key(), ResultKind::Layer);
+                    else if (word == QLatin1String("grow"))
+                        made.results.insert(it.key(), ResultKind::Grow);
+                    else if (word == QLatin1String("document"))
+                        made.results.insert(it.key(), ResultKind::Document);
+                    else
+                        unknownResult = true;
                 }
             }
             const QJsonValue dependsValue = input.value(QLatin1String("depends_on"));
@@ -272,7 +291,7 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
         const auto needPrompt = needOf(prompt);
         const QString resultWord = result.toString();
         const bool knownResult = resultWord == QLatin1String("layer") || resultWord == QLatin1String("grow") || resultWord == QLatin1String("document");
-        if (!needSelection || !needPrompt || !knownResult)
+        if (!needSelection || !needPrompt || !knownResult || unknownResult)
             continue;
         row.selection = *needSelection;
         row.prompt = *needPrompt;
@@ -357,6 +376,9 @@ FillLine parseFillLine(const QByteArray &line) {
         result.outcome = Outcome::Done;
         result.layer = object->value(QLatin1String("layer")).toString();
         result.document = object->value(QLatin1String("document")).toString();
+        // Variations that are a document each (Create): how many pictures were opened.
+        if (const QJsonValue documents = object->value(QLatin1String("documents")); documents.isArray() && documents.toArray().size() > 1)
+            result.documents = int(documents.toArray().size());
         const QJsonObject seconds = object->value(QLatin1String("seconds")).toObject();
         result.seconds = {seconds.value(QLatin1String("out")).toDouble(), seconds.value(QLatin1String("fugue")).toDouble(),
                           seconds.value(QLatin1String("back")).toDouble()};

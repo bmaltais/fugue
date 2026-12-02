@@ -31,6 +31,8 @@ namespace fugue::photocraft {
 //  - `numeric`, `low` and `high` (the companion's `range`): a whole number from `low` to `high` instead of a choice (Repaint margin, 0 to 50 percent);
 //    `choices` is then empty, so an older panel that does not know `range` finds an input it has no words for and leaves it out.
 //  - `advanced`: the companion says a program should show it apart from the everyday inputs (the panel's Advanced fold).
+//  - `results`: how each choice answers (`layer`, `grow` or `document`), for an input that picks the result (Create's Result as). The row's `result`
+//    is the default choice's; a panel that does not know `results` words the run by the row's.
 struct ActionInput {
     QString name;
     QStringList choices;
@@ -40,6 +42,7 @@ struct ActionInput {
     int high = 0;
     bool advanced = false;
     QMap<QString, QString> fugueActions;
+    QMap<QString, ResultKind> results;
     QString follows;
     QMap<QString, QStringList> choicesBy;
 };
@@ -76,6 +79,7 @@ struct ShownInput {
     int high = 0;
     bool advanced = false;      // shown under the Advanced fold
     QMap<QString, QString> fugueActions;               // choice -> the Fugue action it runs (a method); empty for any other input
+    QMap<QString, ResultKind> results;                 // choice -> how the run answers (Result as); empty for any other input
     QString follows;                                   // the input whose value picks the choices below; empty: always `choices`
     QMap<QString, QList<ShownChoice>> choicesBy;       // that input's value -> the choices to show (only those Fugue has words for)
 };
@@ -84,6 +88,8 @@ struct ShownInput {
 struct ShownAction {
     ActionRow row;
     QString label; // "Generative fill", "Remove background": the picker's text and the models' sentence
+    QString promptLabel;   // what the prompt field says it is for, when this action has words of its own; empty: the generic ones
+    QString promptBlocker; // and the sentence that says the prompt is missing
     QList<ShownInput> inputs;
 };
 

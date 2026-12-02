@@ -12,9 +12,10 @@
 //   - planAct(): everything Generate does before it queues: the rectangle held in the canvas, Expand's growth of the canvas
 //     (one revision, with the new area pre-filled), the router's padding and scale, the layer role's layer, the prompt, the
 //     seeds of Count N (variations 2 to N hidden, "(n of N)" after the layer's name), and the bound copy of the workflow of
-//     each run. A select action that is `optional` takes the rectangle and the stored selection it is given and looks only there (the
-//     Region keeps the workflow's own padding and scale, the router does not decide for it), and the whole picture without them;
-//     `ActPlan::inArea` says which, so "Nothing matched" can name the area (canvas_act_outcome.h).
+//     each run. An action that is `optional` takes the rectangle and the stored selection it is given and looks only there, and the whole
+//     picture without them; `ActPlan::inArea` says which, so "Nothing matched" can name the area (canvas_act_outcome.h). The router decides the
+//     Region's padding and scale only for an action that reads the picture under the selection (Region's image: a fill, Harmonize); a select
+//     action, a layer role's and one that only takes the box (Create layer) keep the workflow's own.
 //   - a select action that takes a click (ActionGraph::points, #238) is given `ActRequest::include`, whole pixels of the shown canvas, and/or `box`,
 //     two corners that are edges of a rectangle, checked once into a PointPrompt (`act_refused` with the words "Click an object on the picture
 //     first.", "The point 5000,20 is outside the canvas (4096 x 2160)."); one that takes no click refuses both, and a click role's key in `values`
