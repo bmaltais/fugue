@@ -203,7 +203,7 @@ private slots:
         QByteArray text = nodes;
         text.chop(1);
         const RunFolder folder = bench.world.folder();
-        Run running(bench.world.graph("{" + text + "}"), folder, bench.world.environment(), Bench2::allowed());
+        Run running(bench.world.graph("{" + text + "}"), folder, bench.world.environment(), bench.allowed());
         running.start();
         QTRY_VERIFY(!bench.cloud->jobs().isEmpty());
         running.cancel();
@@ -283,7 +283,7 @@ private slots:
         QByteArray text = nodes;
         text.chop(1);
         const RunFolder folder = bench.world.folder();
-        Run running(bench.world.graph("{" + text + "}"), folder, bench.world.environment(), Bench2::allowed());
+        Run running(bench.world.graph("{" + text + "}"), folder, bench.world.environment(), bench.allowed());
         running.start();
         QString first;
         QTRY_VERIFY((first = bench.cloud->jobs().value(0)) != QString());

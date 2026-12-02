@@ -170,17 +170,21 @@ public:
                    [](const NodeContext &) -> Result<Values> { return Values{{"items", Value::list({Value("a"), Value("b"), Value("c")})}}; });
     }
 
-    // The run may send to the paid service (8.2): the person allowed it.
-    static RunOptions allowed() {
+    // The run may send to the paid service (8.2): the person allowed it. Its month's ledger is the test's own (in the world's folder): a run that
+    // used the state folder's would leave a ledger in the test's home, to count in the next run of the test (#403 part 4).
+    RunOptions allowed() const {
         RunOptions options;
         options.remoteAllowed.insert(QStringLiteral("cloud"));
+        options.spendPath = ledgerFile();
         return options;
     }
+    QString ledgerFile() const { return world.dir.filePath("spend.json"); }
 
     using Answer = std::function<void(FakeProvider &, const QString &job, int index)>;
 
     // Runs the graph to its end, answering each job as it is sent.
-    Finished run(const QByteArray &nodes, const Answer &answer, const RunOptions &options = allowed()) {
+    Finished run(const QByteArray &nodes, const Answer &answer) { return run(nodes, answer, allowed()); }
+    Finished run(const QByteArray &nodes, const Answer &answer, const RunOptions &options) {
         QByteArray text = nodes;
         text.chop(1);
         const CompiledGraph graph = world.graph("{" + text + "}");

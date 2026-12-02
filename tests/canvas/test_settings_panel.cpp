@@ -216,10 +216,16 @@ class TestSettingsPanel : public QObject {
 private slots:
     void initTestCase() {
         qputenv("XDG_CONFIG_HOME", m_config.filePath("config").toUtf8());
+        // The state folder is the test's own too, gone with it: the month's spend ledger (#403 part 4) is kept there, and one left in ctest's
+        // home by an earlier run made "$1.20 spent" read "$4.80" the second time.
+        qputenv("XDG_STATE_HOME", m_config.filePath("state").toUtf8());
     }
 
-    // The size a window of an earlier test was left at is not this one's (the window remembers its size, #748).
-    void init() { QFile::remove(fugue::stateDir() + "/settings-window.json"); }
+    // The size a window of an earlier test was left at is not this one's (the window remembers its size, #748), nor the spend of an earlier test.
+    void init() {
+        QFile::remove(fugue::stateDir() + "/settings-window.json");
+        QFile::remove(fugue::SpendLedger::defaultPath());
+    }
 
     // The window by keys alone (#464, the owner's keyboard rule): opening puts the focus on the current page, Tab walks the page list and
     // then the page's controls in reading order, Space flips a switch, Escape closes it and the main window keeps its focus item.

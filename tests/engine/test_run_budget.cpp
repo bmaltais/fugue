@@ -31,13 +31,11 @@ public:
             world.providers.last().instance.settings.insert("monthly_budget_usd", double(*budget) / double(kNanoPerUsd));
     }
 
-    QString ledgerFile() const { return world.dir.filePath("spend.json"); }
     SpendLedger ledger() { return SpendLedger(ledgerFile(), [this] { return world.clock.now(); }); }
     Spend spend() { return ledger().spend("cloud"); }
 
     RunOptions options(const QSet<QString> &over = {}) const {
         RunOptions run = allowed();
-        run.spendPath = ledgerFile();
         run.overBudget = over;
         return run;
     }
