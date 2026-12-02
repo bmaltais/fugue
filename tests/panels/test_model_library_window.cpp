@@ -677,6 +677,39 @@ private slots:
         shot("narrow");
     }
 
+    // The pictures (FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>]): the row menu of a host's file that can
+    // open its folder (Open folder on) and of one that cannot (off, drawn off, with its note). Skips without the folder.
+    void theOpenFolderMenuPictures() {
+        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to take the pictures.");
+        const QString theme = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", theme);
+        Library library(Look{theme, 12});
+        library.addHost("gx10", {"diffusion_models/reached.gguf"}, "fugue-helper", "/home/b/fugue-cache", "gx10-f5f4");
+        library.addHost("plain", {"diffusion_models/unreached.gguf"}, "fugue-helper", "/m");
+        library.app.modelBrowser.setOpenHostFolder([](const QUrl &) {});
+        QVERIFY(library.open());
+        App &app = library.app;
+        for (const auto &[name, picture] : {std::pair{QString("reached.gguf"), QString("menu-reached")}, std::pair{QString("unreached.gguf"), QString("menu-unreached")}}) {
+            QString key;
+            for (const fugue::BrowserFile &each : app.modelBrowser.hostOnly())
+                if (each.model.name == name)
+                    key = each.key();
+            QVERIFY(!key.isEmpty());
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, library.rowPoint(key));
+            library.list()->forceActiveFocus();
+            app.key(Qt::Key_Menu);
+            QObject *menu = nullptr;
+            QTRY_VERIFY((menu = app.window->findChild<QObject *>("modelLibraryMenu")) && menu->property("opened").toBool());
+            QTest::qWait(250);
+            app.window->grabWindow();
+            QVERIFY(test_support::grab(app.window).save(QString::fromLocal8Bit(dir) + "/" + tag + "-" + picture + ".png"));
+            app.key(Qt::Key_Escape);
+            QTRY_VERIFY(!app.window->findChild<QObject *>("modelLibraryMenu"));
+        }
+    }
+
     // Open folder on a host's file Fugue can reach by ssh: the button and the menu row open its folder over sftp; one it cannot reach has
     // both off, drawn off, and saying what is missing.
     void openFolderOnAHostsFileOpensItOverSftpOrSaysWhatIsMissing() {
