@@ -295,7 +295,7 @@ private:
             const Result<vips::VImage> decoded = image.image();
             if (!decoded)
                 return decoded.errors();
-            shrunk = decoded->thumbnail_image(kLongestSide, options());
+            shrunk = eightBitIfWorking(decoded.value()).thumbnail_image(kLongestSide, options());
         }
         shrunk = shrunk.colourspace(VIPS_INTERPRETATION_sRGB);
         if (shrunk.bands() > 3)

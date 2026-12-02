@@ -124,7 +124,7 @@ public:
             const Result<vips::VImage> source = context.input(QStringLiteral("image")).media().image();
             if (!source)
                 return source.errors();
-            if (const vips::VImage original = source.value(); hasAlpha(original)) {
+            if (const vips::VImage original = eightBitIfWorking(source.value()); hasAlpha(original)) {
                 const vips::VImage alpha = original.extract_band(original.bands() - 1)
                                                .cast(VIPS_FORMAT_FLOAT)
                                                .resize(double(upscaled.width()) / original.width(),
@@ -155,7 +155,7 @@ private:
             const Result<vips::VImage> decoded = image.image();
             if (!decoded)
                 return decoded.errors();
-            vips::VImage rgb = decoded->autorot().colourspace(VIPS_INTERPRETATION_sRGB);
+            vips::VImage rgb = eightBitIfWorking(decoded.value()).autorot().colourspace(VIPS_INTERPRETATION_sRGB);
             if (hasAlpha(rgb))
                 rgb = rgb.flatten();
             if (rgb.bands() > 3)

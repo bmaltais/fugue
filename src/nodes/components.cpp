@@ -490,7 +490,7 @@ Result<QString> readable(const MediaHandle &image, const QString &converted) {
         const Result<vips::VImage> decoded = image.image();
         if (!decoded)
             return decoded.errors();
-        vips::VImage rgb = decoded->autorot().colourspace(VIPS_INTERPRETATION_sRGB);
+        vips::VImage rgb = eightBitIfWorking(decoded.value()).autorot().colourspace(VIPS_INTERPRETATION_sRGB);
         if (rgb.bands() > 3)
             rgb = rgb.extract_band(0, vips::VImage::option()->set("n", 3));
         rgb.cast(VIPS_FORMAT_UCHAR).write_to_file(QFile::encodeName(converted).constData());

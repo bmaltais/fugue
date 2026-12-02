@@ -4,6 +4,8 @@
 
 #include <vips/vips8>
 
+#include "engine/vips.h"
+
 namespace fugue::nodes {
 
 Result<QString> coverToFile(const MediaHandle &image, QSize size, const QString &path) {
@@ -17,7 +19,7 @@ Result<QString> coverToFile(const MediaHandle &image, QSize size, const QString 
         const Result<vips::VImage> decoded = image.image();
         if (!decoded)
             return decoded.errors();
-        fitted = decoded->thumbnail_image(size.width(), options());
+        fitted = eightBitIfWorking(decoded.value()).thumbnail_image(size.width(), options());
     }
     fitted = fitted.colourspace(VIPS_INTERPRETATION_sRGB);
     if (fitted.bands() > 3)
