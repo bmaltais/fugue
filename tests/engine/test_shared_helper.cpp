@@ -1,6 +1,8 @@
 // The helper of the command line that stays after the call (spec 8.10, engine/shared_helper.h): the next call finds it by its socket
 // and its models are still loaded; two calls at once start one; a socket nobody listens on is replaced; a scratch home or another build
-// never reaches it; a cancel leaves it up; it ends itself after the idle timeout.
+// never reaches it (nor does a call with another GPU); a cancel leaves it up; it ends itself after the idle timeout, and after a job its
+// client left that does not stop; a socket a live helper owns is never removed; a call that meets a helper in the instant it ends is
+// sent again; a process that does not share (the window) ends the shared helpers before it starts its own.
 //
 // Seam: HelperProvider, as a command-line process has it (setSharedWithNextCommand), against the fake helper in its socket mode
 // (tests/helper_support/fake_fugue_helper.cpp). A provider that is destroyed is the process that ends: the shared helper outlives it.
@@ -11,6 +13,7 @@
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLocalServer>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -19,11 +22,15 @@
 #include <memory>
 #include <thread>
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include "../test_paths.h"
+#include "../test_shard.h"
 #include "engine/gpu_memory.h"
 #include "engine/helper_provider.h"
 #include "engine/shared_helper.h"
@@ -142,6 +149,10 @@ private slots:
     // No helper of a test outlives it, whatever the test did, and none of its sockets (nor a dying one's) is found by the next.
     void cleanup() {
         qunsetenv("FUGUE_HOME");
+        qunsetenv("CUDA_VISIBLE_DEVICES");
+        qunsetenv("FAKE_HELPER_VANISH_ONCE");
+        qunsetenv("FAKE_HELPER_STUCK_MS");
+        HelperProvider::setSharedWithNextCommand(true);
         for (const qint64 pid : startedPids())
             if (processRuns(pid))
                 ::kill(pid_t(pid), SIGKILL);
@@ -380,6 +391,184 @@ private slots:
         QCOMPARE(starts().size(), 2);
     }
 
+    // Another GPU is another helper: what chooses the device or the backend is part of the key (a call with CUDA_VISIBLE_DEVICES=1
+    // never reaches the helper the first call started on GPU 0), and the helper starts in the socket's folder, not in the call's.
+    void anotherGpuIsAnotherHelperAndItStartsInTheSocketsFolder() {
+        const QString program = fugueFakeHelper();
+        const QString plain = sharedHelperPlace(program).socket;
+        QSet<QString> seen{plain};
+        for (const char *const *name = kBackendVariables; *name; ++name) {
+            qputenv(*name, "1");
+            const QString place = sharedHelperPlace(program).socket;
+            QVERIFY2(!seen.contains(place), *name);
+            seen.insert(place);
+            qputenv(*name, ""); // set but empty ("no device") is another helper than none, and than "1"
+            const QString empty = sharedHelperPlace(program).socket;
+            QVERIFY2(!seen.contains(empty), *name);
+            seen.insert(empty);
+            qunsetenv(*name);
+            QCOMPARE(sharedHelperPlace(program).socket, plain);
+        }
+        // Live: two GPUs, two helpers, each started in the folder of the sockets.
+        auto first = provider();
+        QCOMPARE(run(*first, job()).state, QStringLiteral("done"));
+        qputenv("CUDA_VISIBLE_DEVICES", "1");
+        auto second = provider();
+        QCOMPARE(run(*second, job()).state, QStringLiteral("done"));
+        QCOMPARE(starts().size(), 2);
+        QVERIFY(startedPids().at(0) != startedPids().at(1));
+        QCOMPARE(lines(m_log).filter(QRegularExpression("^cwd ")),
+                 (QStringList{"cwd " + QFileInfo(m_runtime).canonicalFilePath() + "/fugue-helper", "cwd " + QFileInfo(m_runtime).canonicalFilePath() + "/fugue-helper"}));
+    }
+
+    // A socket nobody answers is not removed while a helper holds its lifetime lock: that helper is slow to listen (or the machine was
+    // busy for the one second the connect waits), and removing its socket would leave it running where no call can find it, and a second
+    // helper loading the models beside it. It is waited for; and the file goes as soon as no helper holds the lock.
+    void aSlowLiveHelperKeepsItsSocket() {
+        const SharedHelperPlace place = sharedHelperPlace(fugueFakeHelper());
+        QVERIFY2(place.problem.isEmpty(), qPrintable(place.problem));
+        const int life = ::open(QFile::encodeName(place.live).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        QVERIFY(life >= 0);
+        QCOMPARE(::flock(life, LOCK_EX | LOCK_NB), 0); // a helper that serves
+        const int bound = ::socket(AF_UNIX, SOCK_STREAM, 0); // its socket, not listening yet: a connect is refused
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        std::strncpy(address.sun_path, QFile::encodeName(place.socket).constData(), sizeof address.sun_path - 1);
+        QCOMPARE(::bind(bound, reinterpret_cast<sockaddr *>(&address), sizeof address), 0);
+        struct stat before {};
+        QCOMPARE(::stat(QFile::encodeName(place.socket).constData(), &before), 0);
+
+        QLocalSocket socket;
+        const QString why = connectSharedHelper(socket, fugueFakeHelper(), 30, 250);
+        QVERIFY2(why.contains("a helper serves it"), qPrintable(why));
+        QCOMPARE(starts().size(), 0); // none was started beside it
+        struct stat after {};
+        QCOMPARE(::stat(QFile::encodeName(place.socket).constData(), &after), 0); // and its socket is the one it bound
+        QCOMPARE(after.st_ino, before.st_ino);
+
+        ::close(bound); // it is gone: its lock goes with it
+        ::close(life);
+        QVERIFY2(connectSharedHelper(socket, fugueFakeHelper(), 30).isEmpty(), "the stale socket is replaced");
+        QCOMPARE(starts().size(), 1);
+    }
+
+    // The window (a process that does not share) starts its helper as a child, and the shared helper an earlier command-line call left
+    // would still hold its models on the card while that one loads: it is ended first, and the call returns once its process is gone.
+    // Every home's shared helper of the backend goes (the card is one). Without this a big run fails out_of_memory for the minutes a
+    // helper idles.
+    void aProcessThatDoesNotShareEndsTheSharedHelpersBeforeItsOwn() {
+        HelperProvider::setSharedWithNextCommand(true);
+        {
+            auto here = provider();
+            QCOMPARE(run(*here, job()).state, QStringLiteral("done"));
+            qputenv("FUGUE_HOME", m_dir.filePath("scratch").toLocal8Bit());
+            auto there = provider();
+            QCOMPARE(run(*there, job()).state, QStringLiteral("done"));
+            qunsetenv("FUGUE_HOME");
+        } // the command-line calls have ended; their helpers stay, warm
+        const QList<qint64> shared = startedPids();
+        QCOMPARE(shared.size(), 2);
+        for (const qint64 pid : shared)
+            QVERIFY(processRuns(pid));
+        HelperProvider::setSharedWithNextCommand(false); // the window
+        auto window = provider();
+        QCOMPARE(run(*window, job()).state, QStringLiteral("done"));
+        for (const qint64 pid : shared)
+            QVERIFY(!processRuns(pid)); // gone, memory and all
+        QCOMPARE(count("shutdown"), 2);
+        const QStringList all = lines(m_log);
+        qsizetype lastShutdown = -1, lastStart = -1;
+        for (qsizetype i = 0; i < all.size(); ++i) {
+            if (all.at(i) == QLatin1String("shutdown"))
+                lastShutdown = i;
+            if (all.at(i).startsWith(QLatin1String("start ")))
+                lastStart = i;
+        }
+        QCOMPARE(starts().size(), 3);
+        QVERIFY(lastShutdown >= 0 && lastShutdown < lastStart); // before its own helper was started
+        QVERIFY(window->pid() > 0 && !shared.contains(window->pid())); // and its helper is its child
+        QVERIFY(QDir(m_runtime + "/fugue-helper").entryList({"*.sock"}, QDir::Files | QDir::System).isEmpty());
+    }
+
+    // The same for a command-line call told not to share (FUGUE_HELPER_PER_PROCESS), and nothing is started for the check when no
+    // helper was ever shared.
+    void aCallThatIsToldNotToShareEndsTheSharedHelperToo() {
+        {
+            auto shared = provider();
+            QCOMPARE(run(*shared, job()).state, QStringLiteral("done"));
+        }
+        const qint64 sharedPid = startedPids().value(0);
+        QVERIFY(processRuns(sharedPid));
+        qputenv("FUGUE_HELPER_PER_PROCESS", "1");
+        auto own = provider();
+        QCOMPARE(run(*own, job()).state, QStringLiteral("done"));
+        qunsetenv("FUGUE_HELPER_PER_PROCESS");
+        QVERIFY(!processRuns(sharedPid));
+        QCOMPARE(starts().size(), 2);
+    }
+
+    // It never ends a helper a call is using, whatever the locks say: the helper serves one client at a time, and the answer to the
+    // ask is what says nobody's job is there. A busy helper is left running, its job untouched, and the process goes on with its own.
+    void aSharedHelperServingAClientIsLeftAlone() {
+        HelperProvider::setSharedWithNextCommand(true);
+        auto call = provider();
+        const Result<QString> submitted = await<QString>([&](Reply<QString> reply) { call->submit(job({{"hold", true}}), std::move(reply)); });
+        QVERIFY(submitted.ok());
+        QVERIFY(QTest::qWaitFor([&] { return call->pid() != 0; }));
+        const qint64 sharedPid = call->pid();
+        HelperProvider::setSharedWithNextCommand(false);
+        auto window = provider();
+        QCOMPARE(run(*window, job()).state, QStringLiteral("done")); // waits kGraceMs for the answer, then starts its own
+        QVERIFY(processRuns(sharedPid));
+        QCOMPARE(count("shutdown"), 0);
+        QCOMPARE(count("cancelled"), 0);
+        QCOMPARE(statusOf(*call, submitted.value()).state, QStringLiteral("running")); // its job was never touched
+        QVERIFY(await<QString>([&](Reply<QString> reply) { call->cancel(submitted.value(), std::move(reply)); }).ok());
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(*call, submitted.value()).state, QStringLiteral("cancelled"), 3000);
+    }
+
+    // A call that connects in the instant the helper ends (its idle exit) gets a closed connection with nothing said: the job is sent
+    // once more to a helper that is started again, and is not lost.
+    void aCallThatMeetsTheHelperAsItEndsIsSentAgain() {
+        qputenv("FAKE_HELPER_VANISH_ONCE", m_dir.filePath("vanished").toLocal8Bit());
+        auto call = provider();
+        const JobStatus status = run(*call, job());
+        QVERIFY2(status.state == QLatin1String("done"), qPrintable(status.state + " " + status.error.message));
+        QCOMPARE(count("vanished"), 1);
+        QCOMPARE(starts().size(), 2); // the second helper served it
+        QCOMPARE(count("job latent.sample"), 1);
+    }
+
+    // A job its client left that does not stop would hold every later call behind it, and keep the helper from its idle exit for good: the
+    // helper ends itself, and the next call starts another.
+    void aJobItsClientLeftThatNeverEndsEndsTheHelper() {
+        qputenv("FAKE_HELPER_STUCK_MS", "200");
+        {
+            auto left = provider();
+            const Result<QString> submitted =
+                await<QString>([&](Reply<QString> reply) { left->submit(job({{"hold", true}, {"ignore_cancel", true}}), std::move(reply)); });
+            QVERIFY(submitted.ok());
+            QTest::qWait(50);
+        } // its call ends with the job running
+        const qint64 pid = startedPids().value(0);
+        QTRY_VERIFY_WITH_TIMEOUT(!processRuns(pid), 3000);
+        QCOMPARE(count("stuck exit"), 1);
+        QVERIFY(!QFileInfo::exists(sharedHelperPlace(fugueFakeHelper()).socket));
+        auto next = provider();
+        QCOMPARE(run(*next, job()).state, QStringLiteral("done"));
+        QCOMPARE(starts().size(), 2);
+    }
+
+    // What a failed call quotes of the helper's log is what was said during that call, not the lines of the calls before it.
+    void aFailedCallQuotesOnlyItsOwnLines() {
+        auto call = provider();
+        QCOMPARE(run(*call, job({{"stderr", "noise from an earlier call"}})).state, QStringLiteral("done"));
+        const JobStatus failed = run(*call, job({{"crash", true}}));
+        QCOMPARE(failed.state, QStringLiteral("error"));
+        QVERIFY2(failed.error.message.contains("crashing as asked"), qPrintable(failed.error.message));
+        QVERIFY2(!failed.error.message.contains("noise from an earlier call"), qPrintable(failed.error.message));
+    }
+
     // A helper that cannot be shared (an older one, which does not take --socket) is a child, with a note: never a failed call.
     void aHelperThatCannotBeSharedFallsBackToAChild() {
         const QString older = m_dir.filePath("older-helper");
@@ -412,5 +601,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestSharedHelper)
+FUGUE_TEST_MAIN(TestSharedHelper, QCoreApplication)
 #include "test_shared_helper.moc"

@@ -177,8 +177,11 @@ private:
         QString peakWork;
     };
 
-    // Starts a helper; why not, when it failed at once.
+    // Starts a helper; why not, when it failed at once. A process that does not share first ends the shared helpers of this machine
+    // (engine/shared_helper.h retireSharedHelpers): their models would sit on the card the one it starts is about to fill.
     QString start();
+    // Whether this is the built-in helper (not a module of its own that speaks the protocol with a launch of its own).
+    bool builtinHelper() const;
     // The shared helper of the command line (engine/shared_helper.h): connected to, started first when none runs. Why not, empty when
     // connected; the caller then starts a helper of its own.
     QString startShared();
@@ -195,6 +198,10 @@ private:
     // Ends the helper, by force: the child is killed, the shared one is sent SIGKILL.
     void killHelper();
     void send(QJsonObject message, Answer answer);
+    // Sends a submit message and files the job under the helper's answer. A shared helper that ends in the instant after this call
+    // connected (its idle exit, a kill) closes the connection with nothing said: a submit sent over a connection that was lost before
+    // the helper said anything is sent once more, to a helper started again; any other failure is the job's.
+    void sendSubmit(QJsonObject message, std::optional<Job::Speed> speed, QString work, Reply<QString> reply, bool mayRetry);
     void readOutput(QIODevice *device);
     // One protocol line: a reply, or a status the helper sent unasked.
     void line(const QJsonObject &message);
@@ -234,6 +241,9 @@ private:
     QLocalSocket *m_socket = nullptr; // the shared helper, while connected (instead of m_process)
     qint64 m_peerPid = 0;             // its process id
     QString m_sharedLog;              // its log file: what its end says
+    qint64 m_sharedLogFrom = 0;       // the log's size when this provider connected: what is after it was said during this connection
+    bool m_heard = false;             // the shared helper has said something on this connection
+    int m_lostUnheardGeneration = -1; // the generation whose connection was lost before the helper said anything (a submit waiting on it is sent again)
     int m_generation = 0;
     int m_nextId = 0;
     QByteArray m_out;

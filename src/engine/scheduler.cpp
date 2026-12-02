@@ -2826,6 +2826,10 @@ private:
     // no model left on record, it is told to shut down, which gives the memory back for a
     // provider Fugue started (the helper, 8.10) and does nothing for one it did not.
     // A model on an instance with a job in flight is not dropped: its server is using it.
+    // Only this process's own models are known here. The shared helper an earlier command-line call left (spec 8.10) holds models this
+    // process has no key for: a provider that keeps its helper a child ends the shared ones itself as it starts its own
+    // (HelperProvider::start, engine/shared_helper.h retireSharedHelpers). The measurement of makeRoom before that still sees their memory
+    // as used, so it may drop a model of this process that it did not have to; it is loaded again, never an error.
     // Dropping one waits until its memory is back (a program or a helper that stops), so the
     // next measurement sees it.
     QString dropModel(const NodeRun &n) {

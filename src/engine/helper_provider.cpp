@@ -63,17 +63,22 @@ bool executable(const QString &path) {
 
 std::atomic<bool> g_sharedWithNextCommand{false};
 
-// Why the command line has no shared helper this time, said once per process and reason: the call goes on with a helper of its own.
-void noteNotShared(const QString &why) {
+// One line on stderr, once per process and text.
+void noteOnce(const QString &text) {
     static QMutex mutex;
     static QStringList said;
     const QMutexLocker lock(&mutex);
-    if (said.contains(why))
+    if (said.contains(text))
         return;
-    said.append(why);
-    const QByteArray text = sandbox::printable(QStringLiteral("fugue: no helper to share (%1); this call starts its own, which loads the models again.").arg(why), true).toUtf8();
-    std::fprintf(stderr, "%s\n", text.constData());
+    said.append(text);
+    const QByteArray printable = sandbox::printable(text, true).toUtf8();
+    std::fprintf(stderr, "%s\n", printable.constData());
     std::fflush(stderr);
+}
+
+// Why the command line has no shared helper this time: the call goes on with a helper of its own.
+void noteNotShared(const QString &why) {
+    noteOnce(QStringLiteral("fugue: no helper to share (%1); this call starts its own, which loads the models again.").arg(why));
 }
 
 } // namespace
@@ -292,9 +297,12 @@ qint64 HelperProvider::pid() const {
     return m_process && m_process->state() == QProcess::Running ? m_process->processId() : 0;
 }
 
+bool HelperProvider::builtinHelper() const {
+    return !m_launch.describeOverProtocol && !m_program.isEmpty() && m_launch.arguments == QStringList{QStringLiteral("--serve")};
+}
+
 bool HelperProvider::sharesHelper() const {
-    return g_sharedWithNextCommand && !perProcessHelperRequested() && !m_launch.describeOverProtocol && m_idleMs > 0 &&
-           !m_program.isEmpty() && m_launch.arguments == QStringList{QStringLiteral("--serve")};
+    return g_sharedWithNextCommand && !perProcessHelperRequested() && m_idleMs > 0 && builtinHelper();
 }
 
 Error HelperProvider::unreachable(const QString &why) const {
@@ -345,7 +353,6 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
         if (!why.isEmpty()) // it failed at once (a file that is not a program)
             return later(std::move(reply), Result<QString>(unreachable(why)));
     }
-    const int generation = m_generation;
     const std::optional<Job::Speed> speed = speedProbe(request);
     const QString work = m_launch.describeOverProtocol ? QString() : peakWork(request); // a module of its own is not this machine's helper
     QJsonObject message{{"op", "submit"},
@@ -359,10 +366,24 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
     const QString preview = previewMode(request.capability);
     if (!preview.isEmpty())
         message.insert("preview", preview);
+    sendSubmit(std::move(message), speed, work, std::move(reply), true);
+}
+
+void HelperProvider::sendSubmit(QJsonObject message, std::optional<Job::Speed> speed, QString work, Reply<QString> reply, bool mayRetry) {
+    const int generation = m_generation;
     send(message,
-         [this, reply, generation, speed, work](const Result<QJsonObject> &answer) {
-             if (!answer)
+         [this, reply, generation, speed, work, message, mayRetry](const Result<QJsonObject> &answer) {
+             if (!answer) {
+                 // The shared helper that was reached in the instant before it ended (its idle exit) closes the connection and says
+                 // nothing: nothing of this job was done, so it is sent once more to a helper that is started again.
+                 if (mayRetry && generation == m_lostUnheardGeneration) {
+                     if (!up()) // the first of the submits that were lost starts it, the others join it
+                         if (const QString why = start(); !why.isEmpty())
+                             return reply(Result<QString>(unreachable(why)));
+                     return sendSubmit(message, speed, work, reply, false);
+                 }
                  return reply(Result<QString>(answer.error()));
+             }
              const QString helperJob = answer->value("job").toString();
              const QString id = QStringLiteral("%1.%2").arg(generation).arg(helperJob);
              Job job;
@@ -460,6 +481,14 @@ QString HelperProvider::start() {
         if (why.isEmpty())
             return {};
         noteNotShared(why);
+    } else if (builtinHelper()) {
+        // This process keeps its helper its own child (the window, or a call that was told not to share), and a shared helper that an
+        // earlier command-line call left would still hold its models on the card while this one loads: a big run would run out of memory
+        // where it fitted before. The run that is starting holds the engine lock and the GPU lock of every root, so no command-line job
+        // runs in a shared helper now; a helper that is serving a client all the same is left alone (retireSharedHelpers).
+        const RetiredHelpers retired = retireSharedHelpers(m_program, m_graceMs);
+        for (const QString &left : retired.left)
+            noteOnce(QStringLiteral("fugue: a shared helper (%1) keeps its models on the card, so this run's helper may run out of memory.").arg(left));
     }
     m_process = new QProcess(this);
     QProcess *process = m_process;
@@ -510,6 +539,8 @@ void HelperProvider::adoptSocket(QLocalSocket *socket) {
     m_socket = socket;
     m_peerPid = peerProcessId(*socket);
     m_sharedLog = sharedHelperPlace(m_program).log;
+    m_sharedLogFrom = QFileInfo(m_sharedLog).size(); // what the helper says from now on is said during this call
+    m_heard = false;
     connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
         if (socket == m_socket)
             readOutput(socket);
@@ -619,7 +650,10 @@ void HelperProvider::send(QJsonObject message, Answer answer) {
 Error HelperProvider::stopped(const QString &why) { return makeError(QStringLiteral("node_failed"), why); }
 
 void HelperProvider::readOutput(QIODevice *device) {
-    m_out += device->readAll();
+    const QByteArray data = device->readAll();
+    if (!data.isEmpty())
+        m_heard = true;
+    m_out += data;
     for (const QByteArray &text : takeLines(m_out)) {
         const QJsonDocument document = QJsonDocument::fromJson(text);
         if (document.isObject())
@@ -716,10 +750,12 @@ void HelperProvider::connectionLost() {
     noteHeld(0); // its memory is back
     QLocalSocket *socket = std::exchange(m_socket, nullptr);
     m_peerPid = 0;
-    readOutput(socket);
+    readOutput(socket); // what it said before it went may answer a request
     socket->deleteLater();
-    // Its stderr is the file the starter gave it, truncated at each start: what it says is this helper's own.
-    m_log = tailOfFile(m_sharedLog, kLogLines);
+    m_lostUnheardGeneration = !m_heard && !m_waiting.isEmpty() ? m_generation : -1;
+    // Its stderr is the file the starter gave it, kept to the helper's last 256 KB: the lines after the file's size when this call
+    // connected are said while it was connected (the helper's own cap may have cut the file since: then the whole file is read).
+    m_log = tailOfFile(m_sharedLog, kLogLines, m_sharedLogFrom);
     QString why = m_launch.label + QStringLiteral(" stopped while running this node; it starts again on the next run.");
     if (!m_log.isEmpty())
         why += QStringLiteral(" Its log ends:\n") + lastLog();
@@ -739,12 +775,13 @@ void HelperProvider::releaseShared() {
 void HelperProvider::abandon(const Error &why) {
     m_idle.stop();
     m_yield.stop();
+    const int generation = m_generation; // an answer may start a helper again (a submit sent once more): its jobs are not these
     const QHash<QString, Answer> waiting = std::exchange(m_waiting, {});
     for (const Answer &answer : waiting)
         answer(Result<QJsonObject>(why));
     // A provider process that dies fails the jobs it held (8.8).
     for (auto it = m_jobs.begin(); it != m_jobs.end(); ++it) {
-        if (it->status.isTerminal() || it->generation != m_generation)
+        if (it->status.isTerminal() || it->generation != generation)
             continue;
         JobStatus status;
         if (it->cancelled) {
@@ -766,15 +803,19 @@ HelperProvider::Ending HelperProvider::stop() {
         ending.socket = std::exchange(m_socket, nullptr);
         ending.pid = std::exchange(m_peerPid, 0);
         ending.socket->disconnect(this);
-        connect(ending.socket, &QLocalSocket::disconnected, ending.socket, &QObject::deleteLater);
-        ending.socket->write(QJsonDocument(QJsonObject{{"op", "shutdown"}, {"id", QString::number(++m_nextId)}})
-                                 .toJson(QJsonDocument::Compact) +
-                             '\n');
-        const qint64 pid = ending.pid;
-        QTimer::singleShot(m_graceMs, ending.socket, [socket = QPointer<QLocalSocket>(ending.socket), pid] {
-            if (socket && socket->state() != QLocalSocket::UnconnectedState && pid > 0)
-                ::kill(pid_t(pid), SIGKILL);
-        });
+        if (ending.socket->state() == QLocalSocket::UnconnectedState) {
+            ending.socket->deleteLater(); // `disconnected` will not be emitted again, so nothing else would delete it
+        } else {
+            connect(ending.socket, &QLocalSocket::disconnected, ending.socket, &QObject::deleteLater);
+            ending.socket->write(QJsonDocument(QJsonObject{{"op", "shutdown"}, {"id", QString::number(++m_nextId)}})
+                                     .toJson(QJsonDocument::Compact) +
+                                 '\n');
+            const qint64 pid = ending.pid;
+            QTimer::singleShot(m_graceMs, ending.socket, [socket = QPointer<QLocalSocket>(ending.socket), pid] {
+                if (socket && socket->state() != QLocalSocket::UnconnectedState && pid > 0)
+                    ::kill(pid_t(pid), SIGKILL);
+            });
+        }
         abandon(stopped(m_launch.label + QStringLiteral(" was stopped while running this node.")));
         return ending;
     }
