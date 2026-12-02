@@ -374,6 +374,18 @@ private slots:
         for (int i = 0; i < 4100; ++i)
             huge.append(entry(QStringLiteral("vae/%1.safetensors").arg(i), 1, ""));
         QCOMPARE(HostModelList::fromJson(QJsonObject{{"models", huge}}).models.size(), 4000);
+        // The root that holds a file (the model library opens its folder over sftp): an absolute path that stays where it says, else none.
+        const auto rootOf = [](const QString &root) {
+            QJsonObject file = entry("vae/ok.safetensors", 1, kHash);
+            file.insert("root", root);
+            const HostModelList read = HostModelList::fromJson(HostModelList::fromJson(QJsonObject{{"models", QJsonArray{file}}}).toJson());
+            return std::pair{read.models.value(0).root, read.models.value(0).rootRefused};
+        };
+        QCOMPARE(rootOf("/home/b/fugue-cache"), (std::pair{QString("/home/b/fugue-cache"), false}));
+        // A root not said is not a root refused, and the difference survives the save and the load.
+        QCOMPARE(rootOf(QString()), (std::pair{QString(), false}));
+        for (const QString &bad : {QStringLiteral("models"), QStringLiteral("/m/../etc"), QStringLiteral("/m/\x1b[31m"), QStringLiteral("/m\\n")})
+            QCOMPARE(rootOf(bad), (std::pair{QString(), true}));
     }
 
     // ---- #735 step 2: the host fetches a model by its source ----

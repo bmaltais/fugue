@@ -183,6 +183,10 @@ Popup {
             required property var modelData
             required property int index
             readonly property bool usable: modelData.enabled !== false
+            // A line that says something ("Nothing matches", "Looking for models…", no model to offer) has no value to choose: it is no entry.
+            readonly property bool message: !heading && !separator && modelData.value === undefined
+            // An entry that cannot be chosen is drawn as off; a heading, a line and a message are not entries and keep full contrast.
+            readonly property bool dimmed: !usable && !heading && !separator && !message
             width: ListView.view.width - list.edge // the highlight stays out of the scroll bar's gutter
             readonly property bool hasThumbnail: modelData.thumbnail !== undefined
             readonly property bool heading: modelData.heading === true
@@ -206,10 +210,12 @@ Popup {
                 id: check
                 x: 8
                 anchors.verticalCenter: parent.verticalCenter
+                objectName: "widgetMenuCheck"
                 visible: entry.modelData.checked === true
                 name: "check"
                 look: menu.look
                 color: menu.look.accent
+                opacity: entry.dimmed ? 0.5 : 1 // with its text
                 font.pixelSize: 12
             }
             // Decoded small and only as the row scrolls into view.
@@ -238,8 +244,9 @@ Popup {
                 textFormat: Text.PlainText
                 text: entry.modelData.text ?? "" // a separator has none
                 color: entry.usable && entry.modelData.dim !== true ? menu.look.text : menu.look.label
-                // Fainter still: the label color alone reads close to the text's in a dark theme.
-                opacity: entry.modelData.dim === true ? 0.55 : 1
+                // Fainter still: the label color alone reads close to the text's in a dark theme, and in a light one an entry that cannot
+                // be chosen read as one that can (#848: Open folder on a host's file). Its note, the why, stays legible.
+                opacity: entry.modelData.dim === true ? 0.55 : entry.dimmed ? 0.5 : 1
                 font.pixelSize: entry.heading ? menu.look.captionSize : menu.look.labelSize
                 font.weight: entry.heading ? Font.DemiBold : Font.Normal
             }
@@ -280,6 +287,7 @@ Popup {
                 textFormat: Text.PlainText
                 text: entry.modelData.detail !== undefined ? entry.modelData.detail : ""
                 color: menu.look.label
+                opacity: entry.dimmed ? 0.5 : 1
                 font.pixelSize: menu.look.labelSize
             }
             // A row cut short (the list at its widest, the window narrow) shows its whole text on hover; a `tip` (a model's whole file

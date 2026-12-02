@@ -1662,7 +1662,7 @@ public:
     }
 
     // The model files under the roots, for a keyed client (the `models` operation, spec 8.7): read-only. Each file is
-    // {name, size, sha256 (null until hashed), folder, family}. Only a regular file with a model extension (the list of
+    // {name, size, sha256 (null until hashed), folder, family, root (the root it is under: Fugue opens its folder over sftp)}. Only a regular file with a model extension (the list of
     // ModelLibrary::defaultModelExtensions) that is `inside()` the roots is listed, at most `kMostListed`; of two roots holding
     // the same relative name the first wins, as a handle resolves. A sha256 comes from the remembered hashes only: with `hash`
     // the helper queues files for the worker thread (the ones in `names`, else the first without a hash; at most
@@ -1709,7 +1709,8 @@ public:
             if (sha.empty())
                 unhashed.push_back(e.rel);
             const std::string folder = e.rel.find('/') == std::string::npos ? std::string() : e.rel.substr(0, e.rel.find('/'));
-            json entry{{"name", e.rel}, {"size", e.size}, {"sha256", sha.empty() ? json() : json(sha)}, {"folder", folder}, {"family", nullptr}};
+            json entry{{"name", e.rel}, {"size", e.size}, {"sha256", sha.empty() ? json() : json(sha)}, {"folder", folder}, {"family", nullptr},
+                       {"root", e.root}};
             if (folder == "diffusion_models" || folder == "unet" || folder == "checkpoints") {
                 bool known = false;
                 const json family = knownFamily(path, e.size, known);
@@ -1750,6 +1751,7 @@ private:
         std::string rel; // relative to its root, with '/'
         fs::path path;
         uintmax_t size;
+        std::string root; // the root it is under, as --models (or --cache) names it
     };
 
     static bool hasModelExtension(const std::string &rel) {
@@ -1972,7 +1974,7 @@ private:
     }
 
     // Recursive, symlinks followed (to a depth, against loops), dot-names skipped.
-    void walk(const fs::path &dir, const std::string &rel, int depth) {
+    void walk(const fs::path &root, const fs::path &dir, const std::string &rel, int depth) {
         if (depth > 12)
             return;
         std::error_code ec;
@@ -1987,9 +1989,9 @@ private:
             const std::string childRel = rel.empty() ? name : rel + "/" + name;
             if (fs::is_directory(path, ec)) {
                 if (inside(path)) // a linked folder that leaves the roots is not entered
-                    walk(path, childRel, depth + 1);
+                    walk(root, path, childRel, depth + 1);
             } else if (fs::is_regular_file(path, ec) && inside(path))
-                m_files.push_back({childRel, path, fs::file_size(path, ec)});
+                m_files.push_back({childRel, path, fs::file_size(path, ec), root.string()});
         }
     }
 
@@ -1997,7 +1999,7 @@ private:
         m_scannedAt = std::chrono::steady_clock::now();
         m_files.clear();
         for (const fs::path &root : m_roots)
-            walk(root, "", 0);
+            walk(root, root, "", 0);
     }
 
     std::function<void(const std::string &)> m_resolvedHook;

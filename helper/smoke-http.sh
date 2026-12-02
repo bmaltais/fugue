@@ -229,6 +229,7 @@ lister() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(" ".joi
 check "models lists the model files of the roots and a tokenizer's json" "tokenizers/a=b/tok.json tokenizers/tok.json vae/small.safetensors" "$(lister "$listing")"
 check "... not the link out of the root, nor the folder link" no "$(python3 -c 'import sys; print("yes" if "stolen" in sys.argv[1] or "link" in sys.argv[1] or "outdir" in sys.argv[1] else "no")' "$listing")"
 check "... with the size and the folder" "1000 vae" "$(python3 -c 'import json,sys; m=[m for m in json.loads(sys.argv[1])["models"] if m["name"]=="vae/small.safetensors"][0]; print(m["size"], m["folder"])' "$listing")"
+check "... and the root that holds it (the model library opens its folder over sftp)" "$(cd "$work/models" && pwd)" "$(python3 -c 'import json,sys; print([m for m in json.loads(sys.argv[1])["models"] if m["name"]=="vae/small.safetensors"][0]["root"].rstrip("/"))' "$listing")"
 check "... and the sha256 of a file hashed above" "$good" "$(python3 -c 'import json,sys; print([m for m in json.loads(sys.argv[1])["models"] if m["name"]=="vae/small.safetensors"][0]["sha256"])' "$listing")"
 mkdir -p "$work/models/diffusion_models"
 printf 'not a model but the right extension' > "$work/models/diffusion_models/m.safetensors"

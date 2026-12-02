@@ -65,15 +65,20 @@ struct Library {
         });
     }
     // A host with files kept for it, as its last answer.
-    void addHost(const QString &name, const QStringList &files, const QString &type = QStringLiteral("fugue-helper")) {
+    // `root`: the helper's model folder that holds them (a helper built before it says none); `ssh`: the entry's "ssh" field.
+    void addHost(const QString &name, const QStringList &files, const QString &type = QStringLiteral("fugue-helper"), const QString &root = {},
+                 const QString &ssh = {}) {
         fugue::ProviderInstance instance;
         instance.name = name;
         instance.type = type;
         instance.address = QStringLiteral("http://%1.example:8787").arg(name);
+        if (!ssh.isEmpty())
+            instance.settings.insert("ssh", ssh);
         hosts.append(instance);
         QJsonArray list;
         for (const QString &file : files)
-            list.append(QJsonObject{{"name", file}, {"size", 7.0}, {"sha256", QJsonValue()}, {"folder", file.section('/', 0, 0)}});
+            list.append(QJsonObject{{"name", file}, {"size", 7.0}, {"sha256", QJsonValue()}, {"folder", file.section('/', 0, 0)},
+                                    {"root", root.isEmpty() ? QJsonValue() : QJsonValue(root)}});
         cache.record(instance, QJsonObject{{"models", list}, {"hashing", 0}});
     }
     bool open() {
@@ -611,15 +616,18 @@ private slots:
         QCOMPARE(app.workflows.notice(), why);
         QVERIFY(app.model.document().graph.nodes.isEmpty());
         QVERIFY(opened.isEmpty());
-        // Its menu: Add is off and says why, and Open folder is off.
+        // Its menu: Add is off and says why (with no key to press), and Open folder is off and says what is missing.
         app.key(Qt::Key_Menu);
         QTRY_VERIFY(app.window->findChild<QObject *>("modelLibraryMenu"));
         const QVariantList entries = app.window->findChild<QObject *>("modelLibraryMenu")->property("entries").toList();
         QCOMPARE(entries.size(), 3); // Add, a line, Open folder
         QCOMPARE(entries.at(0).toMap().value("text").toString(), QString("Not on this computer"));
         QCOMPARE(entries.at(0).toMap().value("enabled").toBool(), false);
+        QCOMPARE(entries.at(0).toMap().value("detail").toString(), QString());
         QCOMPARE(entries.at(2).toMap().value("text").toString(), QString("Open folder"));
         QCOMPARE(entries.at(2).toMap().value("enabled").toBool(), false);
+        QCOMPARE(entries.at(2).toMap().value("note").toString(),
+                 QString("Fugue does not know how to reach gx10 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json."));
         app.key(Qt::Key_Escape);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
@@ -667,6 +675,99 @@ private slots:
         shot("host-chosen");
         library.app.sidePanels.setWidth(fugue::SidePanels::kMinWidth);
         shot("narrow");
+    }
+
+    // The pictures (FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>]): the row menu of a host's file that can
+    // open its folder (Open folder on) and of one that cannot (off, drawn off, with its note). Skips without the folder.
+    void theOpenFolderMenuPictures() {
+        const QByteArray dir = qgetenv("FUGUE_SHOT_DIR");
+        if (dir.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to take the pictures.");
+        const QString theme = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", theme);
+        Library library(Look{theme, 12});
+        library.addHost("gx10", {"diffusion_models/reached.gguf"}, "fugue-helper", "/home/b/fugue-cache", "gx10-f5f4");
+        library.addHost("plain", {"diffusion_models/unreached.gguf"}, "fugue-helper", "/m");
+        library.app.modelBrowser.setOpenHostFolder([](const QUrl &) {});
+        QVERIFY(library.open());
+        App &app = library.app;
+        for (const auto &[name, picture] : {std::pair{QString("reached.gguf"), QString("menu-reached")}, std::pair{QString("unreached.gguf"), QString("menu-unreached")}}) {
+            QString key;
+            for (const fugue::BrowserFile &each : app.modelBrowser.hostOnly())
+                if (each.model.name == name)
+                    key = each.key();
+            QVERIFY(!key.isEmpty());
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, library.rowPoint(key));
+            library.list()->forceActiveFocus();
+            app.key(Qt::Key_Menu);
+            QObject *menu = nullptr;
+            QTRY_VERIFY((menu = app.window->findChild<QObject *>("modelLibraryMenu")) && menu->property("opened").toBool());
+            QTest::qWait(250);
+            app.window->grabWindow();
+            QVERIFY(test_support::grab(app.window).save(QString::fromLocal8Bit(dir) + "/" + tag + "-" + picture + ".png"));
+            app.key(Qt::Key_Escape);
+            QTRY_VERIFY(!app.window->findChild<QObject *>("modelLibraryMenu"));
+        }
+    }
+
+    // Open folder on a host's file Fugue can reach by ssh: the button and the menu row open its folder over sftp; one it cannot reach has
+    // both off, drawn off, and saying what is missing.
+    void openFolderOnAHostsFileOpensItOverSftpOrSaysWhatIsMissing() {
+        Library library;
+        library.addHost("gx10", {"diffusion_models/reached.gguf"}, "fugue-helper", "/home/b/fugue-cache", "gx10-f5f4");
+        library.addHost("plain", {"diffusion_models/unreached.gguf"}, "fugue-helper", "/m");
+        QList<QUrl> opened;
+        library.app.modelBrowser.setOpenHostFolder([&opened](const QUrl &url) { opened << url; });
+        QVERIFY(library.open());
+        App &app = library.app;
+        const auto keyOf = [&](const QString &name) {
+            for (const fugue::BrowserFile &each : app.modelBrowser.hostOnly())
+                if (each.model.name == name)
+                    return each.key();
+            return QString();
+        };
+        const QUrl there("sftp://gx10-f5f4/home/b/fugue-cache/diffusion_models");
+        QQuickItem *button = library.named("modelLibraryOpenFolder");
+        const auto press = [&] {
+            app.window->grabWindow();
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+        };
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, library.rowPoint(keyOf("reached.gguf")));
+        QVERIFY(button->property("enabled").toBool());
+        press();
+        QCOMPARE(opened, QList<QUrl>{there});
+        // The menu by the keys: Open folder is the first row that can be chosen, and Enter opens it.
+        library.list()->forceActiveFocus();
+        app.key(Qt::Key_Menu);
+        QObject *menu = nullptr;
+        QTRY_VERIFY((menu = app.window->findChild<QObject *>("modelLibraryMenu")) && menu->property("opened").toBool());
+        app.key(Qt::Key_Return);
+        QCOMPARE(opened, (QList<QUrl>{there, there}));
+        QTRY_VERIFY(!app.window->findChild<QObject *>("modelLibraryMenu"));
+        // One it cannot reach: the button is off and its tip says why; the menu's row is off, drawn faint, and its note says why.
+        const QString why = QStringLiteral("Fugue does not know how to reach plain by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.");
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, library.rowPoint(keyOf("unreached.gguf")));
+        QVERIFY(!button->property("enabled").toBool());
+        QCOMPARE(button->property("tip").toString(), why);
+        press();
+        app.key(Qt::Key_Menu);
+        QTRY_VERIFY((menu = app.window->findChild<QObject *>("modelLibraryMenu")) && menu->property("opened").toBool());
+        app.window->grabWindow();
+        QList<QQuickItem *> texts;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *each) {
+            if (each->objectName() == "widgetMenuText" && each->isVisible())
+                texts << each;
+            for (QQuickItem *child : each->childItems())
+                walk(child);
+        };
+        walk(menu->property("contentItem").value<QQuickItem *>());
+        QCOMPARE(texts.size(), 2); // Not on this computer, Open folder
+        for (QQuickItem *text : texts)
+            QVERIFY2(text->opacity() < 0.6, qPrintable(text->property("text").toString()));
+        app.key(Qt::Key_Return); // nothing can be chosen
+        app.key(Qt::Key_Escape);
+        QCOMPARE(opened.size(), 2);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
     void theButtonsStayInTheNarrowestPanel() {

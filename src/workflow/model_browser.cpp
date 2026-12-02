@@ -1,18 +1,25 @@
 #include "workflow/model_browser.h"
 
 #include <QCollator>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QLocale>
 #include <QMap>
 #include <QPointer>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QStandardPaths>
+#include <QTimer>
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <tuple>
 #include <utility>
 
 #include "canvas/canvas_model.h"
 #include "engine/file_hashes.h"
+#include "engine/helper_update.h"
 #include "engine/model_family.h"
 #include "engine/host_models.h"
 #include "engine/model_inspect.h"
@@ -23,6 +30,7 @@
 #include "engine/model_weights.h"
 #include "engine/node_type.h"
 #include "engine/sandbox.h"
+#include "engine/ssh_session.h"
 #include "engine/templates.h"
 #include "workflow/model_downloads.h"
 #include "workflow/workflows.h"
@@ -30,6 +38,72 @@
 namespace fugue {
 
 namespace {
+
+constexpr int kMountLimitMs = 20000; // gio mount that has not answered by then (a host that is down, ssh waiting on a question) is stopped
+
+// The ssh destination the file manager reaches a host at (sftp://): an SSH host's own, the host `fugue pair` set the helper up on, or a
+// hand-made helper entry's "ssh". Empty when none is known, or it is no destination ssh takes (it could be read as an option).
+QString sshReachOf(const ProviderInstance &instance) {
+    QString destination;
+    if (instance.type == QLatin1String("ssh"))
+        destination = sshDestinationOf(instance.address);
+    else if (const std::optional<ManagedHost> managed = managedHost(instance))
+        destination = managed->host;
+    else if (instance.type == QLatin1String("fugue-helper"))
+        destination = instance.settings.value(QStringLiteral("ssh")).toString().trimmed();
+    return validSshDestination(destination) ? destination : QString();
+}
+
+// What one run of gio came to: it ended well, it ended badly, or it did not end in time. `said` is what it wrote to stderr, last line first.
+struct GioResult {
+    bool ok = false;
+    bool timedOut = false;
+    QString said;
+};
+
+void runGio(const QString &gio, const QStringList &arguments, int limitMs, std::function<void(const GioResult &)> done) {
+    auto *process = new QProcess;
+    process->setProgram(gio);
+    process->setArguments(arguments);
+    process->setStandardInputFile(QProcess::nullDevice()); // a password asked for fails, never waits
+    // No terminal to ask on either: a Fugue started from one would have gio and ssh ask there.
+    process->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+    // gio's own words come in English, so the login failures below are told by them whatever the desktop's language (what gvfs's
+    // daemon says in its own is shown as it is).
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    environment.remove(QStringLiteral("LANGUAGE"));
+    process->setProcessEnvironment(environment);
+    auto ended = std::make_shared<bool>(false);
+    const auto end = [process, ended, done](bool ok, bool timedOut) {
+        if (*ended)
+            return;
+        *ended = true;
+        QStringList lines = QString::fromUtf8(process->readAllStandardError()).trimmed().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        const QString said = lines.isEmpty() ? process->errorString() : lines.join(QLatin1Char(' '));
+        process->deleteLater();
+        done({ok, timedOut, sandbox::printable(said)});
+    };
+    QObject::connect(process, &QProcess::finished, process,
+                     [end](int code, QProcess::ExitStatus status) { end(status == QProcess::NormalExit && code == 0, false); });
+    QObject::connect(process, &QProcess::errorOccurred, process, [end](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            end(false, false);
+    });
+    QTimer::singleShot(limitMs, process, [process, end] {
+        process->kill();
+        end(false, true);
+    });
+    process->start();
+}
+
+// gio's say when ssh could not log in unasked: the host's key is not known or was refused, or it wants a password or a passphrase.
+bool sshNeedsAnAnswer(const QString &said) {
+    for (const char *word : {"host key", "permission denied", "password", "passphrase", "authentication", "publickey"})
+        if (said.contains(QLatin1String(word), Qt::CaseInsensitive))
+            return true;
+    return false;
+}
 
 QCollator nameOrder() {
     QCollator collator;
@@ -79,6 +153,40 @@ QString warningOf(const BrowserFile &file) {
 }
 
 } // namespace
+
+// `gio mount` makes the host's sftp:// a place of the desktop (gvfs, with the person's ssh keys and config), then `gio open` gives the
+// folder to the default file manager. The open runs whatever the mount said: a host that is mounted already fails the mount, in the
+// words of the desktop's language, and the open is what decides. xdg-open would give an sftp:// address it has no handler for to the web
+// browser, which is why there is no fallback to it (hostFolderOf says gio is missing).
+void openFolderOverSftp(const QUrl &folder, int limitMs, std::function<void(const QString &)> failed) {
+    const QString gio = QStandardPaths::findExecutable(QStringLiteral("gio"));
+    const QString shown = folder.toDisplayString();
+    if (gio.isEmpty()) {
+        failed(QCoreApplication::translate("fugue::ModelBrowser", "Opening a folder on %1 needs gio (the glib2 package), which this computer does not have.").arg(shown));
+        return;
+    }
+    QUrl server = folder;
+    server.setPath(QStringLiteral("/"));
+    runGio(gio, {QStringLiteral("mount"), server.toString(QUrl::FullyEncoded)}, limitMs, [=](const GioResult &mounted) {
+        if (mounted.timedOut) {
+            failed(QCoreApplication::translate("fugue::ModelBrowser", "%1 did not answer in time, so its folder was not opened.").arg(shown));
+            return;
+        }
+        runGio(gio, {QStringLiteral("open"), folder.toString(QUrl::FullyEncoded)}, limitMs, [=](const GioResult &opened) {
+            if (opened.ok)
+                return;
+            if (!mounted.ok && sshNeedsAnAnswer(mounted.said))
+                failed(QCoreApplication::translate("fugue::ModelBrowser",
+                                                   "ssh needs an answer that Fugue cannot give (a host key to accept, or a password). Run ssh %1 once in a terminal, then open the folder again.")
+                           .arg(sandbox::printable(folder.authority())));
+            else {
+                const QString why = opened.timedOut ? QCoreApplication::translate("fugue::ModelBrowser", "no answer in time") : opened.said;
+                failed(mounted.ok ? QCoreApplication::translate("fugue::ModelBrowser", "%1 could not be opened: %2").arg(shown, why)
+                                  : QCoreApplication::translate("fugue::ModelBrowser", "%1 could not be opened: %2 (mounting it said: %3)").arg(shown, why, mounted.said));
+            }
+        });
+    });
+}
 
 void markFiles(QList<BrowserFile> &files, const QHash<QString, ModelMark> &marks) {
     QVariantList rows;
@@ -705,7 +813,7 @@ void ModelBrowser::applyPlaces() {
         QList<PlaceFile> local;
         local.reserve(m_files.size());
         for (const BrowserFile &file : std::as_const(m_files))
-            local.append({file.type, file.model.name, file.model.size, file.model.handle.value(QStringLiteral("hash")).toString(), {}, 0});
+            local.append({file.type, file.model.name, file.model.size, file.model.handle.value(QStringLiteral("hash")).toString(), {}, 0, {}});
         placed = placeModels(local, hosts);
     }
     for (qsizetype i = 0; i < m_files.size(); ++i)
@@ -911,10 +1019,72 @@ const BrowserFile *ModelBrowser::find(const QString &key) const {
 // Why a file that only hosts have takes no loader, with where it is.
 QString ModelBrowser::notHereText(const BrowserFile &file) const { return absentLine(file) + QLatin1Char(' ') + tr("On: %1").arg(placesLine(file.at)); }
 
+// Where a host's file's folder opens: the first host that holds the file and can open it (the row is named by one copy, and another
+// host may be the one with an ssh address or a folder to give); else why the first of them cannot.
+ModelBrowser::HostFolder ModelBrowser::hostFolderOf(const BrowserFile &file) const {
+    if (file.local)
+        return {};
+    HostFolder first;
+    for (const ModelAt &at : file.at) {
+        if (at.host.isEmpty())
+            continue;
+        const auto instance = std::find_if(m_instances.cbegin(), m_instances.cend(), [&at](const ProviderInstance &each) { return each.name == at.host; });
+        if (instance == m_instances.cend())
+            continue;
+        const HostFolder folder = hostFolderAt(*instance, at.folder);
+        if (folder.url.isValid())
+            return folder;
+        if (first.why.isEmpty())
+            first = folder;
+    }
+    return first;
+}
+
+ModelBrowser::HostFolder ModelBrowser::hostFolderAt(const ProviderInstance &instance, const FolderSaid &said) const {
+    const QString host = sandbox::printable(instance.name);
+    if (instance.type == QLatin1String("runpod"))
+        return {{}, tr("%1 is a RunPod pod: its folders cannot be opened from here.").arg(host)};
+    if (instance.type == QLatin1String("ssh") && !instance.settings.value(QStringLiteral("jump")).toString().trimmed().isEmpty())
+        return {{}, tr("Fugue reaches %1 through a jump host, which the file manager cannot use.").arg(host)};
+    QUrl url;
+    url.setScheme(QStringLiteral("sftp"));
+    url.setAuthority(sshReachOf(instance));
+    if (!url.isValid() || url.host().isEmpty())
+        return {{}, tr("Fugue does not know how to reach %1 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.").arg(host)};
+    if (said.refused)
+        return {{}, tr("The helper on %1 gave a folder that Fugue refused (not an absolute path, or one that steps out of itself).").arg(host)};
+    if (said.path.isEmpty())
+        return {{}, tr("The helper on %1 does not say which of its folders holds this file: update it.").arg(host)};
+    // The file manager is opened through gio, which also mounts the host; xdg-open would take an sftp:// address to the web browser.
+    if (!m_openHostFolder && QStandardPaths::findExecutable(QStringLiteral("gio")).isEmpty())
+        return {{}, tr("Opening a folder on %1 needs gio (the glib2 package), which this computer does not have.").arg(host)};
+    url.setPath(said.path);
+    return {url, {}};
+}
+
+void ModelBrowser::openHostFolder(const QString &key) {
+    const BrowserFile *file = find(key);
+    if (!file || file->local)
+        return;
+    const HostFolder folder = hostFolderOf(*file);
+    if (!folder.url.isValid()) {
+        if (m_workflows && !folder.why.isEmpty())
+            m_workflows->notify(folder.why);
+    } else if (m_openHostFolder) {
+        m_openHostFolder(folder.url);
+    } else {
+        openFolderOverSftp(folder.url, kMountLimitMs, [self = QPointer<ModelBrowser>(this)](const QString &failed) {
+            if (self && self->m_workflows)
+                self->m_workflows->notify(failed);
+        });
+    }
+}
+
 QVariantMap ModelBrowser::details(const QString &key) const {
     const BrowserFile *file = find(key);
     if (!file)
         return {};
+    const HostFolder hostFolder = hostFolderOf(*file);
     const std::optional<PortType> type = PortType::parse(file->type);
     const std::optional<FileLoader> loader = type && file->local ? loaderFor(*m_registry, *type, file->model.name) : std::nullopt;
     // Where it is and how it was told (#848): only once a host has files, else the panel says what it said before.
@@ -932,12 +1102,15 @@ QVariantMap ModelBrowser::details(const QString &key) const {
     return {{"title", file->title},
             {"fullName", file->fullName},
             {"path", file->model.path},
-            {"folder", file->local ? sandbox::printable(QFileInfo(file->model.path).absolutePath()) : QString()},
+            {"folder", file->local ? sandbox::printable(QFileInfo(file->model.path).absolutePath())
+                                   : hostFolder.url.isValid() ? sandbox::printable(hostFolder.url.toDisplayString()) : hostFolder.why},
             {"local", file->local},
             {"on", on},
             {"matched", matched},
             {"maybeHere", file->maybeHere},
             {"notHere", file->local ? QString() : absentLine(*file)},
+            {"hostFolder", hostFolder.url.toString()},
+            {"noFolder", hostFolder.why},
             {"size", sizeShown(file->model.size)},
             {"kind", file->kind},
             {"family", file->family},

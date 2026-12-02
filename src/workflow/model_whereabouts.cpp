@@ -1,6 +1,7 @@
 #include "workflow/model_whereabouts.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QLocale>
 #include <QSet>
 
@@ -199,7 +200,7 @@ QList<ModelAt> marksOf(const PlaceFile &file, const QList<const Item *> &files, 
         ++work;
         const HostPlace &host = hosts.at(item->place);
         const ModelAt::State state = item->file == &file ? ModelAt::Here : stateOf(file, *item->file);
-        const ModelAt now{host.name, state, knownSize(*item->file), item->file->entry, host.off, host.fetchedAt};
+        const ModelAt now{host.name, state, knownSize(*item->file), item->file->entry, host.off, host.fetchedAt, item->file->folder};
         if (item->place != last)
             at.append(now);
         else if (rank(state) > rank(at.last().state))
@@ -256,7 +257,7 @@ PlacedModels placeModels(const QList<PlaceFile> &local, const QList<HostPlace> &
     }
     out.local.reserve(local.size());
     for (qsizetype i = 0; i < local.size(); ++i)
-        out.local.append(QList<ModelAt>{ModelAt{QString(), ModelAt::Here, knownSize(local.at(i)), 0, false, {}}}
+        out.local.append(QList<ModelAt>{ModelAt{QString(), ModelAt::Here, knownSize(local.at(i)), 0, false, {}, {}}}
                          + marksOf(local.at(i), atHosts.value(merge.items()[size_t(i)].unit), hosts, out.compared));
     const NamesHere names(local);
     out.hostOnly.reserve(order.size());
@@ -287,8 +288,10 @@ HostPlace hostPlaceOf(const ProviderInstance &instance, const HostModelList &lis
     place.files.reserve(list.models.size());
     for (int i = 0; i < int(list.models.size()); ++i) {
         const HostModel &model = list.models.at(i);
+        const FolderSaid folder{model.root.isEmpty() ? QString() : QDir::cleanPath(model.root + QLatin1Char('/') + model.name + QStringLiteral("/..")),
+                                model.rootRefused};
         for (const QString &type : typesOfFolder.value(model.folder))
-            place.files.append({type, model.handleName(), model.size, model.handleHash(), model.family, i});
+            place.files.append({type, model.handleName(), model.size, model.handleHash(), model.family, i, folder});
     }
     return place;
 }

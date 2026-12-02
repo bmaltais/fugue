@@ -31,6 +31,54 @@ QString write(const QString &path, const QByteArray &bytes = "weights") {
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() ? path : QString();
 }
 
+// A `gio` of the test's own first on the PATH (the real one is never run): it writes each call to calls.log, then answers as the files
+// `<verb>.err` (what it prints to stderr), `<verb>.code` (its exit code) and `<verb>.sleep` (it does not end) say. `bin()` alone
+// on the PATH is a computer without gio.
+class StandInGio {
+public:
+    StandInGio() : m_old(qgetenv("PATH")) {
+        const QString script = m_dir.filePath("bin/gio");
+        QVERIFY2(!write(script, R"sh(#!/bin/sh
+d=$(dirname "$0")/..
+printf '%s LC_ALL=%s\n' "$*" "$LC_ALL" >> "$d/calls.log"
+[ -f "$d/$1.sleep" ] && exec sleep "$(cat "$d/$1.sleep")"
+[ -f "$d/$1.err" ] && cat "$d/$1.err" >&2
+code=0
+[ -f "$d/$1.code" ] && code=$(cat "$d/$1.code")
+exit "$code"
+)sh").isEmpty(), "the stand-in gio");
+        QFile::setPermissions(script, QFile::permissions(script) | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
+        qputenv("PATH", (m_dir.filePath("bin") + ":/usr/bin:/bin").toUtf8());
+    }
+    ~StandInGio() { qputenv("PATH", m_old); }
+    // `verb` ends with this code and, when `err` is not empty, this on stderr.
+    void answer(const QString &verb, int code, const QString &err = {}) {
+        write(m_dir.filePath(verb + ".code"), QByteArray::number(code));
+        if (!err.isEmpty())
+            write(m_dir.filePath(verb + ".err"), err.toUtf8() + '\n');
+    }
+    void hang(const QString &verb) { write(m_dir.filePath(verb + ".sleep"), "30"); }
+    void forgetCalls() { QFile::remove(m_dir.filePath("calls.log")); }
+    void withoutGio() { qputenv("PATH", m_dir.filePath("nowhere").toUtf8()); }
+    QStringList calls() const {
+        QFile log(m_dir.filePath("calls.log"));
+        return log.open(QIODevice::ReadOnly) ? QString::fromUtf8(log.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList{};
+    }
+
+private:
+    QTemporaryDir m_dir;
+    QByteArray m_old;
+};
+
+// The notices openFolderOverSftp gave until `done` says it is over (it says nothing when the folder opened).
+QStringList noticesOf(const QUrl &folder, int limitMs, const std::function<bool()> &done) {
+    QStringList notices;
+    openFolderOverSftp(folder, limitMs, [&notices](const QString &failed) { notices << failed; });
+    static_cast<void>(QTest::qWaitFor([&] { return done() || !notices.isEmpty(); }, 5000));
+    QTest::qWait(30); // a second notice would be a bug
+    return notices;
+}
+
 QString sha256(const QByteArray &bytes) {
     return QStringLiteral("sha256:") + QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
@@ -133,8 +181,11 @@ struct Fixture {
             cache.record(instance, QJsonObject{{"models", files}, {"hashing", 0}});
         return instance;
     }
-    static QJsonObject hostFile(const QString &name, qint64 size, const QString &sha = {}) {
-        return QJsonObject{{"name", name}, {"size", double(size)}, {"sha256", sha.isEmpty() ? QJsonValue() : QJsonValue(sha)}, {"folder", name.section('/', 0, 0)}};
+    static QJsonObject hostFile(const QString &name, qint64 size, const QString &sha = {}, const QString &root = {}) {
+        QJsonObject file{{"name", name}, {"size", double(size)}, {"sha256", sha.isEmpty() ? QJsonValue() : QJsonValue(sha)}, {"folder", name.section('/', 0, 0)}};
+        if (!root.isEmpty())
+            file.insert("root", root); // the helper's model folder that holds it (a helper built before #848's follow-up says none)
+        return file;
     }
     QStringList chipIds() const {
         QStringList out;
@@ -641,7 +692,7 @@ private slots:
         QCOMPARE(theirs.value("on").toString(), QString("On: gx10"));
         QCOMPARE(theirs.value("notHere").toString(), QString("Not on this computer, so no loader can take it."));
         QCOMPARE(theirs.value("path").toString(), QString());
-        QCOMPARE(theirs.value("folder").toString(), QString()); // Open folder has nothing to open
+        QVERIFY(theirs.value("folder").toString().startsWith("Fugue does not know how to reach gx10 by ssh")); // why Open folder is off
         QCOMPARE(theirs.value("loader").toString(), QString());
         QVERIFY(!theirs.value("size").toString().isEmpty());
         // The rows: the host's model is in its family's group (or its kind's) after the local ones, with the place on its row.
@@ -678,6 +729,161 @@ private slots:
         QVERIFY(f.value(node, "diffusion_model").isEmpty());
         // The local file beside it still takes one.
         QVERIFY(f.browser->targets(f.key("fugue/vae", "vae/ae.safetensors")).size() >= 1);
+    }
+
+    // Open folder on a host's file: where Fugue knows how to reach the host by ssh (an SSH host, a `fugue pair` entry, a hand-made entry's
+    // "ssh") and the helper says which of its folders holds the file, the folder opens over sftp; else it says what is missing and
+    // opens nothing.
+    void aHostsFileOpensItsFolderOverSftpOrSaysWhatIsMissing() {
+        Fixture f;
+        QList<QUrl> opened;
+        f.browser->setOpenHostFolder([&opened](const QUrl &url) { opened << url; });
+        f.browser->follow(f.workflows.get());
+        const auto host = [&f](const QString &name, const QString &file, const QString &root, const QString &type, const QJsonObject &settings) {
+            f.addHost(name, QJsonArray{Fixture::hostFile(file, 50, {}, root)}, type);
+            f.hosts.last().settings = settings;
+        };
+        host("gx10", "diffusion_models/sub/by-hand.gguf", "/home/b/fugue-cache", "fugue-helper", {{"ssh", "gx10-f5f4"}});
+        host("paired", "vae/paired.safetensors", "/srv/models", "fugue-helper", {{"managed", QJsonObject{{"by", "fugue pair"}, {"host", "me@paired.lan"}}}});
+        host("box", "loras/box.safetensors", "/m", "ssh", {});
+        host("hopped", "loras/hopped.safetensors", "/m", "ssh", {{"jump", "hop"}});
+        host("plain", "loras/plain.safetensors", "/m", "fugue-helper", {});
+        host("hostile", "loras/hostile.safetensors", "/m", "fugue-helper", {{"ssh", "-oProxyCommand=touch x"}});
+        host("old", "loras/old.safetensors", {}, "fugue-helper", {{"ssh", "old"}});
+        host("stepping", "loras/stepping.safetensors", "/m/../etc", "fugue-helper", {{"ssh", "stepping"}});
+        host("pod", "loras/pod.safetensors", "/workspace/models", "runpod", {});
+        QVERIFY(f.read());
+        const auto folder = [&f](const QString &type, const QString &name) {
+            const QVariantMap details = f.browser->details(f.remoteKey(type, name));
+            return std::pair{details.value("hostFolder").toString(), details.value("noFolder").toString()};
+        };
+        QCOMPARE(folder(kDiffusion, "sub/by-hand.gguf"), std::pair(QString("sftp://gx10-f5f4/home/b/fugue-cache/diffusion_models/sub"), QString()));
+        QCOMPARE(folder("fugue/vae", "paired.safetensors"), std::pair(QString("sftp://me@paired.lan/srv/models/vae"), QString()));
+        QCOMPARE(folder(kLora, "box.safetensors"), std::pair(QString("sftp://box.example/m/loras"), QString()));
+        const QString noSsh = QStringLiteral("Fugue does not know how to reach %1 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.");
+        const QString noRoot = QStringLiteral("The helper on %1 does not say which of its folders holds this file: update it.");
+        const QString refused = QStringLiteral("The helper on %1 gave a folder that Fugue refused (not an absolute path, or one that steps out of itself).");
+        QCOMPARE(folder(kLora, "hopped.safetensors"), std::pair(QString(), QString("Fugue reaches hopped through a jump host, which the file manager cannot use.")));
+        QCOMPARE(folder(kLora, "plain.safetensors"), std::pair(QString(), noSsh.arg("plain")));
+        QCOMPARE(folder(kLora, "hostile.safetensors"), std::pair(QString(), noSsh.arg("hostile")));
+        QCOMPARE(folder(kLora, "old.safetensors"), std::pair(QString(), noRoot.arg("old")));
+        QCOMPARE(folder(kLora, "stepping.safetensors"), std::pair(QString(), refused.arg("stepping")));
+        QCOMPARE(folder(kLora, "pod.safetensors"), std::pair(QString(), QString("pod is a RunPod pod: its folders cannot be opened from here.")));
+        // The details' folder line is the address, or why there is none.
+        QCOMPARE(f.browser->details(f.remoteKey(kLora, "box.safetensors")).value("folder").toString(), QString("sftp://box.example/m/loras"));
+        QCOMPARE(f.browser->details(f.remoteKey(kLora, "plain.safetensors")).value("folder").toString(), noSsh.arg("plain"));
+        // Opening: the address goes to the file manager; where there is none, nothing opens and the notice says why.
+        f.browser->openHostFolder(f.remoteKey(kDiffusion, "sub/by-hand.gguf"));
+        QCOMPARE(opened, QList<QUrl>{QUrl("sftp://gx10-f5f4/home/b/fugue-cache/diffusion_models/sub")});
+        f.browser->openHostFolder(f.remoteKey(kLora, "plain.safetensors"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(f.workflows->notice(), noSsh.arg("plain"));
+    }
+
+    // The folder of a file that several hosts hold opens on one that can open it, not on whichever copy names the row.
+    void aFileSeveralHostsHoldOpensOnAHostThatCanOpenIt() {
+        Fixture f;
+        QList<QUrl> opened;
+        f.browser->setOpenHostFolder([&opened](const QUrl &url) { opened << url; });
+        f.browser->follow(f.workflows.get());
+        const auto host = [&f](const QString &name, const QString &root, const QJsonObject &settings) {
+            f.addHost(name, QJsonArray{Fixture::hostFile("loras/shared.safetensors", 50, {}, root)});
+            f.hosts.last().settings = settings;
+        };
+        host("a-unreached", "/m", {});                                      // first by name, so it names the row, and Fugue cannot reach it
+        host("b-no-root", {}, {{"ssh", "b"}});                              // reachable, but its helper does not say its folder
+        host("c-reached", "/srv/models", {{"ssh", "c-ssh"}});
+        host("d-also", "/other", {{"ssh", "d-ssh"}});
+        QVERIFY(f.read());
+        const QString key = f.remoteKey(kLora, "shared.safetensors");
+        QVERIFY(!key.isEmpty());
+        QCOMPARE(f.browser->details(key).value("hostFolder").toString(), QString("sftp://c-ssh/srv/models/loras"));
+        f.browser->openHostFolder(key);
+        QCOMPARE(opened, QList<QUrl>{QUrl("sftp://c-ssh/srv/models/loras")});
+    }
+
+    // With none able to open it, the notice is the why of the first (the host that names the row).
+    void aFileNoHostCanOpenSaysWhyOfTheFirst() {
+        Fixture f;
+        f.browser->setOpenHostFolder([](const QUrl &) { QFAIL("nothing opens"); });
+        f.browser->follow(f.workflows.get());
+        f.addHost("a-plain", QJsonArray{Fixture::hostFile("loras/shared.safetensors", 50, {}, "/m")});
+        f.addHost("b-hopped", QJsonArray{Fixture::hostFile("loras/shared.safetensors", 50, {}, "/m")}, "ssh");
+        f.hosts.last().settings = {{"jump", "hop"}};
+        QVERIFY(f.read());
+        const QString key = f.remoteKey(kLora, "shared.safetensors");
+        const QString why = QStringLiteral("Fugue does not know how to reach a-plain by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.");
+        QCOMPARE(f.browser->details(key).value("noFolder").toString(), why);
+        f.browser->openHostFolder(key);
+        QCOMPARE(f.workflows->notice(), why);
+    }
+
+    // Without gio, an sftp:// address would go to the web browser: the row is off and says gio is missing.
+    void withoutGioOpenFolderIsOffAndSaysSo() {
+        StandInGio gio;
+        gio.withoutGio();
+        Fixture f;
+        f.browser->follow(f.workflows.get());
+        f.addHost("gx10", QJsonArray{Fixture::hostFile("loras/there.safetensors", 50, {}, "/m")});
+        f.hosts.last().settings = {{"ssh", "gx10-f5f4"}};
+        QVERIFY(f.read());
+        const QString key = f.remoteKey(kLora, "there.safetensors");
+        const QVariantMap details = f.browser->details(key);
+        QCOMPARE(details.value("hostFolder").toString(), QString());
+        QCOMPARE(details.value("noFolder").toString(),
+                 QString("Opening a folder on gx10 needs gio (the glib2 package), which this computer does not have."));
+        f.browser->openHostFolder(key);
+        QCOMPARE(f.workflows->notice(), details.value("noFolder").toString());
+    }
+
+    // The real argv: `gio mount` of the host, then `gio open` of the folder, the address encoded, whatever the mount said (a host that is
+    // mounted fails the mount in the desktop's own language).
+    void theFolderOpensThroughGioMountThenOpenWhateverTheMountSaid() {
+        StandInGio gio;
+        const QUrl folder = QUrl::fromEncoded("sftp://me@gx10-f5f4/home/b/models/a%20b/%C3%A9t%C3%A9");
+        QCOMPARE(folder.path(), QString("/home/b/models/a b/été"));
+        // Mounted well.
+        QCOMPARE(noticesOf(folder, 5000, [&] { return gio.calls().size() == 2; }), QStringList{});
+        QCOMPARE(gio.calls(), (QStringList{"mount sftp://me@gx10-f5f4/ LC_ALL=C",
+                                           "open sftp://me@gx10-f5f4/home/b/models/a%20b/%C3%A9t%C3%A9 LC_ALL=C"}));
+        // Already mounted, said in French: the open runs all the same, and nothing is said.
+        gio.forgetCalls();
+        gio.answer("mount", 2, "gio: sftp://me@gx10-f5f4/: L'emplacement est déjà monté");
+        QCOMPARE(noticesOf(folder, 5000, [&] { return gio.calls().size() == 2; }), QStringList{});
+        QCOMPARE(gio.calls().value(1).left(4), QString("open"));
+    }
+
+    // What is said when it does not open: gio's own words if the open fails, a question to answer in a terminal when ssh could not log in,
+    // and no wait past the limit.
+    void whenTheFolderDoesNotOpenTheNoticeSaysWhy() {
+        StandInGio gio;
+        const QUrl folder("sftp://me@gx10-f5f4/m/loras");
+        // The open fails after a mount that worked: gio's words.
+        gio.answer("open", 1, "gio: sftp://me@gx10-f5f4/m/loras: No application is registered as handling this file");
+        QCOMPARE(noticesOf(folder, 5000, [] { return false; }),
+                 QStringList{"sftp://me@gx10-f5f4/m/loras could not be opened: gio: sftp://me@gx10-f5f4/m/loras: No application is registered as handling this file"});
+        // ssh refused the host key, or wants a password: run ssh once in a terminal (the open fails too, nothing is mounted).
+        const QString ask = QStringLiteral("ssh needs an answer that Fugue cannot give (a host key to accept, or a password). Run ssh me@gx10-f5f4 once in a terminal, then open the folder again.");
+        gio.answer("mount", 1, "gio: sftp://me@gx10-f5f4/: Failed to mount Unix Filesystem: Host key verification failed.");
+        QCOMPARE(noticesOf(folder, 5000, [] { return false; }), QStringList{ask});
+        gio.answer("mount", 1, "gio: sftp://me@gx10-f5f4/: Failed to mount Unix Filesystem: Permission denied (publickey,password).");
+        QCOMPARE(noticesOf(folder, 5000, [] { return false; }), QStringList{ask});
+        // Some other mount failure, and the open fails: both say what happened.
+        gio.answer("mount", 1, "gio: sftp://me@gx10-f5f4/: Failed to mount Unix Filesystem: Could not resolve hostname gx10-f5f4");
+        QCOMPARE(noticesOf(folder, 5000, [] { return false; }),
+                 QStringList{"sftp://me@gx10-f5f4/m/loras could not be opened: gio: sftp://me@gx10-f5f4/m/loras: No application is registered as handling this file "
+                                  "(mounting it said: gio: sftp://me@gx10-f5f4/: Failed to mount Unix Filesystem: Could not resolve hostname gx10-f5f4)"});
+    }
+
+    void aMountThatDoesNotAnswerIsStoppedAndSaid() {
+        StandInGio gio;
+        gio.hang("mount");
+        QElapsedTimer waited;
+        waited.start();
+        const QStringList notices = noticesOf(QUrl("sftp://gx10-f5f4/m/loras"), 400, [] { return false; });
+        QCOMPARE(notices, QStringList{"sftp://gx10-f5f4/m/loras did not answer in time, so its folder was not opened."});
+        QVERIFY2(waited.elapsed() < 4000, "stopped at its limit, not at the end of the sleep");
+        QCOMPARE(gio.calls().size(), 1); // no open after it
     }
 
     // The chips: All, This computer and each host with files, counted; one at a time; they combine with the search and the families.
