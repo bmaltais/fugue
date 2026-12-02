@@ -11,6 +11,7 @@
 #include <QMetaObject>
 #include <QRegularExpression>
 #include <algorithm>
+#include <functional>
 
 #include "engine/paths.h"
 #include "menu/menus.h"
@@ -622,10 +623,116 @@ QVariantList CommandRegistry::resolve(const QVariantList &items, const QVariantM
     return resolved;
 }
 
+namespace {
+
+// The letters a menu's rows are reached by while it is open (access keys): each row of a window bar menu gets one, in its own
+// translated name, so another language gets its own letters with no catalog of them. A submenu's own `&` in its title is its
+// letter; each other row first takes the first letter of its name (Save is S, Quit is Q); a row that lost it takes the first
+// letter of another word (Save as is A) or any free letter of its name, and when every letter of its name is taken, moves a row
+// that is not on its first letter to another of that row's own letters. A name whose letters are all held shares its first
+// letter: the letter then goes to each of those rows in turn (CommandMenu.qml).
+void assignAccess(QVariantList &items) {
+    const auto letterAfterAmpersand = [](const QString &title) {
+        const qsizetype at = title.indexOf(QLatin1Char('&'));
+        return at >= 0 && at + 1 < title.size() ? title.at(at + 1).toLower() : QChar();
+    };
+    struct Row {
+        qsizetype at;       // its place in `items`
+        QList<QChar> names; // the letters of its name that can be its key, best first: its first letter, the other words' first letters, the rest
+        QChar chosen;
+        bool first = false; // it holds the first of its letters
+        bool hinted = false; // its tree row names a standard letter of its own
+    };
+    QHash<QChar, int> holder; // letter -> index in `rows`, or -1 for a letter a submenu's title keeps
+    QList<Row> rows;
+    for (qsizetype i = 0; i < items.size(); ++i) {
+        QVariantMap item = items[i].toMap();
+        if (item.contains("items")) {
+            QVariantList inner = item.value("items").toList();
+            assignAccess(inner);
+            item.insert("items", inner);
+            if (const QChar letter = letterAfterAmpersand(item.value("title").toString()); !letter.isNull()) {
+                item.insert("access", QString(letter.toUpper()));
+                holder.insert(letter, -1);
+            }
+            items[i] = item;
+        } else if (item.contains("command") && !item.value("label").toString().isEmpty()) {
+            Row row{i, {}, QChar(), false, false};
+            const QString label = item.value("label").toString();
+            bool wordStart = true;
+            QList<QChar> starts, rest;
+            for (const QChar c : label) {
+                if (c.isLetterOrNumber())
+                    (wordStart ? starts : rest) << c.toLower();
+                wordStart = !c.isLetterOrNumber();
+            }
+            // A row that names its own standard letter (menus.cpp withAccess) puts it first, when its name has it.
+            if (const QString hint = item.value("accessHint").toString().toLower(); hint.size() == 1 && label.toLower().contains(hint)) {
+                row.names << hint.at(0);
+                row.hinted = true;
+            }
+            for (const QChar c : starts + rest)
+                if (!row.names.contains(c))
+                    row.names << c;
+            rows << row;
+        }
+    }
+    // The first letters go first, in the order of the rows (a row with a standard letter of its own, its first name).
+    for (const bool hintedPass : {true, false})
+        for (qsizetype n = 0; n < rows.size(); ++n)
+            if (rows[n].hinted == hintedPass && rows[n].chosen.isNull() && !rows[n].names.isEmpty() && !holder.contains(rows[n].names.first())) {
+                rows[n].chosen = rows[n].names.first();
+                rows[n].first = true;
+                holder.insert(rows[n].chosen, int(n));
+            }
+    // The others take a free letter of their names; with none free, one whose holder has another letter to take is moved.
+    std::function<bool(int, QSet<QChar> &)> place = [&](int n, QSet<QChar> &seen) {
+        for (const QChar c : rows[n].names) {
+            if (seen.contains(c))
+                continue;
+            seen.insert(c);
+            const auto held = holder.constFind(c);
+            if (held == holder.constEnd() || (*held >= 0 && !rows[*held].first && place(*held, seen))) {
+                rows[n].chosen = c;
+                holder.insert(c, n);
+                return true;
+            }
+        }
+        return false;
+    };
+    for (int n = 0; n < rows.size(); ++n)
+        if (rows[n].chosen.isNull()) {
+            QSet<QChar> seen;
+            // A name whose letters are all taken shares its first letter with another row (the letter then goes to each in turn).
+            if (!place(n, seen) && !rows[n].names.isEmpty())
+                rows[n].chosen = rows[n].names.first();
+        }
+    for (const Row &row : rows) {
+        if (row.chosen.isNull())
+            continue;
+        QVariantMap item = items[row.at].toMap();
+        item.insert("access", QString(row.chosen.toUpper()));
+        items[row.at] = item;
+    }
+}
+
+} // namespace
+
 QVariantList CommandRegistry::menu(const QString &name, const QVariantMap &target) const {
     // The bars (the window's, the Graph's and the Canvas view's, which are in headers) show every row, built or not; a
     // context menu leaves out what is not built.
-    return resolve(menus::tree(name), target, name != QLatin1String("bar") && name != QLatin1String("graph") && name != QLatin1String("canvas-view"));
+    QVariantList tree = resolve(menus::tree(name), target, name != QLatin1String("bar") && name != QLatin1String("graph") && name != QLatin1String("canvas-view"));
+    // Only the window bar's menus have access keys on their rows (the owner, 2026-12-02): the five top menus take their Alt letters
+    // from their titles (MenuBar.qml), their rows get a letter each.
+    if (name == QLatin1String("bar"))
+        for (QVariant &top : tree) {
+            QVariantMap menu = top.toMap();
+            QVariantList rows = menu.value("items").toList();
+            assignAccess(rows);
+            menu.insert("items", rows);
+            top = menu;
+        }
+    return tree;
 }
 
 } // namespace fugue

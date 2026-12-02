@@ -177,13 +177,17 @@ private slots:
             QTRY_VERIFY2(isOpen(app.window, "menuDropdown"), qPrintable(title));
             // Its first command that can run is a row of the open menu (the first one, when none
             // can: this harness has no runs, so Run has none).
+            // A row is a command or a submenu (its objectName is the title without its &).
+            const auto nameOf = [](const QVariantMap &row) {
+                return row.contains("items") ? "subMenu-" + row.value("title").toString().remove('&') : "menuItem-" + row.value("command").toString();
+            };
             QString first;
             for (const QVariant &row : bar[i].toMap().value("items").toList())
-                if (first.isEmpty() && row.toMap().value("enabled").toBool())
-                    first = row.toMap().value("command").toString();
+                if (first.isEmpty() && !row.toMap().value("separator").toBool() && (row.toMap().contains("items") || row.toMap().value("enabled").toBool()))
+                    first = nameOf(row.toMap());
             if (first.isEmpty())
-                first = bar[i].toMap().value("items").toList().first().toMap().value("command").toString();
-            QVERIFY2(find(app.window, "menuItem-" + first), qPrintable(first));
+                first = nameOf(bar[i].toMap().value("items").toList().first().toMap());
+            QVERIFY2(find(app.window, first), qPrintable(first));
             // A second press on the title closes it.
             QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(button));
             QTRY_VERIFY2(!isOpen(app.window, "menuDropdown"), qPrintable(title));
@@ -191,7 +195,7 @@ private slots:
             const QChar letter = title.at(title.indexOf('&') + 1).toUpper();
             QTest::keyClick(app.window, letter.toLatin1(), Qt::AltModifier);
             QTRY_VERIFY2(isOpen(app.window, "menuDropdown"), qPrintable(title));
-            QTRY_COMPARE(currentRow(app.window, "menuDropdown"), "menuItem-" + first);
+            QTRY_COMPARE(currentRow(app.window, "menuDropdown"), first);
             QVERIFY(app.commands.menuOpen());
             QTest::keyClick(app.window, Qt::Key_Escape);
             QTRY_VERIFY2(!isOpen(app.window, "menuDropdown"), qPrintable(title));
@@ -219,7 +223,9 @@ private slots:
         QTRY_COMPARE(NEED("menuBar")->property("current").toInt(), 2);
         QTRY_VERIFY(NEED("menuItem-run.start"));
         app.key(Qt::Key_Right); // Window, on its first row
-        QTRY_COMPARE(currentRow(app.window, "menuDropdown"), QString("menuItem-view.toggle-menu-bar"));
+        QTRY_COMPARE(currentRow(app.window, "menuDropdown"), QString("subMenu-Bars")); // App view and App inputs are off here
+        app.key(Qt::Key_Down); // Right on a submenu's row opens it, so move off it to go on to Help
+        QTRY_COMPARE(currentRow(app.window, "menuDropdown"), QString("menuItem-panel.nodes"));
         app.key(Qt::Key_Right);
         QTRY_COMPARE(currentRow(app.window, "menuDropdown"), QString("menuItem-app.shortcuts"));
         app.key(Qt::Key_Right); // wraps to File
@@ -229,8 +235,11 @@ private slots:
         app.key(Qt::Key_Escape);
         QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
 
-        // Node > Delete in the Graph's header (#262): the mouse presses it.
+        // Node > Delete in the Graph's header (#262): the mouse presses it. It is the menu's last row since 2026-12-02 (its own group), where
+        // a menu taller than the window scrolls: the wheel brings it into view.
         openGraphMenu(app, "Node");
+        QMetaObject::invokeMethod(popup(app.window, "graphMenuDropdown")->property("contentItem").value<QQuickItem *>(), "positionViewAtEnd");
+        QTest::qWait(50);
         QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("menuItem-edit.delete")));
         QTRY_VERIFY(!isOpen(app.window, "graphMenuDropdown"));
         QCOMPARE(app.model.nodes()->rowCount(), 2);
@@ -348,12 +357,17 @@ private slots:
         // The Graph's header menus keep every command, off where it does not apply.
         app.model.select({"c"});
         bool listed = false;
-        for (const QVariant &top : app.commands.menu("graph"))
-            for (const QVariant &item : top.toMap().value("items").toList())
-                if (item.toMap().value("command") == QLatin1String("group.enter")) {
+        std::function<void(const QVariantList &)> walk = [&](const QVariantList &items) {
+            for (const QVariant &item : items) {
+                if (item.toMap().contains("items"))
+                    walk(item.toMap().value("items").toList()); // Node > Group
+                else if (item.toMap().value("command") == QLatin1String("group.enter")) {
                     listed = true;
                     QVERIFY(!item.toMap().value("enabled").toBool());
                 }
+            }
+        };
+        walk(app.commands.menu("graph"));
         QVERIFY(listed);
     }
 
@@ -552,7 +566,7 @@ private slots:
         QVERIFY(app.open());
         app.commands.setUnsavedWork(true);
         QSignalSpy quit(&app.commands, &CommandRegistry::quitConfirmationRequested);
-        QTest::keyClick(app.window, 'F', Qt::AltModifier);
+        QTest::keyClick(app.window, 'H', Qt::AltModifier); // Help: its rows' letters are K, D, R and A, so Q and L are the window's bare keys
         QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
         app.key(Qt::Key_Q); // app.quit's key, asleep while the menu is open
         app.key(Qt::Key_L); // view.toggle-links
@@ -562,6 +576,80 @@ private slots:
         QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
         app.key(Qt::Key_Q);
         QTRY_COMPARE(quit.size(), 1);
+    }
+
+    // The rows of the window bar's menus have access keys (the owner, 2026-12-02): the letter underlined in the row's name runs it with
+    // the menu open, a submenu's opens it; the Graph's header menus have none.
+    void aLetterRunsTheRowThatHasItInAnOpenWindowBarMenu() {
+        App app(load(framed));
+        QVERIFY(app.open());
+        app.commands.setUnsavedWork(true);
+        QSignalSpy quit(&app.commands, &CommandRegistry::quitConfirmationRequested);
+        // File: Q is Quit's letter. The window's bare Q is asleep while the menu is open, so it asks once, by the row.
+        QTest::keyClick(app.window, 'F', Qt::AltModifier);
+        QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
+        QCOMPARE(NEED("menuItem-app.quit")->property("access").toString(), QString("Q"));
+        QVERIFY(NEED("menuItem-app.quit")->property("styledName").toString().contains("<u>Q</u>uit"));
+        app.key(Qt::Key_Q);
+        QTRY_COMPARE(quit.size(), 1);
+        QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
+        QTRY_VERIFY(popup(app.window, "quitAsk")->property("opened").toBool());
+        app.key(Qt::Key_Escape); // Keep working
+        QTRY_VERIFY(!popup(app.window, "quitAsk")->property("opened").toBool());
+        // Window: F is Focus mode's; B opens the Bars submenu.
+        QVERIFY(!app.commands.entry("view.focus-mode").value("checked").toBool());
+        QTest::keyClick(app.window, 'W', Qt::AltModifier);
+        QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
+        QCOMPARE(NEED("menuItem-view.focus-mode")->property("access").toString(), QString("F"));
+        QCOMPARE(NEED("subMenu-Bars")->property("access").toString(), QString("B"));
+        QVERIFY(NEED("subMenu-Bars")->property("styledName").toString().contains("<u>B</u>ars"));
+        QVERIFY(!find(app.window, "menuItem-view.toggle-tabs"));
+        app.key(Qt::Key_B);
+        QTRY_VERIFY(find(app.window, "menuItem-view.toggle-tabs"));
+        app.key(Qt::Key_Escape);
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
+        QTest::keyClick(app.window, 'W', Qt::AltModifier);
+        QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
+        app.key(Qt::Key_F);
+        QTRY_VERIFY(app.commands.entry("view.focus-mode").value("checked").toBool());
+        QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
+        // A letter that no row has does nothing, and the Graph's header menus have no access keys at all.
+        QVERIFY(app.commands.trigger("view.focus-mode"));
+        openGraphMenu(app, "Node");
+        QVERIFY(NEED("menuItem-edit.rename")->property("access").toString().isEmpty());
+        QVERIFY(!NEED("menuItem-edit.rename")->property("styledName").toString().contains("<u>"));
+        QCOMPARE(NEED("menuItem-edit.rename")->property("text").toString(), QString("Rename"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The Graph's Select menu has Select all, Select none and Invert (Blender's), and they act on the selection.
+    void theGraphsSelectMenuSelectsNoneAndInvertsTheSelection() {
+        App app(load(framed));
+        QVERIFY(app.open());
+        app.model.select({"a"});
+        openGraphMenu(app, "Select");
+        for (const char *id : {"edit.select-all", "edit.select-none", "edit.select-invert"})
+            QVERIFY2(NEED(QStringLiteral("menuItem-") + id)->isEnabled(), id);
+        QCOMPARE(NEED("menuItem-edit.select-none")->property("entry").toMap().value("keys").toStringList().value(0), QString("Alt+A"));
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("menuItem-edit.select-invert")));
+        QTRY_VERIFY(!isOpen(app.window, "graphMenuDropdown"));
+        const QStringList inverted = app.model.selectedIds();
+        QCOMPARE(QSet<QString>(inverted.begin(), inverted.end()), (QSet<QString>{"b", "c"}));
+        openGraphMenu(app, "Select");
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("menuItem-edit.select-none")));
+        QTRY_VERIFY(!isOpen(app.window, "graphMenuDropdown"));
+        QVERIFY(app.model.selectedIds().isEmpty());
+        // Nothing is selected: None is off, Invert selects every node (the keys do the same).
+        openGraphMenu(app, "Select");
+        QVERIFY(!NEED("menuItem-edit.select-none")->isEnabled());
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen(app.window, "graphMenuDropdown"));
+        QVERIFY(app.commands.triggerKey("Ctrl+I"));
+        QCOMPARE(app.model.selectedIds().size(), 3);
+        QVERIFY(app.commands.triggerKey("Alt+A"));
+        QVERIFY(app.model.selectedIds().isEmpty());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
     void aNarrowWindowHasOneMenuButton() {
@@ -581,7 +669,7 @@ private slots:
         // Alt+letter opens that menu under the button.
         QTest::keyClick(app.window, 'W', Qt::AltModifier);
         QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
-        QVERIFY(find(app.window, "menuItem-view.toggle-menu-bar"));
+        QVERIFY(find(app.window, "menuItem-panel.nodes"));
         app.key(Qt::Key_Escape);
         QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
         // F10 opens the menu button's menu.
@@ -652,7 +740,7 @@ private slots:
         QVERIFY(!popup(app.window, "menuDropdown")->property("opened").toBool());
         QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("menuTitle-3")));
         QTRY_VERIFY(popup(app.window, "menuDropdown")->property("opened").toBool());
-        QVERIFY(find(app.window, "menuItem-view.toggle-menu-bar")); // the Window menu
+        QVERIFY(find(app.window, "menuItem-panel.nodes")); // the Window menu
         // Keys too: Escape, then at once Alt+H opens Help.
         app.key(Qt::Key_Escape);
         QTest::keyClick(app.window, 'H', Qt::AltModifier);

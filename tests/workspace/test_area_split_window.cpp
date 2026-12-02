@@ -423,6 +423,39 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // The window's Edit > Undo and Redo follow the active area (the review of the menus, 2026-12-02): over a Canvas area the row asks
+    // that area's view (the Canvas view's own undo, as its own Edit menu does), over the Graph's it undoes the Graph, as before.
+    void theWindowsEditUndoAsksTheActiveCanvasAreasView() {
+        App app(load(withRegion(m_canvas)));
+        QVERIFY(app.open());
+        QSignalSpy asked(&app.workspace, &Workspace::canvasEditRequested);
+        app.model.select({"region"});
+        QVERIFY(app.commands.trigger("edit.delete"));
+        QCOMPARE(app.model.nodes()->rowCount(), 0);
+        // The Graph's area is the active one: Undo is the Graph's, no area is asked.
+        QTest::keyClick(app.window, 'E', Qt::AltModifier);
+        QTRY_VERIFY(find(app.window, "menuItem-edit.undo"));
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "menuItem-edit.undo")));
+        QTRY_COMPARE(app.model.nodes()->rowCount(), 1);
+        QCOMPARE(asked.count(), 0);
+        // A Canvas area is active (the split gives it the keyboard): the row asks its view.
+        QVERIFY(app.commands.trigger("area.split-column"));
+        QTRY_VERIFY(find(app.window, "canvasHeaderMenuBar"));
+        const int canvasArea = app.workspace.canvasArea();
+        QCOMPARE(app.workspace.active(), canvasArea);
+        QTest::keyClick(app.window, 'E', Qt::AltModifier);
+        QTRY_VERIFY(find(app.window, "menuItem-edit.undo"));
+        QVERIFY(find(app.window, "menuItem-edit.undo")->isEnabled());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "menuItem-edit.undo")));
+        QTRY_COMPARE(asked.count(), 1);
+        QCOMPARE(asked.first().at(0).toInt(), canvasArea);
+        QCOMPARE(asked.first().at(1).toString(), QString("canvas-view.undo"));
+        // The key keeps its own owner: with the pointer nowhere over a Canvas view it is the Graph's handler.
+        QVERIFY(app.commands.run("edit.undo"));
+        QCOMPARE(asked.count(), 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void aCanvasAreaFollowsTheSelectedRegionAndKeepsItsCanvas() {
         App app(load(withRegion(m_canvas)));
         QVERIFY(app.open());

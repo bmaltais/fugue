@@ -23,6 +23,20 @@ MenuItem {
     readonly property bool planned: entry !== undefined && entry.placeholder !== undefined
     readonly property string plannedNote: planned ? qsTr("Not built yet (#%1)").arg(entry.issue) : ""
 
+    // The letter that reaches this row while its menu is open (the window bar's menus only: CommandRegistry::menu), empty on the rest.
+    // A command row has it in `entry.access`, a submenu row is given it by the menu that holds it (CommandMenu.rebuild).
+    property string submenuAccess: ""
+    readonly property string access: entry !== undefined ? (entry.access ?? "") : submenuAccess
+    // The row's name with that letter underlined (the first one of its name: the registry picked it from there).
+    readonly property string styledName: {
+        const plain = text.replace("&", "")
+        if (access === "")
+            return plain
+        const escape = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        const at = plain.toLowerCase().indexOf(access.toLowerCase())
+        return at < 0 ? escape(plain) : escape(plain.slice(0, at)) + "<u>" + escape(plain.slice(at, at + 1)) + "</u>" + escape(plain.slice(at + 1))
+    }
+
     objectName: planned ? "menuPlanned-" + entry.issue + "-" + entry.label : entry !== undefined ? "menuItem-" + entry.command : subMenu ? "subMenu-" + subMenu.title.replace("&", "") : ""
     text: entry !== undefined ? entry.label : subMenu ? subMenu.title : ""
     enabled: entry === undefined || entry.enabled
@@ -95,8 +109,8 @@ MenuItem {
             anchors.right: keys.left
             anchors.rightMargin: 4 * row.u
             anchors.verticalCenter: parent.verticalCenter
-            text: row.text.replace("&", "")
-            textFormat: Text.PlainText
+            text: row.styledName
+            textFormat: row.access !== "" ? Text.StyledText : Text.PlainText
             elide: Text.ElideRight
             font.pixelSize: row.look.textSize
             color: !row.enabled ? row.look.label : row.entry !== undefined && row.entry.danger === true ? row.look.error : row.look.text

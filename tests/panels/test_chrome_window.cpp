@@ -65,9 +65,15 @@ private slots:
         QVERIFY(app.open());
         const QVariantMap window = app.commands.menu("bar").at(3).toMap();
         QCOMPARE(window.value("title").toString(), QString("&Window"));
+        // The bars are in the Window menu's Bars submenu, the panels beside it as rows.
         QStringList listed;
-        for (const QVariant &row : window.value("items").toList())
+        for (const QVariant &row : window.value("items").toList()) {
             listed << row.toMap().value("command").toString();
+            for (const QVariant &inner : row.toMap().value("items").toList())
+                listed << inner.toMap().value("command").toString();
+        }
+        for (const char *id : {"panel.nodes", "panel.workflows", "panel.models", "panel.queue", "view.focus-mode"})
+            QVERIFY2(listed.contains(QString::fromLatin1(id)), id);
         for (const char *id : {"view.toggle-menu-bar", "view.toggle-tabs", "view.toggle-run-toolbar", "view.toggle-selection-toolbar",
                                "view.toggle-breadcrumb", "view.toggle-run-status", "view.toggle-zoom-readout"}) {
             QVERIFY2(app.commands.contains(id), id);

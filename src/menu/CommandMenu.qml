@@ -94,11 +94,35 @@ Menu {
         onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
         ScrollBar.vertical: FugueScrollBar { look: menu.look }
         Keys.onPressed: event => {
+            if (menu.reachByLetter(event))
+                return
             if (menu.sub || menu.onSubMenuRow || (event.key !== Qt.Key_Left && event.key !== Qt.Key_Right))
                 return
             menu.stepRequested((event.key === Qt.Key_Right) !== menu.rightToLeft ? 1 : -1)
             event.accepted = true
         }
+    }
+
+    // A letter of a row's access key runs that row (opens its submenu); a letter two rows share goes to the next one after the current row.
+    // Only the window bar's menus have them (their rows carry `access`).
+    function reachByLetter(event) {
+        if (event.text.length !== 1 || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0)
+            return false
+        const letter = event.text.toLowerCase()
+        for (let step = 1; step <= count; ++step) {
+            const i = (Math.max(currentIndex, -1) + step) % count
+            const row = itemAt(i) as CommandMenuItem
+            if (!row || row.access.toLowerCase() !== letter || !row.enabled)
+                continue
+            currentIndex = i
+            if (row.subMenu)
+                row.subMenu.open()
+            else
+                row.triggered()
+            event.accepted = true
+            return true
+        }
+        return false
     }
 
     property var made: []
@@ -124,6 +148,10 @@ Menu {
                 sub.aboutToShow.connect(() => menu.subOpen = true)
                 sub.aboutToHide.connect(() => menu.subOpen = false)
                 menu.addMenu(sub)
+                // Its row, made by the delegate, says the letter it is reached by (the window bar's menus only).
+                const subRow = menu.itemAt(menu.count - 1) as CommandMenuItem
+                if (subRow)
+                    subRow.submenuAccess = entry.access ?? ""
                 list.push(sub)
             } else {
                 const item = itemComponent.createObject(menu.contentItem, {entry: entry, target: Qt.binding(() => menu.target)})
