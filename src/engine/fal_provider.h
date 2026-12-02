@@ -120,7 +120,7 @@ private:
     void sendCancel(const std::shared_ptr<Job> &job);
     QJsonObject bodyOf(const Job &job) const;
     void change(const QString &id, const JobStatus &status);
-    // `notBilled`: fal does not bill the job (an HTTP 5xx, #403).
+    // `notBilled`: fal does not bill the job: a 5xx to the request that submits it or to a file sent before it (#403). Not a poll's or the result's.
     void fail(const QString &id, const Error &error, bool notBilled = false);
     void forgetOldJobs();
 

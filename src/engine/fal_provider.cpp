@@ -685,13 +685,13 @@ void FalProvider::pollNow(const QString &id) {
         // No answer, a rate limit or a gateway hiccup: try again a few times, waiting longer each time.
         if (remote::transientStatus(code)) {
             if (remote::pollsExhausted(job->failures))
-                return fail(id, failure(reply, answerOf(reply)), statusOf(reply) >= 500);
+                return fail(id, failure(reply, answerOf(reply)));
             return pollLater(id, remote::retryAfterMs(reply));
         }
         job->failures = 0;
         // fal answers 202 while the job is queued or running, 200 when it is done.
         if (code != 200 && code != 202)
-            return fail(id, failure(reply, answerOf(reply)), statusOf(reply) >= 500);
+            return fail(id, failure(reply, answerOf(reply)));
         const QJsonObject answer = answerOf(reply);
         const QString state = answer.value("status").toString();
         const QJsonValue error = answer.value("error");
@@ -729,7 +729,7 @@ void FalProvider::fetchResult(const QString &id) {
         const int code = statusOf(reply);
         const QJsonObject answer = answerOf(reply);
         if (code != 200)
-            return fail(id, failure(reply, answer), statusOf(reply) >= 500);
+            return fail(id, failure(reply, answer));
         job->answer = answer;
         QJsonObject first = firstObject(answer.value("images").toArray());
         if (first.isEmpty())
@@ -772,7 +772,7 @@ void FalProvider::download(const QString &id, const QUrl &url) {
             return fail(id, makeError(QStringLiteral("node_failed"), QStringLiteral("%1's picture link was refused (HTTP %2); it may have expired.").arg(m_instance.name).arg(code),
                                       QStringLiteral("Run the node again.")));
         if (code == 0 || code >= 300)
-            return fail(id, failure(reply, {}), statusOf(reply) >= 500);
+            return fail(id, failure(reply, {}));
         const QByteArray raw = reply->readAll();
         if (formatOf(raw).isEmpty())
             return fail(id, makeError(QStringLiteral("node_failed"), QStringLiteral("%1 sent a file that is not a picture.").arg(m_instance.name)));

@@ -150,7 +150,7 @@ struct JobStatus {
     bool reasoned = false; // the model's thinking came apart from `text` (a reasoning field of its own), so none of it is in `text`
     static constexpr qsizetype kMaxText = 256 * 1024;
     Error error;        // set when state is error
-    // An error the service does not bill (#403): fal's 5xx, a Replicate prediction that failed, Gemini's 4xx and 5xx and its answers with no candidate.
+    // An error the service does not bill (#403): fal's 5xx answer to the job's own request (never a poll or the result's fetch), a Replicate prediction that failed, Gemini's 4xx and 5xx and its answers with no candidate.
     // Any other job that ends in error or cancelled after it was sent has a cost nobody knows (recorded unknown, never zero).
     bool notBilled = false;
 
