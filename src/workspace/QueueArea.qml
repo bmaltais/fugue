@@ -47,7 +47,7 @@ AreaView {
     // more than one lane has a row; "local" is this computer, any other is the name of the instance.
     readonly property bool lanesShown: App.runQueue ? App.runQueue.laneCount > 1 : false
     function laneName(lane) { return lane === "local" ? qsTr("This computer") : lane }
-    readonly property var noRow: ({run: "", name: "", workflow: "", status: "waiting", position: 0, lane: "local", source: "cli", label: "", lead: "", leadKind: "",
+    readonly property var noRow: ({run: "", name: "", workflow: "", status: "waiting", position: 0, lane: "local", held: false, source: "cli", label: "", lead: "", leadKind: "",
                                    since: 0, node: "", progress: -1, seconds: -1, ended: 0})
     readonly property real u: look.unit
     // Milliseconds since the epoch, read each second while the panel is shown.
@@ -211,6 +211,8 @@ AreaView {
                                 const m = entry.row
                                 const from = m.source === "cli" ? qsTr("from the command line") : qsTr("from the window")
                                 const where = panel.lanesShown ? panel.laneName(m.lane) + " · " : ""
+                                if (m.held)
+                                    return where + qsTr("After this tab's run, %1").arg(from)
                                 if (!entry.running)
                                     return where + qsTr("Waiting, %1").arg(from)
                                 const what = m.node !== "" ? m.node + (m.progress >= 0 ? " " + Math.round(m.progress * 100) + "%" : "")

@@ -13,6 +13,8 @@
 
 #include <atomic>
 #include <mutex>
+#include <thread>
+#include <vector>
 
 #include "engine/fake_provider.h"
 #include "engine/host_models.h"
@@ -66,6 +68,8 @@ class TestRunLanes : public QObject {
         QHash<QString, int> fills; // how many times each thread's registries were filled with node types
         std::unique_ptr<HostModelCache> kept;
         std::atomic<bool> cancelAtHandOver{false};
+        std::atomic<int> windDownMs{0};     // how long each thread takes at shutdown
+        std::atomic<int> cancelsOfOthers{0}; // Cancels of runs that are gone, made after the one at hand-over
         std::unique_ptr<RunService> service;
         std::unique_ptr<QSignalSpy> events;
 
@@ -101,9 +105,13 @@ class TestRunLanes : public QObject {
             kept->setResultsRoot(setup.cacheRoot);
             setup.hostModels = kept.get();
             setup.beforeHandOver = [self](const QString &run) {
-                if (self->cancelAtHandOver.load())
+                if (self->cancelAtHandOver.load()) {
                     self->service->cancel(run);
+                    for (int i = 0; i < self->cancelsOfOthers.load(); ++i)
+                        self->service->cancel(QStringLiteral("gone-%1").arg(i));
+                }
             };
+            setup.duringShutdown = [self] { QThread::msleep(self->windDownMs.load()); };
             service = std::make_unique<RunService>(setup);
             events = std::make_unique<QSignalSpy>(service.get(), &RunService::event);
         }
@@ -293,6 +301,38 @@ private slots:
         QTRY_COMPARE(r.status(waiting), QString("ok"));
     }
 
+    // "Run first" asked of a run that is already held back (the Queue area's button) does what the request's own flag does.
+    void runFirstOfAHeldRunPutsItAheadOfTheWaitingRunsOfItsLane() {
+        Rig r;
+        const QString held = r.service->start(r.request(kHere, "held", "T"));
+        QTRY_COMPARE(r.jobsHere(kHere).size(), 1);
+        const QString going = r.service->start(r.request(kRemote, "going", "U"));
+        QTRY_COMPARE(r.jobsInLane(kRemote).size(), 1);
+        const QString waiting = r.service->start(r.request(kRemote, "waiting", "V"));
+        QTRY_VERIFY(r.has(waiting, "run.queued"));
+        const QString ahead = r.service->start(r.request(kRemote, "first", "T")); // held: its tab's run goes here
+        QTRY_COMPARE(r.service->deferredRuns(), 1);
+        QTRY_VERIFY(r.service->isHeld(ahead));
+        QCOMPARE(r.service->heldRuns().size(), 1);
+        QCOMPARE(r.service->heldRuns().first().lane, kRemote);
+        r.service->runFirst(ahead);
+        r.finishHere(kHere, 0);
+        QTRY_COMPARE(r.status(held), QString("ok"));
+        QTRY_VERIFY(r.has(ahead, "run.queued"));
+        QVERIFY(!r.service->isHeld(ahead)); // listed no more once it has its entry
+        r.finishInLane(kRemote, 0);
+        QTRY_COMPARE(r.status(going), QString("ok"));
+        QTRY_COMPARE(r.jobsInLane(kRemote).size(), 2);
+        QString prompt;
+        r.service->onLaneThread(kRemote, [&] { prompt = r.fakeHere(kRemote)->submitted(r.fakeHere(kRemote)->jobs().at(1)).params.value("prompt").toString(); });
+        QCOMPARE(prompt, QString("first"));
+        r.finishInLane(kRemote, 1);
+        QTRY_COMPARE(r.status(ahead), QString("ok"));
+        QTRY_COMPARE(r.jobsInLane(kRemote).size(), 3);
+        r.finishInLane(kRemote, 2);
+        QTRY_COMPARE(r.status(waiting), QString("ok"));
+    }
+
     // A Cancel on its way when the run is handed to its lane is applied behind it, not lost: the run ends cancelled and sends nothing.
     void aCancelThatComesBeforeTheHandOverIsNotLost() {
         Rig r;
@@ -303,6 +343,50 @@ private slots:
         QCOMPARE(r.jobsInLane(kRemote).size(), 0);
         QCOMPARE(r.jobsHere(kRemote).size(), 0);
         QCOMPARE(r.folderStatus(run), QString("cancelled"));
+    }
+
+    // The window keeps a Cancel only for the runs that have not ended: Cancels of runs that are gone, however many, never push out the
+    // Cancel of one that is on its way to its lane.
+    void aCancelOnItsWayIsNotPushedOutByCancelsOfRunsThatAreGone() {
+        Rig r;
+        r.cancelAtHandOver = true;
+        r.cancelsOfOthers = 400;
+        const QString run = r.service->start(r.request(kRemote, "there", "A"));
+        QTRY_COMPARE(r.status(run), QString("cancelled"));
+        QCOMPARE(r.jobsInLane(kRemote).size(), 0);
+    }
+
+    // Two threads that make the thumbnail of one picture at once (each lane's thread makes its runs' thumbnails) each write their own file and
+    // rename it: every answer is a picture that reads whole, and no half-written file is left in the folder.
+    void twoThreadsMakingOneThumbnailNeverTearIt() {
+        QTemporaryDir dir;
+        const QString source = dir.filePath("big.png");
+        QImage big(2400, 1800, QImage::Format_RGB32);
+        for (int y = 0; y < big.height(); ++y)
+            for (int x = 0; x < big.width(); ++x)
+                big.setPixel(x, y, qRgb((x * 7 + y) & 255, (x ^ y) & 255, (x * y) & 255));
+        QVERIFY(big.save(source, "PNG"));
+        const QJsonObject handle{{"type", "image"}, {"path", source}, {"width", 2400}, {"height", 1800}};
+        std::atomic<int> bad{0};
+        for (int round = 0; round < 6; ++round) {
+            const QString out = dir.filePath(QStringLiteral("thumbs-%1").arg(round));
+            std::atomic<int> arrived{0};
+            std::vector<std::thread> threads;
+            for (int i = 0; i < 6; ++i)
+                threads.emplace_back([&] {
+                    ++arrived;
+                    while (arrived.load() < 6) {
+                    }
+                    const QJsonObject thumbnail = runThumbnailOf(handle, out);
+                    const QImage read(QUrl(thumbnail.value("url").toString()).toLocalFile());
+                    if (thumbnail.isEmpty() || read.isNull() || read.width() != 512)
+                        ++bad;
+                });
+            for (std::thread &thread : threads)
+                thread.join();
+            QCOMPARE(QDir(out).entryList(QDir::Files).size(), 1); // the thumbnail, and no temporary file of any thread
+        }
+        QCOMPARE(bad.load(), 0);
     }
 
     // Cancel reaches the run wherever it is: going in a lane, deferred, and each leaves the others as they are.
@@ -335,10 +419,13 @@ private slots:
         QTRY_COMPARE(r.jobsInLane(kRemote).size(), 1);
         const QString held = r.service->start(r.request(kRemote, "again", "A"));
         QTRY_COMPARE(r.service->deferredRuns(), 1);
+        // Each thread takes 1.5 s to wind down: closed side by side the service is gone in about that, one after the other in 3 s.
+        r.windDownMs = 1500;
         QElapsedTimer timer;
         timer.start();
         r.service.reset();
-        QVERIFY2(timer.elapsed() < 4000, qPrintable(QString::number(timer.elapsed())));
+        QVERIFY2(timer.elapsed() >= 1400, qPrintable(QString::number(timer.elapsed()))); // the cancels did take their time
+        QVERIFY2(timer.elapsed() < 2800, qPrintable(QString::number(timer.elapsed())));
         QCOMPARE(r.folderStatus(local), QString("cancelled"));
         QCOMPARE(r.folderStatus(lane), QString("cancelled"));
         QCOMPARE(r.folderStatus(held), QString()); // never queued, so it never had a folder

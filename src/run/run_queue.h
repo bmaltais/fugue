@@ -17,6 +17,7 @@
 // A row of `entries` (queue order, the active run first) is
 //   {run, name, workflow, status: "running"|"waiting", position (0 running, 1.. waiting, in the run's own lane),
 //    lane ("local", or the name of the RunPod instance or paired helper whose lane it is in, spec 9.8),
+//    held (a run of this window held back for an earlier run of its tab: no queue entry yet, always "waiting", behind its lane's rows),
 //    source: "window"|"cli", mine (a run of this window), since (ms since the epoch: when it
 //    started, or was queued), node (path id of the node going, or ""), progress (0..1, or -1)}
 // Runs of different lanes go at once, each lane one at a time: `laneCount` is how many lanes have rows now, and the panel names a row's lane

@@ -4745,7 +4745,9 @@ they add no queue of their own.
   when first needed, with its own providers and result cache, which never checks. **A tab never has two runs going**: a run of a
   tab is not queued while an earlier run of that tab is in another lane (or not yet placed in one); it shows as waiting (the
   tab's mark, the pill) and goes when that run ends, and Cancel, Run first and closing the window work on it as on a queued
-  run. Two runs of one tab in one lane queue at once, in order. The runs of different tabs overlap. *The pill and Cancel are of
+  run. The Queue area lists it (it has no queue entry, so the window's own service says it: the `run.held` event) as waiting,
+  behind its lane's rows, with "After this tab's run" in its second line, and Cancel and Move to the front work on it; it
+  counts as a run waiting for what asks whether a run is queued (`RunQueue.count`). Two runs of one tab in one lane queue at once, in order. The runs of different tabs overlap. *The pill and Cancel are of
   the shown tab*: its going run's node, progress, clock and time left; a tab with runs that only wait says "Waiting for the
   GPU"; a tab with no run shows the first run going in the window; the toolbar's Cancel ends the shown tab's run (the going
   one, else its last waiting one), else that first run. A progress or node event is of its run (by the run's id), never of

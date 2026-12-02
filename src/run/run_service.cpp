@@ -14,6 +14,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <QUuid>
 
 #include <QPointer>
 
@@ -93,8 +94,9 @@ QJsonObject thumbnailOf(const QJsonObject &handle, const QString &dir) {
         const QImage image = reader.read();
         if (image.isNull() || !QDir().mkpath(dir))
             return {};
-        // Written under another name and renamed, so a reader never sees half a file.
-        const QString part = file + QStringLiteral(".part");
+        // Written under a name of its own and renamed, so a reader never sees half a file, and two threads that make the same
+        // thumbnail (each lane has its own) never write one file.
+        const QString part = file + QLatin1Char('.') + QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".part");
         if (!image.save(part, "PNG") || !QFile::rename(part, file)) {
             QFile::remove(part);
             if (!QFileInfo::exists(file))
@@ -132,6 +134,8 @@ bool isImage(const QJsonValue &value) {
 }
 
 } // namespace
+
+QJsonObject runThumbnailOf(const QJsonObject &handle, const QString &dir) { return thumbnailOf(handle, dir); }
 
 // Lives on the run thread; every method runs there.
 class RunThread : public QObject {
@@ -220,6 +224,8 @@ public:
             if (queue().remove(waiting.folder.id()))
                 waiting.folder.finish(RunStatus::Cancelled, {}, now());
         m_waiting.clear();
+        if (m_setup.duringShutdown)
+            m_setup.duringShutdown();
         if (m_active)
             endActiveRun();
         m_store.reset();
@@ -320,6 +326,17 @@ public:
         }
         m_deferred.append(Deferred{id, request, compilation, lane});
         releaseDeferred();
+        // Still held back for an earlier run of its tab: it has no queue entry, so the window is told, for its Queue area.
+        for (const Deferred &held : std::as_const(m_deferred))
+            if (held.id == id)
+                emit event(id, {{"event", "run.held"}, {"workflow", request.workflow}, {"lane", lane}});
+    }
+
+    // "Run first" of a run that is held back: it goes ahead of the waiting runs of its lane once it is let go.
+    void runFirst(const QString &id) {
+        for (Deferred &held : m_deferred)
+            if (held.id == id)
+                held.request.first = true;
     }
 
     // Every deferred run that no earlier run of its tab holds back goes, in the order the runs were started.
@@ -1599,8 +1616,7 @@ RunService::RunService(RunSetup setup, QObject *parent)
     m_thread->setObjectName(QStringLiteral("fugue-run"));
     m_worker->moveToThread(m_thread);
     connect(m_worker, &RunThread::event, this, [this](const QString &run, const QJsonObject &event) {
-        if (event.value("event").toString() == QLatin1String("run.done"))
-            ended(run);
+        noted(run, event);
         emit this->event(run, event);
     });
     connect(m_worker, &RunThread::checked, this, &RunService::checked);
@@ -1649,8 +1665,7 @@ RunThread *RunService::laneFor(const QString &instance) {
     auto *worker = new RunThread(m_setup, instance);
     worker->moveToThread(thread);
     connect(worker, &RunThread::event, this, [this](const QString &run, const QJsonObject &event) {
-        if (event.value("event").toString() == QLatin1String("run.done"))
-            ended(run);
+        noted(run, event);
         emit this->event(run, event);
     });
     // A lane run's end frees the next run of its tab, which waits on the local thread.
@@ -1675,19 +1690,41 @@ void RunService::handOver(const QString &run, const QString &instance, const std
         QMetaObject::invokeMethod(lane, [lane, run] { lane->cancel(run); }, Qt::QueuedConnection);
 }
 
-void RunService::ended(const QString &run) { m_cancelling.remove(run); }
+// What the window keeps of a run's events: where it is held (no queue entry yet), and, until it ends, that it is the window's own.
+void RunService::noted(const QString &run, const QJsonObject &event) {
+    const QString kind = event.value("event").toString();
+    if (kind == QLatin1String("run.held")) {
+        const QString lane = event.value("lane").toString();
+        m_held.append(HeldRun{run, event.value("workflow").toString(), lane.isEmpty() ? QStringLiteral("local") : lane, QDateTime::currentMSecsSinceEpoch()});
+    } else if (kind == QLatin1String("run.queued") || kind == QLatin1String("run.started") || kind == QLatin1String("run.done")) {
+        m_held.removeIf([&](const HeldRun &held) { return held.run == run; });
+    }
+    if (kind == QLatin1String("run.done")) {
+        m_started.remove(run);
+        m_cancelling.remove(run); // a cancel is kept only until its run ends
+    }
+}
+
+bool RunService::isHeld(const QString &run) const {
+    return std::any_of(m_held.cbegin(), m_held.cend(), [&](const HeldRun &held) { return held.run == run; });
+}
+
+void RunService::runFirst(const QString &run) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, run] { w->runFirst(run); }, Qt::QueuedConnection);
+}
 
 QString RunService::start(const RunRequest &request) {
     const QString id = request.id.isEmpty() ? newRunId() : request.id;
+    m_started.insert(id);
     QMetaObject::invokeMethod(m_worker, [w = m_worker, id, request] { w->start(id, request); }, Qt::QueuedConnection);
     return id;
 }
 
 void RunService::cancel(const QString &run) {
-    // Whichever thread has the run ends it; the others find nothing. Kept until the run ends, for a hand-over that is still on its way.
-    if (m_cancelling.size() > 256)
-        m_cancelling.clear();
-    m_cancelling.insert(run);
+    // Whichever thread has the run ends it; the others find nothing. Kept until the run ends, for a hand-over that is still on its way:
+    // only for a run this service started and that has not ended (a run that is gone leaves nothing behind).
+    if (m_started.contains(run))
+        m_cancelling.insert(run);
     QMetaObject::invokeMethod(m_worker, [w = m_worker, run] { w->cancel(run); }, Qt::QueuedConnection);
     for (const LaneThread &lane : std::as_const(m_lanes))
         QMetaObject::invokeMethod(lane.worker, [w = lane.worker, run] { w->cancel(run); }, Qt::QueuedConnection);

@@ -116,6 +116,9 @@ struct RunSetup {
     // For tests, called on the window's thread as a run is on its way to its lane, before the lane has it: a Cancel that comes now is the
     // one that must not be lost.
     std::function<void(const QString &run)> beforeHandOver;
+    // For tests, called on each run thread (the local one and every lane's) as the window closes, before its run is ended: a thread that takes
+    // time to wind down (a kernel that does not stop at once) shows whether the threads close side by side or one after the other.
+    std::function<void()> duringShutdown;
 };
 
 struct RunRequest {
@@ -140,6 +143,11 @@ struct RunRequest {
     // not placed in one yet; it waits (deferred), and Cancel, "run first" and closing the window work on it as on a queued one. Empty: no key.
     QString serial;
 };
+
+// A copy of the image a result handle names (its "path", "hash"), at most 512 wide, in `dir`, made once per content: {"url", "width", "height",
+// "source"}, or {} when the file cannot be read. Every thread of the window makes thumbnails (each lane's does), so two may make the same one at
+// once; the file is written under a name of its own and renamed. Exposed for tests.
+QJsonObject runThumbnailOf(const QJsonObject &handle, const QString &dir);
 
 class RunService : public QObject {
     Q_OBJECT
@@ -185,6 +193,19 @@ public:
     int downloadingRuns() const;
     // Tests; blocks on the run thread. How many runs wait on an off-machine question (the runs a yes or a no will answer).
     int askedRuns() const;
+    // A run held back for an earlier run of its tab (RunRequest::serial) has no queue entry: the Queue area lists it from here
+    // (the `run.held` event; it is dropped at the run's `run.queued`, `run.started` or `run.done`). `lane`: "local" or the instance's name.
+    struct HeldRun {
+        QString run;
+        QString workflow;
+        QString lane;
+        qint64 since = 0; // ms since the epoch
+    };
+    QList<HeldRun> heldRuns() const { return m_held; }
+    bool isHeld(const QString &run) const;
+    // "Run first" of a held run: when it is let go it is queued ahead of the waiting runs of its lane.
+    void runFirst(const QString &run);
+
     // Tests; blocks on the run thread. How many runs are held back, unqueued, for an earlier run of their tab (RunRequest::serial).
     int deferredRuns() const;
 
@@ -225,8 +246,8 @@ private:
     RunThread *laneFor(const QString &instance);
     // The local thread's hand-over of a run (RunThread::handOver): to its lane's thread, with a cancel behind it when one came meanwhile.
     void handOver(const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver);
-    // The run's end, seen from the window: nothing is kept of its cancel any more.
-    void ended(const QString &run);
+    // A run's event, seen from the window: which runs are held, and nothing is kept of a run's cancel once it ends.
+    void noted(const QString &run, const QJsonObject &event);
 
     struct LaneThread {
         QThread *thread = nullptr;
@@ -238,7 +259,9 @@ private:
     QThread *m_thread;
     RunThread *m_worker;
     QHash<QString, LaneThread> m_lanes; // by the instance's name
-    QSet<QString> m_cancelling;         // runs cancelled and not ended yet: a hand-over that comes later is cancelled behind
+    QSet<QString> m_started;            // runs start() made and that have not ended
+    QSet<QString> m_cancelling;         // of those, the ones cancelled: a hand-over that comes later is cancelled behind
+    QList<HeldRun> m_held;
     bool m_closing = false;
 };
 
