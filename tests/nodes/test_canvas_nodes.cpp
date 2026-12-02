@@ -34,6 +34,7 @@
 #include "nodes/canvas_region_ops.h"
 #include "nodes/kernels.h"
 #include "nodes/pixel_io.h"
+#include "nodes/stitch_handle.h"
 
 using namespace fugue;
 using namespace fugue::nodes;
@@ -140,6 +141,28 @@ public:
 const NodeType &registryNode(Bench &bench, const QString &id) { return *bench.registry.nodeType(id); }
 
 QString codeOf(const Result<Values> &r) { return r.errors().isEmpty() ? QString() : r.errors().first().code; }
+
+// Region 1.5 (fugue#847, OpenFill's Repaint margin): the stitch and the masks of a region run.
+struct Grown {
+    StitchDescriptor stitch;
+    Pixels whole; // the stitch's mask, at the canvas's size
+    Pixels mask;  // the region's mask output
+};
+Grown grownRegion(Bench &bench, const Result<Values> &r) {
+    if (!r.ok())
+        qFatal("the region failed: %s", qPrintable(codeOf(r)));
+    const Result<StitchDescriptor> stitch = readStitchHandle(r->value("stitch"), &bench.hashes);
+    if (!stitch.ok())
+        qFatal("the stitch is not read");
+    return {stitch.value(), maskOf(Value(stitch->mask), "mask").value(), maskOf(r->value("mask"), "mask").value()};
+}
+Values rectOf(int x, int y, int w, int h, Values more = {}) {
+    Values v{{"x", Value(x)}, {"y", Value(y)}, {"width", Value(w)}, {"height", Value(h)},
+             {"padding", Value(16)}, {"scale", Value(1)}, {"max_megapixels", Value(0)}, {"multiple", Value(1)}};
+    for (auto it = more.cbegin(); it != more.cend(); ++it)
+        v.insert(it.key(), it.value());
+    return v;
+}
 
 } // namespace
 
@@ -349,6 +372,93 @@ private slots:
         QVERIFY2(r.ok(), qPrintable(codeOf(r)));
         QCOMPARE(r->value("width").number(), 80.0); // 40 + 2 x 20: the rectangle inputs are not used
         QCOMPARE(r->value("height").number(), 80.0);
+    }
+
+    // Region 1.5 (fugue#847, OpenFill's Repaint margin): `grow` is a percent of the selection's larger side, grown outward by
+    // round(max(6, min(48, ...))) pixels in the mask the model sees and in the stitch's mask alike; 0 is today's output.
+    void growZeroAndNoGrowInputGiveTheSameRegionAsBefore() {
+        Bench bench;
+        const QString id = makeCanvas();
+        const Result<Values> zero = bench.region(id, rectOf(100, 100, 60, 40, {{"grow", Value(0)}}), "zero");
+        // An older workflow has no `grow`: the input is not there at all (not even its default).
+        Values inputs = rectOf(100, 100, 60, 40);
+        inputs.insert("canvas", Value(id));
+        inputs.insert("revision", Value(headOf(id)));
+        NodeContext absent = bench.context("fugue/canvas-region", inputs, "absent");
+        absent.inputs.remove("grow");
+        const Result<Values> without = bench.kernels.node("fugue/canvas-region")->run(absent);
+        const Grown a = grownRegion(bench, zero), b = grownRegion(bench, without);
+        QVERIFY(a.whole.data.size() > 0);
+        QCOMPARE(a.stitch.box, b.stitch.box);
+        QCOMPARE(a.stitch.box, (CropBox{84, 84, 92, 72})); // the rectangle and its 16 of padding
+        QCOMPARE(a.stitch.size, b.stitch.size);
+        QVERIFY(a.whole.data == b.whole.data);
+        QVERIFY(a.mask.data == b.mask.data);
+        QCOMPARE(a.whole.at(100, 100, 0), 1.0f); // the rectangle itself, no more
+        QCOMPARE(a.whole.at(99, 120, 0), 0.0f);
+        QCOMPARE(a.whole.at(130, 99, 0), 0.0f);
+        QVERIFY(pixelsOf(zero->value("image"), "image").value().data == pixelsOf(without->value("image"), "image").value().data);
+    }
+
+    void growPutsTheRegionsMaskAndTheStitchsMaskOutByTheSamePixels() {
+        Bench bench;
+        const QString id = makeCanvas();
+        // 15% of the larger side (60) is 9 px: the rectangle 100..159 x 100..139 reaches 91..168 x 91..148.
+        const Grown g = grownRegion(bench, bench.region(id, rectOf(100, 100, 60, 40, {{"grow", Value(15)}})));
+        QCOMPARE(g.stitch.box, (CropBox{75, 75, 110, 90})); // the grown bounds, 78 x 58, and 16 of padding
+        QCOMPARE(g.whole.at(91, 120, 0), 1.0f);
+        QCOMPARE(g.whole.at(90, 120, 0), 0.0f);
+        QCOMPARE(g.whole.at(168, 120, 0), 1.0f);
+        QCOMPARE(g.whole.at(169, 120, 0), 0.0f);
+        QCOMPARE(g.whole.at(130, 91, 0), 1.0f);
+        QCOMPARE(g.whole.at(130, 90, 0), 0.0f);
+        QCOMPARE(g.whole.at(130, 148, 0), 1.0f);
+        QCOMPARE(g.whole.at(130, 149, 0), 0.0f);
+        QCOMPARE(g.whole.at(91, 91, 0), 0.0f); // the grow is round: the corner is not filled
+        // The region's own mask is the same grown mask, cut at the box (scale 1): the model sees what Write may show.
+        for (const auto &[x, y] : {std::pair{91, 120}, std::pair{90, 120}, std::pair{168, 120}, std::pair{169, 120}, std::pair{130, 91},
+                                   std::pair{130, 90}, std::pair{91, 91}, std::pair{100, 100}})
+            QCOMPARE(g.mask.at(x - g.stitch.box.x, y - g.stitch.box.y, 0), g.whole.at(x, y, 0));
+        QCOMPARE(g.mask.width, 110);
+        QCOMPARE(g.mask.height, 90);
+    }
+
+    void growIsHeldToSixAndFortyEightPixels() {
+        Bench bench;
+        const QString id = makeCanvas();
+        // 15% of 20 is 3: held up to 6. The padding floor is 16 more.
+        const Grown small = grownRegion(bench, bench.region(id, rectOf(100, 100, 20, 20, {{"grow", Value(15)}}), "small"));
+        QCOMPARE(small.stitch.box, (CropBox{78, 78, 64, 64})); // 20 + 2 x 6 + 2 x 16
+        QCOMPARE(small.whole.at(94, 110, 0), 1.0f);
+        QCOMPARE(small.whole.at(93, 110, 0), 0.0f);
+        // 50% of 300 is 150: held down to 48.
+        const Grown big = grownRegion(bench, bench.region(id, rectOf(60, 100, 300, 100, {{"grow", Value(50)}}), "big"));
+        QCOMPARE(big.whole.at(12, 150, 0), 1.0f);
+        QCOMPARE(big.whole.at(11, 150, 0), 0.0f);
+        QCOMPARE(big.whole.at(399, 150, 0), 1.0f); // 48 px past 359 would pass the canvas: cut by it
+        QCOMPARE(big.whole.at(200, 52, 0), 1.0f);
+        QCOMPARE(big.whole.at(200, 51, 0), 0.0f);
+        QCOMPARE(big.whole.at(200, 247, 0), 1.0f);
+        QCOMPARE(big.whole.at(200, 248, 0), 0.0f);
+    }
+
+    void growGrowsAMaskAndStaysOnTheCanvas() {
+        Bench bench;
+        const QString id = makeCanvas();
+        // Against the canvas's corner the grow is cut by it, and the box with it.
+        const Grown g = grownRegion(bench, bench.region(id, rectOf(0, 0, 60, 40, {{"grow", Value(15)}}), "corner"));
+        QCOMPARE(g.stitch.box.x, 0);
+        QCOMPARE(g.stitch.box.y, 0);
+        QCOMPARE(g.whole.width, kW);
+        QCOMPARE(g.whole.at(68, 20, 0), 1.0f);
+        QCOMPARE(g.whole.at(69, 20, 0), 0.0f);
+    }
+
+    void growBeyondFiftyPercentIsRefused() {
+        Bench bench;
+        const QString id = makeCanvas();
+        QCOMPARE(codeOf(bench.region(id, rectOf(100, 100, 60, 40, {{"grow", Value(51)}}), "high")), QStringLiteral("value_out_of_range"));
+        QCOMPARE(codeOf(bench.region(id, rectOf(100, 100, 60, 40, {{"grow", Value(-1)}}), "low")), QStringLiteral("value_out_of_range"));
     }
 
     // Region 1.2 (#230): a selection painted in the Canvas view, stored by its hash, is the part to change; the mask and

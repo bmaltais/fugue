@@ -46,6 +46,17 @@
         ],
         "label": "Steps",
         "section": "Advanced"
+      },
+      {
+        "name": "repaint_margin",
+        "targets": [
+          "region.grow"
+        ],
+        "label": "Repaint margin",
+        "default": 0,
+        "min": 0,
+        "max": 50,
+        "section": "Advanced"
       }
     ]
   },
@@ -74,7 +85,7 @@
       },
       "region": {
         "type": "fugue/canvas-region",
-        "version": "1.2.0",
+        "version": "1.5.0",
         "inputs": {
           "canvas": "",
           "revision": "head",
@@ -86,6 +97,7 @@
           "scale": 1,
           "max_megapixels": 1,
           "feather": 0,
+          "grow": 0,
           "multiple": 16
         }
       },
@@ -252,14 +264,14 @@
       },
       "wrap": {
         "pos": [
-          760,
-          400
+          0,
+          0
         ]
       },
       "prefill": {
         "pos": [
-          570,
-          400
+          380,
+          760
         ]
       }
     }

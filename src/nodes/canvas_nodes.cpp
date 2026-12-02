@@ -34,6 +34,7 @@ constexpr int kMaxSide = 16384; // the store's own limit (14.5)
 constexpr int kMaxPadding = 4096;
 constexpr int kMaxBlend = 512;
 constexpr int kMaxFeather = 512;
+constexpr int kMaxGrow = 50; // percent of the selection's larger side
 constexpr uint8_t kSelected = 128; // a selection counts from half white (where its outline is drawn)
 // Less than this (5%) is not selected: a model's mask is rarely quite black, and Region, the command line and the bar bound a selection by
 // everything above 0, so a 1/255 haze would make an action work on the whole canvas. A feather loses only what cannot be seen.
@@ -186,11 +187,13 @@ public:
         const Result<int> padding = intInput(context, "padding", 0, kMaxPadding);
         const Result<int> feather = intInput(context, "feather", 0, kMaxFeather);
         const Result<int> multiple = intInput(context, "multiple", 1, 256);
+        // Region 1.5 (OpenFill's Repaint margin): an older workflow has no such input, which reads as 0 (off).
+        const Result<int> grow = intInput(context, "grow", 0, kMaxGrow);
         const double scale = context.input(QStringLiteral("scale")).number();
         const double cap = context.input(QStringLiteral("max_megapixels")).number();
         // Region 1.3 (#242): an older workflow has no such input, which reads as 0 (off).
         const double target = context.input(QStringLiteral("target_megapixels")).number();
-        for (const Result<int> *checked : {&padding, &feather, &multiple})
+        for (const Result<int> *checked : {&padding, &feather, &multiple, &grow})
             if (!checked->ok())
                 return Result<Values>(checked->errors());
         if (!(scale >= 0.25 && scale <= 4))
@@ -275,6 +278,14 @@ public:
                 return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("x"),
                                       QStringLiteral("The rectangle is outside the canvas (%1 x %2).").arg(composite.width).arg(composite.height));
             mask = boxMask(*bounds, composite.width, composite.height);
+        }
+
+        // Grow (opt-in, OpenFill's Repaint margin): the model repaints a little past the selection, and Write may reveal it.
+        // The one mask feeds the region's mask and the stitch's, so both are grown by the same pixels.
+        if (grow.value() > 0) {
+            mask = grownMask(mask, growPixels(grow.value(), *bounds));
+            if (const std::optional<CropBox> grown = maskBounds(mask))
+                bounds = grown;
         }
 
         // Write's blend stops at this box: room for the feather and a default blend, or the seam is a hard edge (#242).

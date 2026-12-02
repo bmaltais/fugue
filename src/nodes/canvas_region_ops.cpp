@@ -6,6 +6,7 @@
 #include <sstream>
 #include <vector>
 
+#include "engine/mask_ops.h"
 #include "nodes/detail_ops.h"
 #include "nodes/mask_ops.h"
 
@@ -26,6 +27,26 @@ Pixels boxMask(const CropBox &box, int canvasWidth, int canvasHeight) {
     for (int y = box.y; y < box.y + box.height; ++y)
         std::fill_n(&mask.data[size_t(y) * canvasWidth + box.x], box.width, 1.0f);
     return mask;
+}
+
+int growPixels(double percent, const CropBox &bounds) {
+    if (!(percent > 0))
+        return 0;
+    const double side = std::max(bounds.width, bounds.height);
+    return int(std::lround(std::clamp(percent / 100.0 * side, double(kGrowLeast), double(kGrowMost))));
+}
+
+Pixels grownMask(const Pixels &mask, int pixels) {
+    if (pixels <= 0)
+        return mask;
+    std::vector<uint8_t> bytes(mask.data.size());
+    for (size_t i = 0; i < bytes.size(); ++i)
+        bytes[i] = uint8_t(std::clamp(std::lround(mask.data[i] * 255.0f), 0L, 255L));
+    bytes = fugue::mask::ops::expanded(bytes, mask.width, mask.height, pixels);
+    Pixels grown(mask.width, mask.height, 1);
+    for (size_t i = 0; i < bytes.size(); ++i)
+        grown.data[i] = float(bytes[i]) / 255.0f;
+    return grown;
 }
 
 Pixels placedMask(const Pixels &mask, const CropBox &box, int canvasWidth, int canvasHeight) {
