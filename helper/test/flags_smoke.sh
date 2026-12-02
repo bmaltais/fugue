@@ -3,7 +3,9 @@
 # folder, and the socket is removed when stdin closes. No engine work, no GPU. Run by ctest: flags_smoke.sh <fugue-helper binary>
 helper=${1:?usage: flags_smoke.sh BINARY}
 work=$(mktemp -d "${TMPDIR:-/tmp}/fugue-flags-smoke.XXXXXX") || exit 1
-trap 'kill $pid 2>/dev/null; rm -rf "$work"' EXIT
+trap 'kill $pid $serve $inh 2>/dev/null; rm -rf "$work"' EXIT
+serve=""; inh=""
+
 fail() { echo "FAIL $*" >&2; exit 1; }
 chmod 700 "$work"; mkdir "$work/models" "$work/tmp"; echo k > "$work/key"; chmod 600 "$work/key"
 usage=$("$helper" --serve-http </dev/null 2>&1 || :)
@@ -30,4 +32,50 @@ n=0; while kill -0 $pid 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)
 kill -0 $pid 2>/dev/null && fail "still running after stdin closed"
 [ ! -e "$work/sock" ] || fail "socket left behind"
 [ -z "$(ls "$work/tmp")" ] || fail "work folder left after exit"
+# The provider protocol on a socket (--serve --socket: the helper of a command-line call, engine/shared_helper.h). The helper holds PATH.live for
+# as long as it serves; a socket it did not bind is never removed by its end; SIGTERM removes its own; SIGKILL leaves the file and frees the lock.
+command -v flock >/dev/null || { echo "ok (no flock: the lifetime lock was not checked)"; exit 0; }
+mkdir -m 700 "$work/serve"; s="$work/serve/h.sock"
+waitsock() { n=0; while [ ! -S "$1" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done; [ -S "$1" ]; }
+"$helper" --serve --socket "$s" --idle-exit 120 </dev/null 2>"$work/serr" &
+serve=$!
+waitsock "$s" || fail "--serve --socket: no socket: $(cat "$work/serr")"
+[ "$(stat -c %a "$s")" = 600 ] || fail "--serve --socket: mode $(stat -c %a "$s")"
+flock -n "$s.live" true && fail "the live helper does not hold $s.live"
+# It keeps nothing its starter's parent left open: a lock held by a script (`flock FILE fugue ...`) is free once the script lets go, not 10 minutes later.
+exec 7> "$work/inherited.lock"; flock -n 7 || fail "cannot take the test lock"
+exec 8> "$work/inherited.pipe"
+"$helper" --serve --socket "$work/serve/i.sock" --idle-exit 120 </dev/null 2>"$work/serr3" 7>&7 &
+inh=$!
+waitsock "$work/serve/i.sock" || fail "no socket for the inheriting helper: $(cat "$work/serr3")"
+exec 7>&- 8>&-
+flock -n "$work/inherited.lock" true || fail "the helper still holds a lock its parent left open"
+ls /proc/$inh/fd | grep -qxF 7 && fail "the helper still has descriptor 7 open"
+kill -TERM $inh; wait $inh 2>/dev/null
+# Another helper on the path: refused while the file is there, and refused by the lock when the file was taken away (a start that raced).
+"$helper" --serve --socket "$s" </dev/null 2>"$work/serr2" && fail "a second helper took a live socket"
+grep -q "exists already" "$work/serr2" || fail "second helper said: $(cat "$work/serr2")"
+mv "$s" "$s.moved"
+"$helper" --serve --socket "$s" </dev/null 2>"$work/serr2" && fail "a second helper ran beside a live one"
+grep -q "another helper serves" "$work/serr2" || fail "second helper said: $(cat "$work/serr2")"
+[ ! -e "$s" ] || fail "the refused helper made a socket"
+# Its end removes a socket only if it is the file it bound: another file at the path stays.
+echo other > "$s"
+kill -TERM $serve; wait $serve 2>/dev/null
+[ "$(cat "$s" 2>/dev/null)" = other ] || fail "the helper's end removed a file that is not its socket"
+flock -n "$s.live" true || fail "the lock outlived the helper"
+rm -f "$s" "$s.moved"
+# SIGTERM removes its own socket; SIGKILL leaves the file, and the lock goes with the process (the starter then replaces the file).
+"$helper" --serve --socket "$s" </dev/null 2>"$work/serr" &
+serve=$!
+waitsock "$s" || fail "no socket the second time: $(cat "$work/serr")"
+kill -TERM $serve; wait $serve 2>/dev/null
+[ ! -e "$s" ] || fail "SIGTERM left the socket"
+"$helper" --serve --socket "$s" </dev/null 2>"$work/serr" &
+serve=$!
+waitsock "$s" || fail "no socket the third time: $(cat "$work/serr")"
+kill -KILL $serve; wait $serve 2>/dev/null
+[ -S "$s" ] || fail "SIGKILL removed the socket (it cannot)"
+flock -n "$s.live" true || fail "SIGKILL left the lock held"
+serve=""
 echo ok

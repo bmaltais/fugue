@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -40,6 +41,56 @@ bool waitFor(const std::function<bool()> &condition, int milliseconds = 3000) {
 mode_t modeOf(const std::string &path) {
     struct stat info {};
     return ::stat(path.c_str(), &info) == 0 ? info.st_mode & 07777 : 0;
+}
+
+// The log of a helper that outlives its calls (capLogFile): a file that passes the limit is cut to its last lines, whole lines, and what is
+// written after goes to the end of what is kept (no hole), whether the descriptor was opened for append or not; a terminal or a pipe is left.
+void testCapLog() {
+    char name[] = "/tmp/fugue-caplog-XXXXXX";
+    const int made = ::mkstemp(name);
+    if (made < 0) {
+        expect(false, "mkstemp");
+        return;
+    }
+    ::close(made);
+    for (const bool append : {true, false}) {
+        ::truncate(name, 0);
+        const int fd = ::open(name, O_WRONLY | O_CREAT | (append ? O_APPEND : 0), 0600);
+        std::string written;
+        for (int i = 0; i < 400; ++i) {
+            const std::string line = "line " + std::to_string(i) + " " + std::string(60, 'x') + "\n";
+            written += line;
+            if (::write(fd, line.data(), line.size()) < 0)
+                break;
+        }
+        const std::string label = append ? "(append) " : "(offset) ";
+        expect(!capLogFile(fd, static_cast<off_t>(written.size()), 4096), label + "a file at its limit is left");
+        expect(capLogFile(fd, static_cast<off_t>(written.size() - 1), 4096), label + "a file over its limit is cut");
+        struct stat info {};
+        ::fstat(fd, &info);
+        expect(info.st_size > 0 && info.st_size <= 4096, label + "it is kept to its last bytes: " + std::to_string(info.st_size));
+        const std::string line = "after the cut\n";
+        if (::write(fd, line.data(), line.size()) < 0)
+            expect(false, "write");
+        ::close(fd);
+        std::string kept;
+        char buffer[8192];
+        const int in = ::open(name, O_RDONLY);
+        for (ssize_t got; (got = ::read(in, buffer, sizeof buffer)) > 0;)
+            kept.append(buffer, static_cast<size_t>(got));
+        ::close(in);
+        expect(kept.rfind("line ", 0) == 0, label + "it starts at a whole line");
+        expect(kept.size() > line.size() && kept.compare(kept.size() - line.size(), line.size(), line) == 0, label + "the write after the cut follows the kept lines");
+        expect(kept.find('\0') == std::string::npos, label + "no hole");
+        expect(kept.find("line 399 ") != std::string::npos && kept.find("line 0 ") == std::string::npos, label + "the last lines are the ones kept");
+    }
+    ::unlink(name);
+    int fds[2];
+    if (::pipe(fds) == 0) {
+        expect(!capLogFile(fds[1], 0, 1), "a pipe is left alone");
+        ::close(fds[0]);
+        ::close(fds[1]);
+    }
 }
 
 void testEof() {
@@ -184,6 +235,7 @@ void testDoublePort() {
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     testEof();
+    testCapLog();
     testIdle();
     testSocket();
     testDoublePort();

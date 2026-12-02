@@ -5,19 +5,25 @@
 //   --idle-exit SECONDS   the helper ends after that long with no job queued or running, no download, and no request that counts as activity
 //                         (the same rule as the pod's idle stop, runpod_idle.h: countsAsActivity). It only exits: it never calls RunPod.
 //   --socket PATH         serve HTTP on a Unix socket (0600) in an existing folder that is the user's own and mode 0700; removed on exit.
+//                         (With --serve, the provider protocol on it instead: a helper that outlives a command-line call, main.cpp serveSocket.)
 // and one fix for every listener: no SO_REUSEPORT, so a second helper on the same port fails to bind instead of sharing it.
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/syscall.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -101,6 +107,63 @@ private:
     std::mutex m_mutex;
     std::chrono::steady_clock::time_point m_last;
 };
+
+// The helper of a command-line call (`--serve --socket`) is started by a process that its own parent may have given more than the three
+// standard descriptors: the lock a script holds with `flock FILE fugue ...`, a pipe that a `$(fugue ...)` waits to see closed. The helper
+// serves for minutes after that call and must keep none of it (a held lock would stop the next `flock` of the script for ten minutes, a held
+// pipe would make the script wait for the helper), so it closes every descriptor but the standard three before it opens its own.
+inline void closeInheritedDescriptors() {
+#ifdef SYS_close_range
+    if (::syscall(SYS_close_range, 3U, ~0U, 0U) == 0)
+        return;
+#endif
+    std::vector<int> open;
+    if (DIR *dir = ::opendir("/proc/self/fd")) {
+        const int own = ::dirfd(dir);
+        while (const dirent *entry = ::readdir(dir)) {
+            const int fd = std::atoi(entry->d_name);
+            if (fd >= 3 && fd != own && entry->d_name[0] != '.')
+                open.push_back(fd);
+        }
+        ::closedir(dir);
+    }
+    for (const int fd : open)
+        ::close(fd);
+}
+
+// The helper of a command-line call (`--serve --socket`) lives for as long as calls follow each other, and its stderr is a file the starter
+// gave it (in tmpfs): kept to its last `keep` bytes whenever it passes `max`. True when it was cut. `fd` is the file's descriptor, which is
+// opened for append (the writes go to the new end after the cut, with no hole) and may be write-only; a descriptor that is not a regular file
+// (a terminal, a pipe, a journal) is left alone. A line another thread writes while this cuts may be lost or out of order: it is a log.
+inline bool capLogFile(int fd, off_t max, off_t keep) {
+    struct stat info {};
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= max || keep <= 0 || keep >= max)
+        return false;
+    // The descriptor is write-only (a process's stderr): the file is read through /proc/self/fd, as the same file.
+    const std::string self = "/proc/self/fd/" + std::to_string(fd);
+    const int in = ::open(self.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0)
+        return false;
+    std::string tail(static_cast<size_t>(keep), '\0');
+    const ssize_t got = ::pread(in, tail.data(), tail.size(), info.st_size - keep);
+    ::close(in);
+    if (got <= 0)
+        return false;
+    tail.resize(static_cast<size_t>(got));
+    if (const size_t end = tail.find('\n'); end != std::string::npos && end + 1 < tail.size())
+        tail.erase(0, end + 1); // from the start of a line
+    if (::ftruncate(fd, 0) != 0)
+        return false;
+    ::lseek(fd, 0, SEEK_SET); // for a descriptor that is not opened for append
+    for (size_t put = 0; put < tail.size();) {
+        const ssize_t wrote = ::write(fd, tail.data() + put, tail.size() - put);
+        if (wrote > 0)
+            put += static_cast<size_t>(wrote);
+        else if (wrote < 0 && errno != EINTR)
+            break;
+    }
+    return true;
+}
 
 // cpp-httplib's default sets SO_REUSEPORT on its listener, which lets a second process of the same user bind the same port and take a
 // share of the connections (the key is the only thing between it and the requests). Only SO_REUSEADDR is wanted: a restart on a port in TIME_WAIT.

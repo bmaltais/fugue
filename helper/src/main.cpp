@@ -139,6 +139,7 @@
 #include <thread>
 #include <vector>
 
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -2151,11 +2152,22 @@ public:
     // started it (the command line's: the next call finds it by the socket, its models still loaded). One client at a time, as the
     // helper runs one job at a time; a client that connects meanwhile waits in the socket's backlog. When a client hangs up its jobs
     // are cancelled and forgotten; the loaded models stay. The helper ends, and removes the socket, after SECONDS with no client and
-    // no job, on SIGINT or SIGTERM, or when a client asks for shutdown.
+    // no job, on SIGINT or SIGTERM, when a client asks for shutdown, or when a job its client left (and that was told to stop) is still
+    // running kAbandonedJobSeconds later, so one job that does not stop never wedges the helper for the calls that follow.
+    //
+    // Who owns the socket: the helper holds an flock on `PATH.live` for as long as it serves (the starter, engine/shared_helper.h,
+    // removes a socket file only when it can take that lock), and removes the socket at its end only if the file is still the one it
+    // bound (the same device and inode).
     int serveSocket(const std::string &path, long idleSeconds) {
         std::string why;
         if (!fugue_helper::checkSocketPath(path, why)) {
             std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
+            return 1;
+        }
+        // Held until the process ends (the descriptor is never closed; not inherited by anything this starts).
+        const int life = ::open((path + ".live").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (life < 0 || ::flock(life, LOCK_EX | LOCK_NB) != 0) {
+            std::fprintf(stderr, "fugue-helper: another helper serves %s (its lock %s.live is held)\n", path.c_str(), path.c_str());
             return 1;
         }
         std::signal(SIGPIPE, SIG_IGN); // a client that hangs up mid-write is an error return, never a signal
@@ -2179,8 +2191,16 @@ public:
             std::fprintf(stderr, "fugue-helper: cannot listen on %s\n", path.c_str());
             return 1;
         }
-        const auto finish = [path] {
-            ::unlink(path.c_str());
+        struct stat bound {};
+        if (::lstat(path.c_str(), &bound) != 0) {
+            std::fprintf(stderr, "fugue-helper: cannot listen on %s\n", path.c_str());
+            return 1;
+        }
+        // Only the file it bound is removed: a socket another helper made at the path since (a start that raced this one's end) is its.
+        const auto finish = [path, device = bound.st_dev, node = bound.st_ino] {
+            struct stat now {};
+            if (::lstat(path.c_str(), &now) == 0 && now.st_dev == device && now.st_ino == node)
+                ::unlink(path.c_str());
             std::_Exit(0);
         };
         std::thread([signals, finish]() mutable {
@@ -2191,6 +2211,22 @@ public:
         sd_set_progress_callback(&Server::progressed, this);
         std::thread worker([this] { work(); });
         worker.detach();
+        // A job whose client left was told to stop; one that is still running kAbandonedJobSeconds later is not going to, and every call
+        // after it would queue behind it for good (the helper is never idle, so its idle exit never comes). The helper ends itself.
+        // Never freed: its thread looks at it until the process ends.
+        auto *stuck = new fugue_helper::IdleExit(std::chrono::seconds(kAbandonedJobSeconds), [this] { return !abandonedJobRunning(); });
+        stuck->start(std::chrono::milliseconds(500), [finish] {
+            std::fprintf(stderr, "fugue-helper: a job its client left did not stop within %d s; ending, so the next call starts a new helper\n",
+                         kAbandonedJobSeconds);
+            finish();
+        });
+        // The log is a file of tmpfs for the life of the helper: kept to its last 256 KB.
+        std::thread([] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(5));
+                fugue_helper::capLogFile(STDERR_FILENO, 1 << 20, 256 << 10);
+            }
+        }).detach();
         if (idleSeconds > 0) {
             // Never freed: its thread looks at it until the process ends.
             auto *idleExit = new fugue_helper::IdleExit(std::chrono::seconds(idleSeconds), [this] { return clientHere() || active(); });
@@ -2759,6 +2795,18 @@ private:
         std::lock_guard<std::mutex> lock(m_out);
         return m_client >= 0;
     }
+
+    // A job its client left (forgetJobs) is still running.
+    bool abandonedJobRunning() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto &[id, job] : m_jobs)
+            if (job.abandoned && job.state == "running")
+                return true;
+        return false;
+    }
+
+    // How long a job its client left may take to stop before the helper ends itself.
+    static constexpr int kAbandonedJobSeconds = 30;
 
     // A job is queued or running, or not yet forgotten.
     bool active() {
@@ -3486,6 +3534,7 @@ static int inspectFiles(int argc, char **argv) {
 
 // --serve --socket PATH [--idle-exit SECONDS]: the provider protocol on a Unix socket (Server::serveSocket).
 int serveOnSocket(int argc, char **argv) {
+    fugue_helper::closeInheritedDescriptors(); // nothing of the call's parent stays open in a process that outlives it
     std::string socketPath;
     long idleExitSeconds = 0;
     for (int i = 2; i < argc; ++i) {

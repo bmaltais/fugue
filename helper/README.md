@@ -39,12 +39,28 @@ the helper checks, as for `--serve-http --socket`, and refuses to start in other
   backlog. A client that hangs up has its queued jobs dropped and its running job told to stop (as `cancel`), its finished ones forgotten; the
   loaded models stay for the next client.
 - **It ends itself.** `--idle-exit SECONDS` (1 to 31536000, the same flag and rule as `--serve-http`'s: no client and no job for that long), on
-  SIGINT or SIGTERM, or on `shutdown`; it removes the socket each time. A killed helper leaves the file: the starter removes a socket nobody
-  listens on. Without `--idle-exit` it never ends by itself.
+  SIGINT or SIGTERM, or on `shutdown`; it removes the socket each time, if the file is still the one it bound (same device and inode). It also
+  ends, with a line on stderr, when a job its client left (told to stop) is still running 30 s later: a job that does not stop would keep it busy
+  for ever and every later call would queue behind it. A killed helper leaves the file: the starter removes a socket nobody listens on, and
+  only when it can take the helper's lifetime lock. Without `--idle-exit` it never ends by itself.
+- **It owns its socket by a lock.** It holds an exclusive `flock` on `PATH.live` (taken before it binds, never closed, gone with its process).
+  A second helper on a path whose lock is held says "another helper serves ..." and exits 1 without touching anything; the starter removes a
+  stale socket file only after taking that lock itself, so a live helper that is slow to listen keeps its socket.
+- **It keeps nothing its parent left open.** At its start it closes every descriptor but the standard three (`closeInheritedDescriptors`): it was
+  started by a call whose parent may hold a lock (`flock FILE fugue canvas act ...`) or a pipe (`$(fugue ...)`), and it serves for minutes after
+  that call. Without this the script's lock stayed taken for the helper's whole idle timeout (met on 2026-12-02 with the check's own `flock`).
+- **Its log is kept short.** Its stderr is a file in the runtime folder (tmpfs); every 5 s it cuts the file to its last 256 KB when it has
+  passed 1 MB (`capLogFile` in `serve_flags.h`; a stderr that is not a regular file is left alone).
 - **`shutdown`** ends the helper and not just the conversation (it is the one client).
 - It prints `fugue-helper: serving unix:<path>` on stderr once it listens, and says why on stderr and exits 1 when it cannot (a folder that is
   not private, a path that exists). A helper from before this option prints its usage and exits 2: the starter sees that and goes on with a helper
   of its own.
+
+The real binary's lock, socket ownership and end are checked by `test/flags_smoke.sh` (ctest `serve-flags-binary`) and the log cut by
+`test/serve_flags_test.cpp`. No kept test runs a job that does not stop (it needs a GPU and 30 s); the 30 s end (`Server::serveSocket`, which reuses
+`IdleExit`, tested with a clock) was checked by hand on the RTX 3090 over the socket (2026-12-02, #847): an `image.upscale` of one 2048 px picture, which
+has no cancel hook inside, whose client hung up, ended the helper 30.3 s later, with its socket removed and its lock free; a call killed in the middle of
+a sampling (a job that does stop) left the helper up, and the next call used it.
 
 `tests/helper_support/fake_fugue_helper.cpp` has the same mode for the tests (`tests/engine/test_shared_helper.cpp`,
 `tests/cli/test_cli_shared_helper.cpp`).

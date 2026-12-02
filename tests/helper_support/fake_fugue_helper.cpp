@@ -6,7 +6,9 @@
 //   fail "<code>"   ends with that error instead of a result
 //   crash true      exits (code 3) at its first step, as a helper that crashed
 //   hold true       runs until it is cancelled
-//   ignore_cancel   a cancel changes nothing
+//   ignore_cancel   a cancel changes nothing, and a client that leaves does not stop it (socket mode: the job stays, as a job that
+//                   does not stop does in the real helper)
+//   stderr "<text>" writes that line to stderr when the job starts
 //   frames true     a sample job asked to preview (the submit's "preview") writes output_dir/preview.png
 //                   and says so ("preview": PATH) at each step, as the helper does
 //
@@ -22,7 +24,11 @@
 // on a Unix socket, one client at a time (the others wait in the backlog), a client that hangs up has its jobs cancelled and
 // forgotten, and the helper ends, removing the socket, after SECONDS with no client and no job, or on shutdown. "client" is
 // logged for each client served, "cancelled <capability>" for a running job its client left, "idle exit" and "shutdown".
-// The stderr line `fake helper: serving unix:PATH` says it listens.
+// The stderr line `fake helper: serving unix:PATH` says it listens. As the real helper does, it flocks `PATH.live` for as long as it
+// serves (and does not start when another holds it), logs "cwd <folder>", and ends itself ("stuck exit") when a job its client left
+// (ignore_cancel) is still there FAKE_HELPER_STUCK_MS (30000) later. FAKE_HELPER_VANISH_ONCE=<marker file>: the first helper that is
+// given a client while the marker does not exist makes it and ends at once, saying nothing, as a helper whose idle exit came in the
+// instant a call connected ("vanished").
 
 #include <QCoreApplication>
 #include <QDir>
@@ -37,6 +43,8 @@
 #include <QTimer>
 
 #include <cstdio>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 namespace {
@@ -74,6 +82,7 @@ struct Job {
     QJsonObject outputs;
     int step = 0;
     bool cancel = false;
+    bool abandoned = false; // its client left while it ran, and it does not stop (ignore_cancel)
 };
 
 class Helper : public QObject {
@@ -92,6 +101,12 @@ public:
         delete m_input; // stdin is not the protocol here
         m_input = nullptr;
         m_idleSeconds = idleSeconds;
+        // Held until the process ends.
+        const int life = ::open(QFile::encodeName(path + ".live").constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (life < 0 || ::flock(life, LOCK_EX | LOCK_NB) != 0) {
+            std::fprintf(stderr, "fake helper: another helper serves %s\n", qPrintable(path));
+            return false;
+        }
         m_server.setSocketOptions(QLocalServer::UserAccessOption);
         QLocalServer::removeServer(path);
         if (!m_server.listen(path)) {
@@ -99,9 +114,23 @@ public:
             return false;
         }
         connect(&m_server, &QLocalServer::newConnection, this, [this] { takeClient(); });
+        log("cwd " + QDir::currentPath().toUtf8());
         m_quiet.start();
         m_idleCheck.setInterval(50);
-        connect(&m_idleCheck, &QTimer::timeout, this, [this] {
+        const int stuckMs = qEnvironmentVariableIsSet("FAKE_HELPER_STUCK_MS") ? qEnvironmentVariableIntValue("FAKE_HELPER_STUCK_MS") : 30000;
+        connect(&m_idleCheck, &QTimer::timeout, this, [this, stuckMs] {
+            bool stuck = false;
+            for (const Job &job : m_jobs)
+                stuck = stuck || (job.abandoned && job.state == QLatin1String("running"));
+            if (!stuck)
+                m_stuck.invalidate();
+            else if (!m_stuck.isValid())
+                m_stuck.start();
+            else if (m_stuck.elapsed() >= stuckMs) {
+                log("stuck exit");
+                QCoreApplication::exit(0);
+                return;
+            }
             if (g_client || m_server.hasPendingConnections() || busy())
                 m_quiet.restart();
             else if (m_idleSeconds > 0 && m_quiet.elapsed() >= m_idleSeconds * 1000) {
@@ -127,6 +156,14 @@ private:
     void takeClient() {
         if (g_client || !m_server.hasPendingConnections())
             return;
+        if (const QByteArray marker = qgetenv("FAKE_HELPER_VANISH_ONCE"); !marker.isEmpty() && !QFile::exists(QString::fromLocal8Bit(marker))) {
+            QFile made(QString::fromLocal8Bit(marker));
+            if (made.open(QIODevice::WriteOnly))
+                made.close();
+            log("vanished");
+            m_server.close(); // the socket file goes, as the real helper's finish() removes it
+            ::_exit(0);
+        }
         g_client = m_server.nextPendingConnection();
         log("client");
         connect(g_client, &QLocalSocket::readyRead, this, [this] { readSocket(); });
@@ -146,11 +183,18 @@ private:
         QLocalSocket *left = std::exchange(g_client, nullptr);
         left->deleteLater();
         m_in.clear();
-        for (const Job &job : m_jobs)
-            if (job.state == QLatin1String("running"))
+        QList<Job> kept;
+        for (Job &job : m_jobs)
+            if (job.state == QLatin1String("running")) {
                 log("cancelled " + job.request.value("capability").toString().toUtf8());
-        m_jobs.clear();
-        m_tick.stop();
+                if (job.request.value("params").toObject().value("fake").toObject().value("ignore_cancel").toBool()) {
+                    job.abandoned = true; // it goes on, and so does everything behind it
+                    kept.append(job);
+                }
+            }
+        m_jobs = kept;
+        if (m_jobs.isEmpty())
+            m_tick.stop();
         takeClient();
     }
 
@@ -245,6 +289,10 @@ private:
         if (job->state == QLatin1String("queued")) {
             job->state = QStringLiteral("running");
             log("job " + job->request.value("capability").toString().toUtf8());
+            if (fake.contains("stderr")) {
+                std::fprintf(stderr, "%s\n", qPrintable(fake.value("stderr").toString()));
+                std::fflush(stderr);
+            }
         }
         if (fake.value("crash_oom").toBool()) { // what stable-diffusion.cpp does when a device allocation fails
             std::fputs("ggml: ggml_backend_cuda_buffer_type_alloc_buffer: allocating 2003.00 MiB on device 0: "
@@ -331,6 +379,7 @@ private:
     QLocalServer m_server;
     QTimer m_idleCheck;
     QElapsedTimer m_quiet;
+    QElapsedTimer m_stuck; // since when a job its client left has been there
     int m_idleSeconds = 0;
     QByteArray m_in;
     QList<Job> m_jobs;
