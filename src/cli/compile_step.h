@@ -15,6 +15,7 @@
 #include "engine/host_downloads.h"
 #include "engine/input_use.h"
 #include "engine/run_targets.h"
+#include "engine/budget_check.h"
 #include "engine/cost_estimate.h"
 #include "engine/run_times.h"
 
@@ -114,6 +115,23 @@ QList<ProviderInstance> registeredInstances(const Registry &registry);
 // (hostDownloadProblems) and refuses, naming `--fetch-missing`, or with `--fetch-missing` has each host fetch its files and goes on.
 Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const QString &workflow, const QJsonObject &allowedNow,
                              const FetchMissing &fetchMissing = {});
+
+// A monthly budget (#403 part 4, engine/budget_check.h) against a run: the figures of every service of `estimate` that has one, the refusals
+// they make unless the instance is in `overBudget` (budget_exceeded, budget_unpriced: before a run folder is made), and a warning
+// (budget_near, severity warning) for a service the run takes to kBudgetWarnPercent of its month. `estimate` is the one remoteConsentProblems made
+// (FetchMissing::cost), which `fugue run` asks for whenever a budget is set.
+struct BudgetVerdict {
+    QList<BudgetFigure> figures;
+    Errors refused;
+    Errors warnings;
+    // `figures` as `run --json` says them ({"budget": [...]}), empty when none.
+    QJsonArray toJson() const;
+};
+BudgetVerdict budgetVerdict(const CostEstimate &estimate, const Context &context, const QStringList &overBudget);
+// Whether an enabled instance that may bill has `monthly_budget_usd`: the cost estimate is then made for the budget's sake.
+bool anyBudget(const QList<ProviderInstance> &instances);
+// `--over-budget` names, each checked to be a provider instance (`unknown_provider` otherwise).
+Result<QStringList> overBudgetNames(const QStringList &names, const Context &context);
 
 // `--allow-remote` names as {"<name>": "<fingerprint>"} of the registered instances (what remoteConsentProblems and the worker
 // compare against), or unknown_provider for a name that is not one. The run folder keeps the fingerprints, not the names.

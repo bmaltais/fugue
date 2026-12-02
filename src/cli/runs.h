@@ -48,9 +48,11 @@ Errors applySetOverrides(Document &document, const QStringList &overrides);
 // `laneAllowed` (`fugue run` only): the run is queued in the lane of the one RunPod instance or paired helper all its nodes are placed on
 // (run_lane_choice.h), else in the local queue; every other start (canvas actions, a sweep's cells, an app) is local. The lane's name is
 // in run.json as `lane`. "Run first" goes ahead of the waiting runs of that lane.
+// `overBudget` (`--over-budget`): the instances this run may take past their monthly budget (#403 part 4), kept in the run folder for the worker.
 Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonObject &document, const QString &file, bool first, Context &context,
                                    const QJsonObject &allowRemote = {},
-                                   const QStringList &alsoRead = {}, const Errors &notes = {}, bool laneAllowed = false);
+                                   const QStringList &alsoRead = {}, const Errors &notes = {}, bool laneAllowed = false,
+                                   const QStringList &overBudget = {});
 
 // `fugue runs cancel`: removes a waiting run's entry, or signals the worker.
 Reply cancelRun(const Command &command, Context &context);

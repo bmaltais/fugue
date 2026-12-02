@@ -8,7 +8,9 @@
 // A job finishes at once with a 1x1 PNG. Over stdio it is written into the job's output_dir
 // and the provider shares the filesystem; over http it is fetched. The job's params "fail": "<code>"
 // ends it with that error. With FAKE_MODULE_LOG set it appends "start", "describe", "submit" and
-// "shutdown" lines to that file.
+// "shutdown" lines to that file. With FAKE_MODULE_HOLD set to a file's path, a job (over stdio) stays running for as long as
+// that file exists and ends when it is gone: a test holds a paid job in flight that way. With FAKE_MODULE_UNPRICED set the
+// module offers a second ready model, "toy-unpriced", which says no price: unknown, never free.
 
 #include <QCoreApplication>
 #include <QFile>
@@ -19,6 +21,7 @@
 #include <QSocketNotifier>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 
 #include <cstdio>
 #include <unistd.h>
@@ -42,12 +45,15 @@ QJsonObject describeReply(bool shares) {
     const QJsonObject price{{"terms", QJsonArray{QJsonObject{{"per", "image"}, {"amount_usd", 0.02}}}}, {"checked", "2026-12-01"}};
     const QJsonObject toy{{"name", "toy"}, {"title", "Toy model"}, {"status", "ready"}, {"properties", QJsonObject{{"edit", false}}}, {"price", price}};
     const QJsonObject slow{{"name", "toy-slow"}, {"status", "loading"}, {"reason", "It is warming up."}};
+    QJsonArray models{toy, slow};
+    if (!qgetenv("FAKE_MODULE_UNPRICED").isEmpty())
+        models.append(QJsonObject{{"name", "toy-unpriced"}, {"title", "Toy model, no price"}, {"status", "ready"}, {"properties", QJsonObject{{"edit", false}}}});
     return {{"protocol", 1},
             {"engine", "toy-engine"},
             {"shares_filesystem", shares},
             {"capabilities",
              QJsonObject{{"image.generate",
-                          QJsonObject{{"models", QJsonArray{toy, slow}},
+                          QJsonObject{{"models", models},
                                       {"defaults", QJsonObject{{"steps", 2}}},
                                       {"limits", QJsonObject{{"max_width", 64}}}}}}}};
 }
@@ -79,7 +85,10 @@ public:
             m_jobs.insert(id, message);
             if (pushed) {
                 pushed->append({{"op", "status"}, {"job", id}, {"state", "running"}, {"progress", 0.5}, {"stage", "sample"}});
-                pushed->append(finish(id));
+                if (holding())
+                    m_held.append(id);
+                else
+                    pushed->append(finish(id));
             }
             return {{"job", id}};
         }
@@ -92,7 +101,7 @@ public:
         if (!m_jobs.contains(id))
             return failure("input_invalid", "no such job");
         if (op == QLatin1String("status")) {
-            const QJsonObject over = finish(id);
+            const QJsonObject over = m_held.contains(id) && holding() ? QJsonObject{{"state", "running"}} : finish(id);
             QJsonObject reply{{"state", over.value("state")}, {"progress", 1.0}};
             if (over.contains("error"))
                 reply.insert("error", over.value("error"));
@@ -119,6 +128,17 @@ public:
 
     bool stopping() const { return m_stop; }
 
+    // The jobs held back by FAKE_MODULE_HOLD that may end now (the file is gone): their final statuses.
+    QList<QJsonObject> released() {
+        QList<QJsonObject> ended;
+        if (holding())
+            return ended;
+        for (const QString &id : std::as_const(m_held))
+            ended.append(finish(id));
+        m_held.clear();
+        return ended;
+    }
+
 private:
     QJsonObject finish(const QString &id) const {
         const QString code = m_jobs.value(id).value("params").toObject().value("fail").toString();
@@ -128,8 +148,14 @@ private:
         return status;
     }
 
+    static bool holding() {
+        const QByteArray path = qgetenv("FAKE_MODULE_HOLD");
+        return !path.isEmpty() && QFile::exists(QString::fromLocal8Bit(path));
+    }
+
     bool m_shares;
     bool m_stop = false;
+    QStringList m_held;
     int m_count = 0;
     QHash<QString, QJsonObject> m_jobs;
 };
@@ -139,6 +165,12 @@ public:
     Stdio() : m_engine(true) {
         m_input = new QSocketNotifier(STDIN_FILENO, QSocketNotifier::Read, this);
         connect(m_input, &QSocketNotifier::activated, this, [this] { read(); });
+        auto *release = new QTimer(this); // a held job ends when its file is gone
+        connect(release, &QTimer::timeout, this, [this] {
+            for (const QJsonObject &status : m_engine.released())
+                say(status);
+        });
+        release->start(20);
     }
 
 private:

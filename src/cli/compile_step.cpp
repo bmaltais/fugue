@@ -107,6 +107,50 @@ QList<ProviderInstance> registeredInstances(const Registry &registry) {
     return instances;
 }
 
+QJsonArray BudgetVerdict::toJson() const {
+    QJsonArray array;
+    for (const BudgetFigure &figure : figures)
+        array.append(figure.toJson());
+    return array;
+}
+
+bool anyBudget(const QList<ProviderInstance> &instances) {
+    return std::any_of(instances.cbegin(), instances.cend(), [](const ProviderInstance &instance) {
+        return instance.enabled && mayBillPerJob(instance) && monthlyBudget(instance);
+    });
+}
+
+BudgetVerdict budgetVerdict(const CostEstimate &estimate, const Context &context, const QStringList &overBudget) {
+    BudgetVerdict verdict;
+    verdict.figures = budgetFigures(estimate, registeredInstances(context.registry), SpendLedger());
+    verdict.refused = budgetRefusals(verdict.figures, QSet<QString>(overBudget.cbegin(), overBudget.cend()), estimate);
+    for (const BudgetFigure &figure : std::as_const(verdict.figures)) {
+        if (figure.state() != BudgetFigure::State::Near)
+            continue;
+        Error warning = makeError(QStringLiteral("budget_near"),
+                                  QStringLiteral("%1 would be at %2% of its monthly budget of %3 after this run (%4 of it spent or held, this run %5%6).")
+                                      .arg(figure.instance).arg(figure.percentAfter()).arg(budgetAmount(figure.budget), budgetAmount(figure.spend.taken()),
+                                                                                            figure.atLeast ? QStringLiteral("at least ") : QString(), budgetAmount(figure.estimate, !figure.atLeast)));
+        warning.severity = Error::Severity::Warning;
+        verdict.warnings.append(warning);
+    }
+    return verdict;
+}
+
+Result<QStringList> overBudgetNames(const QStringList &names, const Context &context) {
+    const QList<ProviderInstance> instances = registeredInstances(context.registry);
+    for (const QString &name : names) {
+        if (std::none_of(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == name; })) {
+            Error error = makeError("unknown_provider", QStringLiteral("--over-budget names \"%1\", which is not a provider instance.").arg(name),
+                                    "Use the name of an instance in providers.json (Settings > Providers).");
+            for (const ProviderInstance &i : instances)
+                error.valid.append(i.name);
+            return Result<QStringList>(error);
+        }
+    }
+    return names;
+}
+
 Result<QJsonObject> allowRemoteFingerprints(const QStringList &names, const Context &context) {
     const QList<ProviderInstance> instances = registeredInstances(context.registry);
     QJsonObject fingerprints;

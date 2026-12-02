@@ -19,7 +19,7 @@ struct Spec {
     Handler handler = nullptr; // null: a later milestone, parsed but not run
 };
 
-const Spec runSpec{1, 1, {"to", "provider", "on", "set", "sweep", "allow-remote"}, {"wait", "first", "fetch-missing", "upload-missing", "use-host-files", "use-on-disk", "no-use-on-disk", "continue-pauses"}, startRun};
+const Spec runSpec{1, 1, {"to", "provider", "on", "set", "sweep", "allow-remote", "over-budget"}, {"wait", "first", "fetch-missing", "upload-missing", "use-host-files", "use-on-disk", "no-use-on-disk", "continue-pauses"}, startRun};
 const Spec validateSpec{1, 1, {}, {"use-on-disk", "no-use-on-disk"}, validateWorkflow};
 const Spec compileSpec{1, 1, {}, {}, compileWorkflow};
 
@@ -61,13 +61,13 @@ const QMap<QString, QMap<QString, Spec>> &table() {
           {"sandbox-off", {1, 1, {}, {}, packSandboxOff}},
           {"sandbox-on", {1, 1, {}, {}, packSandboxOn}},
           {"secret", {1, 3, {"origin"}, {}, packSecret}}}},
-        {"provider", {{"list", {0, 0, {}, {}, nullptr}}}},
+        {"provider", {{"list", {0, 0, {}, {}, providerList}}}},
         {"model", {{"list", {0, 0, {"type", "family", "host"}, {"hash", "refresh"}, modelList}}, {"get", {1, 1, {"into", "on"}, {}, modelGet}}, {"find-folders", {0, 0, {"only"}, {}, modelFindFolders}}, {"check-catalog", {1, 1, {"templates"}, {}, modelCheckCatalog}}}},
         {"template", {{"list", {0, 0, {}, {}, templateList}}, {"update", {0, 0, {}, {}, templateUpdate}}, {"prepare", {1, 1, {"on"}, {}, templatePrepare}}}},
         {"app",
          {{"list", {0, 0, {}, {}, appList}},
           {"info", {1, 1, {}, {}, appInfo}},
-          {"run", {1, 1, {"input", "out", "allow-remote"}, {"use-on-disk", "no-use-on-disk", "continue-pauses"}, appRun}},
+          {"run", {1, 1, {"input", "out", "allow-remote", "over-budget"}, {"use-on-disk", "no-use-on-disk", "continue-pauses"}, appRun}},
           {"export", {2, 2, {}, {}, appExport}}}},
         {"cache",
          {{"status", {0, 0, {}, {}, cacheStatus}},

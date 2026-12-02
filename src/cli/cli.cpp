@@ -71,7 +71,7 @@ QString humanError(const Error &error) {
 
 const char *helpText =
     "usage: fugue <command> [--json]\n"
-    "  run <file> [--wait] [--first] [--to <node>] [--provider <name>] [--on <name|local|auto>] [--fetch-missing] [--upload-missing] [--use-host-files] [--continue-pauses] [--allow-remote <provider>] [--set <node>.<input>=<value>]\n"
+    "  run <file> [--wait] [--first] [--to <node>] [--provider <name>] [--on <name|local|auto>] [--fetch-missing] [--upload-missing] [--use-host-files] [--continue-pauses] [--allow-remote <provider>] [--over-budget <provider>] [--set <node>.<input>=<value>]\n"
     "  validate <file> | compile <file>\n"
     "  workflow new <file> [--template <id>] | workflow describe|export|run|validate|compile <file> | workflow prepare <file> [--on <name>]\n"
     "  runs list | runs status|events|result|cancel <run-id>\n"
@@ -96,7 +96,7 @@ const char *helpText =
     "      | canvas layer move <id> <layer>... --to <position> | canvas undo|redo <id>   (a layer is its position, 0 the bottom, or its name)\n"
     "  canvas resize <id> --to <x>,<y>,<w>,<h> [--fill edge-blur|edge|gray|transparent] [--blur <px>]   (grow, shift or cut the canvas; the rectangle is in the old canvas's pixels)\n"
     "  skill install|uninstall [--target agents|claude|all] [--dry-run] [--force]\n"
-    "  app list | app info <id|file> | app run <id|file> [--input <key>=<value>|<key>=@<file>]... [--out <dir>] [--continue-pauses]   (an app: a workflow with an app block; prints the files it made)\n"
+    "  app list | app info <id|file> | app run <id|file> [--input <key>=<value>|<key>=@<file>]... [--out <dir>] [--continue-pauses] [--allow-remote <provider>] [--over-budget <provider>]   (an app: a workflow with an app block; prints the files it made)\n"
     "  app export <id|file> <file.fugueapp>   (the app as a bundle: its packs and sample files in it, models as references)\n"
     "  cache status | cache clear [--kind results|thumbnails|runs|all] [--workflow <file>] [--node <id>]\n"
     "      [--older-than <age, 30d>] [--dry-run]\n"
@@ -107,7 +107,8 @@ const char *helpText =
     "  pair --ssh <destination> [--name <name>] [--jump <hosts>] [--models <dir>[:<dir>...]] [--cache <dir>] [--from-release | --from-main | --build [--dirty]] [--upgrade]   (an SSH host: Fugue starts the helper for each session; asks once)\n"
     "  pair --ssh <destination> --remove [--uninstall] [--name <name>]   (remove the SSH host here; --uninstall also the helper on it)\n"
     "  runpod status|gpus|datacenters|start|stop [--provider <name>] | runpod terminate --pod <id> [--provider <name>]   (a GPU rented on RunPod; start asks first, with the price)\n"
-    "  provider, command (later releases)\n"
+    "  provider list   (the provider instances; a paid one with its monthly budget and this month's spend)\n"
+    "  command (later releases)\n"
     "With no command, fugue opens the window.\n"
     "  --home <dir> (anywhere), or FUGUE_HOME: keep everything fugue writes in one folder (spec 1.4.1)\n"
     "  --project <name|path> (anywhere), or FUGUE_PROJECT: work in a project (spec 1.4.2); not with --home\n";
