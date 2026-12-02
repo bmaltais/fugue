@@ -2,7 +2,9 @@
 
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -284,13 +286,31 @@ Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const
                              const FetchMissing &fetchMissing) {
     const QList<ProviderInstance> instances = registeredInstances(context.registry);
     const bool offMachine = anyOffMachine(instances);
+    const auto checked = [&](const QSet<QString> &only = {}) {
+        const Process process(context);
+        RunOptions options;
+        options.workflow = QFileInfo(workflow).absoluteFilePath();
+        options.describeOnly = only;
+        return checkGraph(graph, process.environment, options);
+    };
     // A node a person placed on another computer (a pin, or the workflow's Run on) is checked too, as the window's run is (#405).
-    if (!offMachine && !placedElsewhere(graph, instances))
+    if (!offMachine && !placedElsewhere(graph, instances)) {
+        // No consent is asked, but a module on this computer may still charge (it says so in its describe): the estimate is made all the same,
+        // asking only the enabled instances that could bill (a stdio module is started to answer; an ssh host on the local network is never
+        // opened for a figure: that would start a second helper on its GPU), and only when the caller wants the figure (#403).
+        if (fetchMissing.cost) {
+            QSet<QString> billing;
+            for (const ProviderInstance &instance : instances)
+                if (instance.enabled && mayBillPerJob(instance))
+                    billing.insert(instance.name);
+            if (!billing.isEmpty()) {
+                const GraphCheck made = checked(billing);
+                *fetchMissing.cost = estimateCost(graph, made, context.registry, made.described);
+            }
+        }
         return {};
-    const Process process(context);
-    RunOptions options;
-    options.workflow = QFileInfo(workflow).absoluteFilePath();
-    const GraphCheck check = checkGraph(graph, process.environment, options);
+    }
+    const GraphCheck check = checked();
     if (fetchMissing.cost)
         *fetchMissing.cost = estimateCost(graph, check, context.registry, check.described); // #403
     QList<HostModelNeed> lacking;

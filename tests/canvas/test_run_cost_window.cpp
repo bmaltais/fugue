@@ -1,0 +1,672 @@
+// What a run will cost, in the real window (#403 part 3, spec 8.12, 12.4): the run toolbar's figure beside the time, the Run on list's line for
+// each paid service, and Get ready's row, each from the check the window makes after every edit, with no run. And the pictures of each
+// (FUGUE_SHOT_DIR, dark and light, right to left too).
+//
+// The estimate's own sums are test_cost_estimate's; this proves the window shows them, with their qualifiers, and that they follow an edit.
+// The services are fake providers that state a price in their describe (a module that charges), in the window's own run thread; nothing is
+// contacted, and no job is ever sent (a check only asks describe).
+//   FUGUE_SHOT_DIR=/tmp/shots build/test_run_cost_window
+
+#include <QBuffer>
+#include <QDir>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QQuickItem>
+#include <QtTest>
+
+#include "apps/app_shelf.h"
+#include "apps/app_view.h"
+#include "apps/app_window.h"
+#include "canvas_app.h"
+#include "engine/fake_provider.h"
+#include "engine/price.h"
+#include "nodes/builtin.h"
+#include "run/canvas_runs.h"
+#include "run/run_bar.h"
+#include "run/run_on_model.h"
+#include "run/run_queue.h"
+#include "run/run_service.h"
+#include "../test_shard.h"
+#include "../window_grab.h"
+
+using namespace canvas_test;
+using namespace fugue;
+
+namespace {
+
+Price priceOf(const QByteArray &json) {
+    const Result<Price> price = parsePrice(QJsonDocument::fromJson(json).object(), QStringLiteral("test"));
+    if (!price.ok())
+        qFatal("price does not parse: %s", qPrintable(price.error().message));
+    return price.value();
+}
+
+OfferedModel model(const QString &name, const std::optional<Price> &price = std::nullopt) {
+    OfferedModel offered;
+    offered.handle = QJsonObject{{"resource", "fugue/image-model"}, {"name", name}};
+    offered.status = ModelStatus::Ready;
+    offered.price = price;
+    return offered;
+}
+
+Description describing(const QList<OfferedModel> &models) {
+    Description description;
+    description.engine = QStringLiteral("fake");
+    CapabilityOffer offer;
+    offer.capability = QStringLiteral("image.generate");
+    offer.models = models;
+    description.capabilities.append(offer);
+    return description;
+}
+
+// This computer's own model, free; two modules that charge, each with the models the tests ask for: `flat` (a price per picture), `estimated`
+// (the same, not confirmed on the vendor's page: "about"), `megapixel` (by the megapixel, so the size matters), `unpriced` (no price: never free).
+Description freeServices() { return describing({model("local")}); }
+Description paidServices() {
+    return describing({model("flat", priceOf(R"({"terms": [{"per": "image", "amount_usd": 0.04}]})")),
+                       model("estimated", priceOf(R"({"terms": [{"per": "image", "amount_usd": 0.05}], "approximate": true})")),
+                       model("megapixel", priceOf(R"({"terms": [{"per": "output_mp", "amount_usd": 0.01, "round": "none"}]})")),
+                       model("unpriced")});
+}
+Description otherServices() { return describing({model("second", priceOf(R"({"terms": [{"per": "image", "amount_usd": 0.1}]})"))}); }
+
+constexpr const char *kFree = "This machine";
+constexpr const char *kPaid = "Paid module";
+constexpr const char *kOther = "Other module";
+
+QList<ProviderInstance> instances() {
+    QList<ProviderInstance> list;
+    for (const char *name : {kFree, kPaid, kOther}) {
+        ProviderInstance instance;
+        instance.name = QString::fromLatin1(name);
+        instance.type = QStringLiteral("fake"); // a module that runs here: it is paid when its describe states a price
+        list.append(instance);
+    }
+    return list;
+}
+
+Description descriptionOf(const QString &name) {
+    return name == kPaid ? paidServices() : name == kOther ? otherServices() : freeServices();
+}
+
+// A Generate Image on `model` (each `extra` is another input, as JSON text) and a Preview of its picture; ids `g<n>` and `p<n>`.
+QByteArray generated(int n, const QString &model, const QString &extra = {}) {
+    return QStringLiteral(R"("g%1": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": "a cat", "model": {"resource": "fugue/image-model", "name": "%2"}%3}},
+    "p%1": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "g%1.image"}}})")
+        .arg(n).arg(model, extra.isEmpty() ? QString() : QStringLiteral(", ") + extra).toUtf8();
+}
+
+QByteArray graphOf(const QList<QByteArray> &nodes, int count = -1) {
+    QByteArray body;
+    QByteArray layout;
+    for (int i = 0; i < nodes.size(); ++i) {
+        body += (i ? ",\n    " : "") + nodes.at(i);
+        layout += (i ? ", " : "") + QStringLiteral(R"("g%1": {"pos": [%2, 0]}, "p%1": {"pos": [%3, 0]})").arg(count < 0 ? i : count).arg(300 * i * 2).arg(300 * i * 2 + 300).toUtf8();
+    }
+    return "{\"fugue\": 1, \"graph\": {\"nodes\": {\n    " + body + "}}, \"layout\": {\"nodes\": {" + layout + "}}}";
+}
+
+// What routes it (never run here: a check only asks describe): an image.generate on the model it names.
+class PaidManyKernel : public ProviderKernel {
+public:
+    Requirement requirement(const NodeType &, const Values &inputs) const override {
+        Requirement requirement;
+        requirement.capability = QStringLiteral("image.generate");
+        requirement.model = inputs.value("model").json().toObject();
+        return requirement;
+    }
+    Result<JobRequest> request(const NodeContext &, const Selection &) override { return makeError(QStringLiteral("test"), QStringLiteral("never run")); }
+    Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &) override { return makeError(QStringLiteral("test"), QStringLiteral("never run")); }
+};
+
+// A node that makes `count` pictures (a counted input, as the Sampler's Count), on a paid model: the figure follows the number.
+void addManyType(Registry &registry) {
+    const Errors errors = registry.addManifest(QJsonDocument::fromJson(R"({"manifest": 1, "id": "fugue/paid-many", "version": "1.0.0", "name": "Paid many",
+        "runtime": {"kind": "builtin"}, "capabilities": ["image.generate"],
+        "inputs": [{"name": "prompt", "type": "text"}, {"name": "model", "type": "fugue/image-model", "optional": true},
+                   {"name": "seed", "type": "number", "default": 0, "integer": true, "min": 0, "widget": "seed"},
+                   {"name": "count", "type": "number", "default": 1, "integer": true, "min": 1, "max": 16, "count_of": "seed"}],
+        "outputs": [{"name": "image", "type": "image", "list": true}]})").object());
+    if (!errors.isEmpty())
+        qFatal("the test's node type does not load: %s", qPrintable(errors.first().message));
+}
+
+QByteArray png() {
+    QImage image(48, 36, QImage::Format_RGB32);
+    image.fill(Qt::darkCyan);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return bytes;
+}
+
+// The counted node as an app: a form with one number, "How many", that the run binds into its own copy of the document.
+QByteArray appOf(int count) {
+    return QStringLiteral(R"({"fugue": 1,
+  "app": {"format": 1, "title": "Paid", "defaultView": "app",
+          "inputs": [{"name": "count", "targets": ["g0.count"], "label": "How many", "min": 1, "max": 16}],
+          "outputs": [{"node": "p0"}]},
+  "graph": {"nodes": {
+    "g0": {"type": "fugue/paid-many", "version": "1.0.0", "inputs": {"prompt": "a cat", "model": {"resource": "fugue/image-model", "name": "flat"}, "count": %1}},
+    "p0": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "g0.image"}}}}}})").arg(count).toUtf8();
+}
+
+// A made-up Get ready plan (test_run_on_window's way): a window cannot be handed a real plan without files to fetch.
+class FakeSheet : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool open MEMBER open NOTIFY changed)
+    Q_PROPERTY(QString phase MEMBER phase NOTIFY changed)
+    Q_PROPERTY(QVariantMap view MEMBER view NOTIFY changed)
+public:
+    bool open = true;
+    QString phase = QStringLiteral("review");
+    QVariantMap view;
+    Q_INVOKABLE void start() {}
+    Q_INVOKABLE void cancel() {}
+    Q_INVOKABLE void setChoice(const QString &, bool) {}
+    Q_INVOKABLE void setFetchHost(const QString &, const QString &) {}
+    Q_INVOKABLE void close() {}
+    Q_INVOKABLE void changeDestination(const QString &) {}
+    Q_INVOKABLE void pickDestination(const QString &) {}
+    Q_INVOKABLE void answer(bool) {}
+signals:
+    void changed();
+};
+
+QVariantMap plan() {
+    QVariantMap row{{"name", "flux1-dev-Q8_0.gguf"}, {"size", "12.7 GB"}, {"host", "huggingface.co"}, {"license", "Apache-2.0"}, {"licenseUrl", ""},
+                    {"folder", "~/.local/share/fugue/models/diffusion_models"}, {"typeFrom", ""}, {"state", ""}, {"detail", ""}, {"fraction", 0.0},
+                    {"hash", "flux"}, {"use", QVariantMap()}, {"choice", ""}, {"sizeKnown", true}, {"error", ""}};
+    return {{"headline", "Fugue will download 1 model, 12.7 GB."}, {"packs", QVariantList{}}, {"models", QVariantList{row}},
+            {"destination", "/models"}, {"destinationTitle", "Fugue's models folder"}, {"destinations", QVariantList{}}, {"hasModels", true}, {"optionalModels", QVariantList{}},
+            {"hasDownloads", true}, {"busy", false}, {"primary", "Install"}, {"usesCount", 0}, {"freeText", "300 GB free"}, {"sizeText", "0 B"},
+            {"lowSpace", false}, {"problems", QStringList{}}, {"question", QVariantMap{}}, {"message", ""}, {"ok", false}, {"retry", QStringList{}}, {"empty", false}};
+}
+
+// The window with its runs, over fake providers that live on the run thread, and the model of Run on over its own fakes of the same targets.
+struct Rig {
+    App app;
+    std::unique_ptr<RunService> service;
+    std::unique_ptr<CanvasRuns> runs;
+    std::unique_ptr<RunBar> bar;
+    std::unique_ptr<RunQueue> queue;
+    std::unique_ptr<RunOnModel> runOn;
+    std::shared_ptr<FakeProvider> made[3];
+    QSignalSpy *checks = nullptr;
+    // The App view over the same window (test_app_window's way): what a run of its form binds into a copy of the workflow.
+    QList<RunRequest> started;
+    std::unique_ptr<AppShelf> shelf;
+    std::unique_ptr<AppView> appView;
+
+    explicit Rig(const QByteArray &document, const QString &theme = {}) : app(load(document), {}, Look{theme, 12}) {
+        addManyType(app.registry);
+        RunSetup setup;
+        setup.addNodeTypes = [](Registry &registry) {
+            nodes::addBuiltinNodeTypes(registry);
+            addManyType(registry);
+        };
+        setup.addKernels = [](Kernels &kernels) {
+            nodes::addBuiltinKernels(kernels);
+            kernels.add("fugue/paid-many", std::make_shared<PaidManyKernel>());
+        };
+        auto *self = this;
+        setup.registerProviders = [self](Registry &registry) {
+            QList<ProviderEntry> entries;
+            const QList<ProviderInstance> all = instances();
+            for (int i = 0; i < all.size(); ++i) {
+                if (!self->made[i])
+                    self->made[i] = std::make_shared<FakeProvider>(descriptionOf(all.at(i).name));
+                entries.append(ProviderEntry{all.at(i), self->made[i]});
+            }
+            return registry.setProviders(entries);
+        };
+        const QString root = app.dir.path();
+        setup.runsRoot = root + "/runs";
+        setup.queueDir = root + "/queue";
+        setup.lockPath = root + "/engine.lock";
+        setup.cacheRoot = root + "/results";
+        setup.hashesPath = root + "/hashes.json";
+        setup.consentPath = root + "/remote-consent.json";
+        setup.thumbnailDir = root + "/thumbnails";
+        setup.collectGarbage = false;
+        service = std::make_unique<RunService>(setup);
+        runs = std::make_unique<CanvasRuns>(&app.model, &app.workflows, service.get(), &app.registry);
+        runs->registerCommands(app.commands);
+        bar = std::make_unique<RunBar>(runs.get(), root + "/run-bar.json", &app.chrome);
+        queue = std::make_unique<RunQueue>(RunQueuePaths{root + "/runs", root + "/queue", root + "/engine.lock"}, service.get());
+        runOn = std::make_unique<RunOnModel>(&app.model, [] { return instances(); }, [](const ProviderInstance &instance) {
+            return Result<std::shared_ptr<Provider>>(std::make_shared<FakeProvider>(descriptionOf(instance.name)));
+        });
+        runOn->refresh(true);
+        QVERIFY(QTest::qWaitFor([this] { return !runOn->asking(); }, 5000));
+        app.runs = runs.get();
+        app.runBar = bar.get();
+        app.runQueue = queue.get();
+        app.runOn = runOn.get();
+        checks = new QSignalSpy(service.get(), &RunService::checked);
+    }
+    void addAppView() {
+        shelf = std::make_unique<AppShelf>([this] { return app.workflows.templates(); }, [this](const QString &id) { return app.workflows.openTemplateById(id); });
+        appView = std::make_unique<AppView>([this](const RunRequest &request) { started << request; return QStringLiteral("r%1").arg(started.size()); },
+                                            [](const QString &) {}, &app.registry);
+        app.appShelf = shelf.get();
+        bindAppView(app.windowView, *appView, app.workflows, app.model, *service, app.commands, *runs);
+        bindLeftBar(app.windowView, &app.sidePanels, *shelf, *appView, app.workflows, nullptr, app.commands);
+        app.appView = appView.get();
+    }
+    ~Rig() {
+        delete checks;
+        qDeleteAll(app.engine.rootObjects());
+        app.appView = nullptr;
+        appView.reset();
+        shelf.reset();
+        queue.reset();
+        bar.reset();
+        runs.reset();
+        service.reset();
+    }
+    QObject *find(const QString &name) const { return app.window->findChild<QObject *>(name); }
+    QQuickItem *itemNamed(const QString &name) const { return item(app.window->contentItem(), name); }
+    QList<QQuickItem *> itemsNamed(const QString &name) const {
+        QList<QQuickItem *> found, todo{app.window->contentItem()};
+        while (!todo.isEmpty()) {
+            QQuickItem *at = todo.takeFirst();
+            if (at->objectName() == name)
+                found << at;
+            todo << at->childItems();
+        }
+        return found;
+    }
+    // A check has come back to the window (the window applies it before this spy hears of it): what a window with no figure shows is then final.
+    void afterACheck() { QTRY_VERIFY2_WITH_TIMEOUT(checks->size() >= 1, "no check came back", 8000); }
+    // The figure the toolbar shows: empty when it shows none.
+    QString figure() const {
+        QQuickItem *readout = itemNamed("runCostReadout");
+        return readout && readout->isVisible() ? readout->property("text").toString() : QString();
+    }
+    // The Run on list's lines: "name: text".
+    QStringList serviceLines() const {
+        QStringList lines;
+        for (QQuickItem *row : itemsNamed("runOnServiceCost")) {
+            QString name, text;
+            for (QQuickItem *child : row->findChildren<QQuickItem *>()) {
+                if (child->objectName() == "runOnServiceName")
+                    name = child->property("text").toString();
+                else if (child->objectName() == "runOnServiceAmount")
+                    text = child->property("text").toString();
+            }
+            lines << name + ": " + text;
+        }
+        return lines;
+    }
+    // The Get ready sheet over a made-up plan, open in its review phase (the sheet's own model is a fake: a real plan needs files to fetch).
+    void openSheet() {
+        app.workflows.readiness()->show();
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("getReadySheet")));
+        fakeSheet.view = plan();
+        QVERIFY(sheet->setProperty("sheetModel", QVariant::fromValue(static_cast<QObject *>(&fakeSheet))));
+    }
+    FakeSheet fakeSheet;
+    void openList() {
+        QQuickItem *summary = itemNamed("runToolbarRunOn");
+        QVERIFY(summary);
+        QMetaObject::invokeMethod(summary, "show");
+        QTRY_VERIFY(find("runOnPopover") && find("runOnPopover")->property("opened").toBool());
+    }
+    void closeList() {
+        if (find("runOnPopover") && find("runOnPopover")->property("opened").toBool())
+            QMetaObject::invokeMethod(find("runOnPopover"), "close");
+    }
+    // An input of a node written as an edit would write it, in one undo step.
+    void write(const QString &node, const QString &input, const QJsonValue &value) {
+        Document whole = app.model.document();
+        whole.graph.nodes[node].inputs.insert(input, InputValue::literal(value));
+        app.model.commitWhole(whole, QStringLiteral("Edit"));
+    }
+    // Nothing was ever asked of a service to make a picture: the figure came from the check alone.
+    int jobsSent() {
+        int sent = 0;
+        service->onRunThread([&] {
+            for (const auto &provider : made)
+                if (provider)
+                    sent += int(provider->jobs().size());
+        });
+        return sent;
+    }
+};
+
+const char *sheetObject = "getReadySheet";
+
+} // namespace
+
+class TestRunCostWindow : public QObject {
+    Q_OBJECT
+
+private slots:
+    // Beside the time, the toolbar says what the paid nodes would charge, worded as the History row words a recorded cost: the figure alone when
+    // the prices are confirmed, "about" when one is not, "at least" when a node's cost is not known, "price unknown" when none is, and nothing when
+    // no paid service runs.
+    void theToolbarSaysWhatThePaidServicesWouldCharge_data() {
+        QTest::addColumn<QByteArray>("graph");
+        QTest::addColumn<QString>("figure");
+        QTest::newRow("a confirmed price") << graphOf({generated(0, "flat")}) << QStringLiteral("$0.04");
+        QTest::newRow("a price not confirmed") << graphOf({generated(0, "estimated")}) << QStringLiteral("about $0.05");
+        QTest::newRow("one node has no price") << graphOf({generated(0, "flat"), generated(1, "unpriced")}) << QStringLiteral("at least $0.04");
+        QTest::newRow("no node has a price") << graphOf({generated(0, "unpriced")}) << QStringLiteral("price unknown");
+        QTest::newRow("a free model") << graphOf({generated(0, "local")}) << QString();
+    }
+    void theToolbarSaysWhatThePaidServicesWouldCharge() {
+        QFETCH(QByteArray, graph);
+        QFETCH(QString, figure);
+        Rig r(graph);
+        QVERIFY(r.app.open());
+        if (figure.isEmpty()) {
+            r.afterACheck();
+            QVERIFY2(r.figure().isEmpty(), qPrintable(r.figure()));
+            QVERIFY(r.runs->runCost().isEmpty());
+        } else {
+            QTRY_COMPARE_WITH_TIMEOUT(r.figure(), figure, 8000);
+            // The tooltip says what the figure rests on, and the readout is a stop of the keyboard's Tab.
+            const QString tip = r.itemNamed("runCostReadout")->property("tip").toString();
+            QVERIFY2(tip.contains("could be priced") || tip.contains("No price is known"), qPrintable(tip));
+            QVERIFY(r.itemNamed("runCostReadout")->property("activeFocusOnTab").toBool());
+        }
+        QCOMPARE(r.jobsSent(), 0); // no run was made for it
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // The figure is the check's, so it follows an edit as the time does, with no run: the size of a picture priced by its megapixels, a
+    // number of pictures made by a counted node, and where a node runs (Run on, a pin).
+    void theFigureFollowsTheSizeAndNeedsNoRun() {
+        Rig r(graphOf({generated(0, "megapixel", R"("width": 1024, "height": 1024)")}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.01"), 8000);
+        r.write("g0", "width", 2048);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.02"), 8000);
+        r.write("g0", "height", 2048);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        r.app.model.undo();
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.02"), 8000);
+        QCOMPARE(r.jobsSent(), 0);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    void theFigureFollowsTheCountOfPictures() {
+        Rig r(graphOf({R"("g0": {"type": "fugue/paid-many", "version": "1.0.0", "inputs": {"prompt": "a cat", "model": {"resource": "fugue/image-model", "name": "flat"}, "count": 2}},
+    "p0": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "g0.image"}}})"}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.08"), 8000);
+        r.write("g0", "count", 5);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.20"), 8000);
+        QCOMPARE(r.jobsSent(), 0);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    void theFigureFollowsWhereANodeRuns() {
+        // No model written: the node goes where Automatic puts it (the first service, this computer's), which is free.
+        Rig r(graphOf({QByteArray(R"("g0": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": "a cat"}},
+    "p0": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "g0.image"}}})")}));
+        QVERIFY(r.app.open());
+        r.afterACheck();
+        QVERIFY2(r.figure().isEmpty(), qPrintable(r.figure()));
+        const QVariantMap pinned = r.runOn->pinNodes({"g0"}, QString::fromLatin1(kPaid));
+        QVERIFY2(pinned.value("refused").toList().isEmpty(), qPrintable(pinned.value("text").toString()));
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000); // the paid module's first model, the one "any model" takes
+        r.runOn->pinNodes({"g0"}, QString::fromLatin1(kFree));
+        QTRY_VERIFY2_WITH_TIMEOUT(r.figure().isEmpty(), qPrintable(r.figure()), 8000);
+        QCOMPARE(r.jobsSent(), 0);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // The Run on list: each paid service the workflow goes to, with what it alone would charge; the toolbar has the sum. No line when none is paid.
+    void theRunOnListSaysWhatEachPaidServiceWouldCharge() {
+        Rig r(graphOf({generated(0, "flat"), generated(1, "second"), generated(2, "estimated")}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("about $0.19"), 8000); // 0.04 + 0.10 + 0.05
+        r.openList();
+        QTRY_COMPARE(r.serviceLines(), (QStringList{"Paid module: about $0.09", "Other module: $0.10"}));
+        r.closeList();
+        // A service's line follows the edit too: the second node moves to a model the first module has, and the other has nothing left to charge.
+        r.write("g1", "model", QJsonObject{{"resource", "fugue/image-model"}, {"name", "flat"}});
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("about $0.13"), 8000);
+        r.openList();
+        QTRY_COMPARE(r.serviceLines(), (QStringList{"Paid module: about $0.13"}));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A paid service's line goes when its node moves to a free model: the list is the one that showed it, so the absence is of a line that was there.
+    void aFreeRunHasNoLineInTheRunOnList() {
+        Rig r(graphOf({generated(0, "flat")}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        r.openList();
+        QTRY_COMPARE(r.serviceLines(), (QStringList{"Paid module: $0.04"}));
+        r.closeList();
+        r.write("g0", "model", QJsonObject{{"resource", "fugue/image-model"}, {"name", "local"}});
+        QTRY_VERIFY2_WITH_TIMEOUT(r.figure().isEmpty(), qPrintable(r.figure()), 8000);
+        r.openList();
+        QTRY_VERIFY(r.serviceLines().isEmpty());
+        QVERIFY(r.itemsNamed("runOnServiceCost").isEmpty());
+    }
+
+    // Get ready: a row says what the run will cost, before the yes, from the same check; none for a free run. A person on the keyboard opens its
+    // reasons with Enter, as for the other rows.
+    void getReadyHasARowForTheCost() {
+        Rig r(graphOf({generated(0, "estimated")}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("about $0.05"), 8000);
+        r.app.workflows.readiness()->show();
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = r.app.window->findChild<QObject *>(sheetObject)));
+        FakeSheet fake;
+        fake.view = plan();
+        QVERIFY(sheet->setProperty("sheetModel", QVariant::fromValue(static_cast<QObject *>(&fake))));
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = r.itemNamed("getReadyCost")) && row->isVisible());
+        QCOMPARE(row->property("trailing").toString(), QStringLiteral("about $0.05"));
+        QCOMPARE(row->property("title").toString(), QStringLiteral("Cost of the run"));
+        QVERIFY(row->property("more").toString().contains("paid node could be priced"));
+        QVERIFY(row->property("activeFocusOnTab").toBool());
+        // Enter on the row opens its reasons.
+        QVERIFY(!row->property("open").toBool());
+        row->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(r.app.window, Qt::Key_Return);
+        QTRY_VERIFY(row->property("open").toBool());
+        // It follows an edit made under the sheet: the price becomes unknown.
+        r.write("g0", "model", QJsonObject{{"resource", "fugue/image-model"}, {"name", "unpriced"}});
+        QTRY_COMPARE_WITH_TIMEOUT(row->property("trailing").toString(), QStringLiteral("price unknown"), 8000);
+    }
+
+    // The row goes with the cost: with the sheet open on a paid run it is there, and an edit to a free model takes it away (and with it the group, when
+    // Run on is not offered: the group waited on the row, which hides with it).
+    void getReadyHasNoRowForAFreeRun() {
+        Rig r(graphOf({generated(0, "flat")}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        r.openSheet();
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = r.itemNamed("getReadyCost")) && row->isVisible());
+        r.write("g0", "model", QJsonObject{{"resource", "fugue/image-model"}, {"name", "local"}});
+        QTRY_VERIFY2_WITH_TIMEOUT(!row->isVisible(), "the row stays after the run became free", 8000);
+        QVERIFY(r.figure().isEmpty());
+    }
+
+    // Without Run on (no model of it) the cost row alone is the group: it shows, though the group's visibility waits on the row's own.
+    void getReadyShowsTheCostRowWhenRunOnIsNotOffered() {
+        Rig r(graphOf({generated(0, "flat")}));
+        r.app.runOn = nullptr;
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        r.openSheet();
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = r.itemNamed("getReadyCost")) && row->isVisible());
+        QCOMPARE(row->property("trailing").toString(), QStringLiteral("$0.04"));
+    }
+
+    // The App view runs a copy of the workflow with its form bound in (a Count of 4 makes four pictures), which the window's check never sees: its
+    // figure would be lower than the bill. So Get ready, shown while the App view runs the workflow, says none; the graph's own run says it.
+    void getReadyDoesNotSayAFigureTheAppsRunWouldNotKeep() {
+        Rig r(appOf(2));
+        r.addAppView();
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(r.appView->shown());
+        QTRY_COMPARE_WITH_TIMEOUT(r.runs->runCost().value("text").toString(), QStringLiteral("$0.08"), 8000); // the canvas's check: 2 pictures
+        r.appView->openInGraph();
+        QTRY_VERIFY(!r.appView->shown());
+        r.openSheet();
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = r.itemNamed("getReadyCost")) && row->isVisible()); // the graph's run is the canvas's: its figure is right
+        QCOMPARE(row->property("trailing").toString(), QStringLiteral("$0.08"));
+        r.appView->showApp();
+        QTRY_VERIFY(r.appView->shown());
+        QTRY_VERIFY2_WITH_TIMEOUT(!row->isVisible(), "a figure for the graph's own copy is on the app's Get ready", 8000);
+        // What the app runs: its form's Count, bound in, so the bill is for 4 pictures while the canvas's figure is for 2.
+        r.appView->setValue("count", 4);
+        QVERIFY2(!r.appView->run().isEmpty(), "the form did not run");
+        QCOMPARE(r.started.size(), 1);
+        QCOMPARE(r.started.last().document.graph.nodes.value("g0").inputs.value("count").toJson().toInt(), 4);
+        QCOMPARE(r.runs->runCost().value("text").toString(), QStringLiteral("$0.08"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Each tab has the figure of its own check: switching tabs gives the shown one's (it is emitted with the other readouts, since no check need come back).
+    void theFigureIsOfTheTabShown() {
+        Rig r(graphOf({generated(0, "flat")}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        QVERIFY(r.app.workflows.openText(QString::fromUtf8(graphOf({generated(0, "local")}))));
+        QTRY_VERIFY2_WITH_TIMEOUT(r.figure().isEmpty(), qPrintable(r.figure()), 8000);
+        r.app.workflows.setCurrent(0);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        r.app.workflows.setCurrent(1);
+        QTRY_VERIFY2_WITH_TIMEOUT(r.figure().isEmpty(), qPrintable(r.figure()), 8000);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // While a run goes the figure is what it was: an edit meanwhile (the size of the picture) is left to the check after the run, which then gives the figure of
+    // the edited workflow, whose result is not the one that ran.
+    void theFigureIsHeldWhileARunGoes() {
+        Rig r(graphOf({generated(0, "megapixel", R"("width": 1024, "height": 1024)")}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.01"), 8000);
+        QVERIFY(r.app.commands.run("run.start"));
+        QTRY_VERIFY(r.runs->busy());
+        QTRY_COMPARE(r.jobsSent(), 1);
+        r.write("g0", "width", 2048);
+        QTest::qWait(700); // longer than the check's own delay
+        QCOMPARE(r.figure(), QStringLiteral("$0.01"));
+        r.service->onRunThread([&] { r.made[1]->finish(r.made[1]->jobs().at(0), {{"image.png", png()}}); });
+        QTRY_VERIFY_WITH_TIMEOUT(!r.runs->busy(), 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.02"), 8000);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Once every paid node is served from the cache nothing is left to pay: no figure (not "$0"), and no line in the Run on list.
+    void nothingIsSaidOnceEveryPaidNodeIsCached() {
+        Rig r(graphOf({generated(0, "flat")}));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        QVERIFY(r.app.commands.run("run.start"));
+        QTRY_COMPARE(r.jobsSent(), 1);
+        r.service->onRunThread([&] { r.made[1]->finish(r.made[1]->jobs().at(0), {{"image.png", png()}}); });
+        QTRY_VERIFY_WITH_TIMEOUT(!r.runs->busy(), 8000);
+        QTRY_VERIFY2_WITH_TIMEOUT(r.figure().isEmpty(), qPrintable(r.figure()), 8000);
+        QVERIFY(r.runs->runCost().isEmpty());
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Right to left the Run on list and Get ready mirror: the service's name at the start edge (the right), its figure after it (to the left).
+    void theLinesMirrorRightToLeft_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void theLinesMirrorRightToLeft() {
+        QFETCH(bool, mirrored);
+        Rig r(graphOf({generated(0, "flat")}));
+        QVERIFY(r.app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04"), 8000);
+        const auto centre = [](QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, 0)).x(); };
+        r.openList();
+        QQuickItem *name = nullptr, *amount = nullptr;
+        QTRY_VERIFY((name = r.itemNamed("runOnServiceName")) && (amount = r.itemNamed("runOnServiceAmount")));
+        QTRY_VERIFY(mirrored ? centre(name) > centre(amount) : centre(name) < centre(amount));
+        r.closeList();
+        r.app.workflows.readiness()->show();
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = r.app.window->findChild<QObject *>(sheetObject)));
+        FakeSheet fake;
+        fake.view = plan();
+        QVERIFY(sheet->setProperty("sheetModel", QVariant::fromValue(static_cast<QObject *>(&fake))));
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = r.itemNamed("getReadyCost")) && row->isVisible());
+        QQuickItem *title = nullptr, *trailing = nullptr;
+        for (QQuickItem *child : row->findChildren<QQuickItem *>()) {
+            const QString text = child->property("text").toString();
+            if (text == QStringLiteral("Cost of the run"))
+                title = child;
+            else if (text == QStringLiteral("$0.04"))
+                trailing = child;
+        }
+        QVERIFY(title && trailing);
+        QTRY_VERIFY(mirrored ? centre(title) > centre(trailing) : centre(title) < centre(trailing));
+    }
+
+    // FUGUE_SHOT_DIR=<dir>: the toolbar, the Run on list and Get ready, in a window with two paid services and a figure that is "about" (the pictures
+    // are the same graph before and after the change: the "before" run is the tests' file run against main, where these controls are absent).
+    void pictures_data() {
+        QTest::addColumn<QString>("theme");
+        QTest::addColumn<bool>("mirrored");
+        QTest::addColumn<QString>("name");
+        QTest::newRow("dark") << QStringLiteral("tokyo-night") << false << "dark";
+        QTest::newRow("light") << QStringLiteral("catppuccin-latte") << false << "light";
+        QTest::newRow("dark-rtl") << QStringLiteral("tokyo-night") << true << "dark-rtl";
+        QTest::newRow("light-rtl") << QStringLiteral("catppuccin-latte") << true << "light-rtl";
+    }
+    void pictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to a folder to write the pictures there.");
+        QFETCH(QString, theme);
+        QFETCH(bool, mirrored);
+        QFETCH(QString, name);
+        if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
+            QSKIP("Omarchy's themes are not installed here");
+        QDir().mkpath(out);
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", QStringLiteral("after"));
+        Rig r(graphOf({generated(0, "estimated"), generated(1, "second")}), theme);
+        QVERIFY(r.app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        r.app.window->resize(1100, 560);
+        QTRY_VERIFY(!r.runOn->asking());
+        r.afterACheck();
+        QTest::qWait(600); // the check, the run bar's layout
+        QTest::mouseMove(r.app.window, QPoint(500, 540)); // off the controls: no tooltip in the picture
+        const auto shot = [&](const QString &what) { QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/cost-%2-%3-%4.png").arg(out, what, name, tag))); };
+        shot("a-toolbar");
+        r.openList();
+        QTest::qWait(300);
+        shot("b-run-on-list");
+        r.closeList();
+        QTest::qWait(150);
+        r.app.workflows.readiness()->show();
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = r.app.window->findChild<QObject *>(sheetObject)));
+        FakeSheet fake;
+        fake.view = plan();
+        QVERIFY(sheet->setProperty("sheetModel", QVariant::fromValue(static_cast<QObject *>(&fake))));
+        QTest::qWait(500);
+        shot("c-get-ready");
+    }
+};
+
+FUGUE_TEST_MAIN(TestRunCostWindow, QGuiApplication)
+#include "test_run_cost_window.moc"

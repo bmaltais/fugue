@@ -152,6 +152,10 @@ struct RunOptions {
     // sent elsewhere: a provider node whose instance is another, and a node that declares `needs.gpu`. A cached result is served as ever
     // (nothing runs); a result made again (a kept file the host lost) is as a node that runs. Empty: no limit.
     QString onlyInstance;
+    // A check made for one answer (the cost figure, #403) that needs only some instances to describe themselves: their names. Any other is
+    // left unasked and unused, so a stdio module is not started, and an ssh host gets no session (and so no second helper on its GPU) for a
+    // figure that has nothing to do with it. Empty: every enabled instance is asked, as a run does.
+    QSet<QString> describeOnly;
 };
 
 // The state of a node (10.3).

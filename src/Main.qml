@@ -660,6 +660,7 @@ ApplicationWindow {
             onRunOnNodeChosen: node => App.canvasModel.reveal(node)
             memory: App.runs.gpuMemory
             runTime: App.runs.runTime
+            cost: App.runs.runCost
             onMemoryChosen: node => App.canvasModel.reveal(node)
             onMenuAboutToOpen: menuItems = App.commands.menu("run")
             onRunRequested: App.commands.trigger("run.start")

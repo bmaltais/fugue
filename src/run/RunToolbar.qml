@@ -16,7 +16,8 @@ import "../canvas"
 //   chunk 3: where the workflow runs (#405), a summary chip with a popover (the default, and the nodes not on it), shown when the caller
 //            gives `runOnEntries`; and the GPU memory the run would hold at its peak (#602), "19 / 24 GB" with a warning glyph when
 //            it is tight or does not fit, its tooltip saying it per place; a press shows the stage that peaks (`memoryChosen`);
-//            and how long it takes (#603), "about 40 s" from the runs before it, "25 s left" while it goes, "Cached" when nothing would run
+//            and how long it takes (#603), "about 40 s" from the runs before it, "25 s left" while it goes, "Cached" when nothing would run;
+//            and what the paid services would charge (#403), "about $0.04", "at least $0.13", nothing when no paid service runs
 //   chunk 4: Cancel (destructive: its own chunk, 3u before it as between the others)
 //   chunk 5: the queue: a toggle for the panel, with the number of runs going and waiting
 //
@@ -49,6 +50,8 @@ Item {
     property var memory: ({})
     // How long the run takes (CanvasRuns::runTimeView): {"text", "tip"}; empty: no readout.
     property var runTime: ({})
+    // What the paid services would charge (CanvasRuns::runCostView): {"text", "tip", "services": [{"name", "text"}]}; empty: no readout and no list.
+    property var cost: ({})
     readonly property real u: look.unit
 
     signal menuAboutToOpen
@@ -199,10 +202,10 @@ Item {
                 }
             }
 
-            // Chunk 3: Run on, and the memory the run would hold.
+            // Chunk 3: Run on, the memory the run would hold, how long it takes, and what it costs.
             Row {
                 spacing: bar.u
-                visible: bar.runOnEntries.length > 0 || (bar.memory.text ?? "") !== "" || (bar.runTime.text ?? "") !== ""
+                visible: bar.runOnEntries.length > 0 || (bar.memory.text ?? "") !== "" || (bar.runTime.text ?? "") !== "" || (bar.cost.text ?? "") !== ""
                 RunOnSummary {
                     objectName: "runToolbarRunOn"
                     visible: bar.runOnEntries.length > 0
@@ -214,6 +217,7 @@ Item {
                     kind: bar.runOnKind
                     differing: bar.runOnNodes
                     billed: bar.runOnBilled
+                    services: bar.cost.services ?? []
                     onAboutToOpen: bar.runOnOpening()
                     onPicked: value => bar.runOnPicked(value)
                     onNodeChosen: node => bar.runOnNodeChosen(node)
@@ -238,6 +242,15 @@ Item {
                     flat: true
                     text: bar.runTime.text ?? ""
                     tip: bar.runTime.tip ?? ""
+                }
+                ViewButton {
+                    id: runCostReadout
+                    objectName: "runCostReadout"
+                    visible: (bar.cost.text ?? "") !== ""
+                    look: bar.look
+                    flat: true
+                    text: bar.cost.text ?? ""
+                    tip: bar.cost.tip ?? ""
                 }
             }
 

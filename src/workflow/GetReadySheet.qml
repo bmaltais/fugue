@@ -30,6 +30,12 @@ Popup {
     readonly property string phase: sheetModel.phase
     readonly property CanvasLook look: App.theme.look
     readonly property bool rightToLeft: Application.layoutDirection === Qt.RightToLeft
+    // What the run would cost on its paid services (#403): the run toolbar's figure, from the same check (CanvasRuns::runCostView). Empty with none.
+    readonly property var runCost: App.runs ? App.runs.runCost : ({})
+    // Whether the row says it. Not while the App view runs the workflow (its Run, here or in the app window): the form's values are bound into a copy
+    // that the check never sees (a Count of 4 or a bigger size costs more than the figure), and a figure below the bill is worse than none.
+    // Its own property: a row that is hidden would hide the group that waits on it.
+    readonly property bool showsCost: !(App.appView && App.appView.shown) && (runCost.text ?? "") !== ""
     visible: sheetModel.open
     closePolicy: Popup.NoAutoClose
     anchors.centerIn: Overlay.overlay
@@ -160,13 +166,15 @@ Popup {
                     anchors.leftMargin: 4 * sheet.look.unit
                     width: list.width - 8 * sheet.look.unit - (list.ScrollBar.vertical as FugueScrollBar).breadth
 
-                    // Where the workflow runs (#405): the models are counted by it, each on the targets its nodes go to.
+                    // Where the workflow runs (#405): the models are counted by it, each on the targets its nodes go to. Under it, in the same group,
+                    // what the run will cost when a paid service is in it (#403): the toolbar's figure, here before the yes; it follows the choice above.
                     KitGroup {
                         look: sheet.look
-                        visible: App.runOn !== null && sheet.phase === "review"
+                        visible: sheet.phase === "review" && (App.runOn !== null || sheet.showsCost)
                         KitRow {
                             objectName: "getReadyRunOn"
                             look: sheet.look
+                            visible: App.runOn !== null
                             label: qsTr("Default for AI nodes")
                             hint: qsTr("Each model is needed on every target its nodes run on.")
                             RunOnChoice {
@@ -178,6 +186,18 @@ Popup {
                                 onAboutToOpen: App.runOn.refresh()
                                 onPicked: value => App.runOn.setWorkflow(value)
                             }
+                        }
+                        GetReadyRow {
+                            id: costRow
+                            objectName: "getReadyCost"
+                            look: sheet.look
+                            visible: sheet.showsCost
+                            glyph: "info" // not a cloud: a paid module that runs on this computer is in the figure too
+                            title: qsTr("Cost of the run")
+                            trailing: sheet.runCost.text ?? ""
+                            more: sheet.runCost.tip ?? ""
+                            open: sheet.expanded["cost"] === true
+                            onToggled: sheet.toggle("cost")
                         }
                     }
 

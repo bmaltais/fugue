@@ -230,8 +230,9 @@ signals:
     // checkErrors: only what the nodes' kernels' check() found (#600), the errors that show on their nodes.
     // gpu: what the run would hold on each GPU and whether it fits (engine/gpu_estimate.h gpuEstimateJson, #602).
     // runTime: how long the run would take (RunTimeEstimate::toJson, #603); empty when it is not known.
+    // cost: what it would cost on its paid services (CostEstimate::toJson, #403); empty when no node of a paid service would run or is cached.
     void checked(int ticket, const QJsonObject &nodes, const QJsonArray &problems, const QJsonArray &checkErrors, const QJsonObject &gpu,
-                 const QJsonObject &runTime);
+                 const QJsonObject &runTime, const QJsonObject &cost);
     void filePreviewed(const QString &token, const QString &path, const QJsonObject &thumbnail);
     // A run would send data off this machine to services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits (no folder, not queued) for answerRemote.

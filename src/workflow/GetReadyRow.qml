@@ -110,6 +110,7 @@ Rectangle {
                 id: titleText
                 Layout.fillWidth: true
                 text: row.title
+                horizontalAlignment: Text.AlignLeft // set, so it mirrors with the sheet: an implicit one follows the text's own direction
                 elide: Text.ElideRight
                 color: row.look.text
                 font.pixelSize: row.look.textSize
@@ -161,6 +162,7 @@ Rectangle {
             Layout.leftMargin: 6 * row.u
             Layout.rightMargin: 5 * row.u
             text: row.subtitle
+            horizontalAlignment: Text.AlignLeft // set, so it mirrors with the sheet: an implicit one follows the text's own direction
             elide: Text.ElideRight
             color: row.look.label
             font.pixelSize: row.look.labelSize
@@ -173,6 +175,7 @@ Rectangle {
             Layout.leftMargin: 6 * row.u
             Layout.rightMargin: 5 * row.u
             text: row.useLine
+            horizontalAlignment: Text.AlignLeft // set, so it mirrors with the sheet: an implicit one follows the text's own direction
             textFormat: Text.PlainText
             elide: Text.ElideMiddle
             color: row.look.label
@@ -204,6 +207,7 @@ Rectangle {
             Layout.rightMargin: 5 * row.u
             text: row.hostLine + (row.hostRequired ? " " + qsTr("This workflow runs there, so it needs the file there.") : row.hostPinned ? " " + qsTr("The workflow's nodes run there.") : "")
             textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap
             color: row.look.label
             font.pixelSize: row.look.labelSize
@@ -244,6 +248,7 @@ Rectangle {
             Layout.leftMargin: 6 * row.u
             Layout.rightMargin: 5 * row.u
             text: row.more
+            horizontalAlignment: Text.AlignLeft // set, so it mirrors with the sheet: an implicit one follows the text's own direction
             wrapMode: Text.Wrap
             color: row.look.label
             font.pixelSize: row.look.labelSize

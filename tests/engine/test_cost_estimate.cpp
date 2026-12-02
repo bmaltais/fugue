@@ -229,6 +229,68 @@ private slots:
         QCOMPARE(bench.cost(Bench::node("g", "fal-ai/flux/dev", "'width': 1024, 'height': 1024")).nano, NanoUsd(25000000));
     }
 
+    // What each paid service alone would charge (the Run on list, #403 part 3): the estimate keeps which instance each counted node goes to, and `ofService`
+    // is the sum of its nodes with their own qualifiers; the JSON carries one entry a service, in graph order, with the figure's words.
+    void eachServiceHasItsOwnFigureAndQualifiers() {
+        Bench bench;
+        auto other = bench.world.provider("other", {});
+        bench.world.providers.last().instance.type = QStringLiteral("replicate");
+        other->setDescription(pricedDescription());
+        bench.cloud->setDescription(pricedDescription());
+        // Bench's own service is "cloud" (fal.ai's model, confirmed? no: fal's megapixel is not stated, so "about"); pin the second node to "other".
+        const CostEstimate estimate = bench.cost(Bench::node("a", "fal-ai/flux/dev", "'width': 1024, 'height': 1024") + Bench::node("b", "my-org/my-model") +
+                                                 Bench::node("c", "fal-ai/flux/dev", "'width': 1024, 'height': 1024"),
+                                                 [](GraphCheck &check) { check.routes["c"].instance = QStringLiteral("other"); });
+        QCOMPARE(estimate.services, (QStringList{"cloud", "other"}));
+        QCOMPARE(estimate.instanceOf.value("b"), QStringLiteral("cloud"));
+        const CostEstimate mine = estimate.ofService("cloud"), theirs = estimate.ofService("other");
+        QCOMPARE(mine.nodes, 2); // a and b
+        QCOMPARE(mine.known, 1); // b has no price
+        QCOMPARE(mine.unknown, QStringList{"b"});
+        QCOMPARE(mine.kind(), QStringLiteral("at_least"));
+        QCOMPARE(mine.nano, NanoUsd(25000000));
+        QCOMPARE(theirs.nodes, 1);
+        QCOMPARE(theirs.known, 1);
+        QVERIFY(theirs.unknown.isEmpty());
+        QVERIFY(!theirs.atLeast()); // the other service's figure is not made partial by the first one's node
+        QCOMPARE(theirs.nano, NanoUsd(25000000));
+        QCOMPARE(mine.nano + theirs.nano, estimate.nano);
+        const QJsonArray services = estimate.toJson().value("services").toArray();
+        QCOMPARE(services.size(), 2);
+        QCOMPARE(services.at(0).toObject().value("name").toString(), QStringLiteral("cloud"));
+        QCOMPARE(services.at(0).toObject().value("kind").toString(), QStringLiteral("at_least"));
+        QCOMPARE(services.at(0).toObject().value("amount").toString(), mine.amount());
+        QCOMPARE(services.at(1).toObject().value("amount").toString(), theirs.amount());
+        QCOMPARE(estimate.toJson().value("kind").toString(), QStringLiteral("at_least"));
+        QCOMPARE(estimate.toJson().value("amount").toString(), estimate.amount());
+        // Nothing paid would run: no kind to word, no figure.
+        const CostEstimate none = bench.cost(Bench::node("a", "fal-ai/flux/dev", "'width': 1024, 'height': 1024"), [](GraphCheck &check) { check.states["a"] = NodeState::Cached; });
+        QCOMPARE(none.kind(), QStringLiteral("none"));
+        QVERIFY(none.amount().isEmpty());
+        QVERIFY(none.services.isEmpty());
+    }
+
+    // A service's sum that does not fit is held at the greatest figure, which is lower than what it adds up to: it says "at least", though the whole run's
+    // own flags (made while it added in graph order) do not name its nodes.
+    void aServiceSumThatIsHeldSaysAtLeast() {
+        CostEstimate estimate;
+        const NanoUsd big = std::numeric_limits<NanoUsd>::max() - 5;
+        estimate.services = QStringList{"cloud"};
+        estimate.nodes = 2;
+        estimate.known = 2;
+        for (const QString &path : {QStringLiteral("a"), QStringLiteral("b")}) {
+            estimate.instanceOf.insert(path, QStringLiteral("cloud"));
+            estimate.perNode.insert(path, big);
+        }
+        estimate.nano = big;
+        QVERIFY(!estimate.atLeast());
+        const CostEstimate own = estimate.ofService("cloud");
+        QCOMPARE(own.nano, std::numeric_limits<NanoUsd>::max());
+        QVERIFY(own.atLeast());
+        QCOMPARE(own.kind(), QStringLiteral("at_least"));
+        QCOMPARE(own.partial.size(), 1);
+    }
+
     // A model of the same name under another capability is no model of the node: its price is not this node's.
     void aModelIsFoundByTheCapabilityOfTheNodeAsWellAsItsName() {
         Bench bench;
