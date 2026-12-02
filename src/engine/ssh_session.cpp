@@ -141,8 +141,9 @@ QString sshDestinationOf(const QString &address) {
 }
 
 bool validSshDestination(const QString &destination) {
+    // The host after a `user@` starts as a destination does: `me@-oProxyCommand=x` is no more a host than `-oProxyCommand=x`.
     static const QRegularExpression ok(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._@:-]*$"));
-    return ok.match(destination).hasMatch();
+    return ok.match(destination).hasMatch() && !destination.contains(QLatin1String("@-"));
 }
 
 bool validSshJump(const QString &jump) {

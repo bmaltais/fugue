@@ -1004,6 +1004,14 @@ private slots:
         QVERIFY(!validSshJump(QString()));
     }
 
+    // `-` is no start of the host after a `user@` either: ssh would read it as an option.
+    void aHostAfterAUserAtDoesNotStartWithADash() {
+        QVERIFY(validSshDestination(QStringLiteral("me@gx10-f5f4")));
+        QVERIFY(!validSshDestination(QStringLiteral("-oProxyCommand=x")));
+        QVERIFY(!validSshDestination(QStringLiteral("me@-Efoo")));
+        QVERIFY(!validSshJump(QStringLiteral("a,me@-Efoo")));
+    }
+
     // Consent judged one host; ssh connects to that one (not whatever the configuration says when ssh reads it).
     void sshIsToldTheHostNameConsentJudged() {
         addHost(QStringLiteral("alias1"));
