@@ -11,6 +11,7 @@
 #include "cli/args.h"
 #include "cli/commands.h"
 #include "cli/run_text.h"
+#include "engine/helper_provider.h"
 #include "engine/sandbox.h"
 #include "engine/queue.h"
 #include "engine/json.h"
@@ -148,6 +149,12 @@ QByteArray usageFor(const QString &topic) {
 int run(int argc, char **argv, const Hooks &hooks) {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName("fugue");
+    // The helper a call starts stays after it for its idle timeout, and the next call uses it, models loaded (spec 8.10). The window's
+    // helper is its own: only a command-line process says so.
+    struct ShareHelper {
+        ShareHelper() { HelperProvider::setSharedWithNextCommand(true); }
+        ~ShareHelper() { HelperProvider::setSharedWithNextCommand(false); }
+    } shareHelper;
     remote::installClearTextRuleForApplication(); // an http:// request never goes through a proxy (spec 8.7)
     QCoreApplication::setApplicationVersion(QStringLiteral(FUGUE_VERSION));
 

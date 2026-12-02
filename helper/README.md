@@ -7,7 +7,7 @@ run as separate calls ([spec 8.10](../docs/spec.md#810-gpu-memory-and-the-helper
 | --- | --- |
 | `CMakeLists.txt` | The pin: stable-diffusion.cpp, ggml and CUTLASS commits with their SHA-256 |
 | the fork (`bmaltais/stable-diffusion.cpp`) | The engine itself is not in this repo: it is the fork's `fugue` branch ([The fork](#the-fork)). Its changes: `fugue.*` image and video options, the stage file format (`src/api/fugue_stages.h`), the stage runs (`src/api/fugue_stage.cpp`: the cut of a rendered program, the `fugue::` built-ins, the reader of a clip's YUV4MPEG2), one hook each in `generate_images` and `generate_video`, the opt-in soft-mask blend (see The seam), and `ref_image_args` (`resize_before_vae=false` keeps each edit reference at its own size; `generation_image.cpp`) |
-| `src/main.cpp` | `fugue-helper <request.json>` (one operation, then exit) `fugue-helper --serve` (the provider protocol over stdio, for Fugue's `fugue-helper` provider) and `fugue-helper --serve-http` (the same over HTTP, for a paired host); the formats are at its top |
+| `src/main.cpp` | `fugue-helper <request.json>` (one operation, then exit) `fugue-helper --serve` (the provider protocol over stdio, for Fugue's `fugue-helper` provider; `--serve --socket PATH [--idle-exit SECONDS]` is the same protocol on a Unix socket for the command line's helper, [below](#the-command-lines-helper---serve---socket-847)) and `fugue-helper --serve-http` (the same over HTTP, for a paired host); the formats are at its top |
 | `smoke-http.sh` | `curl` checks of `--serve-http` that need no model |
 | `fugue-helper.service` | A systemd user unit for a paired host |
 
@@ -22,6 +22,48 @@ Fugue runs it on the local helper (`engine/model_inspect.*`, spec 2.5): one proc
 off the window's thread, the answers kept by path, size and modification time in `<cache>/model-inspect.json` and dropped when the
 helper binary changes. Only diffusion models and checkpoints are asked about: a CLIP-L text encoder is named as a diffusion version.
 
+
+## The command line's helper (`--serve --socket`, #847)
+
+A `fugue` command-line call is a process of its own, so a helper it started as its child ended with it and the next call loaded every model
+again. In a command-line process Fugue therefore starts the helper detached,
+
+    fugue-helper-cuda --serve --socket $XDG_RUNTIME_DIR/fugue-helper/<backend>-<16 hex>.sock --idle-exit <idle_timeout_s>
+
+and the next call finds it by the socket ([spec 8.10](../docs/spec.md#810-gpu-memory-and-the-helper), `src/engine/shared_helper.h`). The
+protocol is `--serve`'s, line for line (above): the same jobs, the files in the job's `output_dir`, the stats with `held_vram_mb`, the step
+previews; it is not `--serve-http`'s (no handles, no uploads, no keys: the socket is 0600 in a folder that is the user's own and mode 0700, which
+the helper checks, as for `--serve-http --socket`, and refuses to start in otherwise). What differs from `--serve`:
+
+- **One client at a time.** The helper runs one job at a time, so it serves one connection at a time; one that connects meanwhile waits in the
+  backlog. A client that hangs up has its queued jobs dropped and its running job told to stop (as `cancel`), its finished ones forgotten; the
+  loaded models stay for the next client.
+- **It ends itself.** `--idle-exit SECONDS` (1 to 31536000, the same flag and rule as `--serve-http`'s: no client and no job for that long), on
+  SIGINT or SIGTERM, or on `shutdown`; it removes the socket each time, if the file is still the one it bound (same device and inode). It also
+  ends, with a line on stderr, when a job its client left (told to stop) is still running 30 s later: a job that does not stop would keep it busy
+  for ever and every later call would queue behind it. A killed helper leaves the file: the starter removes a socket nobody listens on, and
+  only when it can take the helper's lifetime lock. Without `--idle-exit` it never ends by itself.
+- **It owns its socket by a lock.** It holds an exclusive `flock` on `PATH.live` (taken before it binds, never closed, gone with its process).
+  A second helper on a path whose lock is held says "another helper serves ..." and exits 1 without touching anything; the starter removes a
+  stale socket file only after taking that lock itself, so a live helper that is slow to listen keeps its socket.
+- **It keeps nothing its parent left open.** At its start it closes every descriptor but the standard three (`closeInheritedDescriptors`): it was
+  started by a call whose parent may hold a lock (`flock FILE fugue canvas act ...`) or a pipe (`$(fugue ...)`), and it serves for minutes after
+  that call. Without this the script's lock stayed taken for the helper's whole idle timeout (met on 2026-12-02 with the check's own `flock`).
+- **Its log is kept short.** Its stderr is a file in the runtime folder (tmpfs); every 5 s it cuts the file to its last 256 KB when it has
+  passed 1 MB (`capLogFile` in `serve_flags.h`; a stderr that is not a regular file is left alone).
+- **`shutdown`** ends the helper and not just the conversation (it is the one client).
+- It prints `fugue-helper: serving unix:<path>` on stderr once it listens, and says why on stderr and exits 1 when it cannot (a folder that is
+  not private, a path that exists). A helper from before this option prints its usage and exits 2: the starter sees that and goes on with a helper
+  of its own.
+
+The real binary's lock, socket ownership and end are checked by `test/flags_smoke.sh` (ctest `serve-flags-binary`) and the log cut by
+`test/serve_flags_test.cpp`. No kept test runs a job that does not stop (it needs a GPU and 30 s); the 30 s end (`Server::serveSocket`, which reuses
+`IdleExit`, tested with a clock) was checked by hand on the RTX 3090 over the socket (2026-12-02, #847): an `image.upscale` of one 2048 px picture, which
+has no cancel hook inside, whose client hung up, ended the helper 30.3 s later, with its socket removed and its lock free; a call killed in the middle of
+a sampling (a job that does stop) left the helper up, and the next call used it.
+
+`tests/helper_support/fake_fugue_helper.cpp` has the same mode for the tests (`tests/engine/test_shared_helper.cpp`,
+`tests/cli/test_cli_shared_helper.cpp`).
 
 ## Failures say why (#542)
 
