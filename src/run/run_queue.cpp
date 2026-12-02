@@ -12,6 +12,7 @@
 #include "engine/clock.h"
 #include "engine/queue.h"
 #include "engine/run_folder.h"
+#include "engine/run_lane.h"
 #include "run/run_service.h"
 
 namespace fugue {
@@ -94,18 +95,29 @@ void RunQueue::setWatching(bool watching) {
     emit watchingChanged();
 }
 
+// The queue folder and every lane's folder under it (run_lane.h): a lane made while the window lives has its folder watched from the
+// next look, and the folder that holds the lanes is watched from the start, or from when it appears (the queue folder changes then).
+void RunQueue::watchLanes() {
+    QStringList wanted;
+    for (const RunLane &lane : runLanes(m_paths.queueDir, m_paths.lockPath))
+        wanted << lane.queueDir;
+    if (QFileInfo(m_paths.queueDir + QStringLiteral("/lanes")).isDir())
+        wanted << m_paths.queueDir + QStringLiteral("/lanes");
+    const QStringList watched = m_watcher.directories();
+    for (const QString &dir : std::as_const(wanted))
+        if (!watched.contains(dir))
+            m_watcher.addPath(dir);
+}
+
 void RunQueue::refresh() {
-    const Queue queue(m_paths.queueDir);
     // A run whose worker died is ended before it is shown, so it does not read as going for
-    // ever (what `fugue runs list` does).
-    {
-        Lock lock(m_paths.lockPath);
-        cli::Context context;
-        context.runsRoot = m_paths.runsRoot;
-        context.queueDir = m_paths.queueDir;
-        context.lockPath = m_paths.lockPath;
-        cli::endDeadRuns(context, lock);
-    }
+    // ever (what `fugue runs list` does), in every lane.
+    cli::Context context;
+    context.runsRoot = m_paths.runsRoot;
+    context.queueDir = m_paths.queueDir;
+    context.lockPath = m_paths.lockPath;
+    cli::endDeadRuns(context);
+    watchLanes();
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const qint64 boot = bootNowMs();
     const qint64 self = qint64(::getpid());
@@ -113,8 +125,9 @@ void RunQueue::refresh() {
 
     QVariantList entries;
     QSet<QString> queued;
-    int position = 0;
-    for (const QueueEntry &entry : queue.entries()) {
+    QHash<QString, int> position; // in each lane's own queue: 0 going, then the waiting ones
+    for (const LaneEntry &each : allEntries(m_paths.queueDir, m_paths.lockPath)) {
+        const QueueEntry &entry = each.entry;
         queued.insert(entry.run);
         const bool mine = entry.inProcess && entry.pid == self && entry.processStart == started;
         QString workflow = entry.workflow;
@@ -137,7 +150,7 @@ void RunQueue::refresh() {
                                    {"name", nameOf(workflow)},
                                    {"workflow", workflow},
                                    {"status", entry.active ? "running" : "waiting"},
-                                   {"position", entry.active ? 0 : ++position},
+                                   {"position", entry.active ? 0 : ++position[each.lane.id]},
                                    {"source", entry.inProcess ? "window" : "cli"},
                                    {"mine", mine},
                                    {"since", since},
@@ -200,9 +213,9 @@ void RunQueue::refresh() {
 }
 
 void RunQueue::cancel(const QString &run) {
-    QueueEntry entry;
-    const bool queued = Queue(m_paths.queueDir).find(run, &entry);
-    if (queued && entry.inProcess && entry.pid == qint64(::getpid()) && m_service) {
+    const std::optional<LaneEntry> found = findRun(m_paths.queueDir, m_paths.lockPath, run);
+    const bool queued = found.has_value();
+    if (queued && found->entry.inProcess && found->entry.pid == qint64(::getpid()) && m_service) {
         m_service->cancel(run);
         return;
     }
@@ -213,12 +226,13 @@ void RunQueue::cancel(const QString &run) {
     context.runsRoot = m_paths.runsRoot;
     context.queueDir = m_paths.queueDir;
     context.lockPath = m_paths.lockPath;
-    cli::cancelRun(*folder, queued ? std::optional<QueueEntry>(entry) : std::nullopt, context);
+    cli::cancelRun(*folder, queued ? std::optional<QueueEntry>(found->entry) : std::nullopt, context);
     schedule();
 }
 
 bool RunQueue::moveToFront(const QString &run) {
-    const bool moved = Queue(m_paths.queueDir).moveToFront(run);
+    const std::optional<LaneEntry> found = findRun(m_paths.queueDir, m_paths.lockPath, run);
+    const bool moved = found && found->lane.queue().moveToFront(run); // within its own lane
     schedule();
     return moved;
 }

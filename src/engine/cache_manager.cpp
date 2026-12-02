@@ -19,6 +19,7 @@
 #include "engine/json.h"
 #include "engine/paths.h"
 #include "engine/queue.h"
+#include "engine/run_lane.h"
 #include "engine/result_cache.h"
 #include "engine/rw_lock.h"
 #include "engine/run_folder.h"
@@ -258,10 +259,7 @@ CacheManager::CacheManager(CacheFolders folders, Clock clock) : m_folders(std::m
 
 CacheStatus CacheManager::status(const CachePolicy &policy) const {
     CacheStatus status;
-    QSet<QString> queued;
-    if (!m_folders.queue.isEmpty())
-        for (const QueueEntry &entry : Queue(m_folders.queue).entries())
-            queued.insert(entry.run);
+    const QSet<QString> queued = queuedRuns(m_folders.queue);
 
     if (!m_folders.results.isEmpty()) {
         const ResultCache cache(m_folders.results);
@@ -400,10 +398,7 @@ KindOutcome CacheManager::clearThumbnails(const ClearRequest &request) const {
 KindOutcome CacheManager::clearRuns(const ClearRequest &request) const {
     KindOutcome outcome;
     outcome.kind = CacheKind::Runs;
-    QSet<QString> queued;
-    if (!m_folders.queue.isEmpty())
-        for (const QueueEntry &entry : Queue(m_folders.queue).entries())
-            queued.insert(entry.run);
+    const QSet<QString> queued = queuedRuns(m_folders.queue);
     const QDateTime cutoff = request.olderThanSeconds > 0 ? now().addSecs(-request.olderThanSeconds) : QDateTime();
     for (const RunInfo &run : listRuns(m_folders, queued, now())) {
         if (!request.workflow.isEmpty() && run.workflow != request.workflow)
@@ -489,10 +484,7 @@ ClearReport CacheManager::cleanupLocked(const CachePolicy &policy) const {
     if (!m_folders.runs.isEmpty()) {
         KindOutcome outcome;
         outcome.kind = CacheKind::Runs;
-        QSet<QString> queued;
-        if (!m_folders.queue.isEmpty())
-            for (const QueueEntry &entry : Queue(m_folders.queue).entries())
-                queued.insert(entry.run);
+        const QSet<QString> queued = queuedRuns(m_folders.queue);
         QList<RunInfo> ended;
         for (const RunInfo &run : listRuns(m_folders, queued, now()))
             if (!run.active && !queued.contains(run.id))

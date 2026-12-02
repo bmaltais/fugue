@@ -25,6 +25,7 @@
 #include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/queue.h"
+#include "engine/run_lane.h"
 #include "engine/run_folder.h"
 
 namespace fugue::cli {
@@ -59,10 +60,11 @@ Reply cancelRun(const RunFolder &folder, const std::optional<QueueEntry> &seen, 
 // the process exit code as the reply's.
 Reply runWorker(const Command &command, Context &context);
 
-// Ends, as failed, every run whose worker died (9.8): the dead entries leave the queue
-// (Queue::discardDead) and each of their runs gets its status, `ended` and run.done.
-// `lock` is the engine lock, held or not; it is left as it was.
-void endDeadRuns(const Context &context, Lock &lock);
+// Ends, as failed, every run whose worker died (9.8), in every lane (run_lane.h): the dead entries leave the queue
+// (Queue::discardDead) and each of their runs gets its status, `ended` and run.done. Each lane's lock is taken for the look and let go.
+void endDeadRuns(const Context &context);
+// The same for the one lane `lane`, whose lock `lock` the caller may hold (a worker holds its lane's for its run); it is left as it was.
+void endDeadRuns(const Context &context, const RunLane &lane, Lock &lock);
 // Removes what killed processes left of answers being written (RunFolder::livePath): ends their dead runs, and removes the live.jsonl of
 // every run that is not in the queue. Called when a window or a run's worker starts.
 void sweepLive(const Context &context);

@@ -96,6 +96,7 @@ signals:
 
 private:
     void schedule() { m_later.start(); }
+    void watchLanes();
 
     RunQueuePaths m_paths;
     RunService *m_service;

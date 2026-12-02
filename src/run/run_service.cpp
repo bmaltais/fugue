@@ -44,6 +44,7 @@
 #include "cli/compile_step.h"
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
+#include "engine/run_lane.h"
 #include "engine/run_targets.h"
 #include "engine/rw_lock.h"
 #include "engine/scheduler.h"
@@ -1037,7 +1038,7 @@ private:
             m_poll->stop();
             return;
         }
-        cli::endDeadRuns(m_context, *m_lock);
+        cli::endDeadRuns(m_context, localLane(m_context.queueDir, m_context.lockPath), *m_lock); // this thread's lane; RunQueue looks at the others
         const QList<QueueEntry> entries = queue().entries();
         // A waiting run whose entry is gone was cancelled from outside, which ended it.
         for (int i = m_waiting.size() - 1; i >= 0; --i) {

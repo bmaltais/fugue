@@ -21,6 +21,7 @@
 #include "cli/process.h"
 #include "cli/run_text.h"
 #include "engine/queue.h"
+#include "engine/run_lane.h"
 #include "engine/rw_lock.h"
 #include "engine/document.h"
 #include "engine/input_binding.h"
@@ -71,23 +72,27 @@ Error workerGone() {
 
 } // namespace
 
-void endDeadRuns(const Context &context, Lock &lock) {
-    for (const QString &gone : Queue(context.queueDir).discardDead(lock)) {
+void endDeadRuns(const Context &context, const RunLane &lane, Lock &lock) {
+    for (const QString &gone : lane.queue().discardDead(lock)) {
         const Result<RunFolder> folder = RunFolder::open(context.runsRoot, gone);
         if (folder && !isTerminal(folder->status()))
             folder->finish(RunStatus::Failed, {workerGone()}, utcNow());
     }
 }
 
-void sweepLive(const Context &context) {
-    {
-        Lock lock(context.lockPath);
-        endDeadRuns(context, lock);
+void endDeadRuns(const Context &context) {
+    for (const RunLane &lane : runLanes(context.queueDir, context.lockPath)) {
+        Lock lock(lane.lockPath);
+        endDeadRuns(context, lane, lock);
     }
-    const Queue queue(context.queueDir);
+}
+
+void sweepLive(const Context &context) {
+    endDeadRuns(context);
+    const QSet<QString> queued = queuedRuns(context.queueDir);
     for (const QString &id : QDir(context.runsRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const Result<RunFolder> folder = RunFolder::open(context.runsRoot, id);
-        if (folder && QFile::exists(folder->livePath()) && !queue.find(id)) // a run that goes is in the queue until it has ended
+        if (folder && QFile::exists(folder->livePath()) && !queued.contains(id)) // a run that goes is in a queue until it has ended
             QFile::remove(folder->livePath());
     }
 }
@@ -95,20 +100,21 @@ void sweepLive(const Context &context) {
 namespace {
 
 // Says that the run is waiting its turn (#625): its queue entry is not active, so another run, of this root or of
-// another, has the engine or the GPU. The pid is the active run's, else the process that holds either lock (not
+// another, has the engine or the GPU. It is the run of its own lane that is named (a lane waits for nothing of the others): the pid is
+// the active run's in `lane`, else the process that holds either of the lane's locks (not
 // `ownWorker`: the run's own worker briefly holds the engine lock while it tries for the GPU's). False, and nothing said,
 // when nobody can be named and no other entry is active: the run may only be starting, so it is looked at again,
 // unless `force` (its entry has been waiting a while): then it says so without a pid (#636).
-bool announceWaiting(const RunFolder &folder, qint64 ownWorker, Context &context, bool force) {
+bool announceWaiting(const RunFolder &folder, qint64 ownWorker, const RunLane &lane, Context &context, bool force) {
     qint64 pid = 0;
     bool otherActive = false;
-    for (const QueueEntry &entry : Queue(context.queueDir).entries())
+    for (const QueueEntry &entry : lane.queue().entries())
         if (entry.active && entry.run != folder.id()) {
             otherActive = true;
             if (pid == 0 && entry.pid > 0)
                 pid = entry.pid;
         }
-    for (const QString &path : {context.lockPath, Queue::crossRootLockFor(context.lockPath)})
+    for (const QString &path : {lane.lockPath, lane.crossRootLock})
         if (pid == 0 && !path.isEmpty())
             pid = Lock::holderPid(path, ownWorker);
     if (pid == 0 && !otherActive && !force)
@@ -163,25 +169,23 @@ RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaitin
         // A worker that died leaves no run.done (9.8): twice a second, look for runs
         // whose worker is gone and end them, this one included.
         if (pass % 10 == 0) {
-            Lock lock(context.lockPath);
-            endDeadRuns(context, lock);
-            // Not ended, not in the queue and no worker: whoever took its entry ends it at
+            endDeadRuns(context);
+            // Not ended, not in a queue and no worker: whoever took its entry ends it at
             // once, so seeing this twice means nobody will (a starter or canceller that
             // was killed half way).
             const qint64 pid = qint64(folder.state().value("pid").toDouble());
             const bool orphan = !isTerminal(folder.status())
-                                && !Queue(context.queueDir).find(folder.id()) && !isRunWorker(pid, folder.id());
+                                && !findRun(context.queueDir, context.lockPath, folder.id()) && !isRunWorker(pid, folder.id());
             orphaned = orphan ? orphaned + 1 : 0;
             if (orphaned >= 2)
                 folder.finish(RunStatus::Failed, {workerGone()}, utcNow());
         }
         if (!announced && waited.elapsed() >= g_announceAfterMs) {
-            QueueEntry mine;
-            if (Queue(context.queueDir).find(folder.id(), &mine)) {
-                if (mine.active)
+            if (const std::optional<LaneEntry> mine = findRun(context.queueDir, context.lockPath, folder.id())) {
+                if (mine->entry.active)
                     announced = true; // started: not looked at again
                 else
-                    announced = announceWaiting(folder, mine.pid, context, waited.elapsed() >= g_announceUnnamedAfterMs);
+                    announced = announceWaiting(folder, mine->entry.pid, mine->lane, context, waited.elapsed() >= g_announceUnnamedAfterMs);
             }
         }
         QThread::msleep(50);
@@ -355,10 +359,8 @@ Reply cancelRun(const Command &command, Context &context) {
     const Result<RunFolder> folder = RunFolder::open(context.runsRoot, command.positionals.at(0));
     if (!folder)
         return Reply::failure(folder.errors());
-    QueueEntry entry;
-    if (Queue(context.queueDir).find(folder->id(), &entry))
-        return cancelRun(*folder, entry, context);
-    return cancelRun(*folder, std::nullopt, context);
+    const std::optional<LaneEntry> found = findRun(context.queueDir, context.lockPath, folder->id());
+    return cancelRun(*folder, found ? std::optional<QueueEntry>(found->entry) : std::nullopt, context);
 }
 
 Reply cancelRun(const RunFolder &folder, const std::optional<QueueEntry> &seen, const Context &context) {
@@ -370,19 +372,20 @@ Reply cancelRun(const RunFolder &folder, const std::optional<QueueEntry> &seen, 
     RunStatus status = folder.status();
     if (isTerminal(status))
         return ended(status);
-    const Queue queue(context.queueDir);
+    // The run is in one lane for its whole life, wherever `seen` was read: its entry is taken out of that lane's queue.
+    const std::optional<LaneEntry> there = findRun(context.queueDir, context.lockPath, id);
     std::optional<QueueEntry> entry = seen;
     if (entry && !entry->active) {
         // Waiting: take its entry out. Getting the file is what makes the run ours to end;
         // its worker finds the entry gone and exits.
-        if (queue.remove(*entry)) {
+        if (there && there->lane.queue().remove(*entry)) {
             folder.finish(RunStatus::Cancelled, {}, utcNow());
             return Reply::success(QJsonObject{{"id", id}, {"status", runStatusName(RunStatus::Cancelled)}, {"cancelled", true}},
                                   QStringLiteral("Cancelled %1.").arg(id));
         }
         // The file is gone: its worker activated it meanwhile, or someone else removed it.
-        QueueEntry now;
-        entry = queue.find(id, &now) ? std::optional<QueueEntry>(now) : std::nullopt;
+        const std::optional<LaneEntry> now = findRun(context.queueDir, context.lockPath, id);
+        entry = now ? std::optional<QueueEntry>(now->entry) : std::nullopt;
     }
     // The window's own run: no signal reaches it, so it is asked through the run folder,
     // while that window lives (its pid and start time); a gone one's run is ended below.
@@ -398,15 +401,12 @@ Reply cancelRun(const RunFolder &folder, const std::optional<QueueEntry> &seen, 
         return Reply::success(QJsonObject{{"id", id}, {"status", "cancelling"}, {"cancelled", true}},
                               QStringLiteral("Cancelling %1.").arg(id));
     // No worker to signal. If it died, its entry is dead and the run is ended as failed.
-    {
-        Lock lock(context.lockPath);
-        endDeadRuns(context, lock);
-    }
+    endDeadRuns(context);
     status = folder.status();
     if (isTerminal(status) && status != RunStatus::Failed)
         return ended(status); // it ended by itself meanwhile
     if (!isTerminal(status)) {
-        if (queue.find(id))
+        if (findRun(context.queueDir, context.lockPath, id))
             return Reply::failure(makeError("internal", QStringLiteral("The worker of %1 could not be signalled.").arg(id),
                                             "Try again in a moment."));
         folder.finish(RunStatus::Failed, {workerGone()}, utcNow()); // no entry and no worker: nothing will end it
@@ -427,8 +427,14 @@ int work(const QString &runId, Context &context) {
     sigaction(SIGTERM, &action, nullptr);
     sigaction(SIGINT, &action, nullptr);
 
-    const Queue queue(context.queueDir);
-    Lock lock(context.lockPath, Queue::crossRootLockFor(context.lockPath));
+    // The lane the starter put the run in (run_lane.h): its queue and its lock are this run's turn. An entry nowhere is a run that
+    // was cancelled before its worker came.
+    const std::optional<LaneEntry> placed = findRun(context.queueDir, context.lockPath, runId);
+    if (!placed)
+        return 1;
+    const RunLane lane = placed->lane;
+    const Queue queue = lane.queue();
+    Lock lock = lane.makeLock();
     // The result store's lock (rw_lock.h), shared for the run's life, taken after the engine lock (the order there says).
     const QString resultsRoot = ResultCache::defaultRoot();
     RwLock store(RwLock::storePathFor(resultsRoot));
@@ -447,7 +453,7 @@ int work(const QString &runId, Context &context) {
                 folder->finish(RunStatus::Cancelled, {}, utcNow());
             return 1;
         }
-        endDeadRuns(context, lock);
+        endDeadRuns(context, lane, lock);
         const QList<QueueEntry> entries = queue.entries();
         if (!entries.isEmpty() && entries.first().run == runId && lock.tryAcquire()) {
             // The cleaning that wants the store alone comes first, then the shared hold, once and without waiting: a clear
