@@ -47,7 +47,8 @@ Item {
     }
     Text {
         objectName: "widgetMoreLines"
-        x: more.host.pad
+        anchors.left: parent.left
+        anchors.leftMargin: more.host.pad
         y: Math.round(1.5 * more.host.look.unit)
         width: more.width - 2 * more.host.pad - more.host.expandRoom
         height: 16

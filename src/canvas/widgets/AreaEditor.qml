@@ -33,7 +33,8 @@ Rectangle {
 
     // The field's label stays as its caption while it is typed in (#74).
     Text {
-        x: area.host.pad
+        anchors.left: parent.left
+        anchors.leftMargin: area.host.pad
         y: 4
         height: 16
         verticalAlignment: Text.AlignVCenter

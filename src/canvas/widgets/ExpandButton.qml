@@ -11,7 +11,8 @@ Rectangle {
     required property MouseArea mouse
     readonly property real side: 24
     visible: (mouse.containsMouse || button.hovered) && !host.editingText && host.canvasView && host.canvasView.openText !== undefined
-    x: host.width - side - 2
+    anchors.right: parent.right // the end edge: the left right to left
+    anchors.rightMargin: 2
     y: 2
     width: side
     height: side

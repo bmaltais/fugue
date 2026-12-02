@@ -45,12 +45,13 @@ Popup {
 
     // The button it hangs from while it is open.
     property Item anchorButton: null
-    // Under the button, its right edge on the button's, kept inside the window; above it when there is no room.
+    // Under the button, its end edge on the button's (the right; the left right to left), kept inside the window; above it when there is no room.
     function place() {
         if (!anchorButton)
             return
         const at = anchorButton.mapToItem(Overlay.overlay, 0, anchorButton.height)
-        x = Math.max(4 * u, Math.min(Overlay.overlay.width - 4 * u - width, at.x + anchorButton.width - width))
+        const edge = pop.mirrored ? at.x : at.x + anchorButton.width - width
+        x = Math.max(4 * u, Math.min(Overlay.overlay.width - 4 * u - width, edge))
         const below = at.y + u
         y = below + height <= Overlay.overlay.height - 4 * u ? below : Math.max(4 * u, at.y - anchorButton.height - u - height)
     }
@@ -117,8 +118,10 @@ Popup {
                     anchors.fill: parent
                     spacing: pop.u
                     Text {
+                        objectName: "canvasTaskAdvancedLabel-" + entry.modelData.key
                         width: pop.availableWidth * 0.3 - pop.u
                         height: parent.height
+                        horizontalAlignment: Text.AlignLeft // explicit: it mirrors, so the label hugs the start edge (an implicit one follows its text)
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         color: pop.look.label
@@ -141,12 +144,10 @@ Popup {
                         }
                     }
                 }
-                // Anything else: the Graph's widget over the form, its label drawn over the well's left part as a node face does.
+                // Anything else: the Graph's widget over the form, its label drawn over the well's start part (its left; right to left the widget mirrors) as a node face does.
                 Item {
                     visible: !entry.isChoice
                     anchors.fill: parent
-                    LayoutMirroring.enabled: false // the widget is a node face's, which never mirrors, and its label sits over its left part
-                    LayoutMirroring.childrenInherit: true
                     InputWidget {
                         objectName: "canvasTaskAdvancedWidget-" + entry.modelData.key
                         anchors.fill: parent
@@ -156,9 +157,12 @@ Popup {
                         look: pop.look
                     }
                     Text {
-                        x: 2 * pop.u
+                        objectName: "canvasTaskAdvancedLabel-" + entry.modelData.key
+                        anchors.left: parent.left // over the well's start part: its right right to left, where the widget's value is at the left
+                        anchors.leftMargin: 2 * pop.u
                         width: parent.width * 0.45 - 3 * pop.u
                         height: parent.height
+                        horizontalAlignment: Text.AlignLeft
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         color: pop.look.label
@@ -176,7 +180,9 @@ Popup {
             visible: pop.hasSeed
             spacing: pop.u
             Text {
+                objectName: "canvasTaskCountLabel"
                 Layout.preferredWidth: pop.availableWidth * 0.3 - pop.u
+                horizontalAlignment: Text.AlignLeft
                 color: pop.look.label
                 font.pixelSize: pop.look.labelSize
                 text: qsTr("Count")
