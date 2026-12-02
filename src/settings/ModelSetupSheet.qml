@@ -129,7 +129,8 @@ Popup {
 
                 Column {
                     id: rows
-                    x: 4 * sheet.u
+                    anchors.left: parent.left // anchors, not x: right to left the bar is at the left and the rows start at the right
+                    anchors.leftMargin: 4 * sheet.u
                     width: list.width - 8 * sheet.u - (list.ScrollBar.vertical as FugueScrollBar).breadth
 
                     // --- 1. the consent ---
