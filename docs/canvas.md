@@ -629,6 +629,27 @@ and the result comes back as one masked layer that one undo removes. `fugue phot
 companion (`fugue-photocraft`, which owns the PhotoCraft side and calls `fugue canvas act generative-fill`) and shows what Fugue knows: the models of the fill (here, or
 **Get ready**, the task bar's own download), the live preview frames and plain reasons. It is the same fill as the Canvas view's task bar, on a picture that lives in PhotoCraft.
 
+## Edit in an editor
+
+**Canvas > Edit in** hands the shown revision to an image editor that opens Photoshop files (PhotoCraft first, then Krita, GIMP and the like: any
+program whose desktop entry lists `image/vnd.adobe.photoshop`), and takes each save back. The row is hidden when none is installed. Fugue
+writes the revision as a .psd to `<canvas folder>/edit-in/<revision>.psd`, starts the program on it through its desktop entry and watches the
+file. A **save** comes back as ONE new revision of the same canvas (producer `canvas-view:edit-in`), on the Head as it is then, so Compare and Undo
+work as for any canvas action; a notice with Undo says so. What a .psd cannot hold (the selection layers, a layer's lock, origin and exact
+opacity) is carried over from the revision the file was made from, so a save that changed nothing is not a revision. A line over the picture says
+the editor has the file and has **Stop**; the file stays and Edit in again on the same revision opens it as it is, and what is in it then is not
+a save: only a change made after it opened counts (an Undo is not reversed by an old file). Edit in on another revision makes that revision's file
+and the line says that saves to the earlier file no longer come back. The command palette's Edit in uses the first editor, PhotoCraft when it is installed.
+
+Fugue's .psd reading drops what a canvas does not have (adjustment layers, layer effects, vector masks, clipping; text and smart objects stay as their
+pixels; [psd-research](psd-research.md)). So a save that would lose any of that is not taken silently: one question lists what would be lost
+and offers **Bring back the picture** (the editor's own merged image, as one layer), **Bring back the layers** (without what is lost) or
+**Keep editing**. A file whose layers cannot be read at all (too many, too many pixels, a compression Fugue does not read) offers only the picture.
+The same question comes when the canvas changed in Fugue after the file was opened, or when the revision opened was not the Head (the Head moved): it
+says that bringing the file back replaces those changes, and Undo gets them back. Edit in again while a question waits shows that question. A save that loses nothing, on a canvas that did not move on, comes back at once.
+One session per canvas; it goes on while the view shows another canvas and ends when it is stopped, the editor cannot be started, or the
+canvas is deleted; an editor that fails to start after the program was launched ends it with what the launcher said. A duplicate of the canvas does not copy the file.
+
 ## Sharing a canvas
 
 A canvas travels in a `.fuguepack`, the same kind of file as a shared workflow (spec 11.5), so a teammate opens it with Fugue.

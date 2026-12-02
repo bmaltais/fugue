@@ -5,12 +5,17 @@
 
 #include <QtTest>
 
+#include <algorithm>
+#include <map>
+
 #include "engine/canvas_export.h"
 #include "engine/paint_file.h"
 #include "engine/psd_file.h"
+#include "../psd_raw.h"
 
 using namespace fugue;
 using namespace fugue::mask;
+using namespace psdraw;
 
 namespace {
 
@@ -55,91 +60,6 @@ PaintDocument sample() {
     d.loadLayer(c, gradient(13, 9, 90));
     d.loadLayer(LayerKind::Mask, "Selection", true, 1.0, MaskPaint(13, 9, 1));
     return d;
-}
-
-void put32(QByteArray &o, quint32 v) { o.append(char(v >> 24)).append(char(v >> 16)).append(char(v >> 8)).append(char(v)); }
-void put16(QByteArray &o, quint32 v) { o.append(char(v >> 8)).append(char(v)); }
-
-// A 2 x 2 RGB file with these hand-made layer records (raw channels). `tags` are additional blocks.
-struct RawLayer {
-    QByteArray name;
-    QByteArray key = "norm";
-    int flags = 0;
-    int opacity = 255;
-    int clipping = 0;
-    QByteArray tags; // whole blocks
-    bool pixels = true;
-    qint32 top = 0, left = 0, bottom = 2, right = 2;
-    QByteArray zip;      // when set: every channel is this zlib stream (compression 2)
-    bool twice = false;  // the red channel listed twice
-};
-
-QByteArray rawPsd(const std::vector<RawLayer> &layers, int depth = 8, int version = 1, bool negative = false) {
-    QByteArray records, data;
-    for (const RawLayer &l : layers) {
-        put32(records, quint32(l.top)), put32(records, quint32(l.left)), put32(records, quint32(l.bottom)), put32(records, quint32(l.right));
-        const int n = l.pixels ? (l.twice ? 5 : 4) : 0;
-        put16(records, n);
-        for (int c = 0; c < n; ++c) {
-            put16(records, c == 3 ? 0xffff : c == 4 ? 0 : c);
-            put32(records, quint32(2 + (l.zip.isEmpty() ? 4 : l.zip.size())));
-        }
-        records.append("8BIM").append(l.key).append(char(l.opacity)).append(char(l.clipping)).append(char(l.flags)).append('\0');
-        QByteArray extra;
-        put32(extra, 0); // no mask
-        put32(extra, 0); // no blending ranges
-        extra.append(char(l.name.size())).append(l.name);
-        while (extra.size() % 4 != 0)
-            extra.append('\0');
-        extra += l.tags;
-        put32(records, quint32(extra.size()));
-        records += extra;
-        for (int c = 0; c < n; ++c) {
-            if (!l.zip.isEmpty()) {
-                put16(data, 2);
-                data += l.zip;
-                continue;
-            }
-            put16(data, 0);
-            for (int p = 0; p < 4; ++p)
-                data.append(char(c == 0 ? 200 : c == 1 ? 100 : c == 2 ? 50 : 255));
-        }
-    }
-    QByteArray info;
-    put16(info, quint32(negative ? -int(layers.size()) : int(layers.size())) & 0xffff);
-    info += records + data;
-    if (info.size() % 2)
-        info.append('\0');
-    QByteArray out("8BPS");
-    put16(out, quint32(version));
-    out.append(6, '\0');
-    put16(out, 4);
-    put32(out, 2), put32(out, 2);
-    put16(out, quint32(depth)), put16(out, 3);
-    put32(out, 0), put32(out, 0);
-    put32(out, quint32(info.size() + 8));
-    put32(out, quint32(info.size()));
-    out += info;
-    put32(out, 0);
-    put16(out, 0);
-    out.append(QByteArray(16, '\x20'));
-    return out;
-}
-
-QByteArray block(const char *key, const QByteArray &data) {
-    QByteArray b("8BIM");
-    b.append(key);
-    QByteArray d = data;
-    while (d.size() % 4)
-        d.append('\0');
-    put32(b, quint32(d.size()));
-    return b + d;
-}
-
-QByteArray lsct(int type) {
-    QByteArray d;
-    put32(d, quint32(type));
-    return block("lsct", d);
 }
 
 QStringList notesOf(const Errors &w) {
@@ -350,6 +270,105 @@ private slots:
         QVERIFY(open);
         QCOMPARE(open->layers.size(), size_t(1));
         QVERIFY(!open.warnings().isEmpty());
+    }
+
+    void whatABringBackWouldLoseIsCountedByKind() {
+        RawLayer adjust;
+        adjust.name = "Curves 1", adjust.pixels = false, adjust.tags = block("curv", QByteArray(4, '\0'));
+        RawLayer text;
+        text.name = "Title", text.tags = block("TySh", QByteArray(4, '\0')) + block("lfx2", QByteArray(4, '\0'));
+        RawLayer smart;
+        smart.name = "Logo", smart.tags = block("SoLd", QByteArray(4, '\0'));
+        RawLayer clipped;
+        clipped.name = "Clipped", clipped.clipping = 1, clipped.tags = block("vmsk", QByteArray(4, '\0'));
+        RawLayer plain;
+        plain.name = "Plain";
+        RawLayer odd;
+        odd.name = "Odd", odd.key = "diss";
+        // a group whose own mask-like loss makes it flatten: an adjustment layer inside
+        RawLayer divider, folder, inner;
+        divider.name = "</Layer group>", divider.pixels = false, divider.tags = lsct(3);
+        folder.name = "Folder", folder.pixels = false, folder.tags = lsct(1);
+        inner.name = "Inner";
+        Errors problems;
+        const PsdImportPreview preview = previewPsdImport(rawPsd({adjust, text, smart, clipped, plain, odd, divider, inner, adjust, folder}), &problems);
+        QVERIFY(preview.ok);
+        QVERIFY(preview.hasMerged);
+        std::map<int, int> counts;
+        for (const PsdLossCount &c : preview.losses)
+            counts[int(c.kind)] = c.count;
+        QCOMPARE(counts[int(PsdLoss::AdjustmentLayer)], 2);
+        QCOMPARE(counts[int(PsdLoss::LayerEffects)], 1);
+        QCOMPARE(counts[int(PsdLoss::TextAsPixels)], 1);
+        QCOMPARE(counts[int(PsdLoss::SmartObjectAsPixels)], 1);
+        QCOMPARE(counts[int(PsdLoss::VectorMask)], 1);
+        QCOMPARE(counts[int(PsdLoss::Clipping)], 1);
+        QCOMPARE(counts[int(PsdLoss::BlendMode)], 1);
+        QCOMPARE(counts[int(PsdLoss::FlattenedGroup)], 1); // the folder with the adjustment layer inside
+        QCOMPARE(counts.count(int(PsdLoss::CutOff)), size_t(0));
+        QVERIFY(std::is_sorted(preview.losses.begin(), preview.losses.end(), [](const PsdLossCount &a, const PsdLossCount &b) { return int(a.kind) < int(b.kind); }));
+    }
+
+    void aFileWithNothingToLoseHasAnEmptyPreview() {
+        RawLayer a, b;
+        a.name = "A", b.name = "B";
+        const PsdImportPreview preview = previewPsdImport(rawPsd({a, b}));
+        QVERIFY(preview.ok);
+        QVERIFY(preview.losses.empty());
+        QVERIFY(preview.hasMerged);
+        Errors problems;
+        const PsdImportPreview bad = previewPsdImport(QByteArray("not a psd at all"), &problems);
+        QVERIFY(!bad.ok);
+        QVERIFY(!problems.isEmpty());
+    }
+
+    void aFileWhoseLayersCannotBeReadStillGivesItsPicture() {
+        RawLayer bad, ok;
+        bad.name = "Bad", bad.zip = QByteArray("not a zlib stream");
+        ok.name = "Ok";
+        const QByteArray file = rawPsd({ok, bad});
+        QVERIFY(!paintFromPsdSettled(file, true)); // the layers fail
+        const PsdImportPreview preview = previewPsdImport(file);
+        QVERIFY(preview.ok);
+        QVERIFY(preview.hasMerged);
+        QVERIFY(!preview.layersReadable);
+        QVERIFY(!preview.layersProblem.isEmpty());
+        QVERIFY(preview.losses.empty());
+        const Result<MaskPaint> merged = paintFromPsdMerged(file); // the picture alone does not read a layer
+        QVERIFY2(merged, qPrintable(merged.error().message));
+        QCOMPARE(int(merged->pixels()[0]), 0x20);
+        // a file whose layers are fine says so, and one with nothing readable is still refused
+        RawLayer fine;
+        fine.name = "Fine";
+        QVERIFY(previewPsdImport(rawPsd({fine})).layersReadable);
+        QByteArray cut = file;
+        cut.truncate(cut.size() - 20); // the picture is cut short too
+        Errors problems;
+        QVERIFY(!previewPsdImport(cut, &problems).ok);
+        QVERIFY(!problems.isEmpty());
+    }
+
+    void theMergedPictureIsReadWhileLayersAreKept() {
+        RawLayer a;
+        a.name = "A";
+        const QByteArray file = rawPsd({a});
+        const Result<PsdImported> plain = paintFromPsdLayers(file);
+        QVERIFY(plain);
+        QVERIFY(!plain->merged); // as before: only a file with no layer kept gives it
+        const Result<PsdImported> both = paintFromPsdLayers(file, true);
+        QVERIFY(both);
+        QCOMPARE(both->layers.size(), size_t(1));
+        QVERIFY(both->merged.has_value());
+        const Result<MaskPaint> merged = paintFromPsdMerged(file);
+        QVERIFY2(merged, qPrintable(merged.error().message));
+        QCOMPARE(merged->width(), 2);
+        QCOMPARE(merged->pixels().size(), size_t(2 * 2 * 4));
+        QCOMPARE(int(merged->pixels()[3]), 255); // no alpha plane read: opaque
+        // a file whose merged section is cut off cannot give it, and still reads as layers
+        QByteArray cut = file;
+        cut.chop(10);
+        QVERIFY(paintFromPsdLayers(cut, true) ? !paintFromPsdLayers(cut, true)->merged : true);
+        QVERIFY(!paintFromPsdMerged(cut));
     }
 
     void whatFugueLacksIsListed() {

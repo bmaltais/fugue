@@ -4,6 +4,8 @@
 #include <QFileInfo>
 #include <QSize>
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 
 #include "engine/canvas_layer_ops.h"
@@ -166,26 +168,120 @@ Result<ExportedPicture> exportRevisionAsPsd(const CanvasStore &store, const QStr
     return out;
 }
 
-Result<CanvasInfo> importPsd(CanvasStore &store, const QString &name, const QByteArray &bytes, const QString &producer, int *width, int *height) {
+namespace {
+
+// A PSD's layers as a document and the edits that group them (what importPsd stores as a canvas's first revision).
+struct Landing {
+    mask::PaintDocument document{1, 1};
+    std::vector<LayerEdit> edits;
+    Errors warnings;
+};
+
+Result<Landing> landingOf(const QByteArray &bytes, PsdBringBack what) {
+    Landing landing;
+    if (what == PsdBringBack::Merged) {
+        const Result<mask::MaskPaint> merged = mask::paintFromPsdMerged(bytes);
+        if (!merged)
+            return Result<Landing>(merged.errors());
+        landing.document = mask::PaintDocument(merged->width(), merged->height());
+        landing.document.loadLayer(mask::LayerKind::Paint, QStringLiteral("Edited picture"), true, 1.0, merged.value());
+        landing.warnings = merged.warnings();
+        landing.document.forgetHistory();
+        return landing;
+    }
     const Result<mask::PsdImported> read = mask::paintFromPsdSettled(bytes);
     if (!read)
-        return Result<CanvasInfo>(read.errors());
-    Errors warnings = read.warnings();
-    mask::PaintDocument document(read->width, read->height);
-    std::vector<LayerEdit> edits;
+        return Result<Landing>(read.errors());
+    landing.warnings = read.warnings();
+    landing.document = mask::PaintDocument(read->width, read->height);
     std::vector<int> items;
-    place(read->layers, document, edits, items, warnings);
-    if (document.layerCount() == 0 && read->merged)
-        document.loadLayer(mask::LayerKind::Paint, QStringLiteral("Background"), true, 1.0, *read->merged);
-    document.forgetHistory();
+    place(read->layers, landing.document, landing.edits, items, landing.warnings);
+    if (landing.document.layerCount() == 0 && read->merged)
+        landing.document.loadLayer(mask::LayerKind::Paint, QStringLiteral("Background"), true, 1.0, *read->merged);
+    landing.document.forgetHistory();
+    return landing;
+}
+
+// A byte of opacity, as a .psd holds it.
+int opacityByte(double opacity) { return int(std::lround(std::clamp(opacity, 0.0, 1.0) * 255)); }
+
+bool leftOutOfPsd(const LayerRecord &record) { return record.kind == mask::LayerKind::Mask && !record.group; }
+
+// Puts into `landed` (a level of the tree a .psd came back as) what the .psd cannot hold, from `base` (the same level of the
+// revision the file was made from): the mask layers (a selection is not a picture, so the file never had it), and, for a layer
+// the file kept at the same place with the same name, its lock, origin, source and exact opacity.
+void carryLevel(std::vector<LayerRecord> &landed, const std::vector<LayerRecord> &base, bool matching) {
+    std::vector<const LayerRecord *> written; // what the export wrote at this level, bottom first
+    for (const LayerRecord &record : base)
+        if (!leftOutOfPsd(record))
+            written.push_back(&record);
+    if (matching) {
+        for (size_t i = 0; i < landed.size() && i < written.size(); ++i) {
+            LayerRecord &now = landed[i];
+            const LayerRecord &was = *written[i];
+            if (now.name != was.name || now.group != was.group)
+                continue;
+            now.locked = was.locked;
+            now.producer = was.producer;
+            now.created = was.created;
+            if (was.kind == mask::LayerKind::Picture && !now.group && now.tiles.empty())
+                now.kind = was.kind; // a picture layer has no pixels of its own: the file holds an empty layer for it
+            if (opacityByte(now.opacity) == opacityByte(was.opacity))
+                now.opacity = was.opacity;
+            if (now.group)
+                carryLevel(now.children, was.children, true);
+            else if (was.source && now.tiles == was.tiles && now.maskTiles == was.maskTiles)
+                now.source = was.source; // the picture a transform starts from stays only while the pixels are the ones it made
+        }
+    }
+    size_t below = 0, inserted = 0;
+    for (const LayerRecord &record : base) {
+        if (!leftOutOfPsd(record)) {
+            ++below;
+            continue;
+        }
+        landed.insert(landed.begin() + std::min(below + inserted, landed.size()), record);
+        ++inserted;
+    }
+}
+
+// What `landed` (a .psd's layers as a tree) lacks of the revision the file was made from; `matching` also carries the properties
+// of the layers the file kept (not for a merged picture, which is one new layer).
+void carryOver(Tree &landed, const Tree &base, bool matching) {
+    if (landed.width != base.width || landed.height != base.height)
+        return; // a different canvas size: nothing of the old one fits
+    carryLevel(landed.layers, base.layers, matching);
+}
+
+} // namespace
+
+Result<CanvasInfo> importPsd(CanvasStore &store, const QString &name, const QByteArray &bytes, const QString &producer, int *width, int *height) {
+    const Result<Landing> landing = landingOf(bytes, PsdBringBack::Layers);
+    if (!landing)
+        return Result<CanvasInfo>(landing.errors());
     if (width)
-        *width = document.width();
+        *width = landing->document.width();
     if (height)
-        *height = document.height();
-    const Result<CanvasInfo> made = store.createWithEdits(name, document, edits, producer);
+        *height = landing->document.height();
+    const Result<CanvasInfo> made = store.createWithEdits(name, landing->document, landing->edits, producer);
     if (!made)
         return made;
-    return Result<CanvasInfo>(made.value(), warnings);
+    return Result<CanvasInfo>(made.value(), landing->warnings);
+}
+
+Result<Commit> bringBackPsd(CanvasStore &store, const QString &canvasId, const QByteArray &bytes, PsdBringBack what, const QString &expectedHead, const QString &producer,
+                            const QString &madeFrom) {
+    const Result<Landing> landing = landingOf(bytes, what);
+    if (!landing)
+        return Result<Commit>(landing.errors());
+    const Result<Tree> base = madeFrom.isEmpty() ? Result<Tree>(Tree{}) : store.loadTree(canvasId, madeFrom);
+    std::function<void(Tree &)> adjust;
+    if (!madeFrom.isEmpty() && base)
+        adjust = [&base, what](Tree &landed) { carryOver(landed, base.value(), what == PsdBringBack::Layers); };
+    const Result<Commit> made = store.commitWithEdits(canvasId, landing->document, landing->edits, expectedHead, producer, adjust);
+    if (!made)
+        return made;
+    return Result<Commit>(made.value(), landing->warnings);
 }
 
 Result<CanvasInfo> createCanvasFromFile(CanvasStore &store, const QString &name, const QString &path, const QString &producer, int *width, int *height) {

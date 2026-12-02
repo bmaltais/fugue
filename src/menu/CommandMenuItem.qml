@@ -4,7 +4,7 @@ import Fugue
 import "../canvas"
 
 // One row of a CommandMenu: a command as the registry shows it (`entry`: label, keys,
-// available, enabled, checkable, checked, and swatch on a color), or the row that opens a
+// available, enabled, checkable, checked, swatch on a color, and `value` on a row among several of one command), or the row that opens a
 // submenu. A left gutter holds the check of a toggle or a color's swatch; the first key is
 // at the right in `label`. A row that is off, not built yet or not for what is selected, is dimmed.
 MenuItem {
@@ -48,7 +48,8 @@ MenuItem {
         // From a canvas context menu, a paste lands where the menu was opened.
         if (target.x !== undefined)
             App.canvasModel.pointer = Qt.point(target.x, target.y)
-        App.commands.triggerOn(entry.command, target)
+        // A row made for one choice among several (Edit in's editors) carries it as `value`: the command reads it from target().
+        App.commands.triggerOn(entry.command, entry.value !== undefined ? Object.assign({}, target, {value: entry.value}) : target)
     }
 
     indicator: null

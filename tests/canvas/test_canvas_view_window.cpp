@@ -15,7 +15,9 @@
 
 #include <thread>
 
+#include "canvas/edit_in_session.h"
 #include "canvas_app.h"
+#include "../psd_raw.h"
 #include "../window_grab.h"
 #include "engine/canvas_store.h"
 #include "../test_shard.h"
@@ -870,10 +872,10 @@ private slots:
         // A planned feature is a greyed row that is no command: it has no key and pressing it does nothing.
         QQuickItem *placeholder = menuRow(app, "Canvas", "canvas-view.new"); // opens File
         QVERIFY(placeholder);
-        QQuickItem *planned = find(app.window, "menuPlanned-215-Edit in an external editor…");
+        QQuickItem *planned = find(app.window, "menuPlanned-240-Canvas size…");
         QVERIFY(planned);
         QVERIFY(!planned->isEnabled());
-        QCOMPARE(planned->property("plannedNote").toString(), QString("Not built yet (#215)"));
+        QCOMPARE(planned->property("plannedNote").toString(), QString("Not built yet (#240)"));
         QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(planned));
         QVERIFY(dialog(app)->property("opened").toBool());
         closeMenu(app);
@@ -1135,6 +1137,86 @@ private slots:
         QVERIFY(model(app)->property("notice").toString().contains("history"));
         QVERIFY(model(app)->property("notice").toString().contains("untouched")); // its id was taken here
         QVERIFY(canvas::CanvasStore::forSession().info(m_canvas).ok());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // #847 slice 8: Canvas > Edit in lists the installed editor, starts it on the shown revision and shows the line that says so; a save
+    // that would lose something opens the question, listing what, and each answer is one revision; Stop ends the line. The program is not
+    // started (the test's launcher records the file) and the editor is a desktop entry of the test's own.
+    void editInOpensTheEditorAndAsksBeforeALossySaveComesBack() {
+        const QString apps = m_dir.filePath("editors");
+        QVERIFY(QDir().mkpath(apps + "/applications"));
+        QFile entry(apps + "/applications/ai.storyteller.photocraft.desktop");
+        QVERIFY(entry.open(QIODevice::WriteOnly));
+        entry.write("[Desktop Entry]\nType=Application\nName=PhotoCraft\nExec=photocraft %F\nMimeType=image/vnd.adobe.photoshop;\n");
+        entry.close();
+        EditInSessions &sessions = EditInSessions::shared();
+        QStringList launched;
+        sessions.setDataDirs({apps});
+        sessions.setLauncher([&launched](const ExternalEditor &, const QString &file, const EditorFailed &) {
+            launched << file;
+            return QString();
+        });
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        openDialog(app);
+        QTRY_COMPARE(model(app)->property("canvasId").toString(), m_canvas);
+        QVERIFY(!find(app.window, "canvasViewEditInToast"));
+        // one editor: its row is "Edit in PhotoCraft" in the Canvas menu itself
+        QQuickItem *row = menuRow(app, "Canvas", "canvas-view.edit-in");
+        QVERIFY(row);
+        QCOMPARE(row->property("text").toString(), QString("Edit in PhotoCraft"));
+        QVERIFY(row->isEnabled());
+        click(app, "menuItem-canvas-view.edit-in");
+        QTRY_COMPARE(launched.size(), 1);
+        QVERIFY(launched[0].endsWith(".psd"));
+        QTRY_VERIFY(find(app.window, "canvasViewEditInToast"));
+        QVERIFY(find(app.window, "canvasViewEditInToastText")->property("text").toString().contains("PhotoCraft"));
+        sessions.find("", m_canvas)->setSettle(15);
+        if (const QByteArray dir = qgetenv("FUGUE_SHOT_DIR"); !dir.isEmpty())
+            QVERIFY(test_support::grab(app.window).save(QString::fromLocal8Bit(dir) + "/edit-in-waiting.png"));
+
+        // a save with an adjustment layer: the question, with what would be lost
+        const QString head = model(app)->property("head").toString();
+        psdraw::RawLayer base, adjust;
+        base.name = "Base";
+        adjust.name = "Curves 1", adjust.pixels = false, adjust.tags = psdraw::block("curv", QByteArray(4, '\0'));
+        QFile saved(launched[0]);
+        QVERIFY(saved.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        saved.write(psdraw::rawPsd({base, adjust}));
+        saved.close();
+        QTRY_VERIFY(find(app.window, "canvasEditInKeep"));
+        QTest::qWait(300);
+        QVERIFY(find(app.window, "canvasEditInLoss")->property("text").toString().contains("adjustment layer"));
+        QVERIFY(!find(app.window, "canvasEditInMoved"));
+        QVERIFY(find(app.window, "canvasEditInPicture")->isEnabled());
+        QCOMPARE(model(app)->property("head").toString(), head); // nothing stored yet
+        if (const QByteArray dir = qgetenv("FUGUE_SHOT_DIR"); !dir.isEmpty())
+            QVERIFY(test_support::grab(app.window).save(QString::fromLocal8Bit(dir) + "/edit-in-question.png"));
+        click(app, "canvasEditInLayers");
+        QTRY_VERIFY(model(app)->property("head").toString() != head);
+        QTRY_VERIFY(!find(app.window, "canvasEditInKeep"));
+        QCOMPARE(canvas::CanvasStore::forSession().revision(m_canvas, model(app)->property("head").toString())->parent, head);
+        QCOMPARE(canvas::CanvasStore::forSession().revision(m_canvas, model(app)->property("head").toString())->producer, QString("canvas-view:edit-in"));
+
+        // Stop ends the line and leaves the file
+        click(app, "canvasViewEditInStop");
+        QTRY_VERIFY(!find(app.window, "canvasViewEditInToast"));
+        QVERIFY(QFileInfo::exists(launched[0]));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+        sessions.setDataDirs({});
+    }
+
+    void editInIsLeftOutOfTheMenuWhenNoEditorIsInstalled() {
+        EditInSessions::shared().setDataDirs({m_dir.filePath("none")});
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        openDialog(app);
+        QTRY_COMPARE(model(app)->property("canvasId").toString(), m_canvas);
+        QVERIFY(menuRow(app, "Canvas", "canvas-view.rename"));
+        QVERIFY(!find(app.window, "menuItem-canvas-view.edit-in"));
+        QVERIFY(!find(app.window, "subMenu-Edit in"));
+        closeMenu(app);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

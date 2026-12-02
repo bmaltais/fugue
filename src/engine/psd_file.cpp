@@ -515,7 +515,60 @@ Result<PsdExported> paintToPsd(const PsdImage &image) {
 }
 
 // ---- import ------------------------------------------------------------------------------------------------
-Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes) {
+// The merged image of a file (the section after the layers), straight RGBA: Photoshop blended the transparency onto white,
+// and that is taken out again where the image has an alpha plane.
+Result<MaskPaint> readMergedImage(Reader &r, int cw, int ch, int channelCount, bool mergedHasAlpha) {
+    const quint32 compression = r.u16();
+    const qint64 planeBytes = qint64(cw) * ch;
+    if (!r.ok() || (compression != 0 && compression != 1))
+        return Result<MaskPaint>(unreadable(QStringLiteral("its merged picture is missing or uses a compression Fugue does not read")));
+    std::vector<std::vector<uint8_t>> merged;
+    const bool withAlpha = mergedHasAlpha && channelCount >= 4; // a flat file's 4th channel may be a saved selection, not transparency
+    const int usable = withAlpha ? 4 : 3;
+    if (compression == 0) {
+        for (int c = 0; c < usable; ++c) {
+            std::optional<std::vector<uint8_t>> plane = decodeChannel(0, r.take(planeBytes), cw, ch);
+            if (!r.ok() || !plane)
+                return Result<MaskPaint>(unreadable(QStringLiteral("its merged picture is cut short")));
+            merged.push_back(std::move(*plane));
+        }
+    } else {
+        QList<QByteArray> counts;
+        for (int c = 0; c < channelCount; ++c)
+            counts << r.bytes(qint64(ch) * 2);
+        if (!r.ok())
+            return Result<MaskPaint>(unreadable(QStringLiteral("its merged picture is cut short")));
+        for (int c = 0; c < usable; ++c) {
+            qint64 size = 0;
+            Reader table(reinterpret_cast<const uint8_t *>(counts[c].constData()), counts[c].size());
+            for (int y = 0; y < ch; ++y)
+                size += table.u16();
+            QByteArray one = counts[c] + r.bytes(size);
+            if (!r.ok())
+                return Result<MaskPaint>(unreadable(QStringLiteral("its merged picture is cut short")));
+            std::optional<std::vector<uint8_t>> plane = decodeChannel(1, Reader(reinterpret_cast<const uint8_t *>(one.constData()), one.size()), cw, ch);
+            if (!plane)
+                return Result<MaskPaint>(unreadable(QStringLiteral("its merged picture is damaged")));
+            merged.push_back(std::move(*plane));
+        }
+    }
+    if (merged.size() < 3)
+        return Result<MaskPaint>(unreadable(QStringLiteral("its merged picture has fewer than 3 color channels")));
+    std::vector<uint8_t> rgba(size_t(cw) * ch * 4);
+    for (size_t p = 0; p < size_t(cw) * ch; ++p) {
+        for (int c = 0; c < 3; ++c)
+            rgba[p * 4 + c] = merged[size_t(c)][p];
+        rgba[p * 4 + 3] = withAlpha ? merged[3][p] : 255;
+        if (withAlpha && rgba[p * 4 + 3] > 0 && rgba[p * 4 + 3] < 255) // the white Photoshop blended in: take it out
+            for (int c = 0; c < 3; ++c) {
+                const int a = rgba[p * 4 + 3];
+                rgba[p * 4 + c] = uint8_t(std::clamp((rgba[p * 4 + c] * 255 - 255 * (255 - a) + a / 2) / a, 0, 255));
+            }
+    }
+    return MaskPaint(cw, ch, rgba, 4);
+}
+
+Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes, bool withMerged, bool mergedOnly) {
     Reader r(reinterpret_cast<const uint8_t *>(bytes.constData()), bytes.size());
     if (!looksLikePsd(bytes))
         return unreadable(QStringLiteral("it does not begin with 8BPS"));
@@ -554,6 +607,7 @@ Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes) {
         return unreadable(QStringLiteral("the layer section is cut short"));
 
     Errors dropped;
+    std::vector<PsdLossItem> losses;
     std::vector<Record> records;
     // ---- the layer records
     int layerTotal = 0;
@@ -565,6 +619,18 @@ Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes) {
         info = section.take(infoLength);
         if (!section.ok())
             return unreadable(QStringLiteral("the layer information is cut short"));
+    }
+    if (mergedOnly) { // the picture alone: the layer records and pixels are not looked at
+        if (infoLength >= 2)
+            mergedHasAlpha = info.i16() < 0;
+        Result<MaskPaint> merged = readMergedImage(r, cw, ch, channelCount, mergedHasAlpha);
+        if (!merged)
+            return Result<PsdImported>(merged.errors());
+        PsdImported only;
+        only.width = cw;
+        only.height = ch;
+        only.merged = std::move(merged.value());
+        return Result<PsdImported>(std::move(only), merged.warnings());
     }
     if (infoLength >= 2) {
         const int count = info.i16();
@@ -768,6 +834,7 @@ Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes) {
         }
         if (rec.adjustment) {
             dropped << warning(QStringLiteral("The adjustment layer \"%1\" was dropped: Fugue has no adjustment layers.").arg(rec.name));
+            losses.push_back({PsdLoss::AdjustmentLayer, rec.name});
             levelLossy.back() = true;
             continue;
         }
@@ -794,8 +861,10 @@ Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes) {
                 rgba[to + 3] = alpha ? (from < alpha->size() ? (*alpha)[from] : 0) : 255;
             }
         }
-        if (lw > 0 && lh > 0 && (rec.left < 0 || rec.top < 0 || rec.right > cw || rec.bottom > ch))
+        if (lw > 0 && lh > 0 && (rec.left < 0 || rec.top < 0 || rec.right > cw || rec.bottom > ch)) {
             dropped << warning(QStringLiteral("The layer \"%1\" reaches past the canvas: the part outside was cut off.").arg(rec.name));
+            losses.push_back({PsdLoss::CutOff, rec.name});
+        }
 
         LayerInfo li;
         li.kind = LayerKind::Paint;
@@ -804,24 +873,34 @@ Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes) {
         li.opacity = rec.opacity / 255.0;
         bool known = true;
         li.compositeOp = psdOpOfBlendKey(rec.blendKey, &known);
-        if (!known)
+        if (!known) {
             dropped << warning(QStringLiteral("The layer \"%1\" has the blend mode %2, which Fugue does not have: it shows as Normal.").arg(rec.name, keyName(rec.blendKey)));
-        else if (!li.compositeOp.isEmpty()) {
+            losses.push_back({PsdLoss::BlendMode, rec.name});
+        } else if (!li.compositeOp.isEmpty()) {
             bool drawn = true;
             blendOfOp(li.compositeOp, &drawn);
             if (!drawn)
                 dropped << warning(QStringLiteral("The layer \"%1\" has a blend mode Fugue does not draw yet (%2): it shows as Normal here and is kept for exporting.").arg(rec.name, li.compositeOp.mid(4)));
         }
-        if (rec.text)
+        if (rec.text) {
             dropped << warning(QStringLiteral("The text layer \"%1\" is now plain pixels: its text can no longer be edited.").arg(rec.name));
-        if (rec.smart)
+            losses.push_back({PsdLoss::TextAsPixels, rec.name});
+        }
+        if (rec.smart) {
             dropped << warning(QStringLiteral("The smart object \"%1\" is now plain pixels: its linked or embedded source was dropped.").arg(rec.name));
-        if (rec.effects)
+            losses.push_back({PsdLoss::SmartObjectAsPixels, rec.name});
+        }
+        if (rec.effects) {
             dropped << warning(QStringLiteral("The layer effects of \"%1\" (shadow, stroke, glow...) were dropped.").arg(rec.name));
-        if (rec.vectorMask)
+            losses.push_back({PsdLoss::LayerEffects, rec.name});
+        }
+        if (rec.vectorMask) {
             dropped << warning(QStringLiteral("The vector mask of \"%1\" was dropped.").arg(rec.name));
+            losses.push_back({PsdLoss::VectorMask, rec.name});
+        }
         if (rec.clipping) {
             dropped << warning(QStringLiteral("The layer \"%1\" was clipped to the layer below: the clipping was dropped.").arg(rec.name));
+            losses.push_back({PsdLoss::Clipping, rec.name});
             levelLossy.back() = true;
         }
 
@@ -866,59 +945,21 @@ Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes) {
     imported.height = ch;
     imported.layers = std::move(levels.front());
 
-    // ---- no layers (a flat file, or every layer dropped): the merged image is the canvas
-    if (kept == 0) {
-        const quint32 compression = r.u16();
-        const qint64 planeBytes = qint64(cw) * ch;
-        if (!r.ok() || (compression != 0 && compression != 1))
-            return unreadable(QStringLiteral("it holds no layers and its merged picture is missing or uses a compression Fugue does not read"));
-        std::vector<std::vector<uint8_t>> merged;
-        const bool withAlpha = mergedHasAlpha && channelCount >= 4; // a flat file's 4th channel may be a saved selection, not transparency
-        const int usable = withAlpha ? 4 : 3;
-        if (compression == 0) {
-            for (int c = 0; c < usable; ++c) {
-                std::optional<std::vector<uint8_t>> plane = decodeChannel(0, r.take(planeBytes), cw, ch);
-                if (!r.ok() || !plane)
-                    return unreadable(QStringLiteral("its merged picture is cut short"));
-                merged.push_back(std::move(*plane));
-            }
-        } else {
-            QList<QByteArray> counts;
-            for (int c = 0; c < channelCount; ++c)
-                counts << r.bytes(qint64(ch) * 2);
-            if (!r.ok())
-                return unreadable(QStringLiteral("its merged picture is cut short"));
-            for (int c = 0; c < usable; ++c) {
-                qint64 size = 0;
-                Reader table(reinterpret_cast<const uint8_t *>(counts[c].constData()), counts[c].size());
-                for (int y = 0; y < ch; ++y)
-                    size += table.u16();
-                QByteArray one = counts[c] + r.bytes(size);
-                if (!r.ok())
-                    return unreadable(QStringLiteral("its merged picture is cut short"));
-                std::optional<std::vector<uint8_t>> plane = decodeChannel(1, Reader(reinterpret_cast<const uint8_t *>(one.constData()), one.size()), cw, ch);
-                if (!plane)
-                    return unreadable(QStringLiteral("its merged picture is damaged"));
-                merged.push_back(std::move(*plane));
-            }
+    imported.losses = std::move(losses);
+
+    // ---- no layers (a flat file, or every layer dropped): the merged image is the canvas. With `withMerged` it is read
+    // beside the layers too; a merged image that cannot be read then only leaves `merged` empty.
+    if (kept == 0 || withMerged) {
+        Result<MaskPaint> merged = readMergedImage(r, cw, ch, channelCount, mergedHasAlpha);
+        if (merged)
+            imported.merged = std::move(merged.value());
+        else if (kept == 0)
+            return Result<PsdImported>(merged.errors());
+        if (kept == 0) {
+            imported.layers.clear(); // groups with nothing in them
+            if (layerTotal > 0)
+                dropped << warning(QStringLiteral("No layer could be kept, so the picture is the file's merged image on one layer."));
         }
-        if (merged.size() < 3)
-            return unreadable(QStringLiteral("its merged picture has fewer than 3 color channels"));
-        std::vector<uint8_t> rgba(size_t(cw) * ch * 4);
-        for (size_t p = 0; p < size_t(cw) * ch; ++p) {
-            for (int c = 0; c < 3; ++c)
-                rgba[p * 4 + c] = merged[size_t(c)][p];
-            rgba[p * 4 + 3] = withAlpha ? merged[3][p] : 255;
-            if (withAlpha && rgba[p * 4 + 3] > 0 && rgba[p * 4 + 3] < 255) // the white Photoshop blended in: take it out
-                for (int c = 0; c < 3; ++c) {
-                    const int a = rgba[p * 4 + 3];
-                    rgba[p * 4 + c] = uint8_t(std::clamp((rgba[p * 4 + c] * 255 - 255 * (255 - a) + a / 2) / a, 0, 255));
-                }
-        }
-        imported.layers.clear(); // groups with nothing in them
-        imported.merged = MaskPaint(cw, ch, rgba, 4);
-        if (layerTotal > 0)
-            dropped << warning(QStringLiteral("No layer could be kept, so the picture is the file's merged image on one layer."));
     }
     return Result<PsdImported>(std::move(imported), std::move(dropped));
 }
@@ -933,7 +974,7 @@ QString groupWarning(const PsdLayer &g, bool mask) {
 }
 
 // The layers of `in` with every group flattened into `out` (its visibility and opacity folded into each layer).
-void flattenGroups(const std::vector<PsdLayer> &in, bool visible, double opacity, std::vector<PsdLayer> &out, Errors &warnings, bool keepSimple, int depth) {
+void flattenGroups(const std::vector<PsdLayer> &in, bool visible, double opacity, std::vector<PsdLayer> &out, Errors &warnings, std::vector<PsdLossItem> &losses, bool keepSimple, int depth) {
     for (const PsdLayer &l : in) {
         if (!l.group) {
             PsdLayer c = l;
@@ -945,7 +986,7 @@ void flattenGroups(const std::vector<PsdLayer> &in, bool visible, double opacity
             c.children.clear();
             c.info.visible = l.info.visible && visible;
             c.info.opacity = l.info.opacity * opacity;
-            flattenGroups(l.children, true, 1.0, c.children, warnings, true, depth + 1);
+            flattenGroups(l.children, true, 1.0, c.children, warnings, losses, true, depth + 1);
             if (c.children.empty()) {
                 warnings << warning(QStringLiteral("The group \"%1\" holds no layer: it was dropped.").arg(l.info.name));
                 continue;
@@ -953,23 +994,63 @@ void flattenGroups(const std::vector<PsdLayer> &in, bool visible, double opacity
             out.push_back(std::move(c));
         } else {
             warnings << warning(groupWarning(l, l.lossy || l.mask.has_value() || !l.info.compositeOp.isEmpty()));
-            flattenGroups(l.children, visible && l.info.visible, opacity * l.info.opacity, out, warnings, keepSimple, depth + 1);
+            if (!l.children.empty())
+                losses.push_back({PsdLoss::FlattenedGroup, l.info.name});
+            flattenGroups(l.children, visible && l.info.visible, opacity * l.info.opacity, out, warnings, losses, keepSimple, depth + 1);
         }
     }
 }
 
 } // namespace
 
-Result<PsdImported> paintFromPsdSettled(const QByteArray &bytes) {
-    Result<PsdImported> read = paintFromPsdLayers(bytes);
+Result<PsdImported> paintFromPsdSettled(const QByteArray &bytes, bool withMerged) {
+    Result<PsdImported> read = paintFromPsdLayers(bytes, withMerged);
     if (!read)
         return read;
     Errors warnings = read.warnings();
     PsdImported imported = std::move(read.value());
     std::vector<PsdLayer> settled;
-    flattenGroups(imported.layers, true, 1.0, settled, warnings, true, 0);
+    flattenGroups(imported.layers, true, 1.0, settled, warnings, imported.losses, true, 0);
     imported.layers = std::move(settled);
     return Result<PsdImported>(std::move(imported), std::move(warnings));
+}
+
+Result<MaskPaint> paintFromPsdMerged(const QByteArray &bytes) {
+    const Result<PsdImported> read = paintFromPsdLayers(bytes, true, true);
+    if (!read)
+        return Result<MaskPaint>(read.errors());
+    if (!read->merged)
+        return Result<MaskPaint>(unreadable(QStringLiteral("its merged picture is missing, damaged or uses a compression Fugue does not read")));
+    return Result<MaskPaint>(*read->merged, read.warnings());
+}
+
+PsdImportPreview previewPsdImport(const QByteArray &bytes, Errors *problems) {
+    PsdImportPreview preview;
+    const Result<PsdImported> read = paintFromPsdSettled(bytes, true);
+    if (!read) {
+        // The layers cannot be taken (too many, too many pixels, a compression not read): the picture may still be.
+        if (paintFromPsdMerged(bytes)) {
+            preview.ok = true;
+            preview.hasMerged = true;
+            preview.layersReadable = false;
+            preview.layersProblem = read.errors().isEmpty() ? QStringLiteral("they could not be read") : read.errors().first().message;
+            return preview;
+        }
+        if (problems)
+            *problems = read.errors();
+        return preview;
+    }
+    preview.ok = true;
+    preview.hasMerged = read->merged.has_value();
+    for (const PsdLossItem &item : read->losses) {
+        auto it = std::find_if(preview.losses.begin(), preview.losses.end(), [&](const PsdLossCount &c) { return c.kind == item.kind; });
+        if (it == preview.losses.end())
+            preview.losses.push_back({item.kind, 1});
+        else
+            ++it->count;
+    }
+    std::sort(preview.losses.begin(), preview.losses.end(), [](const PsdLossCount &a, const PsdLossCount &b) { return int(a.kind) < int(b.kind); });
+    return preview;
 }
 
 Result<PaintDocument> paintFromPsd(const QByteArray &bytes) {
@@ -978,7 +1059,8 @@ Result<PaintDocument> paintFromPsd(const QByteArray &bytes) {
         return Result<PaintDocument>(read.errors());
     Errors warnings = read.warnings();
     std::vector<PsdLayer> flat;
-    flattenGroups(read->layers, true, 1.0, flat, warnings, false, 0);
+    std::vector<PsdLossItem> losses;
+    flattenGroups(read->layers, true, 1.0, flat, warnings, losses, false, 0);
     PaintDocument document(read->width, read->height);
     for (const PsdLayer &l : flat)
         document.loadLayer(l.info, l.pixels, l.mask ? &*l.mask : nullptr);

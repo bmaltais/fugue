@@ -78,6 +78,12 @@ Kept: layers (pixels placed on a canvas-size layer by their rectangle, cut at th
 (`luni` first), visibility, opacity, blend mode, layer mask (position, default color, disabled flag), and for a file with
 no layers its merged image as one layer.
 
+The reader also gives each loss as a kind, beside the warnings (`PsdLoss` in `psd_file.h`: adjustment layer, layer effects, vector mask,
+clipping, text and smart object kept as pixels, a flattened group, a blend mode Fugue lacks, a layer cut at the canvas edge), and
+`previewPsdImport` counts them without storing anything: Edit in (#847) words them for the person before a save comes back. The merged
+image is read beside the layers when asked (`withMerged`, `paintFromPsdMerged`): it is what the program that saved the file drew, and
+the choice "Bring back the picture" makes it one layer.
+
 Reported, one warning each (`psd_dropped`; the CLI prints them and puts them in the JSON `warnings`; the Canvas view
 shows "Imported, with changes: ..." as its notice): groups flattened; adjustment layers dropped (brit, levl, curv, hue2,
 blnc, blwh, mixr, clrL, phfl, vibA, nvrt, post, thrs, grdm, selc, expA, SoCo, GdFl, PtFl); text and smart objects kept as

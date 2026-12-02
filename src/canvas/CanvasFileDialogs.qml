@@ -24,6 +24,7 @@ Item {
     function askRename() { renameField.text = root.canvasName; renameAsk.open() }
     function askShare() { shareAsk.open() }
     function askClear() { clearAsk.open() }
+    function askEditIn() { editInAsk.open() }
     function askDelete() { deleteAsk.open() }
     // Layer properties… of the layer at `position`: what the dialog shows is that layer's now; Apply writes what differs.
     property var propsRow: null
@@ -280,6 +281,95 @@ Item {
                     text: qsTr("Delete")
                     danger: true
                     onClicked: { deleteAsk.close(); root.view.backend.deleteCanvas() }
+                }
+            }
+        }
+    }
+
+    // Edit in (#847): a save came back from the editor that Fugue cannot take whole, or the canvas changed in Fugue after the file was
+    // opened. Keep editing, which changes nothing, is the safe, highlighted and focused answer (D8); the other two make ONE revision
+    // each (Undo takes it back), and the file stays in the canvas's folder either way.
+    readonly property var editIn: view.backend.editIn
+    property bool editInWasAsking: false
+    Connections {
+        target: root.view.backend
+        function onEditInChanged() {
+            const asking = root.editIn.asking === true
+            if (asking && !root.editInWasAsking)
+                editInAsk.open()
+            else if (!asking && editInAsk.opened)
+                editInAsk.close()
+            root.editInWasAsking = asking
+        }
+        // Edit in again while a question waits: the question is shown again, nothing else starts.
+        function onEditInQuestion() { if (root.editIn.asking === true && !editInAsk.opened) editInAsk.open() }
+    }
+    Question {
+        id: editInAsk
+        objectName: "canvasEditInAsk"
+        heading: qsTr("Bring back from %1").arg(root.editIn.editor ?? "")
+        onOpened: editInKeep.forceActiveFocus()
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 3 * root.u
+            Label {
+                objectName: "canvasEditInMoved"
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                wrapMode: Text.Wrap
+                visible: root.editIn.movedOn === true
+                text: qsTr("The canvas changed in Fugue after it was opened in %1. Bringing this back replaces those changes; Undo gets them back.").arg(root.editIn.editor ?? "")
+            }
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                wrapMode: Text.Wrap
+                visible: (root.editIn.losses ?? []).length > 0
+                text: root.editIn.layersReadable === false ? qsTr("Fugue cannot read the layers of this file:") : qsTr("Fugue cannot keep everything in this file. If its layers come back:")
+            }
+            Repeater {
+                model: root.editIn.losses ?? []
+                Label {
+                    required property string modelData
+                    objectName: "canvasEditInLoss"
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 2 * root.u
+                    horizontalAlignment: Text.AlignLeft
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: "• " + modelData
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                wrapMode: Text.Wrap
+                color: root.look.label
+                visible: (root.editIn.losses ?? []).length > 0
+                text: qsTr("The picture is what %1 draws, as one layer.").arg(root.editIn.editor ?? "")
+            }
+            KitDialogButtons {
+                ThemedButton {
+                    id: editInKeep
+                    objectName: "canvasEditInKeep"
+                    dialogRole: "cancel"
+                    text: qsTr("Keep editing")
+                    highlighted: true
+                    onClicked: { editInAsk.close(); root.view.backend.answerEditIn("keep") }
+                }
+                ThemedButton {
+                    objectName: "canvasEditInLayers"
+                    text: qsTr("Bring back the layers")
+                    enabled: root.editIn.layersReadable !== false
+                    tip: enabled ? "" : qsTr("Fugue cannot read this file's layers")
+                    onClicked: { editInAsk.close(); root.view.backend.answerEditIn("layers") }
+                }
+                ThemedButton {
+                    objectName: "canvasEditInPicture"
+                    text: qsTr("Bring back the picture")
+                    enabled: root.editIn.hasMerged === true
+                    tip: enabled ? "" : qsTr("This file has no picture Fugue can read")
+                    onClicked: { editInAsk.close(); root.view.backend.answerEditIn("picture") }
                 }
             }
         }

@@ -503,6 +503,7 @@ Item {
         case "canvas-view.open": return {enabled: canvasData.canvases.length > 0}
         case "canvas-view.export": case "canvas-view.export-options": case "canvas-view.export-layers": return {enabled: canvasData.revisionB !== ""}
         case "canvas-view.batch": return {enabled: App.canvasBatch !== null}
+        case "canvas-view.edit-in": return {enabled: canvasData.revisionB !== "" && canvasData.layers.length > 0}
         case "canvas-view.rename": case "canvas-view.share": case "canvas-view.duplicate": case "canvas-view.delete": case "canvas-view.close": return {enabled: has}
         case "canvas-view.clear": return {enabled: canvasData.layersEditable}
         case "canvas-view.paste-layer": case "canvas-view.place-picture": return {enabled: canvasData.layersEditable}
@@ -560,12 +561,34 @@ Item {
     }
     // Menu `index` of the bar, as CommandMenu shows it: the registry's rows with this view's state put in.
     function menuItems(index) {
-        const decorate = items => items.map(item => {
-            if (item.items !== undefined)
-                return Object.assign({}, item, {items: decorate(item.items)})
-            const state = item.command ? menuState(item.command) : undefined
-            return state === undefined ? item : Object.assign({}, item, state)
-        })
+        const editors = canvasData.editors
+        // The rows of a list of menu items with this view's state put in. Edit in is one row in the registry; here it is one per editor.
+        const decorate = items => {
+            const rows = []
+            for (const item of items) {
+                if (item.items !== undefined) {
+                    const inner = decorate(item.items)
+                    if (inner.length === 0)
+                        continue // Edit in, with no editor installed
+                    // One editor: its row is "Edit in <name>" in the Canvas menu itself, not a submenu of one.
+                    if (item.items.length === 1 && item.items[0].command === "canvas-view.edit-in" && inner.length === 1)
+                        rows.push(inner[0])
+                    else
+                        rows.push(Object.assign({}, item, {items: inner}))
+                    continue
+                }
+                const state = item.command ? menuState(item.command) : undefined
+                const row = state === undefined ? item : Object.assign({}, item, state)
+                if (item.command === "canvas-view.edit-in") {
+                    // One row per editor, each opening the same command with its id as the row's value.
+                    for (const editor of editors)
+                        rows.push(Object.assign({}, row, {label: editors.length === 1 ? qsTr("Edit in %1").arg(editor.name) : editor.name, value: editor.id}))
+                } else {
+                    rows.push(row)
+                }
+            }
+            return rows
+        }
         return decorate(App.commands.menu("canvas-view")[index].items)
     }
     // A command of the strip (the registry's `canvas-view.*`), from a key or a menu. While Compare is on the picture has no
@@ -600,6 +623,7 @@ Item {
         case "canvas-view.export": exportDialogOpen(); break
         case "canvas-view.export-options": exportWith("picture"); break
         case "canvas-view.export-layers": exportWith("layers"); break
+        case "canvas-view.edit-in": canvasData.startEditIn(String(App.commands.target().value ?? "")); break
         case "canvas-view.rename": fileDialogs.askRename(); break
         case "canvas-view.share": fileDialogs.askShare(); break
         case "canvas-view.batch": batchDialog.openDialog(); break
@@ -2060,6 +2084,43 @@ Item {
                 enabled: canvasData.canUndo
                 tip: qsTr("Take the canvas back one step (%1)").arg((App.commands.entry("canvas-layers.undo").keys ?? []).join(", "))
                 onTapped: canvasData.undo()
+            }
+        }
+    }
+
+    // Edit in (#847): while an editor has the canvas's file, one line says so, with a way to stop; a save that needs an answer says so
+    // and opens the question again; a save that could not be read says why.
+    KitNotice {
+        id: editToast
+        objectName: "canvasViewEditInToast"
+        anchors.left: pictureView.left
+        anchors.right: pictureView.right
+        anchors.top: pictureView.top
+        anchors.margins: 2 * root.u
+        visible: canvasData.editIn.active === true && pictureView.visible
+        look: root.look
+        tone: canvasData.editIn.asking === true || (canvasData.editIn.problem ?? "") !== "" ? "attention" : "info"
+        title: canvasData.editIn.active !== true ? "" : canvasData.editIn.problem !== "" ? canvasData.editIn.problem : canvasData.editIn.status
+        titleName: "canvasViewEditInToastText"
+        dismissible: false
+        actions: Component {
+            Row {
+                spacing: root.u
+                ViewButton {
+                    objectName: "canvasViewEditInAnswer"
+                    look: root.look
+                    visible: canvasData.editIn.asking === true
+                    text: qsTr("Answer…")
+                    tip: qsTr("Choose what comes back from %1").arg(canvasData.editIn.editor ?? "")
+                    onTapped: fileDialogs.askEditIn()
+                }
+                ViewButton {
+                    objectName: "canvasViewEditInStop"
+                    look: root.look
+                    text: qsTr("Stop")
+                    tip: qsTr("Stop watching the file. It stays in the canvas's folder, and Edit in opens it again")
+                    onTapped: canvasData.stopEditIn()
+                }
             }
         }
     }
