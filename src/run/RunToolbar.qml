@@ -50,7 +50,7 @@ Item {
     property var memory: ({})
     // How long the run takes (CanvasRuns::runTimeView): {"text", "tip"}; empty: no readout.
     property var runTime: ({})
-    // What the paid services would charge (CanvasRuns::runCostView): {"text", "tip", "services": [{"name", "text"}]}; empty: no readout and no list.
+    // What the paid services would charge (CanvasRuns::runCostView): {"text", "tip", "tone" ("" | "warn" | "error", for a monthly budget), "services": [{"name", "text"}]}; empty: no readout and no list.
     property var cost: ({})
     readonly property real u: look.unit
 
@@ -256,7 +256,8 @@ Item {
                     flat: true
                     text: bar.cost.text ?? ""
                     tip: bar.cost.tip ?? ""
-                    warning: bar.cost.warning === true // near a monthly budget, or past it
+                    glyph: (bar.cost.tone ?? "") !== "" ? "triangle-alert" : "" // near a monthly budget (the glyph), or past it (the error ink too)
+                    warning: bar.cost.tone === "error"
                 }
             }
 

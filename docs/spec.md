@@ -4827,15 +4827,20 @@ they add no queue of their own.
   and under it the month so far ("$1.20 of $5.00 spent in December", with what runs going hold and a count of jobs of unknown cost, counted at their estimate where they had one; the figures as the run's check says them, never nine decimals); RunPod has none
   (its own budget per session is in its card). The check the window makes after every edit puts `budget` (the figures of `budgetFigures`) beside the
   cost, and **the toolbar's readout** says how much of the budget the run uses next to the figure: "$0.04 · 40% of budget", "$0.04 · over budget",
-  "price unknown · budget can't be kept"; it takes the error ink from 80% on, past the budget and when a node cannot be priced, and its tooltip adds a
-  line a service ("Paid module: $0.03 of the $0.10 budget for December is spent or held; with this run 70%."). **The question:** `Run` (every way a run
+  "price unknown · budget can't be kept"; **with Run ×3 it is the click's: "$0.12 for 3 runs · 80% of budget"** (a figure for one run said 26% and no
+  warning when the click took the month to 80%). From 80% on it has the warning glyph in the ordinary ink, as the memory readout beside it says "tight";
+  past the budget and when a node cannot be priced it takes the error ink too. A ledger that does not read gives "budget can't be read" (error), its
+  own words in the tooltip, in place of a figure it cannot know. The tooltip adds a line a service ("Paid module: $0.03 of the $0.10 budget for
+  December is spent or held; with this run 70%."). **The question:** `Run` (every way a run
   starts but a live preview) on a run that would pass a budget, or send a node nobody can price to a service that has one, asks before anything is
   queued (`budgetAsk`, a `Question` like the consent's: a title, a line a service, "Fugue starts no paid job past a budget unless you say so."), **and
   before the consent's question and the models'** (nothing is looked up, planned for download or sent while it waits). It
   opens on **Cancel the run** (Enter or Escape cancels; Tab then Enter is **Run anyway**, which lets that run go past what it asked, for that
-  run alone: the next asks again). **The runs of one click of Run (a batch of 3) are one question, and it says what they cost together** ("the 3 runs
-  of this batch cost $0.12 together, and ..."): each was looked at alone before and a batch past the budget asked nothing; runs of separate clicks are
-  separate questions, never joined. A run that joins and needs more than the question shows (the month moved) widens it, and the question is a new
+  run alone: the next asks again). **The runs of one click of Run (a batch of 3) are one question, and it says what they cost together** ("These 3 runs
+  would go past a monthly budget", "the 3 runs of this batch cost $0.12 together, and ...", "Run anyway lets these 3 runs go"): each was looked at
+  alone before and a batch past the budget asked nothing; runs of separate clicks are separate questions, never joined. **A click is decided once**:
+  the first of its runs to be checked decides (it fits and goes, or it asks), and the runs of the click checked after it reuse that, a yes or a no
+  included, rather than counting the jobs its own earlier runs already hold and asking a question the click does not need. A run that joins and needs more than the question shows (the month moved) widens it, and the question is a new
   revision: a yes to the old one starts nothing and asks again, as the consent's does. Cancel on a waiting run takes it out. While a run waits for any
   question the run pill says "Waiting for your answer", not that it waits for the GPU. A run near its budget
   (80%) is not asked: the toolbar has said so. The scheduler's last line (9.2) stands behind it for a node whose figure changed since.

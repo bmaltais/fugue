@@ -160,8 +160,10 @@ public:
     QVariantMap runCost() const;
     // What the window says of a check's cost estimate (CostEstimate::toJson): {} when no paid node would run (a cached one costs nothing), else
     // {"text": "about $0.04" | "at least $0.13" | "$0.042" | "price unknown", "tip": the reasons, "services": [{"name", "text", "tip"}]}: the same
-    // words for each paid service, for what that service alone would charge.
-    static QVariantMap runCostView(const QJsonObject &cost);
+    // words for each paid service, for what that service alone would charge. `runs`: a click of Run starts that many runs alike, and the figure is
+    // theirs together ("$0.12 for 3 runs"). With a monthly budget (#403 part 4) the text goes on with "80% of budget", "over budget", "budget can't be kept"
+    // or "budget can't be read" (the ledger's own words in the tip), and "tone" is "" | "warn" | "error" (the memory readout's own).
+    static QVariantMap runCostView(const QJsonObject &cost, int runs = 1);
     // What the run toolbar says of a check's estimate (engine/gpu_estimate.h gpuEstimateJson): {} when it has no place, else
     // {"text": "19 / 24 GB", "tone": "" | "warn" | "error", "tip": a sentence a place, "node": the path of the stage to show}.
     // The place shown is the one that fits worst. `title` names a node by its path.

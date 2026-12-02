@@ -298,9 +298,13 @@ struct Rig {
         }
         QTRY_VERIFY(!runs->busy());
     }
-    bool toolbarWarns() const {
+    // How the cost readout looks of a budget, as the memory readout beside it does: "" (the ordinary look), "warn" (the glyph in the ordinary ink) or
+    // "error" (the error ink too).
+    QString toolbarTone() const {
         QQuickItem *readout = itemNamed("runCostReadout");
-        return readout && readout->property("warning").toBool();
+        if (!readout)
+            return QStringLiteral("(no readout)");
+        return readout->property("warning").toBool() ? QStringLiteral("error") : !readout->property("glyph").toString().isEmpty() ? QStringLiteral("warn") : QString();
     }
     QObject *find(const QString &name) const { return app.window->findChild<QObject *>(name); }
     QQuickItem *itemNamed(const QString &name) const { return item(app.window->contentItem(), name); }
@@ -360,6 +364,13 @@ struct Rig {
         Document whole = app.model.document();
         whole.graph.nodes[node].inputs.insert(input, InputValue::literal(value));
         app.model.commitWhole(whole, QStringLiteral("Edit"));
+    }
+    // A run's event of this name has been heard (the spy is of RunService::event).
+    static bool eventSeen(const QSignalSpy &events, const QString &run, const char *name) {
+        for (const QList<QVariant> &event : events)
+            if (event.at(0).toString() == run && event.at(1).toJsonObject().value("event").toString() == QLatin1String(name))
+                return true;
+        return false;
     }
     // Nothing was ever asked of a service to make a picture: the figure came from the check alone.
     int jobsSent() {
@@ -614,28 +625,28 @@ private slots:
     }
 
     // #403 part 4: beside the figure the toolbar says how much of the month's budget the run uses, from the same check; it warns (the error ink) from
-    // 80% on, says "over budget" when the run would pass it, and "budget can't be kept" when a node has no price. No budget, no words.
+    // 80% on (the glyph, as the memory readout says "tight"; the error ink once past it), says "over budget" when the run would pass it, and "budget can't be kept" when a node has no price. No budget, no words.
     void theToolbarSaysHowMuchOfTheBudgetARunUses_data() {
         QTest::addColumn<QByteArray>("graph");
         QTest::addColumn<double>("budget");
         QTest::addColumn<double>("spent");
         QTest::addColumn<QString>("figure");
-        QTest::addColumn<bool>("warns");
+        QTest::addColumn<QString>("tone");
         const QByteArray flat = graphOf({generated(0, "flat")});
-        QTest::newRow("no budget") << flat << -1.0 << 0.0 << QStringLiteral("$0.04") << false;
-        QTest::newRow("a share of it") << flat << 0.10 << 0.0 << QStringLiteral("$0.04 · 40% of budget") << false;
-        QTest::newRow("what the month has spent counts") << flat << 0.10 << 0.03 << QStringLiteral("$0.04 · 70% of budget") << false;
-        QTest::newRow("at the warning") << flat << 0.05 << 0.0 << QStringLiteral("$0.04 · 80% of budget") << true;
-        QTest::newRow("past it") << flat << 0.03 << 0.0 << QStringLiteral("$0.04 · over budget") << true;
-        QTest::newRow("no price") << graphOf({generated(0, "unpriced")}) << 0.10 << 0.0 << QStringLiteral("price unknown · budget can't be kept") << true;
-        QTest::newRow("a free run") << graphOf({generated(0, "local")}) << 0.10 << 0.0 << QString() << false;
+        QTest::newRow("no budget") << flat << -1.0 << 0.0 << QStringLiteral("$0.04") << QString();
+        QTest::newRow("a share of it") << flat << 0.10 << 0.0 << QStringLiteral("$0.04 · 40% of budget") << QString();
+        QTest::newRow("what the month has spent counts") << flat << 0.10 << 0.03 << QStringLiteral("$0.04 · 70% of budget") << QString();
+        QTest::newRow("at the warning") << flat << 0.05 << 0.0 << QStringLiteral("$0.04 · 80% of budget") << QStringLiteral("warn");
+        QTest::newRow("past it") << flat << 0.03 << 0.0 << QStringLiteral("$0.04 · over budget") << QStringLiteral("error");
+        QTest::newRow("no price") << graphOf({generated(0, "unpriced")}) << 0.10 << 0.0 << QStringLiteral("price unknown · budget can't be kept") << QStringLiteral("error");
+        QTest::newRow("a free run") << graphOf({generated(0, "local")}) << 0.10 << 0.0 << QString() << QString();
     }
     void theToolbarSaysHowMuchOfTheBudgetARunUses() {
         QFETCH(QByteArray, graph);
         QFETCH(double, budget);
         QFETCH(double, spent);
         QFETCH(QString, figure);
-        QFETCH(bool, warns);
+        QFETCH(QString, tone);
         Rig r(graph, {}, budget);
         if (spent > 0)
             r.spendBefore(spent);
@@ -645,7 +656,7 @@ private slots:
             QVERIFY2(r.figure().isEmpty(), qPrintable(r.figure()));
         } else {
             QTRY_COMPARE_WITH_TIMEOUT(r.figure(), figure, 8000);
-            QCOMPARE(r.toolbarWarns(), warns);
+            QCOMPARE(r.toolbarTone(), tone);
             if (budget >= 0) // the tip says each service's month
                 QVERIFY2(r.itemNamed("runCostReadout")->property("tip").toString().contains(kPaid), qPrintable(r.itemNamed("runCostReadout")->property("tip").toString()));
         }
@@ -744,8 +755,12 @@ private slots:
         r.runs->setBatch(3);
         r.app.key(Qt::Key_Return, Qt::ControlModifier);
         QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
-        const QString words = r.runs->budgetQuestion().value("services").toList().first().toMap().value("text").toString();
+        const QVariantMap question = r.runs->budgetQuestion();
+        const QString words = question.value("services").toList().first().toMap().value("text").toString();
         QVERIFY2(words.contains("the 3 runs of this batch cost $0.12 together") && words.contains("$0.10"), qPrintable(words));
+        // A yes starts all three, so the question is about all three, not "this run".
+        QCOMPARE(question.value("title").toString(), QStringLiteral("These 3 runs would go past a monthly budget"));
+        QVERIFY2(question.value("advice").toString().contains("Run anyway lets these 3 runs go"), qPrintable(question.value("advice").toString()));
         QCOMPARE(r.jobsSent(), 0);
         QTRY_COMPARE(r.service->askedRuns(), 3); // the other two have joined it
         r.runs->answerBudget(false); // no: all three end, and there is no second question
@@ -761,6 +776,96 @@ private slots:
         QCOMPARE(r.runs->count(), 3);
         r.cancelAll();
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // With Run x3 the click takes three runs of the month's budget, and the toolbar says so: it said one run's share ("26%", no warning) when the click took
+    // the month to 80%.
+    void theToolbarSaysWhatTheClickOfABatchCosts() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.15);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · 26% of budget"), 8000);
+        QCOMPARE(r.toolbarTone(), QString());
+        r.runs->setBatch(3);
+        QTRY_COMPARE(r.figure(), QStringLiteral("$0.12 for 3 runs · 80% of budget"));
+        QCOMPARE(r.toolbarTone(), QStringLiteral("warn"));
+        const QString tip = r.itemNamed("runCostReadout")->property("tip").toString();
+        QVERIFY2(tip.contains("one run costs $0.04") && tip.contains("with these 3 runs 80%"), qPrintable(tip));
+        r.runs->setBatch(4);
+        QTRY_COMPARE(r.figure(), QStringLiteral("$0.16 for 4 runs · over budget"));
+        QCOMPARE(r.toolbarTone(), QStringLiteral("error"));
+        r.runs->setBatch(1);
+        QTRY_COMPARE(r.figure(), QStringLiteral("$0.04 · 26% of budget"));
+        QCOMPARE(r.jobsSent(), 0);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A ledger that does not read keeps no month: the toolbar says so and why, in place of a share of a budget nobody can count.
+    void theToolbarSaysWhenTheLedgerDoesNotRead() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.10);
+        QFile ledger(r.app.dir.path() + "/spend.json");
+        QVERIFY(ledger.open(QIODevice::WriteOnly) && ledger.write("{not json") > 0);
+        ledger.close();
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · budget can't be read"), 8000);
+        QCOMPARE(r.toolbarTone(), QStringLiteral("error"));
+        const QString tip = r.itemNamed("runCostReadout")->property("tip").toString();
+        QVERIFY2(tip.contains("spend.json"), qPrintable(tip));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // The runs of one click are decided once. The first run to be checked looked at the click's figure; a later run that looked again would count the job its
+    // own earlier run already holds, and ask a question the click does not need: two runs of 4 cents fit a budget of 10, though one held and two more are 12.
+    void aBatchThatFitsIsNotAskedForTheJobsItsOwnEarlierRunsHold() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.10);
+        QVERIFY(r.app.open());
+        QSignalSpy asked(r.service.get(), &RunService::budgetQuestionNeeded);
+        QSignalSpy events(r.service.get(), &RunService::event);
+        RunRequest request;
+        request.document = r.app.model.document();
+        request.batch = QStringLiteral("one click");
+        request.batchRuns = 2;
+        const QString first = r.service->start(request);
+        QTRY_COMPARE(r.jobsSent(), 1); // the first run's job is out, and the month holds it
+        QCOMPARE(r.ledger().spend(kPaid).reserved, NanoUsd(40000000));
+        const QString second = r.service->start(request); // checked while the first holds
+        QTRY_VERIFY2_WITH_TIMEOUT(asked.size() > 0 || r.eventSeen(events, second, "run.queued"), "the second run neither asked nor queued", 8000);
+        QCOMPARE(asked.size(), 0);
+        r.service->cancel(first);
+        r.service->cancel(second);
+        r.cancelAll();
+    }
+
+    // A yes is for the click: its runs checked after the answer go with it, and a no ends them, with no second question (a run was asked again, the month
+    // then holding the click's first job).
+    void aYesToABatchCoversItsLaterRunsAndANoEndsThem() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.03);
+        QVERIFY(r.app.open());
+        QSignalSpy asked(r.service.get(), &RunService::budgetQuestionNeeded);
+        QSignalSpy events(r.service.get(), &RunService::event);
+        RunRequest request;
+        request.document = r.app.model.document();
+        request.batch = QStringLiteral("a click to say yes to");
+        request.batchRuns = 2;
+        const QString first = r.service->start(request);
+        QTRY_COMPARE(asked.size(), 1);
+        r.service->answerBudget(first, true, asked.last().at(2).toInt());
+        QTRY_COMPARE(r.jobsSent(), 1);
+        const QString second = r.service->start(request); // checked after the answer, with the first run's job held
+        QTRY_VERIFY2_WITH_TIMEOUT(asked.size() > 1 || r.eventSeen(events, second, "run.queued"), "the second run neither asked nor queued", 8000);
+        QCOMPARE(asked.size(), 1);
+        r.service->cancel(first);
+        r.service->cancel(second);
+        r.cancelAll();
+
+        request.batch = QStringLiteral("a click to say no to");
+        const QString third = r.service->start(request);
+        QTRY_COMPARE(asked.size(), 2);
+        r.service->answerBudget(third, false, asked.last().at(2).toInt());
+        QTRY_VERIFY(r.eventSeen(events, third, "run.done"));
+        const QString fourth = r.service->start(request);
+        QTRY_VERIFY2_WITH_TIMEOUT(asked.size() > 2 || r.eventSeen(events, fourth, "run.done"), "the fourth run neither asked nor ended", 8000);
+        QCOMPARE(asked.size(), 2);
+        QCOMPARE(r.jobsSent(), 1);
     }
 
     // Two clicks of Run are two questions: a yes to the first lets that run go, and the second, which may cost far more, asks for itself. (It joined the
@@ -806,6 +911,33 @@ private slots:
         r.service->cancel(first);
         r.service->cancel(second);
         QTRY_COMPARE(r.jobsSent(), 1);
+    }
+
+    // A question that widens keeps the larger of each figure: a run that joins with a dearer month but a cheaper estimate (the workflow was edited between
+    // the clicks' runs) took the cheaper estimate along with the month, and the question said less than the first run needed.
+    void aQuestionThatWidensKeepsTheLargerOfEachFigure() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.03);
+        QVERIFY(r.app.open());
+        QSignalSpy asked(r.service.get(), &RunService::budgetQuestionNeeded);
+        RunRequest request;
+        request.document = r.app.model.document();
+        request.batch = QStringLiteral("one click");
+        request.batchRuns = 2;
+        const QString first = r.service->start(request); // 2 x 4 cents
+        QTRY_COMPARE(asked.size(), 1);
+        r.spendBefore(0.025);
+        r.write("g0", "model", QJsonObject{{"resource", "fugue/image-model"}, {"name", "megapixel"}});
+        r.write("g0", "width", 1024);
+        r.write("g0", "height", 1024);
+        request.document = r.app.model.document();
+        const QString second = r.service->start(request); // 2 x 1 cent, in a month with 2.5 cents spent
+        QTRY_COMPARE(asked.size(), 2);
+        const QJsonObject figure = asked.last().at(1).toJsonArray().first().toObject();
+        QCOMPARE(figure.value("estimate_usd").toDouble(), 0.08);
+        QCOMPARE(figure.value("spent_usd").toDouble(), 0.025);
+        r.service->cancel(first);
+        r.service->cancel(second);
+        r.cancelAll();
     }
 
     // The budget is the first question: a run past it asks that before the consent for a service off this machine (and so before anything is looked
@@ -1027,9 +1159,33 @@ private slots:
         if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
             QSKIP("Omarchy's themes are not installed here");
         QDir().mkpath(out);
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        // The run toolbar alone, to see it mirrored right to left: the grip at the right, then the batch, Run, its menu, the readouts, Cancel and the queue.
+        const auto barShot = [&](Rig &r, const QString &what) {
+            QQuickItem *bar = r.itemNamed("runToolbar");
+            QVERIFY(bar);
+            QQuickItem *surface = qvariant_cast<QQuickItem *>(bar->property("surface"));
+            QVERIFY(surface);
+            const QRect area = surface->mapRectToScene(QRectF(0, 0, surface->width(), surface->height())).toAlignedRect().adjusted(-14, -14, 14, 18);
+            QVERIFY(test_support::grab(r.app.window).copy(area).scaled(area.size() * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        .save(QStringLiteral("%1/budget-%2-%3.png").arg(out, what, name)));
+        };
+        {
+            // Run x3 near the budget: 12 of 15 cents, the figure the click costs, with the warning glyph in the ordinary ink.
+            Rig batch(graphOf({generated(0, "flat")}), theme, 0.15);
+            QVERIFY(batch.app.open());
+            if (mirrored)
+                QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+            batch.app.window->resize(1100, 560);
+            batch.runs->setBatch(3);
+            QTRY_COMPARE_WITH_TIMEOUT(batch.figure(), QStringLiteral("$0.12 for 3 runs · 80% of budget"), 8000);
+            QTest::qWait(600);
+            QTest::mouseMove(batch.app.window, QPoint(500, 540));
+            barShot(batch, "f-run-toolbar-batch");
+            QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+        }
         Rig r(graphOf({generated(0, "flat")}), theme, 0.05); // 4 of 5 cents: the warning
         QVERIFY(r.app.open());
-        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
         if (mirrored)
             QGuiApplication::setLayoutDirection(Qt::RightToLeft);
         r.app.window->resize(1100, 560);
@@ -1038,16 +1194,7 @@ private slots:
         QTest::mouseMove(r.app.window, QPoint(500, 540));
         const auto shot = [&](const QString &what) { QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/budget-%2-%3.png").arg(out, what, name))); };
         shot("a-toolbar-near");
-        // The run toolbar alone, to see it mirrored right to left: the grip at the right, then the batch, Run, its menu, the readouts, Cancel and the queue.
-        {
-            QQuickItem *bar = r.itemNamed("runToolbar");
-            QVERIFY(bar);
-            QQuickItem *surface = qvariant_cast<QQuickItem *>(bar->property("surface"));
-            QVERIFY(surface);
-            const QRect area = surface->mapRectToScene(QRectF(0, 0, surface->width(), surface->height())).toAlignedRect().adjusted(-14, -14, 14, 18);
-            QVERIFY(test_support::grab(r.app.window).copy(area).scaled(area.size() * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation)
-                        .save(QStringLiteral("%1/budget-e-run-toolbar-%2.png").arg(out, name)));
-        }
+        barShot(r, "e-run-toolbar");
         r.spendBefore(0.03); // a month with three cents spent already: this run would make it 7 of 5
         r.write("g0", "prompt", "a dog"); // an edit: the check again
         QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · over budget"), 8000);

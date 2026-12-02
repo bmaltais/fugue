@@ -3150,14 +3150,38 @@
     "one": "%1: the %n run of this batch costs %2, and %3 of the %4 budget for %5 is already spent or held.",
     "other": "%1: the %n runs of this batch cost %2 together, and %3 of the %4 budget for %5 is already spent or held."
   },
-  "%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.": "%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.",
-  "This run would go past a monthly budget": "This run would go past a monthly budget",
-  "This run has a job nobody can price": "This run has a job nobody can price",
-  "Fugue starts no paid job past a budget unless you say so. Run anyway lets this run go; the budget stays as it is.": "Fugue starts no paid job past a budget unless you say so. Run anyway lets this run go; the budget stays as it is.",
+  "%1: some nodes of these %n runs cannot be priced, so they cannot be kept to the %2 budget for %3.": {
+    "one": "%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.",
+    "other": "%1: some nodes of these %n runs cannot be priced, so they cannot be kept to the %2 budget for %3."
+  },
+  "These %n runs would go past a monthly budget": {
+    "one": "This run would go past a monthly budget",
+    "other": "These %n runs would go past a monthly budget"
+  },
+  "These %n runs have a job nobody can price": {
+    "one": "This run has a job nobody can price",
+    "other": "These %n runs have a job nobody can price"
+  },
+  "Fugue starts no paid job past a budget unless you say so. Run anyway lets these %n runs go; the budget stays as it is.": {
+    "one": "Fugue starts no paid job past a budget unless you say so. Run anyway lets this run go; the budget stays as it is.",
+    "other": "Fugue starts no paid job past a budget unless you say so. Run anyway lets these %n runs go; the budget stays as it is."
+  },
   "%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.": "%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.",
-  "%1: %2 of the %3 budget for %4 is spent or held; with this run %5%.": "%1: %2 of the %3 budget for %4 is spent or held; with this run %5%.",
+  "%1: %2 of the %3 budget for %4 is spent or held; with these %n runs %5%.": {
+    "one": "%1: %2 of the %3 budget for %4 is spent or held; with this run %5%.",
+    "other": "%1: %2 of the %3 budget for %4 is spent or held; with these %n runs %5%."
+  },
   "over budget": "over budget",
   "budget can't be kept": "budget can't be kept",
+  "budget can't be read": "budget can't be read",
+  "%1 for %n runs": {
+    "one": "%1 for %n run",
+    "other": "%1 for %n runs"
+  },
+  "The figure is for the %n runs of one click of Run; one run costs %1.": {
+    "one": "The figure is for the %n run of one click of Run; it costs %1.",
+    "other": "The figure is for the %n runs of one click of Run; one run costs %1."
+  },
   "%1% of budget": "%1% of budget",
   "Run anyway": "Run anyway",
   "Monthly budget (USD)": "Monthly budget (USD)",

@@ -7,9 +7,10 @@ import "../canvas"
 import "../kit"
 
 // The question a run waits on before it would take a paid service past its monthly budget, or send a job nobody can price to a service that has
-// one (#403 part 4, spec 8.10): which service, what the run costs, what the month has spent. "Run anyway" lets this run go, for this run alone (the
-// budget stays as it is); No, Escape or closing it cancels the run. Reads App.runs.budgetQuestion; the answer is App.runs.answerBudget. Keys alone:
-// it opens with Cancel focused (a stray Enter cancels, never spends), Tab reaches Run anyway, Escape is Cancel.
+// one (#403 part 4, spec 8.10): which service, what the run costs, what the month has spent. "Run anyway" lets this run go, or every run of the
+// one click of Run the question is about ("These 3 runs would go past..."), for those alone (the budget stays as it is); No, Escape or closing it
+// cancels them. Reads App.runs.budgetQuestion; the answer is App.runs.answerBudget. Keys alone: it opens with Cancel focused (a stray Enter
+// cancels, never spends), Tab reaches Run anyway, Escape is Cancel.
 Question {
     id: ask
     objectName: "budgetAsk"

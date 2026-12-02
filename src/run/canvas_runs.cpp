@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "canvas/canvas_model.h"
@@ -617,6 +618,7 @@ void CanvasRuns::setBatch(int batch) {
         return;
     m_batch = batch;
     emit batchChanged();
+    emit runCostChanged(); // the figure is the click's: that many runs
 }
 
 bool CanvasRuns::showResults(const QString &run, const QString &workflow) {
@@ -2235,7 +2237,7 @@ QVariantMap CanvasRuns::runTimeView(const QJsonObject &time, double elapsed) {
 }
 
 QVariantMap CanvasRuns::runCost() const {
-    return runCostView(m_tabs.value(m_shownTab).cost);
+    return runCostView(m_tabs.value(m_shownTab).cost, m_batch); // a click of Run starts `batch` runs: the toolbar says what the click costs
 }
 
 namespace {
@@ -2280,24 +2282,57 @@ QString costTip(const QJsonObject &cost) {
 
 } // namespace
 
-QVariantMap CanvasRuns::runCostView(const QJsonObject &cost) {
-    if (cost.value("nodes").toInt() == 0)
+namespace {
+
+NanoUsd timesRuns(NanoUsd nano, int runs) { return nano > std::numeric_limits<NanoUsd>::max() / runs ? std::numeric_limits<NanoUsd>::max() : nano * runs; }
+
+// An estimate (the run's, or one service's) for `runs` runs alike: the figure the click of Run costs, made once from the sum.
+QJsonObject ofRuns(QJsonObject cost, int runs) {
+    const QString kind = cost.value("kind").toString();
+    if (runs > 1 && (kind == QLatin1String("exact") || kind == QLatin1String("about") || kind == QLatin1String("at_least")))
+        cost.insert("amount", roughAmount(timesRuns(NanoUsd(std::llround(cost.value("usd").toDouble() * double(kNanoPerUsd))), runs), kind != QLatin1String("at_least")));
+    return cost;
+}
+
+} // namespace
+
+QVariantMap CanvasRuns::runCostView(const QJsonObject &once, int runs) {
+    if (once.value("nodes").toInt() == 0)
         return {};
+    runs = std::max(1, runs);
+    const QJsonObject cost = ofRuns(once, runs);
     QVariantList services;
-    for (const QJsonValue &value : cost.value("services").toArray()) {
+    for (const QJsonValue &value : once.value("services").toArray()) {
         const QJsonObject service = value.toObject();
-        services.append(QVariantMap{{"name", service.value("name").toString()}, {"text", costWords(service)}});
+        services.append(QVariantMap{{"name", service.value("name").toString()}, {"text", costWords(ofRuns(service, runs))}});
     }
-    QVariantMap view{{"text", costWords(cost)}, {"tip", costTip(cost)}, {"services", services}};
-    // The month's budget of the services the run uses (#403 part 4): the one it takes furthest says how much of it the run uses, and a run that
-    // would pass a budget, near it (80%) or whose price cannot be kept to one has the readout warn.
-    const QJsonArray budgets = cost.value("budget").toArray();
-    if (!budgets.isEmpty()) {
+    QString figureWords = costWords(cost);
+    QString tip = costTip(cost);
+    if (runs > 1 && !cost.value("amount").toString().isEmpty()) { // the run's own figure is "price unknown" otherwise, which has no count
+        const QString each = costWords(once);
+        figureWords = tr("%1 for %n runs", nullptr, runs).arg(figureWords);
+        tip += QLatin1Char('\n') + tr("The figure is for the %n runs of one click of Run; one run costs %1.", nullptr, runs).arg(each);
+    }
+    QVariantMap view{{"text", figureWords}, {"tip", tip}, {"services", services}};
+    // The month's budget of the services the run uses (#403 part 4): the one it takes furthest says how much of it the click uses, and a click that
+    // would pass a budget, near it (80%) or whose price cannot be kept to one has the readout warn: "warn" (the glyph, in the ordinary ink) near
+    // it, "error" past it or unkept, as the memory readout beside it says tight and offloads.
+    const QJsonArray budgets = once.value("budget").toArray();
+    const QString problem = once.value("budget_problem").toString();
+    if (!problem.isEmpty()) { // the ledger that keeps the month does not read: no figure of it is true, so the toolbar says that, and why
+        const QString words = tr("budget can't be read");
+        view.insert("text", figureWords.isEmpty() ? words : tr("%1 · %2").arg(figureWords, words));
+        view.insert("tip", tip + QLatin1Char('\n') + problem);
+        view.insert("tone", QStringLiteral("error"));
+        view.insert("budgetState", QStringLiteral("unreadable"));
+    } else if (!budgets.isEmpty()) {
         BudgetFigure worst;
         int rank = -1;
         QStringList lines;
         for (const QJsonValue &value : budgets) {
-            const BudgetFigure figure = BudgetFigure::fromJson(value.toObject());
+            BudgetFigure figure = BudgetFigure::fromJson(value.toObject());
+            figure.estimate = timesRuns(figure.estimate, runs);
+            figure.runs = runs;
             const BudgetFigure::State state = figure.state();
             const int level = state == BudgetFigure::State::Over ? 3 : state == BudgetFigure::State::Unpriced ? 2 : state == BudgetFigure::State::Near ? 1 : 0;
             if (level > rank || (level == rank && figure.percentAfter() > worst.percentAfter())) {
@@ -2307,17 +2342,18 @@ QVariantMap CanvasRuns::runCostView(const QJsonObject &cost) {
             const QString budget = roughAmount(figure.budget, false);
             lines << (state == BudgetFigure::State::Unpriced
                           ? tr("%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.").arg(figure.instance, budget, monthWords(figure.spend.month))
-                          : tr("%1: %2 of the %3 budget for %4 is spent or held; with this run %5%.")
+                          : tr("%1: %2 of the %3 budget for %4 is spent or held; with these %n runs %5%.", nullptr, runs)
                                 .arg(figure.instance, roughAmount(figure.spend.taken(), true), budget, monthWords(figure.spend.month)).arg(figure.percentAfter()));
         }
         const BudgetFigure::State state = worst.state();
         const QString words = state == BudgetFigure::State::Over ? tr("over budget")
                               : state == BudgetFigure::State::Unpriced ? tr("budget can't be kept")
                                                                        : tr("%1% of budget").arg(worst.percentAfter());
-        const QString figureWords = view.value("text").toString();
         view.insert("text", figureWords.isEmpty() ? words : tr("%1 · %2").arg(figureWords, words));
-        view.insert("tip", view.value("tip").toString() + QLatin1Char('\n') + lines.join(QLatin1Char('\n')));
-        view.insert("warning", state != BudgetFigure::State::Ok);
+        view.insert("tip", tip + QLatin1Char('\n') + lines.join(QLatin1Char('\n')));
+        view.insert("tone", state == BudgetFigure::State::Over || state == BudgetFigure::State::Unpriced ? QStringLiteral("error")
+                            : state == BudgetFigure::State::Near                                          ? QStringLiteral("warn")
+                                                                                                          : QString());
         view.insert("budgetState", worst.stateName());
     }
     return view;
@@ -2578,7 +2614,8 @@ QString budgetServiceWords(const BudgetFigure &figure) {
     const QString budget = roughAmount(figure.budget, false);
     const QString month = monthWords(figure.spend.month);
     if (!figure.asksOver)
-        return CanvasRuns::tr("%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.").arg(figure.instance, budget, month);
+        return CanvasRuns::tr("%1: some nodes of these %n runs cannot be priced, so they cannot be kept to the %2 budget for %3.", nullptr, figure.runs)
+            .arg(figure.instance, budget, month);
     const QString estimate = roughAmount(figure.estimate, !figure.atLeast);
     const QString costs = figure.atLeast ? CanvasRuns::tr("at least %1").arg(estimate) : estimate;
     const QString taken = roughAmount(figure.spend.taken(), true);
@@ -2596,15 +2633,17 @@ QVariantMap CanvasRuns::budgetQuestion() const {
     const BudgetAsk &ask = m_budgetAsks.first();
     QVariantList services;
     bool over = false;
+    int runs = 1; // a yes starts every run of the click, so the question is about as many as its widest figure counts
     for (const QJsonValue &value : ask.services) {
         const BudgetFigure figure = BudgetFigure::fromJson(value.toObject());
         over = over || figure.asksOver;
+        runs = std::max(runs, figure.runs);
         services.append(QVariantMap{{"instance", figure.instance}, {"state", figure.stateName()}, {"text", budgetServiceWords(figure)}});
     }
     return {{"run", ask.run},
-            {"title", over ? tr("This run would go past a monthly budget") : tr("This run has a job nobody can price")},
+            {"title", over ? tr("These %n runs would go past a monthly budget", nullptr, runs) : tr("These %n runs have a job nobody can price", nullptr, runs)},
             {"services", services},
-            {"advice", tr("Fugue starts no paid job past a budget unless you say so. Run anyway lets this run go; the budget stays as it is.")}};
+            {"advice", tr("Fugue starts no paid job past a budget unless you say so. Run anyway lets these %n runs go; the budget stays as it is.", nullptr, runs)}};
 }
 
 void CanvasRuns::answerBudget(bool allow) {
