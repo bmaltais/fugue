@@ -857,6 +857,20 @@ private slots:
         QCOMPARE(r.jobsSent(), 0);
     }
 
+    // While a run waits for the person's answer the run pill says so, not that it waits for the GPU.
+    void thePillSaysItWaitsForAnAnswer() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.03);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · over budget"), 8000);
+        r.runs->start(false);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        QQuickItem *pill = nullptr;
+        QTRY_VERIFY((pill = r.itemNamed("runPillText")) && pill->isVisible());
+        QTRY_COMPARE(pill->property("text").toString(), QStringLiteral("Waiting for your answer"));
+        r.runs->answerBudget(false);
+        QTRY_VERIFY(!r.runs->busy());
+    }
+
     // Right to left the Run on list and Get ready mirror: the service's name at the start edge (the right), its figure after it (to the left).
     void theLinesMirrorRightToLeft_data() {
         QTest::addColumn<bool>("mirrored");

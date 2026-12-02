@@ -64,6 +64,9 @@ class CanvasRuns : public QObject {
     // RunPod pod or a paired helper beside one on this computer, spec 9.2): the pill, the toolbar's Cancel and its progress are those of
     // the shown tab's run; a tab with none going shows the first run going in the window.
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    // A run waits for the person's answer to a question (the off-machine service's, the monthly budget's, the models to download): the run pill says
+    // so, not that it waits for the GPU.
+    Q_PROPERTY(bool asking READ asking NOTIFY askingChanged)
     Q_PROPERTY(bool running READ running NOTIFY changed)      // the one the pill shows is active
     Q_PROPERTY(int count READ count NOTIFY changed)           // waiting and active, of every tab
     Q_PROPERTY(int otherRuns READ otherRuns NOTIFY changed)   // of those, the ones of the tabs that are not shown
@@ -130,6 +133,7 @@ public:
     Q_INVOKABLE void toggleFreeze();
 
     bool busy() const { return !m_order.isEmpty(); }
+    bool asking() const { return !m_remoteAsks.isEmpty() || !m_budgetAsks.isEmpty() || !m_downloadAsks.isEmpty(); }
     bool running() const { return pillRun() != nullptr; }
     int count() const { return int(m_order.size()); }
     // A run of any tab is going (what `running` meant before the pill was the shown tab's): the Escape key's reading of "a graph run goes".
@@ -279,6 +283,7 @@ signals:
     void runTimeChanged();
     void runCostChanged();
     void remoteQuestionChanged();
+    void askingChanged();
     void budgetQuestionChanged();
     void downloadQuestionChanged();
     void runsOnChanged();

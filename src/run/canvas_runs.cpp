@@ -270,6 +270,8 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
         if (firstBudget)
             emit budgetQuestionChanged();
     });
+    for (const auto signal : {&CanvasRuns::remoteQuestionChanged, &CanvasRuns::budgetQuestionChanged, &CanvasRuns::downloadQuestionChanged})
+        connect(this, signal, this, &CanvasRuns::askingChanged);
     m_checkTimer.setSingleShot(true);
     m_checkTimer.setInterval(300);
     connect(&m_checkTimer, &QTimer::timeout, this, &CanvasRuns::checkNow);

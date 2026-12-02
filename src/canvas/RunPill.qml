@@ -79,7 +79,7 @@ Item {
                                            : pill.runs.activeNode !== ""
                                            ? qsTr("Running %1").arg(pill.runs.activeNode) + pill.itemText() + pill.percent(pill.runs.progress)
                                            : qsTr("Running")) + (pill.runs.clockTime !== "" ? " · " + pill.runs.clockTime : "")
-                      : pill.runs.busy ? qsTr("Waiting for the GPU")
+                      : pill.runs.busy ? (pill.runs.asking ? qsTr("Waiting for your answer") : qsTr("Waiting for the GPU"))
                       : pill.total ? pill.runs.clockLine + (pill.errorCount > 0 ? " · " + qsTr("%n errors", "", pill.errorCount) : "")
                       : pill.waiting ? qsTr("Waiting for you")
                       : qsTr("%n errors", "", pill.errorCount)
