@@ -595,6 +595,20 @@ ColumnLayout {
                 }
                 // The module's own settings; the rare ones, and a cloud service's name and address, sit under Advanced.
                 Repeater { model: row.plainFields; delegate: fieldRow }
+                // What a paid service may cost in a month (#403): Fugue warns near the end and starts no paid job past it. The hint is the month so far.
+                KitRow {
+                    visible: row.modelData.paid === true
+                    look: page.look
+                    label: qsTr("Monthly budget (USD)")
+                    hint: row.modelData.spendProblem !== "" ? row.modelData.spendProblem : row.modelData.spendLine
+                    SettingsParts.Field {
+                        objectName: "providerBudget-" + row.index
+                        label: qsTr("Monthly budget (USD)")
+                        value: row.modelData.budget
+                        placeholder: qsTr("No limit")
+                        onCommitted: text => page.edit(() => page.model.setProviderField(row.index, "monthly_budget_usd", text))
+                    }
+                }
                 // An ssh host: connect, run describe, and say what answered (the GPU, the helper and engine build) or why not.
                 KitRow {
                     look: page.look

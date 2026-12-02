@@ -3147,5 +3147,26 @@
   "A picture that goes in, or the prompt's tokens, may be billed besides.": "A picture that goes in, or the prompt's tokens, may be billed besides.",
   "What each paid service would charge:": "What each paid service would charge:",
   "%1 would charge %2": "%1 would charge %2",
-  "Cost of the run": "Cost of the run"
+  "Cost of the run": "Cost of the run",
+  "%1: this run costs %2, and %3 of the %4 budget for %5 is already spent or held.": "%1: this run costs %2, and %3 of the %4 budget for %5 is already spent or held.",
+  "%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.": "%1: some of this run's nodes cannot be priced, so it cannot be kept to the %2 budget for %3.",
+  "This run would go past a monthly budget": "This run would go past a monthly budget",
+  "This run has a job nobody can price": "This run has a job nobody can price",
+  "Fugue starts no paid job past a budget unless you say so. Run anyway lets this run go; the budget stays as it is.": "Fugue starts no paid job past a budget unless you say so. Run anyway lets this run go; the budget stays as it is.",
+  "%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.": "%1: a node cannot be priced, so the run cannot be kept to the %2 budget for %3.",
+  "%1: %2 of the %3 budget for %4 is spent or held; with this run %5%.": "%1: %2 of the %3 budget for %4 is spent or held; with this run %5%.",
+  "over budget": "over budget",
+  "budget can't be kept": "budget can't be kept",
+  "%1% of budget": "%1% of budget",
+  "Run anyway": "Run anyway",
+  "Monthly budget (USD)": "Monthly budget (USD)",
+  "$%1 of $%2 spent in %3": "$%1 of $%2 spent in %3",
+  "$%1 spent in %2": "$%1 spent in %2",
+  "$%1 is held by runs going": "$%1 is held by runs going",
+  "%1 does not bill per job, so it has no monthly budget.": "%1 does not bill per job, so it has no monthly budget.",
+  "Type an amount in dollars, such as 5 or 5.50.": "Type an amount in dollars, such as 5 or 5.50.",
+  "%n jobs of unknown cost are counted at their estimate": {
+    "one": "%n job of unknown cost is counted at its estimate",
+    "other": "%n jobs of unknown cost are counted at their estimate"
+  }
 }

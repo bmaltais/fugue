@@ -1,6 +1,8 @@
 #include "settings/settings_model.h"
 
+#include "engine/cost_estimate.h"
 #include "engine/remote_consent.h"
+#include "engine/spend_ledger.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -8,6 +10,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QLocale>
+#include <QDate>
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QSet>
@@ -144,7 +147,8 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         for (const char *name : {"api", "image_models", "text_models", "timeout_s"})
             fields.append({QLatin1String(name), false});
     for (auto it = instance.settings.begin(); it != instance.settings.end(); ++it)
-        if (!std::any_of(fields.begin(), fields.end(), [&](const ModuleField &f) { return f.name == it.key(); }))
+        if (it.key() != QLatin1String("monthly_budget_usd") && // a paid service's budget has its own row, not a field of the module (#403 part 4)
+            !std::any_of(fields.begin(), fields.end(), [&](const ModuleField &f) { return f.name == it.key(); }))
             fields.append({it.key(), secretName.match(it.key()).hasMatch()});
     return fields;
 }
@@ -578,8 +582,35 @@ QVariantList SettingsModel::modelFolderKinds() const {
 
 // --- providers -----------------------------------------------------------------------
 
+namespace {
+
+// A budget as a person reads and types it: "5", "5.50", "0.025" (whole dollars with no cents, else at least two decimals).
+QString budgetText(NanoUsd nano) {
+    const qint64 dollars = nano / kNanoPerUsd;
+    QString cents = QStringLiteral("%1").arg(nano % kNanoPerUsd, 9, 10, QLatin1Char('0'));
+    while (cents.size() > 2 && cents.endsWith(QLatin1Char('0')))
+        cents.chop(1);
+    return nano % kNanoPerUsd == 0 ? QString::number(dollars) : QStringLiteral("%1.%2").arg(dollars).arg(cents);
+}
+
+// What a paid service has cost this month, and what is held by runs going, as the row under the budget says it.
+QString spendLine(const Spend &spend, const std::optional<NanoUsd> &budget) {
+    const QDate month = QDate::fromString(spend.month + QStringLiteral("-01"), Qt::ISODate);
+    const QString name = month.isValid() ? QLocale().monthName(month.month(), QLocale::LongFormat) : spend.month;
+    QString line = budget ? QCoreApplication::translate("fugue::SettingsModel", "$%1 of $%2 spent in %3").arg(budgetText(spend.spent), budgetText(*budget), name)
+                          : QCoreApplication::translate("fugue::SettingsModel", "$%1 spent in %2").arg(budgetText(spend.spent), name);
+    if (spend.reserved > 0)
+        line += QStringLiteral(". ") + QCoreApplication::translate("fugue::SettingsModel", "$%1 is held by runs going").arg(budgetText(spend.reserved));
+    if (spend.unknown > 0)
+        line += QStringLiteral(". ") + QCoreApplication::translate("fugue::SettingsModel", "%n jobs of unknown cost are counted at their estimate", nullptr, spend.unknown);
+    return line;
+}
+
+} // namespace
+
 QVariantList SettingsModel::providers() const {
     QVariantList list;
+    const SpendLedger ledger;
     for (const ProviderInstance &instance : m_instances) {
         QVariantList fields;
         QString missingRequired;
@@ -664,6 +695,10 @@ QVariantList SettingsModel::providers() const {
                                 {"runpod", isRunPod},
                                 {"podHeld", isRunPod && loadRunPodState(instance.name).recorded()}, // the key, name and removal wait until it is stopped
                                 {"saved", m_providersSaved},
+                                {"paid", mayBillPerJob(instance)}, // bills per job: it can have a monthly budget (#403)
+                                {"budget", monthlyBudget(instance) ? budgetText(*monthlyBudget(instance)) : QString()},
+                                {"spendLine", mayBillPerJob(instance) ? spendLine(ledger.spend(instance.name), monthlyBudget(instance)) : QString()},
+                                {"spendProblem", mayBillPerJob(instance) ? ledger.problem() : QString()},
                                 {"fields", fields}});
     }
     return list;
@@ -775,6 +810,18 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         return {};
     } else if (field == QLatin1String("key")) {
         instance.key = value.toString().trimmed();
+    } else if (field == QLatin1String("monthly_budget_usd")) {
+        // A paid service's budget for the calendar month (#403 part 4, engine/spend_ledger.h): dollars, "$5" too; empty is none, 0 is no paid job at all.
+        if (!mayBillPerJob(instance))
+            return tr("%1 does not bill per job, so it has no monthly budget.").arg(instance.name);
+        const QString text = value.toString().trimmed();
+        const std::optional<NanoUsd> budget = budgetFromText(text);
+        if (!text.isEmpty() && !budget)
+            return tr("Type an amount in dollars, such as 5 or 5.50.");
+        if (budget)
+            instance.settings.insert(field, double(*budget) / double(kNanoPerUsd));
+        else
+            instance.settings.remove(field);
     } else if (field == QLatin1String("type")) {
         return tr("The type of a provider cannot change; add another.");
     } else {

@@ -251,6 +251,7 @@ Item {
                     flat: true
                     text: bar.cost.text ?? ""
                     tip: bar.cost.tip ?? ""
+                    warning: bar.cost.warning === true // near a monthly budget, or past it
                 }
             }
 

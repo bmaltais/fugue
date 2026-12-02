@@ -266,6 +266,7 @@ ApplicationWindow {
         GroupDialogs { anchors.fill: parent; noticeInset: win.stripWidth }
         ArrangeGapDialog {}
         RemoteConsentQuestion {}
+        BudgetQuestion {}
         HostDownloadQuestion {}
         AppBuilderDialog { anchors.fill: parent }
         LayoutColorPicker {}

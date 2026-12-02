@@ -93,6 +93,7 @@ struct RunSetup {
     QString hashesPath;   // default FileHashes::defaultPath()
     QString trustPath;    // default TrustStore::defaultPath(): the packs the user allowed (6.7)
     QString consentPath;  // default RemoteConsent::defaultPath(): the off-machine services the user allowed (8.2, #404)
+    QString spendPath;    // default SpendLedger::defaultPath(): what each paid service has cost this month (8.10, #403 part 4)
     QString thumbnailDir; // default <cache>/thumbnails
     // The file roots of 13.6 the runs are held to; none: not limited (spec Appendix A, #19).
     std::optional<FileRoots> roots;
@@ -142,6 +143,9 @@ struct RunRequest {
     // The runs of one key (the tab's id) never go at once: a run is not queued while an earlier run of its key is in another lane, or
     // not placed in one yet; it waits (deferred), and Cancel, "run first" and closing the window work on it as on a queued one. Empty: no key.
     QString serial;
+    // The paid services whose monthly budget the person said this run may go past (the question's "Run anyway", #403 part 4), by instance name:
+    // each also may send a node whose price is not known. For this run alone.
+    QStringList overBudget;
 };
 
 // A copy of the image a result handle names (its "path", "hash"), at most 512 wide, in `dir`, made once per content: {"url", "width", "height",
@@ -164,6 +168,9 @@ public:
     // The person's answer to remoteConsentNeeded for a run: yes keeps it (per instance) and the run goes on, no cancels the run.
     // `revision` is the one remoteConsentNeeded gave: a yes for a question that has changed since starts nothing and asks again.
     void answerRemote(const QString &run, bool allow, int revision);
+    // The person's answer to budgetQuestionNeeded: yes lets the run (and the runs that joined the question) go past the budgets asked about, for
+    // that run alone; no cancels it.
+    void answerBudget(const QString &run, bool allow);
     // The person's answer to hostDownloadsNeeded for a run: yes has the hosts fetch the models (progress comes as `run.downloading` events
     // of each run of the question) and then starts the runs, no (or a cancel while they download) stops the fetches and ends the runs as
     // cancelled. A yes for a question that is not the lead's, or that cannot be downloaded (a model with no source), does nothing.
@@ -237,6 +244,9 @@ signals:
     // A run would send data off this machine to services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits (no folder, not queued) for answerRemote.
     void remoteConsentNeeded(const QString &run, const QJsonArray &services, int revision);
+    // A run would take a paid service past its monthly budget, or send a job nobody can price to one that has a budget (#403 part 4): `services` is
+    // BudgetFigure::toJson of each such service. The run waits (no folder, not queued) for answerBudget.
+    void budgetQuestionNeeded(const QString &run, const QJsonArray &services);
     // A run is placed on a host that lacks models (spec 8.3, download on run): `plan` is HostDownloadPlan::toJson, `models` each with its
     // host, size and source host, and `downloadable` false when some model has no known source (only Cancel is then offered). The run waits
     // like it does for the off-machine question; answerHostDownloads answers.

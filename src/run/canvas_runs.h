@@ -95,6 +95,10 @@ class CanvasRuns : public QObject {
     // The question a run waits on before it sends data to a service off this machine (8.2, #404): {run, services: [{instance, host,
     // text}]} (text: "pictures and prompts"), empty when none waits. The window shows it as a Question; answerRemote answers it.
     Q_PROPERTY(QVariantMap remoteQuestion READ remoteQuestion NOTIFY remoteQuestionChanged)
+    // The question a run waits on when it would take a paid service past its monthly budget, or send a node nobody can price to a service that has
+    // one (#403 part 4, spec 8.10): {run, title, services: [{instance, text}], advice}, empty when none waits. The window shows it as a Question;
+    // answerBudget answers it.
+    Q_PROPERTY(QVariantMap budgetQuestion READ budgetQuestion NOTIFY budgetQuestionChanged)
     // The question a run waits on when its host lacks models (spec 8.3, download on run): {run, models: [{model, size, source_host, host,
     // downloadable, why}], hosts, bytes, downloadable, downloading, index, count, stage, model, host, received, total}; empty when none waits.
     // `downloading` is set once the person said yes: the fields after it say how far the fetches are. downloadable false: some model has no
@@ -192,11 +196,14 @@ public:
     static QString tookText(double seconds);
     QString lastStatus() const;
     QVariantMap remoteQuestion() const;
+    QVariantMap budgetQuestion() const;
     QVariantMap downloadQuestion() const;
     // The services off this machine the shown workflow's nodes are routed to, "<service> (<host>)" each, joined by ", " (#404); empty for none.
     QString runsOn() const;
     // Yes keeps the answer for the services asked about and the run goes on; no cancels it. The next waiting question, if any, shows.
     Q_INVOKABLE void answerRemote(bool allow);
+    // Yes lets the run go past the budgets the question named, for that run alone; no cancels it. The next waiting question, if any, shows.
+    Q_INVOKABLE void answerBudget(bool allow);
     // Yes has the hosts fetch the models and then starts the run; no, or a cancel while they download, stops them and ends the run.
     Q_INVOKABLE void answerDownload(bool allow);
     // Chooses the version of model `item` of the question to download (models[item].variants[variant]); the question says it again.
@@ -272,6 +279,7 @@ signals:
     void runTimeChanged();
     void runCostChanged();
     void remoteQuestionChanged();
+    void budgetQuestionChanged();
     void downloadQuestionChanged();
     void runsOnChanged();
     void finished(const QString &run, const QString &status);
@@ -480,6 +488,11 @@ private:
         int revision = 0; // of the question as shown, given back with the answer
     };
     QList<RemoteAsk> m_remoteAsks; // runs waiting for the off-machine question (#404), oldest first
+    struct BudgetAsk {
+        QString run;
+        QJsonArray services; // BudgetFigure::toJson of each service asked about
+    };
+    QList<BudgetAsk> m_budgetAsks; // runs waiting for the budget question (#403 part 4), oldest first
     struct DownloadAsk {
         QString run;
         QJsonObject plan;

@@ -38,7 +38,9 @@
 #include "engine/host_models.h"
 #include "engine/model_use.h"
 #include "engine/paths.h"
+#include "engine/budget_check.h"
 #include "engine/cost_estimate.h"
+#include "engine/spend_ledger.h"
 #include "engine/run_times.h"
 #include "engine/cache_manager.h"
 #include "engine/queue.h"
@@ -204,6 +206,10 @@ public:
             for (const Parked &run : asking.runs)
                 emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
         m_askings.clear();
+        for (const BudgetAsking &asking : std::as_const(m_budgetAskings))
+            for (const Parked &run : asking.runs)
+                emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+        m_budgetAskings.clear();
         for (Downloading &down : m_downloads) {
             for (const Parked &run : std::as_const(down.runs))
                 emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
@@ -301,8 +307,9 @@ public:
                             {"errors", toJson(compilation.errors())}});
             return;
         }
-        if (!consented) {
-            const Consent consent = askRemote(id, request, compilation.value());
+        // The check is made for the consent, and for a monthly budget too (#403 part 4): a run the person said yes to is looked at again for that.
+        if (!consented || wantsBudgetCheck(request)) {
+            const Consent consent = askRemote(id, request, compilation.value(), consented);
             if (m_quitting || consent != Consent::Go)
                 return; // asked (it waits), or the check was cut short (it is started again first), or the window is closing
         }
@@ -456,6 +463,8 @@ public:
         waiting.options.workflow = request.workflow;
         waiting.options.document = request.document.toJson();
         waiting.options.roots = m_setup.roots;
+        waiting.options.overBudget = QSet<QString>(request.overBudget.cbegin(), request.overBudget.cend());
+        waiting.options.spendPath = m_setup.spendPath;
         waiting.options.warnings = compilation.problems() + notes;
         m_waiting.append(waiting);
         m_poll->start();
@@ -469,12 +478,14 @@ public:
     // for answerRemote and is the same run (its id) afterwards; a run of the same batch that needs the same answer joins the
     // question instead of asking again. Again: another start or a run's turn cut the check short, so the request goes back to
     // the front of the parked ones and is checked again; it is never queued unasked.
-    Consent askRemote(const QString &id, const RunRequest &request, const CompiledGraph &graph) {
+    // `consented`: the person has answered that question already (this is a run started again after a yes): only the budget is looked at.
+    Consent askRemote(const QString &id, const RunRequest &request, const CompiledGraph &graph, bool consented = false) {
         Q_ASSERT(m_lane.isLocal()); // a lane thread never checks
         const QList<ProviderInstance> instances = cli::registeredInstances(m_compileRegistry);
+        const bool budgeted = !request.live && cli::anyBudget(instances);
         // A node a person placed (a pin, or the workflow's Run on) is checked too: a target that is gone refuses the run here, before it queues (#405).
         // A live preview never waits for it: a target that is down fails the run at its node, with the reason.
-        if (!anyOffMachine(instances) && (request.live || !placedElsewhere(graph, instances)))
+        if (!anyOffMachine(instances) && (request.live || !placedElsewhere(graph, instances)) && !budgeted)
             return Consent::Go;
         RemoteConsent consent(consentPath());
         consent.prune(instances);
@@ -498,7 +509,7 @@ public:
         // Where the models the hosts lack come from: still part of the check, because it may hash a file here for a minute, and a Cancel or a quit
         // must stop that (the hash polls the events and the abort), as they stop checkGraph's wait.
         HostDownloadPlan downloads;
-        if (!lacking.isEmpty() && refused.isEmpty() && !abort.wasAborted() && !m_quitting) {
+        if (!consented && !lacking.isEmpty() && refused.isEmpty() && !abort.wasAborted() && !m_quitting) {
             SourceLookup lookup = m_setup.sourceLookup ? m_setup.sourceLookup(&m_compileRegistry, request.document.recordedModels())
                                                        : defaultSourceLookup(&m_compileRegistry, request.document.recordedModels(), &m_process->hashes);
             lookup.readers = modelReaders(graph, m_compileRegistry, check.pins, check.states); // a file replaces another only where every reader of it runs
@@ -557,10 +568,10 @@ public:
         for (auto it = check.states.cbegin(); it != check.states.cend(); ++it)
             if (it.value() == NodeState::Stale)
                 runs.insert(it.key());
-        const QList<RemoteUse> uses = notAllowed(remoteUses(check.routes, runs, instances), consent.allowedNames(instances));
+        const QList<RemoteUse> uses = consented ? QList<RemoteUse>() : notAllowed(remoteUses(check.routes, runs, instances), consent.allowedNames(instances));
         if (uses.isEmpty()) {
             if (downloads.isEmpty())
-                return Consent::Go;
+                return budgeted ? askBudget(id, request, graph, check, instances) : Consent::Go;
             if (!downloads.needsDownload()) { // the hosts have the workflow's own files already: the run only reads them there
                 start(id, rewritten(id, request, downloads), true);
                 return Consent::Asked;
@@ -596,6 +607,63 @@ public:
         m_askings.append(Asking{{{id, request}}, fingerprints, services, 1, downloads, instances});
         emit remoteConsentNeeded(id, services, m_askings.last().revision);
         return Consent::Asked;
+    }
+
+    bool wantsBudgetCheck(const RunRequest &request) const { return !request.live && cli::anyBudget(cli::registeredInstances(m_compileRegistry)); }
+
+    SpendLedger spendLedger() const { return m_setup.spendPath.isEmpty() ? SpendLedger() : SpendLedger(m_setup.spendPath); }
+
+    // The monthly budget of each paid service the run uses (#403 part 4, engine/budget_check.h), looked at after the consent: a run that would take
+    // one past it, or send a node nobody can price to one that has a budget, waits for the person's answer (budgetQuestionNeeded). A run that only comes
+    // near (80%) goes: the toolbar's figure says so. The runs of a batch that ask about the same services join one question.
+    Consent askBudget(const QString &id, const RunRequest &request, const CompiledGraph &graph, const GraphCheck &check, const QList<ProviderInstance> &instances) {
+        const CostEstimate estimate = estimateCost(graph, check, m_compileRegistry, check.described);
+        const QList<BudgetFigure> figures = budgetFigures(estimate, instances, spendLedger());
+        const QSet<QString> allowed(request.overBudget.cbegin(), request.overBudget.cend());
+        if (budgetRefusals(figures, allowed, estimate).isEmpty())
+            return Consent::Go;
+        QStringList names;
+        QJsonArray services;
+        for (const BudgetFigure &figure : figures) {
+            const BudgetFigure::State state = figure.state();
+            if (allowed.contains(figure.instance) || (state != BudgetFigure::State::Over && state != BudgetFigure::State::Unpriced))
+                continue;
+            names << figure.instance;
+            services.append(figure.toJson());
+        }
+        names.sort();
+        for (BudgetAsking &asking : m_budgetAskings)
+            if (asking.instances == names) { // the same question is up: this run is covered by its answer
+                asking.runs.append({id, request});
+                return Consent::Asked;
+            }
+        m_budgetAskings.append(BudgetAsking{{{id, request}}, names, services});
+        emit budgetQuestionNeeded(id, services);
+        return Consent::Asked;
+    }
+
+    // The person's answer: yes lets every run of the question go past the services it named, for that run alone, in the order they were started;
+    // no ends them as cancelled.
+    void answerBudget(const QString &id, bool allow) {
+        for (int i = 0; i < m_budgetAskings.size(); ++i) {
+            const bool mine = std::any_of(m_budgetAskings.at(i).runs.cbegin(), m_budgetAskings.at(i).runs.cend(), [&](const Parked &run) { return run.id == id; });
+            if (!mine)
+                continue;
+            const BudgetAsking asking = m_budgetAskings.takeAt(i);
+            QList<Parked> runs = asking.runs;
+            std::stable_sort(runs.begin(), runs.end(), [](const Parked &a, const Parked &b) { return a.id < b.id; });
+            for (Parked &run : runs) {
+                if (!allow) {
+                    emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+                    continue;
+                }
+                for (const QString &name : asking.instances)
+                    if (!run.request.overBudget.contains(name))
+                        run.request.overBudget << name;
+                start(run.id, run.request, true);
+            }
+            return;
+        }
     }
 
     // Adds to `have` the kinds of data `more` sends to each service (same instances), in the order first met, and says its text again.
@@ -1020,6 +1088,21 @@ public:
                 return;
             }
         }
+        for (int i = 0; i < m_budgetAskings.size(); ++i) {
+            BudgetAsking &asking = m_budgetAskings[i];
+            for (int j = 0; j < asking.runs.size(); ++j) {
+                if (asking.runs.at(j).id != id)
+                    continue;
+                asking.runs.removeAt(j);
+                const BudgetAsking left = asking;
+                if (left.runs.isEmpty())
+                    m_budgetAskings.removeAt(i);
+                emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+                if (j == 0 && !left.runs.isEmpty()) // the question is the next run's now
+                    emit budgetQuestionNeeded(left.runs.first().id, left.services);
+                return;
+            }
+        }
         for (int i = 0; i < m_parked.size(); ++i) {
             if (m_parked.at(i).id == id) {
                 m_parked.removeAt(i);
@@ -1124,6 +1207,7 @@ signals:
     // A run would send data to off-machine services the person has not allowed (8.2, #404): `services` is
     // [{"instance", "host", "sends": [..], "text"}]. The run waits for answerRemote.
     void remoteConsentNeeded(const QString &run, const QJsonArray &services, int revision);
+    void budgetQuestionNeeded(const QString &run, const QJsonArray &services);
     void hostDownloadsNeeded(const QString &run, const QJsonObject &plan, int revision);
 
 private:
@@ -1487,8 +1571,15 @@ private:
                                           {"uncounted", QJsonArray::fromStringList(time.uncounted)}};
                 // The same check, so the figure follows every edit as the time does; made here for a run with no service off this machine too.
                 const CostEstimate estimate = estimateCost(*compilation, graphCheck, m_compileRegistry, graphCheck.described);
-                if (estimate.hasEstimate())
+                if (estimate.hasEstimate()) {
                     cost = estimate.toJson();
+                    // What the month's budget of each such service has left, for the toolbar's figure (#403 part 4).
+                    QJsonArray budget;
+                    for (const BudgetFigure &figure : budgetFigures(estimate, instances, spendLedger()))
+                        budget.append(figure.toJson());
+                    if (!budget.isEmpty())
+                        cost.insert("budget", budget);
+                }
             }
         }
         m_checking = false;
@@ -1557,6 +1648,12 @@ private:
         QList<ProviderInstance> instances; // the instances as they were when the question was made
     };
     QList<Asking> m_askings;
+    struct BudgetAsking {
+        QList<Parked> runs;
+        QStringList instances; // the services asked about, sorted
+        QJsonArray services;   // BudgetFigure::toJson of each
+    };
+    QList<BudgetAsking> m_budgetAskings;
     // The end of a fetch thread, which the state shares with the thread: waited for at shutdown, up to a time.
     struct FetchThread {
         std::mutex mutex;
@@ -1629,6 +1726,7 @@ RunService::RunService(RunSetup setup, QObject *parent)
     connect(m_worker, &RunThread::checked, this, &RunService::checked);
     connect(m_worker, &RunThread::filePreviewed, this, &RunService::filePreviewed);
     connect(m_worker, &RunThread::remoteConsentNeeded, this, &RunService::remoteConsentNeeded);
+    connect(m_worker, &RunThread::budgetQuestionNeeded, this, &RunService::budgetQuestionNeeded);
     connect(m_worker, &RunThread::hostDownloadsNeeded, this, &RunService::hostDownloadsNeeded);
     m_worker->m_handOver = [this](const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver) {
         // From the local thread: the lane's thread is made, and spoken to, on this one.
@@ -1739,6 +1837,10 @@ void RunService::cancel(const QString &run) {
 
 void RunService::answerRemote(const QString &run, bool allow, int revision) {
     QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision] { w->answerRemote(run, allow, revision); }, Qt::QueuedConnection);
+}
+
+void RunService::answerBudget(const QString &run, bool allow) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow] { w->answerBudget(run, allow); }, Qt::QueuedConnection);
 }
 
 void RunService::answerHostDownloads(const QString &run, bool allow, int revision) {

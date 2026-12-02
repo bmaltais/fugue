@@ -21,6 +21,7 @@
 #include "canvas_app.h"
 #include "engine/fake_provider.h"
 #include "engine/price.h"
+#include "engine/spend_ledger.h"
 #include "nodes/builtin.h"
 #include "run/canvas_runs.h"
 #include "run/run_bar.h"
@@ -75,12 +76,17 @@ constexpr const char *kFree = "This machine";
 constexpr const char *kPaid = "Paid module";
 constexpr const char *kOther = "Other module";
 
+// The monthly budget of the paid module, in dollars, for the Rig being made; none below zero (#403 part 4).
+double g_budget = -1;
+
 QList<ProviderInstance> instances() {
     QList<ProviderInstance> list;
     for (const char *name : {kFree, kPaid, kOther}) {
         ProviderInstance instance;
         instance.name = QString::fromLatin1(name);
         instance.type = QStringLiteral("fake"); // a module that runs here: it is paid when its describe states a price
+        if (g_budget >= 0 && instance.name == QLatin1String(kPaid))
+            instance.settings.insert("monthly_budget_usd", g_budget);
         list.append(instance);
     }
     return list;
@@ -200,7 +206,8 @@ struct Rig {
     std::unique_ptr<AppShelf> shelf;
     std::unique_ptr<AppView> appView;
 
-    explicit Rig(const QByteArray &document, const QString &theme = {}) : app(load(document), {}, Look{theme, 12}) {
+    explicit Rig(const QByteArray &document, const QString &theme = {}, double budget = -1) : app(load(document), {}, Look{theme, 12}) {
+        g_budget = budget;
         addManyType(app.registry);
         RunSetup setup;
         setup.addNodeTypes = [](Registry &registry) {
@@ -229,6 +236,7 @@ struct Rig {
         setup.cacheRoot = root + "/results";
         setup.hashesPath = root + "/hashes.json";
         setup.consentPath = root + "/remote-consent.json";
+        setup.spendPath = root + "/spend.json";
         setup.thumbnailDir = root + "/thumbnails";
         setup.collectGarbage = false;
         service = std::make_unique<RunService>(setup);
@@ -257,6 +265,7 @@ struct Rig {
         app.appView = appView.get();
     }
     ~Rig() {
+        g_budget = -1;
         delete checks;
         qDeleteAll(app.engine.rootObjects());
         app.appView = nullptr;
@@ -266,6 +275,18 @@ struct Rig {
         bar.reset();
         runs.reset();
         service.reset();
+    }
+    // The paid module's month, as the ledger of this window holds it (#403 part 4); `spend(0.03)` puts three cents in it first.
+    SpendLedger ledger() const { return SpendLedger(app.dir.path() + "/spend.json"); }
+    void spendBefore(double usd) {
+        SpendLedger l = ledger();
+        const NanoUsd nano = NanoUsd(std::llround(usd * double(kNanoPerUsd)));
+        const QString token = l.reserve(kPaid, nano, std::nullopt, false)->token;
+        l.settle(token, nano, false);
+    }
+    bool toolbarWarns() const {
+        QQuickItem *readout = itemNamed("runCostReadout");
+        return readout && readout->property("warning").toBool();
     }
     QObject *find(const QString &name) const { return app.window->findChild<QObject *>(name); }
     QQuickItem *itemNamed(const QString &name) const { return item(app.window->contentItem(), name); }
@@ -578,6 +599,127 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // #403 part 4: beside the figure the toolbar says how much of the month's budget the run uses, from the same check; it warns (the error ink) from
+    // 80% on, says "over budget" when the run would pass it, and "budget can't be kept" when a node has no price. No budget, no words.
+    void theToolbarSaysHowMuchOfTheBudgetARunUses_data() {
+        QTest::addColumn<QByteArray>("graph");
+        QTest::addColumn<double>("budget");
+        QTest::addColumn<double>("spent");
+        QTest::addColumn<QString>("figure");
+        QTest::addColumn<bool>("warns");
+        const QByteArray flat = graphOf({generated(0, "flat")});
+        QTest::newRow("no budget") << flat << -1.0 << 0.0 << QStringLiteral("$0.04") << false;
+        QTest::newRow("a share of it") << flat << 0.10 << 0.0 << QStringLiteral("$0.04 · 40% of budget") << false;
+        QTest::newRow("what the month has spent counts") << flat << 0.10 << 0.03 << QStringLiteral("$0.04 · 70% of budget") << false;
+        QTest::newRow("at the warning") << flat << 0.05 << 0.0 << QStringLiteral("$0.04 · 80% of budget") << true;
+        QTest::newRow("past it") << flat << 0.03 << 0.0 << QStringLiteral("$0.04 · over budget") << true;
+        QTest::newRow("no price") << graphOf({generated(0, "unpriced")}) << 0.10 << 0.0 << QStringLiteral("price unknown · budget can't be kept") << true;
+        QTest::newRow("a free run") << graphOf({generated(0, "local")}) << 0.10 << 0.0 << QString() << false;
+    }
+    void theToolbarSaysHowMuchOfTheBudgetARunUses() {
+        QFETCH(QByteArray, graph);
+        QFETCH(double, budget);
+        QFETCH(double, spent);
+        QFETCH(QString, figure);
+        QFETCH(bool, warns);
+        Rig r(graph, {}, budget);
+        if (spent > 0)
+            r.spendBefore(spent);
+        QVERIFY(r.app.open());
+        if (figure.isEmpty()) {
+            r.afterACheck();
+            QVERIFY2(r.figure().isEmpty(), qPrintable(r.figure()));
+        } else {
+            QTRY_COMPARE_WITH_TIMEOUT(r.figure(), figure, 8000);
+            QCOMPARE(r.toolbarWarns(), warns);
+            if (budget >= 0) // the tip says each service's month
+                QVERIFY2(r.itemNamed("runCostReadout")->property("tip").toString().contains(kPaid), qPrintable(r.itemNamed("runCostReadout")->property("tip").toString()));
+        }
+        QCOMPARE(r.jobsSent(), 0);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A run that would pass the budget asks before anything is sent, and the question opens on Cancel (Enter, Escape cancel; Tab then Enter is Run
+    // anyway). The yes is for that run alone, and the month holds the job while it is out.
+    void aRunPastTheBudgetAsksAndRunAnywayIsForThatRunAlone() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.03);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · over budget"), 8000);
+        QObject *ask = r.app.window->findChild<QObject *>("budgetAsk");
+        QVERIFY(ask);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        QTRY_VERIFY(ask->property("opened").toBool());
+        const QVariantMap question = r.runs->budgetQuestion();
+        QCOMPARE(question.value("title").toString(), QStringLiteral("This run would go past a monthly budget"));
+        const QString words = question.value("services").toList().first().toMap().value("text").toString();
+        QVERIFY2(words.contains("Paid module") && words.contains("$0.04") && words.contains("$0.03"), qPrintable(words));
+        QCOMPARE(r.jobsSent(), 0);
+        // A stray Enter cancels: nothing is sent, nothing is held.
+        r.app.key(Qt::Key_Return);
+        QTRY_VERIFY(r.runs->budgetQuestion().isEmpty());
+        QTRY_VERIFY(!r.runs->busy());
+        QCOMPARE(r.jobsSent(), 0);
+        QCOMPARE(r.ledger().spend(kPaid).reserved, NanoUsd(0));
+        // Escape is Cancel too.
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(ask->property("opened").toBool());
+        r.app.key(Qt::Key_Escape);
+        QTRY_VERIFY(r.runs->budgetQuestion().isEmpty());
+        QCOMPARE(r.jobsSent(), 0);
+        // Tab, Enter: Run anyway. The job goes, and the month holds its estimate.
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(ask->property("opened").toBool());
+        r.app.key(Qt::Key_Tab);
+        r.app.key(Qt::Key_Return);
+        QTRY_COMPARE(r.jobsSent(), 1);
+        QVERIFY(r.runs->budgetQuestion().isEmpty());
+        QCOMPARE(r.ledger().spend(kPaid).reserved, NanoUsd(40000000));
+        r.runs->cancel();
+        QTRY_VERIFY(!r.runs->busy());
+        // The yes was for that run: the next asks again.
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        r.runs->answerBudget(false);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Within the budget nothing is asked: the run goes at once and the month holds its job.
+    void aRunWithinTheBudgetAsksNothing() {
+        Rig r(graphOf({generated(0, "flat")}), {}, 0.10);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · 40% of budget"), 8000);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(r.jobsSent(), 1);
+        QVERIFY(r.runs->budgetQuestion().isEmpty());
+        QCOMPARE(r.ledger().spend(kPaid).reserved, NanoUsd(40000000));
+        r.runs->cancel();
+        QTRY_VERIFY(!r.runs->busy());
+    }
+
+    // A node that has no price cannot be kept to a budget: the run asks, and Run anyway sends it; with no budget set it is never asked.
+    void aJobWithNoPriceAsksWhenABudgetIsSet() {
+        Rig r(graphOf({generated(0, "unpriced")}), {}, 0.10);
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(!r.figure().isEmpty());
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        QCOMPARE(r.runs->budgetQuestion().value("title").toString(), QStringLiteral("This run has a job nobody can price"));
+        QCOMPARE(r.jobsSent(), 0);
+        r.runs->answerBudget(true);
+        QTRY_COMPARE(r.jobsSent(), 1);
+        r.runs->cancel();
+        QTRY_VERIFY(!r.runs->busy());
+        Rig free(graphOf({generated(0, "unpriced")}));
+        QVERIFY(free.app.open());
+        QTRY_VERIFY(!free.figure().isEmpty());
+        free.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(free.jobsSent(), 1);
+        QVERIFY(free.runs->budgetQuestion().isEmpty());
+        free.runs->cancel();
+        QTRY_VERIFY(!free.runs->busy());
+    }
+
     // Right to left the Run on list and Get ready mirror: the service's name at the start edge (the right), its figure after it (to the left).
     void theLinesMirrorRightToLeft_data() {
         QTest::addColumn<bool>("mirrored");
@@ -665,6 +807,41 @@ private slots:
         QVERIFY(sheet->setProperty("sheetModel", QVariant::fromValue(static_cast<QObject *>(&fake))));
         QTest::qWait(500);
         shot("c-get-ready");
+    }
+
+    // FUGUE_SHOT_DIR=<dir>: the toolbar's share of the budget, near it and past it, and the question a run past it asks (#403 part 4), as the pictures above.
+    void budgetPictures_data() { pictures_data(); }
+    void budgetPictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to a folder to write the pictures there.");
+        QFETCH(QString, theme);
+        QFETCH(bool, mirrored);
+        QFETCH(QString, name);
+        if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
+            QSKIP("Omarchy's themes are not installed here");
+        QDir().mkpath(out);
+        Rig r(graphOf({generated(0, "flat")}), theme, 0.05); // 4 of 5 cents: the warning
+        QVERIFY(r.app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        r.app.window->resize(1100, 560);
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · 80% of budget"), 8000);
+        QTest::qWait(600);
+        QTest::mouseMove(r.app.window, QPoint(500, 540));
+        const auto shot = [&](const QString &what) { QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/budget-%2-%3.png").arg(out, what, name))); };
+        shot("a-toolbar-near");
+        r.spendBefore(0.03); // a month with three cents spent already: this run would make it 7 of 5
+        r.write("g0", "prompt", "a dog"); // an edit: the check again
+        QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · over budget"), 8000);
+        QTest::qWait(300);
+        shot("b-toolbar-over");
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        QTest::qWait(600);
+        shot("c-question");
+        r.runs->answerBudget(false);
     }
 };
 
