@@ -9,6 +9,7 @@
 #include "engine/canvas_layer_ops.h"
 #include "engine/canvas_psd.h"
 #include "engine/canvas_store.h"
+#include "../psd_raw.h"
 
 using namespace fugue;
 using namespace fugue::canvas;
@@ -78,6 +79,24 @@ QByteArray editedPsd(const CanvasStore &store, const QString &canvas, const QStr
     if (extra)
         extra(image);
     return paintToPsd(image)->bytes;
+}
+
+// A canvas with what a .psd cannot hold: a locked, 70 % background with an origin, a painted selection layer between two pictures.
+Result<CanvasInfo> canvasWithFugueOnlyData(CanvasStore &store, QString *head) {
+    PaintDocument d(8, 8);
+    LayerInfo background;
+    background.name = "Background";
+    background.opacity = 0.7;
+    background.locked = true;
+    background.producer = "canvas-write:node-1";
+    background.created = "2026-12-01T10:00:00Z";
+    d.loadLayer(background, solid(8, 8, {10, 20, 30, 255}));
+    d.loadLayer(LayerKind::Mask, "Selection", true, 1, MaskPaint(8, 8, std::vector<uint8_t>(64, 200), 1));
+    d.loadLayer(LayerKind::Paint, "Top", true, 1, solid(8, 8, {200, 100, 50, 128}));
+    Result<CanvasInfo> made = store.create("fugue-only", d, "test");
+    if (made)
+        *head = made->head;
+    return made;
 }
 
 } // namespace
@@ -245,6 +264,86 @@ private slots:
         QCOMPARE(back->move.head, made->head);
         QCOMPARE(store.log(made->id)->size(), size_t(1));
         QVERIFY(!bringBackPsd(store, made->id, QByteArray("junk"), PsdBringBack::Layers, made->head, "x"));
+    }
+
+    void aSavedPsdKeepsTheSelectionLayersAndTheLockAndOriginOfTheRevisionItCameFrom() {
+        CanvasStore store(m_dir.filePath("keep"));
+        QString head;
+        const Result<CanvasInfo> made = canvasWithFugueOnlyData(store, &head);
+        QVERIFY(made);
+        // an editor adds a layer on top; the file never held the selection layer, the lock or the origin
+        const QByteArray saved = editedPsd(store, made->id, head);
+        const Result<Commit> back = bringBackPsd(store, made->id, saved, PsdBringBack::Layers, head, "canvas-view:edit-in", head);
+        QVERIFY2(back, qPrintable(back.error().message));
+        QVERIFY(back->move.moved);
+        const Tree tree = store.loadTree(made->id, back->revision.id).value();
+        QCOMPARE(tree.layers.size(), size_t(4)); // Background, Selection, Top, Edit
+        QCOMPARE(tree.layers[1].name, QString("Selection"));
+        QCOMPARE(int(tree.layers[1].kind), int(LayerKind::Mask));
+        QCOMPARE(tree.layers[1].tiles, store.loadTree(made->id, head)->layers[1].tiles); // as it was
+        QVERIFY(tree.layers[0].locked);
+        QCOMPARE(tree.layers[0].producer, QString("canvas-write:node-1"));
+        QCOMPARE(tree.layers[0].created, QString("2026-12-01T10:00:00Z"));
+        QCOMPARE(tree.layers[0].opacity, 0.7); // the file's byte (179) rounds to it: the exact value stays
+        QVERIFY(!tree.layers[2].locked);
+        // without the revision it came from, they are what was lost before
+        CanvasStore other(m_dir.filePath("keep-lost"));
+        QString otherHead;
+        const Result<CanvasInfo> twin = canvasWithFugueOnlyData(other, &otherHead);
+        const Result<Commit> lost = bringBackPsd(other, twin->id, editedPsd(other, twin->id, otherHead), PsdBringBack::Layers, otherHead, "canvas-view:edit-in");
+        const Tree bare = other.loadTree(twin->id, lost->revision.id).value();
+        QCOMPARE(bare.layers.size(), size_t(3));
+        QVERIFY(!bare.layers[0].locked);
+    }
+
+    void anUnchangedSaveOfTheRealExportMakesNoRevision() {
+        CanvasStore store(m_dir.filePath("same"));
+        QString head;
+        const Result<CanvasInfo> made = canvasWithFugueOnlyData(store, &head);
+        PictureExport options;
+        options.format = "psd";
+        const QByteArray exported = exportRevisionAsPsd(store, made->id, head, options)->bytes;
+        const Result<Commit> back = bringBackPsd(store, made->id, exported, PsdBringBack::Layers, head, "canvas-view:edit-in", head);
+        QVERIFY2(back, qPrintable(back.error().message));
+        QVERIFY2(!back->move.moved, "the selection layer, the lock and the origin were not carried over");
+        QCOMPARE(store.log(made->id)->size(), size_t(1));
+    }
+
+    void thePictureOnlyBringBackKeepsTheSelectionLayersToo() {
+        CanvasStore store(m_dir.filePath("picture"));
+        QString head;
+        const Result<CanvasInfo> made = canvasWithFugueOnlyData(store, &head);
+        const Result<Commit> back = bringBackPsd(store, made->id, editedPsd(store, made->id, head), PsdBringBack::Merged, head, "canvas-view:edit-in", head);
+        QVERIFY(back && back->move.moved);
+        const Tree tree = store.loadTree(made->id, back->revision.id).value();
+        QCOMPARE(tree.layers.size(), size_t(2)); // the picture, and the selection
+        QVERIFY(std::any_of(tree.layers.begin(), tree.layers.end(), [](const LayerRecord &l) { return l.kind == LayerKind::Mask && l.name == "Selection"; }));
+    }
+
+    void aLayerThatMovedOrWasRenamedByTheEditorTakesNothingFromAnotherLayer() {
+        CanvasStore store(m_dir.filePath("moved"));
+        QString head;
+        const Result<CanvasInfo> made = canvasWithFugueOnlyData(store, &head);
+        const QByteArray saved = editedPsd(store, made->id, head, [](PsdImage &image) { image.layers[0].info.name = "Renamed"; });
+        const Result<Commit> back = bringBackPsd(store, made->id, saved, PsdBringBack::Layers, head, "canvas-view:edit-in", head);
+        QVERIFY(back && back->move.moved);
+        const Tree tree = store.loadTree(made->id, back->revision.id).value();
+        QCOMPARE(tree.layers[0].name, QString("Renamed"));
+        QVERIFY(!tree.layers[0].locked); // a different layer now: the lock is not its
+        QVERIFY(tree.layers[0].producer.isEmpty());
+    }
+
+    void thePictureComesBackFromAFileWhoseLayersCannotBeRead() {
+        CanvasStore store(m_dir.filePath("unreadable"));
+        QString head;
+        const Result<CanvasInfo> made = canvasWithFugueOnlyData(store, &head);
+        psdraw::RawLayer bad;
+        bad.name = "Bad", bad.zip = QByteArray("not a zlib stream");
+        const QByteArray file = psdraw::rawPsd({bad});
+        QVERIFY(!bringBackPsd(store, made->id, file, PsdBringBack::Layers, head, "canvas-view:edit-in", head));
+        const Result<Commit> picture = bringBackPsd(store, made->id, file, PsdBringBack::Merged, head, "canvas-view:edit-in", head);
+        QVERIFY2(picture, qPrintable(picture.error().message));
+        QVERIFY(picture->move.moved);
     }
 
     void nestedGroupsRoundTrip() {

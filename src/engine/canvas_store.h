@@ -215,7 +215,10 @@ public:
     // The same as a new revision of an existing canvas: `document` with `edits` applied, groups kept, with parent and head
     // `expectedHead` (producer `producer`; {moved: false} and nothing stored when the head is not it, or when the picture is the
     // head's already). The undo, redo and compare of any revision work on it. An editor's file comes back this way (#847).
-    Result<Commit> commitWithEdits(const QString &canvasId, const mask::PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &expectedHead, const QString &producer);
+    // `adjust`, when given, changes the edited tree before it is compared with the head's and stored (what a file format could not
+    // carry, put back from the revision the file was made from).
+    Result<Commit> commitWithEdits(const QString &canvasId, const mask::PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &expectedHead, const QString &producer,
+                                   const std::function<void(Tree &)> &adjust = {});
     // ---- the canvas as a whole (the Canvas view's File menu, #232) ----
     // Renames the canvas (input_invalid for a blank name, canvas_not_found for an id this store lacks). Its id, history and
     // head do not change.

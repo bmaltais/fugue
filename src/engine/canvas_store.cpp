@@ -701,10 +701,13 @@ Result<Tree> CanvasStore::editedTreeOf(const PaintDocument &document, const std:
 
 QString CanvasStore::editInFolder(const QString &canvasId) const { return isCanvasId(canvasId) ? canvasDir(canvasId) + QStringLiteral("/edit-in") : QString(); }
 
-Result<Commit> CanvasStore::commitWithEdits(const QString &canvasId, const PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &expectedHead, const QString &producer) {
-    const Result<Tree> edited = editedTreeOf(document, edits);
+Result<Commit> CanvasStore::commitWithEdits(const QString &canvasId, const PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &expectedHead, const QString &producer,
+                                            const std::function<void(Tree &)> &adjust) {
+    Result<Tree> edited = editedTreeOf(document, edits);
     if (!edited)
         return Result<Commit>(edited.errors());
+    if (adjust)
+        adjust(edited.value());
     // Checked before a tile is stored, as commitTree does: a head that is not the expected one stores nothing.
     const Result<CanvasInfo> canvas = info(canvasId);
     if (!canvas)

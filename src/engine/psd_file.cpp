@@ -568,7 +568,7 @@ Result<MaskPaint> readMergedImage(Reader &r, int cw, int ch, int channelCount, b
     return MaskPaint(cw, ch, rgba, 4);
 }
 
-Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes, bool withMerged) {
+Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes, bool withMerged, bool mergedOnly) {
     Reader r(reinterpret_cast<const uint8_t *>(bytes.constData()), bytes.size());
     if (!looksLikePsd(bytes))
         return unreadable(QStringLiteral("it does not begin with 8BPS"));
@@ -619,6 +619,18 @@ Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes, bool withMerged)
         info = section.take(infoLength);
         if (!section.ok())
             return unreadable(QStringLiteral("the layer information is cut short"));
+    }
+    if (mergedOnly) { // the picture alone: the layer records and pixels are not looked at
+        if (infoLength >= 2)
+            mergedHasAlpha = info.i16() < 0;
+        Result<MaskPaint> merged = readMergedImage(r, cw, ch, channelCount, mergedHasAlpha);
+        if (!merged)
+            return Result<PsdImported>(merged.errors());
+        PsdImported only;
+        only.width = cw;
+        only.height = ch;
+        only.merged = std::move(merged.value());
+        return Result<PsdImported>(std::move(only), merged.warnings());
     }
     if (infoLength >= 2) {
         const int count = info.i16();
@@ -1004,7 +1016,7 @@ Result<PsdImported> paintFromPsdSettled(const QByteArray &bytes, bool withMerged
 }
 
 Result<MaskPaint> paintFromPsdMerged(const QByteArray &bytes) {
-    const Result<PsdImported> read = paintFromPsdLayers(bytes, true);
+    const Result<PsdImported> read = paintFromPsdLayers(bytes, true, true);
     if (!read)
         return Result<MaskPaint>(read.errors());
     if (!read->merged)
@@ -1016,6 +1028,14 @@ PsdImportPreview previewPsdImport(const QByteArray &bytes, Errors *problems) {
     PsdImportPreview preview;
     const Result<PsdImported> read = paintFromPsdSettled(bytes, true);
     if (!read) {
+        // The layers cannot be taken (too many, too many pixels, a compression not read): the picture may still be.
+        if (paintFromPsdMerged(bytes)) {
+            preview.ok = true;
+            preview.hasMerged = true;
+            preview.layersReadable = false;
+            preview.layersProblem = read.errors().isEmpty() ? QStringLiteral("they could not be read") : read.errors().first().message;
+            return preview;
+        }
         if (problems)
             *problems = read.errors();
         return preview;

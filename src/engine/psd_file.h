@@ -92,17 +92,22 @@ struct PsdImported {
 };
 // `withMerged` reads the file's merged picture (what the program that saved it draws) also when layers are kept; one that
 // cannot be read then leaves `merged` empty instead of failing the read.
-Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes, bool withMerged = false);
+// `mergedOnly` reads the header and the merged picture alone: no layer is read, so a file whose layers Fugue cannot take (too many,
+// too many pixels, a compression it does not read) still gives its picture. The result has no layers and `merged` set.
+Result<PsdImported> paintFromPsdLayers(const QByteArray &bytes, bool withMerged = false, bool mergedOnly = false);
 // The same with the groups Fugue cannot keep as groups (a mask, an adjustment layer or clipping inside, more than 8 deep, empty)
 // flattened into their parent's layers, one warning each; the ones left are real groups.
 Result<PsdImported> paintFromPsdSettled(const QByteArray &bytes, bool withMerged = false);
 
 // The merged picture alone, straight RGBA, as the program that saved the file drew it (the transparency Photoshop matted on
-// white is taken out again). media_unreadable when the file has none Fugue can read.
+// white is taken out again). media_unreadable when the file has none Fugue can read. The layers are not read: a file whose layers
+// Fugue cannot take still gives its picture.
 Result<MaskPaint> paintFromPsdMerged(const QByteArray &bytes);
 
 // What bringing a file in would drop, counted by kind (a dry run of paintFromPsdSettled: nothing is stored), and whether its
-// merged picture can be read. `ok` is false for a file that cannot be read; `problems` then says why.
+// merged picture can be read. `ok` is false for a file that cannot be read at all; `problems` then says why. A file whose layers
+// cannot be read but whose merged picture can is ok with `layersReadable` false, `layersProblem` saying why, and `hasMerged` true:
+// only the picture can come back.
 struct PsdLossCount {
     PsdLoss kind;
     int count = 0;
@@ -110,6 +115,8 @@ struct PsdLossCount {
 struct PsdImportPreview {
     bool ok = false;
     bool hasMerged = false;
+    bool layersReadable = true;
+    QString layersProblem; // why the layers cannot be read, when `layersReadable` is false
     std::vector<PsdLossCount> losses; // by kind, in the enum's order; empty when nothing is lost
 };
 PsdImportPreview previewPsdImport(const QByteArray &bytes, Errors *problems = nullptr);

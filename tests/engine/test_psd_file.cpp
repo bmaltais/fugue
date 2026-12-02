@@ -322,6 +322,32 @@ private slots:
         QVERIFY(!problems.isEmpty());
     }
 
+    void aFileWhoseLayersCannotBeReadStillGivesItsPicture() {
+        RawLayer bad, ok;
+        bad.name = "Bad", bad.zip = QByteArray("not a zlib stream");
+        ok.name = "Ok";
+        const QByteArray file = rawPsd({ok, bad});
+        QVERIFY(!paintFromPsdSettled(file, true)); // the layers fail
+        const PsdImportPreview preview = previewPsdImport(file);
+        QVERIFY(preview.ok);
+        QVERIFY(preview.hasMerged);
+        QVERIFY(!preview.layersReadable);
+        QVERIFY(!preview.layersProblem.isEmpty());
+        QVERIFY(preview.losses.empty());
+        const Result<MaskPaint> merged = paintFromPsdMerged(file); // the picture alone does not read a layer
+        QVERIFY2(merged, qPrintable(merged.error().message));
+        QCOMPARE(int(merged->pixels()[0]), 0x20);
+        // a file whose layers are fine says so, and one with nothing readable is still refused
+        RawLayer fine;
+        fine.name = "Fine";
+        QVERIFY(previewPsdImport(rawPsd({fine})).layersReadable);
+        QByteArray cut = file;
+        cut.truncate(cut.size() - 20); // the picture is cut short too
+        Errors problems;
+        QVERIFY(!previewPsdImport(cut, &problems).ok);
+        QVERIFY(!problems.isEmpty());
+    }
+
     void theMergedPictureIsReadWhileLayersAreKept() {
         RawLayer a;
         a.name = "A";

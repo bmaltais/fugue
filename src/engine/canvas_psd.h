@@ -33,7 +33,12 @@ enum class PsdBringBack { Layers, Merged };
 // The .psd as ONE new revision of `canvasId`, parent and head `expectedHead` (producer `producer`): its Undo, Redo and Compare
 // are those of any revision. {moved: false} with nothing stored when the head is not `expectedHead` or the picture is the head's
 // already. The Result's warnings list what the read dropped or flattened (psd_file.h).
-Result<Commit> bringBackPsd(CanvasStore &store, const QString &canvasId, const QByteArray &bytes, PsdBringBack what, const QString &expectedHead, const QString &producer);
+// `madeFrom` is the revision the file was exported from: what a .psd cannot hold comes back from it. Its mask layers (selections,
+// which the export leaves out) are put back where they were; a layer the file kept at the same place with the same name keeps its
+// lock, origin (producer, created), source and exact opacity (the file's byte rounds to it). A file that changed nothing is then
+// the head's picture again, and makes no revision. Empty: nothing is carried.
+Result<Commit> bringBackPsd(CanvasStore &store, const QString &canvasId, const QByteArray &bytes, PsdBringBack what, const QString &expectedHead, const QString &producer,
+                            const QString &madeFrom = {});
 
 // A new canvas from any file a canvas can be made from: a .psd as importPsd, anything else as readCanvasFile then create.
 // The warnings of either come with the Result.
