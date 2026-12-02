@@ -357,6 +357,17 @@ Reply canvasAct(const Command &command, Context &context) {
         request.selection = hash.value();
         request.rect = canvas::RouteRect{left, top, right - left + 1, bottom - top + 1};
     }
+    // --selection-out <file.png>: where a select action's selection is also written, as a picture (white is selected, gray partly),
+    // for a program that takes the selection to another application. Refused before anything runs when there would be nothing to write.
+    const QString selectionOut = command.value("selection-out");
+    if (command.has("selection-out")) {
+        if (!chosen->graph.makesSelection())
+            return Reply::failure(usageProblem(QStringLiteral("%1 makes a picture, not a selection: --selection-out is for a select action.").arg(action.name)));
+        if (!command.has("wait"))
+            return Reply::failure(usageProblem(QStringLiteral("--selection-out writes the selection when the run ends: add --wait.")));
+        if (selectionOut.isEmpty() || QFileInfo(selectionOut).suffix().compare(QLatin1String("png"), Qt::CaseInsensitive) != 0)
+            return Reply::failure(usageProblem(QStringLiteral("--selection-out names a .png file."), selectionOut));
+    }
     // --point x,y (repeatable: several points of ONE object), in canvas pixels. planAct checks them against the canvas and the action; here only their shape.
     static const QRegularExpression pointPattern(QStringLiteral("^(-?[0-9]{1,6}),(-?[0-9]{1,6})$"));
     for (const QString &word : command.options.value(QStringLiteral("point"))) {
@@ -593,6 +604,17 @@ Reply canvasAct(const Command &command, Context &context) {
         data.insert("selection", selection);
     if (!notice.isEmpty())
         data.insert("notice", notice);
+    if (status == QLatin1String("ok") && !selectionOut.isEmpty() && !selection.isEmpty()) {
+        // The stored selection as a picture: read back by its hash, so the file is what `--selection <hash>` would use.
+        const Result<mask::MaskPaint> stored = store.selection(selection);
+        const Result<QByteArray> png = stored ? stored->toPng() : Result<QByteArray>(stored.errors());
+        QFile file(selectionOut);
+        if (!png)
+            return Reply::failure(png.errors());
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(png.value()) != png->size())
+            return Reply::failure(makeError(QStringLiteral("internal"), QStringLiteral("Cannot write %1.").arg(selectionOut)));
+        data.insert("selection_file", selectionOut);
+    }
     if (status != QLatin1String("ok")) {
         failure.message += QStringLiteral(" (%1 of %2 run(s) finished.)").arg(finished).arg(runs.size());
         if (!growthNotice.isEmpty())
