@@ -102,6 +102,7 @@ Popup {
         height: menu.searchHeight
         Glyph {
             id: searchGlyph
+            objectName: "widgetMenuSearchGlyph"
             anchors.left: parent.left // anchors, not x: the list mirrors right to left (the overlay's mirroring, kit/KitOverlayMirror.qml)
             anchors.leftMargin: 8
             anchors.verticalCenter: parent.verticalCenter
@@ -123,13 +124,16 @@ Popup {
             selectionColor: menu.look.accent
             selectedTextColor: menu.look.accentForeground
             selectByMouse: true
+            horizontalAlignment: TextInput.AlignLeft // explicit: it mirrors, so the text starts at the start edge, as the hint and the glyph (an implicit one follows the keyboard)
             font.pixelSize: menu.look.labelSize
             Accessible.role: Accessible.EditableText
             Accessible.name: qsTr("Search")
             text: menu.query
             onTextEdited: menu.query = text
             Text {
+                objectName: "widgetMenuSearchHint"
                 visible: field.text === ""
+                anchors.left: parent.left // the field's start, where its glyph and typed text are: the right right to left
                 text: qsTr("Search")
                 color: menu.look.label
                 font: field.font
@@ -190,7 +194,7 @@ Popup {
             // An entry that cannot be chosen is drawn as off; a heading, a line and a message are not entries and keep full contrast.
             readonly property bool dimmed: !usable && !heading && !separator && !message
             width: ListView.view.width - list.edge // the highlight stays out of the scroll bar's gutter
-            x: LayoutMirroring.enabled ? list.edge : 0 // the gutter is at the left edge right to left
+            anchors.left: parent ? parent.left : undefined // the gutter is at the end: the right, the left right to left (an anchor mirrors; a read of LayoutMirroring.enabled for x was seen not to follow it)
             // Where the row's text starts, from its start edge (the left, the right right to left).
             readonly property real textStart: hasThumbnail ? height + 4 : heading ? 8 : 8 + 12 + 6
             readonly property bool hasThumbnail: modelData.thumbnail !== undefined
