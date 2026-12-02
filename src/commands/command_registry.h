@@ -82,6 +82,10 @@ public:
     // The command also runs (and its keys are live) while its context is off, when `check` holds: Ctrl+V goes to the App view in an
     // area while the Graph, and with it the `canvas` context, is hidden.
     bool setAlsoWhen(const QString &id, Check check);
+    // What choosing the command from a menu (trigger, triggerOn) does while `applies` holds: `instead` runs in place of the
+    // handler and the row is on, whatever the owner's check says. A key still runs the handler. For the window's Edit rows, which act
+    // on the active area (a key acts on the view under the pointer, the `canvas-view` context's). False when the id is not registered.
+    bool setMenuRoute(const QString &id, Check applies, Handler instead);
     // A toggle's menu name follows the state of its target ("Bypass", then "Remove bypass"):
     // the check returns the English text of the name, or empty for the command's own label.
     // Translated in the "Command" context; the description (the `?` overlay) stays neutral.
@@ -220,12 +224,15 @@ private:
         std::function<QString()> labelWhen;
         QStringList keys; // effective, canonical
         QStringList userKeys; // the subset the user added
+        Check menuApplies; // setMenuRoute
+        Handler menuInstead;
     };
     struct Edit {
         QString command, key;
     };
 
     bool entryOn(const Entry &entry) const;
+    bool menuRouted(const Entry &entry) const;
     static QString canonicalKey(const QString &key, QString *problem = nullptr);
     void rebuild();
     QVariantList resolve(const QVariantList &items, const QVariantMap &target, bool context = false) const;

@@ -133,6 +133,15 @@ bool CommandRegistry::setAlsoWhen(const QString &id, Check check) {
     return true;
 }
 
+bool CommandRegistry::setMenuRoute(const QString &id, Check applies, Handler instead) {
+    const auto it = m_index.constFind(id);
+    if (it == m_index.constEnd())
+        return false;
+    m_entries[*it].menuApplies = std::move(applies);
+    m_entries[*it].menuInstead = std::move(instead);
+    return true;
+}
+
 bool CommandRegistry::setCheckedWhen(const QString &id, Check check) {
     const auto it = m_index.constFind(id);
     if (it == m_index.constEnd())
@@ -184,8 +193,15 @@ bool CommandRegistry::isEnabled(const QString &id) const {
     if (it == m_index.constEnd())
         return false;
     const Entry &entry = m_entries[*it];
+    if (entry.handler && entryOn(entry) && menuRouted(entry))
+        return true;
     return entry.handler && entryOn(entry) && (!entry.enabledWhen || entry.enabledWhen());
 }
+
+bool CommandRegistry::menuRouted(const Entry &entry) const {
+    return entry.menuApplies && entry.menuInstead && entry.menuApplies();
+}
+
 
 bool CommandRegistry::trigger(const QString &id) { return triggerOn(id, {}); }
 
@@ -193,7 +209,13 @@ bool CommandRegistry::triggerOn(const QString &id, const QVariantMap &target) {
     if (!isEnabled(id, target))
         return false;
     const QVariantMap previous = std::exchange(m_target, target);
-    run(id);
+    const auto it = m_index.constFind(id);
+    if (it != m_index.constEnd() && menuRouted(m_entries[*it])) {
+        const Handler instead = m_entries[*it].menuInstead; // copied: it may register or replace handlers
+        instead();
+    } else {
+        run(id);
+    }
     m_target = previous;
     return true;
 }

@@ -469,6 +469,14 @@ void Workspace::registerCommands(CommandRegistry &commands) {
         commands.setEnabledWhen(id, [this, target, view] { return canShow(target(), view); });
         commands.setCheckedWhen(id, [this, target, view] { return viewOf(target()) == view; });
     }
+    // The window's Edit > Undo and Redo act on the active area, so the row does what its key does over that area: the Canvas view's
+    // own step (a mask stroke, the selection) when a Canvas is the active area, else the Graph's. The keys keep their handler.
+    for (const auto &[id, view] : {std::pair{"edit.undo", "canvas-view.undo"}, std::pair{"edit.redo", "canvas-view.redo"}}) {
+        const QString command = QString::fromLatin1(view);
+        commands.setMenuRoute(
+            QString::fromLatin1(id), [this, target] { return viewOf(target()) == ViewRegistry::kCanvas; },
+            [this, target, command] { emit canvasEditRequested(target(), command); });
+    }
     // panel.queue's spec is the defaults' (commands/default_commands.cpp): its menu row is in Bars and panels.
     commands.setHandler("panel.queue", [this] { toggleQueue(); });
     commands.setCheckedWhen("panel.queue", [this] { return queueArea() > 0; });
