@@ -2,6 +2,7 @@
 // open it, a link let go on empty canvas opens it filtered, the keyboard picks a result,
 // and Escape leaves the graph alone (spec 12.8, 12.4).
 
+#include <QDir>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -17,6 +18,7 @@
 #include "nodes/builtin.h"
 #include "search/node_search.h"
 #include "qml_app.h"
+#include "../window_grab.h"
 #include "theme.h"
 #include "translator.h"
 #include "workflow/workflows.h"
@@ -267,6 +269,58 @@ private slots:
         auto *ports = app.inResults("resultPorts");
         QVERIFY(ports);
         QVERIFY(ports->childItems().size() >= 4); // the image and size inputs, an output
+    }
+
+    // Right to left the popup is the left to right one mirrored: the glyph, the query and the Esc key stand in the other order, the query's
+    // hint at the field's start (where the typed text goes), and a result reads tile, name and category, ports and version from the right.
+    void thePopupMirrorsRightToLeft_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void thePopupMirrorsRightToLeft() {
+        QFETCH(bool, mirrored);
+        App app;
+        QVERIFY(app.open());
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft); // after open: the window's translator sets it from the language
+        QTest::mouseDClick(app.window, Qt::LeftButton, {}, app.screen(300, 600));
+        QTRY_VERIFY(app.popupOpen());
+        QTRY_VERIFY(app.fieldFocused());
+        const auto box = [&](QQuickItem *it) { return QRectF(it->mapToScene(QPointF(0, 0)), QSizeF(it->width(), it->height())); };
+        const auto named = [&](const char *name) {
+            auto *it = qobject_cast<QQuickItem *>(app.part(name));
+            if (!it)
+                qFatal("no %s", name);
+            return box(it);
+        };
+        const auto near = [](qreal a, qreal b) { return qAbs(a - b) < 0.5; };
+        // Read again until the popup has laid out.
+        const auto fieldRow = [&] {
+            const QRectF glyph = named("searchGlyph"), field = named("searchField"), esc = named("searchEsc"), hint = named("searchHint");
+            if (app.part("searchField")->property("effectiveHorizontalAlignment").toInt() != (mirrored ? int(Qt::AlignRight) : int(Qt::AlignLeft)))
+                return false; // the query's text starts at the start edge, as the hint
+            return mirrored ? glyph.left() >= field.right() - 0.5 && field.left() >= esc.right() - 0.5 && near(hint.right(), field.right())
+                            : glyph.right() <= field.left() + 0.5 && field.right() <= esc.left() + 0.5 && near(hint.left(), field.left());
+        };
+        QTRY_VERIFY(fieldRow());
+        typeText(app.window, "resize");
+        QTRY_VERIFY(app.search()->count() >= 1);
+        QTRY_VERIFY(app.inResults("resultVersion"));
+        const auto resultRow = [&] {
+            const QRectF name = box(app.inResults("resultName")), category = box(app.inResults("resultCategory")),
+                         ports = box(app.inResults("resultPorts")), version = box(app.inResults("resultVersion"));
+            return mirrored ? name.left() >= ports.right() - 0.5 && ports.left() >= version.right() - 0.5 && near(category.right(), name.right())
+                            : name.right() <= ports.left() + 0.5 && ports.right() <= version.left() + 0.5 && near(category.left(), name.left());
+        };
+        QTRY_VERIFY(resultRow());
+        if (const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR"); !shots.isEmpty()) { // FUGUE_SHOT_DIR=<folder>: the picture, for a person to look at
+            QTest::qWait(400);
+            QDir().mkpath(shots);
+            QVERIFY(test_support::grab(app.window).save(shots + "/node-search-" + (mirrored ? "rtl" : "ltr") + ".png"));
+        }
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
     void clickingAResultAddsIt() {

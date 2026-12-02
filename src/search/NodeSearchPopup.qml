@@ -130,7 +130,9 @@ Popup {
                 height: 11 * root.u
                 Glyph {
                     id: searchGlyph
-                    x: 4 * root.u
+                    objectName: "searchGlyph"
+                    anchors.left: parent.left // anchors, not x: they mirror right to left
+                    anchors.leftMargin: 4 * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     name: "search"
                     look: root.look
@@ -141,14 +143,17 @@ Popup {
                 TextInput {
                     id: field
                     objectName: "searchField"
-                    x: searchGlyph.x + searchGlyph.width + 2.5 * root.u
-                    width: escCap.x - x - 2 * root.u
+                    anchors.left: searchGlyph.right
+                    anchors.leftMargin: 2.5 * root.u
+                    anchors.right: escCap.left
+                    anchors.rightMargin: 2 * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     clip: true
                     color: root.look.text
                     selectionColor: root.look.accent
                     selectedTextColor: root.look.accentForeground
                     selectByMouse: true
+                    horizontalAlignment: TextInput.AlignLeft // explicit: it mirrors, so the text starts at the start edge, as the hint and the glyph (an implicit one follows the keyboard)
                     font.pixelSize: root.look.searchFieldSize
                     Accessible.role: Accessible.EditableText
                     Accessible.name: qsTr("Search nodes")
@@ -159,7 +164,9 @@ Popup {
                     Keys.onReturnPressed: root.accept(list.currentIndex)
                     Keys.onEnterPressed: root.accept(list.currentIndex)
                     Text {
+                        objectName: "searchHint"
                         visible: field.text === ""
+                        anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Search nodes")
                         color: root.look.label
@@ -168,7 +175,9 @@ Popup {
                 }
                 Keycap {
                     id: escCap
-                    x: parent.width - width - 3 * root.u
+                    objectName: "searchEsc"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 3 * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     look: root.look
                     text: "Esc"
@@ -184,7 +193,8 @@ Popup {
                     objectName: "searchFilter"
                     readonly property string text: root.search.filterText
                     visible: parent.visible
-                    x: 4 * root.u
+                    anchors.left: parent.left
+                    anchors.leftMargin: 4 * root.u
                     width: chipRow.implicitWidth + 4 * root.u
                     height: 6 * root.u
                     radius: Math.min(root.look.params.cornerChip * root.u, height / 2)
@@ -194,7 +204,8 @@ Popup {
                     Accessible.name: text
                     Row {
                         id: chipRow
-                        x: 2 * root.u
+                        anchors.left: parent.left
+                        anchors.leftMargin: 2 * root.u
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 1.5 * root.u
                         PortDot {
@@ -252,7 +263,8 @@ Popup {
                     required property string section
                     width: ListView.view.width - 3 * root.u
                     height: 7 * root.u
-                    leftPadding: 2 * root.u
+                    leftPadding: LayoutMirroring.enabled ? 0 : 2 * root.u // the start edge's padding
+                    rightPadding: LayoutMirroring.enabled ? 2 * root.u : 0
                     verticalAlignment: Text.AlignBottom
                     bottomPadding: 1.5 * root.u
                     text: section.split("/").join(" › ")
@@ -286,7 +298,8 @@ Popup {
                     readonly property var kind: outputs.length > 0 ? outputs[0] : inputs.length > 0 ? inputs[0] : null
                     Rectangle {
                         id: tile
-                        x: 2 * root.u
+                        anchors.left: parent.left
+                        anchors.leftMargin: 2 * root.u
                         anchors.verticalCenter: parent.verticalCenter
                         width: 7 * root.u
                         height: 7 * root.u
@@ -307,9 +320,11 @@ Popup {
                     }
                     Text {
                         objectName: "resultName"
-                        x: tile.x + tile.width + 2.5 * root.u
+                        anchors.left: tile.right
+                        anchors.leftMargin: 2.5 * root.u
+                        anchors.right: signature.left
+                        anchors.rightMargin: 2.5 * root.u
                         y: parent.height / 2 - height + 1
-                        width: signature.x - x - 2.5 * root.u
                         text: root.marked(row.name)
                         textFormat: Text.StyledText
                         elide: Text.ElideRight
@@ -319,9 +334,11 @@ Popup {
                     }
                     Text {
                         objectName: "resultCategory"
-                        x: tile.x + tile.width + 2.5 * root.u
+                        anchors.left: tile.right
+                        anchors.leftMargin: 2.5 * root.u
+                        anchors.right: signature.left
+                        anchors.rightMargin: 2.5 * root.u
                         y: parent.height / 2 + 1
-                        width: signature.x - x - 2.5 * root.u
                         text: root.where(row.category, row.typeId)
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
@@ -333,7 +350,8 @@ Popup {
                     Row {
                         id: signature
                         objectName: "resultPorts"
-                        x: versionText.x - width - 2.5 * root.u
+                        anchors.right: versionText.left
+                        anchors.rightMargin: 2.5 * root.u
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
                         Repeater {
@@ -344,7 +362,7 @@ Popup {
                             anchors.verticalCenter: parent.verticalCenter
                             leftPadding: 2
                             rightPadding: 2
-                            text: "→"
+                            text: root.rightToLeft ? "←" : "→" // inputs to outputs, as the row reads
                             color: root.look.label
                             font.pixelSize: root.look.captionSize
                         }
@@ -356,7 +374,8 @@ Popup {
                     Text {
                         id: versionText
                         objectName: "resultVersion"
-                        x: parent.width - width - 2.5 * root.u
+                        anchors.right: parent.right
+                        anchors.rightMargin: 2.5 * root.u
                         anchors.verticalCenter: parent.verticalCenter
                         // Trailing zero parts dropped, as the mockup: 1.0.0 is "v1", 1.2.0 "v1.2".
                         text: "v" + row.version.replace(/(\.0)+$/, "")
@@ -402,7 +421,8 @@ Popup {
                 width: parent.width
                 height: 8.5 * root.u
                 Row {
-                    x: 4 * root.u
+                    anchors.left: parent.left
+                    anchors.leftMargin: 4 * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: root.u
                     Keycap { look: root.look; text: "arrow-up"; glyph: true }
@@ -423,7 +443,8 @@ Popup {
                     }
                 }
                 Text {
-                    x: parent.width - width - 4 * root.u
+                    anchors.right: parent.right
+                    anchors.rightMargin: 4 * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("%1 of %2").arg(root.search.count).arg(root.search.total)
                     color: root.look.label
