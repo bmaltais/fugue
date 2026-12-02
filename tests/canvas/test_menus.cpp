@@ -474,6 +474,44 @@ private slots:
         app.key(Qt::Key_Escape);
     }
 
+    // The list a choice opens (#848): an entry that is off is drawn at half, its check mark with it; a heading, a line that says something
+    // ("Nothing matches", "Looking for models…": no value to choose) and a separator keep full contrast.
+    void aChoiceListDrawsOnlyItsOffEntriesAtHalf() {
+        App app(load(framed));
+        QVERIFY(app.open());
+        QQmlComponent component(&app.engine, QUrl("qrc:/canvas/widgets/WidgetMenu.qml"));
+        QVariantMap initial{{"look", app.theme.property("look")}, {"parent", QVariant::fromValue<QObject *>(app.window->contentItem())}};
+        initial.insert("entries", QVariantList{QVariantMap{{"text", "Group"}, {"heading", true}, {"enabled", false}},
+                                               QVariantMap{{"text", "On"}, {"value", "on"}, {"checked", true}},
+                                               QVariantMap{{"text", "Off and checked"}, {"value", "off"}, {"checked", true}, {"enabled", false}},
+                                               QVariantMap{{"separator", true}, {"enabled", false}},
+                                               QVariantMap{{"text", "Looking for models…"}, {"enabled", false}}});
+        QScopedPointer<QObject> made(component.createWithInitialProperties(initial));
+        QVERIFY2(made, qPrintable(component.errorString()));
+        auto *menu = qobject_cast<QQuickItem *>(made->property("contentItem").value<QQuickItem *>());
+        QMetaObject::invokeMethod(made.data(), "open");
+        QTRY_VERIFY(made->property("opened").toBool());
+        app.window->grabWindow();
+        QMap<QString, qreal> text;
+        QList<qreal> checks;
+        QList<QQuickItem *> todo{menu};
+        while (!todo.isEmpty()) {
+            QQuickItem *at = todo.takeFirst();
+            if (at->objectName() == "widgetMenuText" && at->isVisible())
+                text.insert(at->property("text").toString(), at->opacity());
+            else if (at->objectName() == "widgetMenuCheck" && at->isVisible())
+                checks << at->opacity();
+            todo << at->childItems();
+        }
+        QCOMPARE(text.value("Group"), 1.0);
+        QCOMPARE(text.value("On"), 1.0);
+        QCOMPARE(text.value("Off and checked"), 0.5);
+        QCOMPARE(text.value("Looking for models…"), 1.0);
+        QCOMPARE(checks, (QList<qreal>{1.0, 0.5}));
+        QMetaObject::invokeMethod(made.data(), "close");
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // #72: commands are on only when they can act. Run to here needs exactly one node; Run, Run
     // first and the exports a node at all; Paste a workflow or an image on the clipboard, not
     // any text.

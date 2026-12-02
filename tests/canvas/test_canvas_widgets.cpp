@@ -1805,6 +1805,20 @@ private slots:
         QCOMPARE(rows, (QStringList{"Any ready model",
                                     "No image model available: start one in omarchy-local-ai or add a provider",
                                     "Type a name…"}));
+        // The line that says so is no entry that is off: it keeps full contrast (a row that is off is drawn at half).
+        app.window->grabWindow();
+        bool said = false;
+        QList<QQuickItem *> todo{app.popup("widgetMenu")->property("contentItem").value<QQuickItem *>()};
+        while (!todo.isEmpty()) {
+            QQuickItem *at = todo.takeFirst();
+            if (at->objectName() == "widgetMenuText" && at->isVisible() && at->property("text").toString().startsWith("No image model")) {
+                said = true;
+                QCOMPARE(at->opacity(), 1.0);
+            }
+            todo << at->childItems();
+        }
+        QVERIFY(said);
+        app.key(Qt::Key_Escape);
     }
 
     void aLinkedInputShowsItsSourceAndTakesNoTyping() {
