@@ -486,16 +486,22 @@ CostEstimate CostEstimate::ofService(const QString &instance) const {
             ++own.nodes;
             own.instanceOf.insert(it.key(), it.value());
         }
+    own.partial = keep(partial);
     for (auto it = perNode.cbegin(); it != perNode.cend(); ++it)
         if (here(it.key())) {
             ++own.known;
             own.perNode.insert(it.key(), it.value());
-            own.nano = own.nano > std::numeric_limits<NanoUsd>::max() - it.value() ? std::numeric_limits<NanoUsd>::max() : own.nano + it.value();
+            if (own.nano > std::numeric_limits<NanoUsd>::max() - it.value()) {
+                own.nano = std::numeric_limits<NanoUsd>::max(); // held, as the whole sum is: not lower than the bill, so it says "at least"
+                if (!own.partial.contains(it.key()))
+                    own.partial << it.key();
+            } else {
+                own.nano += it.value();
+            }
         }
     own.services = QStringList{instance};
     own.unknown = keep(unknown);
     own.uncounted = keep(uncounted);
-    own.partial = keep(partial);
     own.inputsUnpriced = keep(inputsUnpriced);
     own.approximateIn = keep(approximateIn);
     own.approximate = !own.approximateIn.isEmpty();

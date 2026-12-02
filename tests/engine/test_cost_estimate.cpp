@@ -270,6 +270,27 @@ private slots:
         QVERIFY(none.services.isEmpty());
     }
 
+    // A service's sum that does not fit is held at the greatest figure, which is lower than what it adds up to: it says "at least", though the whole run's
+    // own flags (made while it added in graph order) do not name its nodes.
+    void aServiceSumThatIsHeldSaysAtLeast() {
+        CostEstimate estimate;
+        const NanoUsd big = std::numeric_limits<NanoUsd>::max() - 5;
+        estimate.services = QStringList{"cloud"};
+        estimate.nodes = 2;
+        estimate.known = 2;
+        for (const QString &path : {QStringLiteral("a"), QStringLiteral("b")}) {
+            estimate.instanceOf.insert(path, QStringLiteral("cloud"));
+            estimate.perNode.insert(path, big);
+        }
+        estimate.nano = big;
+        QVERIFY(!estimate.atLeast());
+        const CostEstimate own = estimate.ofService("cloud");
+        QCOMPARE(own.nano, std::numeric_limits<NanoUsd>::max());
+        QVERIFY(own.atLeast());
+        QCOMPARE(own.kind(), QStringLiteral("at_least"));
+        QCOMPARE(own.partial.size(), 1);
+    }
+
     // A model of the same name under another capability is no model of the node: its price is not this node's.
     void aModelIsFoundByTheCapabilityOfTheNodeAsWellAsItsName() {
         Bench bench;
