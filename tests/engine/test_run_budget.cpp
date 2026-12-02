@@ -69,6 +69,27 @@ QByteArray threePictures() {
            " 'sg': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}},";
 }
 
+// A paid node whose result stays on the service (a remote data handle whose blob is the sha256 of the job's text), and one that reads it: a read that finds
+// the blob gone makes the first run again (blob_missing), and the reader is prepared again to read the new one.
+class KeptPaidKernel : public SizedKernel {
+public:
+    Result<Values> outputs(const NodeContext &, const Selection &, const JobResult &result) override {
+        QFile file(result.outputs.value("result").toObject().value("path").toString());
+        if (!file.open(QIODevice::ReadOnly))
+            return makeError(QStringLiteral("node_bad_output"), QStringLiteral("The job gave no result.txt."));
+        const QString blob = QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
+        return Values{{"latent", QJsonObject{{"data", "fugue/latent"}, {"hash", "sha256:" + blob}, {"remote", QJsonObject{{"instance", "cloud"}, {"blob", blob}, {"size", 4}}}}}};
+    }
+};
+class ReadPaidKernel : public SizedKernel {
+public:
+    Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        Result<JobRequest> made = SizedKernel::request(context, selection);
+        made.value().params.insert("read", context.input("latent").json().toObject().value("hash").toString());
+        return made;
+    }
+};
+
 } // namespace
 
 class TestRunBudget : public QObject {
@@ -355,6 +376,44 @@ private slots:
     }
 
     // The figures before a run: ok, then a warning at 80% of the month, then over; an unpriced node on its own; an allowed service passes.
+    // A node prepared again (its reader lost the file it made, so it runs again and the reader reads the new one) held the month for the items of its first
+    // mapping: preparing it cleared them, and its next hold took the place of the first, which nothing ever settled: a hold standing for as long as the
+    // process lived, and then counted as spent. Seen failing without the settle in prepare(): the month ended with one job's estimate still held.
+    void aNodePreparedAgainSettlesWhatItHeldFirst() {
+        BudgetBench bench(20 * kCent);
+        const auto params = QStringLiteral("'prompt': 'x', 'model': {'resource': 'fugue/image-model', 'name': 'fal-ai/flux/dev'}, 'width': 1024, 'height': 1024");
+        bench.world.type("fugue/paid-kept",
+                         "'capabilities': ['image.generate'], 'inputs': [{'name': 'prompt', 'type': 'text'}, {'name': 'model', 'type': 'fugue/image-model', 'optional': true},"
+                         " {'name': 'width', 'type': 'number', 'optional': true, 'integer': true}, {'name': 'height', 'type': 'number', 'optional': true, 'integer': true}],"
+                         "'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]",
+                         nullptr);
+        bench.world.kernels.add("fugue/paid-kept", std::make_shared<KeptPaidKernel>());
+        bench.world.type("fugue/paid-read",
+                         "'capabilities': ['image.generate'], 'inputs': [{'name': 'latent', 'type': 'fugue/latent'}, {'name': 'prompt', 'type': 'text'},"
+                         " {'name': 'model', 'type': 'fugue/image-model', 'optional': true},"
+                         " {'name': 'width', 'type': 'number', 'optional': true, 'integer': true}, {'name': 'height', 'type': 'number', 'optional': true, 'integer': true}],"
+                         "'outputs': [{'name': 'text', 'type': 'text'}]",
+                         nullptr);
+        bench.world.kernels.add("fugue/paid-read", std::make_shared<ReadPaidKernel>());
+        const QByteArray nodes = QStringLiteral("'k': {'type': 'fugue/paid-kept', 'inputs': {%1}},"
+                                                " 'r': {'type': 'fugue/paid-read', 'inputs': {'latent': {'from': 'k.latent'}, %1}},"
+                                                " 'sr': {'type': 'fugue/save', 'inputs': {'value': {'from': 'r.text'}}},")
+                                     .arg(params)
+                                     .toUtf8();
+        int reads = 0;
+        const Finished done = bench.run(nodes, [&](FakeProvider &provider, const QString &job, int) {
+            const JobRequest sent = provider.submitted(job);
+            if (!sent.params.contains("read"))
+                return provider.finish(job, {{"result.txt", "x"}}, asked(sent));
+            if (++reads == 1) // the service no longer has the file the reader names
+                return provider.fail(job, makeError("blob_missing", "No such blob."));
+            provider.finish(job, {{"result.txt", "read"}}, asked(sent));
+        }, bench.options());
+        QVERIFY2(done.outcome.status == RunStatus::Ok, qPrintable(World::dump(done.outcome.errors)));
+        QCOMPARE(bench.cloud->jobs().size(), 4); // k, r (lost), k again, r
+        QCOMPARE(bench.spend().reserved, NanoUsd(0));
+    }
+
     void theFiguresWarnAtEightyPercentAndRefuseWhatWouldPassTheBudget() {
         BudgetBench bench(10 * kCent);
         const CostEstimate estimate = bench.cost(Bench::node("g", kFlux, "'width': 1024, 'height': 1024"));

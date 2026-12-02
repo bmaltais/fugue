@@ -958,7 +958,9 @@ private:
     }
 
     void prepare(NodeRun &n) {
-        // A node prepared again (remakeKept) starts over: nothing of an earlier mapping is kept.
+        // A node prepared again (remakeKept) starts over: nothing of an earlier mapping is kept. Its hold on the month's budget is for the items it
+        // sent from that mapping (settleBudget reads them), so it is settled first: the new mapping takes its own at its turn, and this one is not lost.
+        settleBudget(n);
         n.mapped = false;
         n.items.clear();
         n.mapOver.clear();
