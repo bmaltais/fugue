@@ -148,16 +148,6 @@ public:
         return request;
     }
 
-    // The size the job asks for, before a run (#403, spec 8.12): the size request() sends for the pictures and sides written, from
-    // the same functions (engine/picture_fit.h), so the figure shown and the size sent cannot differ. A size the node does not set is
-    // the model's default, which only the provider chosen knows: nothing then. A picture the check has the result of is read as far
-    // as its header, as request() reads it; a linked picture whose size alone is known gives that size, and nothing when the size
-    // does not settle it (one that would go as it is were it an upright PNG, and is fitted otherwise).
-    PictureSizes outputSizes(const NodeContext &context) const override {
-        const std::optional<QSize> size = editing() ? referenceSize(context) : generatedSize(context);
-        return size ? PictureSizes{{QStringLiteral("image"), *size}} : PictureSizes{};
-    }
-
     // The values used are the provider's report (8.1); what it leaves out is what was asked
     // for: the seed input, the model chosen, and the image's own size.
     Result<Values> outputs(const NodeContext &context, const Selection &selection, const JobResult &result) override {
@@ -196,47 +186,6 @@ private:
     // A side written on the node, as request() reads it: nothing when it is left unset.
     static std::optional<int> writtenSide(const NodeContext &context, const QString &name) {
         return context.inputs.contains(name) ? std::optional<int>(int(context.input(name).number())) : std::nullopt;
-    }
-
-    // Under validate: the size of the picture on `input`, from the real result when the check has it, else the linked picture's.
-    static std::optional<QSize> pictureSize(const NodeContext &context, const Value &value, const QString &input) {
-        if (value.isMedia() && value.media().width() > 0)
-            return QSize(value.media().width(), value.media().height());
-        const auto linked = context.inputSizes.constFind(input);
-        return linked == context.inputSizes.constEnd() ? std::nullopt : std::optional<QSize>(linked.value());
-    }
-
-    // The size that picture goes to the model at on its own (ownSize), from the real file or from its size alone.
-    static std::optional<QSize> ownSizeBefore(const Value &value, const std::optional<QSize> &picture) {
-        if (value.isMedia() && value.media().width() > 0)
-            return ownSize(value.media());
-        return picture ? ownSentSize(*picture, std::nullopt) : std::nullopt;
-    }
-
-    // Edit Image: the first reference's own size (references()).
-    static std::optional<QSize> referenceSize(const NodeContext &context) {
-        const QList<Value> images = context.input(QStringLiteral("images")).items();
-        const Value first = images.isEmpty() ? Value() : images.first();
-        return ownSizeBefore(first, pictureSize(context, first, QStringLiteral("images")));
-    }
-
-    // Generate Image: the start image fitted (startImage()), else both sides written; any other is the model's default.
-    static std::optional<QSize> generatedSize(const NodeContext &context) {
-        for (const QString &side : {QStringLiteral("width"), QStringLiteral("height")})
-            if (context.linkedInputs.contains(side) && !context.inputs.contains(side))
-                return std::nullopt; // a size that comes by a link is not known before the run
-        const std::optional<int> width = writtenSide(context, QStringLiteral("width"));
-        const std::optional<int> height = writtenSide(context, QStringLiteral("height"));
-        const Value start = context.input(QStringLiteral("image"));
-        if (start.isMedia() || context.linkedInputs.contains(QStringLiteral("image"))) {
-            const std::optional<QSize> picture = pictureSize(context, start, QStringLiteral("image"));
-            if (!picture)
-                return std::nullopt;
-            return startImageSize(width, height, *picture, width || height ? std::nullopt : ownSizeBefore(start, picture));
-        }
-        if (width && height && *width > 0 && *height > 0)
-            return QSize(*width, *height);
-        return std::nullopt;
     }
 
     // Edit Image's references, each prepared on its own (prepareBase), into request.inputs.

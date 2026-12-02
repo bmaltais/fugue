@@ -1,9 +1,9 @@
 #pragma once
 
 // The sizes Generate Image and Edit Image send (spec 14.1), as pure functions of sizes: what the nodes' request() does with the
-// pictures it is given (the start image fitted, a reference taken as it is or fitted) and what the check (outputSizes) and the cost
-// estimate (#403) say before a run, from the sizes of the pictures that are linked. One rule, so a figure shown before a run is the
-// size the run sends. Nothing here reads a file.
+// pictures it is given (the start image fitted, a reference taken as it is or fitted) and what the cost estimate (#403) says before a
+// run, from the sizes of the pictures that are linked. One rule, so a figure shown before a run is the size the run sends. Nothing here
+// reads a file.
 
 #include <QSize>
 
