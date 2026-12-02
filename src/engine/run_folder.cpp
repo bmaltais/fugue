@@ -189,6 +189,20 @@ QJsonObject RunFolder::remoteAllowed() const {
     return QJsonDocument::fromJson(file.readAll()).object();
 }
 
+Errors RunFolder::writeOverBudget(const QStringList &instances) const {
+    return writeJsonFile(m_path + QStringLiteral("/over-budget.json"), QJsonArray::fromStringList(instances));
+}
+
+QStringList RunFolder::overBudget() const {
+    QFile file(m_path + QStringLiteral("/over-budget.json"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QStringList names;
+    for (const QJsonValue &name : QJsonDocument::fromJson(file.readAll()).array())
+        names << name.toString();
+    return names;
+}
+
 bool RunFolder::requestCancel() const {
     QFile file(m_path + QStringLiteral("/cancel"));
     return file.open(QIODevice::WriteOnly);

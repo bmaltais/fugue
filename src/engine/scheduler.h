@@ -147,6 +147,13 @@ struct RunOptions {
     // The off-machine provider instances (remote_consent.h) the person has allowed, by name. A node that would run on another
     // one fails with consent_needed before anything is sent (8.2, #404).
     QSet<QString> remoteAllowed;
+    // The provider instances whose monthly budget (`monthly_budget_usd`, engine/spend_ledger.h, #403 part 4) the person said this run may go
+    // past: a node that would take a service over its budget, or that cannot be priced while a budget is set, is refused at the node with
+    // `budget_exceeded` or `budget_unpriced` before anything is sent unless its instance is here. `fugue run --over-budget <instance>` and the
+    // window's "Run anyway" fill it, for that run alone.
+    QSet<QString> overBudget;
+    // The spend ledger's file (engine/spend_ledger.h); empty: the state folder's own. Tests.
+    QString spendPath;
     // For a run in the lane of one provider instance (engine/run_lane.h, spec 9.8): the instance's name. The run holds no lock of the local
     // GPU, so a node that would use it, or run on another instance, ends in an error (`placed_elsewhere`) before it runs and is never
     // sent elsewhere: a provider node whose instance is another, and a node that declares `needs.gpu`. A cached result is served as ever

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <new>
 #include <tuple>
@@ -27,6 +28,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "engine/budget_check.h"
 #include "engine/canonical.h"
 #include "engine/cost_estimate.h"
 #include "engine/file_hashes.h"
@@ -37,6 +39,7 @@
 #include "engine/ids.h"
 #include "engine/run_cost.h"
 #include "engine/run_targets.h"
+#include "engine/spend_ledger.h"
 #include "engine/run_times.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
@@ -214,6 +217,15 @@ struct NodeRun {
     std::optional<Link> link;
     CostRecord cost;           // what its paid jobs cost (#403): every item's, and the jobs that failed; not reset when the node is prepared again, a job that was billed stays
     bool costOpen = false;     // a job was sent and has not been recorded yet: run.json counts it as unknown until it is, so a run closed from outside says "at least"
+    // The part of the month's budget this node holds (#403 part 4): taken when it is placed to run (missed), settled when it ends. `before` is
+    // its cost then, because a node prepared again keeps what the earlier jobs cost in `cost`.
+    struct BudgetHold {
+        QString token;
+        QString instance;
+        NanoUsd reserved = 0;
+        CostRecord before;
+    };
+    std::optional<BudgetHold> budget;
     double jobSeconds = 0;     // the sum of its jobs' own times on the worker (`stats.seconds`), when every job gave one (#603)
     bool jobSecondsMissing = false; // a job of it gave none (an older helper, or another kind of provider)
     bool sentEarly = false; // its job was sent before the node's own start and not dropped: its time from that start is not the job's (#603)
@@ -436,6 +448,8 @@ public:
         if (!m_finished)
             cancelJobs();
         m_pool.waitForDone();
+        for (NodeRun &n : m_nodes) // a run destroyed before its end: what it held of a budget is settled by what was sent
+            settleBudget(n);
     }
 
     std::function<void(const QJsonObject &)> onEvent;
@@ -2190,7 +2204,98 @@ private:
             error.node = n.path;
             return fail(n, error);
         }
+        // The month's budget of the service (#403 part 4): the last line, after the cache and the consent. The job's estimate is held against it under
+        // the ledger's lock, so two runs of two processes cannot both pass a budget that has room for one. The window and `fugue run` check before.
+        if (const std::optional<Error> over = reserveBudget(n))
+            return fail(n, *over);
         n.phase = Phase::Ready;
+    }
+
+    // What the node would send, worked out from the values it has now (costOfNodeItem): the items that would run, each by itself. `unpriced`:
+    // an item has no figure, so nothing can be said of what it adds.
+    struct NodeFigure {
+        NanoUsd nano = 0;
+        bool unpriced = false;
+        bool atLeast = false;
+    };
+    NodeFigure figureOf(const NodeRun &n) const {
+        NodeFigure figure;
+        const auto add = [&](const Values &inputs) {
+            const JobCost job = costOfNodeItem(n.selection->model, *n.type, inputs);
+            if (!job.nano) {
+                figure.unpriced = true;
+                return;
+            }
+            figure.atLeast = figure.atLeast || job.inputsUnpriced;
+            figure.nano = *job.nano > std::numeric_limits<NanoUsd>::max() - figure.nano ? std::numeric_limits<NanoUsd>::max() : figure.nano + *job.nano;
+        };
+        if (!n.mapped) {
+            add(n.inputs);
+            return figure;
+        }
+        for (const ItemRun &item : n.items)
+            if (item.state == ItemState::Pending)
+                add(item.inputs);
+        return figure;
+    }
+
+    // Takes the part of the instance's monthly budget the node's jobs will use: nothing for a node that bills nothing here. An error when the
+    // budget has no room (budget_exceeded), when a job's price is not known and a budget is set (budget_unpriced), or when the ledger cannot be
+    // used while one is set; `RunOptions::overBudget` (the person said yes, for this run) lets a service go past. A node of a service with no
+    // budget is held too (never refused), so what a budget set later counts is what was spent.
+    std::optional<Error> reserveBudget(NodeRun &n) {
+        if (!n.selection || n.instance < 0 || !n.providerKernel || !bills(n))
+            return std::nullopt;
+        const ProviderInstance &instance = m_providers.at(n.instance).instance;
+        const std::optional<NanoUsd> budget = monthlyBudget(instance);
+        const bool allowed = m_options.overBudget.contains(instance.name);
+        const NodeFigure figure = figureOf(n);
+        if (budget && figure.unpriced && !allowed)
+            return budgetUnpricedError(instance.name, *budget, {n.path});
+        SpendLedger ledger(m_options.spendPath.isEmpty() ? SpendLedger::defaultPath() : m_options.spendPath, m_env.clock);
+        const Result<SpendLedger::Reserved> reserved = ledger.reserve(instance.name, figure.nano, budget, allowed, m_folder ? m_folder->id() : QString());
+        if (!reserved) {
+            if (!budget || allowed)
+                return std::nullopt; // nothing to keep to: the job goes untracked
+            Error error = reserved.errors().first();
+            error.message = QStringLiteral("%1 has a monthly budget, and the ledger that keeps it cannot be used: %2").arg(instance.name, error.message);
+            return error;
+        }
+        if (!reserved->granted) {
+            BudgetFigure over;
+            over.instance = instance.name;
+            over.budget = *budget;
+            over.spend = reserved->now;
+            over.estimate = figure.nano;
+            over.nodes = 1;
+            over.atLeast = figure.atLeast;
+            over.unpriced = figure.unpriced;
+            return budgetExceededError(over, n.path);
+        }
+        n.budget = NodeRun::BudgetHold{reserved->token, instance.name, figure.nano, n.cost};
+        return std::nullopt;
+    }
+
+    // The node has ended (or the run was dropped): its reservation becomes what its jobs cost. Nothing sent releases it; a priced job keeps
+    // its record's figure; a job whose cost nobody knows (it failed or was cancelled after it was sent, or its model has no price) keeps the
+    // reservation, if that is more, so a budget is never held back by guessing low.
+    void settleBudget(NodeRun &n) {
+        if (!n.budget)
+            return;
+        const NodeRun::BudgetHold hold = *n.budget;
+        n.budget.reset();
+        const bool sent = n.costOpen || n.cost.priced + n.cost.unpriced > hold.before.priced + hold.before.unpriced;
+        NanoUsd keep = 0;
+        bool unknown = false;
+        if (sent) {
+            keep = std::max<NanoUsd>(0, n.cost.nano - hold.before.nano);
+            if (n.costOpen || n.cost.unpriced > hold.before.unpriced) {
+                keep = std::max(keep, hold.reserved);
+                unknown = true;
+            }
+        }
+        SpendLedger ledger(m_options.spendPath.isEmpty() ? SpendLedger::defaultPath() : m_options.spendPath, m_env.clock);
+        ledger.settle(hold.token, keep, unknown);
     }
 
     // The paired host is gone and the cache has nothing for the node: its error, as a run reports it, or as a warning under validate.
@@ -3122,6 +3227,7 @@ private:
             return failed(n, stored.error());
         dropLink(n, true); // what is left of the early jobs of its items is not wanted
         release(n);
+        settleBudget(n);
         n.phase = Phase::Finished;
         n.state = NodeState::Cached;
         n.outputs = stored.value();
@@ -3529,6 +3635,7 @@ private:
             }
         }
         release(n);
+        settleBudget(n);
         n.phase = Phase::Finished;
         n.state = NodeState::Cached;
         n.outputs = stored.value();
@@ -3717,6 +3824,7 @@ private:
         for (int i = 0; i < n.items.size(); ++i)
             if (n.items.at(i).state == ItemState::Pending)
                 n.items[i].state = i == error.item ? ItemState::Error : ItemState::NotRun;
+        settleBudget(n);
         n.phase = Phase::Finished;
         n.state = NodeState::Error;
         n.error = error;
@@ -3730,6 +3838,7 @@ private:
         for (ItemRun &item : n.items)
             if (item.state == ItemState::Pending)
                 item.state = ItemState::NotRun;
+        settleBudget(n);
         n.phase = Phase::Finished;
         n.state = NodeState::Skipped;
         n.reason = reason;
