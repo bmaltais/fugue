@@ -1038,6 +1038,16 @@ private slots:
         QTest::mouseMove(r.app.window, QPoint(500, 540));
         const auto shot = [&](const QString &what) { QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/budget-%2-%3.png").arg(out, what, name))); };
         shot("a-toolbar-near");
+        // The run toolbar alone, to see it mirrored right to left: the grip at the right, then the batch, Run, its menu, the readouts, Cancel and the queue.
+        {
+            QQuickItem *bar = r.itemNamed("runToolbar");
+            QVERIFY(bar);
+            QQuickItem *surface = qvariant_cast<QQuickItem *>(bar->property("surface"));
+            QVERIFY(surface);
+            const QRect area = surface->mapRectToScene(QRectF(0, 0, surface->width(), surface->height())).toAlignedRect().adjusted(-14, -14, 14, 18);
+            QVERIFY(test_support::grab(r.app.window).copy(area).scaled(area.size() * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        .save(QStringLiteral("%1/budget-e-run-toolbar-%2.png").arg(out, name)));
+        }
         r.spendBefore(0.03); // a month with three cents spent already: this run would make it 7 of 5
         r.write("g0", "prompt", "a dog"); // an edit: the check again
         QTRY_COMPARE_WITH_TIMEOUT(r.figure(), QStringLiteral("$0.04 · over budget"), 8000);
@@ -1048,6 +1058,16 @@ private slots:
         QTest::qWait(600);
         shot("c-question");
         r.runs->answerBudget(false);
+        QTRY_VERIFY(!r.runs->busy());
+        // Three runs of one click ask once, and the question says what they cost together.
+        r.runs->setBatch(3);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!r.runs->budgetQuestion().isEmpty());
+        QTRY_COMPARE(r.service->askedRuns(), 3);
+        QTest::qWait(600);
+        shot("d-question-batch");
+        r.runs->answerBudget(false);
+        QTRY_VERIFY(!r.runs->busy());
     }
 };
 
