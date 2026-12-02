@@ -94,7 +94,7 @@ void CanvasActions::setHistoryPath(const QString &path) {
 void CanvasActions::setSettingsPath(const QString &path) { m_settingsPath = path; }
 
 int CanvasActions::runNumber() const {
-    return busy() ? std::min(int(m_order.size()), int(m_order.size() - m_runs.size()) + 1) : 0;
+    return busy() ? m_before + std::min(int(m_order.size()), int(m_order.size() - m_runs.size()) + 1) : 0;
 }
 
 bool CanvasActions::downloading() const {
@@ -258,6 +258,8 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
         return refuse(tr("Generate is already running: wait for it, or Cancel it."));
     setError({}, {});
     m_notice.clear();
+    m_roundPlan = {};
+    m_before = m_ahead = 0;
     const QString canvasId = request.value("canvas").toString();
     if (canvasId.isEmpty())
         return refuse(tr("Open a canvas first."));
@@ -376,24 +378,15 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
         requests << run;
     }
     const QStringList started = launch(requests, models, found);
-    for (qsizetype i = 0; i < started.size(); ++i) {
-        const QString &runId = started.at(i);
-        const Document &bound = plan->runs.at(i);
-        m_runs << runId;
-        if (plan->rect) {
-            // Where a step picture of this run goes: the Region's context box (the selection grown by padding, raised for the
-            // feather, kept in the canvas), and the selection inside it.
-            const Node &regionNode = bound.graph.nodes[chosen->graph.region];
-            const auto literal = [&](const char *name) { return regionNode.inputs.value(QLatin1String(name)).literal().toInt(); };
-            const canvas::RouteRect &sel = *plan->rect;
-            const auto box = region::contextOf(sel.x, sel.y, sel.width, sel.height, literal("padding"), plan->width, plan->height, literal("feather"));
-            const int left = std::max(box.x, sel.x), top = std::max(box.y, sel.y);
-            const int right = std::min(box.x + box.width, sel.x + sel.width), bottom = std::min(box.y + box.height, sel.y + sel.height);
-            const auto map = [](int x, int y, int w, int h) { return QVariantMap{{"x", x}, {"y", y}, {"width", w}, {"height", h}}; };
-            if (right > left && bottom > top)
-                m_liveRects.insert(runId, LiveRect{map(box.x, box.y, box.width, box.height), map(left, top, right - left, bottom - top)});
-        }
-    }
+    // The rounds after this one (an Expand that grows a side by more than about half): planned from this request, one after the other.
+    m_roundPlan = *plan;
+    m_roundAction = id;
+    m_roundRequest = act;
+    m_roundRequest.models = nullptr; // it held this call's locals; the next round is not asked again
+    m_roundModels = models;
+    m_before = 0;
+    m_ahead = plan->later.isEmpty() ? 0 : int(plan->later.size()) - 1 + (action.input(QStringLiteral("seed")) ? std::clamp(act.count, 1, canvas::maxActVariations) : 1);
+    trackRuns(*chosen, *plan, started);
     m_order = started;
     m_canvas = canvasId;
     m_action = id;
@@ -405,6 +398,61 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
     emit stateChanged();
     emit progressChanged();
     return {{"ok", true}, {"run", started.first()}, {"runs", started}, {"action", id}};
+}
+
+// The runs of a round: the ones that wait or go, and where a step picture of each belongs (the Region's context box and the selection in it).
+void CanvasActions::trackRuns(const Entry &chosen, const canvas::ActPlan &plan, const QStringList &started) {
+    for (qsizetype i = 0; i < started.size(); ++i) {
+        const QString &runId = started.at(i);
+        const Document &bound = plan.runs.at(i);
+        m_runs << runId;
+        if (plan.rect) {
+            // Where a step picture of this run goes: the Region's context box (the selection grown by padding, raised for the
+            // feather, kept in the canvas), and the selection inside it.
+            const Node &regionNode = bound.graph.nodes[chosen.graph.region];
+            const auto literal = [&](const char *name) { return regionNode.inputs.value(QLatin1String(name)).literal().toInt(); };
+            const canvas::RouteRect &sel = *plan.rect;
+            const auto box = region::contextOf(sel.x, sel.y, sel.width, sel.height, literal("padding"), plan.width, plan.height, literal("feather"));
+            const int left = std::max(box.x, sel.x), top = std::max(box.y, sel.y);
+            const int right = std::min(box.x + box.width, sel.x + sel.width), bottom = std::min(box.y + box.height, sel.y + sel.height);
+            const auto map = [](int x, int y, int w, int h) { return QVariantMap{{"x", x}, {"y", y}, {"width", w}, {"height", h}}; };
+            if (right > left && bottom > top)
+                m_liveRects.insert(runId, LiveRect{map(box.x, box.y, box.width, box.height), map(left, top, right - left, bottom - top)});
+        }
+    }
+}
+
+// The round that follows the one that just ended ok: planned on the head its Write left, queued at once, so the bar never sees an idle moment
+// between two rounds. When it cannot be planned the whole growth goes back (planNextRound) and the bar says why.
+void CanvasActions::nextRound() {
+    const Entry *chosen = entry(m_roundAction);
+    const Result<canvas::ActPlan> next = chosen ? canvas::planNextRound(*chosen, m_roundRequest, m_roundPlan)
+                                                : Result<canvas::ActPlan>(makeError(QStringLiteral("action_invalid"), tr("%1 is not there any more.").arg(m_actionName)));
+    if (!next) {
+        // planNextRound took the growth back when it could; the head is the one before the first round when it did.
+        const Result<canvas::CanvasInfo> now = canvas::CanvasStore::forSession().info(m_roundPlan.canvas);
+        const bool back = now && now->head == m_roundPlan.base;
+        setError(next.error().message + (back ? QLatin1Char(' ') + canvas::growthTakenBack(m_actionName, false) : QString()), next.error().code);
+        m_roundPlan = {};
+        return;
+    }
+    m_before += int(m_order.size());
+    m_ahead = std::max(0, m_ahead - int(next->runs.size()));
+    m_roundPlan = *next;
+    m_outcome = canvas::ActOutcome(chosen->graph, *next, m_actionName);
+    QList<RunRequest> requests;
+    for (const Document &bound : next->runs) {
+        RunRequest run;
+        run.document = bound;
+        run.workflow = chosen->file;
+        requests << run;
+    }
+    const RunModels found = m_workflows ? m_workflows->modelsForRun(m_roundModels) : RunModels();
+    const QStringList started = launch(requests, m_roundModels, found);
+    trackRuns(*chosen, *next, started);
+    m_order = started;
+    m_lastRun = started.last();
+    m_progress = -1;
 }
 
 Result<canvas::BatchAction> CanvasActions::batchAction(const QString &id) const {
@@ -570,9 +618,19 @@ void CanvasActions::endRun(const QString &run, const QString &status) {
         setError(end.error->message, end.error->code, cannotRunNow(end.error->code) ? m_action : QString());
     if (status != QLatin1String("ok") && status != QLatin1String("cancelled"))
         cancel(); // the rest of a Count N would fail the same way: one Generate ends as one
-    if (m_runs.isEmpty()) // the last run of this Generate ended
-        if (const QString back = m_outcome.finish(); !back.isEmpty())
+    if (m_runs.isEmpty()) { // the last run of this Generate (or of a round of it) ended
+        const QString back = m_outcome.finish();
+        if (!back.isEmpty())
             m_notice = back;
+        const bool landed = status == QLatin1String("ok") && !end.error;
+        if (landed && !m_roundPlan.later.isEmpty()) {
+            nextRound();
+        } else {
+            if (!landed && !m_roundPlan.later.isEmpty() && back.isEmpty() && canvas::takeBackGrowth(m_roundPlan))
+                m_notice = canvas::growthTakenBack(m_actionName, status == QLatin1String("cancelled")); // its result was not placed: the rounds go back too
+            m_roundPlan = {};
+        }
+    }
     emit stateChanged();
     emit progressChanged();
     emit finished(run, status);

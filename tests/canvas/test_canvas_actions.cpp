@@ -327,6 +327,67 @@ private slots:
         QVERIFY(head() != before);
     }
 
+    // A growth in rounds (#847): a side that grows by more than about half the picture is rounds, one after the other, and the person sees one
+    // growth: the bar is busy from the first to the last, the count says "n of m", and a round that fails or is cancelled takes back every round.
+    void aGrowthInRoundsIsOneGrowthThatGoesBackWhole() {
+        Rig r;
+        QByteArray expand = kTestFill;
+        expand.replace("\"selection\": \"required\"", "\"selection\": \"bounds\"").replace("Test fill", "Test expand");
+        r.addTemplate("lib-expand", expand);
+        const QVariantMap request{{"action", "lib-expand"}, {"canvas", m_canvas}, {"revision", head()}, {"prompt", "more sky"},
+                                  {"expand", QVariantMap{{"margins", QVariantMap{{"right", 256}}}}}}; // 256 px on a 256 px picture: two rounds of 128
+        const auto width = [&] { return store().tree(store().revision(m_canvas, head())->tree)->width; };
+        const auto growths = [&] {
+            int n = 0;
+            for (const auto &revision : store().log(m_canvas).value())
+                n += revision.producer.startsWith("action:") ? 1 : 0;
+            return n;
+        };
+        // It goes through: round one lands, round two is planned on what it left.
+        QString before = head();
+        QVERIFY2(r.actions->generate(request).value("ok").toBool(), qPrintable(r.actions->error()));
+        QCOMPARE(width(), 384);
+        QCOMPARE(r.actions->runTotal(), 2);
+        QCOMPARE(r.actions->runNumber(), 1);
+        QTRY_COMPARE(r.jobs().size(), 1);
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().last(), {{"image.png", png(384, 256)}}); });
+        QTRY_COMPARE(width(), 512);
+        QVERIFY(r.actions->busy()); // never idle between two rounds
+        QCOMPARE(r.actions->runNumber(), 2);
+        QTRY_COMPARE(r.jobs().size(), 2);
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().last(), {{"image.png", png(512, 256)}}); });
+        QTRY_VERIFY(!r.actions->busy());
+        QVERIFY2(r.actions->error().isEmpty() && r.actions->notice().isEmpty(), qPrintable(r.actions->error() + " | " + r.actions->notice()));
+        QCOMPARE(width(), 512);
+        QCOMPARE(growths(), 2);
+        QVERIFY(r.actions->notice().isEmpty());
+        QVERIFY(r.actions->error().isEmpty());
+
+        // Round two fails (or is cancelled): the canvas is as it was before round one.
+        for (int step = 0; step < 4; ++step) // the person undoes the four revisions of the first growth: the canvas as it was
+            QVERIFY(store().undo(m_canvas, head())->moved);
+        QCOMPARE(width(), 256);
+        for (const bool cancel : {true, false}) {
+            before = head();
+            const int jobs = int(r.jobs().size());
+            QVERIFY2(r.actions->generate({{"action", "lib-expand"}, {"canvas", m_canvas}, {"revision", before}, {"prompt", "more sky"},
+                                          {"expand", QVariantMap{{"margins", QVariantMap{{"right", 256}}}}}}).value("ok").toBool(), qPrintable(r.actions->error()));
+            QTRY_COMPARE(r.jobs().size(), jobs + 1);
+            r.onFake([&](FakeProvider &f) { f.finish(f.jobs().last(), {{"image.png", png(384, 256)}}); });
+            QTRY_COMPARE(width(), 512);
+            QTRY_COMPARE(r.jobs().size(), jobs + 2);
+            if (cancel)
+                r.actions->cancel();
+            else
+                r.onFake([&](FakeProvider &f) { f.fail(f.jobs().last(), makeError("out_of_memory", "CUDA out of memory.")); });
+            QTRY_VERIFY(!r.actions->busy());
+            QCOMPARE(head(), before); // round one's growth and its Write went back too
+            QCOMPARE(width(), 256);
+            QVERIFY2(r.actions->notice().startsWith("The canvas is back to its size"), qPrintable(r.actions->notice()));
+            QVERIFY(r.actions->notice().contains(cancel ? "was cancelled" : "did not finish"));
+        }
+    }
+
     // The Advanced popover (slice 4): the rows are the block's inputs the bar has no field for; a value set through the form's
     // widgets, or a choice's word, is remembered per action and root and is what the next Generate's run gets.
     void theAdvancedPopoverListsTheBoundInputsAndRemembersTheirValues() {

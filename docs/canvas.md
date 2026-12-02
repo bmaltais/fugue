@@ -32,6 +32,7 @@ fugue canvas batch generative-fill photos results --prompt "a red hat"   # an ac
 fugue canvas actions                               # the task bar's actions, with the models and pack each needs
 fugue canvas act canvas-0123456789ab generative-fill --rect 100,80,512,512 --prompt "a red hat" --wait   # the bar's Generate, headless
 fugue canvas act canvas-0123456789ab expand --expand right --percent 25 --count 3 --wait
+fugue canvas act canvas-0123456789ab expand --ratio 16:9 --wait   # grow to a shape (a big jump is rounds); --margins 128,0,128,0 on several sides
 fugue canvas list                                  # the canvases, newest first
 fugue canvas candidates canvas-0123456789ab        # revisions nobody points at (scripts)
 fugue canvas diff canvas-0123456789ab@sha256:ab12cd34   # what a revision changed, against its parent
@@ -261,7 +262,7 @@ per picture (one JSON event per line with `--json`). Its exit code is 1 when any
 `fugue canvas act <canvas> <action>` runs ONE action on a canvas exactly as the task bar's Generate does, without a window: the same
 code binds the canvas, the head, the selection (`--rect x,y,w,h`, or `--selection mask.png`, white is selected, kept by content in
 the store as the lasso's is, or the hash of one it holds), the prompt and seed, the layer an action works on (`--layer`), Count (`--count 3`: three layers, the
-first visible, the others hidden), Expand (`--expand right --percent 25`: the canvas grows by one revision, then the strip is written)
+first visible, the others hidden), Expand (`--expand right --percent 25`: the canvas grows by one revision, then the strip is written; `--ratio 16:9 [--orientation portrait]` or `--margins 128,0,128,0` grow it to a shape or on several sides, in rounds when a side grows by over about half, which needs `--wait`)
 and any Advanced input (`--set steps=8`, `--set strength=Light`, `--set model=RealESRGAN_x4plus.safetensors`: a model by its file name, found in the
 model folders and hashed once like the picker's pick, or a whole resource handle; a name no folder has is a plain `usage` error listing the names). Without `--wait` the runs are queued and the command returns; with
 `--wait` it blocks, prints progress on stderr (Ctrl+C cancels the runs), and says the new head and the new layers (or, for Upscale,
@@ -587,13 +588,21 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   blurred into the surroundings first and at least 128 px of them in view. For hard removals a LaMa pack
   ([Remove Object](../examples/packs/io.github.bmaltais.fugue-remove-object)) can do that first fill.
 - **Expand** grows the canvas, then continues the picture into the new border. It needs no selection: the bar shows a
-  **Grow the canvas** row with the side (Left, Right, Top or Bottom) and how much (25% or 50% of the picture's size on that
-  side). Generate first grows the canvas (one step in History, Undo takes it back; the new area is pre-filled from the edge
-  pixels as a layer called "Expanded area") and then fills the new strip plus 32 px of the old picture, with 256 px of the
-  picture beside it in view. One side per run; the prompt is optional (a description of the whole scene helps). If the run
-  fails or is cancelled the growth is taken back (the head moves back to the revision before it, as Undo does, and the bar says
-  "The canvas is back to its size: Expand was cancelled."; Redo brings the growth back). When the canvas changed meanwhile (a
-  variation of Count landed, you edited it) it is left as it is. `fugue canvas act` does the same and says so in its error.
+  **Grow the canvas** row: how the canvas grows, **One side** (Left, Right, Top or Bottom, and how much, 25% or 50% of the
+  picture's size on that side) or **to a shape**, Original, 1:1, 5:4, 4:3, 3:2 or 16:9. A shape grows the shorter axis on both
+  sides, half each (in multiples of 16), so the picture is centred; 5:4, 4:3, 3:2 and 16:9 have a second button, **Landscape** or
+  **Portrait** (16:9 turned round is 9:16); Original, and a picture that already has the shape, grow a quarter more on every side.
+  Generate first grows the canvas (one step in History, Undo takes it back; the new area is pre-filled from the edge
+  pixels as a layer called "Expanded area") and then fills the new border plus 32 px of the old picture, with 256 px of the
+  picture beside it in view; on several sides the redrawn part is the whole ring of new border at once (a mask selection of it),
+  so the corners are one piece and the old picture stays as it is. The prompt is optional (a description of the whole scene
+  helps). **A big jump is rounds**: no side grows by more than about half the picture's size in a round, so 16:9 from a portrait
+  picture is two rounds (each grows, then fills), the bar says "1 of 2", "2 of 2", and Count makes its variations in the last
+  round. It is one growth: if any round fails or is cancelled the whole growth is taken back (the head moves back to the revision
+  before the first round, as Undo does, and the bar says "The canvas is back to its size: Expand was cancelled."; Redo brings the
+  growth back, a round at a time). When the canvas changed meanwhile (a variation of Count landed, you edited it) it is left as it
+  is. `fugue canvas act` does the same and says so in its error. Nothing crops: a negative margin is refused (a crop is the crop
+  tool's). Measured on FLUX.2 Klein 4B (2026-12-02, 2 pictures, 2 seeds, 16:9 from a portrait picture): one pass per side took about 38 s and left a smeared strip in three of four; one ring in one pass took 9 s but was blurrier (the whole canvas is redrawn at about 1 megapixel); a ring in rounds kept the picture's resolution and gave four clean results in about 20 s.
 
 - **Upscale** makes the whole picture (every visible layer, flattened, as it looks now) 2 or 4 times bigger and puts it on
   a **new canvas** named Upscaled (Upscaled 2 and so on when taken), which then opens; the canvas you came from is not
