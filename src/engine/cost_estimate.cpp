@@ -309,9 +309,13 @@ static bool statesAPrice(const Description &description) {
     return false;
 }
 
-bool billsPerJob(const ProviderInstance &instance, const Description *description) {
+bool mayBillPerJob(const ProviderInstance &instance) {
     static const QStringList own{QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper"), QStringLiteral("ssh"), QStringLiteral("runpod")};
-    if (own.contains(instance.type))
+    return !own.contains(instance.type);
+}
+
+bool billsPerJob(const ProviderInstance &instance, const Description *description) {
+    if (!mayBillPerJob(instance))
         return false;
     return placementOf(instance) == Placement::OffMachine || (description && statesAPrice(*description));
 }
@@ -380,6 +384,9 @@ CostEstimate estimateCost(const CompiledGraph &graph, const GraphCheck &check, c
             continue;
         }
         ++estimate.nodes;
+        estimate.instanceOf.insert(path, route->instance);
+        if (!estimate.services.contains(route->instance))
+            estimate.services << route->instance;
         const CompiledNode &node = graph.nodes.value(path);
         const NodeType *type = registry.nodeType(node.type);
         const OfferedModel *model = !type || place == described.cend() || route->model.isEmpty() ? nullptr : findModel(*place, type->capabilities.toArray(), route->model);
@@ -456,10 +463,59 @@ CostEstimate estimateCost(const CompiledGraph &graph, const GraphCheck &check, c
         if (i128(estimate.nano) + sum > std::numeric_limits<NanoUsd>::max() && !estimate.partial.contains(path))
             estimate.partial << path;
         estimate.approximate = estimate.approximate || price.approximate;
+        if (price.approximate)
+            estimate.approximateIn << path;
         estimate.nano = held(i128(estimate.nano) + sum);
         estimate.perNode.insert(path, held(sum));
     }
     return estimate;
+}
+
+CostEstimate CostEstimate::ofService(const QString &instance) const {
+    CostEstimate own;
+    const auto here = [&](const QString &path) { return instanceOf.value(path) == instance; };
+    const auto keep = [&](const QStringList &paths) {
+        QStringList kept;
+        for (const QString &path : paths)
+            if (here(path))
+                kept << path;
+        return kept;
+    };
+    for (auto it = instanceOf.cbegin(); it != instanceOf.cend(); ++it)
+        if (it.value() == instance) {
+            ++own.nodes;
+            own.instanceOf.insert(it.key(), it.value());
+        }
+    for (auto it = perNode.cbegin(); it != perNode.cend(); ++it)
+        if (here(it.key())) {
+            ++own.known;
+            own.perNode.insert(it.key(), it.value());
+            own.nano = own.nano > std::numeric_limits<NanoUsd>::max() - it.value() ? std::numeric_limits<NanoUsd>::max() : own.nano + it.value();
+        }
+    own.services = QStringList{instance};
+    own.unknown = keep(unknown);
+    own.uncounted = keep(uncounted);
+    own.partial = keep(partial);
+    own.inputsUnpriced = keep(inputsUnpriced);
+    own.approximateIn = keep(approximateIn);
+    own.approximate = !own.approximateIn.isEmpty();
+    for (auto it = refused.cbegin(); it != refused.cend(); ++it)
+        if (here(it.key()))
+            own.refused.insert(it.key(), it.value());
+    return own;
+}
+
+QString CostEstimate::kind() const {
+    if (nodes == 0)
+        return QStringLiteral("none");
+    if (known == 0)
+        return QStringLiteral("unknown");
+    return atLeast() ? QStringLiteral("at_least") : approximate ? QStringLiteral("about") : QStringLiteral("exact");
+}
+
+QString CostEstimate::amount() const {
+    const QString how = kind();
+    return how == QLatin1String("none") || how == QLatin1String("unknown") ? QString() : roughAmount(nano, how != QLatin1String("at_least"));
 }
 
 QJsonObject CostEstimate::toJson() const {
@@ -468,7 +524,21 @@ QJsonObject CostEstimate::toJson() const {
         each.insert(it.key(), double(it.value()) / double(kNanoPerUsd));
     for (auto it = refused.cbegin(); it != refused.cend(); ++it)
         why.insert(it.key(), it.value());
+    QJsonArray perService;
+    for (const QString &name : services) {
+        const CostEstimate own = ofService(name);
+        perService.append(QJsonObject{{"name", name},
+                                      {"usd", double(own.nano) / double(kNanoPerUsd)},
+                                      {"kind", own.kind()},
+                                      {"amount", own.amount()},
+                                      {"nodes", own.nodes},
+                                      {"known", own.known},
+                                      {"at_least", own.atLeast()},
+                                      {"approximate", own.approximate}});
+    }
     return QJsonObject{{"usd", double(nano) / double(kNanoPerUsd)},
+                       {"kind", kind()},
+                       {"amount", amount()},
                        {"nodes", nodes},
                        {"known", known},
                        {"cached", cached},
@@ -479,17 +549,19 @@ QJsonObject CostEstimate::toJson() const {
                        {"partial", QJsonArray::fromStringList(partial)},
                        {"inputs_unpriced", QJsonArray::fromStringList(inputsUnpriced)},
                        {"refused", why},
-                       {"node_usd", each}};
+                       {"node_usd", each},
+                       {"services", perService}};
 }
 
 QString CostEstimate::line() const {
-    if (nodes == 0)
+    const QString how = kind();
+    if (how == QLatin1String("none"))
         return QStringLiteral("nothing to pay: every paid node is cached");
-    if (known == 0)
+    if (how == QLatin1String("unknown"))
         return QStringLiteral("unknown: %1 cannot be priced").arg(unknown.size() == 1 ? QStringLiteral("1 node") : QStringLiteral("%1 nodes").arg(unknown.size()));
-    if (atLeast())
-        return QStringLiteral("at least ") + roughAmount(nano, false);
-    return (approximate ? QStringLiteral("about ") : QString()) + roughAmount(nano, true);
+    if (how == QLatin1String("at_least"))
+        return QStringLiteral("at least ") + amount();
+    return (how == QLatin1String("about") ? QStringLiteral("about ") : QString()) + amount();
 }
 
 } // namespace fugue

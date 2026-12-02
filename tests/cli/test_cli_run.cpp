@@ -231,6 +231,19 @@ class TestCliRun : public QObject {
                             UsedBy{"/w/seed.fugue", "s"}, hashes).ok());
     }
 
+    // The toy provider module (priced $0.02 an image, tests/provider_module_support) installed as the instance "Cloud", at `address`: one
+    // out there, or, empty, one that runs on this computer.
+    void installToyModule(const QString &address) {
+        m_dataHome = path("data");
+        const QString module = m_dataHome + "/fugue/providers/io.example.toy";
+        QDir().mkpath(module);
+        QVERIFY(QFile::copy(fugueFakeModuleProvider(), module + "/toy"));
+        QFile(module + "/toy").setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        write(module + "/provider.json", "{\"manifest\": 1, \"id\": \"io.example.toy\", \"version\": \"0.1.0\", \"name\": \"Toy\", \"transport\": \"stdio\", \"start\": {\"command\": [\"./toy\", \"--stdio\"]}, \"capabilities\": [\"image.generate\"]}");
+        write(path("config/fugue/providers.json"),
+              QStringLiteral("{\"providers\": [{\"name\": \"Cloud\", \"type\": \"io.example.toy\"%1}]}").arg(address.isEmpty() ? QString() : QStringLiteral(", \"address\": \"%1\"").arg(address)).toUtf8());
+    }
+
 private slots:
     void init() {
         delete m_dir;
@@ -692,14 +705,7 @@ private slots:
     // 8.2, #404: a run that would send data to a service off this machine is refused with consent_needed, before a worker is
     // started, unless the person allowed it earlier or `--allow-remote <instance>` says so for this run.
     void aRunToAnOffMachineServiceNeedsTheYes() {
-        m_dataHome = path("data");
-        const QString module = m_dataHome + "/fugue/providers/io.example.toy";
-        QDir().mkpath(module);
-        QVERIFY(QFile::copy(fugueFakeModuleProvider(), module + "/toy"));
-        QFile(module + "/toy").setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        write(module + "/provider.json", "{\"manifest\": 1, \"id\": \"io.example.toy\", \"version\": \"0.1.0\", \"name\": \"Toy\", \"transport\": \"stdio\", \"start\": {\"command\": [\"./toy\", \"--stdio\"]}, \"capabilities\": [\"image.generate\"]}");
-        write(path("config/fugue/providers.json"),
-              "{\"providers\": [{\"name\": \"Cloud\", \"type\": \"io.example.toy\", \"address\": \"https://cloud.example.com/v1\"}]}");
+        installToyModule("https://cloud.example.com/v1");
 
         const Outcome refused = fugue({"run", path("gen.fugue"), "--json"});
         QCOMPARE(refused.exitCode, 1);
@@ -726,14 +732,7 @@ private slots:
     // #403, spec 8.12: `run --json` says what the run will cost, and the run records what it did cost: in run.json, run.done and `runs result`.
     // The toy provider module is priced $0.02 an image; nothing here reaches a network.
     void aRunSaysWhatItWillCostAndThenRecordsWhatItCost() {
-        m_dataHome = path("data");
-        const QString module = m_dataHome + "/fugue/providers/io.example.toy";
-        QDir().mkpath(module);
-        QVERIFY(QFile::copy(fugueFakeModuleProvider(), module + "/toy"));
-        QFile(module + "/toy").setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        write(module + "/provider.json", "{\"manifest\": 1, \"id\": \"io.example.toy\", \"version\": \"0.1.0\", \"name\": \"Toy\", \"transport\": \"stdio\", \"start\": {\"command\": [\"./toy\", \"--stdio\"]}, \"capabilities\": [\"image.generate\"]}");
-        write(path("config/fugue/providers.json"),
-              "{\"providers\": [{\"name\": \"Cloud\", \"type\": \"io.example.toy\", \"address\": \"https://cloud.example.com/v1\"}]}");
+        installToyModule("https://cloud.example.com/v1");
         write(path("paid.fugue"),
               "{\"fugue\": 1, \"graph\": {\"nodes\": {\"g\": {\"type\": \"fugue/generate-image\", \"version\": \"1.1.0\", \"inputs\": {\"prompt\": \"a dot\", \"width\": 64, \"height\": 64,"
               " \"model\": {\"resource\": \"fugue/image-model\", \"name\": \"toy\"}}}, \"out\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"g.image\"}}}}}}");
@@ -761,6 +760,26 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(statusOf(again), QString("ok"), 90000);
         QVERIFY(!RunFolder::open(runsRoot(), again)->state().contains("cost"));
         QVERIFY(!fugue({"runs", "result", again, "--json"}, fugueBinary()).data().contains("cost"));
+    }
+
+    // #403 part 3: a priced module that runs on this computer (no address) has no consent to ask, and was never estimated before the run: the check is
+    // made for the figure alone, so `run --json` says what it will cost. Its figure is the recorded one's.
+    void aPricedModuleOnThisComputerIsEstimatedToo() {
+        installToyModule(QString());
+        write(path("paid.fugue"),
+              "{\"fugue\": 1, \"graph\": {\"nodes\": {\"g\": {\"type\": \"fugue/generate-image\", \"version\": \"1.1.0\", \"inputs\": {\"prompt\": \"a dot\", \"width\": 64, \"height\": 64,"
+              " \"model\": {\"resource\": \"fugue/image-model\", \"name\": \"toy\"}}}, \"out\": {\"type\": \"fugue/preview\", \"version\": \"1.0.0\", \"inputs\": {\"value\": {\"from\": \"g.image\"}}}}}}");
+        const Outcome started = fugue({"run", path("paid.fugue"), "--json"}, fugueBinary()); // no --allow-remote: nothing leaves this computer
+        QVERIFY2(started.exitCode == 0, started.out.constData());
+        const QJsonObject before = started.data().value("cost").toObject();
+        QVERIFY2(started.data().contains("cost"), started.out.constData());
+        QCOMPARE(before.value("usd").toDouble(), 0.02);
+        QCOMPARE(before.value("kind").toString(), QString("exact"));
+        QCOMPARE(before.value("amount").toString(), QString("$0.02"));
+        QCOMPARE(before.value("services").toArray().at(0).toObject().value("name").toString(), QString("Cloud"));
+        const QString id = started.data().value("run").toString();
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(id), QString("ok"), 90000);
+        QCOMPARE(RunFolder::open(runsRoot(), id)->state().value("cost").toObject().value("usd").toDouble(), before.value("usd").toDouble());
     }
 
     void validateWarnsWhenNoProviderCanServeANode() {

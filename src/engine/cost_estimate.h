@@ -47,6 +47,9 @@ class Registry;
 // models (omarchy, and a host paired with it), a model server at an address, the Fugue helper, an ssh host and RunPod (its own cost row stays)
 // are never in it. `description` is what the instance said of itself; null when it did not answer.
 bool billsPerJob(const ProviderInstance &instance, const Description *description);
+// Whether an instance could be one that bills, before it has said anything of itself: not this computer's own (omarchy, a helper, an ssh host, a
+// model server at an address, RunPod). A cheap precondition for asking describe at all, as a run does that has no service off this machine.
+bool mayBillPerJob(const ProviderInstance &instance);
 
 // What one job cost, once it came back (#403, the record; the estimate before a run is the same sum made from what the check knows): the price
 // applied to what the provider says it used, `used` of the job's result (spec 8.1): the size of the picture it made (`width`, `height`; none: the
@@ -70,6 +73,9 @@ struct CostEstimate {
     int known = 0;                // of those, the ones whose cost could be worked out
     int cached = 0;               // the nodes of a paid service served from the cache
     bool approximate = false;     // a price that went into `nano` is not confirmed on the vendor's page
+    QStringList approximateIn;    // path ids: a node whose price is not confirmed on the vendor's page
+    QMap<QString, QString> instanceOf; // path id -> the instance it is routed to, for each node counted in `nodes`
+    QStringList services;         // those instances, each once, in the order of the graph
     QStringList unknown;          // path ids: no price, or a size or steps the price needs is not known
     QStringList uncounted;        // path ids: the number of items is not known before the run (counted as one)
     QStringList partial;          // path ids: an item of a mapped node could not be priced, or which of its items run is not known and they differ
@@ -82,8 +88,18 @@ struct CostEstimate {
     // `nano` is at least what it says.
     bool atLeast() const { return known < nodes || !uncounted.isEmpty() || !partial.isEmpty() || !inputsUnpriced.isEmpty(); }
 
-    // {"usd", "nodes", "known", "cached", "at_least", "approximate", "unknown", "uncounted", "partial", "inputs_unpriced", "refused": {path id:
-    // words}, "node_usd": {path id: usd}}. `usd` is the integer sum divided once, so the figures do not drift.
+    // The same estimate for the nodes routed to one instance (`services` names them): what that service alone would charge for this
+    // workflow. Its `cached` is not kept.
+    CostEstimate ofService(const QString &instance) const;
+    // Which words say it (the window makes its own, in the person's language): "none" (no paid node would run: nothing to pay), "unknown"
+    // (no node could be priced), "at_least", "about" (a price used is not confirmed) or "exact".
+    QString kind() const;
+    // The figure as `line` shows it, "$0.042": up for "exact" and "about", down for "at_least"; empty for "none" and "unknown".
+    QString amount() const;
+
+    // {"usd", "kind", "amount", "nodes", "known", "cached", "at_least", "approximate", "unknown", "uncounted", "partial", "inputs_unpriced", "refused":
+    // {path id: words}, "node_usd": {path id: usd}, "services": [{"name", "usd", "kind", "amount", "nodes", "known", "at_least", "approximate"}]}.
+    // `usd` is the integer sum divided once, so the figures do not drift.
     QJsonObject toJson() const;
     // "$0.042", "about $0.042", "at least $0.042", "unknown: 2 nodes cannot be priced", "nothing to pay: every paid node is cached".
     QString line() const;

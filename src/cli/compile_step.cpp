@@ -3,6 +3,7 @@
 #include <QFileInfo>
 #include <QHash>
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -284,13 +285,23 @@ Errors remoteConsentProblems(const CompiledGraph &graph, Context &context, const
                              const FetchMissing &fetchMissing) {
     const QList<ProviderInstance> instances = registeredInstances(context.registry);
     const bool offMachine = anyOffMachine(instances);
+    const auto checked = [&] {
+        const Process process(context);
+        RunOptions options;
+        options.workflow = QFileInfo(workflow).absoluteFilePath();
+        return checkGraph(graph, process.environment, options);
+    };
     // A node a person placed on another computer (a pin, or the workflow's Run on) is checked too, as the window's run is (#405).
-    if (!offMachine && !placedElsewhere(graph, instances))
+    if (!offMachine && !placedElsewhere(graph, instances)) {
+        // No consent is asked, but a module on this computer may still charge (it says so in its describe): the estimate is made all the same, and
+        // only when some instance could bill, so a run with nothing but this computer's own providers asks nothing more of them (#403).
+        if (fetchMissing.cost && std::any_of(instances.cbegin(), instances.cend(), mayBillPerJob)) {
+            const GraphCheck made = checked();
+            *fetchMissing.cost = estimateCost(graph, made, context.registry, made.described);
+        }
         return {};
-    const Process process(context);
-    RunOptions options;
-    options.workflow = QFileInfo(workflow).absoluteFilePath();
-    const GraphCheck check = checkGraph(graph, process.environment, options);
+    }
+    const GraphCheck check = checked();
     if (fetchMissing.cost)
         *fetchMissing.cost = estimateCost(graph, check, context.registry, check.described); // #403
     QList<HostModelNeed> lacking;
