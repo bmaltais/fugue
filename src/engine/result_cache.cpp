@@ -250,9 +250,13 @@ ResultCache::Dropped ResultCache::dropMadeWith(const QString &mark) {
             continue;
         }
         ++dropped.frozenKept;
-        Record kept = record;
-        kept.dropped = true;
-        write(kept);
+        // The record as it is on disk now, under the short lock every other change of a record takes (store, lookup): a lookup that read it
+        // before and writes it after would put it back without the flag.
+        const RecordGuard guard(m_root);
+        if (std::optional<Record> kept = read(record.key)) {
+            kept->dropped = true;
+            write(*kept);
+        }
     }
     return dropped; // their blobs go with the next garbage collection, as an evicted record's do
 }

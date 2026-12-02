@@ -14,7 +14,12 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+
+#include <atomic>
+#include <thread>
 
 #include <vips/vips8>
 
@@ -414,6 +419,48 @@ private slots:
         ResultCache looker(w.root, options);
         QVERIFY(looker.lookup(key(1), UsedBy{"/w/b.fugue", "b"}, *w.hashes).has_value()); // served: its files were there when it looked
         QVERIFY(!w.cache->contains(key(1)));
+    }
+
+    // Whether the record's file on disk carries the dropped flag.
+    static bool flagged(const World &w, const QString &key) {
+        return QJsonDocument::fromJson(contents(w.root + "/keys/" + key.mid(QStringLiteral("sha256:").size()) + ".json")).object().value("dropped").toBool();
+    }
+
+    // Marking a frozen record as dropped is a change of a record like any other: it waits for the record lock (records.lock), so a lookup
+    // that holds it while it reads and writes the record cannot write it back without the flag.
+    void markingAFrozenRecordDroppedWaitsForTheRecordLock() {
+        World w = world();
+        QVERIFY(w.cache->store(key(1), "fugue/fake", dataOutput(w, "a", "same-bytes"), w.nodes + "/a", UsedBy{"/w/a.fugue", "a"}, *w.hashes, {"host-file-mark"}).ok());
+        QVERIFY(w.cache->hold(key(1), Holder{"holder", "kept"}));
+        const int lock = ::open(QFile::encodeName(w.root + "/records.lock").constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        QVERIFY(lock >= 0);
+        QCOMPARE(::flock(lock, LOCK_EX), 0); // as a lookup holds it between its read and its write
+        std::atomic<bool> ended{false};
+        ResultCache::Dropped dropped;
+        std::thread drop([&] {
+            ResultCache::Options options;
+            options.clock = [this] { return m_now; };
+            ResultCache other(w.root, options);
+            dropped = other.dropMadeWith("host-file-mark");
+            ended = true;
+        });
+        struct Finish { // a failed check below must not leave the thread running (std::terminate) or the lock held
+            std::thread &thread;
+            int lock;
+            ~Finish() {
+                ::flock(lock, LOCK_UN);
+                if (thread.joinable())
+                    thread.join();
+                ::close(lock);
+            }
+        } finish{drop, lock};
+        QTest::qWait(200); // a state that must stay: the drop is waiting
+        QVERIFY(!ended.load());
+        QVERIFY(!flagged(w, key(1)));
+        ::flock(lock, LOCK_UN);
+        drop.join();
+        QCOMPARE(dropped.frozenKept, 1);
+        QVERIFY(flagged(w, key(1)));
     }
 
     // The marker of an eviction left for later goes wherever the store is brought under its limit: an eviction (the cleaning of
