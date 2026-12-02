@@ -137,6 +137,22 @@ private slots:
     }
 
     // #232: a background fills the first layer, as the New canvas dialog's does.
+    void rmDeletesTheCanvasAndItsFiles() {
+        const QString id = fugue({"canvas", "new", "--json"}).data().value("canvas").toString();
+        const QString head = fugue({"canvas", "show", id, "--json"}).data().value("revision").toString();
+        QVERIFY(QFileInfo(path("home/.local/share/fugue/canvases/canvases/" + id)).isDir());
+        const Outcome refused = fugue({"canvas", "rm", id + "@" + head, "--json"});
+        QVERIFY(refused.exitCode != 0);
+        QCOMPARE(refused.errorCode(), QString("usage"));
+        QVERIFY(QFileInfo(path("home/.local/share/fugue/canvases/canvases/" + id)).isDir());
+        const Outcome removed = fugue({"canvas", "rm", id, "--json"});
+        QVERIFY2(removed.exitCode == 0, removed.out + removed.err);
+        QCOMPARE(removed.data().value("canvas").toString(), id);
+        QVERIFY(!QFileInfo::exists(path("home/.local/share/fugue/canvases/canvases/" + id)));
+        QCOMPARE(fugue({"canvas", "list", "--json"}).data().value("canvases").toArray().size(), 0);
+        QVERIFY(fugue({"canvas", "rm", id, "--json"}).exitCode != 0);
+    }
+
     void newTakesABackground() {
         const Outcome white = fugue({"canvas", "new", "--size", "64x64", "--background", "white", "--json"});
         QVERIFY2(white.exitCode == 0, white.out + white.err);

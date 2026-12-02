@@ -1,4 +1,4 @@
-// `fugue canvas new|import|export|log|show|list|candidates|accept|drop|diff|layer|undo|redo` (spec 13.1, 14.5, epic #206): the canvas revision store
+// `fugue canvas new|import|export|log|show|list|candidates|accept|drop|diff|layer|undo|redo|rm` (spec 13.1, 14.5, epic #206): the canvas revision store
 // from the command line. The work is engine/canvas_store.h's; this reads the arguments and prints.
 // A canvas lives in the session's store (a project's own under FUGUE_HOME); `<canvas>` is its id,
 // `<canvas>@<revision>` a revision of it (a full hash, the start of one, or `head`).
@@ -848,5 +848,17 @@ Reply canvasResize(const Command &command, Context &) {
 
 Reply canvasUndo(const Command &command, Context &) { return headStep(command, false); }
 Reply canvasRedo(const Command &command, Context &) { return headStep(command, true); }
+
+// `fugue canvas rm <id>`: the canvas and everything in it goes, as the Canvas view's delete does (`CanvasStore::remove`).
+Reply canvasRm(const Command &command, Context &) {
+    const Ref ref = parseRef(command.positionals.at(0));
+    if (ref.written)
+        return Reply::failure(usageError(QStringLiteral("rm takes a canvas id, not a revision.")));
+    CanvasStore store = CanvasStore::forSession();
+    const Result<QString> removed = store.remove(ref.canvas);
+    if (!removed)
+        return Reply::failure(removed.errors());
+    return Reply::success(QJsonObject{{"canvas", ref.canvas}}, QStringLiteral("Removed %1.").arg(ref.canvas));
+}
 
 } // namespace fugue::cli
