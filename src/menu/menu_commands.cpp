@@ -40,7 +40,8 @@ QList<Row> menuRows() {
         {"file.open-clipboard", QT_TRANSLATE_NOOP("Command", "Open the workflow on the clipboard"),
          QT_TRANSLATE_NOOP("Command", "Open from clipboard"), {}, "app", "added"},
         // Also registered by registerFileCommands (workflows.h) when this has not run (#83).
-        {"file.templates", QT_TRANSLATE_NOOP("Command", "Browse templates"), nullptr, {}, "app", "same"},
+        // "Templates…": the window it opens is one to choose from (an ellipsis), and the left bar calls it Templates.
+        {"file.templates", QT_TRANSLATE_NOOP("Command", "Browse templates"), QT_TRANSLATE_NOOP("Command", "Templates…"), {}, "app", "same"},
         // The apps shelf (#388): the installed apps as cards; the window opens it (Main.qml).
         {"app.show-all", QT_TRANSLATE_NOOP("Command", "All apps: the shelf of apps, to open another"), QT_TRANSLATE_NOOP("Command", "All apps…"), {"Ctrl+Shift+A"}, "app", "added"},
         // Make app and Edit app (#393): the builder, opened by the window (AppBuilderDialog.qml); both run one handler.
@@ -70,9 +71,9 @@ QList<Row> menuRows() {
         {"file.duplicate", QT_TRANSLATE_NOOP("Command", "Duplicate the workflow into a new tab"),
          QT_TRANSLATE_NOOP("Command", "Duplicate"), {}, "app", "added"},
         {"file.close-others", QT_TRANSLATE_NOOP("Command", "Close the other workflows"),
-         QT_TRANSLATE_NOOP("Command", "Close other tabs"), {}, "app", "added"},
-        {"tab.close-all", QT_TRANSLATE_NOOP("Command", "Close every tab (asks once if some have unsaved changes)"),
-         QT_TRANSLATE_NOOP("Command", "Close all tabs…"), {}, "app", "added"},
+         QT_TRANSLATE_NOOP("Command", "Close other workflows"), {}, "app", "added"},
+        {"tab.close-all", QT_TRANSLATE_NOOP("Command", "Close every workflow (asks once if some have unsaved changes)"),
+         QT_TRANSLATE_NOOP("Command", "Close all workflows"), {}, "app", "added"},
         {"file.tab-color", QT_TRANSLATE_NOOP("Command", "Pick the tab's color"), QT_TRANSLATE_NOOP("Command", "Tab color…"), {}, "app", "added"},
         {"edit.clear", QT_TRANSLATE_NOOP("Command", "Clear the workflow (remove every node)"),
          QT_TRANSLATE_NOOP("Command", "Clear workflow"), {}, "canvas", "same"},
@@ -116,11 +117,11 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "All"), {}, "canvas", "added"},
         // Handlers come from ImageActions (image_actions.h).
         {"node.open-image", QT_TRANSLATE_NOOP("Command", "Open the node's image in the default viewer"),
-         QT_TRANSLATE_NOOP("Command", "Open Image"), {}, "canvas", "same"},
+         QT_TRANSLATE_NOOP("Command", "Open image"), {}, "canvas", "same"},
         {"node.copy-image", QT_TRANSLATE_NOOP("Command", "Copy the node's image to the clipboard"),
-         QT_TRANSLATE_NOOP("Command", "Copy Image"), {}, "canvas", "same"},
+         QT_TRANSLATE_NOOP("Command", "Copy image"), {}, "canvas", "same"},
         {"node.save-image", QT_TRANSLATE_NOOP("Command", "Save the node's image to a file"),
-         QT_TRANSLATE_NOOP("Command", "Save Image…"), {}, "canvas", "same"},
+         QT_TRANSLATE_NOOP("Command", "Save image…"), {}, "canvas", "same"},
         // Compare Images (#62): act on the selected Compare Images node, and on the one open in
         // the large view. Handlers are in canvas_commands.cpp (view) and image_actions.cpp (copy).
         {"compare.flip", QT_TRANSLATE_NOOP("Command", "Compare: flip between A and B"), QT_TRANSLATE_NOOP("Command", "Flip A and B"),
@@ -162,7 +163,7 @@ QList<Row> menuRows() {
         {"port.jump", QT_TRANSLATE_NOOP("Command", "Jump along the link of the port under the pointer: to its source, or to the first target, then the next on each press"),
          QT_TRANSLATE_NOOP("Command", "Jump along the link"), {"J"}, "canvas", "added"},
         {"port.back", QT_TRANSLATE_NOOP("Command", "Back to the node the last jump came from"),
-         QT_TRANSLATE_NOOP("Command", "Back to where you jumped from"), {"Shift+J"}, "canvas", "added"},
+         QT_TRANSLATE_NOOP("Command", "Jump back"), {"Shift+J"}, "canvas", "added"},
         {"group.expose", QT_TRANSLATE_NOOP("Command", "Expose the port on the group's face"),
          QT_TRANSLATE_NOOP("Command", "Expose on the group"), {}, "group", "same"},
         {"group.unexpose", QT_TRANSLATE_NOOP("Command", "Stop exposing the port on the group's face"),
@@ -277,7 +278,7 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setEnabledWhen("node.item-disconnect", [model, &registry] { return model->canDisconnectItem(registry.target()); });
     registry.setEnabledWhen("edit.undo", [model] { return model->canUndo(); });
     registry.setEnabledWhen("edit.redo", [model] { return model->canRedo(); });
-    for (const char *id : {"edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute", "node.freeze",
+    for (const char *id : {"edit.select-none", "edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute", "node.freeze",
                            "node.collapse", "node.pin", "frame.make", "group.make"})
         registry.setEnabledWhen(QString::fromLatin1(id), selected);
     // Align needs two nodes to line up; distribute needs three, or there is no gap to even out (#58).
@@ -305,7 +306,7 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     // Run to here runs up to one node (spec 12.4); with several selected it would do nothing.
     registry.setEnabledWhen("run.to-here", [model] { return model->selectedIds().size() == 1; });
     registry.setEnabledWhen("run.from-here", [model] { return model->selectedIds().size() == 1; });
-    for (const char *id : {"edit.select-all", "edit.clear", "view.fit", "run.start", "run.start-first",
+    for (const char *id : {"edit.select-all", "edit.select-invert", "edit.clear", "view.fit", "run.start", "run.start-first",
                            "file.export-share", "file.export-compiled"})
         registry.setEnabledWhen(QString::fromLatin1(id), hasNodes);
     // Paste takes Fugue's own nodes, a workflow as text (a JSON object, checked cheaply here and

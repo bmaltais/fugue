@@ -2276,6 +2276,7 @@ void registerFileCommands(CommandRegistry &registry, Workflows &workflows) {
         CommandSpec spec;
         spec.id = QStringLiteral("file.templates");
         spec.description = QT_TRANSLATE_NOOP("Command", "Browse templates");
+        spec.label = QT_TRANSLATE_NOOP("Command", "Templates…");
         spec.versus = QStringLiteral("same");
         const QString problem = registry.add(spec, browseTemplates);
         if (!problem.isEmpty())
@@ -2306,9 +2307,9 @@ void registerFileCommands(CommandRegistry &registry, Workflows &workflows) {
     onCurrent("file.duplicate", QT_TRANSLATE_NOOP("Command", "Duplicate the workflow into a new tab"),
               QT_TRANSLATE_NOOP("Command", "Duplicate"), [&workflows] { workflows.duplicateTab(workflows.current()); });
     onCurrent("file.close-others", QT_TRANSLATE_NOOP("Command", "Close the other workflows"),
-              QT_TRANSLATE_NOOP("Command", "Close other tabs"), [&workflows] { workflows.closeOtherTabs(workflows.current()); });
-    onCurrent("tab.close-all", QT_TRANSLATE_NOOP("Command", "Close every tab (asks once if some have unsaved changes)"),
-              QT_TRANSLATE_NOOP("Command", "Close all tabs…"), [&workflows] { workflows.closeAllTabs(); });
+              QT_TRANSLATE_NOOP("Command", "Close other workflows"), [&workflows] { workflows.closeOtherTabs(workflows.current()); });
+    onCurrent("tab.close-all", QT_TRANSLATE_NOOP("Command", "Close every workflow (asks once if some have unsaved changes)"),
+              QT_TRANSLATE_NOOP("Command", "Close all workflows"), [&workflows] { workflows.closeAllTabs(); });
     onCurrent("file.tab-color", QT_TRANSLATE_NOOP("Command", "Pick the tab's color"),
               QT_TRANSLATE_NOOP("Command", "Tab color…"), [&workflows] { emit workflows.tabColorRequested(workflows.current()); });
     registry.setEnabledWhen("file.close-others", [&workflows] { return workflows.count() > 1; });
