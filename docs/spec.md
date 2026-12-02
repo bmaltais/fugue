@@ -1992,7 +1992,7 @@ A provider instance is a configured use of a provider module, stored in
   - **A model with no source** (none of the above, or a host that cannot fetch from it) is listed as "Not on <host>, and Fugue doesn't know where to
     download it": the run stays refused, only **Cancel** is offered, with a hint to put the file in the host's model folder or choose another place.
   - **Versions.** A model with other files of the same model that Fugue knows a source and a hash for (the same family and stem in the catalogs and templates,
-    as the "same model" swap names them; never a listing of a repository) gets a picker; the first is the workflow's file. With the host's free memory known
+    as the "same model" swap names them; never a listing of a repository; the curated catalog's tested versions are among them, [8.9](#89-models-on-disk)) gets a picker; the first is the workflow's file. With the host's free memory known
     (its last describe) a version that does not fit is marked and the largest that fits is recommended (`fitsMemory`, [8.10](#810-gpu-memory-and-the-helper)). The choice applies to
     this run on that host.
   - **A stopped pod.** A RunPod instance with no pod up refuses the run first ("Start the RunPod pod first"): the question is not asked and no pod is started
@@ -2980,6 +2980,21 @@ it as a module folder and run it with no code of its own in Fugue.
   search paths (#178), so a pack that declares a resource type brings the downloads for it with their licences; then the
   person's own, and updates, files in `~/.local/share/fugue/catalog/*.json`; each read after the one before, an entry
   of the same `id` replacing it).
+  **The curated catalog (fugue-workflows #65)** is one more layer, read last and lowest: `models/<family-id>.json` of the template feed's
+  current folder, else of the bundled templates (11.10), one file per model family with its **tested versions**:
+  `{"family": "FLUX.2 Klein 4B", "resource": "fugue/diffusion-model", "versions": [{"label": "bf16", "name": "flux-2-klein-4b.safetensors",
+  "url": "https://huggingface.co/<org>/<repo>/resolve/<40-hex commit>/<file>", "sha256", "size", "memory_mb"?, "tested": {"date": "YYYY-MM-DD",
+  "nodes": ["…"]}}]}`. It is parsed at the boundary: a file whose `family` is not the one Fugue's family table gives for the file name
+  (`flux2-klein-4b` is `FLUX.2 Klein 4B`) is left out whole; a version is left out, with a sentence in `problems()`, when its label is not a
+  short plain word, its file name is not a plain relative path or not one of the family (the picker would not offer it), its URL is not a pinned
+  Hugging Face commit URL, its sha256 is not 64 hex digits, its size or `memory_mb` is not a whole number, it has no `tested` (a date and the
+  nodes it ran through: a version is listed only once tested), or its label or file is listed twice. Each version becomes an entry with the id
+  `feed:<family-id>:<label>`, the title `<family> (<label>)`, the URL's org as author and its repository as source. The layer adds and replaces
+  nothing: an entry of another layer with that id stays, and a file another layer already lists (by sha256) is not listed again. One broken file does not
+  break the others, and `publishers.json` (the list of trusted publishers, checked by the repository's CI, not by Fugue) is not a model file.
+  The picker of Download on run ([8.3](#83-selection), Versions) offers a family's versions through `knownModelSources`, with the catalog's
+  label; a version's `memory_mb` (MiB), when given, replaces the size-and-a-fifth rule of `fitsMemory` for it. The versions also list under "Download" in
+  the pickers like any entry (the license is then "not stated": the file carries none).
   An entry has the file `name`, an https `url` (http only to this machine), `size`, `sha256`,
   and what a person reads before deciding: `title`, `description`, `scale`, `architecture`,
   `license` (an SPDX id), `license_url`, `commercial` (false when the license forbids it),
@@ -4139,6 +4154,11 @@ list`, and copied out by opening one or by `fugue workflow new <file> --template
      scratch homes) has a store of its own in its own folders and never fetches on its own; `fugue template update` works there.
      A development build, whose bundled folder is the build tree's `templates` link into the source checkout, never fetches on
      its own either: the developer's submodule wins.
+
+  **The curated model catalog rides the same feed** (bmaltais/fugue-workflows #65, [8.9](#89-models-on-disk)): `models/*.json` of the fetched
+  folder (else of the bundled templates, `TemplateLibrary::modelsFolder()`) is read by `ModelCatalog::load` and by nothing else. The feed
+  fetches it as any file; a Fugue that does not know it lists the same templates, because a folder with no `template.json` or `workflow.fugue`
+  is no template, and the repository's own check (`bin/check`) leaves `models/` alone.
 
   Everything is HTTPS, with redirects only to the same host and port (`$FUGUE_TEMPLATE_FEED`, a base address for tests,
   replaces all three hosts and may be plain http to `127.0.0.1`, `localhost` or `::1` only). A 403 or 429 with no requests left

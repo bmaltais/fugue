@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QDate>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -11,13 +12,16 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 
 #include "engine/file_hashes.h"
 #include "engine/model_download.h"
+#include "engine/model_family.h"
 #include "engine/model_library.h"
 #include "engine/pack_loader.h"
 #include "engine/paths.h"
 #include "engine/project.h"
+#include "engine/templates.h"
 
 namespace fugue {
 
@@ -122,7 +126,84 @@ ModelCatalog ModelCatalog::parse(const QByteArray &json, const QString &what) {
     return catalog;
 }
 
-ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &packPaths) {
+ModelCatalog ModelCatalog::parseFeed(const QByteArray &json, const QString &familyId, const QString &what) {
+    ModelCatalog catalog;
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        catalog.m_problems << QStringLiteral("%1 is not a model file (a JSON object): left out.").arg(what);
+        return catalog;
+    }
+    const QJsonObject file = document.object();
+    const QString family = text(file, "family");
+    const QString resource = text(file, "resource");
+    const QJsonValue versions = file.value(QLatin1String("versions"));
+    if (family.isEmpty() || !resource.startsWith(QLatin1String("fugue/")) || !versions.isArray()) {
+        catalog.m_problems << QStringLiteral("%1 needs a family, a fugue/ resource type and a list of versions: left out.").arg(what);
+        return catalog;
+    }
+    // The family must be the one the file's own name says: `flux2-klein-4b.json` is the family Fugue's table names for that.
+    if (const QString named = modelFamily(resource, familyId); named != family) {
+        catalog.m_problems << QStringLiteral("%1 says the family %2, but its name says %3: left out.")
+                                  .arg(what, family, named.isEmpty() ? QStringLiteral("none Fugue names") : named);
+        return catalog;
+    }
+    static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+    static const QRegularExpression plainLabel(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"));
+    static const QRegularExpression pinned(QStringLiteral("^https://huggingface\\.co/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/resolve/[0-9a-f]{40}/[^?#\\s]+$"));
+    const auto whole = [](const QJsonValue &value) { return value.isDouble() && value.toDouble() >= 1 && value.toDouble() == std::floor(value.toDouble()); };
+    for (const QJsonValue &value : versions.toArray()) {
+        const QJsonObject entry = value.toObject();
+        CatalogModel model;
+        model.family = family;
+        model.label = text(entry, "label");
+        model.resource = resource;
+        model.file = text(entry, "name");
+        model.url = text(entry, "url");
+        model.sha256 = text(entry, "sha256").toLower();
+        const QString named = QStringLiteral("%1: %2 %3").arg(what, family, model.label.isEmpty() ? QStringLiteral("a version with no label") : model.label);
+        QString why;
+        const QJsonObject tested = entry.value(QLatin1String("tested")).toObject();
+        if (!plainLabel.match(model.label).hasMatch())
+            why = QStringLiteral("its label is not a short plain word");
+        else if (!plainRelativePath(model.file))
+            why = QStringLiteral("its file name is not a plain relative path");
+        else if (modelFamily(resource, model.file) != family)
+            why = QStringLiteral("its file name is not one of this family's (the picker would not offer it as a version)");
+        else if (!pinned.match(model.url).hasMatch())
+            why = QStringLiteral("its URL is not a Hugging Face commit URL (https://huggingface.co/<org>/<repo>/resolve/<40 hex>/<file>)");
+        else if (!hex.match(model.sha256).hasMatch())
+            why = QStringLiteral("its sha256 is not 64 hex digits");
+        else if (!whole(entry.value(QLatin1String("size"))))
+            why = QStringLiteral("its size is not a number of bytes");
+        else if (entry.contains(QLatin1String("memory_mb")) && !whole(entry.value(QLatin1String("memory_mb"))))
+            why = QStringLiteral("its memory_mb is not a number of MiB");
+        else if (!QDate::fromString(tested.value(QLatin1String("date")).toString(), Qt::ISODate).isValid()
+                 || tested.value(QLatin1String("date")).toString().size() != 10 || tested.value(QLatin1String("nodes")).toArray().isEmpty())
+            why = QStringLiteral("it has no test (a date and the nodes it ran through)");
+        else if (std::any_of(catalog.m_models.begin(), catalog.m_models.end(), [&](const CatalogModel &other) {
+                     return other.label.compare(model.label, Qt::CaseInsensitive) == 0 || other.sha256 == model.sha256;
+                 }))
+            why = QStringLiteral("its label or its file is listed twice");
+        if (!why.isEmpty()) {
+            catalog.m_problems << QStringLiteral("%1 is left out: %2.").arg(named, why);
+            continue;
+        }
+        model.size = qint64(entry.value(QLatin1String("size")).toDouble());
+        model.memoryMb = qint64(entry.value(QLatin1String("memory_mb")).toDouble());
+        model.id = QStringLiteral("feed:%1:%2").arg(familyId, model.label).toLower();
+        model.title = QStringLiteral("%1 (%2)").arg(family, model.label);
+        model.architecture = family;
+        // The publisher is the org of the repository; the page is the repository's.
+        const QStringList parts = QUrl(model.url).path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        model.author = parts.value(0);
+        model.source = QStringLiteral("https://huggingface.co/%1/%2").arg(parts.value(0), parts.value(1));
+        catalog.m_models << model;
+    }
+    return catalog;
+}
+
+ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &packPaths, const QString &modelsFolder) {
     ModelCatalog catalog;
     QSet<QString> own; // Fugue's ids: a pack's catalog may add models, never say something else of one of Fugue's (its licence)
     QHash<QString, QString> packOf; // and whose each pack's entry is: of two packs with one id, the one the resource type belongs to stays
@@ -183,6 +264,24 @@ ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &pa
     const QDir user(userFolder.isEmpty() ? dataDir() + QStringLiteral("/catalog") : userFolder);
     for (const QString &name : user.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name))
         add(user.filePath(name));
+    // The curated catalog, last and lowest: it adds, it never replaces an entry (its ids are its own) and never repeats a file another layer lists.
+    const QString curated = userFolder.isEmpty() ? TemplateLibrary::modelsFolder() : modelsFolder;
+    for (const QString &name : QDir(curated).entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+        if (name == QLatin1String("publishers.json")) // the trusted publishers (a check of fugue-workflows), not a model
+            continue;
+        QFile file(QDir(curated).filePath(name));
+        if (!file.open(QIODevice::ReadOnly)) {
+            catalog.m_problems << QStringLiteral("%1 cannot be read.").arg(file.fileName());
+            continue;
+        }
+        ModelCatalog read = parseFeed(file.readAll(), QFileInfo(name).completeBaseName(), file.fileName());
+        read.m_models.removeIf([&](const CatalogModel &model) {
+            return std::any_of(catalog.m_models.begin(), catalog.m_models.end(), [&](const CatalogModel &other) {
+                return other.id == model.id || other.sha256 == model.sha256;
+            });
+        });
+        catalog.merge(read);
+    }
     return catalog;
 }
 

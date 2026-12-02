@@ -17,6 +17,14 @@
 // size, a repeated id) is left out and said in problems(): a model whose hash was not checked has
 // no place in a catalog.
 //
+// The curated catalog (fugue-workflows #65, spec 8.9) is a layer of its own, read last and below the others: `models/<family-id>.json`
+// of the template feed's current folder, else of the bundled templates (TemplateLibrary::modelsFolder()). One file is one model family
+// with its tested versions, {"family": "FLUX.2 Klein 4B", "resource": "fugue/diffusion-model", "versions": [{"label", "name", "url",
+// "sha256", "size", "memory_mb"?, "tested": {"date", "nodes"}}]}, and each version becomes an entry with the id `feed:<family-id>:<label>`.
+// It is parsed at the boundary (parseFeed) and a version is left out, with a sentence in problems(), when it is malformed, when its
+// URL is not a Hugging Face commit URL, when it has no test, or when its file name is not of the family; a file whose family is not the
+// one its own name says is left out whole. It never replaces an entry of another layer, nor repeats a file (sha256) one of them has.
+//
 // Nothing here fetches anything. Fetching is a person's decision (spec 6.7: nothing silent), made
 // where the model is picked, with the license shown (canvas/widget_edit.h).
 
@@ -53,6 +61,11 @@ struct CatalogModel {
     // companion, such as the weights an ONNX graph names): Get ready lists it with this model and the picker fetches
     // it with this one. Empty for most.
     QString companion;
+    // Of the curated catalog: the family (model_family.h) and the label ("bf16", "Q8_0") of a tested version, and the memory it needs, in MiB, when the file
+    // says (0: not said); `fitsMemory` counts a file's bytes and a fifth more, this replaces that for the version.
+    QString family;
+    QString label;
+    qint64 memoryMb = 0;
 
     // The handle that names it once it is on disk (2.5): {resource, hash: "sha256:…", name}.
     QJsonObject handle() const;
@@ -68,9 +81,12 @@ public:
     // read each time, so a file dropped in shows at once.
     // With no `userFolder` the packs of packSearchPaths() are read; with one (tests), the folders of
     // `packPaths`, none by default.
-    static ModelCatalog load(const QString &userFolder = {}, const QStringList &packPaths = {});
+    // The curated catalog's folder is `TemplateLibrary::modelsFolder()`; with a `userFolder` (tests) it is `modelsFolder`, none by default.
+    static ModelCatalog load(const QString &userFolder = {}, const QStringList &packPaths = {}, const QString &modelsFolder = {});
     // One catalog's text, as a file holds it (tests, and load()); what it says wrong goes to problems().
     static ModelCatalog parse(const QByteArray &json, const QString &what);
+    // One curated file (above), named `<familyId>.json`; `what` is the file in the sentences.
+    static ModelCatalog parseFeed(const QByteArray &json, const QString &familyId, const QString &what);
 
     // The entries, in the order the files list them, for one resource type.
     QList<CatalogModel> forType(const QString &resource) const;

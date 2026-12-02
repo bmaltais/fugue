@@ -411,6 +411,17 @@ QList<TemplateRoot> TemplateLibrary::standardRoots() {
     return roots;
 }
 
+QString TemplateLibrary::modelsFolder() {
+    for (const TemplateRoot &root : standardRoots()) {
+        if (root.own)
+            continue;
+        const QString path = root.online && root.path.isEmpty() ? TemplateFeed::currentRoot() : root.path;
+        if (!path.isEmpty() && QFileInfo(path + QStringLiteral("/models")).isDir())
+            return path + QStringLiteral("/models");
+    }
+    return {};
+}
+
 QString TemplateLibrary::bundledRoot() {
     const QString app = QCoreApplication::applicationDirPath();
     for (const QString &candidate : {app + QStringLiteral("/../share/fugue/templates"), app + QStringLiteral("/templates")})

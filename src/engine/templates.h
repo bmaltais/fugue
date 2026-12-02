@@ -145,6 +145,10 @@ public:
     // The templates this release ships: <prefix>/share/fugue/templates beside the running binary's bin/, else templates/
     // beside the binary; empty when there is none.
     static QString bundledRoot();
+    // The `models/` folder of the curated model catalog (spec 8.9, fugue-workflows #65): the first of the fetched folder in use and
+    // the bundled templates (or FUGUE_TEMPLATES, which is the only one then) that has one; empty when none does. The person's own
+    // folders are never read for it. An older Fugue's scan() lists no template from it: a folder with no template.json or workflow.fugue is no template.
+    static QString modelsFolder();
     // The bundled folder is the build tree's `templates` link into the source checkout (a development build), not an install.
     static bool bundledIsBuildTree();
     static QString ownFolder(); // ~/Documents/Fugue/templates; a project's: <root>/documents/templates
