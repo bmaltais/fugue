@@ -18,26 +18,6 @@
 
 namespace fugue {
 
-namespace {
-
-void collectLinks(const InputValue &value, QList<PortRef> &nodes) {
-    if (value.kind() == InputValue::Kind::Link) {
-        nodes.append(value.from());
-    } else if (value.kind() == InputValue::Kind::List) {
-        for (const InputValue &item : value.items())
-            collectLinks(item, nodes);
-    }
-}
-
-// A node that holds a missing model itself (through its own Resource inputs) and asks a provider for something.
-struct Need {
-    QString node; // its path id
-    QString models; // the names, comma separated
-    Requirement requirement; // as the scheduler asks for it, with the node's pin (the workflow's merged in by the compile)
-    QString capability() const { return requirement.capability; }
-    QString pin() const { return requirement.nodePin; }
-};
-
 // The inputs a node holds before anything runs, as the scheduler's resolveInputs would give them for what is known: literals, handles
 // and lists of them, else the spec's default. A link's value and a random seed are not known yet, so they are left out, as under validate.
 Values knownInputs(const NodeType &type, const CompiledNode &node) {
@@ -64,6 +44,26 @@ Values knownInputs(const NodeType &type, const CompiledNode &node) {
     }
     return values;
 }
+
+namespace {
+
+void collectLinks(const InputValue &value, QList<PortRef> &nodes) {
+    if (value.kind() == InputValue::Kind::Link) {
+        nodes.append(value.from());
+    } else if (value.kind() == InputValue::Kind::List) {
+        for (const InputValue &item : value.items())
+            collectLinks(item, nodes);
+    }
+}
+
+// A node that holds a missing model itself (through its own Resource inputs) and asks a provider for something.
+struct Need {
+    QString node; // its path id
+    QString models; // the names, comma separated
+    Requirement requirement; // as the scheduler asks for it, with the node's pin (the workflow's merged in by the compile)
+    QString capability() const { return requirement.capability; }
+    QString pin() const { return requirement.nodePin; }
+};
 
 QList<Need> nodesNeedingModels(const Document &document, const ReadinessPlan &plan, const PairedPlacementRequest &request) {
     if (!request.requirementOf || !request.registry)
@@ -164,14 +164,7 @@ QList<Need> nodesNeedingModels(const Document &document, const ReadinessPlan &pl
         requirement->workflowPin.clear();
         // The workflow's Run on (#405), as the scheduler applies it: a stage a helper can run goes to the host it names, or stays on this
         // machine, unless the node is pinned; a target that cannot run the node leaves it on Automatic.
-        const bool runOnStage = requirement->nodePin.isEmpty() && !node->runOn.isEmpty() && helperCapabilities().contains(requirement->capability)
-                                && followsRunOn(candidates, node->runOn, requirement->capability);
-        if (runOnStage) {
-            if (node->runOn == QLatin1String("local"))
-                requirement->runLocal = true;
-            else
-                requirement->nodePin = node->runOn;
-        }
+        const bool runOnStage = applyRunOn(*requirement, node->runOn, candidates);
         // The scheduler's rule (#395): a node that names its model is not placed by where the files are; one placed by Run on is not either.
         requirement->modelsElsewhere = !runOnStage && requirement->model.isEmpty();
         found.append({node.key(), reaching.value(node.key()).join(QStringLiteral(", ")), *requirement});

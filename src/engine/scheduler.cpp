@@ -1437,15 +1437,7 @@ private:
         requirement.nodePin = n.node->provider;
         requirement.workflowPin.clear();
         // The workflow's "Run on" (#405): a helper's stage goes to the host it names, or stays on this machine. The node's own pin wins.
-        const QString runOn = n.node->runOn;
-        placed.runOnStage = requirement.nodePin.isEmpty() && !runOn.isEmpty() && helperCapabilities().contains(requirement.capability)
-                            && followsRunOn(m_candidates, runOn, requirement.capability); // a target that cannot run the node leaves it on Automatic
-        if (placed.runOnStage) {
-            if (runOn == QLatin1String("local"))
-                requirement.runLocal = true;
-            else
-                requirement.nodePin = runOn;
-        }
+        placed.runOnStage = applyRunOn(requirement, n.node->runOn, m_candidates); // a target that cannot run the node leaves it on Automatic
         // A node that takes its model files in the job and whose files are not here can only run on a paired host (#395).
         QStringList missingHashes;
         if (!placed.runOnStage && requirement.model.isEmpty() && modelFilesElsewhere(n, missingHashes)) {

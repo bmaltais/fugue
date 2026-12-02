@@ -76,6 +76,12 @@ PinOutcome pinNodes(Document &document, const QStringList &nodes, const QString 
 // on Automatic. An unknown name follows (the run says there is no such provider).
 bool followsRunOn(const QList<Candidate> &candidates, const QString &target, const QString &capability);
 
+// The workflow's "Run on" applied to a provider node whose own pin is in `requirement.nodePin` (empty for none; the node's pin wins): a stage a
+// helper can run (helperCapabilities) follows the workflow's choice, unless that target is known not to offer the capability
+// (followsRunOn), which leaves the node on Automatic. "local" sets `runLocal`, any other name becomes the pin. Returns whether Run on placed the
+// node. The one rule of the scheduler (placementFor), the paired-placement check and the lane a run goes in (run_lane_choice.h).
+bool applyRunOn(Requirement &requirement, const QString &runOn, const QList<Candidate> &candidates);
+
 // Describes every enabled instance (not a RunPod that has no pod up: that one is not asked), in parallel, and gives the candidates in the
 // user's order, each with its answer or its error; `done` is called once, from the event loop. A paired helper that does not answer
 // carries what it last said. `make` makes a provider (createProvider); a test gives fakes.
