@@ -211,6 +211,20 @@ private slots:
         QCOMPARE(bad.settings.lookColour, 0.4);
     }
 
+    // The PhotoCraft companion's command line (#847): a program and its arguments, absent unless set; a preference a project may inherit.
+    void thePhotoCraftCompanionIsACommandLine() {
+        QTemporaryDir dir;
+        QVERIFY(readSettings(dir.filePath("none.json")).settings.photocraftCompanion.isEmpty());
+        write(dir.filePath("settings.json"), R"({"photocraft_companion": "uv run --directory ~/github/fugue-photocraft fugue-photocraft"})");
+        const SettingsFile file = readSettings(dir.filePath("settings.json"));
+        QVERIFY2(file.problems.isEmpty(), qPrintable(file.problems.join('\n')));
+        QCOMPARE(file.settings.photocraftCompanion, QStringLiteral("uv run --directory ~/github/fugue-photocraft fugue-photocraft"));
+        QCOMPARE(checkSetting("photocraft_companion", "/opt/fugue-photocraft"), QString());
+        QVERIFY(!checkSetting("photocraft_companion", "").isEmpty());
+        QVERIFY(!checkSetting("photocraft_companion", 3).isEmpty());
+        QCOMPARE(settingClass("photocraft_companion"), SettingClass::Preferences);
+    }
+
     // The cache limits (#141): 10 GB of results, 1 GB of previews, 20 runs kept; 0 is no limit.
     void theCacheLimitsHaveDefaultsAndBounds() {
         QTemporaryDir dir;

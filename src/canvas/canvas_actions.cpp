@@ -843,7 +843,11 @@ QString CanvasActions::downloadLicense(const QString &action) const {
     const Entry *chosen = entry(action);
     if (!chosen || !m_workflows)
         return {};
-    return m_workflows->licensesToDownload(withRemembered(*chosen, settingsOf(action).value("values").toObject()).models());
+    const QString lines = m_workflows->licensesToDownload(withRemembered(*chosen, settingsOf(action).value("values").toObject()).models());
+    if (lines.isEmpty())
+        return {};
+    // A sentence, so a reader never puts "License:" before words that already say it ("license not stated").
+    return lines == licenseLine(CatalogModel()) ? tr("License not stated.") : tr("License: %1.").arg(lines);
 }
 
 void CanvasActions::download(const QString &action) {

@@ -57,6 +57,10 @@
 // |                  | ended (12.10, #212)                        |                          |
 // | start_with       | "graph", "apps" or "templates": what a   | "graph"                  |
 // |                  | start with nothing open shows (12.17)     |                          |
+// | photocraft_companion | the command line of the PhotoCraft       | absent: fugue-photocraft |
+// |                  | companion, a program and its arguments     | on PATH                  |
+// |                  | (docs/photocraft-panel.md, #847); the      |                          |
+// |                  | environment variable FUGUE_PHOTOCRAFT wins |                          |
 // | fetch_templates  | true or false: fetch new templates from   | true                     |
 // |                  | fugue-workflows on its own (11.10, #699); |                          |
 // |                  | off: bundled and your own only            |                          |
@@ -109,6 +113,7 @@ struct Settings {
     bool hoverMagnifier = false; // the hover magnifier (#74), off unless set (#123)
     bool fetchTemplates = true;  // fetch new templates from fugue-workflows on its own (#699)
     bool updateHosts = false;    // update a managed host's helper on its own when its build differs (8.7)
+    QString photocraftCompanion; // the PhotoCraft companion's command line as written; empty: fugue-photocraft on PATH (#847)
     QString startWith = QStringLiteral("graph"); // what a start with nothing open shows: the graph alone, or the Apps or Templates window over it
     bool restoreTabs = true;     // reopen the last session's saved tabs at start (#212)
     // The cache limits (#141); the cache manager turns them into bytes. 0 is no limit.

@@ -273,6 +273,9 @@ bool wantsCli(int argc, char **argv) {
         return true;
     if (first.startsWith('-'))
         return false;
+    // `fugue photocraft` is the PhotoCraft panel's window (#847), not a command.
+    if (first == QLatin1String("photocraft"))
+        return false;
     // `fugue path.fugue` opens the window on that file. A command word always wins, so a
     // file named like one is opened as `fugue ./run`.
     if (!table().contains(canonicalGroup(first)) && (first.endsWith(".fugue", Qt::CaseInsensitive) || QFileInfo(first).isFile()))

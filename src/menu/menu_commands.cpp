@@ -50,6 +50,8 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "Edit app…"), {}, "app", "added"},
         // The projects dialog (spec 1.4.2): the window opens it; ProjectModel sets the handler.
         {"file.projects", QT_TRANSLATE_NOOP("Command", "Projects: switch, make or add one"), QT_TRANSLATE_NOOP("Command", "Projects…"), {}, "app", "added"},
+        // The PhotoCraft panel (#847): Fugue's fill from inside PhotoCraft, a window of its own; the window opens it (Main.qml).
+        {"app.photocraft", QT_TRANSLATE_NOOP("Command", "PhotoCraft panel: fill a selection in PhotoCraft with Fugue"), QT_TRANSLATE_NOOP("Command", "PhotoCraft panel…"), {}, "app", "added"},
         // The canvas revisions and candidates (#210); the window opens the dialog (Main.qml).
         // The New canvas dialog (#232): a blank canvas of a size, the clipboard's picture or a file; the window opens it (CommandUi.qml).
         {"canvas.new", QT_TRANSLATE_NOOP("Command", "New canvas: a size and a background, the clipboard's picture or a file"),
@@ -231,7 +233,7 @@ void registerMenuCommands(CommandRegistry &registry) {
     }
     for (const auto &[id, label] : menuLabels())
         registry.setLabel(QString::fromLatin1(id), QString::fromUtf8(label));
-    for (const char *id : {"app.menu-bar", "app.context-menu", "help.about", "app.show-all", "file.canvas-view", "canvas.new", "canvas.paste-new"})
+    for (const char *id : {"app.menu-bar", "app.context-menu", "help.about", "app.show-all", "app.photocraft", "file.canvas-view", "canvas.new", "canvas.paste-new"})
         registry.setHandler(QString::fromLatin1(id), [&registry, id] { emit registry.windowRequested(QString::fromLatin1(id)); });
     // Only a picture itself makes a canvas (a copied file's path is not one): the same test the dialog's Clipboard choice uses.
     registry.setEnabledWhen("canvas.paste-new", [] {

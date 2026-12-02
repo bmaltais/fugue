@@ -619,6 +619,14 @@ read from the cache after the first run, so only the sampling is repeated. The `
 An action author puts a word setting in the block with `choices` and `choice_values` (the number each word stands for, for an
 input whose targets take a number) and a `default` that is one of the words; see the [design](canvas-actions-design.md#12-minimal-schema).
 
+## Fugue from inside PhotoCraft
+
+The PhotoCraft panel ([photocraft-panel.md](photocraft-panel.md), epic #847) is a compact Fugue window for working in
+[PhotoCraft](https://github.com/storytold/photocraft) while Fugue does the filling: select an area in PhotoCraft, type what to put there, press Enter,
+and the result comes back as one masked layer that one undo removes. `fugue photocraft` opens it, or File > PhotoCraft panel… in the full window. It runs the
+companion (`fugue-photocraft`, which owns the PhotoCraft side and calls `fugue canvas act generative-fill`) and shows what Fugue knows: the models of the fill (here, or
+**Get ready**, the task bar's own download), the live preview frames and plain reasons. It is the same fill as the Canvas view's task bar, on a picture that lives in PhotoCraft.
+
 ## Sharing a canvas
 
 A canvas travels in a `.fuguepack`, the same kind of file as a shared workflow (spec 11.5), so a teammate opens it with Fugue.

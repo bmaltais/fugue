@@ -13,6 +13,7 @@
 #include "../quick_try.h"
 
 #include "canvas/canvas_batch.h"
+#include "photocraft/photocraft_panel.h"
 #include "engine/file_hashes.h"
 #include "engine/hash.h"
 #include "engine/model_catalog.h"
@@ -790,13 +791,15 @@ private slots:
                                     {"size", 10}, {"sha256", sha}, {"license", license}};
             writeFile(folder + "/a.json", QJsonDocument(QJsonObject{{"catalog", 1}, {"models", QJsonArray{model}}}).toJson());
         };
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("license not stated"));
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License not stated.")); // not "License: license not stated."
         list("aaa", "other", QString(64, 'b'), "Public domain"); // the name only
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("license not stated"));
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License not stated.")); // not "License: license not stated."
         list("bbb", "real", hash, "MIT");
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("MIT"));
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License: MIT."));
         list("aab", "claims", hash, "Do\nanything " + QString(300, 'x'));
-        const QStringList both = r.actions->downloadLicense("remove-background-action").split("; ");
+        QString sentence = r.actions->downloadLicense("remove-background-action");
+        QVERIFY(sentence.startsWith("License: ") && sentence.endsWith('.'));
+        const QStringList both = sentence.mid(9, sentence.size() - 10).split("; ");
         QCOMPARE(both.size(), 2);
         QVERIFY(both.contains("MIT"));
         QCOMPARE(both.first().size(), 80);
@@ -926,6 +929,21 @@ private slots:
         QVERIFY(other.row("model-fill").value("onDisk").toString().startsWith("Using flux-2-klein-4b-fp8.safetensors (same model, fp8, from another source)"));
         other.actions->cancel();
         QTRY_VERIFY(!other.actions->busy());
+    }
+
+    // The PhotoCraft panel (#847) asks the task bar's own question of the same list: what the fill lacks, its size, and what is broken.
+    void thePhotoCraftPanelReadsTheModelsOfAnActionFromTheSameList() {
+        Rig r;
+        ModelsReadiness lacking = readinessOfAction(*r.actions, "generative-fill");
+        QCOMPARE(lacking.kind, ModelsReadiness::Kind::Missing);
+        QCOMPARE(lacking.missing, 3);
+        QVERIFY(!lacking.size.isEmpty());
+        QVERIFY(lacking.canFetch); // Get ready is the bar's Download
+        QCOMPARE(readinessOfAction(*r.actions, "test-fill").kind, ModelsReadiness::Kind::Ready);
+        const ModelsReadiness broken = readinessOfAction(*r.actions, "broken");
+        QCOMPARE(broken.kind, ModelsReadiness::Kind::Broken);
+        QVERIFY(broken.reason.contains("has no node nowhere"));
+        QCOMPARE(readinessOfAction(*r.actions, "no-such-action").kind, ModelsReadiness::Kind::Broken);
     }
 
     // Nothing is looked for in the model folders until somebody looks at the list: not when the window is made.

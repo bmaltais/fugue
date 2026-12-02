@@ -417,6 +417,7 @@ private slots:
         QVERIFY(wants({"fugue", "--help"}));
         QVERIFY(wants({"fugue", "--json"}));
         QVERIFY(wants({"fugue", "frobnicate"})); // an unknown word is still a usage error
+        QVERIFY(!wants({"fugue", "photocraft"})); // the PhotoCraft panel (#847): the one word that is a window
         // An existing file with another name opens too, but never one named like a command.
         QTemporaryDir dir;
         QFile file(dir.filePath("picture.png"));

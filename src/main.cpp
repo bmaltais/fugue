@@ -1,6 +1,7 @@
 // fugue — one line on what it does.
 
 #include "fugue_version.h"
+#include <cstring>
 #include <memory>
 #include <QCommandLineParser>
 #include <QDesktopServices>
@@ -41,6 +42,7 @@
 #include "engine/template_feed_driver.h"
 #include "engine/trust_store.h"
 #include "node_type_reloads.h"
+#include "photocraft/photocraft_panel.h"
 #include "engine/fugue_home.h"
 #include "engine/project.h"
 #include "engine/node_kernel.h"
@@ -87,8 +89,12 @@ int main(int argc, char *argv[]) {
     // `fugue --app <ref>` is one app in a window of its own (#398); `--edit <ref>` is that app's workflow in the full window.
     const std::optional<QString> appArgument = fugue::appRefFromArgs(argc, argv);
     const std::optional<QString> editArgument = fugue::appRefFromArgs(argc, argv, "--edit");
-    if (!appArgument)
-        fugue::recordLastUsedProject(); // an app's window is not where the person last worked
+    // `fugue photocraft` is the PhotoCraft panel alone, in a window of its own (#847, docs/photocraft-panel.md): the full window's objects but not
+    // its start (no tabs, no recovery, no questions), as an app's own window is. The words before it (--home) are taken off already.
+    const bool photocraftOnly = argc > 1 && std::strcmp(argv[1], "photocraft") == 0;
+    const bool alone = appArgument.has_value() || photocraftOnly; // a window that is not the full one: nothing of its own to recover or restore
+    if (!alone)
+        fugue::recordLastUsedProject(); // an app's window, or the panel, is not where the person last worked
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("fugue");
@@ -145,7 +151,7 @@ int main(int argc, char *argv[]) {
     // recovery copies and tab list go into a scratch folder, so they never mix with the full window's.
     QTemporaryDir appScratch;
     fugue::WorkflowLocations locations;
-    if (appArgument) {
+    if (alone) {
         locations.recoveryDir = appScratch.filePath("recovery");
         locations.sessionPath = appScratch.filePath("tabs.json");
     }
@@ -212,7 +218,7 @@ int main(int argc, char *argv[]) {
     // Add to launcher and Open in Fugue, in both windows' App view (#398).
     fugue::AppLauncher appLauncher(&appView, &workflows, {}, &registry);
     QObject::connect(&appLauncher, &fugue::AppLauncher::notice, &workflows, &fugue::Workflows::notify);
-    if (appArgument) // closing an app's window never asks about unsaved work: it has none of its own
+    if (alone) // closing an app's window, or the panel, never asks about unsaved work: it has none of its own
         commands.setHandler(QStringLiteral("app.quit"), [] { QCoreApplication::quit(); });
     // The apps shelf (#388): the catalog's apps for a window with nothing open, and File > Apps…. It reads nothing until the
     // window shows it, so a window started on a file or on the last session's tabs pays nothing for it.
@@ -258,15 +264,28 @@ int main(int argc, char *argv[]) {
     QObject::connect(&workspace, &fugue::Workspace::message, &workflows, &fugue::Workflows::notify);
     // An app's own window (`--app`) has no areas: it neither reads the shared layout nor gets the area commands and panel.queue, so it
     // cannot change or write workspaces.json.
-    if (!appArgument) {
+    if (!alone) {
         workspace.registerCommands(commands);
         workspace.restore();
     }
+    // The PhotoCraft panel (#847): its models are the Canvas task bar's own question, asked of the same store and downloaded the same way. They are
+    // read when the panel is first shown (the models of every action are looked for on disk then, never at the start of the full window).
+    fugue::PhotoCraftPanel photoCraft;
+    photoCraft.setSettingCommand([] { return fugue::currentSettings().photocraftCompanion; });
+    photoCraft.setReadiness([&canvasActions] { return fugue::readinessOfAction(canvasActions, QStringLiteral("generative-fill")); },
+                            [&canvasActions] { canvasActions.download(QStringLiteral("generative-fill")); });
+    const auto readModels = [&photoCraft] {
+        if (photoCraft.active())
+            photoCraft.readinessChanged();
+    };
+    QObject::connect(&canvasActions, &fugue::CanvasActions::actionsChanged, &photoCraft, readModels);
+    QObject::connect(&canvasActions, &fugue::CanvasActions::downloadsChanged, &photoCraft, readModels);
+
 
     const fugue::AppObjects objects{&translator, &theme,   &commands, &canvasModel,  &workflows,
                                     &appSettings, &runs, &imageActions, &colorHistory, &layoutColors,
                                     &runBar,      &runQueue,    &sidePanels,   &nodeLibrary,  &recentFiles,  &chrome,
-                                    &mediaLibrary, &projects, &workspace, &canvasActions, &activeCanvas, &canvasBatch, &appView, &appLauncher, &appShelf, &runOn, &modelBrowser, &windowView};
+                                    &mediaLibrary, &projects, &workspace, &canvasActions, &activeCanvas, &canvasBatch, &appView, &appLauncher, &appShelf, &runOn, &modelBrowser, &windowView, &photoCraft};
     // The registry is filled again when the packs or the trust change, so what is installed is
     // usable with no restart (#70). Made after what it refreshes, so it goes first.
     fugue::RegistryReloader reloader(&registry, addNodeTypes);
@@ -290,7 +309,7 @@ int main(int argc, char *argv[]) {
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     fugue::exposeToQml(engine, objects);
-    engine.load(QUrl(appArgument ? "qrc:/apps/AppWindow.qml" : "qrc:/Main.qml"));
+    engine.load(QUrl(appArgument ? "qrc:/apps/AppWindow.qml" : photocraftOnly ? "qrc:/photocraft/PhotoCraftWindow.qml" : "qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
     // Off unless FUGUE_TOUR_PROBE names a folder: lets a README tour ask where an item is by objectName (tour_probe.h).
@@ -305,7 +324,7 @@ int main(int argc, char *argv[]) {
     parser.parse(app.arguments());
     // A file named opens just that file and leaves the kept session alone; with none, the tabs the
     // last session had open come back (settings.json's restore_tabs, live), and are kept from here on.
-    if (!appArgument) {
+    if (!alone) {
         workflows.setSessionEnabled(appSettings.restoreTabs());
         QObject::connect(&appSettings, &fugue::SettingsModel::changed, &workflows,
                          [&workflows, &appSettings] { workflows.setSessionEnabled(appSettings.restoreTabs()); });
@@ -322,10 +341,10 @@ int main(int argc, char *argv[]) {
     QObject::connect(&feedDriver, &fugue::TemplateFeedDriver::rootsChanged, &workflows, &fugue::Workflows::refreshTemplateRoots);
     QObject::connect(&feedDriver, &fugue::TemplateFeedDriver::checked, &appSettings, [&appSettings] { appSettings.templatesChecked(); });
     QObject::connect(&appSettings, &fugue::SettingsModel::changed, &feedDriver, &fugue::TemplateFeedDriver::settingsChanged);
-    if (!appArgument)
+    if (!alone)
         feedDriver.start();
     // The first time, in the Default session, with no model folder yet: ask, before searching anything (#619).
-    if (!appArgument)
+    if (!alone)
         QTimer::singleShot(0, appSettings.modelSetup(), [&appSettings] { appSettings.modelSetup()->maybeOffer(); });
     if (appArgument) {
         // The app's workflow is its one tab, shown as the App view whatever its block's defaultView says; a file that is
@@ -344,6 +363,8 @@ int main(int argc, char *argv[]) {
                 if (window && !chosen.preview.isEmpty())
                     window->setIcon(QIcon(chosen.preview));
             });
+    } else if (photocraftOnly) {
+        // The panel alone: no file, no tab, no session of the full window's.
     } else if (appRef) {
         fugue::openApp(workflows, *appRef, [&appView] { appView.openInGraph(); });
     } else if (parser.positionalArguments().isEmpty()) {
@@ -355,7 +376,7 @@ int main(int argc, char *argv[]) {
     // Fugue started with nothing open (no file, no restored tab, not an app's own window) shows the empty graph; with the setting start_with,
     // the Apps or the Templates window opens over it, once, after the first frame and the start's other questions (apps/app_window.h).
     fugue::StartWindow *startWindow = nullptr;
-    if (const QString command = fugue::startWindowCommand(appSettings.startWith()); !appArgument && !command.isEmpty())
+    if (const QString command = fugue::startWindowCommand(appSettings.startWith()); !alone && !command.isEmpty())
         startWindow = new fugue::StartWindow(
             workflows, appSettings.modelSetup(), [&commands, command] { commands.trigger(command); }, &workflows);
 
