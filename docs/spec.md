@@ -3439,8 +3439,9 @@ judged. Each node's row in [14](#14-built-in-nodes) says what its check reports.
   helpers on one GPU), nor is a cloud service or a model server. Anything else, or anything unknown, is the local lane. The last line
   is the scheduler's (`RunOptions::onlyInstance`): a node of a lane's run that would run on another instance, or declares `needs.gpu`,
   ends in an error `placed_elsewhere` before it runs, also when a kept result a host lost is made again, and never falls back to this
-  computer's GPU; a cached result is served as ever. Only `fugue run` puts a run in a lane for now; the window, canvas actions, Live,
-  `fugue app run`, a sweep's cells and `fugue canvas batch` are local.
+  computer's GPU; a cached result is served as ever. Only `fugue run` and the window's own runs of a tab (Run, a batch's, Continue) and of the App view
+  ([12.13](#1213-run-toolbar-and-queue)) are put in a lane; canvas actions, Live (the live preview), `fugue app run`, a sweep's cells and
+  `fugue canvas batch` are local.
 
 ### 9.3 Residency
 
