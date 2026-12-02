@@ -17,7 +17,7 @@ import Fugue
 //         large-view button), autoPlay.
 // Output: playing, position and duration (milliseconds), muted, volume (0 to 1), failed (the file could not be
 //         played); pressed, activated and expandRequested.
-// Keys (once it has the focus, which a press on it gives): Space plays and pauses, Left and Right
+// Keys (once it has the focus, which a press on it gives): Space plays and pauses, Left and Right (as seen: right to left they swap)
 //         seek 5 seconds, Up and Down change the volume by 10%, M mutes.
 // Cost:   a video shows its first frame by being paused at the start, so it holds a decoder from
 //         the moment its source is set; a caller that does not want that leaves `source` empty
@@ -57,6 +57,8 @@ Item {
     function toggle() { playing ? pause() : play() }
     function seek(milliseconds) { player.position = Math.max(0, Math.min(Math.max(0, duration), milliseconds)) }
 
+    // How far along a track `x` is, 0 to 1 from its start edge: the left, the right when the player mirrors.
+    function along(x, trackWidth) { return trackWidth > 0 ? (LayoutMirroring.enabled ? trackWidth - x : x) / trackWidth : 0 }
     // m:ss, as the node's label writes a length.
     function clock(milliseconds) {
         const seconds = Math.max(0, Math.round(milliseconds / 1000))
@@ -67,8 +69,9 @@ Item {
     Accessible.role: Accessible.Grouping
     Accessible.name: label
     Keys.onSpacePressed: view.toggle()
-    Keys.onLeftPressed: view.seek(player.position - 5000)
-    Keys.onRightPressed: view.seek(player.position + 5000)
+    // The arrows go as seen: right to left (the large view's, which mirrors) the rail runs from the right, so Left goes on and Right goes back.
+    Keys.onLeftPressed: view.seek(player.position + (LayoutMirroring.enabled ? 5000 : -5000))
+    Keys.onRightPressed: view.seek(player.position + (LayoutMirroring.enabled ? -5000 : 5000))
     Keys.onUpPressed: view.setVolume(view.volume + 0.1)
     Keys.onDownPressed: view.setVolume(view.volume - 0.1)
     Keys.onPressed: event => {
@@ -214,7 +217,8 @@ Item {
             id: seekTrack
             objectName: "mediaSeek"
             readonly property bool scrubbing: seekPointer.pressed
-            readonly property real scrubAt: view.duration > 0 ? Math.max(0, Math.min(1, seekPointer.mouseX / width)) * view.duration : 0
+            // The track and its fill run from the start edge, the left, the right right to left (a player's, as the large view's mirror).
+            readonly property real scrubAt: view.duration > 0 ? Math.max(0, Math.min(1, view.along(seekPointer.mouseX, width))) * view.duration : 0
             anchors.left: time.right
             anchors.leftMargin: view.look.unit
             anchors.right: volumeTrack.left
@@ -232,6 +236,8 @@ Item {
                 radius: 2
                 color: Qt.rgba(1, 1, 1, 0.3)
                 Rectangle {
+                    objectName: "mediaSeekFill"
+                    anchors.left: parent.left // the start edge: the right right to left
                     width: view.duration > 0 ? parent.width * Math.max(0, Math.min(1, (seekTrack.scrubbing ? seekTrack.scrubAt : view.position) / view.duration)) : 0
                     height: parent.height
                     radius: 2
@@ -266,6 +272,8 @@ Item {
                 radius: 2
                 color: Qt.rgba(1, 1, 1, 0.3)
                 Rectangle {
+                    objectName: "mediaVolumeFill"
+                    anchors.left: parent.left
                     width: parent.width * volumeTrack.shown
                     height: parent.height
                     radius: 2
@@ -276,8 +284,8 @@ Item {
                 id: volumePointer
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onPressed: mouse => { view.forceActiveFocus(); view.setVolume(mouse.x / width) }
-                onPositionChanged: mouse => { if (pressed) view.setVolume(mouse.x / width) }
+                onPressed: mouse => { view.forceActiveFocus(); view.setVolume(view.along(mouse.x, width)) }
+                onPositionChanged: mouse => { if (pressed) view.setVolume(view.along(mouse.x, width)) }
                 onWheel: wheel => view.setVolume(view.volume + (wheel.angleDelta.y > 0 ? 0.05 : -0.05))
             }
         }

@@ -201,6 +201,16 @@ class TestKit : public QObject {
         }
     };
 
+    // FUGUE_SHOT_DIR=<folder> (FUGUE_SHOT_TAG): the window as a picture, for a person to look at; nothing without the variable.
+    static void savePicture(QQuickWindow *window, const QString &name, bool mirrored) {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            return;
+        QDir().mkpath(out);
+        QTest::qWait(400);
+        QVERIFY(test_support::grab(window).save(QStringLiteral("%1/%2-%3.png").arg(out, name, mirrored ? QStringLiteral("rtl") : QStringLiteral("ltr"))));
+    }
+
     QQuickWindow *show(Shell &shell, const QByteArray &qml, const QUrl &url, const QVariantMap &initial = {}) {
         QObject::connect(&shell.engine, &QQmlEngine::warnings, [this](const QList<QQmlError> &errors) {
             for (const auto &error : errors)
@@ -685,6 +695,85 @@ ApplicationWindow { id: win; width: 400; height: 300; visible: true
         QTRY_VERIFY(popup->property("opened").toBool());
         QVERIFY(leftOf(first) > leftOf(last));
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete window;
+    }
+
+    // A player's tracks (MediaView, in the large view that mirrors with the window's overlay): the buttons flip right to left, so the seek and
+    // volume fills grow from the start edge, a press measures from it, and the arrow keys go as seen (Left goes on where the track runs left).
+    void aPlayersTracksRunFromTheStartEdge_data() {
+        QTest::addColumn<bool>("mirrored");
+        QTest::newRow("left to right") << false;
+        QTest::newRow("right to left") << true;
+    }
+    void aPlayersTracksRunFromTheStartEdge() {
+        QFETCH(bool, mirrored);
+        const QString clip = (fugueSourceDir() + QStringLiteral("/templates/remove-background/preview.webm"));
+        if (!QFileInfo::exists(clip))
+            QSKIP("the templates submodule has no preview.webm (git submodule update --init templates)");
+        Shell shell(dir.filePath("player"), "tokyo-night");
+        QQuickWindow *window = show(shell, R"(import QtQuick
+import Fugue
+import "qrc:/canvas"
+Window { id: win; width: 480; height: 270; visible: true
+    property url clip
+    Item { anchors.fill: parent; LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft; LayoutMirroring.childrenInherit: true
+        MediaView { objectName: "player"; anchors.fill: parent; look: App.theme.look; source: win.clip; kind: "video" } } })",
+                                    QUrl("qrc:/test_kit_player.qml"), {{"clip", QUrl::fromLocalFile(clip)}});
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        const auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        if (mirrored)
+            QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        auto *player = window->findChild<QQuickItem *>("player");
+        QVERIFY(player);
+        QTRY_VERIFY(player->property("duration").toReal() > 3000);
+        const auto named = [&](const char *name) {
+            auto *item = window->findChild<QQuickItem *>(name);
+            if (!item)
+                qFatal("no %s", name);
+            return item;
+        };
+        const auto box = [](QQuickItem *item) { return QRectF(item->mapToScene(QPointF(0, 0)), QSizeF(item->width(), item->height())); };
+        QQuickItem *seek = named("mediaSeek"), *volume = named("mediaVolume");
+        // Left to right the play button is the first thing at the left and the volume track is left of the mute button; right to left, the reverse.
+        QCOMPARE(box(named("mediaPlay")).left() < box(seek).left(), !mirrored);
+        QCOMPARE(box(volume).left() < box(named("mediaMute")).left(), !mirrored);
+        // The position's fill grows from the start edge.
+        QVERIFY(QMetaObject::invokeMethod(player, "seek", Q_ARG(QVariant, player->property("duration").toReal() / 2)));
+        QQuickItem *fill = named("mediaSeekFill");
+        QTRY_VERIFY(box(fill).width() > box(seek).width() * 0.3);
+        QVERIFY(box(fill).width() < box(seek).width() * 0.7);
+        if (mirrored)
+            QCOMPARE(box(fill).right(), box(seek).right());
+        else
+            QCOMPARE(box(fill).left(), box(seek).left());
+        // A press measures from the start edge: 80% along the track is 80% of the clip, either way round, and the volume likewise.
+        const auto along = [&](QQuickItem *track, qreal share) {
+            const QRectF at = box(track);
+            return QPoint(int(mirrored ? at.right() - share * at.width() : at.left() + share * at.width()), int(at.center().y()));
+        };
+        QTest::mousePress(window, Qt::LeftButton, {}, along(seek, 0.8));
+        QTRY_VERIFY(seek->property("scrubbing").toBool());
+        QVERIFY2(qAbs(seek->property("scrubAt").toReal() / player->property("duration").toReal() - 0.8) < 0.03,
+                 qPrintable(QString::number(seek->property("scrubAt").toReal())));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, along(seek, 0.8));
+        QTest::mousePress(window, Qt::LeftButton, {}, along(volume, 0.25));
+        QTRY_VERIFY(qAbs(player->property("volume").toReal() - 0.25) < 0.03);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, along(volume, 0.25));
+        QQuickItem *volumeFill = named("mediaVolumeFill");
+        QVERIFY(qAbs(box(volumeFill).width() / box(volume).width() - 0.25) < 0.03);
+        if (mirrored)
+            QCOMPARE(box(volumeFill).right(), box(volume).right());
+        else
+            QCOMPARE(box(volumeFill).left(), box(volume).left());
+        // The arrows go as seen: from the middle, the key towards the track's far end goes to the end, the other to the start.
+        QVERIFY(QMetaObject::invokeMethod(player, "seek", Q_ARG(QVariant, player->property("duration").toReal() / 2)));
+        player->forceActiveFocus();
+        QTest::keyClick(window, mirrored ? Qt::Key_Left : Qt::Key_Right);
+        QTRY_VERIFY(player->property("position").toReal() > player->property("duration").toReal() * 0.9);
+        QTest::keyClick(window, mirrored ? Qt::Key_Right : Qt::Key_Left);
+        QTRY_VERIFY(player->property("position").toReal() < player->property("duration").toReal() * 0.1);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        savePicture(window, "media-player", mirrored);
         delete window;
     }
 
