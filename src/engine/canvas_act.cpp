@@ -351,7 +351,9 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         if (const QString why = noPixelsReason(faces[size_t(at)]); !why.isEmpty())
             return makeError(QStringLiteral("input_invalid"), why);
     }
-    if (routed.action != RouteAction::None && !onLayer && !selects) {
+    // An `optional` action (Create layer: the selection's box, else the picture) wants the selection as it is, as a select action does: its Region
+    // keeps the workflow's own padding and scale, and the router decides nothing (what a fill needs around it is not what a new picture needs).
+    if (routed.action != RouteAction::None && !onLayer && !selects && action.selection != QLatin1String("optional")) {
         binding.padding = routed.padding;
         binding.scale = routed.scale;
     }

@@ -318,22 +318,28 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
         if (document.groups.contains(QLatin1String(type)))
             return invalid(QStringLiteral("This action has a group with the id of the built-in node %1.").arg(QLatin1String(type)),
                            QStringLiteral("Give the group another id."));
-    if (graph.regions.isEmpty())
-        return invalid(QStringLiteral("This action has no Canvas Region to read the selection."));
-    if (!action.region.isEmpty()) {
-        if (!graph.regions.contains(action.region))
-            return invalid(QStringLiteral("This action's selection goes to %1, which is not a Canvas Region of the workflow.").arg(action.region));
-        graph.region = action.region;
-    } else if (graph.regions.size() > 1) {
-        return invalid(QStringLiteral("This action has %1 Canvas Regions and does not say which one takes the selection.").arg(graph.regions.size()),
-                       QStringLiteral("Name it in the action's `region`."));
-    } else {
-        graph.region = graph.regions.first();
+    // An action that only makes new canvases and takes no selection (Create) reads nothing of the shown canvas, so it needs no Region.
+    const bool readsNothing = graph.regions.isEmpty() && !graph.news.isEmpty() && graph.writes.isEmpty() && graph.selects.isEmpty()
+                              && action.selection == QLatin1String("none") && action.region.isEmpty();
+    if (graph.regions.isEmpty() && !readsNothing)
+        return invalid(QStringLiteral("This action has no Canvas Region to read the selection."),
+                       QStringLiteral("Only an action that makes new canvases from nothing (selection none, a Canvas New and no Canvas Write) goes without one."));
+    if (!readsNothing) {
+        if (!action.region.isEmpty()) {
+            if (!graph.regions.contains(action.region))
+                return invalid(QStringLiteral("This action's selection goes to %1, which is not a Canvas Region of the workflow.").arg(action.region));
+            graph.region = action.region;
+        } else if (graph.regions.size() > 1) {
+            return invalid(QStringLiteral("This action has %1 Canvas Regions and does not say which one takes the selection.").arg(graph.regions.size()),
+                           QStringLiteral("Name it in the action's `region`."));
+        } else {
+            graph.region = graph.regions.first();
+        }
+        const Node &region = document.graph.nodes.value(graph.region);
+        for (const char *input : {"canvas", "revision", "x", "y", "width", "height"})
+            if (region.inputs.value(QLatin1String(input)).kind() == InputValue::Kind::Link)
+                errors << invalid(QStringLiteral("The %1 of %2 is linked to another node, so the selection cannot be put in.").arg(QLatin1String(input), graph.region));
     }
-    const Node &region = document.graph.nodes.value(graph.region);
-    for (const char *input : {"canvas", "revision", "x", "y", "width", "height"})
-        if (region.inputs.value(QLatin1String(input)).kind() == InputValue::Kind::Link)
-            errors << invalid(QStringLiteral("The %1 of %2 is linked to another node, so the selection cannot be put in.").arg(QLatin1String(input), graph.region));
     const QMap<QString, QString> grouped = insideGroups(document, {QLatin1String(writeType), QLatin1String(newType), QLatin1String(selectType)});
     if (!grouped.isEmpty())
         errors << invalid(QStringLiteral("This action's %1 is inside the group %2, where it could land on any canvas.")
@@ -402,15 +408,18 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
     if (!binding.rect && binding.selection.isEmpty() && action.selection == QLatin1String("required"))
         return invalid(QStringLiteral("Select an area first."), QStringLiteral("Draw a rectangle on the picture, or paint a selection with Quick Mask."));
     Document bound = document;
-    Node &region = bound.graph.nodes[graph.region];
+    // An action that reads nothing of the canvas (Create) has no Region: there is nothing to put in it.
+    Node *const regionNode = graph.region.isEmpty() ? nullptr : &bound.graph.nodes[graph.region];
     // `none` (Upscale): the action takes the whole picture whatever is selected; the Region keeps its own rectangle, padding and scale.
     const bool wholePicture = action.selection == QLatin1String("none");
-    if (!binding.layer.isEmpty()) // else the workflow's own Layer stays (an action may read one layer by design)
-        setLiteral(region, QStringLiteral("layer"), binding.layer);
-    if (binding.padding && !wholePicture)
-        setLiteral(region, QStringLiteral("padding"), *binding.padding);
-    if (binding.scale && !wholePicture)
-        setLiteral(region, QStringLiteral("scale"), *binding.scale);
+    if (regionNode) {
+        if (!binding.layer.isEmpty()) // else the workflow's own Layer stays (an action may read one layer by design)
+            setLiteral(*regionNode, QStringLiteral("layer"), binding.layer);
+        if (binding.padding && !wholePicture)
+            setLiteral(*regionNode, QStringLiteral("padding"), *binding.padding);
+        if (binding.scale && !wholePicture)
+            setLiteral(*regionNode, QStringLiteral("scale"), *binding.scale);
+    }
     for (const ActionInput &input : action.inputs) {
         if (isClickRole(input.role))
             continue; // the click's, put in last
@@ -434,17 +443,19 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
         setLiteral(node, QStringLiteral("canvas"), binding.canvas);
         setLiteral(node, QStringLiteral("revision"), binding.revision);
     }
-    if (binding.rect && !wholePicture) {
-        setLiteral(region, QStringLiteral("x"), binding.rect->x);
-        setLiteral(region, QStringLiteral("y"), binding.rect->y);
-        setLiteral(region, QStringLiteral("width"), binding.rect->width);
-        setLiteral(region, QStringLiteral("height"), binding.rect->height);
+    if (regionNode) {
+        if (binding.rect && !wholePicture) {
+            setLiteral(*regionNode, QStringLiteral("x"), binding.rect->x);
+            setLiteral(*regionNode, QStringLiteral("y"), binding.rect->y);
+            setLiteral(*regionNode, QStringLiteral("width"), binding.rect->width);
+            setLiteral(*regionNode, QStringLiteral("height"), binding.rect->height);
+        }
+        // A stored selection, or none: a rectangle never reads one the workflow happened to hold.
+        if (!binding.selection.isEmpty() && !wholePicture)
+            setLiteral(*regionNode, QStringLiteral("selection"), binding.selection);
+        else
+            regionNode->inputs.remove(QStringLiteral("selection"));
     }
-    // A stored selection, or none: a rectangle never reads one the workflow happened to hold.
-    if (!binding.selection.isEmpty() && !wholePicture)
-        setLiteral(region, QStringLiteral("selection"), binding.selection);
-    else
-        region.inputs.remove(QStringLiteral("selection"));
     if (graph.takesClick()) {
         if (!binding.points)
             return invalid(QCoreApplication::translate("CanvasActions", "Click an object on the picture first."), QStringLiteral("Give --point x,y, or --box x1,y1,x2,y2."));

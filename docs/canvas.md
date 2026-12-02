@@ -607,6 +607,17 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   **Upscale, best detail** is the same action with SeedVR2 7B (INT8, Restore Image) at 2x or 3x: it redraws detail a plain
   upscale cannot, takes about 15 GB of graphics memory, and refuses a result over 16.8 megapixels (use Upscale for a big photo).
 
+- **Create** and **Create layer** make a picture from your words (FLUX.2 Klein 4B, 4 steps: the model Generative fill
+  uses, so there is nothing more to download). The prompt is needed; **Size** (Advanced) is the shape of the picture, Square
+  (1024 x 1024), Landscape (1216 x 832) or Portrait (832 x 1216). **Create** puts it on a **new canvas** named Create, which then
+  opens, and leaves the canvas you came from untouched (as Upscale does; a selection is ignored). It needs no Region: an
+  action of nothing but new canvases that takes no selection reads nothing of the shown canvas, so it has none (the check lets
+  that one case go). **Create layer** adds the picture as a layer: in the selection's box when there is one (the selection's shape is the layer's mask, no blend),
+  else over the whole picture. The picture is made at Size and fitted to **cover** the area, what overflows cut from the middle,
+  so the area is always filled and never has empty bands; the box carries the room of 16 px Canvas Region always leaves round
+  a selection, which the mask cuts away, so an edge of the picture is not shown. Count (1 to 4) makes variations, as for a fill. Create layer is an `optional` picture action: the
+  router decides nothing for it, so its Region keeps the workflow's own padding and scale, as a select action's does.
+
 ### Advanced and Count
 
 **Advanced** (next to `⋯`) opens a popover for the action that is chosen. It lists the inputs the action binds that the bar

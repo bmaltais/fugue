@@ -1396,6 +1396,88 @@ wait
         QCOMPARE(currentOf(1), QStringLiteral("2x"));
     }
 
+    // Create (#847): a row whose Result as picks how the run answers and which Fugue action runs, in words of Fugue's own, and which needs no selection.
+    static QByteArray createRows() {
+        return R"([{"name": "create", "fugue_action": "create", "selection": "optional", "prompt": "required", "seed": true, "result": "document", "count": {"max": 4},
+             "inputs": [{"name": "size", "choices": ["square", "landscape", "portrait"], "default": "square"},
+                        {"name": "result_as", "choices": ["image", "layer"], "default": "image",
+                         "fugue_actions": {"image": "create", "layer": "create-layer"}, "results": {"image": "document", "layer": "layer"}}]}])";
+    }
+
+    void aCreateRowIsWordedByFugueAndItsResultFollowsItsChoice() {
+        QString why;
+        const auto rows = parseActions(createRows(), &why);
+        QVERIFY2(rows, qPrintable(why));
+        QCOMPARE(rows->at(0).inputs.at(1).results.value("layer"), ResultKind::Layer);
+        QCOMPARE(rows->at(0).inputs.at(1).results.value("image"), ResultKind::Document);
+        const QList<ShownAction> shown = shownActions(*rows);
+        QCOMPARE(shown.size(), 1);
+        QCOMPARE(shown.at(0).label, QStringLiteral("Create"));
+        QCOMPARE(shown.at(0).promptLabel, QStringLiteral("Describe the picture"));
+        QCOMPARE(shown.at(0).promptBlocker, QStringLiteral("Describe the picture."));
+        QCOMPARE(shown.at(0).inputs.size(), 2);
+        QCOMPARE(shown.at(0).inputs.at(0).label, QStringLiteral("Size"));
+        QCOMPARE(shown.at(0).inputs.at(0).choices.size(), 3);
+        QCOMPARE(shown.at(0).inputs.at(0).choices.at(1).text, QStringLiteral("Landscape"));
+        QCOMPARE(shown.at(0).inputs.at(1).label, QStringLiteral("Result as"));
+        QCOMPARE(shown.at(0).inputs.at(1).choices.at(0).text, QStringLiteral("New image"));
+        QCOMPARE(shown.at(0).inputs.at(1).choices.at(1).text, QStringLiteral("Layer in this image"));
+        QCOMPARE(shown.at(0).inputs.at(1).results.size(), 2);
+        // A word this version cannot mean is a refusal, as for `result`.
+        for (const char *bad : {R"("results": {"image": "window"})", R"("results": ["document"])"}) {
+            QVERIFY2(!parseActions((QByteArray(R"([{"name": "create", "fugue_action": "g", "selection": "optional", "prompt": "required", "seed": true, "result": "document",
+                    "inputs": [{"name": "result_as", "choices": ["image"], )") + bad + "}]}]").constData(), &why), bad);
+        }
+        const FillLine line = parseFillLine(R"j({"event": "done", "layer": null, "document": "a barn (1 of 2)", "documents": ["a barn (1 of 2)", "a barn (2 of 2)"], "seconds": {}})j");
+        QVERIFY(line.kind == FillLine::Kind::Event);
+        QCOMPARE(line.event.result.document, QStringLiteral("a barn (1 of 2)"));
+        QCOMPARE(line.event.result.documents, 2);
+        QCOMPARE(parseFillLine(R"({"event": "done", "layer": null, "document": "a barn", "seconds": {}})").event.result.documents, 0);
+    }
+
+    void createRunsWithNoSelectionAsANewImageOrALayerAndSaysWhichInItsResult() {
+        m_scene->write("actions.json", QString::fromUtf8(createRows()) + "\n");
+        m_scene->write("status.json", R"({"connected": true, "version": "0.24.0", "document": {"name": "nook.jpg", "width": 1024, "height": 1024}, "selection": null, "reason": null, "code": null})"
+                                      "\n");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready")); // no selection, and nothing is asked for: a picture is enough
+        QCOMPARE(panel.action(), QStringLiteral("create"));
+        QCOMPARE(panel.promptLabel(), QStringLiteral("Describe the picture"));
+        QVERIFY(panel.showsPrompt() && panel.showsVariations());
+        QVERIFY(!panel.canGenerate());
+        QCOMPARE(panel.blocker(), QStringLiteral("Describe the picture."));
+        panel.setPrompt(QStringLiteral("a red barn"));
+        QVERIFY(panel.canGenerate());
+        panel.setInput(QStringLiteral("size"), QStringLiteral("landscape"));
+        m_scene->write("create.script", R"({"event": "done", "layer": null, "document": "a red barn", "seconds": {"out": 0.1, "fugue": 5, "back": 1}})"
+                                        "\n");
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 6.1 s").arg(isolated(QStringLiteral("a red barn"))));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run create --prompt a red barn --input size=landscape --input result_as=image --json ")),
+                 qPrintable(m_scene->started("run").last()));
+        // As a layer: the run answers with a layer, and the words are a layer's.
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setInput(QStringLiteral("result_as"), QStringLiteral("layer"));
+        m_scene->write("create.script", R"({"event": "done", "layer": "Create", "document": null, "seconds": {"out": 0.1, "fugue": 5, "back": 1}})"
+                                        "\n");
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 6.1 s").arg(isolated(QStringLiteral("Create"))));
+        QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--input result_as=layer")), qPrintable(m_scene->started("run").last()));
+        // Variations of a new image are a picture each, with nothing to choose from.
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setInput(QStringLiteral("result_as"), QStringLiteral("image"));
+        panel.setVariationCount(2);
+        m_scene->write("create.script", R"j({"event": "done", "layer": null, "document": "a red barn (1 of 2)", "documents": ["a red barn (1 of 2)", "a red barn (2 of 2)"], "seconds": {"out": 0.1, "fugue": 5, "back": 1}})j"
+                                        "\n");
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Opened 2 pictures in PhotoCraft · 6.1 s"));
+        QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--count 2")), qPrintable(m_scene->started("run").last()));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+    }
+
     void theModelsOfTheFillGateGenerateAndGetReadyDownloadsThem() {
         PhotoCraftPanel panel;
         tune(panel);

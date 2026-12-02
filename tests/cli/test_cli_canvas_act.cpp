@@ -45,6 +45,29 @@ const char *kFill = R"({"fugue": 1,
    "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
    "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Fill"}}}}})";
 
+// Create (#847), a new canvas from words: no Region (it reads nothing of the canvas), a picture of the chosen side, a Canvas New. The words go to a
+// node nothing reads, as the fill's do. A seed role, so a Count makes one canvas for each.
+const char *kCreate = R"({"fugue": 1,
+ "action": {"format": 1, "name": "Stand-in create", "selection": "none",
+            "inputs": [{"role": "prompt", "targets": ["said.text"]}, {"role": "seed", "targets": ["roll.value"]},
+                       {"name": "side", "targets": ["solid.width", "solid.height"], "label": "Side", "default": 24, "section": "Advanced"}]},
+ "graph": {"nodes": {
+   "said": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": ""}},
+   "roll": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 0}},
+   "solid": {"type": "fugue/solid-mask", "version": "1.0.1", "inputs": {"value": 0.5, "width": 24, "height": 24}},
+   "new": {"type": "fugue/canvas-new", "version": "1.0.0", "inputs": {"image": {"from": "solid.mask"}, "name": "Create"}}}}})";
+
+// Create layer: the selection's box, else the whole picture, at the Region's own padding (the router decides nothing for an `optional` picture action).
+const char *kCreateLayer = R"({"fugue": 1,
+ "action": {"format": 1, "name": "Stand-in create layer", "selection": "optional", "region": "region",
+            "inputs": [{"role": "prompt", "targets": ["said.text"]}, {"role": "seed", "targets": ["roll.value"]}]},
+ "graph": {"nodes": {
+   "said": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": ""}},
+   "roll": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 0}},
+   "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 0, "height": 0, "padding": 0, "scale": 1, "multiple": 1}},
+   "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
+   "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Create"}}}}})";
+
 // The same on the canvas bounds, as Expand: the canvas grows first, then the strip is written.
 const char *kGrow = R"({"fugue": 1,
  "action": {"format": 1, "name": "Stand-in expand", "selection": "bounds", "region": "region", "inputs": []},
@@ -468,6 +491,61 @@ private slots:
         QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("revision").toString(), before);
         QCOMPARE(ran.data().value("layers").toArray().size(), 0);
         QVERIFY(QString::fromUtf8(ran.err).contains("new"));
+    }
+
+    // Create (#847): an action with no Region makes a new canvas for each run, and the canvas it ran on is as it was. Its words and its Count
+    // are the action's as for any other.
+    void createWithNoRegionMakesNewCanvasesAndLeavesTheOneItRanOn() {
+        const QString id = canvas(32);
+        const QString before = fugue({"canvas", "show", id, "--json"}).data().value("revision").toString();
+        const QString action = write("create.fugue", kCreate);
+        const Outcome one = fugue({"canvas", "act", id, action, "--prompt", "a barn", "--set", "side=40", "--wait", "--json"});
+        QVERIFY2(one.exitCode == 0, one.out + one.err);
+        const QJsonArray made = one.data().value("canvases").toArray();
+        QCOMPARE(made.size(), 1);
+        QCOMPARE(fugue({"canvas", "show", made.at(0).toString(), "--json"}).data().value("width").toInt(), 40);
+        QCOMPARE(layers(made.at(0).toString()).at(0).toObject().value("name").toString(), QString("Create"));
+        const Outcome two = fugue({"canvas", "act", id, action, "--prompt", "a barn", "--count", "2", "--wait", "--json"});
+        QVERIFY2(two.exitCode == 0, two.out + two.err);
+        QCOMPARE(two.data().value("canvases").toArray().size(), 2);
+        QCOMPARE(two.data().value("runs").toArray().size(), 2);
+        QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("revision").toString(), before);
+        QCOMPARE(two.data().value("layers").toArray().size(), 0);
+        // A selection is left out, as for Upscale: it is not read.
+        const Outcome selected = fugue({"canvas", "act", id, action, "--prompt", "a barn", "--rect", "4,4,8,8", "--wait", "--json"});
+        QVERIFY2(selected.exitCode == 0, selected.out + selected.err);
+        QCOMPARE(fugue({"canvas", "show", selected.data().value("canvases").toArray().at(0).toString(), "--json"}).data().value("width").toInt(), 24);
+    }
+
+    // Create layer (#847): an `optional` picture action works in the selection's box with the Region's own padding (not the router's room
+    // round it) and on the whole picture without one; a Count lands one layer for each, the others hidden.
+    void anOptionalPictureActionWorksInTheSelectionsBoxOrTheWholePicture() {
+        const auto region = [&](const QStringList &more) {
+            const Outcome ran = fugue(QStringList{"canvas", "act", canvas(), write("layer.fugue", kCreateLayer), "--prompt", "a barn", "--wait", "--json"} + more);
+            if (ran.exitCode != 0)
+                return QJsonObject{{"failed", QString::fromUtf8(ran.out + ran.err)}};
+            const QString run = ran.data().value("runs").toArray().at(0).toObject().value("run").toString();
+            const Outcome events = fugue({"runs", "events", run, "--follow", "--json"});
+            for (const QByteArray &line : events.out.split('\n')) {
+                const QJsonObject event = QJsonDocument::fromJson(line).object();
+                if (event.value("event").toString() == "node.done" && event.value("node").toString() == "region")
+                    return event.value("outputs").toObject();
+            }
+            return QJsonObject{{"failed", QString("no region")}};
+        };
+        // The box and the room Region always leaves for the blend (16 a side): 16 + 2 x 16. The router's own padding (64) would have taken all of the canvas.
+        QCOMPARE(region({"--rect", "20,20,16,12"}).value("width").toInt(), 48);
+        QCOMPARE(region({"--rect", "20,20,16,12"}).value("height").toInt(), 44);
+        QCOMPARE(region({}).value("width").toInt(), 64); // no selection: the whole picture
+        fugue::mask::MaskPaint square(64, 64);
+        square.fillRect(8, 8, 20, 10);
+        write("square.png", square.toPng().value());
+        QCOMPARE(region({"--selection", path("work/square.png")}).value("width").toInt(), 52); // a painted selection is its bounds, with the room, slid inside the canvas
+        const Outcome counted = fugue({"canvas", "act", canvas(), path("work/layer.fugue"), "--prompt", "a barn", "--rect", "20,20,16,12", "--count", "2", "--wait", "--json"});
+        QVERIFY2(counted.exitCode == 0, counted.out + counted.err);
+        const QJsonArray landed = counted.data().value("layers").toArray();
+        QCOMPARE(landed.size(), 2);
+        QVERIFY(landed.at(0).toObject().value("visible").toBool() && !landed.at(1).toObject().value("visible").toBool());
     }
 
     // A model is picked by its file name, as the bar's picker does (#309): the file is found in the model folders and hashed

@@ -1060,6 +1060,98 @@ private slots:
         }
     }
 
+    // Create (#847, OpenFill parity): a new picture from words. `create` reads nothing of the canvas, so it has no Region (the one case the
+    // check lets go), makes a new canvas and takes no selection; `create-layer` is `optional`: the selection's box, else the whole picture,
+    // at the workflow's own padding 0 (the router decides nothing for it). Size is one of three words, each one number into the shape.
+    void theCreateTemplatesFitTheirGraphsAndTheirBoundCopiesCompile_data() {
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QString>("selection");
+        QTest::newRow("a new canvas") << "create" << "none";
+        QTest::newRow("a layer") << "create-layer" << "optional";
+    }
+    void theCreateTemplatesFitTheirGraphsAndTheirBoundCopiesCompile() {
+        QFETCH(QString, id);
+        QFETCH(QString, selection);
+        const Result<Document> document = Document::loadFile((fugueSourceDir() + QStringLiteral("/templates/%1/workflow.fugue")).arg(id));
+        QVERIFY2(document, qPrintable(firstMessage(document.errors())));
+        const Result<std::optional<Action>> action = actionOf(*document);
+        QVERIFY2(action && action->has_value(), qPrintable(firstMessage(action.errors())));
+        QCOMPARE((*action)->selection, selection);
+        QVERIFY((*action)->needsPrompt());
+        QVERIFY((*action)->input("seed"));
+        const Result<ActionGraph> graph = checkAction(**action, *document, m_registry);
+        QVERIFY2(graph, qPrintable(firstMessage(graph.errors())));
+        const bool layer = id == "create-layer";
+        QCOMPARE(graph->region.isEmpty(), !layer);
+        QCOMPARE(graph->news, layer ? QStringList{} : QStringList{"new"});
+        QCOMPARE(graph->writes, layer ? QStringList{"write"} : QStringList{});
+        const QStringList sizes{"Square", "Landscape", "Portrait"};
+        const QList<int> shapes{0, 1, 2};
+        for (int at = 0; at < 3; ++at) {
+            ActionBinding binding;
+            binding.canvas = "c1";
+            binding.revision = "sha256:" + QString(64, 'a');
+            binding.rect = layer ? std::optional<RouteRect>(RouteRect{20, 30, 200, 150}) : std::nullopt;
+            binding.values = {{"prompt", "a lighthouse"}, {"size", sizes.at(at)}};
+            const Result<Document> bound = bindAction(*document, **action, *graph, binding);
+            QVERIFY2(bound, qPrintable(firstMessage(bound.errors())));
+            QCOMPARE(bound->graph.nodes.value("shape").inputs.value("b").literal().toInt(), shapes.at(at));
+            QCOMPARE(bound->graph.nodes.value("encode").inputs.value("prompt").literal().toString(), QStringLiteral("a lighthouse"));
+            if (layer) {
+                const Node &region = bound->graph.nodes.value("region");
+                QCOMPARE(region.inputs.value("x").literal().toInt(), 20);
+                QCOMPARE(region.inputs.value("width").literal().toInt(), 200);
+                QCOMPARE(region.inputs.value("padding").literal().toInt(), 0); // the box itself, not the router's room round it
+                QCOMPARE(region.inputs.value("canvas").literal().toString(), QStringLiteral("c1"));
+            } else {
+                QVERIFY(!bound->graph.nodes.contains(QString())); // nothing was made for a Region that is not there
+            }
+            const Compilation compiled = compile(*bound, m_registry);
+            QVERIFY2(compiled.ok(), qPrintable(compiled.errors().value(0).message));
+        }
+        // Without a rectangle the layer action takes the whole picture: the Region keeps its 0 0 0 0.
+        if (layer) {
+            ActionBinding binding;
+            binding.canvas = "c1";
+            binding.revision = "sha256:" + QString(64, 'a');
+            binding.values = {{"prompt", "a lighthouse"}};
+            const Result<Document> bound = bindAction(*document, **action, *graph, binding);
+            QVERIFY2(bound, qPrintable(firstMessage(bound.errors())));
+            QCOMPARE(bound->graph.nodes.value("region").inputs.value("width").literal().toInt(), 0);
+        }
+    }
+
+    // The one case a missing Region is allowed is an action of nothing but new canvases that takes no selection.
+    void aRegionIsOnlyLeftOutOfAnActionThatReadsNothing_data() {
+        QTest::addColumn<QJsonObject>("workflow");
+        QTest::addColumn<QString>("words");
+        const QJsonObject make{{"type", "fugue/solid-mask"}, {"version", "1.0.1"}, {"inputs", QJsonObject{}}};
+        const QJsonObject newOf{{"type", "fugue/canvas-new"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"image", QJsonObject{{"from", "make.mask"}}}}}};
+        const auto base = [&](const QString &selection) {
+            QJsonObject workflow{{"fugue", 1}, {"action", QJsonObject{{"format", 1}, {"name", "Make"}, {"selection", selection}, {"inputs", QJsonArray{}}}},
+                                 {"graph", QJsonObject{{"nodes", QJsonObject{{"make", make}, {"new", newOf}}}}}};
+            return workflow;
+        };
+        QTest::newRow("a selection none") << base("none") << QString();
+        QTest::newRow("a selection optional") << base("optional") << "no Canvas Region";
+        QTest::newRow("a selection required") << base("required") << "no Canvas Region";
+        QTest::newRow("a region named") << withAction(base("none"), [](QJsonObject &a) { a.insert("region", "region"); }) << "no Canvas Region";
+        QTest::newRow("a Write and no Region") << withNode(base("none"), "write", kWriteOfRegion) << "no Canvas Region";
+        QTest::newRow("nothing lands") << withNode(base("none"), "new", {}) << "no Canvas Region";
+    }
+    void aRegionIsOnlyLeftOutOfAnActionThatReadsNothing() {
+        QFETCH(QJsonObject, workflow);
+        QFETCH(QString, words);
+        const Result<ActionGraph> graph = check(workflow);
+        if (words.isEmpty()) {
+            QVERIFY2(graph, qPrintable(firstMessage(graph.errors())));
+            QVERIFY(graph->region.isEmpty() && graph->regions.isEmpty());
+            return;
+        }
+        QVERIFY(!graph);
+        QVERIFY2(graph.error().message.contains(words), qPrintable(graph.error().message));
+    }
+
     // Remove background (slice 6): the template carries the Remove Background pack; with it loaded the block fits its graph (the layer
     // role goes to Region's Layer and Write's Onto, the model and the threshold to the pack's node), and the bound copy compiles with and
     // without a selection. The pack's absence is the window's offer (tests/canvas/test_canvas_actions.cpp), not this check's.

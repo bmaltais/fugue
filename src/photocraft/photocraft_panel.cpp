@@ -309,7 +309,7 @@ QString PhotoCraftPanel::blocker() const {
     case ModelsReadiness::Kind::Ready: break;
     }
     if (action->row.prompt == Need::Required && m_prompt.trimmed().isEmpty())
-        return tr("Describe what to put in the selection.");
+        return action->promptBlocker.isEmpty() ? tr("Describe what to put in the selection.") : action->promptBlocker;
     return {};
 }
 
@@ -404,6 +404,8 @@ QString PhotoCraftPanel::resultWords() const {
     case ResultKind::Layer:
         return last.layer.isEmpty() ? tr("Added a layer · %1 s").arg(seconds) : tr("Added layer “%1” · %2 s").arg(isolated(last.layer), seconds);
     case ResultKind::Document:
+        if (last.documents > 1)
+            return tr("Opened %n pictures in PhotoCraft · %1 s", "", last.documents).arg(seconds);
         return last.document.isEmpty() ? tr("Opened a picture in PhotoCraft · %1 s").arg(seconds)
                                        : tr("Opened “%1” in PhotoCraft · %2 s").arg(isolated(last.document), seconds);
     case ResultKind::Grow: {
@@ -652,7 +654,7 @@ bool PhotoCraftPanel::generate() {
     QStringList arguments{QStringLiteral("run"), action.row.name};
     Request request;
     request.action = action.row.name;
-    request.result = action.row.result;
+    request.result = resultOf(action);
     if (action.row.prompt != Need::None && !m_prompt.trimmed().isEmpty())
         arguments << QStringLiteral("--prompt") << m_prompt.trimmed();
     if (action.row.seed && m_seedFixed)
@@ -956,6 +958,8 @@ QString PhotoCraftPanel::action() const { return selected() ? selected()->row.na
 bool PhotoCraftPanel::showsPrompt() const { return selected() && selected()->row.prompt != Need::None; }
 // A needed prompt says what it is for (Fill: what goes in the selection); one that is only allowed says it may be left empty.
 QString PhotoCraftPanel::promptLabel() const {
+    if (selected() && !selected()->promptLabel.isEmpty())
+        return selected()->promptLabel;
     return selected() && selected()->row.prompt == Need::Optional ? tr("Describe it (optional)") : tr("What to put in the selection");
 }
 bool PhotoCraftPanel::showsSeed() const { return selected() && selected()->row.seed; }
@@ -993,6 +997,14 @@ QList<ShownChoice> PhotoCraftPanel::choicesOf(const ShownAction &action, const S
         if (other.name == input.follows && other.follows.isEmpty()) // one step: an input that follows a follower is not followed
             return input.choicesBy.value(choiceOf(action, other), input.choices);
     return input.choices;
+}
+
+// How the run answers: the chosen result's (an input with `results`), else the row's.
+ResultKind PhotoCraftPanel::resultOf(const ShownAction &action) const {
+    for (const ShownInput &input : action.inputs)
+        if (!input.results.isEmpty())
+            return input.results.value(choiceOf(action, input), action.row.result);
+    return action.row.result;
 }
 
 QString PhotoCraftPanel::fugueActionOf(const ShownAction &action) const {

@@ -16,7 +16,8 @@
 // The check (design 1.3): the Region that takes the selection is `region`, or the one Canvas Region; every Canvas Write
 // takes its canvas from a Region of the shown canvas (the selection's, or one with a blank canvas); every target is a
 // top-level node's input (or a group instance's exposed input) of the role's type, not linked, all targets of one input
-// of one type. Fugue never guesses a binding when it runs an action.
+// of one type. Fugue never guesses a binding when it runs an action. An action with `selection` none that makes new canvases
+// (a Canvas New, no Canvas Write or Select) and reads nothing of the shown canvas (Create) may have no Region at all.
 //
 // The shown canvas is the run's, not the file's: no input of the block (and no --set, planAct) sets a Region's canvas, revision
 // or selection, the selection Region's rectangle, or the canvas of a Write or Select (belongsToRun); a Region or sink is not frozen; a

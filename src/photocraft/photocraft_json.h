@@ -5,7 +5,7 @@
 //
 //   status  one object: {"connected", "version", "document": {"name","width","height"}|null, "selection": {"x","y","width","height"}|null, "reason", "code"}
 //   launch  {"pid","port"} on success; {"error"} with a non-zero exit
-//   actions a list of rows (photocraft_actions.h): {"name","fugue_action","selection","prompt","seed","inputs":[{"name","choices","default"[,"fugue_actions","depends_on"]}],"result"}
+//   actions a list of rows (photocraft_actions.h): {"name","fugue_action","selection","prompt","seed","inputs":[{"name","choices","default"[,"fugue_actions","results","depends_on"]}],"result"}
 //   run     (and `fill`, which is `run fill`) one object a line: {"event":"state","state":"handing_out|generating|handing_back"},
 //           {"event":"progress","step","of","preview"[,"variation","variations"]}, and one ending: {"event":"done","layer","document","seconds":{"out","fugue","back"}
 //           [,"job","visible","variations":[{"index","layer","preview","seed"}]]}, {"event":"failed","reason","saved_to"} or {"event":"cancelled"}

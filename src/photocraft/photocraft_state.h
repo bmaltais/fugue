@@ -147,6 +147,7 @@ struct FillResult {
     Outcome outcome = Outcome::None;
     QString layer;
     QString document;
+    int documents = 0; // Done with a count above 1 on an action that opens a picture for each: how many (the first is `document`); 0 otherwise
     Request request;
     FillSeconds seconds;
     QString reason;
