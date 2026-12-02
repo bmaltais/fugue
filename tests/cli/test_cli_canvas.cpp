@@ -2,20 +2,27 @@
 // with an empty HOME, so the store is the test's own ~/.local/share/fugue/canvases, and under
 // `--home` the project's own. The store itself is tests/engine/test_canvas_store.cpp.
 
+#include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <fcntl.h>
+#include <sys/stat.h>
+
 #include "../test_paths.h"
 #include "engine/canvas_store.h"
 #include "engine/paint_document.h"
 #include "engine/paint_file.h"
+#include "engine/queue.h"
 #include "../test_shard.h"
 
 namespace {
@@ -60,6 +67,34 @@ class TestCliCanvas : public QObject {
         outcome.out = process.readAllStandardOutput();
         outcome.err = process.readAllStandardError();
         return outcome;
+    }
+
+    // The canvas store of the test's home: the pictures a sweep takes are under blobs/ and trees/.
+    QString store() const { return path("home/.local/share/fugue/canvases"); }
+    QStringList pictures() const {
+        QStringList found;
+        for (const char *folder : {"blobs", "trees"}) {
+            QDirIterator it(store() + "/" + folder, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext())
+                found << it.next();
+        }
+        found.sort();
+        return found;
+    }
+    // Every picture file as old as `seconds`: a sweep keeps what is younger than its age (a day by default).
+    void makeOld(qint64 seconds) const {
+        const timespec when{time_t(QDateTime::currentSecsSinceEpoch() - seconds), 0};
+        const timespec times[2] = {when, when};
+        for (const QString &file : pictures())
+            QVERIFY(utimensat(AT_FDCWD, QFile::encodeName(file).constData(), times, 0) == 0);
+    }
+    QString newCanvas(const QString &color) const {
+        const Outcome made = fugue({"canvas", "new", "--size", "600x400", "--background", color, "--json"});
+        return made.exitCode == 0 ? made.data().value("canvas").toString() : QString();
+    }
+    QByteArray exported(const QString &id, const QString &name) const {
+        const Outcome out = fugue({"canvas", "export", id, path("work/" + name), "--json"});
+        return out.exitCode == 0 ? readFile(path("work/" + name)) : QByteArray();
     }
 
     static QByteArray readFile(const QString &file) {
@@ -151,6 +186,161 @@ private slots:
         QVERIFY(!QFileInfo::exists(path("home/.local/share/fugue/canvases/canvases/" + id)));
         QCOMPARE(fugue({"canvas", "list", "--json"}).data().value("canvases").toArray().size(), 0);
         QVERIFY(fugue({"canvas", "rm", id, "--json"}).exitCode != 0);
+    }
+
+    // `cache clear --kind canvas` (spec 14.5): the pictures of deleted canvases, only when asked for, never in `all`, and only the ones no canvas names.
+    void cacheClearCanvasTakesBackThePicturesOfDeletedCanvases() {
+        const QString kept = newCanvas("#aa2020"), gone = newCanvas("#20aa20");
+        QVERIFY(!kept.isEmpty() && !gone.isEmpty());
+        const QByteArray keptPicture = exported(kept, "kept.png");
+        QVERIFY(!keptPicture.isEmpty());
+        QVERIFY(fugue({"canvas", "rm", gone, "--json"}).exitCode == 0);
+        const QStringList all = pictures();
+        QVERIFY(all.size() >= 4);
+
+        // A day's grace by default: everything was made a moment ago, so nothing goes, and the answer says so.
+        const Outcome young = fugue({"cache", "clear", "--kind", "canvas", "--json"});
+        QVERIFY2(young.exitCode == 0, young.out + young.err);
+        QCOMPARE(young.data().value("kinds").toArray().at(0).toObject().value("kind").toString(), QString("canvas"));
+        QCOMPARE(young.data().value("removed").toInt(), 0);
+        QVERIFY(young.data().value("kinds").toArray().at(0).toObject().value("kept").toInt() > 0);
+        QCOMPARE(pictures(), all);
+
+        makeOld(3 * 86400);
+        // `all` is the caches that can be made again: never the canvas pictures.
+        const Outcome everything = fugue({"cache", "clear", "--kind", "all", "--json"});
+        QVERIFY2(everything.exitCode == 0, everything.out + everything.err);
+        for (const QJsonValue &kind : everything.data().value("kinds").toArray())
+            QVERIFY(kind.toObject().value("kind").toString() != "canvas");
+        QCOMPARE(pictures(), all);
+        QVERIFY(fugue({"cache", "clear", "--json"}).exitCode == 0); // and not the default
+        QCOMPARE(pictures(), all);
+
+        const Outcome dry = fugue({"cache", "clear", "--kind", "canvas", "--dry-run", "--json"});
+        QVERIFY2(dry.exitCode == 0, dry.out + dry.err);
+        const QJsonObject dryKind = dry.data().value("kinds").toArray().at(0).toObject();
+        QCOMPARE(dryKind.value("kind").toString(), QString("canvas"));
+        QVERIFY(dry.data().value("dry_run").toBool());
+        QVERIFY(dryKind.value("removed").toInt() > 0);
+        QVERIFY(dryKind.value("bytes").toInteger() > 0);
+        QCOMPARE(dryKind.value("files").toArray().size(), dryKind.value("removed").toInt());
+        QCOMPARE(dry.data().value("removed").toInt(), dryKind.value("removed").toInt());
+        QCOMPARE(pictures(), all);
+        const Outcome dryText = fugue({"cache", "clear", "--kind", "canvas", "--dry-run"});
+        QVERIFY(dryText.out.contains("Would clear canvas") && dryText.out.contains("blobs/"));
+        QCOMPARE(pictures(), all);
+
+        const Outcome swept = fugue({"cache", "clear", "--kind", "canvas", "--json"});
+        QVERIFY2(swept.exitCode == 0, swept.out + swept.err);
+        const QJsonObject done = swept.data().value("kinds").toArray().at(0).toObject();
+        QCOMPARE(done.value("removed").toInt(), dryKind.value("removed").toInt());
+        QCOMPARE(done.value("bytes").toInteger(), dryKind.value("bytes").toInteger());
+        QCOMPARE(pictures().size(), all.size() - done.value("removed").toInt());
+        QVERIFY(!QFileInfo::exists(path("home/.local/share/fugue/canvases/canvases/" + gone)));
+        // The kept canvas is as it was.
+        QCOMPARE(exported(kept, "kept-after.png"), keptPicture);
+        // Nothing is left to take, and a combined call names both kinds.
+        const Outcome both = fugue({"cache", "clear", "--kind", "results", "--kind", "canvas", "--json"});
+        QVERIFY2(both.exitCode == 0, both.out + both.err);
+        QCOMPARE(both.data().value("kinds").toArray().size(), 2);
+        QCOMPARE(both.data().value("removed").toInt(), 0);
+    }
+
+    void cacheClearCanvasTakesAnAgeAndRefusesWhatDoesNotFit() {
+        const QString gone = newCanvas("#2020aa");
+        QVERIFY(fugue({"canvas", "rm", gone, "--json"}).exitCode == 0);
+        const QStringList all = pictures();
+        makeOld(2 * 3600);
+        // An age under an hour is refused by the store, not only by the command: nothing is taken, a dry run included.
+        for (const char *age : {"1s", "30m", "59m"}) {
+            for (const bool dry : {true, false}) {
+                const Outcome refused = fugue(QStringList{"cache", "clear", "--kind", "canvas", "--older-than", age, "--json"} + (dry ? QStringList{"--dry-run"} : QStringList{}));
+                QVERIFY2(refused.exitCode != 0, age);
+                QCOMPARE(refused.errorCode(), QString("input_invalid"));
+                QVERIFY(refused.out.contains("one hour"));
+                QCOMPARE(pictures(), all);
+            }
+        }
+        // Two hours old: a day keeps it, an hour takes it.
+        QCOMPARE(fugue({"cache", "clear", "--kind", "canvas", "--older-than", "1d", "--json"}).data().value("removed").toInt(), 0);
+        QCOMPARE(pictures(), all);
+        QCOMPARE(fugue({"cache", "clear", "--kind", "canvas", "--older-than", "1h", "--dry-run", "--json"}).data().value("removed").toInt(), all.size());
+        QCOMPARE(fugue({"cache", "clear", "--kind", "canvas", "--older-than", "1h", "--json"}).data().value("removed").toInt(), all.size());
+        QVERIFY(pictures().isEmpty());
+        for (const QStringList &args : {QStringList{"--workflow", "x.fugue"}, QStringList{"--node", "n"}, QStringList{"--older-than", "soon"}, QStringList{"--older-than", "0s"}}) {
+            const Outcome refused = fugue(QStringList{"cache", "clear", "--kind", "canvas", "--json"} + args);
+            QVERIFY(refused.exitCode != 0);
+            QCOMPARE(refused.errorCode(), QString("usage"));
+        }
+        const Outcome unknown = fugue({"cache", "clear", "--kind", "pictures", "--json"});
+        QCOMPARE(unknown.errorCode(), QString("usage"));
+        QVERIFY(unknown.out.contains("\"canvas\""));
+    }
+
+    // A canvas that cannot be read stops the sweep: the deleted canvas's pictures stay too.
+    void cacheClearCanvasStopsWhenACanvasCannotBeRead() {
+        const QString kept = newCanvas("#aa2020"), gone = newCanvas("#20aa20");
+        QVERIFY(fugue({"canvas", "rm", gone, "--json"}).exitCode == 0);
+        makeOld(3 * 86400);
+        const QStringList all = pictures();
+        const QStringList commits = QDir(path("home/.local/share/fugue/canvases/canvases/" + kept + "/commits")).entryList({"*.json"}, QDir::Files);
+        QCOMPARE(commits.size(), 1);
+        QFile damaged(path("home/.local/share/fugue/canvases/canvases/" + kept + "/commits/" + commits.first()));
+        QVERIFY(damaged.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        damaged.write("{\"format\": 1}");
+        damaged.close();
+        for (const bool dry : {true, false}) {
+            const Outcome refused = fugue(QStringList{"cache", "clear", "--kind", "canvas", "--json"} + (dry ? QStringList{"--dry-run"} : QStringList{}));
+            QVERIFY(refused.exitCode != 0);
+            QCOMPARE(refused.errorCode(), QString("canvas_corrupt"));
+            QVERIFY(refused.out.contains("Nothing was removed"));
+            QCOMPARE(pictures(), all);
+        }
+        // Combined with another kind, the refusal comes first: nothing at all is cleared.
+        QVERIFY(fugue({"cache", "clear", "--kind", "results", "--kind", "canvas", "--json"}).exitCode != 0);
+        QCOMPARE(pictures(), all);
+    }
+
+    // A run that is going may be writing a revision: as for results, the real sweep leaves the canvas pictures alone and says so.
+    void cacheClearCanvasLeavesThePicturesWhileARunGoes() {
+        const QString gone = newCanvas("#20aa20");
+        QVERIFY(fugue({"canvas", "rm", gone, "--json"}).exitCode == 0);
+        makeOld(3 * 86400);
+        const QStringList all = pictures();
+        fugue::Lock engine(path("home/.local/state/fugue/engine.lock"));
+        QVERIFY(engine.tryAcquire());
+        const Outcome busy = fugue({"cache", "clear", "--kind", "canvas", "--json"});
+        QVERIFY2(busy.exitCode == 0, busy.out + busy.err);
+        QCOMPARE(busy.json().value("warnings").toArray().at(0).toObject().value("code").toString(), QString("cache_busy"));
+        QVERIFY(busy.out.contains("a run is going"));
+        QCOMPARE(pictures(), all);
+        QVERIFY(fugue({"cache", "clear", "--kind", "canvas", "--dry-run", "--json"}).data().value("removed").toInt() > 0); // a dry run takes no lock
+        engine.release();
+        QVERIFY(fugue({"cache", "clear", "--kind", "canvas", "--json"}).data().value("removed").toInt() > 0);
+    }
+
+    // Two sweeps at once: the second says a sweep is going, not that a run is (a sweep holds the engine lock as it goes).
+    void cacheClearCanvasSaysWhenASweepIsGoing() {
+        const QString gone = newCanvas("#20aa20");
+        QVERIFY(fugue({"canvas", "rm", gone, "--json"}).exitCode == 0);
+        makeOld(3 * 86400);
+        const QStringList all = pictures();
+        QLockFile sweeping(store() + "/sweep.lock"); // the first sweep: the store's own lock, and the engine lock as the command takes it
+        sweeping.setStaleLockTime(0);
+        QVERIFY(sweeping.tryLock(0));
+        fugue::Lock engine(path("home/.local/state/fugue/engine.lock"));
+        QVERIFY(engine.tryAcquire());
+        for (const bool engineHeld : {true, false}) {
+            if (!engineHeld)
+                engine.release();
+            const Outcome busy = fugue({"cache", "clear", "--kind", "canvas", "--json"});
+            QVERIFY2(busy.exitCode == 0, busy.out + busy.err);
+            QCOMPARE(busy.json().value("warnings").toArray().at(0).toObject().value("code").toString(), QString("cache_busy"));
+            QVERIFY2(busy.out.contains("a sweep is already going") && !busy.out.contains("a run is going"), busy.out);
+            QCOMPARE(pictures(), all);
+        }
+        sweeping.unlock();
+        QVERIFY(fugue({"cache", "clear", "--kind", "canvas", "--json"}).data().value("removed").toInt() > 0);
     }
 
     void newTakesABackground() {

@@ -41,6 +41,8 @@ fugue canvas layer list canvas-0123456789ab        # the layers, top first, with
 fugue canvas layer set canvas-0123456789ab "Fill 1" --blend multiply   # one new revision
 fugue canvas undo canvas-0123456789ab              # back to the revision before; redo goes forward
 fugue canvas rm canvas-0123456789ab                # delete the canvas and all its revisions (not undoable)
+fugue cache clear --kind canvas --dry-run           # the pictures no canvas uses any more (a deleted canvas's): what would be freed
+fugue cache clear --kind canvas                     # take them back; files younger than 1d (--older-than, at least 1h) stay
 fugue canvas resize canvas-0123456789ab --to -256,0,1280,1024   # grow 256 px to the left: one revision, a pre-filled "Expanded area" layer at the bottom
 ```
 
@@ -51,7 +53,14 @@ folder when you work in a project ([projects](spec.md#142-projects)). Pictures a
 tiles named by their pixels, so a revision that changes one corner of a large canvas stores only the
 tiles it touched, and the same pixels are stored once however many revisions or canvases hold them.
 Two canvases with the same pixels and layer settings have the same **tree hash**, shown by
-`fugue canvas show`. Nothing is deleted yet.
+`fugue canvas show`.
+
+Deleting a canvas (`fugue canvas rm`, or Delete in the window) removes the canvas and its revisions, but not its pictures: they
+stay in the shared tile folders, because another canvas may have the same pixels. `fugue cache clear --kind canvas` takes back the
+ones no canvas uses any more. It is never run by itself, and `--kind all` does not include it, since these pictures cannot be made
+again. It reads every revision of every canvas first, so nothing a canvas (or a saved selection) needs is removed, and it stops
+without removing anything if a canvas cannot be read. Files younger than `--older-than` (default 1 day, never less than 1 hour) always stay, so a canvas
+you are working in, or an import that is still writing, is safe; `--dry-run` lists what would go. A selection you saved is kept.
 
 ## In a workflow
 

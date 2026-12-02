@@ -4,6 +4,9 @@
 #include <optional>
 #include <set>
 
+#include <fcntl.h>
+#include <sys/stat.h>
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -73,9 +76,14 @@ bool readFile(const QString &path, QByteArray *bytes) {
 
 QByteArray jsonBytes(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Indented); }
 
+// Says that an object that is already stored is used now: its mtime becomes the present. A sweep (canvas_sweep.cpp) removes only
+// files older than its age, so a revision that names a tile or tree a deleted canvas left is safe from the moment it is written,
+// as one that wrote a new file is. False when the file is not there (or cannot be touched): the caller writes it.
+bool touchObject(const QString &path) { return utimensat(AT_FDCWD, QFile::encodeName(path).constData(), nullptr, 0) == 0; }
+
 // Writes an object once: an existing file of this name is the same content, since the name is its hash.
 Errors writeOnce(const QString &path, const QByteArray &bytes, const QString &what) {
-    if (QFileInfo::exists(path))
+    if (touchObject(path))
         return {};
     return replaceFile(path, bytes, what);
 }
@@ -322,7 +330,7 @@ QString CanvasStore::treePath(const QString &hash) const { return m_root + QStri
 
 Errors CanvasStore::storeBlob(const QString &hash, const MaskPaint &tile) {
     const QString path = blobPath(hash);
-    if (QFileInfo::exists(path))
+    if (touchObject(path))
         return {};
     const Result<QByteArray> png = tileToPng(tile);
     if (!png)
@@ -330,17 +338,22 @@ Errors CanvasStore::storeBlob(const QString &hash, const MaskPaint &tile) {
     return replaceFile(path, png.value(), QStringLiteral("a canvas tile"));
 }
 
-Result<MaskPaint> CanvasStore::readBlob(const QString &hash, int width, int height, int channels) const {
+std::optional<Result<MaskPaint>> CanvasStore::readStoredBlob(const QString &hash, int width, int height, int channels) const {
     QByteArray png;
     if (!readFile(blobPath(hash), &png))
-        return corrupt(QStringLiteral("the tile %1 is missing").arg(hash));
+        return std::nullopt;
     Result<MaskPaint> tile = tileFromPng(png, channels);
     if (!tile)
-        return corrupt(QStringLiteral("the tile %1 does not decode").arg(hash));
+        return Result<MaskPaint>(corrupt(QStringLiteral("the tile %1 does not decode").arg(hash)));
     const QString actual = tileHash(tile->width(), tile->height(), tile->channels(), tileBytes(*tile, mask::IRect{0, 0, tile->width(), tile->height()}));
     if (actual != hash || tile->width() != width || tile->height() != height)
-        return corrupt(QStringLiteral("the tile %1 does not hold the pixels it is named for").arg(hash));
+        return Result<MaskPaint>(corrupt(QStringLiteral("the tile %1 does not hold the pixels it is named for").arg(hash)));
     return tile;
+}
+
+Result<MaskPaint> CanvasStore::readBlob(const QString &hash, int width, int height, int channels) const {
+    const std::optional<Result<MaskPaint>> found = readStoredBlob(hash, width, height, channels);
+    return found ? *found : Result<MaskPaint>(corrupt(QStringLiteral("the tile %1 is missing").arg(hash)));
 }
 
 Result<QString> CanvasStore::storeTree(const PaintDocument &document) {
@@ -501,6 +514,21 @@ Errors CanvasStore::setGuides(const QString &canvasId, const GuideSet &set) {
     return replaceFile(canvasDir(canvasId) + QStringLiteral("/guides.json"), guidesToJson(set), QStringLiteral("the canvas's guides"));
 }
 
+void CanvasStore::touchObjectsOfCommits(const QString &canvasId) const {
+    std::set<QString> trees, tiles;
+    QDirIterator it(canvasDir(canvasId) + QStringLiteral("/commits"), {QStringLiteral("*.json")}, QDir::Files);
+    while (it.hasNext()) {
+        const Result<Revision> found = revision(canvasId, QStringLiteral("sha256:") + QFileInfo(it.next()).completeBaseName());
+        if (!found || !trees.insert(found->tree).second)
+            continue;
+        (void)touchObject(treePath(found->tree));
+        if (const Result<Tree> stored = tree(found->tree))
+            for (const QString &hash : tileHashesOf(stored.value()))
+                if (tiles.insert(hash).second)
+                    (void)touchObject(blobPath(hash));
+    }
+}
+
 Result<CanvasInfo> CanvasStore::duplicate(const QString &canvasId, const QString &name) {
     const Result<CanvasInfo> canvas = info(canvasId);
     if (!canvas)
@@ -519,6 +547,9 @@ Result<CanvasInfo> CanvasStore::duplicate(const QString &canvasId, const QString
     lock.setStaleLockTime(30000);
     if (!lock.tryLock(10000))
         return fail({makeError(QStringLiteral("node_failed"), QStringLiteral("Another process holds the lock of canvas %1.").arg(canvasId))});
+    // A remove() that took the lock first has deleted canvas.json by now, and what is left of the folder is no canvas to copy.
+    if (const Result<CanvasInfo> still = info(canvasId); !still)
+        return fail(still.errors());
     for (const QString &sub : {QStringLiteral("commits"), QStringLiteral("resolved")}) {
         const Errors made = makeFolder(to + QLatin1Char('/') + sub);
         if (hasErrors(made))
@@ -536,6 +567,10 @@ Result<CanvasInfo> CanvasStore::duplicate(const QString &canvasId, const QString
         if (hasErrors(written))
             return fail(written);
     }
+    // The copy names the trees and tiles of every revision it holds, and they are the old canvas's: say they are used now, before the
+    // copy is a canvas (canvas.json is last) and while the lock keeps remove() from deleting the old one. A sweep that is marking meanwhile
+    // sees neither canvas (the old one gone, the new one with no canvas.json yet), and would take them as unused.
+    touchObjectsOfCommits(id);
     lock.unlock();
     if (QByteArray guideBytes; readFile(from + QStringLiteral("/guides.json"), &guideBytes)) { // the guides go with it (#253)
         const Errors copied = replaceFile(to + QStringLiteral("/guides.json"), guideBytes, QStringLiteral("the canvas's guides"));
@@ -756,11 +791,16 @@ Result<CanvasInfo> CanvasStore::importCanvas(const QString &wantedId, const QStr
                     const QString place = QStringLiteral("%1|%2|%3|%4").arg(hash).arg(rect.width).arg(rect.height).arg(channels);
                     if (verified.contains(place))
                         continue;
-                    if (QFileInfo::exists(blobPath(hash))) {
-                        if (const Result<MaskPaint> have = readBlob(hash, rect.width, rect.height, channels); !have)
-                            return have.errors();
-                        verified.insert(place);
-                        continue;
+                    // A tile that is stored and whole is touched (used now, so a sweep that is judging it leaves it). One that cannot be opened is
+                    // not stored: it is fetched and written, as it is when a sweep has set it aside at this very moment. Only a file that is there
+                    // and wrong is refused.
+                    if (const std::optional<Result<MaskPaint>> have = readStoredBlob(hash, rect.width, rect.height, channels)) {
+                        if (!*have)
+                            return have->errors();
+                        if (touchObject(blobPath(hash))) {
+                            verified.insert(place);
+                            continue;
+                        }
                     }
                     const Result<MaskPaint> tile = fetch(hash, rect.width, rect.height, channels);
                     if (!tile)
@@ -1015,7 +1055,6 @@ Error noStep(const QString &what) {
                      QStringLiteral("`fugue canvas log <canvas>` shows the revisions; `fugue canvas accept` or a revision hash names another."));
 }
 
-// Every tile a tree refers to, layer and mask, for checking that an edit added none.
 void collectTiles(const LayerRecord &layer, std::set<QString> *all) {
     for (const auto &entry : layer.tiles)
         all->insert(entry.second);
@@ -1031,14 +1070,15 @@ void collectTiles(const LayerRecord &layer, std::set<QString> *all) {
         collectTiles(child, all);
 }
 
-std::set<QString> tilesOf(const Tree &tree) {
+} // namespace
+
+// Every tile a tree refers to, layer and mask, for checking that an edit added none and for a sweep to keep.
+std::set<QString> tileHashesOf(const Tree &tree) {
     std::set<QString> all;
     for (const LayerRecord &layer : tree.layers)
         collectTiles(layer, &all);
     return all;
 }
-
-} // namespace
 
 Result<Commit> CanvasStore::editLayers(const QString &canvasId, const QString &base, const LayerEdit &edit, const QString &producer) {
     if (layerOpNeedsPixels(edit.op)) {
@@ -1071,7 +1111,7 @@ Result<Commit> CanvasStore::commitTree(const QString &canvasId, const QString &b
         return Result<Commit>(after.errors());
     if (!keepSame && treeToJson(after.value()) == treeToJson(before.value()))
         return Commit{from.value(), HeadMove{false, base}};
-    const std::set<QString> had = tilesOf(before.value()), has = tilesOf(after.value());
+    const std::set<QString> had = tileHashesOf(before.value()), has = tileHashesOf(after.value());
     if (!newTiles && !std::includes(had.begin(), had.end(), has.begin(), has.end()))
         return corrupt(QStringLiteral("a layer edit made tiles of its own")); // cannot be: an edit moves records, never pixels
     const Result<QString> treeHash = storeTreeRecord(after.value());
@@ -1215,7 +1255,7 @@ Result<QString> CanvasStore::storeSelection(const MaskPaint &selection) {
     // A file that is there is read, and written again when it is not the content it is named for (cut short, damaged): what is stored
     // again is whole again. Selections are small (one channel, empty tiles left out), so this costs little.
     const Result<TileMap> tiles = cutLayer(selection, [this](const TileKey &, const QString &hash, const MaskPaint &tile) -> Errors {
-        if (readBlob(hash, tile.width(), tile.height(), tile.channels()))
+        if (readBlob(hash, tile.width(), tile.height(), tile.channels()) && touchObject(blobPath(hash)))
             return {};
         const Result<QByteArray> png = tileToPng(tile);
         return png ? replaceFile(blobPath(hash), png.value(), QStringLiteral("a canvas tile")) : png.errors();
@@ -1238,7 +1278,7 @@ Result<QString> CanvasStore::storeSelection(const MaskPaint &selection) {
     return hash;
 }
 
-Result<MaskPaint> CanvasStore::selection(const QString &hash) const {
+Result<CanvasStore::SelectionRecord> CanvasStore::selectionRecord(const QString &hash) const {
     QByteArray bytes;
     if (!isSha256(hash) || !readFile(selectionPath(hash), &bytes))
         return makeError(QStringLiteral("canvas_not_found"), QStringLiteral("There is no stored selection %1.").arg(hash.left(19)),
@@ -1246,18 +1286,27 @@ Result<MaskPaint> CanvasStore::selection(const QString &hash) const {
     const QJsonObject json = QJsonDocument::fromJson(bytes).object();
     if (canonicalHash(json) != hash || json.value("format").toInt() != storeFormat)
         return corrupt(QStringLiteral("the selection %1 is not the content it is named for").arg(hash));
-    const int width = json.value("width").toInt(), height = json.value("height").toInt();
-    if (width < 1 || height < 1 || qint64(width) * height > mask::paintFileMaxPixels)
+    SelectionRecord record;
+    record.width = json.value("width").toInt();
+    record.height = json.value("height").toInt();
+    if (record.width < 1 || record.height < 1 || qint64(record.width) * record.height > mask::paintFileMaxPixels)
         return corrupt(QStringLiteral("the selection %1 has a size that cannot be").arg(hash));
-    TileMap tiles;
     const QJsonObject map = json.value("tiles").toObject();
     for (auto it = map.begin(); it != map.end(); ++it) {
         TileKey key;
-        if (!TileKey::parse(it.key(), &key) || key.x >= tilesAcross(width) || key.y >= tilesDown(height) || !isSha256(it.value().toString()))
+        if (!TileKey::parse(it.key(), &key) || key.x >= tilesAcross(record.width) || key.y >= tilesDown(record.height) || !isSha256(it.value().toString()))
             return corrupt(QStringLiteral("a tile of the selection %1 is not well formed").arg(hash));
-        tiles.emplace(key, it.value().toString());
+        record.tiles.emplace(key, it.value().toString());
     }
-    return assembleLayer(width, height, 1, tiles, [&](const TileKey &key, const QString &tileHash) {
+    return record;
+}
+
+Result<MaskPaint> CanvasStore::selection(const QString &hash) const {
+    const Result<SelectionRecord> record = selectionRecord(hash);
+    if (!record)
+        return Result<MaskPaint>(record.errors());
+    const int width = record->width, height = record->height;
+    return assembleLayer(width, height, 1, record->tiles, [&](const TileKey &key, const QString &tileHash) {
         const mask::IRect rect = tileRect(key, width, height);
         return readBlob(tileHash, rect.width, rect.height, 1);
     });

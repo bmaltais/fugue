@@ -101,6 +101,8 @@ const char *helpText =
     "  app export <id|file> <file.fugueapp>   (the app as a bundle: its packs and sample files in it, models as references)\n"
     "  cache status | cache clear [--kind results|thumbnails|runs|all] [--workflow <file>] [--node <id>]\n"
     "      [--older-than <age, 30d>] [--dry-run]\n"
+    "  cache clear --kind canvas [--older-than <age, default 1d, at least 1h>] [--dry-run]   (the pictures no canvas names, left by deleted canvases; only when named, never in all;\n"
+    "      it stops and removes nothing if any canvas cannot be read; a file younger than the age stays; --dry-run lists what would go)\n"
     "  cache frozen | cache release <key> [--force] [--dry-run]   (the frozen results and who holds them; free one nothing holds)\n"
     "  workflow freeze <file> <node> | workflow unfreeze <file> <node>   (keep the result the node shows, spec 10.4)\n"
     "  pair <ssh-host> [--port <n>] [--models <dir>[:<dir>...]] [--from-release | --from-main | --build [--dirty]] [--listen <address>] [--key-file <path>] [--name <name>]   (set up a paired host's helper over ssh; asks once)\n"
