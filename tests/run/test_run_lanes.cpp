@@ -263,6 +263,36 @@ private slots:
         QTRY_COMPARE(r.status(second), QString("ok"));
     }
 
+    // "Run first" of a run that was held back: when it is let go it is queued ahead of the runs waiting in its lane (behind the one going), as
+    // a run first of the lane would have been.
+    void aHeldBackRunFirstGoesAheadOfTheWaitingRunsOfItsLane() {
+        Rig r;
+        const QString held = r.service->start(r.request(kHere, "held", "T"));
+        QTRY_COMPARE(r.jobsHere(kHere).size(), 1);
+        const QString going = r.service->start(r.request(kRemote, "going", "U"));
+        QTRY_COMPARE(r.jobsInLane(kRemote).size(), 1);
+        const QString waiting = r.service->start(r.request(kRemote, "waiting", "V")); // queued behind it, at once
+        QTRY_VERIFY(r.has(waiting, "run.queued"));
+        RunRequest first = r.request(kRemote, "first", "T");
+        first.first = true;
+        const QString ahead = r.service->start(first); // its tab's run is going here: it waits, unqueued
+        QTRY_COMPARE(r.service->deferredRuns(), 1);
+        r.finishHere(kHere, 0);
+        QTRY_COMPARE(r.status(held), QString("ok"));
+        QTRY_VERIFY(r.has(ahead, "run.queued")); // now queued in the lane, ahead of `waiting`
+        r.finishInLane(kRemote, 0);
+        QTRY_COMPARE(r.status(going), QString("ok"));
+        QTRY_COMPARE(r.jobsInLane(kRemote).size(), 2);
+        QString prompt;
+        r.service->onLaneThread(kRemote, [&] { prompt = r.fakeHere(kRemote)->submitted(r.fakeHere(kRemote)->jobs().at(1)).params.value("prompt").toString(); });
+        QCOMPARE(prompt, QString("first"));
+        r.finishInLane(kRemote, 1);
+        QTRY_COMPARE(r.status(ahead), QString("ok"));
+        QTRY_COMPARE(r.jobsInLane(kRemote).size(), 3);
+        r.finishInLane(kRemote, 2);
+        QTRY_COMPARE(r.status(waiting), QString("ok"));
+    }
+
     // A Cancel on its way when the run is handed to its lane is applied behind it, not lost: the run ends cancelled and sends nothing.
     void aCancelThatComesBeforeTheHandOverIsNotLost() {
         Rig r;
