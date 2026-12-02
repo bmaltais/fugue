@@ -96,7 +96,7 @@ XDG variables are honored; the defaults are shown.
 | `~/.local/state/fugue/tabs.json` | The saved workflows open when the last session ended, for the next start ([12.10](#1210-several-workflows)). |
 | `~/.local/state/fugue/trust.json` | Which packs the user has allowed ([6.7](#67-trust)). |
 | `~/.local/state/fugue/workspaces.json` | The window's areas, once they are more than the one Graph area ([12.16](#1216-areas-and-view-types-217)); a damaged one is kept as `workspaces.json.bad`. |
-| `~/.local/state/fugue/settings-window.json` | The size the Settings window was last resized to (`{"width", "height"}`, kept between 200 and 16000 px; written after a resize, never for a window that was not resized). Its place is the window manager's: Wayland gives a program no way to place its window. |
+| `~/.local/state/fugue/settings-window.json` | The size the Settings window was last resized to (`{"width", "height"}`, kept between 200 and 16000 px; written after a resize the person made, on close and on quit; never for a window that was not resized, for a size the window manager gave as it opened, or for a size fitted to the screen, which a bigger kept size is when it opens). Its place is the window manager's: Wayland gives a program no way to place its window. |
 | `~/.local/state/fugue/media.json` | What the media browser keeps ([12.14](#1214-side-panels)): the favorites, its mode, the workflows panel's view and the favorites filter. |
 | `~/.local/state/fugue/hashes.json` | Remembered file hashes, keyed by path, size and modification time. A project that inherits `models` also reads the Default's for files in the inherited model folders ([1.4.2](#142-projects)). |
 | `~/.cache/fugue/results/` | The result cache ([10](#10-result-cache)). |

@@ -405,7 +405,7 @@ int main(int argc, char *argv[]) {
         }
         const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
         QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, &commands, shot] {
-            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
+            if (auto *window = fugue::lookShotWindow(qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())))
                 window->grabWindow().save(shot);
             commands.quitNow(); // not quit(): the window would ask about unsaved work and the shot never ends
         });

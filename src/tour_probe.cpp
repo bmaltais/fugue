@@ -80,4 +80,12 @@ void startTourProbe(QQuickWindow *window, QObject *parent) {
     timer->start();
 }
 
+QQuickWindow *lookShotWindow(QQuickWindow *main) {
+    for (QWindow *window : QGuiApplication::allWindows())
+        if (window->objectName() == QLatin1String("settingsWindow") && window->isVisible())
+            if (auto *settings = qobject_cast<QQuickWindow *>(window))
+                return settings;
+    return main;
+}
+
 } // namespace fugue

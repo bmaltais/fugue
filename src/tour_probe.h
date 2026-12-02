@@ -17,4 +17,8 @@ namespace fugue {
 // Starts the hook on `window` when FUGUE_TOUR_PROBE is set (and does nothing otherwise).
 void startTourProbe(QQuickWindow *window, QObject *parent);
 
+// The window `omarchy agent look app` saves (OMARCHY_LOOK_SCREENSHOT): the Settings window when it is shown (OMARCHY_LOOK_KEYS="Ctrl+,"
+// opens it, beside the main window, #748), else `main`.
+QQuickWindow *lookShotWindow(QQuickWindow *main);
+
 } // namespace fugue

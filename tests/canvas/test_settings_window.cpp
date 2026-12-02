@@ -8,6 +8,7 @@
 #include "canvas_app.h"
 #include "engine/paths.h"
 #include "settings/model_setup.h"
+#include "tour_probe.h"
 #include "../test_shard.h"
 #include "../window_grab.h"
 
@@ -260,6 +261,18 @@ private slots:
         app.settings.modelSetup()->show(false);
         QTRY_VERIFY(sheetOpenInTheMainWindow(app));
         app.settings.modelSetup()->skip();
+    }
+
+    // The look shot (OMARCHY_LOOK_KEYS="Ctrl+,") takes the Settings window while it is the one shown.
+    void theLookShotTakesTheSettingsWindowWhileItIsShown() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        QCOMPARE(fugue::lookShotWindow(app.window), app.window);
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(shown(app));
+        QCOMPARE(fugue::lookShotWindow(app.window), app.settingsWindow());
+        app.settingsWindow()->close();
+        QCOMPARE(fugue::lookShotWindow(app.window), app.window);
     }
 
     // Not only the questions: any modal popup that opens in the main window (here the model folder setup of Get ready) closes Settings first.
