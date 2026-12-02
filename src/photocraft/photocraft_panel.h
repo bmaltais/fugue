@@ -221,6 +221,10 @@ private:
     const photocraft::ShownAction *selected() const;
     void actionChanged();
     QString choiceOf(const photocraft::ShownAction &action, const photocraft::ShownInput &input) const;
+    // The choices an input offers now: those its `follows` input's current value picks, else all of them.
+    QList<photocraft::ShownChoice> choicesOf(const photocraft::ShownAction &action, const photocraft::ShownInput &input) const;
+    // The Fugue action that runs now: the chosen method's (an input with `fugueActions`), else the row's. Its models are the ones to have.
+    QString fugueActionOf(const photocraft::ShownAction &action) const;
     void readModels();
     void saveChoice() const;
     QString resultWords() const;

@@ -14,6 +14,7 @@
 #include <optional>
 #include <QByteArray>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -22,10 +23,18 @@
 namespace fugue::photocraft {
 
 // One input of an action as the companion lists it: a choice among `choices`, `def` the one it takes when none is sent (empty: not said).
+//
+// Two optional keys of the companion's input (the upscale row's `method` and `scale`):
+//  - `fugueActions`: the Fugue action each choice runs, for an input that picks the method. The row's `fugue_action` is the default choice's.
+//  - `follows` and `choicesBy`: the choices depend on another input's value (Best detail offers 2× and 3×, Fast 2× and 4×); `choices` is what
+//    the default value offers, so an older panel that reads neither still sends a valid choice.
 struct ActionInput {
     QString name;
     QStringList choices;
     QString def;
+    QMap<QString, QString> fugueActions;
+    QString follows;
+    QMap<QString, QStringList> choicesBy;
 };
 
 // One row of `actions --json`.
@@ -54,6 +63,9 @@ struct ShownInput {
     QString label;
     QList<ShownChoice> choices; // only the choices Fugue has words for; never empty
     QString def;                // one of `choices`' values: the companion's default, else the first
+    QMap<QString, QString> fugueActions;               // choice -> the Fugue action it runs (a method); empty for any other input
+    QString follows;                                   // the input whose value picks the choices below; empty: always `choices`
+    QMap<QString, QList<ShownChoice>> choicesBy;       // that input's value -> the choices to show (only those Fugue has words for)
 };
 
 // An action Fugue has words for: the row, the labels, and its inputs reduced to the ones Fugue can word.

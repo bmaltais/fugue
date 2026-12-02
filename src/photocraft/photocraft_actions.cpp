@@ -30,6 +30,7 @@ constexpr InputWords kInputs[] = {
     {"side", QT_TRANSLATE_NOOP("PhotoCraft", "Grow the canvas on")},
     {"amount", QT_TRANSLATE_NOOP("PhotoCraft", "Grow by")},
     {"scale", QT_TRANSLATE_NOOP("PhotoCraft", "Scale")},
+    {"method", QT_TRANSLATE_NOOP("PhotoCraft", "Method")},
 };
 
 struct ChoiceWords {
@@ -46,7 +47,10 @@ constexpr ChoiceWords kChoices[] = {
     {"amount", "25%", QT_TRANSLATE_NOOP("PhotoCraft", "25%"), QT_TRANSLATE_NOOP("PhotoCraft", "25%")},
     {"amount", "50%", QT_TRANSLATE_NOOP("PhotoCraft", "50%"), QT_TRANSLATE_NOOP("PhotoCraft", "50%")},
     {"scale", "2x", QT_TRANSLATE_NOOP("PhotoCraft", "2×"), QT_TRANSLATE_NOOP("PhotoCraft", "2×")},
+    {"scale", "3x", QT_TRANSLATE_NOOP("PhotoCraft", "3×"), QT_TRANSLATE_NOOP("PhotoCraft", "3×")},
     {"scale", "4x", QT_TRANSLATE_NOOP("PhotoCraft", "4×"), QT_TRANSLATE_NOOP("PhotoCraft", "4×")},
+    {"method", "fast", QT_TRANSLATE_NOOP("PhotoCraft", "Fast"), QT_TRANSLATE_NOOP("PhotoCraft", "fast")},
+    {"method", "best", QT_TRANSLATE_NOOP("PhotoCraft", "Best detail"), QT_TRANSLATE_NOOP("PhotoCraft", "best detail")},
 };
 
 QString said(const char *text) { return QCoreApplication::translate("PhotoCraft", text); }
@@ -98,6 +102,18 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
             for (const ShownChoice &choice : std::as_const(made.choices))
                 if (choice.value == input.def)
                     made.def = input.def;
+            made.fugueActions = input.fugueActions;
+            if (!input.follows.isEmpty())
+                for (auto it = input.choicesBy.cbegin(); it != input.choicesBy.cend(); ++it) {
+                    QList<ShownChoice> offered;
+                    for (const QString &choice : it.value())
+                        if (const QString text = wordsOfChoice(input.name, choice); !text.isEmpty())
+                            offered.append({choice, text});
+                    if (!offered.isEmpty())
+                        made.choicesBy.insert(it.key(), offered);
+                }
+            if (!made.choicesBy.isEmpty())
+                made.follows = input.follows;
             shown.inputs.append(made);
         }
         out.append(shown);

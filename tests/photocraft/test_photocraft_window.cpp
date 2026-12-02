@@ -88,7 +88,7 @@ private slots:
         const auto form = [&](bool prompt, bool seed, const QStringList &inputs) {
             QCOMPARE(bool(find(window, "photoCraftPrompt")), prompt);
             QCOMPARE(bool(find(window, "photoCraftSeedRow")), seed);
-            for (const char *name : {"side", "amount", "scale"})
+            for (const char *name : {"side", "amount", "method", "scale"})
                 QCOMPARE(bool(find(window, QStringLiteral("photoCraftInput-") + QLatin1String(name))), inputs.contains(QLatin1String(name)));
         };
 
@@ -115,8 +115,10 @@ private slots:
         // Upscale: no prompt, no seed, a scale.
         pick("upscale");
         QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Upscale"));
-        form(false, false, {"scale"});
-        QVERIFY(find(window, "photoCraftInput-scale-4x"));
+        form(false, false, {"method", "scale"});
+        QVERIFY(find(window, "photoCraftInput-method-best") && find(window, "photoCraftInput-scale-4x") && !find(window, "photoCraftInput-scale-3x"));
+        tap(window, find(window, "photoCraftInput-method-best")); // Best detail offers 2× and 3×
+        QTRY_VERIFY(find(window, "photoCraftInput-scale-3x") && !find(window, "photoCraftInput-scale-4x"));
         // Cut out: nothing but the button.
         pick("cutout");
         QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Cut out"));
