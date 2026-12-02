@@ -1296,6 +1296,9 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         const bool windowRun = m_order.removeAll(run) > 0; // a replay of a stored run is none of the window's
         if (windowRun)
             --runs.busy;
+        // A check asked while the run went saw the graph half run (what it made not yet stored): it is not shown over what the run left.
+        // The check asked below is.
+        ++runs.epoch;
         // How it ended, for the tab strip: kept until the tab is viewed (the shown one is, at once) or the person starts again, and none for
         // a closed tab. A batch queues all its runs at once and each ends here: a failed one stays whatever the later ones do, and a
         // cancelled one leaves the mark as it was.
@@ -1728,7 +1731,7 @@ void CanvasRuns::onChecked(int ticket, const QJsonObject &nodes, const QJsonArra
         return;
     const Ticket asked = std::exchange(m_asked, {});
     TabRuns &runs = m_tabs[asked.tab];
-    // A run since the check was asked knows better.
+    // A run that started or ended since the check was asked knows better.
     if (runs.busy > 0 || runs.epoch != asked.epoch)
         return;
     if (runs.gpu != gpu) {
