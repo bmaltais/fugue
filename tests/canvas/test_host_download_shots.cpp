@@ -5,7 +5,7 @@
 //   FUGUE_SHOT_DIR=<dir> FUGUE_SHOT_THEME=catppuccin FUGUE_SHOT_TAG=dark build/test_host_download_shots
 //   FUGUE_SHOT_DIR=<dir> FUGUE_SHOT_THEME=catppuccin-latte FUGUE_SHOT_TAG=light build/test_host_download_shots
 //
-// Each picture is <dir>/<name>-<tag>.png.
+// Right to left: FUGUE_SHOT_RTL=1. Each picture is <dir>/<name>-<tag>.png.
 
 #include <QDir>
 #include <QImage>
@@ -32,8 +32,16 @@ QJsonObject model(const QString &name, double size, const QString &sourceHost, b
                        {"variants", variants}, {"variant", variant}, {"substitute", QString()}};
 }
 
-QJsonObject version(const QString &label, double size, bool fits, bool recommended) {
-    return QJsonObject{{"label", label}, {"name", label}, {"size", size}, {"fits", fits}, {"recommended", recommended}, {"source_host", "huggingface.co"}};
+QJsonObject version(const QString &label, double size, bool fits, bool recommended, const QString &license = {}) {
+    return QJsonObject{{"label", label}, {"name", label}, {"size", size}, {"fits", fits}, {"recommended", recommended}, {"source_host", "huggingface.co"},
+                       {"license", license}, {"license_url", license.isEmpty() ? QString() : QStringLiteral("https://example.org/licenses")}};
+}
+
+// The question's line for the chosen version: what the service puts on the model (the chosen version's licence).
+QJsonObject withLicense(QJsonObject model, const QJsonObject &chosen) {
+    model["license"] = chosen.value("license");
+    model["license_url"] = chosen.value("license_url");
+    return model;
 }
 
 // An item by object name under `from`, through the visual tree (a Repeater's delegates are not its QObject children).
@@ -100,6 +108,10 @@ private slots:
         QTRY_VERIFY((box = ask(app)));
         QVERIFY(!box->property("visible").toBool());
 
+        // Each version has a licence: the full-precision one a plain one, fp8 not for commercial use, Q8_0 asking for credit.
+        const QJsonArray licensed{version("full-precision", 7751105712, false, false, "Apache-2.0"),
+                                  version("fp8", 3900000000, true, true, "FLUX Non-Commercial License, not for commercial use"),
+                                  version("Q8_0", 4300000000, true, false, "CC-BY-4.0, credit the author")};
         // Two models to download, the first with versions to choose among, and one Fugue knows no source for: only Cancel.
         const QJsonArray versions{version("full-precision", 7751105712, false, false), version("fp8", 3900000000, true, true), version("Q8_0", 4300000000, true, false)};
         QJsonObject blocked{{"models", QJsonArray{model("flux-2-klein-4b.safetensors", 7751105712, "huggingface.co", true, versions),
@@ -118,7 +130,7 @@ private slots:
         QTRY_VERIFY(!box->property("visible").toBool());
 
         // All sources known: Download and run is the default; the picker shows the versions.
-        QJsonObject askable{{"models", QJsonArray{model("flux-2-klein-4b.safetensors", 7751105712, "huggingface.co", true, versions, 1),
+        QJsonObject askable{{"models", QJsonArray{withLicense(model("flux-2-klein-4b.safetensors", 7751105712, "huggingface.co", true, licensed, 1), licensed.at(1).toObject()),
                                                   model("Qwen3-4B-Q8_0.gguf", 4280000000, "huggingface.co", true)}},
                             {"hosts", QJsonArray{"gx10"}}, {"downloadable", true}};
         emit service.hostDownloadsNeeded("run-2", askable, 1);
@@ -126,7 +138,22 @@ private slots:
         QCOMPARE(box->property("canDownload").toBool(), true);
         QVERIFY(app.window->findChild<QObject *>("hostDownloadYes")->property("visible").toBool());
         QVERIFY(itemNamed(qvariant_cast<QQuickItem *>(box->property("contentItem")), "hostDownloadVersion")); // the first model has versions
+        QVERIFY(itemNamed(qvariant_cast<QQuickItem *>(box->property("contentItem")), "hostDownloadLicense")->property("visible").toBool());
         shot(app, "host-download-ask");
+        press(app, "hostDownloadCancel");
+        QTRY_VERIFY(!box->property("visible").toBool());
+
+        // The version asking for credit chosen, the first model's long licence line wrapping under the picker.
+        QJsonObject credit{{"models", QJsonArray{withLicense(model("flux-2-klein-4b.safetensors", 7751105712, "huggingface.co", true, licensed, 2), licensed.at(2).toObject()),
+                                                 model("Qwen3-4B-Q8_0.gguf", 4280000000, "huggingface.co", true)}},
+                           {"hosts", QJsonArray{"gx10"}}, {"downloadable", true}};
+        emit service.hostDownloadsNeeded("run-3", credit, 1);
+        QTRY_VERIFY(box->property("opened").toBool());
+        shot(app, "host-download-credit");
+        press(app, "hostDownloadCancel");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        emit service.hostDownloadsNeeded("run-2", askable, 1);
+        QTRY_VERIFY(box->property("opened").toBool());
 
         // Yes: the dialog shows the progress and only Cancel.
         press(app, "hostDownloadYes");

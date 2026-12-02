@@ -77,7 +77,7 @@ const char *helpText =
     "  runs list | runs status|events|result|cancel <run-id>\n"
     "  node list [--type <port type>] | node describe <type id>[@<major>]...\n"
     "  pack list (origin: own or inherited from Default, read-only there) | pack add <folder|git-url> [--ref <tag|commit>] | pack update [id] [--ref ...] | pack remove|trust <id>\n"
-    "  model list [--type <resource type>] [--family <name>] [--host <name>] [--hash] [--refresh] | model find-folders [--only <place,...>]\n"
+    "  model list [--type <resource type>] [--family <name>] [--host <name>] [--hash] [--refresh] | model find-folders [--only <place,...>] | model check-catalog <models folder> [--templates <folder>]\n"
     "  template list (origin: own, online, bundled or inherited from Default) | template update (fetch new templates now) | template prepare <id> [--on <name>]\n"
     "  settings list\n"
     "  project list | project show [name|path] | project new <name> [--in <dir>] [--inherits a,b] | project add <dir>\n"

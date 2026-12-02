@@ -16,6 +16,7 @@
 #include <QtTest>
 
 #include "../engine/fake_feed.h"
+#include "engine/model_catalog.h"
 #include "engine/registry.h"
 #include "engine/settings.h"
 #include "engine/template_feed.h"
@@ -134,6 +135,58 @@ private slots:
         QVERIFY(TemplateFeed::status().error.isEmpty());
         QVERIFY(!TemplateFeed::due());
         QVERIFY(TemplateFeed::due(QDateTime::currentDateTimeUtc().addSecs(7 * 3600)));
+    }
+
+    // The curated model catalog (#65) rides the feed in models/*.json: Fugue reads it from the fetched folder, and a Fugue that does not
+    // know it lists the same templates as before (a folder with no template.json is no template).
+    void theModelCatalogRidesTheFeedAndTheTemplateScanIgnoresIt() {
+        freshHome();
+        qputenv("FUGUE_HOME", m_dir.filePath("scratch-root-" + QString::number(m_run)).toUtf8()); // a scratch root's own store is listed even in a dev build
+        FakeRepo r = repo();
+        const QJsonObject version{{"label", "fp8"}, {"name", "flux-2-klein-4b-fp8.safetensors"}, {"size", 4070624520.0}, {"sha256", QString(64, 'b')},
+                                  {"license", "Apache-2.0"}, {"url", "https://huggingface.co/acme/klein/resolve/" + QString(40, 'a') + "/flux-2-klein-4b-fp8.safetensors"},
+                                  {"tested", QJsonObject{{"date", "2026-12-03"}, {"nodes", QJsonArray{"fugue/sample"}}}}};
+        r.files["models/flux2-klein-4b.json"] = QJsonDocument(QJsonObject{{"family", "FLUX.2 Klein 4B"}, {"resource", "fugue/diffusion-model"},
+                                                                          {"versions", QJsonArray{version}}}).toJson();
+        r.files["models/publishers.json"] = "{\"publishers\": []}";
+        r.serve(m_server);
+        QNetworkAccessManager network;
+        TemplateFeed feed(&network);
+        feed.setBundledRoot(bundledLike(repo()));
+        QCOMPARE(check(feed).outcome, FeedResult::Outcome::Updated);
+
+        QCOMPARE(TemplateLibrary::modelsFolder(), TemplateFeed::currentRoot() + "/models");
+        const ModelCatalog catalog = ModelCatalog::load();
+        QVERIFY2(catalog.problems().isEmpty(), qPrintable(catalog.problems().join("\n")));
+        QVERIFY(catalog.find("feed:flux2-klein-4b:fp8"));
+
+        Registry registry;
+        nodes::addBuiltinNodeTypes(registry);
+        const TemplateLibrary library({TemplateRoot{QString(), false, false, true}}, &registry); // the fetched folder alone
+        QStringList ids;
+        for (const Template &t : library.list())
+            ids << t.id;
+        QCOMPARE(ids, (QStringList{"alpha", "beta"}));
+        QVERIFY(library.problems().isEmpty());
+        qunsetenv("FUGUE_HOME");
+    }
+
+    // The catalog is that of the root the templates come from: once a fetched copy is in use, a models/ that upstream deleted is gone,
+    // and the bundled copy's does not come back in its place.
+    void aFetchedCopyWithoutModelsRetractsTheBundledOnes() {
+        freshHome();
+        const FakeRepo r = repo(); // no models/
+        r.serve(m_server);
+        const QString bundled = bundledLike(r);
+        write(bundled + "/models/flux2-klein-4b.json", "{}");
+        const QList<TemplateRoot> roots{TemplateRoot{QString(), false, false, true}, TemplateRoot{bundled, false, false}};
+        QCOMPARE(TemplateLibrary::modelsFolderOf(roots), bundled + "/models"); // nothing fetched yet: the bundled templates are where they come from
+        QNetworkAccessManager network;
+        TemplateFeed feed(&network);
+        feed.setBundledRoot(bundled);
+        QCOMPARE(check(feed).outcome, FeedResult::Outcome::Updated);
+        QVERIFY(!QFileInfo::exists(TemplateFeed::currentRoot() + "/models"));
+        QVERIFY2(TemplateLibrary::modelsFolderOf(roots).isEmpty(), qPrintable(TemplateLibrary::modelsFolderOf(roots)));
     }
 
     void aNewShaWithOneChangedFileDownloadsOnlyThatFile() {

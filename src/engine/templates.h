@@ -132,6 +132,11 @@ struct TemplatePreview {
 };
 TemplatePreview previewFilesIn(const QString &folder);
 
+// Text a feed (template.json, a workflow, a curated model file) can fill with anything, as one plain line: control and format characters
+// (bidi controls, ESC) are dropped, a line break or a tab is a space, runs of white space are one space, and at most `limit` characters
+// are kept (0: no limit). Every word of the feed a person reads goes through it.
+QString cleanText(const QString &text, int limit = 0);
+
 class TemplateLibrary {
 public:
     TemplateLibrary(QList<TemplateRoot> roots, const Registry *registry);
@@ -145,6 +150,12 @@ public:
     // The templates this release ships: <prefix>/share/fugue/templates beside the running binary's bin/, else templates/
     // beside the binary; empty when there is none.
     static QString bundledRoot();
+    // The `models/` folder of the curated model catalog (spec 8.9, fugue-workflows #65): that of the root the templates come from, the
+    // fetched folder in use when there is one (with a models/ or without: a deletion upstream retracts the catalog), else the bundled
+    // templates (or FUGUE_TEMPLATES, which is the only one then); empty when that root has none. The person's own folders are never read
+    // for it. An older Fugue's scan() lists no template from it: a folder with no template.json or workflow.fugue is no template.
+    static QString modelsFolder();
+    static QString modelsFolderOf(const QList<TemplateRoot> &roots); // the same for these roots, in the order a scan reads them
     // The bundled folder is the build tree's `templates` link into the source checkout (a development build), not an install.
     static bool bundledIsBuildTree();
     static QString ownFolder(); // ~/Documents/Fugue/templates; a project's: <root>/documents/templates

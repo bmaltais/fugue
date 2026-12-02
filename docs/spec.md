@@ -1992,7 +1992,7 @@ A provider instance is a configured use of a provider module, stored in
   - **A model with no source** (none of the above, or a host that cannot fetch from it) is listed as "Not on <host>, and Fugue doesn't know where to
     download it": the run stays refused, only **Cancel** is offered, with a hint to put the file in the host's model folder or choose another place.
   - **Versions.** A model with other files of the same model that Fugue knows a source and a hash for (the same family and stem in the catalogs and templates,
-    as the "same model" swap names them; never a listing of a repository) gets a picker; the first is the workflow's file. With the host's free memory known
+    as the "same model" swap names them; never a listing of a repository; the curated catalog's tested versions are among them, [8.9](#89-models-on-disk)) gets a picker; the first is the workflow's file. With the host's free memory known
     (its last describe) a version that does not fit is marked and the largest that fits is recommended (`fitsMemory`, [8.10](#810-gpu-memory-and-the-helper)). The choice applies to
     this run on that host.
   - **A stopped pod.** A RunPod instance with no pod up refuses the run first ("Start the RunPod pod first"): the question is not asked and no pod is started
@@ -2980,6 +2980,27 @@ it as a module folder and run it with no code of its own in Fugue.
   search paths (#178), so a pack that declares a resource type brings the downloads for it with their licences; then the
   person's own, and updates, files in `~/.local/share/fugue/catalog/*.json`; each read after the one before, an entry
   of the same `id` replacing it).
+  **The curated catalog (fugue-workflows #65)** is one more layer, read last and lowest: `models/<family-id>.json` of the folder the templates
+  come from (the template feed's current folder when one is in use, with a `models/` or without: a deletion upstream retracts the catalog;
+  else the bundled templates, 11.10), one file per model family with its **tested versions**:
+  `{"family": "FLUX.2 Klein 4B", "resource": "fugue/diffusion-model", "versions": [{"label": "bf16", "name": "flux-2-klein-4b.safetensors",
+  "url": "https://huggingface.co/<org>/<repo>/resolve/<40-hex commit>/<file>", "sha256", "size", "memory_mb"?, "license", "license_url"?, "commercial"?, "attribution"?, "tested": {"date": "YYYY-MM-DD",
+  "nodes": ["…"]}}]}`. It is parsed at the boundary (`ModelCatalog::parseFeed`): a file whose name is not a family id (lowercase letters, digits, dashes), more than 256 KB,
+  with more than 64 versions, or whose `family` is not the one Fugue's family table gives for the file name (`flux2-klein-4b` is `FLUX.2 Klein 4B`) is left out whole; a version is
+  left out, with a sentence in `problems()`, when its label is not a short plain word, its file name is not a plain relative path or not one of the family (the picker would not offer it),
+  its URL is not a pinned Hugging Face commit URL with plain parts (no `.` or `..` part, written plain or percent-encoded, no empty one, no encoded slash or control character; the org and
+  repository not made of dots) or does not end in its file `name`, its sha256 is not 64 hex digits, its size or `memory_mb` is not a whole number of at most 2^53, its `memory_mb` is less than its file's size in MiB (a model
+  needs at least its own file in memory), it names no `license` (required, as the entries of the other catalogs write it; "its license is not stated" is never a state of a curated version), its
+  license is not a short plain name (80 characters, no control or format character, no line break) or its `license_url` is not a plain https address, it has no `tested` (a date and the
+  nodes it ran through: a version is listed only once tested), or its label or file is listed twice (a hash set: linear). Every word of the feed a person reads goes through `cleanText` (the templates' own: a
+  control or format character never reaches a window); a file name, license or address that cleaning would change is refused rather than shown changed. Each version becomes an entry with the id
+  `feed:<family-id>:<label>`, the title `<family> (<label>)`, the URL's org as author and its repository as source. The layer adds and replaces
+  nothing: an entry of another layer with that id stays, and a file another layer (or another file of the folder) already lists (by sha256) is not listed again. One broken file does not
+  break the others, and `publishers.json` (the list of trusted publishers, checked by the repository's CI, not by Fugue) is not a model file.
+  The repository's CI judges a pull request's `models/` with Fugue's own code (`fugue model check-catalog`, 13.1), so a file passes CI exactly when a person's Fugue accepts it.
+  The picker of Download on run ([8.3](#83-selection), Versions) offers a family's versions through `knownModelSources`, with the catalog's
+  label; a version's `memory_mb` (MiB), when given, replaces the size-and-a-fifth rule of `fitsMemory` for it. The versions also list under "Download" in
+  the pickers like any entry, with their license shown before the download; the question of Download on run shows the license of the chosen version (`license`, `license_url` of the question's model).
   An entry has the file `name`, an https `url` (http only to this machine), `size`, `sha256`,
   and what a person reads before deciding: `title`, `description`, `scale`, `architecture`,
   `license` (an SPDX id), `license_url`, `commercial` (false when the license forbids it),
@@ -4139,6 +4160,12 @@ list`, and copied out by opening one or by `fugue workflow new <file> --template
      scratch homes) has a store of its own in its own folders and never fetches on its own; `fugue template update` works there.
      A development build, whose bundled folder is the build tree's `templates` link into the source checkout, never fetches on
      its own either: the developer's submodule wins.
+
+  **The curated model catalog rides the same feed** (bmaltais/fugue-workflows #65, [8.9](#89-models-on-disk)): `models/*.json` of the fetched
+  folder in use, else of the bundled templates (`TemplateLibrary::modelsFolder()`: the root the templates come from decides, so a fetched copy
+  with no `models/` retracts the catalog) is read by `ModelCatalog::load` and by nothing else. The feed
+  fetches it as any file; a Fugue that does not know it lists the same templates, because a folder with no `template.json` or `workflow.fugue`
+  is no template, and the repository's own check (`bin/check`) leaves `models/` alone.
 
   Everything is HTTPS, with redirects only to the same host and port (`$FUGUE_TEMPLATE_FEED`, a base address for tests,
   replaces all three hosts and may be plain http to `127.0.0.1`, `localhost` or `::1` only). A 403 or 429 with no requests left
@@ -5490,6 +5517,7 @@ Each command works with no display, never opens a dialog, and takes `--json`. Fo
 | `fugue template list` | The templates, each with the models it names (`here` or not, and the folder a missing one goes in), their `families`, the packs it lacks, whether it is an `app` (`false`, or `{title, summary, kind}`, 11.10), its `source` (name, author, url, note, as `template.json` gives it, `{}` when none), and where it comes from (`own`, `inherited from Default`, `online`, `bundled`); what is wrong with one is a warning. |
 | `fugue template update` | Fetch new and changed templates now (11.10, #699), whatever `fetch_templates` says; refused while `$FUGUE_TEMPLATES` is set. Data: `result` (`updated` or `current`), `commit`, `previous`, `folder`, and for an update `files` and `downloaded`. A failure is `download_failed` and keeps the templates in use. |
 | `fugue model get <file\|template id> [--into <model folder> \| --on <host>]` | Download the models a workflow or template names that are not here and have a `source` (8.9, #89), into the model folder downloads go in (`--into` names another, for this call; an inherited folder is refused as read-only); progress on stderr. Each failure is an error; what arrived stays. `--on <host>` has a paired host fetch them itself instead (8.7, 6.6; the host must run its helper with `--cache`): nothing is downloaded here, a model the host lists is left, and each needs a source, a hash and a size (`download_failed` says which is lacking); `{fetched, host, here, on_host}`. |
+| `fugue model check-catalog <models folder> [--templates <folder>]` | Fugue's own reading of a curated model catalog (8.9, fugue-workflows #65): every `*.json` of the folder but `publishers.json` through `ModelCatalog::readFeedFolder`, the code a person's Fugue reads the feed's copy with, so CI and Fugue judge a file the same way. Each version or file left out is an error (`invalid_document`, its sentence cleaned of control characters), the exit code is 1 on any, and a folder with no model file is one. With `--templates <folder>` every template's `requires.models` entry whose family (Fugue's table) has a catalog must be one of that family's versions: same hash, name, size and source. Read-only. Data: `{files, versions, templates}`. |
 | `fugue model find-folders [--only <place,...>]` | The model folders the person already has (8.9, #619), by folder names and file sizes: the same finder as the first-run setup. Read-only (no model file is opened or hashed, nothing is written). `--only` names the places to search (a path or id; the others are never touched). `--json` data is `{folders: [{tool, path, alsoReached, models, size, counts, countCapped, network, layout}], searched, capped, elapsedMs}`. |
 | `fugue model list [--type <resource type>] [--family <name>] [--hash] [--host <name>] [--refresh]` | Models found on disk and offered by providers, then each paired helper's kept list as `source: "host"` entries (`host`, `type`, `name`, `size`, `family`, `hashed`, and a full `handle` when the host has the hash) with `hosts` saying per helper whether it lists models, how many, when its list was fetched (`fetched_at`, null when never), what the last refresh failed with, and how many files it is still hashing; `--refresh` asks each paired helper again first (waits), with `--hash` also asking it to hash its files (in the background, ask again); `--host <name>` lists only that helper's models (a name that is no paired helper is `usage`, with the valid names). A file on disk has `family` (null when none) and `recommended` (with `reason` when true, #370), and `--family` (case and punctuation aside, "flux.2 klein 9b") lists only the files of that family; each file says which root it is in and whether that is the project's own or inherited from Default (`origin`), and `roots` lists the model folders searched. A file on disk has a `handle` only once its hash is known (listing reads no model file); `--hash` hashes the others, once each, so every file gets a full handle; a file it cannot read is a `media_unreadable` warning. |
 | `fugue cache status` | What Fugue keeps under `~/.cache/fugue` ([10.6](#106-cache-management), #141): per kind (results, thumbnails including the media browser's, runs) the bytes, files, oldest and limit, and the results per workflow and per node. |

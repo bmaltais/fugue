@@ -86,7 +86,8 @@ QList<KnownSource> knownModelSources(const Registry *registry) {
     QList<KnownSource> list;
     const ModelCatalog catalog = ModelCatalog::load();
     for (const CatalogModel &model : catalog.all())
-        list.append({model.file, model.resource, model.size, QUrl(model.url), withPrefix(model.sha256), QStringLiteral("catalog")});
+        list.append({model.file, model.resource, model.size, QUrl(model.url), withPrefix(model.sha256), QStringLiteral("catalog"), model.label,
+                     model.memoryMb, model.license.isEmpty() ? QString() : licenseLine(model), model.licenseUrl});
     if (registry) {
         const TemplateLibrary templates(TemplateLibrary::standardRoots(), registry);
         for (const Template &entry : templates.list())
@@ -96,7 +97,7 @@ QList<KnownSource> knownModelSources(const Registry *registry) {
                     continue;
                 list.append({model.value(QStringLiteral("name")).toString(), model.value(QStringLiteral("resource")).toString(),
                              sizeOf(model.value(QStringLiteral("size"))), QUrl(model.value(QStringLiteral("source")).toString()),
-                             withPrefix(model.value(QStringLiteral("hash")).toString()), QStringLiteral("template %1").arg(entry.title)});
+                             withPrefix(model.value(QStringLiteral("hash")).toString()), QStringLiteral("template %1").arg(entry.title), {}, 0, {}, {}});
             }
     }
     return list;
@@ -159,6 +160,14 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
     own.source = item.source;
     own.sha256 = item.sha256;
     own.from = item.via.isEmpty() ? QStringLiteral("workflow") : item.via;
+    for (const KnownSource &entry : lookup.knownSources()) // the workflow's own file may be a tested version too: its label and memory
+        if (!entry.sha256.isEmpty() && entry.sha256 == item.sha256) {
+            own.label = entry.label;
+            own.memoryMb = entry.memoryMb;
+            own.license = entry.license;
+            own.licenseUrl = entry.licenseUrl;
+            break;
+        }
     item.variants = {own};
     item.variant = 0;
     const QString family = modelFamily(item.resource, item.model);
@@ -178,6 +187,10 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
             variant.source = entry.url;
             variant.sha256 = entry.sha256;
             variant.from = entry.from;
+            variant.label = entry.label;
+            variant.memoryMb = entry.memoryMb;
+            variant.license = entry.license;
+            variant.licenseUrl = entry.licenseUrl;
             others.append(variant);
         }
         std::stable_sort(others.begin(), others.end(), [](const DownloadVariant &a, const DownloadVariant &b) {
@@ -188,7 +201,8 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
     }
     // A label per file: its quantization, and where it comes from when two files read alike.
     for (DownloadVariant &variant : item.variants)
-        variant.label = quantLabel(variant.name);
+        if (variant.label.isEmpty())
+            variant.label = quantLabel(variant.name);
     for (DownloadVariant &variant : item.variants) {
         const int same = int(std::count_if(item.variants.cbegin(), item.variants.cend(), [&](const DownloadVariant &v) { return v.label == variant.label; }));
         if (same > 1)
@@ -200,7 +214,8 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
         int recommended = -1;
         for (int i = 0; i < item.variants.size(); ++i) {
             DownloadVariant &variant = item.variants[i];
-            variant.fits = fitsMemory(variant.size, 0, item.memoryMb);
+            // A curated version says what it needs; that replaces the size and a fifth.
+            variant.fits = variant.memoryMb > 0 ? variant.memoryMb <= item.memoryMb : fitsMemory(variant.size, 0, item.memoryMb);
             if (variant.fits && variant.size > best) {
                 best = variant.size;
                 recommended = i;
@@ -290,7 +305,8 @@ QJsonObject HostDownload::toJson() const {
     QJsonArray versions;
     for (const DownloadVariant &each : variants)
         versions.append(QJsonObject{{"label", each.label}, {"name", each.name}, {"size", double(each.size)}, {"fits", each.fits},
-                                    {"recommended", each.recommended}, {"source_host", each.source.host()}});
+                                    {"recommended", each.recommended}, {"source_host", each.source.host()}, {"license", each.license},
+                                    {"license_url", each.licenseUrl}});
     return QJsonObject{{"host", host},
                        {"model", model},
                        {"resource", resource},
@@ -314,6 +330,8 @@ QJsonObject HostDownload::toJson() const {
                        {"host_size", hostSize > 0 ? QJsonValue(double(hostSize)) : QJsonValue()},
                        {"variants", variants.size() > 1 ? versions : QJsonArray()},
                        {"variant", variant},
+                       {"license", variants.value(variant).license},
+                       {"license_url", variants.value(variant).licenseUrl},
                        {"memory_mb", memoryMb >= 0 ? QJsonValue(double(memoryMb)) : QJsonValue()}};
 }
 
