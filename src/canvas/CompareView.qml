@@ -223,6 +223,7 @@ Item {
             width: (placedIn ? place.width : view.aw) * view.imageScale
             height: (placedIn ? place.height : view.ah) * view.imageScale
             asynchronous: true
+            retainWhileLoading: true // a new source (a layer shown or hidden, another revision) replaces the old picture in place: no frame of what is under it
             cache: false
             fillMode: Image.PreserveAspectCrop
             smooth: implicitWidth <= 0 || width <= implicitWidth
