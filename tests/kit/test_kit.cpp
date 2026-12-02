@@ -645,6 +645,49 @@ Window { width: 400; height: 300; visible: true
         delete window;
     }
 
+    // A popup is no child of the item that declares it but of the window's overlay, outside the window's mirrored root: right to left
+    // its content mirrors only because KitOverlayMirror (one per window) mirrors the overlay. Open before and after the language changes.
+    void aPopupMirrorsRightToLeftWithTheWindow() {
+        Shell shell(dir.filePath("popupMirror"), "tokyo-night");
+        QQuickWindow *window = show(shell, R"(import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Fugue
+import "qrc:/kit"
+ApplicationWindow { id: win; width: 400; height: 300; visible: true
+    KitOverlayMirror { window: win }
+    Item { id: mirroredRoot; anchors.fill: parent; LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft; LayoutMirroring.childrenInherit: true
+        Popup { objectName: "popup"; parent: Overlay.overlay; width: 300; height: 100
+            contentItem: RowLayout {
+                Rectangle { objectName: "first"; width: 20; height: 20 }
+                Text { objectName: "label"; Layout.fillWidth: true; text: "Label"; horizontalAlignment: Text.AlignLeft }
+                Rectangle { objectName: "last"; width: 20; height: 20 } } } } })", QUrl("qrc:/test_kit_popup_mirror.qml"));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        const auto popup = window->findChild<QObject *>("popup");
+        QVERIFY(popup);
+        QVERIFY(QMetaObject::invokeMethod(popup, "open"));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        const auto first = window->findChild<QQuickItem *>("first");
+        const auto last = window->findChild<QQuickItem *>("last");
+        const auto label = window->findChild<QQuickItem *>("label");
+        QVERIFY(first && last && label);
+        const auto leftOf = [&](QQuickItem *item) { return item->mapToScene(QPointF(0, 0)).x(); };
+        QVERIFY(leftOf(first) < leftOf(last)); // left to right: in the order written, the label starts at the left
+        QCOMPARE(label->property("effectiveHorizontalAlignment").toInt(), int(Qt::AlignLeft));
+        QGuiApplication::setLayoutDirection(Qt::RightToLeft); // the language changes while it is open
+        const auto leftToRight = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        QTRY_VERIFY(leftOf(first) > leftOf(last));
+        QCOMPARE(label->property("effectiveHorizontalAlignment").toInt(), int(Qt::AlignRight));
+        QVERIFY(popup->property("mirrored").toBool());
+        QVERIFY(QMetaObject::invokeMethod(popup, "close")); // and one opened afterwards is the same
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(popup, "open"));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QVERIFY(leftOf(first) > leftOf(last));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete window;
+    }
+
     void aMovingPictureOnlyPlaysWhileItIsWanted() {
         const QString clip = (fugueSourceDir() + QStringLiteral("/templates/remove-background/preview.webm"));
         if (!QFileInfo::exists(clip))

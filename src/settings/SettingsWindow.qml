@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import Fugue
 import "../canvas"
+import "../kit"
 
 // Settings as a window of its own (#748): resizable, movable, closable, and kept open beside the canvas (watching a RunPod pod's
 // cost while the graph is edited). Made by Main.qml the first time it is asked for and kept; asking again raises it and turns it to the
@@ -58,6 +59,8 @@ ApplicationWindow {
     // card takes the Corners parameter. Without an alpha surface (the software renderer) or in the Flat panes layout it is square.
     readonly property bool roundedCard: GraphicsInfo.api !== GraphicsInfo.Software && look.params.areaLayout !== "panes"
     readonly property real cardRadius: roundedCard ? Math.min(look.params.cornerCard * u, 0.25 * Math.min(width, height)) : 0
+
+    KitOverlayMirror { window: win } // its popups (the pickers, the questions) mirror right to left (kit/KitOverlayMirror.qml)
 
     // Asked for: shown, or raised if it is shown, at the page named (none: the page it had).
     function present(pageId: string) {

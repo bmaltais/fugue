@@ -7,8 +7,8 @@ import "../kit"
 // A small modal question over the window (group, Frame and rename questions, Save before
 // closing). It closes at once, with no fade, so the key pressed right after it reaches the canvas
 // (#74): Material's 220 ms exit kept the window's shortcuts asleep meanwhile, as menus once did.
-// Its answers are ThemedButtons (ViewButton, D4) in a KitDialogButtons row (#235). Right to left its content mirrors, as Settings and Projects do (#228): a popup lives in the
-// overlay, outside the window's mirrored root, so it sets the mirroring on its own content.
+// Its answers are ThemedButtons (ViewButton, D4) in a KitDialogButtons row (#235). Right to left its content mirrors with the window's overlay
+// (kit/KitOverlayMirror.qml): a popup lives there, outside the window's mirrored root.
 // It reads App.theme.look directly, not its own `look` property, in the bindings that run while it is created: with
 // Qt's sliced GC (QV4_GC_TIMELIMIT) a collection in the middle of a window's creation made `look` read null there (#320).
 //
@@ -132,15 +132,5 @@ Popup {
     function pressCancel(): bool {
         const answers = dialogButtons(false)
         return answers !== null && answers["pressCancel"]()
-    }
-    Binding {
-        target: question.contentItem
-        property: "LayoutMirroring.enabled"
-        value: Application.layoutDirection === Qt.RightToLeft
-    }
-    Binding {
-        target: question.contentItem
-        property: "LayoutMirroring.childrenInherit"
-        value: true
     }
 }
