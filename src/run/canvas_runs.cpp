@@ -1088,6 +1088,9 @@ void CanvasRuns::showTab() {
     emit gpuMemoryChanged();
     emit runTimeChanged();
     emit clockChanged();
+    // The pill is of the shown tab's run: what it reads (running, the other runs, the node, the progress) is another's now.
+    emit changed();
+    emit progressChanged();
     noteWaiting();
     noteTabStates();
     scheduleCheck(false);

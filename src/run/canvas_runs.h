@@ -125,6 +125,8 @@ public:
     bool busy() const { return !m_order.isEmpty(); }
     bool running() const { return pillRun() != nullptr; }
     int count() const { return int(m_order.size()); }
+    // A run of any tab is going (what `running` meant before the pill was the shown tab's): the Escape key's reading of "a graph run goes".
+    bool anyRunning() const { return !m_going.isEmpty(); }
     int otherRuns() const;
     QString activeNode() const { return pillRun() ? pillRun()->node : QString(); }
     qreal progress() const { return pillRun() ? pillRun()->progress : -1; }
