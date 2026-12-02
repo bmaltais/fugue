@@ -7,7 +7,7 @@
 //   1. the environment variable FUGUE_PHOTOCRAFT (a run's own choice beats a kept one),
 //   2. the setting `photocraft_companion` of settings.json,
 //   3. `fugue-photocraft` on PATH,
-//   4. the companion Fugue ships (share/fugue/photocraft, a Python package) run by `python3` of PATH, which must be 3.11 or newer.
+//   4. the companion Fugue ships (share/fugue/photocraft, a Python package) run by `python3` of PATH, which must be 3.10 or newer.
 //
 // A choice of 1 or 2 that names a program that is not there is said as it is (it is never replaced by the next one: the person asked for
 // that one). Only the first word is looked up: a path (a leading ~/ is the home folder) or a name on PATH. The bundled one is tried last, so a
@@ -49,6 +49,6 @@ constexpr const char *kSettingKey = "photocraft_companion";
 constexpr const char *kDefaultProgram = "fugue-photocraft";
 constexpr const char *kPythonProgram = "python3";
 constexpr int kPythonMajor = 3;
-constexpr int kPythonMinor = 11; // the oldest python3 the bundled companion runs on
+constexpr int kPythonMinor = 10; // the oldest python3 the bundled companion runs on
 
 } // namespace fugue::photocraft

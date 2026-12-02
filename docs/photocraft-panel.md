@@ -31,10 +31,9 @@ Found each time it is run, so installing it while the window is open is enough:
    is installed to `share/fugue/photocraft/fugue_photocraft/` with its `LICENSE` and `NOTICE` beside it (`/usr/share` for a package, inside the AppImage; a build
    folder links the submodule's `src` as `photocraft/src`, as it links `templates`). It is found beside the running binary as the bundled templates are
    (`bundledCompanionFolder()`) and run by `python3` of `PATH` as `python3 -I -m fugue_photocraft` (the folder is put on the module path from inside, because
-   `-I` ignores `PYTHONPATH`; no launcher is installed, Fugue starts it itself). `kBundledModule` in `photocraft_companion.cpp` names the module: it is
-   `fugue_photocraft.cli` until the pinned companion has a `__main__.py`, then `fugue_photocraft`, the one line to change.
-   It needs **Python 3.11 or newer**. When `python3` is missing, does not run or is older, the window says so in one plain line (`The PhotoCraft companion needs
-   Python 3.11 or newer, and python3 here is 3.9.`) and, under it, what to do. The version is asked once for each `python3` file as it was last changed.
+   `-I` ignores `PYTHONPATH`; no launcher is installed, Fugue starts it itself).
+   It needs **Python 3.10 or newer**. When `python3` is missing, does not run or is older, the window says so in one plain line (`The PhotoCraft companion needs
+   Python 3.10 or newer, and python3 here is 3.9.`) and, under it, what to do. The version is asked once for each `python3` file as it was last changed.
    Any companion of 1 to 3 beats it, so an installed or newer one is always used.
 
 Both are a **command line**, split into words as a shell would (quotes, no expansion): `uv run --directory ~/github/fugue-photocraft fugue-photocraft`

@@ -37,9 +37,8 @@ Lookup lookupOf(Source source, const QString &line, const QStringList &searchPat
     return lookup;
 }
 
-// The module the bundled companion is run as, `python3 -m <module>`. Until the companion's pin has a __main__.py it is the command line's own
-// module; with it, this is the one line to change to "fugue_photocraft".
-constexpr const char *kBundledModule = "fugue_photocraft.cli";
+// The module the bundled companion is run as, `python3 -m <module>` (its __main__.py runs the command line).
+constexpr const char *kBundledModule = "fugue_photocraft";
 
 // -I (isolated: no PYTHONPATH, no user site, no current folder) ignores the environment's module path, so the shim puts the folder on it
 // itself, from its first argument, and runs the module as `-m` would. Whatever the panel appends (status --json) follows as the companion's own.

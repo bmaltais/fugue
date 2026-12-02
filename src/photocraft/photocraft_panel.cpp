@@ -244,7 +244,7 @@ QString PhotoCraftPanel::hintToInstall(const Lookup &lookup) const {
         return tr("Install fugue-photocraft (github.com/bmaltais/fugue-photocraft) and put it on your PATH, or name its command in %1 (settings.json) or in %2.")
             .arg(QLatin1String(kSettingKey), QLatin1String(kEnvironmentVariable));
     case Source::Bundled:
-        return tr("Install Python 3.11 or newer so that python3 on your PATH is it, or install fugue-photocraft (github.com/bmaltais/fugue-photocraft) and name its command in %1 (settings.json) or in %2.")
+        return tr("Install Python 3.10 or newer so that python3 on your PATH is it, or install fugue-photocraft (github.com/bmaltais/fugue-photocraft) and name its command in %1 (settings.json) or in %2.")
             .arg(QLatin1String(kSettingKey), QLatin1String(kEnvironmentVariable));
     case Source::Environment:
         return tr("Name a program that exists in the environment variable %1, or take it away to look for fugue-photocraft on your PATH.")
@@ -262,8 +262,8 @@ QString PhotoCraftPanel::whyNotFound(const Lookup &lookup) const {
         return tr("The PhotoCraft companion is not installed.");
     case Source::Bundled:
         return lookup.problem == Problem::OldPython
-                   ? tr("The PhotoCraft companion needs Python 3.11 or newer, and python3 here is %1.").arg(lookup.pythonVersion)
-                   : tr("The PhotoCraft companion needs Python 3.11 or newer, and python3 was not found.");
+                   ? tr("The PhotoCraft companion needs Python 3.10 or newer, and python3 here is %1.").arg(lookup.pythonVersion)
+                   : tr("The PhotoCraft companion needs Python 3.10 or newer, and python3 was not found.");
     case Source::Environment:
         return tr("%1 names “%2”, which is not there.").arg(QLatin1String(kEnvironmentVariable), lookup.program);
     case Source::Setting:

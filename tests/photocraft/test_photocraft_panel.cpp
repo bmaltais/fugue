@@ -458,8 +458,8 @@ private slots:
         QVERIFY(!findCompanion({}, {}, {QTemporaryDir().path()}).found());
     }
 
-    // The companion Fugue ships comes last, run by python3 of the search paths when that is 3.11 or newer.
-    void theBundledCompanionComesLastAndNeedsPython311() {
+    // The companion Fugue ships comes last, run by python3 of the search paths when that is 3.10 or newer.
+    void theBundledCompanionComesLastAndNeedsPython310() {
         const auto python = [](const QString &folder, const char *says) { // a python3 that says its version and is nothing else
             QFile file(folder + QStringLiteral("/python3"));
             [&] { QVERIFY(file.open(QIODevice::WriteOnly)); }();
@@ -484,13 +484,13 @@ private slots:
         QCOMPARE(found.pythonVersion, QStringLiteral("3.9"));
         // Not asked again while the program is as it was: a file that changed is asked.
         QTest::qWait(20);
-        python(bin.path(), "3 11");
+        python(bin.path(), "3 10");
         found = findCompanion({}, {}, {bin.path()}, bundled);
         QVERIFY(found.found());
         QCOMPARE(found.source, Source::Bundled);
         QCOMPARE(found.problem, Problem::None);
         QCOMPARE(found.argv.mid(0, 2), (QStringList{bin.filePath("python3"), QStringLiteral("-I")}));
-        QCOMPARE(found.argv.mid(4), (QStringList{bundled, QStringLiteral("fugue_photocraft.cli")})); // the folder, then the module: the one line to change
+        QCOMPARE(found.argv.mid(4), (QStringList{bundled, QStringLiteral("fugue_photocraft")})); // the folder, then the module: the one line to change
         QTest::qWait(20);
         python(bin.path(), "3 14");
         QVERIFY(findCompanion({}, {}, {bin.path()}, bundled).found());
@@ -513,8 +513,8 @@ private slots:
         panel.setBundledFolder(QStringLiteral("/opt/fugue/share/fugue/photocraft"));
         panel.setActive(true);
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
-        QCOMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.11 or newer, and python3 was not found."));
-        QVERIFY(panel.statusHint().contains(QStringLiteral("Python 3.11")));
+        QCOMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.10 or newer, and python3 was not found."));
+        QVERIFY(panel.statusHint().contains(QStringLiteral("Python 3.10")));
         QVERIFY(panel.statusHint().contains(QStringLiteral("photocraft_companion")));
         QVERIFY(!panel.canStart());
         QFile python(bin.filePath("python3"));
@@ -523,7 +523,7 @@ private slots:
         python.close();
         python.setPermissions(python.permissions() | QFile::ExeUser);
         panel.refresh();
-        QTRY_COMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.11 or newer, and python3 here is 3.8."));
+        QTRY_COMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.10 or newer, and python3 here is 3.8."));
     }
 
     // --- the panel and a companion -----------------------------------------------------------------------------------------------
