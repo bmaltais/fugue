@@ -67,6 +67,8 @@ ActOutcome::ActOutcome(const ActionGraph &graph, const ActPlan &plan, const QStr
     m_growth.canvas = plan.canvas;
     m_growth.grew = plan.grew;
     m_growth.growRevision = plan.growRevision;
+    m_growth.base = plan.base;
+    m_growth.chain = plan.chain;
 }
 
 QString ActOutcome::note(const QString &run, const QJsonObject &event) {

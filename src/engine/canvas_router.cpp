@@ -78,8 +78,10 @@ Route expand(const RouteRect &canvas, const RouteRect &after, bool hasPrompt, co
     std::optional<RouteRect> fill;
     const auto add = [&](RouteRect strip) {
         strip = intersected(strip, {0, 0, after.width, after.height});
-        if (area(strip) > 0)
+        if (area(strip) > 0) {
+            r.strips.push_back(strip);
             fill = fill ? united(*fill, strip) : strip;
+        }
     };
     const int ov = t.expandOverlap;
     if (growLeft)

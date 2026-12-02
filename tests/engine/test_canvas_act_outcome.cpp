@@ -43,6 +43,27 @@ QJsonObject result(const char *kind, const char *node, const QString &canvas, co
     return {{"event", kind}, {"node", node}, {"outputs", QJsonObject{{"canvas", QJsonObject{{"meta", meta}}}}}};
 }
 
+// The same Expand's second round: the first round grew the canvas to 80 x 64 and its Write landed, this round grew it to 96 x 64 and failed.
+// The chain is every revision the growth made; the base is the head before the first round.
+ActOutcome secondRound(const QString &canvas, const QString &base, const QStringList &chain) {
+    ActionGraph graph;
+    graph.region = "region";
+    graph.sources << "region";
+    graph.writes << "write";
+    ActPlan plan;
+    plan.canvas = canvas;
+    plan.revision = chain.last();
+    plan.width = 96;
+    plan.height = 64;
+    plan.grew = true;
+    plan.growRevision = chain.last();
+    plan.round = 2;
+    plan.rounds = 2;
+    plan.base = base;
+    plan.chain = chain;
+    return ActOutcome(graph, plan, "Expand");
+}
+
 // The run reads the canvas's head as it is now (64 x 64, or 80 x 64 once Expand grew it).
 ActOutcome outcomeFor(const QString &canvas, const QString &growRevision = {}) {
     ActionGraph graph;
@@ -57,6 +78,10 @@ ActOutcome outcomeFor(const QString &canvas, const QString &growRevision = {}) {
     plan.height = 64;
     plan.grew = !growRevision.isEmpty();
     plan.growRevision = growRevision;
+    if (plan.grew) {
+        plan.base = CanvasStore::forSession().revision(canvas, growRevision)->parent; // the head before the growth
+        plan.chain << growRevision;
+    }
     return ActOutcome(graph, plan, "Fill");
 }
 
@@ -383,6 +408,45 @@ private slots:
         outcome.endRun("second", "cancelled");
         QVERIFY(outcome.finish().isEmpty());
         QCOMPARE(head(canvas), landed);
+    }
+
+    // A growth in rounds is one growth: a later round that fails takes back the rounds before it too, the canvas as it was at the start.
+    void aFailedLaterRoundTakesTheWholeGrowthBack() {
+        CanvasStore store = CanvasStore::forSession();
+        const QString canvas = makeCanvas(), before = head(canvas);
+        const QString first = grow(canvas), landed = land(canvas);
+        const QString second = store.resize(canvas, head(canvas), IRect{0, 0, 96, 64}, edgefill::Mode::Edge, 0, "action:test")->revision.id;
+        ActOutcome outcome = secondRound(canvas, before, {first, landed, second});
+        outcome.endRun("r", "cancelled");
+        QVERIFY(outcome.finish().contains("was cancelled"));
+        QCOMPARE(head(canvas), before);
+        QCOMPARE(store.tree(store.revision(canvas, head(canvas))->tree)->width, 64);
+        // Redo brings the rounds back, one step each.
+        QVERIFY(store.redo(canvas, head(canvas))->moved);
+        QCOMPARE(head(canvas), first);
+    }
+
+    void aLaterRoundDoesNotTakeBackAnEditMadeMeanwhile() {
+        const QString canvas = makeCanvas(), before = head(canvas);
+        const QString first = grow(canvas), landed = land(canvas);
+        ActOutcome outcome = secondRound(canvas, before, {first, landed, landed});
+        const QString edited = land(canvas); // a person's change on top of the round's Write
+        outcome.endRun("r", "failed");
+        QVERIFY(outcome.finish().isEmpty());
+        QCOMPARE(head(canvas), edited);
+    }
+
+    void aVariationThatLandedOnTheLastRoundKeepsEveryRound() {
+        CanvasStore store = CanvasStore::forSession();
+        const QString canvas = makeCanvas(), before = head(canvas);
+        const QString first = grow(canvas), landed = land(canvas);
+        const QString second = store.resize(canvas, head(canvas), IRect{0, 0, 96, 64}, edgefill::Mode::Edge, 0, "action:test")->revision.id;
+        ActOutcome outcome = secondRound(canvas, before, {first, landed, second});
+        const QString variation = land(canvas); // the last round's first variation
+        outcome.endRun("first", "ok");
+        outcome.endRun("second", "failed");
+        QVERIFY(outcome.finish().isEmpty());
+        QCOMPARE(head(canvas), variation);
     }
 
     void anOkExpandKeepsTheGrowth() {

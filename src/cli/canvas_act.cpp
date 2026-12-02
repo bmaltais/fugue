@@ -394,24 +394,58 @@ Reply canvasAct(const Command &command, Context &context) {
     if ((command.has("rect") || command.has("selection")) && !takesSelection)
         notes << QStringLiteral("%1 works on the whole picture or the canvas bounds: --rect and --selection are left out.").arg(action.name);
     const bool bounds = action.selection == QLatin1String("bounds");
-    if (command.has("expand") || command.has("percent") || command.has("pixels")) {
+    if (command.has("expand") || command.has("percent") || command.has("pixels") || command.has("ratio") || command.has("orientation") || command.has("margins")) {
         if (!bounds)
-            return Reply::failure(usageProblem(QStringLiteral("--expand, --percent and --pixels are for an action that grows the canvas, such as expand; %1 does not.").arg(action.name)));
+            return Reply::failure(usageProblem(QStringLiteral("--expand, --percent, --pixels, --ratio, --orientation and --margins are for an action that grows the canvas, such as expand; %1 does not.").arg(action.name)));
+        if (int(command.has("expand")) + int(command.has("ratio")) + int(command.has("margins")) > 1)
+            return Reply::failure(usageProblem(QStringLiteral("Give one way to grow: --expand <side>, --ratio <ratio> or --margins <l,t,r,b>.")));
         if (command.has("percent") && command.has("pixels"))
             return Reply::failure(usageProblem(QStringLiteral("Give --percent or --pixels, not both.")));
-        request.expand.insert("side", command.value("expand"));
-        if (command.has("percent")) {
-            const QString percent = command.value("percent");
-            if (percent != QLatin1String("25") && percent != QLatin1String("50"))
-                return Reply::failure(usageProblem(QStringLiteral("--percent is 25 or 50."), percent));
-            request.expand.insert("percent", percent.toInt());
+        if ((command.has("ratio") || command.has("margins")) && (command.has("percent") || command.has("pixels")))
+            return Reply::failure(usageProblem(QStringLiteral("--percent and --pixels go with --expand <side>.")));
+        if (command.has("orientation") && !command.has("ratio"))
+            return Reply::failure(usageProblem(QStringLiteral("--orientation goes with --ratio.")));
+        if (command.has("ratio")) {
+            if (!canvas::expandRatios().contains(command.value("ratio"))) {
+                Error error = usageProblem(QStringLiteral("--ratio is one of %1.").arg(canvas::expandRatios().join(QStringLiteral(", "))), command.value("ratio"));
+                error.valid = QJsonArray::fromStringList(canvas::expandRatios());
+                return Reply::failure(error);
+            }
+            if (command.has("orientation") && !canvas::expandOrientations().contains(command.value("orientation"))) {
+                Error error = usageProblem(QStringLiteral("--orientation is landscape or portrait."), command.value("orientation"));
+                error.valid = QJsonArray::fromStringList(canvas::expandOrientations());
+                return Reply::failure(error);
+            }
+            request.expand.insert("ratio", command.value("ratio"));
+            request.expand.insert("orientation", command.has("orientation") ? command.value("orientation") : QStringLiteral("landscape"));
+        } else if (command.has("margins")) {
+            // --margins left,top,right,bottom: each pixels (256) or a percent of that axis (25%); 0 leaves a side as it is. Nothing crops.
+            static const QRegularExpression marginPattern(QStringLiteral("^[0-9]{1,5}%?$"));
+            const QStringList words = command.value("margins").split(QLatin1Char(','));
+            if (words.size() != 4 || !std::all_of(words.cbegin(), words.cend(), [&](const QString &word) { return marginPattern.match(word.trimmed()).hasMatch(); }))
+                return Reply::failure(usageProblem(QStringLiteral("--margins is left,top,right,bottom, each pixels or a percent, such as 256,0,256,0 or 25%,0,25%,0. Expand never crops: no negative margin."), command.value("margins")));
+            request.expand.insert("margins", QVariantMap{{"left", words[0].trimmed()}, {"top", words[1].trimmed()}, {"right", words[2].trimmed()}, {"bottom", words[3].trimmed()}});
+        } else {
+            request.expand.insert("side", command.value("expand"));
+            if (command.has("percent")) {
+                const QString percent = command.value("percent");
+                if (percent != QLatin1String("25") && percent != QLatin1String("50"))
+                    return Reply::failure(usageProblem(QStringLiteral("--percent is 25 or 50."), percent));
+                request.expand.insert("percent", percent.toInt());
+            }
+            if (command.has("pixels")) {
+                const Result<qint64> pixels = wholeNumber(command, QStringLiteral("pixels"), 1, 16384);
+                if (!pixels)
+                    return Reply::failure(pixels.errors());
+                request.expand.insert("pixels", int(pixels.value()));
+            }
         }
-        if (command.has("pixels")) {
-            const Result<qint64> pixels = wholeNumber(command, QStringLiteral("pixels"), 1, 16384);
-            if (!pixels)
-                return Reply::failure(pixels.errors());
-            request.expand.insert("pixels", int(pixels.value()));
-        }
+        // A growth in rounds plans each after the last one has landed, so it cannot be queued and left: it needs to wait.
+        if (!command.has("wait"))
+            if (const Result<canvas::Margins> total = canvas::expandMargins(request.expand, shown->width, shown->height); total)
+                if (const QList<canvas::Margins> rounds = canvas::expandRounds(total.value(), shown->width, shown->height); rounds.size() > 1)
+                    return Reply::failure(usageProblem(QStringLiteral("This growth takes %1 rounds, each after the last has landed: add --wait.").arg(rounds.size()),
+                                                       QStringLiteral("Or grow by less: no side by more than half the picture's size.")));
     }
     // --set <input>=<value> (an input of the action's block: `fugue canvas actions` lists them) or <node>.<input>=<value> (a node's
     // input in the run's copy of the workflow, as `fugue run --set`).
@@ -480,109 +514,131 @@ Reply canvasAct(const Command &command, Context &context) {
         return error;
     };
 
-    const Result<canvas::ActPlan> plan = canvas::planAct(*chosen, request);
-    if (!plan)
-        return Reply::failure(plan.errors());
+    const Result<canvas::ActPlan> first = canvas::planAct(*chosen, request);
+    if (!first)
+        return Reply::failure(first.errors());
+    canvas::ActPlan plan = first.value();
 
     for (const QString &note : std::as_const(notes))
         context.log(note);
-    // Queue every run (they wait for the one GPU in order); the canvas is untouched until a Canvas Write lands.
-    QList<RunFolder> runs;
-    for (const Document &bound : plan->runs) {
-        const Result<RunFolder> folder = startBoundRun(bound, chosen->file, context);
-        if (!folder) {
-            for (const RunFolder &started : std::as_const(runs))
-                cancelBound(started, context);
-            canvas::takeBackGrowth(plan.value());
-            return Reply::failure(folder.errors());
-        }
-        runs.append(folder.value());
-    }
-    QJsonArray runJson;
-    for (int n = 0; n < runs.size(); ++n) {
-        QJsonObject row{{"run", runs.at(n).id()}};
-        if (const canvas::ActionInput *seed = action.input(QStringLiteral("seed")); seed && !seed->targets.isEmpty()) {
-            const PortRef &target = seed->targets.first();
-            row.insert("seed", plan->runs.at(n).graph.nodes.value(target.node).inputs.value(target.port).literal());
-        }
-        runJson.append(row);
-    }
-    QJsonObject data{{"canvas", canvasId}, {"action", chosen->id}, {"previous", shown->revision}, {"runs", runJson}};
-    if (!used.isEmpty()) {
-        QJsonArray files;
-        for (const OnDiskUse &use : std::as_const(used))
-            files.append(QJsonObject{{"model", use.wanted.value(QStringLiteral("name"))}, {"file", use.match.path}, {"tier", use.match.tier}, {"other_source", use.match.otherSource}});
-        data.insert("on_disk", files);
-    }
-    if (plan->grew) {
-        data.insert("expanded", QJsonObject{{"revision", plan->growRevision}, {"width", plan->width}, {"height", plan->height}});
-    }
-    if (!command.has("wait")) {
-        data.insert("status", QStringLiteral("queued"));
-        QStringList ids;
-        for (const RunFolder &run : std::as_const(runs))
-            ids << run.id();
-        return Reply::success(data, QStringLiteral("Queued %1 run(s) of %2 on %3: %4. `fugue runs status <run>` follows one; --wait blocks until they end.").arg(runs.size()).arg(action.name, canvasId, ids.join(QStringLiteral(", "))));
-    }
-
-    installStopHandlers();
-    canvas::ActOutcome outcome(chosen->graph, plan.value(), action.name);
     QStringList made;
-    QString status = QStringLiteral("ok"), notice, selection;
+    QString status = QStringLiteral("ok"), notice, selection, growthNotice;
     Error failure;
     std::optional<Error> notPlaced;
-    int finished = 0;
-    for (int n = 0; n < runs.size(); ++n) {
-        int lastPercent = -10;
-        QString lastNode;
-        const std::function<void(const QJsonObject &)> onEvent = [&](const QJsonObject &event) {
-            outcome.note(runs.at(n).id(), event);
-            const QString kind = event.value("event").toString(), node = event.value("node").toString();
-            const QString prefix = runs.size() > 1 ? QStringLiteral("[%1 of %2] ").arg(n + 1).arg(runs.size()) : QString();
-            if (kind == QLatin1String("node.running")) {
-                lastPercent = -10;
-                context.log(prefix + node + QStringLiteral(" ..."));
-            } else if (kind == QLatin1String("node.progress")) {
-                const int percent = int(event.value("value").toDouble() * 100);
-                if (node != lastNode || percent >= lastPercent + 10) {
-                    lastNode = node;
-                    lastPercent = percent;
-                    context.log(prefix + node + QStringLiteral(" %1%").arg(percent));
-                }
-            } else if (kind == QLatin1String("node.preview")) {
-                context.log(prefix + node + QStringLiteral(" preview frame"));
-            } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
-                context.log(prefix + node + (kind == QLatin1String("node.cached") ? QStringLiteral(" (cached)") : QStringLiteral(" done")));
+    int finished = 0, started = 0;
+    QJsonArray runJson;
+    QJsonObject data{{"canvas", canvasId}, {"action", chosen->id}, {"previous", shown->revision}};
+    // One round of a growth in rounds, or the one run of anything else: queue its runs, then (with --wait) follow them. The canvas is
+    // untouched until a Canvas Write lands. A growth in rounds plans the next round when this one has landed, and takes ALL of them back
+    // when any fails or is cancelled.
+    for (;;) {
+        // Queue every run (they wait for the one GPU in order).
+        QList<RunFolder> runs;
+        for (const Document &bound : plan.runs) {
+            const Result<RunFolder> folder = startBoundRun(bound, chosen->file, context);
+            if (!folder) {
+                for (const RunFolder &queued : std::as_const(runs))
+                    cancelBound(queued, context);
+                canvas::takeBackGrowth(plan);
+                return Reply::failure(folder.errors());
             }
-        };
-        const canvas::BatchRunResult result = waitForRun(runs.at(n), context, onEvent);
-        const canvas::ActOutcome::RunEnd end =
-            outcome.endRun(runs.at(n).id(), result.status, result.code.isEmpty() ? Errors{} : Errors{makeError(result.code, result.message)});
-        made << end.made;
-        if (!end.selection.isEmpty())
-            selection = end.selection;
-        if (!end.notice.isEmpty())
-            notice = end.notice;
-        if (result.status == QLatin1String("ok")) {
-            if (end.error)
-                notPlaced = end.error; // its result is not on the canvas: the command says so, as the bar does
-            else
-                ++finished;
-            continue;
+            runs.append(folder.value());
         }
-        status = result.status;
-        failure = result.status == QLatin1String("cancelled") ? makeError(QStringLiteral("cancelled"), QStringLiteral("Cancelled.")) : *end.error;
-        for (int rest = n + 1; rest < runs.size(); ++rest) // one Generate ends as one
-            cancelBound(runs.at(rest), context);
-        break;
+        started += int(runs.size());
+        for (int n = 0; n < runs.size(); ++n) {
+            QJsonObject row{{"run", runs.at(n).id()}};
+            if (const canvas::ActionInput *seed = action.input(QStringLiteral("seed")); seed && !seed->targets.isEmpty()) {
+                const PortRef &target = seed->targets.first();
+                row.insert("seed", plan.runs.at(n).graph.nodes.value(target.node).inputs.value(target.port).literal());
+            }
+            runJson.append(row);
+        }
+        data.insert("runs", runJson);
+        if (!used.isEmpty() && !data.contains("on_disk")) {
+            QJsonArray files;
+            for (const OnDiskUse &use : std::as_const(used))
+                files.append(QJsonObject{{"model", use.wanted.value(QStringLiteral("name"))}, {"file", use.match.path}, {"tier", use.match.tier}, {"other_source", use.match.otherSource}});
+            data.insert("on_disk", files);
+        }
+        if (plan.grew)
+            data.insert("expanded", QJsonObject{{"revision", plan.growRevision}, {"width", plan.width}, {"height", plan.height}, {"rounds", plan.rounds}});
+        if (!command.has("wait")) {
+            data.insert("status", QStringLiteral("queued"));
+            QStringList ids;
+            for (const RunFolder &run : std::as_const(runs))
+                ids << run.id();
+            return Reply::success(data, QStringLiteral("Queued %1 run(s) of %2 on %3: %4. `fugue runs status <run>` follows one; --wait blocks until they end.").arg(runs.size()).arg(action.name, canvasId, ids.join(QStringLiteral(", "))));
+        }
+
+        installStopHandlers();
+        if (plan.rounds > 1)
+            context.log(QStringLiteral("Round %1 of %2: the canvas is now %3 x %4.").arg(plan.round).arg(plan.rounds).arg(plan.width).arg(plan.height));
+        canvas::ActOutcome outcome(chosen->graph, plan, action.name);
+        notPlaced.reset();
+        for (int n = 0; n < runs.size(); ++n) {
+            int lastPercent = -10;
+            QString lastNode;
+            const std::function<void(const QJsonObject &)> onEvent = [&](const QJsonObject &event) {
+                outcome.note(runs.at(n).id(), event);
+                const QString kind = event.value("event").toString(), node = event.value("node").toString();
+                const QString prefix = runs.size() > 1 ? QStringLiteral("[%1 of %2] ").arg(n + 1).arg(runs.size()) : QString();
+                if (kind == QLatin1String("node.running")) {
+                    lastPercent = -10;
+                    context.log(prefix + node + QStringLiteral(" ..."));
+                } else if (kind == QLatin1String("node.progress")) {
+                    const int percent = int(event.value("value").toDouble() * 100);
+                    if (node != lastNode || percent >= lastPercent + 10) {
+                        lastNode = node;
+                        lastPercent = percent;
+                        context.log(prefix + node + QStringLiteral(" %1%").arg(percent));
+                    }
+                } else if (kind == QLatin1String("node.preview")) {
+                    context.log(prefix + node + QStringLiteral(" preview frame"));
+                } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
+                    context.log(prefix + node + (kind == QLatin1String("node.cached") ? QStringLiteral(" (cached)") : QStringLiteral(" done")));
+                }
+            };
+            const canvas::BatchRunResult result = waitForRun(runs.at(n), context, onEvent);
+            const canvas::ActOutcome::RunEnd end =
+                outcome.endRun(runs.at(n).id(), result.status, result.code.isEmpty() ? Errors{} : Errors{makeError(result.code, result.message)});
+            made << end.made;
+            if (!end.selection.isEmpty())
+                selection = end.selection;
+            if (!end.notice.isEmpty())
+                notice = end.notice;
+            if (result.status == QLatin1String("ok")) {
+                if (end.error)
+                    notPlaced = end.error; // its result is not on the canvas: the command says so, as the bar does
+                else
+                    ++finished;
+                continue;
+            }
+            status = result.status;
+            failure = result.status == QLatin1String("cancelled") ? makeError(QStringLiteral("cancelled"), QStringLiteral("Cancelled.")) : *end.error;
+            for (int rest = n + 1; rest < runs.size(); ++rest) // one Generate ends as one
+                cancelBound(runs.at(rest), context);
+            break;
+        }
+        if (status == QLatin1String("ok") && notPlaced) {
+            status = QStringLiteral("failed");
+            failure = *notPlaced;
+        }
+        // An Expand that was cancelled or failed after the canvas grew: the empty strip is taken back when nothing else changed the canvas
+        // (#310; the growth stays in the history, Redo brings it back). In rounds, the rounds that landed before it go back too.
+        growthNotice = outcome.finish();
+        if (status != QLatin1String("ok") || plan.later.isEmpty())
+            break;
+        const Result<canvas::ActPlan> next = canvas::planNextRound(*chosen, request, plan);
+        if (!next) {
+            status = QStringLiteral("failed");
+            failure = next.error();
+            const Result<canvas::CanvasInfo> now = store.info(canvasId);
+            if (now && now->head == plan.base)
+                growthNotice = canvas::growthTakenBack(action.name, false);
+            break;
+        }
+        plan = next.value();
     }
-    if (status == QLatin1String("ok") && notPlaced) {
-        status = QStringLiteral("failed");
-        failure = *notPlaced;
-    }
-    // An Expand that was cancelled or failed after the canvas grew: the empty strip is taken back when nothing else changed the canvas
-    // (#310; the growth stays in the history, Redo brings it back).
-    const QString growthNotice = outcome.finish();
 
     const Result<canvas::CanvasInfo> info = store.info(canvasId);
     QJsonArray layers;
@@ -620,7 +676,7 @@ Reply canvasAct(const Command &command, Context &context) {
         data.insert("selection_file", selectionOut);
     }
     if (status != QLatin1String("ok")) {
-        failure.message += QStringLiteral(" (%1 of %2 run(s) finished.)").arg(finished).arg(runs.size());
+        failure.message += QStringLiteral(" (%1 of %2 run(s) finished.)").arg(finished).arg(started);
         if (!growthNotice.isEmpty())
             failure.message += QLatin1Char(' ') + growthNotice;
         return Reply::failure(failure);

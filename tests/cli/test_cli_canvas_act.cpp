@@ -438,6 +438,97 @@ private slots:
         QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("width").toInt(), 80);
     }
 
+    // Expand to a shape (#847): the canvas is 64 x 64, 16:9 wants 114 wide, so 48 more in 16s, half each side (the odd 16 on the right).
+    void expandToARatioGrowsTheShorterAxisInOneRound() {
+        const QString id = canvas();
+        const QString grow = write("grow.fugue", kGrow);
+        const Outcome ran = fugue({"canvas", "act", id, grow, "--ratio", "16:9", "--wait", "--json"});
+        QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
+        const QJsonObject expanded = ran.data().value("expanded").toObject();
+        QCOMPARE(expanded.value("width").toInt(), 112);
+        QCOMPARE(expanded.value("height").toInt(), 64);
+        QCOMPARE(expanded.value("rounds").toInt(), 1);
+        QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("width").toInt(), 112);
+        // Portrait turns it round: 9:16 of 64 wide is 114 tall.
+        const QString other = canvas();
+        const Outcome tall = fugue({"canvas", "act", other, grow, "--ratio", "16:9", "--orientation", "portrait", "--wait", "--json"});
+        QVERIFY2(tall.exitCode == 0, tall.out + tall.err);
+        QCOMPARE(tall.data().value("expanded").toObject().value("width").toInt(), 64);
+        QCOMPARE(tall.data().value("expanded").toObject().value("height").toInt(), 112);
+    }
+
+    // Several sides at once redraw a ring: the Region's selection is the new border and 32 px of the old picture beside it, so the middle of
+    // the old picture is not drawn again. (A picture under 100 px has no middle left.)
+    void expandOnSeveralSidesRedrawsOnlyTheRing() {
+        const QString id = canvas(256);
+        const Outcome ran = fugue({"canvas", "act", id, write("grow.fugue", kGrow), "--margins", "16,16,16,16", "--wait", "--json"});
+        QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
+        QCOMPARE(ran.data().value("expanded").toObject().value("width").toInt(), 288);
+        QCOMPARE(ran.data().value("expanded").toObject().value("height").toInt(), 288);
+        QVERIFY(ran.data().value("layers").toArray().size() >= 1);
+        // The stand-in inverts what it is given: the white canvas comes back black where it was drawn.
+        const QString picture = path("ring.png");
+        QVERIFY2(fugue({"canvas", "export", id, picture, "--json"}).exitCode == 0, "export");
+        QFile file(picture);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const fugue::Result<fugue::mask::MaskPaint> image = fugue::mask::MaskPaint::fromPicture(file.readAll());
+        QVERIFY(image);
+        QCOMPARE(image->width(), 288);
+        QCOMPARE(int(image->rgbaAt(4, 4).r), 0);     // the new border
+        QCOMPARE(int(image->rgbaAt(40, 144).r), 0);  // 32 px of the old picture beside it, the overlap
+        QCOMPARE(int(image->rgbaAt(144, 144).r), 255); // the middle of the old picture, as it was
+        QCOMPARE(int(image->rgbaAt(144, 230).r), 255);
+        QCOMPARE(int(image->rgbaAt(144, 280).r), 0);
+    }
+
+    // A growth bigger than half the picture in one side is rounds, planned one after the other, so it needs --wait; it is one growth in the
+    // history of rounds (a resize and a Write each) and one answer.
+    void aGrowthInRoundsNeedsWaitAndComesBackAsOne() {
+        const QString id = canvas();
+        const QString grow = write("grow.fugue", kGrow);
+        const Outcome queued = fugue({"canvas", "act", id, grow, "--margins", "0,0,128,0", "--json"});
+        QCOMPARE(queued.errorCode(), QString("usage"));
+        QVERIFY2(queued.error().value("message").toString().contains("--wait"), queued.out);
+        QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("width").toInt(), 64); // nothing was grown
+        const Outcome ran = fugue({"canvas", "act", id, grow, "--margins", "0,0,128,0", "--wait", "--json"});
+        QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
+        const QJsonObject expanded = ran.data().value("expanded").toObject();
+        QCOMPARE(expanded.value("rounds").toInt(), 3);
+        QCOMPARE(expanded.value("width").toInt(), 192);
+        QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("width").toInt(), 192);
+        int growths = 0;
+        for (const QJsonValue &revision : fugue({"canvas", "log", id, "--json"}).data().value("revisions").toArray())
+            growths += revision.toObject().value("producer").toString().startsWith("action:") ? 1 : 0;
+        QCOMPARE(growths, 3);
+        QCOMPARE(ran.data().value("runs").toArray().size(), 3);
+    }
+
+    // A growth in rounds that fails in its first round is taken back as any Expand is.
+    void aFailedFirstRoundOfAGrowthInRoundsTakesTheGrowthBack() {
+        const QString id = canvas();
+        const QString before = fugue({"canvas", "show", id, "--json"}).data().value("revision").toString();
+        QByteArray broken = kGrow;
+        broken.replace("\"blend\": 0,", "\"blend\": 0, \"onto\": \"Nowhere\",");
+        const Outcome ran = fugue({"canvas", "act", id, write("broken.fugue", broken), "--margins", "0,0,128,0", "--wait", "--json"});
+        QCOMPARE(ran.exitCode, 1);
+        QVERIFY2(ran.error().value("message").toString().contains("The canvas is back to its size"), ran.out + ran.err);
+        QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("revision").toString(), before);
+    }
+
+    void expandsWaysToSayHowFarAreChecked() {
+        const QString id = canvas();
+        const QString grow = write("grow.fugue", kGrow);
+        for (const QStringList &args : QList<QStringList>{{"--ratio", "7:5"}, {"--ratio", "16:9", "--expand", "left"}, {"--ratio", "16:9", "--margins", "1,1,1,1"},
+                                                           {"--margins", "1,2,3"}, {"--margins", "-4,0,0,0"}, {"--margins", "a,0,0,0"}, {"--orientation", "portrait"},
+                                                           {"--ratio", "16:9", "--orientation", "diagonal"}, {"--ratio", "16:9", "--percent", "25"}, {"--margins", "1,1,1,1", "--pixels", "4"}}) {
+            const Outcome out = fugue(QStringList{"canvas", "act", id, grow} + args + QStringList{"--json"});
+            QVERIFY2(out.errorCode() == "usage", qPrintable(args.join(' ') + ": " + out.out));
+        }
+        QCOMPARE(fugue({"canvas", "act", id, grow, "--margins", "0,0,0,0", "--wait", "--json"}).errorCode(), QString("act_refused")); // nothing to grow
+        QCOMPARE(fugue({"canvas", "act", id, write("fill.fugue", kFill), "--ratio", "16:9", "--rect", "0,0,8,8", "--json"}).errorCode(), QString("usage")); // not an action that grows
+        QCOMPARE(fugue({"canvas", "show", id, "--json"}).data().value("width").toInt(), 64);
+    }
+
     // A run that fails lands nothing of its own (#337), as on the task bar: its first Write comes from the cache after the undo, a
     // second Write that reads it then fails, and the cached revision stays off the head.
     void aFailedRunDoesNotPlaceItsCachedWrite() {
