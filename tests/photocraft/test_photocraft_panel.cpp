@@ -1,6 +1,7 @@
 // The PhotoCraft panel's model (#847, src/photocraft): the state table, what the companion prints read into it, the companion found, and the
 // panel's processes against a fake companion (tests/photocraft/fake_companion.sh), with no window. The window is test_photocraft_window.
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QJsonDocument>
@@ -52,6 +53,9 @@ struct Scene {
         file.write(text.toUtf8());
     }
     void remove(const QString &name) const { QFile::remove(dir.filePath(name)); }
+    // A step of the stand-in's script that says `until <gate N>` waits for this: the test opens it when it has seen what came before.
+    QString gate(int n) const { return dir.filePath(QStringLiteral("gate-%1").arg(n)); }
+    void open(int n) const { write(QStringLiteral("gate-%1").arg(n), {}); }
     QStringList calls() const {
         QFile file(dir.filePath("calls"));
         if (!file.open(QIODevice::ReadOnly))
@@ -75,6 +79,28 @@ struct Scene {
         return false;
     }
 };
+
+// QTRY_* looks again every 50 ms, so each wait costs 50 ms more than the companion needs (a few ms); these look every 5 ms, up to the same 5 s.
+template <class Done> bool soon(Done done) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!done()) {
+        if (timer.elapsed() > 5000)
+            return false;
+        QTest::qWait(5);
+    }
+    return true;
+}
+#define SOON_VERIFY(condition) \
+    do { \
+        soon([&] { return (condition); }); \
+        QVERIFY(condition); \
+    } while (false)
+#define SOON_COMPARE(actual, expected) \
+    do { \
+        soon([&] { return (actual) == (expected); }); \
+        QCOMPARE(actual, expected); \
+    } while (false)
 
 QString fake() { return fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_companion.sh"); }
 
@@ -705,7 +731,7 @@ private slots:
         panel.setSearchPaths({bin.path()});
         panel.setBundledFolder(QStringLiteral("/opt/fugue/share/fugue/photocraft"));
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
         QCOMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.10 or newer, and python3 was not found."));
         QVERIFY(panel.statusHint().contains(QStringLiteral("Python 3.10")));
         QVERIFY(panel.statusHint().contains(QStringLiteral("photocraft_companion")));
@@ -716,7 +742,7 @@ private slots:
         python.close();
         python.setPermissions(python.permissions() | QFile::ExeUser);
         panel.refresh();
-        QTRY_COMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.10 or newer, and python3 here is 3.8."));
+        SOON_COMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion needs Python 3.10 or newer, and python3 here is 3.8."));
     }
 
     // --- the panel and a companion -----------------------------------------------------------------------------------------------
@@ -727,7 +753,7 @@ private slots:
         QCOMPARE(panel.phase(), Phase::Checking);
         QCOMPARE(panel.phaseName(), QStringLiteral("checking"));
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft 0.23.1 · %1 · selection 200 × 330").arg(isolated(QStringLiteral("nook.jpg"))));
         QVERIFY(!panel.statusIsProblem());
         QVERIFY(m_scene->saw(QStringLiteral("status --json FUGUE_BIN=/opt/this/fugue"))); // this Fugue, not another on PATH
@@ -738,9 +764,9 @@ private slots:
         QVERIFY(panel.blocker().isEmpty());
         // Hidden, it asks nothing more.
         panel.setActive(false);
-        QTest::qWait(60); // a status already on its way may end
+        QTest::qWait(40); // a status already on its way may end
         const int asked = m_scene->started("status").size();
-        QTest::qWait(150);
+        QTest::qWait(100); // three polls of 30 ms go by
         QCOMPARE(m_scene->started("status").size(), asked);
     }
 
@@ -751,7 +777,7 @@ private slots:
         tune(panel);
         panel.setSearchPaths({bin.path()});
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
         QCOMPARE(panel.statusLine(), QStringLiteral("The PhotoCraft companion is not installed."));
         QVERIFY(panel.statusIsProblem());
         QVERIFY(panel.statusHint().contains(QStringLiteral("fugue-photocraft")));
@@ -762,13 +788,13 @@ private slots:
         QVERIFY(panel.companion().isEmpty());
         // Named, and not there: said as it is.
         qputenv("FUGUE_PHOTOCRAFT", "/nowhere/fugue-photocraft");
-        QTRY_COMPARE(panel.statusLine(), QStringLiteral("FUGUE_PHOTOCRAFT names “/nowhere/fugue-photocraft”, which is not there."));
+        SOON_COMPARE(panel.statusLine(), QStringLiteral("FUGUE_PHOTOCRAFT names “/nowhere/fugue-photocraft”, which is not there."));
         qunsetenv("FUGUE_PHOTOCRAFT");
         // Installed while the window is open.
         const QString installed = bin.filePath("fugue-photocraft");
         QVERIFY(QFile::copy(fake(), installed));
         QVERIFY(QFile::setPermissions(installed, QFile::permissions(installed) | QFile::ExeUser));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(panel.companion(), installed);
     }
 
@@ -779,17 +805,17 @@ private slots:
         panel.setSearchPaths({QTemporaryDir().path()});
         panel.setSettingCommand([] { return fake(); });
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
     }
 
     void aStatusIsNeverAskedForWhileAnotherIsBeingRead() {
-        m_scene->write("status.delay", "0.3");
+        m_scene->write("status.delay", "0.1");
         PhotoCraftPanel panel;
         tune(panel);
         panel.setPollInterval(10);
         panel.setActive(true);
-        QTest::qWait(1100);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_VERIFY(m_scene->started("status").size() >= 3); // polls that would overlap a slow status have had the time to
         // Every start has its end before the next start.
         int open = 0, most = 0, starts = 0;
         for (const QString &line : m_scene->calls()) {
@@ -810,17 +836,17 @@ private slots:
         tune(panel);
         m_scene->write("status.json", "this is not json");
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
         QVERIFY2(panel.statusLine().startsWith(QStringLiteral("PhotoCraft could not be asked: The status is not JSON")), qPrintable(panel.statusLine()));
         m_scene->write("status.json", "{}");
-        QTRY_VERIFY(panel.statusLine().contains(QStringLiteral("\"connected\"")));
+        SOON_VERIFY(panel.statusLine().contains(QStringLiteral("\"connected\"")));
         m_scene->write("status.exit", "3");
         m_scene->write("status.err", "Traceback: the control port refused\n");
-        QTRY_COMPARE(panel.statusLine(), QStringLiteral("PhotoCraft could not be asked: Traceback: the control port refused"));
+        SOON_COMPARE(panel.statusLine(), QStringLiteral("PhotoCraft could not be asked: Traceback: the control port refused"));
         m_scene->remove("status.exit");
         m_scene->remove("status.err");
         m_scene->remove("status.json");
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
     }
 
     void startPhotoCraftLaunchesItAndThenReadsItsStatus() {
@@ -828,7 +854,7 @@ private slots:
         PhotoCraftPanel panel;
         tune(panel);
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("not-running"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("not-running"));
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft is not running with Fugue."));
         QVERIFY(panel.canStart() && !panel.starting());
         QVERIFY(panel.statusIsProblem());
@@ -838,7 +864,7 @@ private slots:
         const auto answer = [&](const QString &code, const QString &reason) {
             m_scene->write("status.json", QStringLiteral(R"({"connected": false, "version": "0.19.0", "reason": "%2", "code": "%1"})").arg(code, reason));
             panel.refresh();
-            QTRY_COMPARE(panel.state().status.code, code);
+            SOON_COMPARE(panel.state().status.code, code);
         };
         answer(QStringLiteral("not_launched"), QStringLiteral("Any words, run `fugue-photocraft launch` or others."));
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft is not running with Fugue."));
@@ -861,7 +887,7 @@ private slots:
         QVERIFY(panel.statusHint().isEmpty());
         m_scene->write("status.json", R"({"connected": false, "reason": "Old companion words."})");
         panel.refresh();
-        QTRY_COMPARE(panel.statusLine(), QStringLiteral("Old companion words."));
+        SOON_COMPARE(panel.statusLine(), QStringLiteral("Old companion words."));
         QVERIFY(panel.statusHint().isEmpty());
         m_scene->remove("status.json");
         m_scene->write("launch.delay", "0.2");
@@ -870,7 +896,7 @@ private slots:
         QCOMPARE(panel.statusLine(), QStringLiteral("Starting PhotoCraft…"));
         QVERIFY(panel.starting());
         panel.start(); // pressed twice: one launch
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(m_scene->started("launch").size(), 1);
         QVERIFY(m_scene->saw(QStringLiteral("launch --json FUGUE_BIN=/opt/this/fugue")));
     }
@@ -882,17 +908,17 @@ private slots:
         PhotoCraftPanel panel;
         tune(panel);
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("not-running"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("not-running"));
         panel.start();
-        QTRY_COMPARE(panel.statusLine(), QStringLiteral("PhotoCraft could not be started: PhotoCraft is already running. Close it first."));
+        SOON_COMPARE(panel.statusLine(), QStringLiteral("PhotoCraft could not be started: PhotoCraft is already running. Close it first."));
         const int asked = m_scene->started("status").size();
-        QTRY_VERIFY(m_scene->started("status").size() > asked + 1); // the polls go on and say the same
+        SOON_VERIFY(m_scene->started("status").size() > asked + 1); // the polls go on and say the same
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft could not be started: PhotoCraft is already running. Close it first."));
         QVERIFY(panel.canStart());
         m_scene->remove("launch.exit");
         m_scene->remove("launch.json");
         panel.start();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
     }
 
     void withoutAPictureOrASelectionTheStatusSaysWhatIsMissing() {
@@ -900,13 +926,13 @@ private slots:
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-document"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("no-document"));
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft 0.23.1 · no picture open"));
         QCOMPARE(panel.blocker(), QStringLiteral("Open a picture in PhotoCraft."));
         m_scene->write("status.json", R"({"connected": true, "version": "0.23.1", "document": {"name": "nook.jpg", "width": 9, "height": 9}, "selection": null,
                                          "reason": "There is no selection. Select an area in PhotoCraft first."})");
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-selection"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("no-selection"));
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft 0.23.1 · %1 · nothing selected").arg(isolated(QStringLiteral("nook.jpg"))));
         QCOMPARE(panel.blocker(), QStringLiteral("Select an area in PhotoCraft."));
         panel.setPrompt(QStringLiteral("a fern"));
@@ -920,23 +946,22 @@ private slots:
         picture.fill(Qt::darkGreen);
         QVERIFY(picture.save(frame));
         m_scene->write("fill.script", QStringLiteral(R"({"event": "state", "state": "handing_out"}
-sleep 0.25
 {"event": "state", "state": "generating"}
 {"event": "progress", "step": 1, "of": 4, "preview": "%1"}
-sleep 0.15
+until %2
 rm %1
-sleep 0.4
+until %3
 {"event": "progress", "step": 2, "of": null, "preview": "%1"}
 this line is not JSON
-sleep 0.3
+until %4
 {"event": "state", "state": "handing_back"}
-sleep 0.25
+until %5
 {"event": "done", "layer": "Fill", "seconds": {"out": 0.9, "fugue": 4.5, "back": 0.7}}
-)").arg(frame));
+)").arg(frame, m_scene->gate(1), m_scene->gate(2), m_scene->gate(3), m_scene->gate(4)));
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a tall potted fern"));
         QSignalSpy ended(&panel, &PhotoCraftPanel::finished);
         QVERIFY(panel.generate());
@@ -945,30 +970,34 @@ sleep 0.25
         QCOMPARE(panel.blocker(), QStringLiteral("A run is going."));
         QCOMPARE(panel.runWords(), QStringLiteral("Sending the picture…"));
         QCOMPARE(panel.progress(), qreal(-1));
-        QTRY_COMPARE(panel.runWords(), QStringLiteral("Fugue is working · step 1 of 4"));
+        SOON_COMPARE(panel.runWords(), QStringLiteral("Fugue is working · step 1 of 4"));
         QCOMPARE(panel.progress(), qreal(0.25));
+        m_scene->open(1); // the companion's file goes
         // The frame was taken when its line came: the companion's file is gone, ours is not, and it is the same picture.
-        QTRY_VERIFY(!QFileInfo::exists(frame));
+        SOON_VERIFY(!QFileInfo::exists(frame));
         QVERIFY(panel.preview().isLocalFile());
         const QImage kept(panel.preview().toLocalFile());
         QCOMPARE(kept.size(), picture.size());
         QCOMPARE(kept.pixel(3, 3), picture.pixel(3, 3));
+        m_scene->open(2);
         // The second frame has a count that is not known and a picture that is gone: no step is said and the last picture stays, no error.
-        QTRY_COMPARE(panel.runWords(), QStringLiteral("Fugue is working…"));
+        SOON_COMPARE(panel.runWords(), QStringLiteral("Fugue is working…"));
         QCOMPARE(panel.progress(), qreal(-1));
         QVERIFY(QFileInfo::exists(panel.preview().toLocalFile()));
         // A line that is not an event is shown, and the fill goes on.
-        QTRY_VERIFY(panel.problem().contains(QStringLiteral("this line is not JSON")));
+        SOON_VERIFY(panel.problem().contains(QStringLiteral("this line is not JSON")));
         QCOMPARE(panel.phaseName(), QStringLiteral("running"));
-        QTRY_COMPARE(panel.runWords(), QStringLiteral("Placing the result…"));
-        QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        m_scene->open(3);
+        SOON_COMPARE(panel.runWords(), QStringLiteral("Placing the result…"));
+        m_scene->open(4);
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QCOMPARE(ended.count(), 1);
         QCOMPARE(ended.first().first().toString(), QStringLiteral("done"));
         QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 6.1 s").arg(isolated(QStringLiteral("Fill"))));
         QVERIFY(!panel.running());
         QVERIFY(panel.preview().isEmpty());
         // It is read again at once, and the result stays through it.
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(panel.resultKind(), QStringLiteral("done"));
         // What was asked: the prompt and no seed (it is random), this Fugue.
         QCOMPARE(m_scene->started("run").size(), 1);
@@ -987,13 +1016,13 @@ sleep 0.25
                 QTest::qFail("a picture was not saved", __FILE__, __LINE__);
             previews << file;
         }
-        // `slow` holds each variation's frame long enough for a test to read the words of it.
-        const QString pause = slow ? QStringLiteral("sleep 0.3\n") : QString();
+        // `slow` holds each variation's frame until the test opens a gate (1, 2 and 3 in turn), so it can read the words of it.
+        const auto pause = [&](int n) { return slow ? QStringLiteral("until %1\n").arg(m_scene->gate(n)) : QString(); };
         m_scene->write("fill.script", QStringLiteral(R"j({"event": "state", "state": "generating"}
 {"event": "progress", "variation": 1, "variations": 3, "step": 1, "of": 2, "preview": null}
-)j") + pause + QStringLiteral(R"j({"event": "progress", "variation": 2, "variations": 3, "step": 1, "of": 2, "preview": null}
-)j") + pause + QStringLiteral(R"j({"event": "progress", "variation": 3, "variations": 3, "step": 2, "of": 2, "preview": null}
-)j") + pause + QStringLiteral(R"j({"event": "state", "state": "handing_back"}
+)j") + pause(1) + QStringLiteral(R"j({"event": "progress", "variation": 2, "variations": 3, "step": 1, "of": 2, "preview": null}
+)j") + pause(2) + QStringLiteral(R"j({"event": "progress", "variation": 3, "variations": 3, "step": 2, "of": 2, "preview": null}
+)j") + pause(3) + QStringLiteral(R"j({"event": "state", "state": "handing_back"}
 {"event": "done", "layer": "Generative Fill", "document": null, "seconds": {"out": 0.7, "fugue": 31.2, "back": 0.9}, "job": "3fa9c1", "visible": 1, "variations": [{"index": 1, "layer": "Fill 1 (1 of 3)", "preview": "%1", "seed": 7}, {"index": 2, "layer": "Fill 1 (2 of 3)", "preview": "%2", "seed": 8}, {"index": 3, "layer": "Fill 1 (3 of 3)", "preview": "%3", "seed": 9}]}
 )j").arg(previews.at(0), previews.at(1), previews.at(2)));
         return previews;
@@ -1002,11 +1031,11 @@ sleep 0.25
     // The panel after a 3-variation run of Fill, waiting for a choice.
     void runThreeVariations(PhotoCraftPanel &panel) {
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a tall potted fern"));
         panel.setVariationCount(3);
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
     }
 
     void onlyARowThatTakesACountOffersVariationsAndTheCountIsSentWhenAboveOne() {
@@ -1014,7 +1043,7 @@ sleep 0.25
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY(panel.showsVariations());
         QCOMPARE(panel.variationCount(), 1); // one, as before, until it is changed
         panel.setVariationCount(5); // not a count the row takes
@@ -1031,7 +1060,7 @@ sleep 0.25
         QCOMPARE(panel.variationCount(), 3); // and Fill has what was chosen
         panel.setPrompt(QStringLiteral("a fern"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
         QVERIFY2(m_scene->started("run").first().startsWith(QStringLiteral("run fill --prompt a fern --count 3 --json ")), qPrintable(m_scene->started("run").first()));
     }
 
@@ -1041,11 +1070,11 @@ sleep 0.25
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready")); // no choice, no strip
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready")); // no choice, no strip
         QVERIFY(!panel.deciding() && panel.variationRows().isEmpty());
         QVERIFY2(m_scene->started("run").first().startsWith(QStringLiteral("run fill --prompt a fern --json ")), qPrintable(m_scene->started("run").first())); // no --count
         QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.0 s").arg(isolated(QStringLiteral("Fill"))));
@@ -1057,7 +1086,7 @@ sleep 0.25
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
         const auto margin = [&panel] { return panel.inputs().at(0).toMap().value("current").toString(); };
         QCOMPARE(margin(), QStringLiteral("0"));
@@ -1069,7 +1098,7 @@ sleep 0.25
         panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("20"));
         QCOMPARE(margin(), QStringLiteral("20"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run fill --prompt a fern --input repaint_margin=20 --json ")), qPrintable(m_scene->started("run").last()));
         // Remove has it too, with its own value; back to the default sends nothing.
         panel.selectAction(QStringLiteral("remove"));
@@ -1078,11 +1107,11 @@ sleep 0.25
         m_scene->write("remove.script", R"({"event": "done", "layer": "Removed", "seconds": {"out": 1, "fugue": 1, "back": 1}}
 )");
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--input repaint_margin=50 --json")), qPrintable(m_scene->started("run").last()));
         panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("0"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY2(!m_scene->started("run").last().contains(QStringLiteral("repaint_margin")), qPrintable(m_scene->started("run").last()));
     }
 
@@ -1091,18 +1120,21 @@ sleep 0.25
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a tall potted fern"));
         panel.setVariationCount(3);
         QSignalSpy ended(&panel, &PhotoCraftPanel::finished);
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.runWords(), QStringLiteral("Variation 1 of 3 · step 1 of 2"));
+        SOON_COMPARE(panel.runWords(), QStringLiteral("Variation 1 of 3 · step 1 of 2"));
         QCOMPARE(panel.progress(), qreal(0.5 / 3)); // the share of all three, so the bar never goes back
-        QTRY_COMPARE(panel.runWords(), QStringLiteral("Variation 2 of 3 · step 1 of 2"));
+        m_scene->open(1);
+        SOON_COMPARE(panel.runWords(), QStringLiteral("Variation 2 of 3 · step 1 of 2"));
         QCOMPARE(panel.progress(), qreal(1.5 / 3));
-        QTRY_COMPARE(panel.runWords(), QStringLiteral("Variation 3 of 3 · step 2 of 2"));
+        m_scene->open(2);
+        SOON_COMPARE(panel.runWords(), QStringLiteral("Variation 3 of 3 · step 2 of 2"));
         QCOMPARE(panel.progress(), qreal(1));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        m_scene->open(3);
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
         QCOMPARE(ended.count(), 1);
         QCOMPARE(ended.first().first().toString(), QStringLiteral("done"));
         // The strip: three pictures (copies, so the companion's own files going does not matter), the first shown, the seeds in the tips.
@@ -1129,7 +1161,7 @@ sleep 0.25
         // PhotoCraft is still read while they wait (the poll runs while the window is shown), and the strip stays through it.
         panel.setActive(true);
         const int statuses = m_scene->started("status").size();
-        QTRY_VERIFY(m_scene->started("status").size() > statuses);
+        SOON_VERIFY(m_scene->started("status").size() > statuses);
         QCOMPARE(panel.phaseName(), QStringLiteral("choosing"));
     }
 
@@ -1147,7 +1179,7 @@ sleep 0.25
         QCOMPARE(panel.settleWords(), QStringLiteral("Showing variation 2…"));
         QCOMPARE(panel.blocker(), QStringLiteral("Working on the variations…"));
         panel.pickVariation(3); // one at a time
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
         QCOMPARE(m_scene->started("pick").size(), 1);
         QVERIFY2(m_scene->started("pick").first().startsWith(QStringLiteral("pick 3fa9c1 2 --json ")), qPrintable(m_scene->started("pick").first()));
         QCOMPARE(panel.variationsTitle(), QStringLiteral("Variation 2 of 3"));
@@ -1157,30 +1189,30 @@ sleep 0.25
         QCOMPARE(m_scene->started("pick").size(), 1);
         // Keep keeps the shown one: one layer, said in words, and the pictures go.
         panel.keepVariation();
-        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        SOON_VERIFY(!panel.deciding()); // Finished, and read again at once
         QVERIFY2(m_scene->started("keep").first().startsWith(QStringLiteral("keep 3fa9c1 2 --json ")), qPrintable(m_scene->started("keep").first()));
         QCOMPARE(panel.resultKind(), QStringLiteral("done"));
         QCOMPARE(panel.resultText(), QStringLiteral("Kept variation 2 as the layer “%1”.").arg(isolated(QStringLiteral("Fill 1"))));
         QVERIFY(!panel.deciding() && panel.variationRows().isEmpty() && panel.variationsTitle().isEmpty());
         for (const QString &file : pictures)
             QVERIFY(!QFileInfo::exists(file));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready")); // read again; the result stays
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready")); // read again; the result stays
         QCOMPARE(panel.resultKind(), QStringLiteral("done"));
         // Keep all.
         runThreeVariations(panel);
         panel.keepAllVariations();
-        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        SOON_VERIFY(!panel.deciding()); // Finished, and read again at once
         QVERIFY2(m_scene->started("keep").last().startsWith(QStringLiteral("keep 3fa9c1 all --json ")), qPrintable(m_scene->started("keep").last()));
         QCOMPARE(panel.resultText(), QStringLiteral("Kept all 3 variations in the group “%1”.").arg(isolated(QStringLiteral("Generative Fill"))));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         // Discard.
         runThreeVariations(panel);
         panel.discardVariations();
         QCOMPARE(panel.settleWords(), QStringLiteral("Discarding the variations…"));
-        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        SOON_VERIFY(!panel.deciding()); // Finished, and read again at once
         QVERIFY2(m_scene->started("discard").first().startsWith(QStringLiteral("discard 3fa9c1 --json ")), qPrintable(m_scene->started("discard").first()));
         QCOMPARE(panel.resultText(), QStringLiteral("Discarded the variations. The picture is as it was."));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         // And with the strip gone, a new run starts.
         QVERIFY(panel.canGenerate());
     }
@@ -1194,7 +1226,7 @@ sleep 0.25
         m_scene->write("pick.json", R"({"event": "failed", "reason": "There is no variation 9.", "code": "bad_index"})");
         m_scene->write("pick.exit", "1");
         panel.pickVariation(2);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("choosing"));
         QCOMPARE(panel.variationsProblem(), QStringLiteral("There is no variation 9."));
         QCOMPARE(panel.variationsTitle(), QStringLiteral("Variation 1 of 3")); // nothing was shown
         QCOMPARE(panel.variationRows().size(), 3);
@@ -1202,11 +1234,11 @@ sleep 0.25
         m_scene->write("keep.json", R"({"event": "failed", "reason": "The picture was changed since the fill, so Fugue leaves it alone.", "code": "moved"})");
         m_scene->write("keep.exit", "1");
         panel.keepVariation();
-        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        SOON_VERIFY(!panel.deciding()); // Finished, and read again at once
         QCOMPARE(panel.resultKind(), QStringLiteral("failed"));
         QCOMPARE(panel.resultText(), QStringLiteral("The picture was changed since the fill, so Fugue leaves it alone."));
         QVERIFY(!panel.deciding() && panel.variationRows().isEmpty() && panel.variationsProblem().isEmpty());
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY(panel.canGenerate());
         // The job is gone (ended or a day old): the same.
         m_scene->remove("keep.json");
@@ -1215,7 +1247,7 @@ sleep 0.25
         m_scene->write("discard.json", R"({"event": "failed", "reason": "There is no job 3fa9c1.", "code": "unknown_job"})");
         m_scene->write("discard.exit", "1");
         panel.discardVariations();
-        QTRY_VERIFY(!panel.deciding()); // Finished, and read again at once
+        SOON_VERIFY(!panel.deciding()); // Finished, and read again at once
         QCOMPARE(panel.resultText(), QStringLiteral("There is no job 3fa9c1."));
     }
 
@@ -1225,19 +1257,20 @@ sleep 0.25
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
         panel.setSeedMode(QStringLiteral("fixed"));
         panel.setSeedText(QStringLiteral("1234"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY(m_scene->started("run").first().contains(QStringLiteral("run fill --prompt a fern --seed 1234 --json")));
-        m_scene->write("fill.script", "sleep 0.5\n");
+        m_scene->write("fill.script", "{\"event\": \"state\", \"state\": \"generating\"}\nwait\n"); // a fill that goes on until it is cancelled
         QVERIFY(panel.generate());
         QCOMPARE(panel.resultKind(), QString()); // the last result goes when the next fill starts
+        SOON_COMPARE(panel.runWords(), QStringLiteral("Fugue is working…")); // it is up, and listens for the cancel
         panel.cancel();
-        QTRY_COMPARE(panel.resultKind(), QStringLiteral("cancelled"));
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("cancelled"));
     }
 
     void cancelSendsSigintAndTheFillSaysItWasCancelled() {
@@ -1247,20 +1280,20 @@ wait
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.cancel(); // nothing goes: nothing to cancel
         QVERIFY(!panel.cancelling());
         panel.setPrompt(QStringLiteral("a fern"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.runWords(), QStringLiteral("Fugue is working…"));
+        SOON_COMPARE(panel.runWords(), QStringLiteral("Fugue is working…"));
         panel.cancel();
         QVERIFY(panel.cancelling());
         QCOMPARE(panel.runWords(), QStringLiteral("Cancelling…"));
         panel.cancel(); // once
-        QTRY_COMPARE(panel.resultKind(), QStringLiteral("cancelled"));
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("cancelled"));
         QCOMPARE(panel.resultText(), QStringLiteral("Cancelled. The picture is as it was."));
         QVERIFY(m_scene->saw(QStringLiteral("interrupted")));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
     }
 
     void aFillThatEndsWithNoEndingLineFailsInTheCompanionsWords() {
@@ -1268,16 +1301,16 @@ wait
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.resultKind(), QStringLiteral("failed"));
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
         QCOMPARE(panel.resultText(), QStringLiteral("fugue-photocraft: error: --prompt needs a value"));
         QVERIFY(panel.savedTo().isEmpty());
         m_scene->write("fill.script", "exit 4\n");
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.resultText(), QStringLiteral("The companion ended with code 4 and no result."));
+        SOON_COMPARE(panel.resultText(), QStringLiteral("The companion ended with code 4 and no result."));
     }
 
     void aCompanionThatCannotRunIsSaid() {
@@ -1288,7 +1321,7 @@ wait
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
         QVERIFY2(panel.statusLine().startsWith(QStringLiteral("PhotoCraft could not be asked: ")), qPrintable(panel.statusLine()));
         QVERIFY(panel.statusHint().isEmpty()); // it is there: there is nothing to install
     }
@@ -1303,10 +1336,10 @@ wait
         QList<QUrl> opened;
         panel.setOpener([&opened](const QUrl &url) { opened << url; });
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
         QVERIFY(panel.generate());
-        QTRY_COMPARE(panel.resultKind(), QStringLiteral("failed"));
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
         QCOMPARE(panel.resultText(), QStringLiteral("The picture changed while Fugue worked."));
         QCOMPARE(panel.savedTo(), kept);
         panel.showSavedFile();
@@ -1324,7 +1357,7 @@ wait
         QStringList asked, fetched;
         panel.setReadiness([&](const QString &action) { asked << action; return models; }, [&](const QString &action) { fetched << action; });
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.selectAction(QStringLiteral("upscale"));
         const auto optionsOf = [&](int input) {
             QStringList out;
@@ -1354,7 +1387,7 @@ wait
         m_scene->write(QStringLiteral("upscale.script"), QStringLiteral(R"({"event": "done", "layer": null, "document": "nook-3x.png", "seconds": {"out": 1, "fugue": 2, "back": 0.5}})") + "\n");
         const int before = m_scene->started("run").size();
         QVERIFY(panel.generate());
-        QTRY_VERIFY(!panel.resultKind().isEmpty());
+        SOON_VERIFY(!panel.resultKind().isEmpty());
         QCOMPARE(m_scene->started("run").size(), before + 1);
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run upscale --input method=best --input scale=3x --json ")), qPrintable(m_scene->started("run").last()));
         panel.setInput(QStringLiteral("method"), QStringLiteral("fast")); // back: Real-ESRGAN's models and its own scales; the 3x is not one of them
@@ -1376,7 +1409,7 @@ wait
         QStringList asked;
         panel.setReadiness([&models, &asked](const QString &action) { asked << action; return models; }, [&fetched](const QString &) { ++fetched; });
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
         panel.readinessChanged();
         QCOMPARE(asked.last(), QStringLiteral("generative-fill")); // the models of the chosen action's Fugue action, as the task bar asks
@@ -1413,14 +1446,14 @@ wait
         QVERIFY(!panel.canGenerate());
         QCOMPARE(panel.blocker(), QStringLiteral("Looking for PhotoCraft…")); // the phase speaks first
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(panel.actionsKind(), QStringLiteral("ready"));
         QStringList names;
         for (const QVariant &option : panel.actionOptions())
             names << option.toMap().value("text").toString();
         QCOMPARE(names, (QStringList{"Generative fill", "Remove", "Expand", "Upscale", "Remove background"})); // Fugue's words, the task bar's names
         QCOMPARE(panel.action(), QStringLiteral("fill"));
-        QTest::qWait(150); // some polls go by
+        QTest::qWait(100); // some polls go by
         QCOMPARE(m_scene->started("actions").size(), 1);
         QStringList order; // the list came before the first status
         for (const QString &line : m_scene->calls())
@@ -1433,10 +1466,10 @@ wait
         QVERIFY(QFile::copy(fake(), other));
         QVERIFY(QFile::setPermissions(other, QFile::permissions(other) | QFile::ExeUser));
         qputenv("FUGUE_PHOTOCRAFT", other.toUtf8());
-        QTRY_COMPARE(m_scene->started("actions").size(), 2);
+        SOON_COMPARE(m_scene->started("actions").size(), 2);
         // Or on a manual refresh.
         panel.refreshActions();
-        QTRY_COMPARE(m_scene->started("actions").size(), 3);
+        SOON_COMPARE(m_scene->started("actions").size(), 3);
     }
 
     void aListOfActionsFugueHasNoWordsForOrCannotReadIsSaid() {
@@ -1444,32 +1477,32 @@ wait
         PhotoCraftPanel panel;
         tune(panel);
         panel.setActive(true);
-        QTRY_COMPARE(panel.actionsKind(), QStringLiteral("none")); // an unknown name is hidden
+        SOON_COMPARE(panel.actionsKind(), QStringLiteral("none")); // an unknown name is hidden
         QVERIFY(panel.actionOptions().isEmpty());
         QVERIFY(panel.actionsProblem().contains(QStringLiteral("no action Fugue knows")));
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready")); // the status goes on
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready")); // the status goes on
         QVERIFY(!panel.canGenerate());
         QCOMPARE(panel.blocker(), QStringLiteral("The companion has no action Fugue knows."));
         // A list that is not one: an error in words, and Try again reads it once more.
         m_scene->write("actions.json", "this is not json");
         panel.refreshActions();
-        QTRY_COMPARE(panel.actionsKind(), QStringLiteral("failed"));
+        SOON_COMPARE(panel.actionsKind(), QStringLiteral("failed"));
         QVERIFY2(panel.actionsProblem().startsWith(QStringLiteral("The companion's actions could not be read: The list of actions is not JSON")),
                  qPrintable(panel.actionsProblem()));
         QCOMPARE(panel.blocker(), QStringLiteral("The companion's actions could not be read."));
         QVERIFY(!panel.generate());
         const int asked = m_scene->started("actions").size();
-        QTest::qWait(150);
+        QTest::qWait(100); // three polls of 30 ms go by
         QCOMPARE(m_scene->started("actions").size(), asked); // asked once: the polls do not loop on a list that fails
         m_scene->write("actions.exit", "3");
         m_scene->write("actions.err", "Traceback: boom\n");
         panel.refreshActions();
-        QTRY_COMPARE(panel.actionsProblem(), QStringLiteral("The companion's actions could not be read: Traceback: boom"));
+        SOON_COMPARE(panel.actionsProblem(), QStringLiteral("The companion's actions could not be read: Traceback: boom"));
         m_scene->remove("actions.exit");
         m_scene->remove("actions.err");
         m_scene->remove("actions.json");
         panel.refreshActions();
-        QTRY_COMPARE(panel.actionsKind(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.actionsKind(), QStringLiteral("ready"));
         QVERIFY(panel.actionsProblem().isEmpty());
     }
 
@@ -1480,7 +1513,7 @@ wait
         tune(panel);
         panel.setPrompt(QStringLiteral("a fern"));
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-selection")); // Fill needs one
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("no-selection")); // Fill needs one
         QCOMPARE(panel.blocker(), QStringLiteral("Select an area in PhotoCraft."));
         QVERIFY(panel.statusLine().endsWith(QStringLiteral("nothing selected")));
         panel.selectAction(QStringLiteral("remove")); // Remove needs one too
@@ -1500,11 +1533,11 @@ wait
         // The next statuses keep the rule: Upscale stays ready while the poll says there is no selection.
         panel.selectAction(QStringLiteral("upscale"));
         const int asked = m_scene->started("status").size();
-        QTRY_VERIFY(m_scene->started("status").size() > asked + 1);
+        SOON_VERIFY(m_scene->started("status").size() > asked + 1);
         QCOMPARE(panel.phaseName(), QStringLiteral("ready"));
         // No picture: no action goes, whatever it asks of a selection.
         m_scene->write("status.json", R"({"connected": true, "version": "0.23.1", "document": null, "selection": null, "reason": "There is no document.", "code": "no_document"})");
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("no-document"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("no-document"));
         QCOMPARE(panel.blocker(), QStringLiteral("Open a picture in PhotoCraft."));
         // A name the list does not show, or a run that is going, changes nothing.
         panel.selectAction(QStringLiteral("teleport"));
@@ -1515,7 +1548,7 @@ wait
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         const auto inputNames = [&panel] {
             QStringList names;
             for (const QVariant &input : panel.inputs())
@@ -1558,16 +1591,16 @@ wait
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QString line; // what the companion was asked by the last run
         const auto runOnce = [&](const QString &action, const QString &script) {
             m_scene->write(action + ".script", script);
             panel.selectAction(action);
-            QTRY_VERIFY(panel.canGenerate());
+            SOON_VERIFY(panel.canGenerate());
             const int before = m_scene->started("run").size();
             QVERIFY(panel.generate());
-            QTRY_VERIFY(!panel.resultKind().isEmpty());
-            QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            SOON_VERIFY(!panel.resultKind().isEmpty());
+            SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
             QCOMPARE(m_scene->started("run").size(), before + 1);
             line = m_scene->started("run").last();
         };
@@ -1620,7 +1653,7 @@ wait
             tune(panel);
             panel.setChoicePath(kept);
             panel.refresh();
-            QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
             QCOMPARE(panel.action(), QStringLiteral("fill")); // nothing kept yet: the companion's first
             panel.selectAction(QStringLiteral("expand"));
             panel.setInput(QStringLiteral("side"), QStringLiteral("top"));
@@ -1637,7 +1670,7 @@ wait
             tune(panel);
             panel.setChoicePath(kept);
             panel.refresh();
-            QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
             QCOMPARE(panel.action(), QStringLiteral("expand")); // as it was left
             QVERIFY(panel.canGenerate());
         }
@@ -1647,7 +1680,7 @@ wait
         tune(panel);
         panel.setChoicePath(kept);
         panel.refresh();
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(panel.action(), QStringLiteral("fill"));
         m_scene->write("photocraft.json", "not json");
         PhotoCraftPanel again;
@@ -1663,7 +1696,7 @@ wait
         models.kind = ModelsReadiness::Kind::Ready;
         panel.setReadiness([&](const QString &action) { asked << action; return models; }, [](const QString &) {});
         panel.setActive(true);
-        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(asked.last(), QStringLiteral("generative-fill"));
         QCOMPARE(panel.modelsText(), QStringLiteral("The models for Generative fill are here."));
         models.kind = ModelsReadiness::Kind::Broken;

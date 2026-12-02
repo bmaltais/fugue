@@ -9,7 +9,7 @@
 #   down          while this file is there `status` says PhotoCraft is not running; a `launch` that succeeds takes it away
 #   launch.json   what `launch` prints (default {"pid": 4242, "port": 51234}); launch.exit its exit code; launch.delay; launch.err on stderr
 #   actions.json  what `actions` prints (default: the five rows fill, remove, expand, upscale and cutout); actions.delay, actions.exit, actions.err
-#   fill.script   what `run` and `fill` do, one line at a time (`<name>.script` first when there is one, so each action may do its own): `sleep N`, `stderr TEXT`, `exit N`, `rm FILE`, `wait` (until it is interrupted), or any
+#   fill.script   what `run` and `fill` do, one line at a time (`<name>.script` first when there is one, so each action may do its own): `sleep N`, `until FILE` (hold until the file exists: a test gates a step on the condition it waits for, not on a timer), `stderr TEXT`, `exit N`, `rm FILE`, `wait` (until it is interrupted), or any
 #                 other line printed as it is (a JSON line, or a line that is not JSON)
 #   pick.json, keep.json, discard.json   what that command prints (default: {"event": "picked", "job": JOB, "visible": N}, {"event": "kept", "job": JOB,
 #                 "kept": [N] or [1, 2, 3] for all, "layer": "Fill 1" or "Generative Fill"} and {"event": "discarded", "job": JOB}); <command>.exit its
@@ -86,6 +86,7 @@ fill|run)
     while IFS= read -r line; do
         case $line in
         "sleep "*) sleep "${line#sleep }" & sleeper=$!; wait "$sleeper" ;;
+        "until "*) while [ ! -f "${line#until }" ]; do sleep 0.01 & sleeper=$!; wait "$sleeper"; done ;;
         "stderr "*) printf '%s\n' "${line#stderr }" >&2 ;;
         "exit "*) log "end $command"; exit "${line#exit }" ;;
         "rm "*) rm -f "${line#rm }" ;;

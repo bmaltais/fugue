@@ -32,7 +32,15 @@ QQuickItem *shown(QQuickItem *from, const QString &name) {
 
 QQuickItem *find(QQuickWindow *window, const QString &name) { return shown(window->contentItem(), name); }
 
+// A tap lands where the button is now: wait until a layout that is still moving (a row that appeared, a section that opened) has stopped.
 void tap(QQuickWindow *window, QQuickItem *button) {
+    QPointF last = button->mapToScene(QPointF());
+    for (int still = 0, spins = 0; still < 3 && spins < 100; ++spins) {
+        QTest::qWait(10);
+        const QPointF now = button->mapToScene(QPointF());
+        still = now == last ? still + 1 : 0;
+        last = now;
+    }
     QTest::mouseClick(window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
 }
 
