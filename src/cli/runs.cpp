@@ -489,6 +489,14 @@ int work(const QString &runId, Context &context) {
     // broken, since `fugue run` compiled. A file that cannot be used fails the run with
     // the reason; an instance that cannot be made is a warning of the run.
     const Errors providerProblems = registerProviders(context.registry);
+    // A lane's run was queued for an instance as the providers were then: asked again now that they are read again, so a name that has
+    // become this computer's, or another kind of instance, ends the run before it can use this GPU without the engine lock.
+    if (!lane.isLocal() && !hasErrors(providerProblems))
+        if (const std::optional<Error> gone = laneInstanceError(lane.instance, registeredInstances(context.registry))) {
+            folder->finish(RunStatus::Failed, {*gone}, utcNow());
+            queue.remove(runId);
+            return 1;
+        }
     const Result<CompiledGraph> graph = hasErrors(providerProblems) ? Result<CompiledGraph>(providerProblems)
                                                                     : CompiledGraph::fromJson(folder->compiled());
     if (!graph) {

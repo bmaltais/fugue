@@ -3594,7 +3594,9 @@ run worker, prints the run id and returns; `--wait` stays attached and streams e
   the window's queue list and its watcher (new lane folders too), and what asks whether any run is going. A waiting run's message
   (`Waiting for another Fugue run to finish (pid N)…`) names the run of its own lane. A lane run waits while `evict.due` is there
   ([10.6](#106-cache-management)) and another run holds the result store: it takes the store alone once, evicts, removes the file and
-  goes on, and only a refusal holds it back. Documented limits: an older Fugue lists plain files of `queue/` only, so it never sees
+  goes on, and only a refusal holds it back. A lane run reads `providers.json` again at its turn, as every run does, and asks again whether its
+  instance is still a lane (a RunPod instance or a paired helper on another machine): one that has become this computer, another kind of
+  instance, or is gone ends with `placed_elsewhere` before anything runs. Documented limits: an older Fugue lists plain files of `queue/` only, so it never sees
   a lane's run (it cannot end it as dead), but its `runs events --follow` or `cancel` on a lane run ends that run as failed, and its `cache clear` sees only the engine lock (a clear of results can then take files from a lane run: the store lock is the new
   Fugue's); and two CLI runs of one workflow in two lanes are not ordered.
 - The queue is shared by the window and all workers, because they share the GPU. It is a folder,

@@ -472,6 +472,28 @@ private slots:
         QVERIFY(!QFile::exists(path("cache/fugue/evict.due")));
     }
 
+    // The providers are read again at the run's turn: a lane run that waited while its name became an address of this computer ends
+    // before it runs (it would use this GPU with no engine lock), and nothing is sent to anyone.
+    void aLaneRunWhoseInstanceBecameThisComputerWhileItWaitedEndsBeforeItRuns() {
+        const Started first = start("stage.fugue", {"--set", "s.text=a"});
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->nodes.size(), 1, 45000); // its job is on the host, held
+        const Started second = start("stage.fugue", {"--set", "s.text=b"});
+        QCOMPARE(second.lane, QString("gx10"));
+        QTRY_VERIFY_WITH_TIMEOUT(findRun(queueDir(), lockPath(), second.id).has_value(), 20000);
+        write(path("config/fugue/providers.json"),
+              QJsonDocument(QJsonObject{{"providers", QJsonArray{QJsonObject{{"name", "gx10"}, {"type", "fugue-helper"},
+                                                                              {"address", QString("http://127.0.0.1:%1").arg(m_host->server.port())}, {"key", FakeHost::key}}}}}).toJson());
+        openHostGate();
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(first.id), QString("ok"), 45000);
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(second.id), QString("failed"), 45000);
+        QStringList codes;
+        for (const QJsonObject &event : eventsOf(second.id))
+            for (const QJsonValue &error : event.value("errors").toArray())
+                codes << error.toObject().value("code").toString();
+        QVERIFY2(codes.contains("placed_elsewhere"), qPrintable(codes.join(',')));
+        QCOMPARE(m_host->nodes.size(), 1); // only the first run's job was ever sent
+    }
+
     // A run that waits says which run it waits for, and that is the run of its own lane (not a local run that has nothing to do with it).
     void theWaitingMessageNamesTheRunOfItsOwnLane() {
         const Started local = start("hold.fugue");

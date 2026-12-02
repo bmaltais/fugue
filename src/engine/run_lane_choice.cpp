@@ -130,6 +130,20 @@ bool isThisComputer(const QString &host) {
 
 void setThisComputerForTest(std::function<bool(const QString &host)> isThis) { override() = std::move(isThis); }
 
+bool isLaneInstance(const ProviderInstance &instance) { return isLaneHost(instance); }
+
+std::optional<Error> laneInstanceError(const QString &instance, const QList<ProviderInstance> &instances) {
+    const auto found = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &each) { return each.name == instance; });
+    if (found != instances.cend() && isLaneHost(*found))
+        return std::nullopt;
+    return makeError(QStringLiteral("placed_elsewhere"),
+                     found == instances.cend() ? QStringLiteral("%1 is not among the providers any more, and this run goes only on it.").arg(instance)
+                                               : QStringLiteral("%1 is no longer a RunPod instance or a paired helper on another machine (it is this computer, or another kind of instance), "
+                                                                "and this run goes only on it.")
+                                                     .arg(instance),
+                     QStringLiteral("Start the run again: where its nodes go is decided when it is queued, and the providers have changed since."));
+}
+
 QString laneInstanceFor(const CompiledGraph &graph, const Registry &registry, const Kernels &kernels, const QList<ProviderInstance> &instances) {
     QList<Candidate> candidates;
     for (const ProviderInstance &instance : instances) {

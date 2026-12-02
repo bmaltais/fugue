@@ -20,6 +20,7 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 
 #include "engine/compiler.h"
 #include "engine/node_kernel.h"
@@ -30,6 +31,13 @@ namespace fugue {
 
 // The instance whose lane the graph runs in, or empty for the local lane.
 QString laneInstanceFor(const CompiledGraph &graph, const Registry &registry, const Kernels &kernels, const QList<ProviderInstance> &instances);
+
+// Whether `instance` may be a lane: enabled, a RunPod instance or a paired HTTP helper, and not this computer (the 2nd rule above).
+bool isLaneInstance(const ProviderInstance &instance);
+// A lane run asks again at its turn, with the providers read again then (they may have changed while it waited: the name may now
+// be this computer's, or another kind of instance): nothing when `instance` is still one of `instances` and a lane, else the error
+// `placed_elsewhere`, which ends the run before anything runs. The one function the command line's worker and the window's lane thread call.
+std::optional<Error> laneInstanceError(const QString &instance, const QList<ProviderInstance> &instances);
 
 // Whether `host` (an address's host: an IP or a name) is this computer: one of its interfaces' addresses (loopback included), its host
 // name, or a name that resolves to either (looked up for at most 1.5 s; one that does not answer in time counts as this computer, the
