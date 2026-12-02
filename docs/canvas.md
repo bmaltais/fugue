@@ -6,6 +6,13 @@ canvas in place, it makes a new revision and the old ones stay. The canvas work
 region from a canvas and write a result back, and the review of what they wrote. The design and its reasons
 are in [spec 14.5](spec.md#145-the-canvas-revision-store-206-208).
 
+**What the canvas is for, and what it leaves to an image editor** (owner, 2026-12-02). The canvas is built for AI work:
+selections and masks, layers, the revisions with their candidates, the canvas actions, Compare, and the nodes that read
+and write it. It does not grow the tools of a full image editor: no adjustment layers, layer styles, type, vector shapes
+or a full brush engine. Those belong to an editor such as PhotoCraft, Krita or GIMP, reached through a Photoshop file
+(.psd), and to the PhotoCraft companion (#847), which runs Fugue's actions from inside PhotoCraft. A request for such a
+tool in the canvas is answered with that route, not built.
+
 ```
 fugue canvas new --name Sketch --size 1024x768     # prints the canvas id, canvas-0123456789ab
 fugue canvas new --size 1920x1080 --background white   # filled: transparent (default), white, black or #rrggbb
