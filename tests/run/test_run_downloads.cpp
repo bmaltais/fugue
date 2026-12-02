@@ -6,6 +6,7 @@
 // sources come from are given through RunSetup. No window, no network. The tests wait on events, never on a fixed time.
 
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <atomic>
@@ -46,7 +47,7 @@ public:
 };
 
 KnownSource known(const QString &name, qint64 size, const QString &url, const QString &hash, const QString &from = QStringLiteral("catalog")) {
-    return {name, QStringLiteral("fugue/diffusion-model"), size, QUrl(url), hash, from};
+    return {name, QStringLiteral("fugue/diffusion-model"), size, QUrl(url), hash, from, {}, 0};
 }
 
 // The lookup a test gives the service: the sources it names, the files "on this machine" by name, and the host folders.
@@ -521,6 +522,48 @@ private slots:
         QCOMPARE(rig.fetched.first().value("source").toString(), kHub + "flux-2-klein-4b-fp8.safetensors");
         QCOMPARE(rig.fetched.first().value("name").toString(), QStringLiteral("loras/flux-2-klein-4b-fp8.safetensors"));
         QCOMPARE(modelOf(rig.workflowOf(run)).value("hash").toString(), kFp8Hash);
+    }
+
+    // The curated model catalog (#65): a family's tested versions are known sources, so the picker of a run that needs a model of that family
+    // offers them with the catalog's labels, and a version that says how much memory it needs is judged by that, not by its size and a fifth.
+    void aCatalogFamilyAddsItsVersionsToTheDownloadPicker() {
+        const auto version = [](const QString &label, const QString &name, QChar digit, qint64 size, qint64 memory) {
+            QJsonObject v{{"label", label}, {"name", name}, {"size", double(size)}, {"sha256", QString(64, digit)},
+                          {"url", "https://huggingface.co/acme/klein/resolve/" + QString(40, 'a') + "/" + name},
+                          {"tested", QJsonObject{{"date", "2026-12-03"}, {"nodes", QJsonArray{"fugue/sample"}}}}};
+            if (memory > 0)
+                v.insert("memory_mb", double(memory));
+            return v;
+        };
+        QTemporaryDir templates;
+        QFile file(templates.filePath("models/flux2-klein-4b.json"));
+        QVERIFY(QDir().mkpath(templates.filePath("models")) && file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{"family", "FLUX.2 Klein 4B"}, {"resource", "fugue/diffusion-model"},
+                                             {"versions", QJsonArray{version("bf16", "flux-2-klein-4b.safetensors", 'a', 7751105712, 5500),
+                                                                     version("fp8", "flux-2-klein-4b-fp8.safetensors", 'b', 4070624520, 0),
+                                                                     version("Q8_0", "flux-2-klein-4b-Q8_0.gguf", 'c', 4300644928, 7000)}}}).toJson());
+        file.close();
+        qputenv("FUGUE_TEMPLATES", templates.path().toUtf8());
+        const QList<KnownSource> sources = knownModelSources(nullptr);
+        qunsetenv("FUGUE_TEMPLATES");
+        QVERIFY(std::any_of(sources.cbegin(), sources.cend(), [](const KnownSource &s) { return s.label == "bf16" && s.memoryMb == 5500; }));
+
+        SourceLookup lookup = lookupOf(sources);
+        lookup.hostMemoryMb = [](const QString &) -> std::optional<qint64> { return 6000; };
+        const QString fp8Hash = QStringLiteral("sha256:") + QString(64, 'b');
+        const HostDownloadPlan plan = planHostDownloads({need(handleOf("flux-2-klein-4b-fp8.safetensors", fp8Hash, 4070624520))}, lookup);
+        QCOMPARE(plan.items.size(), 1);
+        const QList<DownloadVariant> &versions = plan.items.first().variants;
+        QCOMPARE(versions.size(), 3); // the workflow's own file first, then the others, best quality first
+        QCOMPARE(versions.at(0).label, QStringLiteral("fp8"));
+        QCOMPARE(versions.at(1).label, QStringLiteral("bf16"));
+        QCOMPARE(versions.at(2).label, QStringLiteral("Q8_0"));
+        QCOMPARE(versions.at(1).name, QStringLiteral("flux-2-klein-4b.safetensors"));
+        QCOMPARE(versions.at(1).source, QUrl("https://huggingface.co/acme/klein/resolve/" + QString(40, 'a') + "/flux-2-klein-4b.safetensors"));
+        QVERIFY(versions.at(0).fits);  // 3882 MiB and a fifth in 6000
+        QVERIFY(versions.at(1).fits);  // 7392 MiB by its size, but the catalog says 5500: it fits
+        QVERIFY(!versions.at(2).fits); // 4100 MiB by its size, but the catalog says 7000: it does not
+        QVERIFY(versions.at(1).recommended && !versions.at(0).recommended && !versions.at(2).recommended); // the largest that fits
     }
 
     void aRowWithOneKnownVersionHasNoPicker() {

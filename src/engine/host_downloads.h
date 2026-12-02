@@ -45,6 +45,8 @@ struct KnownSource {
     QUrl url;
     QString sha256;   // "sha256:<hex>", or empty
     QString from;     // "catalog", "template Krea 2", ...: shown nowhere, kept for the decision's trace
+    QString label;    // the curated catalog's name for the version ("bf16", "Q8_0"); empty: read from the file's name
+    qint64 memoryMb = 0; // the curated catalog's memory need in MiB, which replaces the fifth added to the size; 0: not said
 };
 
 // Every source Fugue already knows: the model catalogs (built in, the person's, the packs'), then the templates' model lists. Reads files;
@@ -117,6 +119,7 @@ struct DownloadVariant {
     QUrl source;
     QString sha256;  // "sha256:<hex>"
     QString from;    // "workflow", "catalog", "template <title>"
+    qint64 memoryMb = 0;     // what the curated catalog says it needs (MiB), instead of the size and a fifth; 0: not said
     bool fits = true;        // in the host's memory, when that is known
     bool recommended = false; // the largest that fits, when the memory is known
 };
