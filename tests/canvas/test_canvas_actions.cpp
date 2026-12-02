@@ -339,7 +339,8 @@ private slots:
         const auto width = [&] { return store().tree(store().revision(m_canvas, head())->tree)->width; };
         const auto growths = [&] {
             int n = 0;
-            for (const auto &revision : store().log(m_canvas).value())
+            const auto log = store().log(m_canvas); // held: a range-for over the temporary's value() would dangle in C++17
+            for (const auto &revision : log.value())
                 n += revision.producer.startsWith("action:") ? 1 : 0;
             return n;
         };

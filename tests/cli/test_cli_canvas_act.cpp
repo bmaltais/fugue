@@ -474,11 +474,18 @@ private slots:
         const fugue::Result<fugue::mask::MaskPaint> image = fugue::mask::MaskPaint::fromPicture(file.readAll());
         QVERIFY(image);
         QCOMPARE(image->width(), 288);
-        QCOMPARE(int(image->rgbaAt(4, 4).r), 0);     // the new border
-        QCOMPARE(int(image->rgbaAt(40, 144).r), 0);  // 32 px of the old picture beside it, the overlap
-        QCOMPARE(int(image->rgbaAt(144, 144).r), 255); // the middle of the old picture, as it was
-        QCOMPARE(int(image->rgbaAt(144, 230).r), 255);
-        QCOMPARE(int(image->rgbaAt(144, 280).r), 0);
+        QCOMPARE(image->height(), 288);
+        // Every pixel: the new border and the 32 px of the old picture beside it (16 + 32 = 48 from each edge, corners too) were drawn,
+        // and the old picture inside that is as it was, to the pixel.
+        int wrong = 0;
+        for (int y = 0; y < 288; ++y)
+            for (int x = 0; x < 288; ++x) {
+                const bool middle = x >= 48 && x < 240 && y >= 48 && y < 240;
+                const auto pixel = image->rgbaAt(x, y);
+                const int want = middle ? 255 : 0;
+                wrong += pixel.r != want || pixel.g != want || pixel.b != want ? 1 : 0;
+            }
+        QCOMPARE(wrong, 0);
     }
 
     // A growth bigger than half the picture in one side is rounds, planned one after the other, so it needs --wait; it is one growth in the
