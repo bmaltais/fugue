@@ -51,6 +51,8 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("edit.clone", [model] { model->cloneSelection(); });
     commands.setHandler("edit.delete", [model] { model->deleteSelection(); });
     commands.setHandler("edit.select-all", [model] { model->selectAll(); });
+    commands.setHandler("edit.select-none", [model] { model->selectNone(); });
+    commands.setHandler("edit.select-invert", [model] { model->invertSelection(); });
     commands.setHandler("node.bypass", [model] { model->toggleMode(QStringLiteral("bypass")); });
     commands.setHandler("node.mute", [model] { model->toggleMode(QStringLiteral("mute")); });
     commands.setHandler("node.collapse", [model] { model->toggleCollapsed(); });

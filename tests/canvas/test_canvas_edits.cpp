@@ -917,6 +917,34 @@ private slots:
         QCOMPARE(linkRemovals.count(), 1);
     }
 
+    // The Graph's Select menu (2026-12-02): none, and invert (the nodes that were not selected become the selection, one selection step).
+    void selectNoneAndInvertWorkOnTheNodesOfThisLevel() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        QSignalSpy changed(&canvas, &CanvasModel::selectionChanged);
+        canvas.select({"prompt", "gen"});
+        const auto selected = [&canvas] {
+            const QStringList ids = canvas.selectedIds();
+            return QSet<QString>(ids.begin(), ids.end());
+        };
+        QCOMPARE(selected(), (QSet<QString>{"prompt", "gen"}));
+        canvas.invertSelection();
+        QCOMPARE(selected(), (QSet<QString>{"save", "other", "join"}));
+        canvas.invertSelection(); // twice is the start
+        QCOMPARE(selected(), (QSet<QString>{"prompt", "gen"}));
+        canvas.selectNone();
+        QVERIFY(selected().isEmpty());
+        changed.clear();
+        canvas.selectNone(); // nothing to change: no signal
+        QCOMPARE(changed.count(), 0);
+        canvas.invertSelection(); // nothing selected: everything is
+        QCOMPARE(selected().size(), 5);
+        canvas.invertSelection(); // everything selected: nothing is
+        QVERIFY(selected().isEmpty());
+        // Neither is an edit: the undo stack is untouched.
+        QVERIFY(!canvas.canUndo());
+    }
+
     void fitFramesTheSelectionOrEverything() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(chain));
