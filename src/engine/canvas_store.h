@@ -208,6 +208,10 @@ public:
     // is stored: ONE first revision whose layers are the edited tree (a file with groups, #227). A bad edit fails with nothing made.
     Result<CanvasInfo> createWithEdits(const QString &name, const mask::PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &producer);
     Result<CanvasInfo> info(const QString &canvasId) const;
+    // Where the files of Edit in are kept (#847): `<canvas folder>/edit-in`, not made until something is written there. It is
+    // a subfolder so the canvas folder's watch does not fire on each save of an editor; it goes with the canvas when that is
+    // deleted, is not copied by duplicate, and sweep leaves it alone. The path only: "" for an id that is not a canvas id.
+    QString editInFolder(const QString &canvasId) const;
     // The same as a new revision of an existing canvas: `document` with `edits` applied, groups kept, with parent and head
     // `expectedHead` (producer `producer`; {moved: false} and nothing stored when the head is not it, or when the picture is the
     // head's already). The undo, redo and compare of any revision work on it. An editor's file comes back this way (#847).

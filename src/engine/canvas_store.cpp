@@ -699,6 +699,8 @@ Result<Tree> CanvasStore::editedTreeOf(const PaintDocument &document, const std:
     return current;
 }
 
+QString CanvasStore::editInFolder(const QString &canvasId) const { return isCanvasId(canvasId) ? canvasDir(canvasId) + QStringLiteral("/edit-in") : QString(); }
+
 Result<Commit> CanvasStore::commitWithEdits(const QString &canvasId, const PaintDocument &document, const std::vector<LayerEdit> &edits, const QString &expectedHead, const QString &producer) {
     const Result<Tree> edited = editedTreeOf(document, edits);
     if (!edited)

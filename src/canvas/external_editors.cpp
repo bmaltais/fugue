@@ -1,0 +1,119 @@
+#include "canvas/external_editors.h"
+
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QSet>
+#include <QStandardPaths>
+
+#include <algorithm>
+
+namespace fugue {
+
+namespace {
+
+constexpr auto photocraftId = "ai.storyteller.photocraft";
+
+// The unlocalized keys of the [Desktop Entry] group.
+QHash<QString, QString> readEntry(const QString &path) {
+    QHash<QString, QString> keys;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return keys;
+    bool inEntry = false;
+    for (const QByteArray &raw : file.readAll().split('\n')) {
+        const QString line = QString::fromUtf8(raw).trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        if (line.startsWith(QLatin1Char('['))) {
+            inEntry = line == QLatin1String("[Desktop Entry]");
+            continue;
+        }
+        const qsizetype eq = line.indexOf(QLatin1Char('='));
+        if (!inEntry || eq <= 0)
+            continue;
+        const QString key = line.left(eq).trimmed();
+        if (key.contains(QLatin1Char('['))) // Name[de]: the plain Name is what is used
+            continue;
+        keys.insert(key, line.mid(eq + 1).trimmed());
+    }
+    return keys;
+}
+
+bool isFugue(const QString &id) { return id == QLatin1String("fugue") || id.startsWith(QLatin1String("fugue-app-")); }
+
+} // namespace
+
+QStringList psdMimeTypes() { return {QStringLiteral("image/vnd.adobe.photoshop"), QStringLiteral("image/x-psd")}; }
+
+QStringList xdgDataDirs() {
+    QStringList dirs;
+    const QString home = qEnvironmentVariable("XDG_DATA_HOME");
+    dirs << (home.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : home);
+    const QString more = qEnvironmentVariable("XDG_DATA_DIRS");
+    dirs << (more.isEmpty() ? QStringList{QStringLiteral("/usr/local/share"), QStringLiteral("/usr/share")} : more.split(QLatin1Char(':'), Qt::SkipEmptyParts));
+    return dirs;
+}
+
+std::vector<ExternalEditor> editorsFor(const QStringList &mimeTypes, const QStringList &dataDirs) {
+    std::vector<ExternalEditor> found;
+    QSet<QString> seen; // ids of the earlier folders: they hide the same id in a later one, even when that one is not an editor
+    for (const QString &dir : dataDirs) {
+        const QString root = QDir(dir + QStringLiteral("/applications")).absolutePath();
+        if (!QDir(root).exists())
+            continue;
+        QDirIterator it(root, {QStringLiteral("*.desktop")}, QDir::Files, QDirIterator::Subdirectories);
+        QStringList paths;
+        while (it.hasNext())
+            paths << it.next();
+        paths.sort();
+        for (const QString &path : paths) {
+            // A file in a subfolder is `sub-name.desktop`, as the desktop names it.
+            QString id = QDir(root).relativeFilePath(path);
+            id.chop(8);
+            id.replace(QLatin1Char('/'), QLatin1Char('-'));
+            if (seen.contains(id))
+                continue;
+            seen.insert(id);
+            if (isFugue(id))
+                continue;
+            const QHash<QString, QString> keys = readEntry(path);
+            if (keys.value(QStringLiteral("Type")) != QLatin1String("Application") || keys.value(QStringLiteral("Hidden")) == QLatin1String("true"))
+                continue;
+            const QStringList types = keys.value(QStringLiteral("MimeType")).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+            const bool opens = std::any_of(mimeTypes.begin(), mimeTypes.end(), [&](const QString &type) { return types.contains(type); });
+            if (!opens)
+                continue;
+            const QString tryExec = keys.value(QStringLiteral("TryExec"));
+            if (!tryExec.isEmpty() && QStandardPaths::findExecutable(tryExec).isEmpty())
+                continue;
+            ExternalEditor editor;
+            editor.id = id;
+            editor.name = keys.value(QStringLiteral("Name"), id);
+            editor.desktopFile = path;
+            editor.icon = keys.value(QStringLiteral("Icon"));
+            found.push_back(editor);
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const ExternalEditor &a, const ExternalEditor &b) {
+        const bool pa = a.id == QLatin1String(photocraftId), pb = b.id == QLatin1String(photocraftId);
+        if (pa != pb)
+            return pa;
+        const int byName = a.name.compare(b.name, Qt::CaseInsensitive);
+        return byName != 0 ? byName < 0 : a.id < b.id;
+    });
+    return found;
+}
+
+QString launchWithGio(const ExternalEditor &editor, const QString &file) {
+    const QString gio = QStandardPaths::findExecutable(QStringLiteral("gio"));
+    if (gio.isEmpty())
+        return QObject::tr("Opening %1 needs the gio program (the glib tools), which is not installed.").arg(editor.name);
+    if (!QProcess::startDetached(gio, {QStringLiteral("launch"), editor.desktopFile, file}))
+        return QObject::tr("%1 could not be started.").arg(editor.name);
+    return {};
+}
+
+} // namespace fugue
