@@ -539,6 +539,45 @@ private slots:
         r.runs->cancel();
         QTRY_VERIFY(!r.runs->busy());
     }
+
+    // The pictures: the same, with a run held for its tab's earlier run as well (FUGUE_SHOT_DIR, #849).
+    void thePictureOfTheQueueAreaWithAHeldRun() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("FUGUE_SHOT_DIR names the folder for the pictures");
+        const QString themeName = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG");
+        LaneApp r(kBoth, Look{themeName, 12});
+        r.openTab(chain(kRemote));
+        QVERIFY(r.app.open());
+        r.app.workflows.setCurrent(0);
+        r.app.model.select({"showhere"});
+        QVERIFY(!r.runs->runToSelected().isEmpty());
+        QTRY_COMPARE(r.jobs(kHere, false).size(), 1);
+        r.app.model.select({"showthere"});
+        QVERIFY(!r.runs->runToSelected().isEmpty()); // held for the tab's earlier run
+        QTRY_COMPARE(r.service->deferredRuns(), 1);
+        r.app.workflows.setCurrent(1);
+        QVERIFY(r.app.commands.run("run.start")); // the other tab's run in the lane
+        QTRY_COMPARE(r.jobs(kRemote, true).size(), 1);
+        r.onFake(kRemote, true, [&](FakeProvider &f) { f.progress(f.jobs().at(0), 0.4, "sampling"); });
+        r.onFake(kHere, false, [&](FakeProvider &f) { f.progress(f.jobs().at(0), 0.7, "sampling"); });
+        r.app.key(Qt::Key_Q, Qt::AltModifier);
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = r.named("queueArea")) && area->isVisible());
+        QTRY_COMPARE(r.queue->count(), 3);
+        QTRY_VERIFY(r.named("queueEntry-" + r.runs->runs().first()));
+        QTest::qWait(1200);
+        QDir().mkpath(out);
+        QVERIFY(test_support::grab(r.app.window).save(out + "/queue-held-" + themeName + (tag.isEmpty() ? QString() : "-" + tag) + ".png"));
+        r.runs->cancel();
+        r.app.workflows.setCurrent(0);
+        for (int i = 0; i < 20 && r.runs->busy(); ++i) { // the tab's going run, then the held one
+            r.runs->cancel();
+            QTest::qWait(250);
+        }
+        QTRY_VERIFY(!r.runs->busy());
+    }
 };
 
 FUGUE_TEST_MAIN(TestCanvasRunLanes, QGuiApplication)
