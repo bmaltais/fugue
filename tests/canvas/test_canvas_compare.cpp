@@ -10,6 +10,10 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QMimeData>
+#include <QMutex>
+#include <QPointer>
+#include <QQmlComponent>
+#include <QQuickImageProvider>
 #include <QTemporaryDir>
 #include <QUndoStack>
 #include <QtTest>
@@ -18,6 +22,7 @@
 #include "menu/image_actions.h"
 #include "run/canvas_runs.h"
 #include "run/run_service.h"
+#include "../window_grab.h"
 
 using namespace canvas_test;
 using fugue::CanvasRuns;
@@ -101,6 +106,38 @@ struct ActionApp : RunApp {
         : RunApp(graph), actions(app.commands, app.model, *runs, [](const QUrl &) { return true; }) {
         app.imageActions = &actions;
     }
+};
+
+// Pictures of one colour (the id) handed out only when the test says, so the view can be seen while a new source still loads.
+class GatedPictures : public QQuickAsyncImageProvider {
+public:
+    struct Response : QQuickImageResponse {
+        QImage image;
+        QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(image); }
+    };
+    QQuickImageResponse *requestImageResponse(const QString &id, const QSize &) override {
+        auto *response = new Response;
+        response->image = QImage(64, 40, QImage::Format_RGB32);
+        response->image.fill(QColor(id));
+        const QMutexLocker lock(&mutex);
+        waiting.append(response);
+        return response;
+    }
+    int pending() {
+        const QMutexLocker lock(&mutex);
+        return int(waiting.size());
+    }
+    void release() {
+        const QMutexLocker lock(&mutex);
+        for (const QPointer<Response> &response : std::as_const(waiting))
+            if (response)
+                emit response->finished();
+        waiting.clear();
+    }
+
+private:
+    QMutex mutex;
+    QList<QPointer<Response>> waiting;
 };
 
 bool allBlack(const QImage &image) {
@@ -357,6 +394,51 @@ private slots:
         QVERIFY(!r.app.commands.contextActive("compare"));
         r.app.model.select({"cmp"});
         QVERIFY(r.app.commands.contextActive("compare"));
+    }
+
+    // A new picture (a layer hidden or shown, another revision) replaces the old one in place: while it loads, the old one
+    // stays drawn, never the background behind it (the grey flash on every layer toggle, 2026-12-02).
+    void theOldPictureStaysUntilTheNewOneIsLoaded() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        auto *gate = new GatedPictures; // the engine owns it
+        app.engine.addImageProvider("gate", gate);
+        QQmlComponent component(&app.engine);
+        component.setData(R"(
+            import QtQuick
+            import "canvas"
+            import Fugue
+            CompareView {
+                z: 1000
+                width: 200
+                height: 120
+                look: App.theme.look
+                mode: "single"
+                chrome: false
+                sizeA: Qt.size(64, 40)
+            })", QUrl("qrc:/TestHost.qml"));
+        std::unique_ptr<QObject> view(component.beginCreate(app.engine.rootContext()));
+        auto *item = qobject_cast<QQuickItem *>(view.get());
+        QVERIFY2(item, qPrintable(component.errorString()));
+        item->setParentItem(app.window->contentItem());
+        component.completeCreate();
+        const QPoint middle = item->mapToScene(QPointF(100, 60)).toPoint();
+        const auto shown = [&] { return test_support::grab(app.window).pixelColor(middle); };
+
+        // Every layer of the view that draws A asks for it; each answer is let through until the picture shows.
+        const auto shownOnceLoaded = [&](QColor color) {
+            return QTest::qWaitFor([&] {
+                gate->release();
+                return shown() == color;
+            }, 5000);
+        };
+        item->setProperty("sourceA", QUrl("image://gate/red"));
+        QVERIFY(shownOnceLoaded(Qt::red));
+
+        item->setProperty("sourceA", QUrl("image://gate/blue"));
+        QTRY_VERIFY(gate->pending() > 0); // blue is asked for and held
+        QCOMPARE(shown(), QColor(Qt::red));
+        QVERIFY(shownOnceLoaded(Qt::blue));
     }
 };
 
