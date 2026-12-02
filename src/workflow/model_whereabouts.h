@@ -39,6 +39,13 @@ struct ProviderInstance;
 
 enum class PlaceKind { Helper, Ssh, RunPod };
 
+// The folder that holds a host's file there, as its helper said: an absolute path; none when not said (a helper built before it) and
+// `refused` when what it said is no absolute path or steps out of itself.
+struct FolderSaid {
+    QString path;
+    bool refused = false;
+};
+
 // A file as a place lists it.
 struct PlaceFile {
     QString type;    // the resource type's id
@@ -47,7 +54,7 @@ struct PlaceFile {
     QString hash;    // "sha256:<hex>"; empty: not known
     QString family;  // what the host says it is (a host's file only)
     int entry = 0;   // its place in the host's list: a file of two types is two PlaceFiles of one entry
-    QString folder;  // a host's file: the folder that holds it there, an absolute path; "" when the host did not say its root
+    FolderSaid folder; // a host's file: the folder that holds it there
 };
 
 // One host's kept list as the merge takes it: no files while it is not known.
@@ -71,6 +78,7 @@ struct ModelAt {
     int entry = 0;   // and its place in the host's list
     bool off = false;
     QDateTime fetchedAt;
+    FolderSaid folder; // a host's: the folder of its file (Open folder), by sftp
 };
 
 struct HostOnlyFile {

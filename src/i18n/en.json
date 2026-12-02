@@ -3118,11 +3118,16 @@
   "Show this workflow as a graph": "Show this workflow as a graph",
   "Results and pictures of the shown app": "Results and pictures of the shown app",
   "Open in its own window": "Open in its own window",
-  "Nothing on this computer opens %1.": "Nothing on this computer opens %1.",
   "%1 could not be opened: %2": "%1 could not be opened: %2",
   "%1 is a RunPod pod: its folders cannot be opened from here.": "%1 is a RunPod pod: its folders cannot be opened from here.",
   "Fugue reaches %1 through a jump host, which the file manager cannot use.": "Fugue reaches %1 through a jump host, which the file manager cannot use.",
   "Fugue does not know how to reach %1 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.": "Fugue does not know how to reach %1 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.",
   "The helper on %1 does not say which of its folders holds this file: update it.": "The helper on %1 does not say which of its folders holds this file: update it.",
-  "Open its folder on the host in the file manager": "Open its folder on the host in the file manager"
+  "Open its folder on the host in the file manager": "Open its folder on the host in the file manager",
+  "Opening a folder on %1 needs gio (the glib2 package), which this computer does not have.": "Opening a folder on %1 needs gio (the glib2 package), which this computer does not have.",
+  "%1 did not answer in time, so its folder was not opened.": "%1 did not answer in time, so its folder was not opened.",
+  "ssh needs an answer that Fugue cannot give (a host key to accept, or a password). Run ssh %1 once in a terminal, then open the folder again.": "ssh needs an answer that Fugue cannot give (a host key to accept, or a password). Run ssh %1 once in a terminal, then open the folder again.",
+  "%1 could not be opened: %2 (mounting it said: %3)": "%1 could not be opened: %2 (mounting it said: %3)",
+  "no answer in time": "no answer in time",
+  "The helper on %1 gave a folder that Fugue refused (not an absolute path, or one that steps out of itself).": "The helper on %1 gave a folder that Fugue refused (not an absolute path, or one that steps out of itself)."
 }

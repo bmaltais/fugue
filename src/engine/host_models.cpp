@@ -33,7 +33,7 @@ bool isHex64(const QString &text) {
 QJsonObject HostModel::toJson() const {
     return QJsonObject{{"name", name}, {"size", double(size)}, {"sha256", sha256.isEmpty() ? QJsonValue() : QJsonValue(sha256)},
                        {"folder", folder}, {"family", family.isEmpty() ? QJsonValue() : QJsonValue(family)},
-                       {"root", root.isEmpty() ? QJsonValue() : QJsonValue(root)}};
+                       {"root", root.isEmpty() ? QJsonValue() : QJsonValue(root)}, {"rootRefused", rootRefused}};
 }
 
 namespace {
@@ -86,7 +86,9 @@ HostModel HostModel::fromJson(const QJsonObject &object) {
     model.sha256 = isHex64(sha) ? sha : QString();
     model.folder = model.name.contains(QLatin1Char('/')) ? model.name.section(QLatin1Char('/'), 0, 0) : QString(); // from the name, not the host's say
     model.family = plain(object.value("family").toString(), 80);
-    model.root = safeRoot(object.value("root").toString());
+    const QString said = object.value("root").toString();
+    model.root = safeRoot(said);
+    model.rootRefused = model.root.isEmpty() && (!said.isEmpty() || object.value("rootRefused").toBool()); // kept over a save and a load
     return model;
 }
 

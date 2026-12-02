@@ -4778,11 +4778,15 @@ and the window keeps its item budget.
   row, and the panel is as it was. A row not on this computer has the
   `server` glyph (the one a model picker's host mark and the run-on badge use) and, in its tooltip and the details, *Not on this computer, so no loader can
   take it. On: gx10*; it cannot be added or set on a row (a loader's file must be here). It can be dragged, and the pointer then says that and nothing is made;
-  *Open folder* opens its folder on the host in the file manager over sftp (`gio mount`, then `gio open` of `sftp://<destination><folder>`:
-  an address the file manager has not mounted opens nothing, and xdg-open hands it to the web browser) where Fugue knows the host's ssh
-  destination (an SSH host's own, the host `fugue pair` set the helper up on, or a hand-made helper entry's `"ssh"` field) and the helper
-  says which of its model folders holds the file (`root` in its list); else the button and the menu row are off, drawn off, and say what is
-  missing (the tip, the row's note, the details' folder line): no ssh destination, a jump host, a helper built before `root`, or a RunPod pod.
+  *Open folder* opens its folder on the host in the file manager over sftp (`gio mount` of the host, then `gio open` of `sftp://<destination><folder>`,
+  the address percent-encoded; the open runs whatever the mount said, since a host mounted already fails the mount in the desktop's language, and
+  gio's words are shown only when the open fails; each step is stopped after 20 s, and an ssh that needs a host key accepted or a password makes the
+  notice say to run `ssh <destination>` once in a terminal; xdg-open is never used: it hands an sftp:// address it has no handler for to the web
+  browser) where Fugue knows the host's ssh destination (an SSH host's own, the host `fugue pair` set the helper up on, or a hand-made helper
+  entry's `"ssh"` field; a `-` right after the `@` is refused as at the start) and the helper says which of its model folders holds the file
+  (`root` in its list); of the hosts that hold the file, the first that can open it is used, else the first one's reason is shown. Otherwise the
+  button and the menu row are off, drawn off, and say what is missing (the tip, the row's note, the details' folder line): no ssh destination, a
+  jump host, a helper built before `root` (or whose `root` Fugue refused), a RunPod pod, or no `gio` on this computer.
   Enter in the search goes to a match that is here first. The details say **On: this computer, gx10 (by name), pod (same hash)**, and how it was matched.
   A size that is not known is not shown, and a host's sizes are kept in 0 to 2^53. A host's file is of the types that take its extension, under any of
   the folder names of that type (`ModelLibrary::hostFolderNames`, the pickers' too).

@@ -77,7 +77,6 @@ struct BrowserFile {
     bool local = true;     // false: only a host's list has it (#848): model.path is empty, and model.remote is set
     QList<ModelAt> at;     // where it is, this computer first; empty while no host has files
     bool maybeHere = false; // not local, and a file here has its name and could be it (HostOnlyFile)
-    QString hostFolder;    // not local: the folder that holds it on its host (model.host), "" when the host did not say its root
     QString remoteId;      // not local: tells apart the host rows of one name and size. Not a hash, which a host gives later: the row stays
                            // the current one
     QString key() const {
@@ -196,6 +195,11 @@ private:
     QList<PlaceChip> m_chips;
 };
 
+// Opens `folder` (an sftp:// address) in the file manager through gio: `gio mount` of its host, then `gio open`, each stopped after
+// `limitMs`. `failed` is told in words what went wrong (ModelBrowser::openHostFolder's notice); a folder that opened says nothing.
+// Public for the tests, which put a stand-in `gio` on the PATH.
+void openFolderOverSftp(const QUrl &folder, int limitMs, std::function<void(const QString &failed)> failed);
+
 class ModelBrowser : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -226,7 +230,7 @@ public:
     void setHosts(std::function<QList<ProviderInstance>()> hosts) { m_hosts = std::move(hosts); }
     void setHostCache(HostModelCache *cache) { m_cache = cache; }
     void setHostMake(HostModelCache::Make make) { m_make = std::move(make); }
-    // How a host's folder is opened (tests); by default the file manager over sftp (openHostFolder).
+    // How a host's folder is opened (tests), in place of gio (openFolderOverSftp).
     void setOpenHostFolder(std::function<void(const QUrl &)> open) { m_openHostFolder = std::move(open); }
 
     QString query() const { return m_query; }
@@ -305,6 +309,7 @@ private:
         QString why;
     };
     HostFolder hostFolderOf(const BrowserFile &file) const;
+    HostFolder hostFolderAt(const ProviderInstance &instance, const FolderSaid &said) const;
     void scanned(const BrowserScan &scan, QList<BrowserFile> files, int generation);
     void mark(const BrowserScan &scan, int generation);
     void rebuild();

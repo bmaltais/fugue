@@ -379,11 +379,13 @@ private slots:
             QJsonObject file = entry("vae/ok.safetensors", 1, kHash);
             file.insert("root", root);
             const HostModelList read = HostModelList::fromJson(HostModelList::fromJson(QJsonObject{{"models", QJsonArray{file}}}).toJson());
-            return read.models.value(0).root;
+            return std::pair{read.models.value(0).root, read.models.value(0).rootRefused};
         };
-        QCOMPARE(rootOf("/home/b/fugue-cache"), QString("/home/b/fugue-cache"));
-        for (const QString &bad : {QStringLiteral("models"), QStringLiteral("/m/../etc"), QStringLiteral("/m/\x1b[31m"), QStringLiteral("/m\\n"), QString()})
-            QCOMPARE(rootOf(bad), QString());
+        QCOMPARE(rootOf("/home/b/fugue-cache"), (std::pair{QString("/home/b/fugue-cache"), false}));
+        // A root not said is not a root refused, and the difference survives the save and the load.
+        QCOMPARE(rootOf(QString()), (std::pair{QString(), false}));
+        for (const QString &bad : {QStringLiteral("models"), QStringLiteral("/m/../etc"), QStringLiteral("/m/\x1b[31m"), QStringLiteral("/m\\n")})
+            QCOMPARE(rootOf(bad), (std::pair{QString(), true}));
     }
 
     // ---- #735 step 2: the host fetches a model by its source ----
