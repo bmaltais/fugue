@@ -124,11 +124,13 @@ void RunQueue::refresh() {
     const qint64 started = processStartTime(self);
 
     QVariantList entries;
+    QSet<QString> lanes; // the lanes that have a row
     QSet<QString> queued;
     QHash<QString, int> position; // in each lane's own queue: 0 going, then the waiting ones
     for (const LaneEntry &each : allEntries(m_paths.queueDir, m_paths.lockPath)) {
         const QueueEntry &entry = each.entry;
         queued.insert(entry.run);
+        lanes.insert(each.lane.id);
         const bool mine = entry.inProcess && entry.pid == self && entry.processStart == started;
         QString workflow = entry.workflow;
         const Result<RunFolder> folder = RunFolder::open(m_paths.runsRoot, entry.run);
@@ -151,6 +153,7 @@ void RunQueue::refresh() {
                                    {"workflow", workflow},
                                    {"status", entry.active ? "running" : "waiting"},
                                    {"position", entry.active ? 0 : ++position[each.lane.id]},
+                                   {"lane", each.lane.name()},
                                    {"source", entry.inProcess ? "window" : "cli"},
                                    {"mine", mine},
                                    {"since", since},
@@ -207,6 +210,7 @@ void RunQueue::refresh() {
     }
     if (entries == m_entries && history == m_history)
         return;
+    m_laneCount = int(lanes.size());
     m_entries = entries;
     m_history = history;
     emit changed();

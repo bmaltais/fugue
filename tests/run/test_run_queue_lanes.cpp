@@ -78,6 +78,15 @@ private slots:
             positions << row.toMap().value("position").toInt();
         QCOMPARE(positions, (QList<int>{0, 1, 0, 1}));
         QCOMPARE(list.entries().at(2).toMap().value("status").toString(), QStringLiteral("running"));
+        // Each row names its lane, and the panel names it only once more than one lane has a row (laneCount).
+        QStringList lanes;
+        for (const QVariant &row : list.entries())
+            lanes << row.toMap().value("lane").toString();
+        QCOMPARE(lanes, (QStringList{"local", "local", "pod", "pod"}));
+        QCOMPARE(list.laneCount(), 2);
+        QVERIFY(local().queue().remove("local-a") && local().queue().remove("local-b")); // the local lane has no row any more
+        list.refresh();
+        QCOMPARE(list.laneCount(), 1);
     }
 
     // The queue is read: a lane's run whose worker is gone is ended, and a live one of another lane is not.

@@ -43,7 +43,11 @@ AreaView {
         const wanted = rows.map(r => r.run)
         return wanted.join("\n") === ids.join("\n") ? ids : wanted
     }
-    readonly property var noRow: ({run: "", name: "", workflow: "", status: "waiting", position: 0, source: "cli", label: "", lead: "", leadKind: "",
+    // Runs of different lanes go at once (a run on a pod beside one on this computer, spec 9.8): each row says whose lane it is in once
+    // more than one lane has a row; "local" is this computer, any other is the name of the instance.
+    readonly property bool lanesShown: App.runQueue ? App.runQueue.laneCount > 1 : false
+    function laneName(lane) { return lane === "local" ? qsTr("This computer") : lane }
+    readonly property var noRow: ({run: "", name: "", workflow: "", status: "waiting", position: 0, lane: "local", source: "cli", label: "", lead: "", leadKind: "",
                                    since: 0, node: "", progress: -1, seconds: -1, ended: 0})
     readonly property real u: look.unit
     // Milliseconds since the epoch, read each second while the panel is shown.
@@ -203,11 +207,12 @@ AreaView {
                             text: {
                                 const m = entry.row
                                 const from = m.source === "cli" ? qsTr("from the command line") : qsTr("from the window")
+                                const where = panel.lanesShown ? panel.laneName(m.lane) + " · " : ""
                                 if (!entry.running)
-                                    return qsTr("Waiting, %1").arg(from)
+                                    return where + qsTr("Waiting, %1").arg(from)
                                 const what = m.node !== "" ? m.node + (m.progress >= 0 ? " " + Math.round(m.progress * 100) + "%" : "")
                                                            : qsTr("Starting")
-                                return what + " · " + from
+                                return where + what + " · " + from
                             }
                         }
                     }
