@@ -47,4 +47,11 @@ Error vipsError(const vips::VError &error, const QString &code) {
     return makeError(code, QString::fromUtf8(error.what()).trimmed());
 }
 
+vips::VImage eightBitIfWorking(const vips::VImage &image) {
+    if (image.format() != VIPS_FORMAT_FLOAT && image.format() != VIPS_FORMAT_DOUBLE)
+        return image;
+    const VipsInterpretation interpretation = image.bands() <= 2 ? VIPS_INTERPRETATION_B_W : VIPS_INTERPRETATION_sRGB;
+    return image.linear(255.0, 0.5).cast(VIPS_FORMAT_UCHAR).copy(vips::VImage::option()->set("interpretation", interpretation));
+}
+
 } // namespace fugue

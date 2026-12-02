@@ -33,4 +33,9 @@ QString untrustedLoaderProblem(const QString &path);
 // internal for anything else (making, converting or writing an image).
 Error vipsError(const vips::VError &error, const QString &code = QStringLiteral("internal"));
 
+// A working image (float or double, 0 to 1, as the pixel nodes and Canvas Region make it and PNG
+// saving reads it) as 8-bit sRGB, or gray for one or two bands, so colourspace() and code that takes
+// 255 for full read it right (#867); an image of any other format as it is.
+vips::VImage eightBitIfWorking(const vips::VImage &image);
+
 } // namespace fugue
