@@ -51,7 +51,12 @@ public:
     // lock by letting the old hold go first, then asking for the new one (not atomic, and a refusal leaves
     // no hold at all), so a holder lets its shared hold go (release) before it asks for the lock alone,
     // and the call refuses, touching nothing, when this holder still has one.
-    bool tryExclusive(int waitMs = 0);
+    bool tryExclusive(int waitMs = 0) { return tryAlone(waitMs) == Alone::Taken; }
+    // The same, saying why it was refused: another holds the store (or this holder still has a share), which is a reason to try again
+    // later, or the lock cannot be had at all (the file cannot be opened, the file system cannot lock), which no later try changes. What
+    // waits for the store alone must not wait for ever on the second: nobody can hold such a store against anyone.
+    enum class Alone { Taken, Held, Cannot };
+    Alone tryAlone(int waitMs = 0);
     void release();
 
     State state() const { return m_state; }

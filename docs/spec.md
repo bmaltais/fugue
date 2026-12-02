@@ -3595,8 +3595,7 @@ run worker, prints the run id and returns; `--wait` stays attached and streams e
   (`Waiting for another Fugue run to finish (pid N)…`) names the run of its own lane. A lane run waits while `evict.due` is there
   ([10.6](#106-cache-management)) and another run holds the result store: it takes the store alone once, evicts, removes the file and
   goes on, and only a refusal holds it back. Documented limits: an older Fugue lists plain files of `queue/` only, so it never sees
-  a lane's run (it cannot end it as dead), but its `runs events --follow` or `cancel` on a lane run ends that run as failed, and its
-  `cache clear` sees only the engine lock (a clear of results can then take files from a lane run: the store lock is the new
+  a lane's run (it cannot end it as dead), but its `runs events --follow` or `cancel` on a lane run ends that run as failed, and its `cache clear` sees only the engine lock (a clear of results can then take files from a lane run: the store lock is the new
   Fugue's); and two CLI runs of one workflow in two lanes are not ordered.
 - The queue is shared by the window and all workers, because they share the GPU. It is a folder,
   `~/.local/state/fugue/queue/`, with one small file per waiting or active run, named so that
@@ -3886,7 +3885,8 @@ kept within a limit (#141):
   make the same key each keep their `used_by`: a record's use is written on the record as it is on disk, under a short lock of its own
   (`records.lock` in the results folder), so `cache clear --workflow` of one does not remove what the other still uses. A store lock that
   cannot be opened, or a file system that cannot `flock`, holds no run back: a shared hold then counts as held and guards nothing, and what
-  removes from the store is refused. A holder whose lock file was removed with the cache folder (a person's `rm -rf`) takes the file now at
+  removes from the store is refused (an eviction at a run's end leaves no `evict.due` then, and one found is removed at once, so no run waits
+  for a marker nobody can settle). A holder whose lock file was removed with the cache folder (a person's `rm -rf`) takes the file now at
   the path at its next hold; a folder removed during a hold is not covered. The kept uses of a host's unverified files (`<host_models>/<id>.unverified.json`,
   [8.7](#87-shipped-providers)) are read, changed and written back under a lock file of their own (`.lock` beside it), so two
   processes do not lose each other's use.

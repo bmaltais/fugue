@@ -174,13 +174,15 @@ public:
     // another lane may be reading, so it waits for the last run to end: `store` (the caller's hold of the store,
     // rw_lock.h) is let go first, then taken alone, once. Taken: evict(), and `evict.due` goes. Refused: nothing
     // is removed (the store may stay over its limit until the last run ends), and a store over twice its limit
-    // leaves the file `evict.due` beside the store's lock, for what decides whether another run may start.
+    // leaves the file `evict.due` beside the store's lock, for what decides whether another run may start. A store whose lock cannot
+    // be had at all (rw_lock.h, Alone::Cannot) is refused too, and leaves no marker (it would never be settled).
     // Returns the keys removed.
     QStringList evictAtRunEnd(RwLock &store);
     // What a run in an instance's lane meets before it starts (run_lane.h): the marker of a store left over its limit. With no marker: true, and
     // nothing is touched. With one: takes the store alone, once (rw_lock.h), evicts to the limit, removes the marker and lets go: true. Another
     // holds the store: false, nothing is changed, and the run waits and asks again; a marker a refused run wrote after the last run evicted
-    // is settled the same way, whatever the size now.
+    // is settled the same way, whatever the size now. A store that cannot be locked at all: the marker goes, nothing is evicted, and true
+    // (no run waits for a lock nobody can take).
     bool settleEvictDue();
     // The marker file: `<the folder holding the results folder>/evict.due`. It goes wherever the store is brought under its limit
     // (evict, clearing, garbage collection); one that stays (a refused run wrote it after the last run had evicted) is settled by

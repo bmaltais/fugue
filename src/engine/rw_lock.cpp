@@ -92,21 +92,24 @@ bool RwLock::tryShared(int waitMs) {
     return true;
 }
 
-bool RwLock::tryExclusive(int waitMs) {
+RwLock::Alone RwLock::tryAlone(int waitMs) {
     if (m_noFile) {
         if (m_state == State::Shared)
-            return false;
+            return Alone::Held;
         m_state = State::Exclusive;
-        return true;
+        return Alone::Taken;
     }
-    if (m_fd < 0 || m_state == State::Shared)
-        return false;
+    if (m_fd < 0)
+        return Alone::Cannot;
+    if (m_state == State::Shared)
+        return Alone::Held;
     if (m_state == State::Exclusive)
-        return true;
-    if (wait(LOCK_EX, waitMs) != Got::Yes) // held by another, or a lock that cannot be had: nothing is removed
-        return false;
+        return Alone::Taken;
+    const Got got = wait(LOCK_EX, waitMs);
+    if (got != Got::Yes) // held by another, or a lock that cannot be had: nothing is removed
+        return got == Got::Held ? Alone::Held : Alone::Cannot;
     m_state = State::Exclusive;
-    return true;
+    return Alone::Taken;
 }
 
 void RwLock::release() {

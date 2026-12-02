@@ -486,6 +486,30 @@ private slots:
         QVERIFY(!QFile::exists(w.cache->evictDuePath()));
     }
 
+    // A store whose lock cannot be had (here `store.lock` is a folder, which no open() takes) holds no run back (spec 10.6): it takes no
+    // run's end for a reason to leave the marker, and one already there is settled at once, with nothing evicted. A lane's run that waited
+    // for a marker nobody can settle would wait for ever.
+    void aStoreThatCannotBeLockedLeavesNoMarkerAndHoldsNoRunBack() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(3), "c", "cccccccccc");
+        QVERIFY(QDir().mkpath(RwLock::storePathFor(w.root)));
+        RwLock run(RwLock::storePathFor(w.root));
+        QVERIFY(run.tryShared()); // counts as held, guards nothing
+        QVERIFY(w.cache->evictAtRunEnd(run).isEmpty()); // what removes from the store is refused ...
+        QVERIFY(!QFile::exists(w.cache->evictDuePath())); // ... and no marker is left, though 30 bytes are over twice a limit of 12
+        QCOMPARE(w.cache->size(), qint64(30));
+        QFile marker(w.cache->evictDuePath()); // one left by an older Fugue, or by a store that could be locked then
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        QVERIFY(w.cache->settleEvictDue()); // settled: the run goes on
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        QCOMPARE(w.cache->size(), qint64(30));
+    }
+
     void aBlobTwoRecordsShareStaysWhileOneOfThemDoes() {
         World w = world(5);
         const QString blob = storeData(w, key(1), "a", "shared-ten");

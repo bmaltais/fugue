@@ -658,7 +658,14 @@ QString ResultCache::evictDuePath() const { return QFileInfo(m_root).absoluteDir
 
 QStringList ResultCache::evictAtRunEnd(RwLock &store) {
     store.release();
-    if (!store.tryExclusive()) {
+    const RwLock::Alone got = store.tryAlone();
+    if (got == RwLock::Alone::Cannot) {
+        // A lock that cannot be had says nobody can hold the store against anyone, and nobody could ever take it alone to settle a marker:
+        // no marker, and one that is there goes, or a run of a lane would wait for it for ever (spec 10.6).
+        QFile::remove(evictDuePath());
+        return {};
+    }
+    if (got == RwLock::Alone::Held) {
         if (m_options.limitBytes > 0 && size() > 2 * m_options.limitBytes) {
             QFile due(evictDuePath());
             if (QDir().mkpath(QFileInfo(due).absolutePath()) && due.open(QIODevice::WriteOnly))
@@ -676,7 +683,12 @@ bool ResultCache::settleEvictDue() {
     if (!QFile::exists(evictDuePath()))
         return true;
     RwLock alone(RwLock::storePathFor(m_root));
-    if (!alone.tryExclusive())
+    const RwLock::Alone got = alone.tryAlone();
+    if (got == RwLock::Alone::Cannot) { // the store cannot be locked: no run is held back for it, and nothing is evicted (spec 10.6)
+        QFile::remove(evictDuePath());
+        return true;
+    }
+    if (got != RwLock::Alone::Taken)
         return false;
     evict();
     QFile::remove(evictDuePath()); // whether or not it brought the store under its limit: nothing more can be evicted now

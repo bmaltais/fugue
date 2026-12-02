@@ -151,6 +151,20 @@ private slots:
         run.release();
         QVERIFY(run.state() == RwLock::State::None);
         QVERIFY(!sweeper.tryExclusive()); // nothing to hold it alone with, so it is never granted
+        QVERIFY(sweeper.tryAlone() == RwLock::Alone::Cannot); // and it says so: a later try changes nothing
+    }
+
+    // Held by another is a reason to try again; a lock that cannot be had is not. What waits for the store alone tells them apart.
+    void aRefusalSaysWhetherAnotherHoldsTheStore() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("store.lock");
+        RwLock run(path), sweeper(path);
+        QVERIFY(sweeper.tryAlone() == RwLock::Alone::Taken);
+        QVERIFY(run.tryShared() == false);
+        sweeper.release();
+        QVERIFY(run.tryShared());
+        QVERIFY(sweeper.tryAlone() == RwLock::Alone::Held);
+        QVERIFY(run.tryAlone() == RwLock::Alone::Held); // from its own share, as ever
     }
 
     // A holder opens its file once, so a folder removed between its holds (a person's rm -rf of the cache) leaves it with a file

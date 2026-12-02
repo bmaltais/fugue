@@ -460,6 +460,18 @@ private slots:
         QVERIFY(!cache.contains(sha256(bytes)));
     }
 
+    // The store's lock cannot be had at all (a folder where its file belongs): nobody can hold it against anyone, so a marker that nobody
+    // could settle must not hold a lane's run back (spec 10.6). It goes, and the run goes on.
+    void aLaneRunDoesNotWaitForAMarkerOnAStoreThatCannotBeLocked() {
+        QVERIFY(QDir().mkpath(path("cache/fugue/store.lock"))); // a folder: open() of it for writing fails
+        write(path("cache/fugue/evict.due"), "2026-12-01T00:00:00Z");
+        openHostGate();
+        const Started lane = start("stage.fugue");
+        QCOMPARE(lane.lane, QString("gx10"));
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(lane.id), QString("ok"), 45000);
+        QVERIFY(!QFile::exists(path("cache/fugue/evict.due")));
+    }
+
     // A run that waits says which run it waits for, and that is the run of its own lane (not a local run that has nothing to do with it).
     void theWaitingMessageNamesTheRunOfItsOwnLane() {
         const Started local = start("hold.fugue");
