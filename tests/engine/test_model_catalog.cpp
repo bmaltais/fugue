@@ -46,6 +46,7 @@ const QString kKlein = QStringLiteral("FLUX.2 Klein 4B");
 
 QJsonObject version(const QString &label, const QString &name, QChar hashDigit, qint64 size = 4000000000) {
     return QJsonObject{{"label", label}, {"name", name}, {"size", double(size)}, {"sha256", QString(64, hashDigit)},
+                       {"license", "Apache-2.0"}, {"license_url", "https://www.apache.org/licenses/LICENSE-2.0"},
                        {"url", QStringLiteral("https://huggingface.co/acme/klein/resolve/") + QString(40, 'a') + QLatin1Char('/') + name},
                        {"tested", QJsonObject{{"date", "2026-12-03"}, {"nodes", QJsonArray{"fugue/sample"}}}}};
 }
@@ -270,7 +271,23 @@ private slots:
         QCOMPARE(model->author, QStringLiteral("acme")); // the org of the URL
         QCOMPARE(model->source, QStringLiteral("https://huggingface.co/acme/klein"));
         QCOMPARE(catalog.find("feed:flux2-klein-4b:fp8")->memoryMb, qint64(0)); // not said: the size rule stays
+        // The license is the entry's own, so the pickers' Download rows show it, as for every other model (#65).
+        QCOMPARE(model->license, QStringLiteral("Apache-2.0"));
+        QCOMPARE(model->licenseUrl, QStringLiteral("https://www.apache.org/licenses/LICENSE-2.0"));
+        QCOMPARE(licenseLine(*model), QStringLiteral("Apache-2.0"));
         QCOMPARE(model->handle().value("hash").toString(), "sha256:" + QString(64, 'a'));
+    }
+
+    void aCuratedLicenseCanSayNoCommercialUseAndCredit() {
+        QJsonObject nc = bf16();
+        nc.insert("license", "CC-BY-NC-4.0");
+        nc.insert("commercial", false);
+        QJsonObject by = fp8();
+        by.insert("attribution", true);
+        const ModelCatalog catalog = ModelCatalog::parseFeed(familyFile(kKlein, {nc, by}), "flux2-klein-4b", "t");
+        QVERIFY2(catalog.problems().isEmpty(), qPrintable(catalog.problems().join("\n")));
+        QCOMPARE(licenseLine(*catalog.find("feed:flux2-klein-4b:bf16")), QStringLiteral("CC-BY-NC-4.0, not for commercial use"));
+        QCOMPARE(licenseLine(*catalog.find("feed:flux2-klein-4b:fp8")), QStringLiteral("Apache-2.0, credit the author"));
     }
 
     void aCuratedVersionThatCannotBeTrustedIsLeftOutAndSaidTheRestStay_data() {
@@ -292,6 +309,10 @@ private slots:
         QTest::newRow("a file nobody names") << "name" << QJsonValue("mystery.gguf") << "not one of this family";
         QTest::newRow("a parent folder") << "name" << QJsonValue("../flux-2-klein-4b.safetensors") << "plain relative";
         QTest::newRow("a label with a space") << "label" << QJsonValue("full precision") << "label";
+        QTest::newRow("no license") << "license" << QJsonValue(QJsonValue::Undefined) << "names no license";
+        QTest::newRow("a blank license") << "license" << QJsonValue("  ") << "names no license";
+        QTest::newRow("a license that is not text") << "license" << QJsonValue(7) << "names no license";
+        QTest::newRow("a license address that is not https") << "license_url" << QJsonValue("http://example.org/l") << "license_url";
         QTest::newRow("never tested") << "tested" << QJsonValue(QJsonObject()) << "no test";
         QTest::newRow("tested on no node") << "tested" << QJsonValue(QJsonObject{{"date", "2026-12-03"}, {"nodes", QJsonArray()}}) << "no test";
         QTest::newRow("tested on no day") << "tested" << QJsonValue(QJsonObject{{"date", "2026-13-40"}, {"nodes", QJsonArray{"x"}}}) << "no test";

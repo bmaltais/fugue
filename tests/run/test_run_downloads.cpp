@@ -47,7 +47,7 @@ public:
 };
 
 KnownSource known(const QString &name, qint64 size, const QString &url, const QString &hash, const QString &from = QStringLiteral("catalog")) {
-    return {name, QStringLiteral("fugue/diffusion-model"), size, QUrl(url), hash, from, {}, 0};
+    return {name, QStringLiteral("fugue/diffusion-model"), size, QUrl(url), hash, from, {}, 0, {}, {}};
 }
 
 // The lookup a test gives the service: the sources it names, the files "on this machine" by name, and the host folders.
@@ -529,6 +529,7 @@ private slots:
     void aCatalogFamilyAddsItsVersionsToTheDownloadPicker() {
         const auto version = [](const QString &label, const QString &name, QChar digit, qint64 size, qint64 memory) {
             QJsonObject v{{"label", label}, {"name", name}, {"size", double(size)}, {"sha256", QString(64, digit)},
+                          {"license", label == "Q8_0" ? "Apache-2.0 (re-published)" : "Apache-2.0"}, {"license_url", "https://www.apache.org/licenses/LICENSE-2.0"},
                           {"url", "https://huggingface.co/acme/klein/resolve/" + QString(40, 'a') + "/" + name},
                           {"tested", QJsonObject{{"date", "2026-12-03"}, {"nodes", QJsonArray{"fugue/sample"}}}}};
             if (memory > 0)
@@ -564,6 +565,13 @@ private slots:
         QVERIFY(versions.at(1).fits);  // 7392 MiB by its size, but the catalog says 5500: it fits
         QVERIFY(!versions.at(2).fits); // 4100 MiB by its size, but the catalog says 7000: it does not
         QVERIFY(versions.at(1).recommended && !versions.at(0).recommended && !versions.at(2).recommended); // the largest that fits
+        // Each version carries its license to the question, and the item says the chosen one's (#65).
+        QCOMPARE(versions.at(0).license, QStringLiteral("Apache-2.0"));
+        QCOMPARE(versions.at(2).license, QStringLiteral("Apache-2.0 (re-published)"));
+        QCOMPARE(versions.at(1).licenseUrl, QStringLiteral("https://www.apache.org/licenses/LICENSE-2.0"));
+        const QJsonObject asked = plan.toJson().value("models").toArray().first().toObject();
+        QCOMPARE(asked.value("license").toString(), QStringLiteral("Apache-2.0"));
+        QCOMPARE(asked.value("variants").toArray().at(2).toObject().value("license").toString(), QStringLiteral("Apache-2.0 (re-published)"));
     }
 
     void aRowWithOneKnownVersionHasNoPicker() {

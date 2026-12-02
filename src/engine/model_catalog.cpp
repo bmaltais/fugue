@@ -161,6 +161,10 @@ ModelCatalog ModelCatalog::parseFeed(const QByteArray &json, const QString &fami
         model.file = text(entry, "name");
         model.url = text(entry, "url");
         model.sha256 = text(entry, "sha256").toLower();
+        model.license = text(entry, "license");
+        model.licenseUrl = text(entry, "license_url");
+        model.commercial = entry.value(QLatin1String("commercial")).toBool(true);
+        model.attribution = entry.value(QLatin1String("attribution")).toBool(false);
         const QString named = QStringLiteral("%1: %2 %3").arg(what, family, model.label.isEmpty() ? QStringLiteral("a version with no label") : model.label);
         QString why;
         const QJsonObject tested = entry.value(QLatin1String("tested")).toObject();
@@ -170,6 +174,10 @@ ModelCatalog ModelCatalog::parseFeed(const QByteArray &json, const QString &fami
             why = QStringLiteral("its file name is not a plain relative path");
         else if (modelFamily(resource, model.file) != family)
             why = QStringLiteral("its file name is not one of this family's (the picker would not offer it as a version)");
+        else if (model.license.isEmpty())
+            why = QStringLiteral("it names no license (every version says the model's license, which a person reads before the download)");
+        else if (!model.licenseUrl.isEmpty() && !isAllowedSource(QUrl(model.licenseUrl)))
+            why = QStringLiteral("its license_url is not https");
         else if (!pinned.match(model.url).hasMatch())
             why = QStringLiteral("its URL is not a Hugging Face commit URL (https://huggingface.co/<org>/<repo>/resolve/<40 hex>/<file>)");
         else if (!hex.match(model.sha256).hasMatch())

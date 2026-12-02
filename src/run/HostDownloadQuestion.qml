@@ -161,6 +161,16 @@ Question {
                                                               : qsTr("The largest that fits in the memory %1 has free.").arg(line.modelData.host)
                 }
                 Label {
+                    // The licence of the version that will be downloaded (the chosen one), read before the download.
+                    objectName: "hostDownloadLicense"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: ask.look.label
+                    visible: !ask.downloading && !!line.modelData.license && line.modelData.downloadable === true
+                    text: qsTr("Licence: %1").arg(line.modelData.license + (line.modelData.license_url ? " (" + line.modelData.license_url + ")" : ""))
+                }
+                Label {
                     // Another reason a host cannot get it (no room, no cache, a source it does not allow): the plain words of the check.
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap

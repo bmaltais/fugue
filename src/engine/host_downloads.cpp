@@ -87,7 +87,7 @@ QList<KnownSource> knownModelSources(const Registry *registry) {
     const ModelCatalog catalog = ModelCatalog::load();
     for (const CatalogModel &model : catalog.all())
         list.append({model.file, model.resource, model.size, QUrl(model.url), withPrefix(model.sha256), QStringLiteral("catalog"), model.label,
-                     model.memoryMb});
+                     model.memoryMb, model.license.isEmpty() ? QString() : licenseLine(model), model.licenseUrl});
     if (registry) {
         const TemplateLibrary templates(TemplateLibrary::standardRoots(), registry);
         for (const Template &entry : templates.list())
@@ -97,7 +97,7 @@ QList<KnownSource> knownModelSources(const Registry *registry) {
                     continue;
                 list.append({model.value(QStringLiteral("name")).toString(), model.value(QStringLiteral("resource")).toString(),
                              sizeOf(model.value(QStringLiteral("size"))), QUrl(model.value(QStringLiteral("source")).toString()),
-                             withPrefix(model.value(QStringLiteral("hash")).toString()), QStringLiteral("template %1").arg(entry.title), {}, 0});
+                             withPrefix(model.value(QStringLiteral("hash")).toString()), QStringLiteral("template %1").arg(entry.title), {}, 0, {}, {}});
             }
     }
     return list;
@@ -164,6 +164,8 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
         if (!entry.sha256.isEmpty() && entry.sha256 == item.sha256) {
             own.label = entry.label;
             own.memoryMb = entry.memoryMb;
+            own.license = entry.license;
+            own.licenseUrl = entry.licenseUrl;
             break;
         }
     item.variants = {own};
@@ -187,6 +189,8 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
             variant.from = entry.from;
             variant.label = entry.label;
             variant.memoryMb = entry.memoryMb;
+            variant.license = entry.license;
+            variant.licenseUrl = entry.licenseUrl;
             others.append(variant);
         }
         std::stable_sort(others.begin(), others.end(), [](const DownloadVariant &a, const DownloadVariant &b) {
@@ -301,7 +305,8 @@ QJsonObject HostDownload::toJson() const {
     QJsonArray versions;
     for (const DownloadVariant &each : variants)
         versions.append(QJsonObject{{"label", each.label}, {"name", each.name}, {"size", double(each.size)}, {"fits", each.fits},
-                                    {"recommended", each.recommended}, {"source_host", each.source.host()}});
+                                    {"recommended", each.recommended}, {"source_host", each.source.host()}, {"license", each.license},
+                                    {"license_url", each.licenseUrl}});
     return QJsonObject{{"host", host},
                        {"model", model},
                        {"resource", resource},
@@ -325,6 +330,8 @@ QJsonObject HostDownload::toJson() const {
                        {"host_size", hostSize > 0 ? QJsonValue(double(hostSize)) : QJsonValue()},
                        {"variants", variants.size() > 1 ? versions : QJsonArray()},
                        {"variant", variant},
+                       {"license", variants.value(variant).license},
+                       {"license_url", variants.value(variant).licenseUrl},
                        {"memory_mb", memoryMb >= 0 ? QJsonValue(double(memoryMb)) : QJsonValue()}};
 }
 

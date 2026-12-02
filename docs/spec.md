@@ -2983,18 +2983,18 @@ it as a module folder and run it with no code of its own in Fugue.
   **The curated catalog (fugue-workflows #65)** is one more layer, read last and lowest: `models/<family-id>.json` of the template feed's
   current folder, else of the bundled templates (11.10), one file per model family with its **tested versions**:
   `{"family": "FLUX.2 Klein 4B", "resource": "fugue/diffusion-model", "versions": [{"label": "bf16", "name": "flux-2-klein-4b.safetensors",
-  "url": "https://huggingface.co/<org>/<repo>/resolve/<40-hex commit>/<file>", "sha256", "size", "memory_mb"?, "tested": {"date": "YYYY-MM-DD",
+  "url": "https://huggingface.co/<org>/<repo>/resolve/<40-hex commit>/<file>", "sha256", "size", "memory_mb"?, "license", "license_url"?, "commercial"?, "attribution"?, "tested": {"date": "YYYY-MM-DD",
   "nodes": ["…"]}}]}`. It is parsed at the boundary: a file whose `family` is not the one Fugue's family table gives for the file name
   (`flux2-klein-4b` is `FLUX.2 Klein 4B`) is left out whole; a version is left out, with a sentence in `problems()`, when its label is not a
   short plain word, its file name is not a plain relative path or not one of the family (the picker would not offer it), its URL is not a pinned
-  Hugging Face commit URL, its sha256 is not 64 hex digits, its size or `memory_mb` is not a whole number, it has no `tested` (a date and the
+  Hugging Face commit URL, its sha256 is not 64 hex digits, its size or `memory_mb` is not a whole number, it names no `license` (required, as the entries of the other catalogs write it; "its license is not stated" is never a state of a curated version), its `license_url` is not https, it has no `tested` (a date and the
   nodes it ran through: a version is listed only once tested), or its label or file is listed twice. Each version becomes an entry with the id
   `feed:<family-id>:<label>`, the title `<family> (<label>)`, the URL's org as author and its repository as source. The layer adds and replaces
   nothing: an entry of another layer with that id stays, and a file another layer already lists (by sha256) is not listed again. One broken file does not
   break the others, and `publishers.json` (the list of trusted publishers, checked by the repository's CI, not by Fugue) is not a model file.
   The picker of Download on run ([8.3](#83-selection), Versions) offers a family's versions through `knownModelSources`, with the catalog's
   label; a version's `memory_mb` (MiB), when given, replaces the size-and-a-fifth rule of `fitsMemory` for it. The versions also list under "Download" in
-  the pickers like any entry (the license is then "not stated": the file carries none).
+  the pickers like any entry, with their license shown before the download; the question of Download on run shows the license of the chosen version (`license`, `license_url` of the question's model).
   An entry has the file `name`, an https `url` (http only to this machine), `size`, `sha256`,
   and what a person reads before deciding: `title`, `description`, `scale`, `architecture`,
   `license` (an SPDX id), `license_url`, `commercial` (false when the license forbids it),
