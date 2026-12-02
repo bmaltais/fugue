@@ -12,15 +12,18 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <iterator>
 #include <set>
+#include <thread>
 
 #include <fcntl.h>
 #include <sys/stat.h>
 
 #include "engine/canvas_layer_ops.h"
 #include "engine/canvas_store.h"
+#include "engine/canvas_sweep.h"
 #include "engine/hash.h"
 #include "engine/paint_file.h"
 
@@ -398,6 +401,82 @@ private slots:
             QVERIFY(modified(s.blobFile(hash)) > recent);
     }
 
+    // The primitive that decides whether a file is lost: a file judged old but touched since is put back, one that is still old goes.
+    void aFileTouchedAfterItWasJudgedOldIsPutBack() {
+        QVERIFY(QDir().mkpath(m_dir.path()));
+        const QString file = m_dir.path() + "/object.png";
+        const auto write = [&](const char *bytes, qint64 ageSeconds) {
+            QFile out(file);
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            out.write(bytes);
+            out.close();
+            QVERIFY(setAge(file, ageSeconds));
+        };
+        const qint64 cutoff = QDateTime::currentMSecsSinceEpoch() - day * 1000;
+        qint64 bytes = 0;
+        write("old", 3 * day);
+        QVERIFY(removeIfStillOld(file, cutoff, &bytes) == Removal::Removed);
+        QCOMPARE(bytes, qint64(3));
+        QVERIFY(!QFileInfo::exists(file) && !QFileInfo::exists(file + ".sweep"));
+        // Judged old a moment ago, then a writer used it again: it comes back, whole, under its own name.
+        write("used again", 3 * day);
+        QVERIFY(setAge(file, 0)); // the writer's touch, after the judgement and before the removal
+        bytes = 0;
+        QVERIFY(removeIfStillOld(file, cutoff, &bytes) == Removal::Touched);
+        QCOMPARE(bytes, qint64(0));
+        QCOMPARE(QFile(file).size(), qint64(10));
+        QVERIFY(!QFileInfo::exists(file + ".sweep"));
+        QVERIFY(removeIfStillOld(m_dir.path() + "/not-there.png", cutoff, &bytes) == Removal::Gone);
+        // A link or a folder is never touched.
+        QVERIFY(QDir().mkpath(m_dir.path() + "/folder.png"));
+        QVERIFY(removeIfStillOld(m_dir.path() + "/folder.png", cutoff, &bytes) == Removal::Failed);
+        QVERIFY(QFileInfo(m_dir.path() + "/folder.png").isDir());
+    }
+
+    // Writers that reuse old pictures while sweeps run: no revision a writer made ever loses a tile (the interleavings are the machine's).
+    void sweepsRunningWhileWritersReuseOldPicturesLoseNothing() {
+        CanvasStore writer = store();
+        const Made kept = make(writer, 1);
+        std::atomic<bool> stop{false};
+        std::atomic<int> sweeps{0};
+        std::thread sweeper([&] {
+            CanvasStore other(m_dir.path());
+            while (!stop) {
+                const Result<SweepReport> done = other.sweep(day, false);
+                if (!done)
+                    qWarning("sweep failed: %s", qPrintable(done.error().message));
+                ++sweeps;
+            }
+        });
+        int landed = 0;
+        for (int i = 0; i < 12; ++i) {
+            const Made gone = make(writer, 100 + i, 256);
+            QVERIFY(writer.remove(gone.id));
+            for (const char *folder : {"blobs", "trees"})
+                for (const QString &file : filesUnder(root(), folder))
+                    if (QFileInfo(file).lastModified().toMSecsSinceEpoch() > QDateTime::currentMSecsSinceEpoch() - 5000 && !QFileInfo(file + ".sweep").exists())
+                        setAge(file, 10 * day); // what the deleted canvas left is old; the kept canvas's files are named anyway
+            // A revision made of the old pictures: its tiles are stored again before it names them.
+            const Result<TileMap> again = writer.storeLayerTiles(ramp(256, 256, 100 + i));
+            QVERIFY(again);
+            LayerRecord layer;
+            layer.name = "Reused";
+            layer.tiles = again.value();
+            const Result<Revision> added = writer.addLayerRevision(kept.id, kept.head, layer, "reuse");
+            QVERIFY(added);
+            QVERIFY2(writer.load(kept.id, added->id), qPrintable(QString("revision %1 lost a tile").arg(i)));
+            ++landed;
+        }
+        stop = true;
+        sweeper.join();
+        QCOMPARE(landed, 12);
+        QVERIFY(sweeps > 0);
+        // Everything every revision of the kept canvas names is there.
+        QMap<QString, QByteArray> all;
+        exportAll(writer, &all);
+        QCOMPARE(all.size(), 13);
+    }
+
     void aSelectionStoredAgainTouchesItsTiles() {
         CanvasStore s = store();
         const MaskPaint mask = grayBlock(512, 512, 10, 10, 100, 5);
@@ -550,9 +629,12 @@ private slots:
         QVERIFY(!refused);
         QCOMPARE(refused.error().code, QString("canvas_corrupt"));
         QCOMPARE(listing(root()), before);
-        // An empty store is nothing to sweep, not an error.
+        // An empty store is nothing to sweep, not an error, and neither is one with only the empty folders a sweep leaves.
         QTemporaryDir empty;
         QCOMPARE(CanvasStore(empty.path()).sweep(day, false)->files.size(), size_t(0));
+        QVERIFY(QDir().mkpath(empty.path() + "/blobs/ab"));
+        QVERIFY(QDir().mkpath(empty.path() + "/trees"));
+        QVERIFY(CanvasStore(empty.path()).sweep(day, false));
     }
 
     // Anything the mark cannot read stops the sweep with every file where it was.

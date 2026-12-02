@@ -87,14 +87,25 @@ QString ageText(qint64 seconds) {
     return QStringLiteral("%1s").arg(seconds);
 }
 
+// A size where sizeText (whole megabytes, at least 1 MB) says nothing for a small one: "0 B", "812 B", "11.6 KB", "9.3 MB".
+QString fileSize(qint64 bytes) {
+    if (bytes < 1000)
+        return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1000000)
+        return QStringLiteral("%1 KB").arg(double(bytes) / 1e3, 0, 'f', 1);
+    if (bytes < 1000000000)
+        return QStringLiteral("%1 MB").arg(double(bytes) / 1e6, 0, 'f', 1);
+    return QStringLiteral("%1 GB").arg(double(bytes) / 1e9, 0, 'f', 2);
+}
+
 QString canvasLine(const canvas::SweepReport &report) {
-    QString line = QStringLiteral("%1 canvas: %2 removed, %3").arg(report.dryRun ? QStringLiteral("Would clear") : QStringLiteral("Cleared")).arg(report.files.size()).arg(sizeText(report.bytes()));
+    QString line = QStringLiteral("%1 canvas: %2 removed, %3").arg(report.dryRun ? QStringLiteral("Would clear") : QStringLiteral("Cleared")).arg(report.files.size()).arg(fileSize(report.bytes()));
     if (report.young > 0)
         line += QStringLiteral(", %1 kept (newer than %2)").arg(report.young).arg(ageText(report.olderThanSeconds));
-    line += QStringLiteral("; %1 pictures in use by %2 canvases and %3 revisions").arg(report.named).arg(report.canvases).arg(report.revisions);
+    line += QStringLiteral("; %1 pictures in use (canvases read: %2, revisions: %3)").arg(report.named).arg(report.canvases).arg(report.revisions);
     if (report.dryRun)
         for (const canvas::SweptFile &file : report.files)
-            line += QStringLiteral("\n  %1  %2").arg(file.path, sizeText(file.bytes));
+            line += QStringLiteral("\n  %1  %2").arg(file.path, fileSize(file.bytes));
     return line;
 }
 

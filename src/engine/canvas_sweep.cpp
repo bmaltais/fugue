@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "engine/canvas_sweep.h"
 #include "engine/hash.h"
 
 namespace fugue::canvas {
@@ -95,14 +96,14 @@ bool endsWith(const QString &name, const char *suffix) { return name.endsWith(QL
 
 constexpr const char setAsideSuffix[] = ".sweep";
 
-enum class Removal { Removed, Touched, Gone, Failed };
+} // namespace
 
-// Removes a file that was old when it was judged, only if it still is. It is renamed aside first: a writer that reuses the object
-// touches it (storeBlob, writeOnce), and a touch of a name that is no longer there fails and makes the writer write the file
-// again, so a touch is either seen here (the file goes back) or never lost on a file that is gone.
 Removal removeIfStillOld(const QString &path, qint64 cutoffMs, qint64 *bytes) {
     const QByteArray from = QFile::encodeName(path);
     const QByteArray aside = from + setAsideSuffix;
+    const FileState seen = stateOf(path, false);
+    if (seen.kind != FileState::Regular) // a link or a folder is never renamed, let alone removed
+        return seen.kind == FileState::Missing ? Removal::Gone : Removal::Failed;
     if (::rename(from.constData(), aside.constData()) != 0)
         return errno == ENOENT ? Removal::Gone : Removal::Failed;
     const FileState state = stateOf(QFile::decodeName(aside), false);
@@ -112,8 +113,6 @@ Removal removeIfStillOld(const QString &path, qint64 cutoffMs, qint64 *bytes) {
     }
     return ::rename(aside.constData(), from.constData()) == 0 ? Removal::Touched : Removal::Failed;
 }
-
-} // namespace
 
 qint64 SweepReport::bytes() const {
     qint64 total = 0;
@@ -162,11 +161,18 @@ Result<CanvasStore::LiveObjects> CanvasStore::liveObjects() const {
         return Result<LiveObjects>(stopped(QStringLiteral("the folder %1").arg(canvasesDir)));
     case Listing::Missing: {
         // No canvas folder at all, yet pictures: the store is not what it should be (a folder lost or not mounted), and every
-        // picture would read as unused.
-        QStringList blobFolders, treeFiles;
-        const Listing blobs = listFolder(m_root + QStringLiteral("/blobs"), &blobFolders);
-        const Listing trees = listFolder(m_root + QStringLiteral("/trees"), &treeFiles);
-        if (blobs == Listing::Failed || trees == Listing::Failed || !blobFolders.isEmpty() || !treeFiles.isEmpty())
+        // picture would read as unused. (Empty blobs/<aa> folders, which a sweep leaves, are not pictures.)
+        bool pictures = false, unreadable = false;
+        QStringList treeFiles, shards;
+        unreadable = listFolder(m_root + QStringLiteral("/trees"), &treeFiles) == Listing::Failed;
+        pictures = std::any_of(treeFiles.begin(), treeFiles.end(), [](const QString &name) { return endsWith(name, ".json"); });
+        unreadable = unreadable || listFolder(m_root + QStringLiteral("/blobs"), &shards) == Listing::Failed;
+        for (const QString &shard : shards) {
+            QStringList files;
+            unreadable = unreadable || listFolder(m_root + QStringLiteral("/blobs/") + shard, &files) == Listing::Failed;
+            pictures = pictures || std::any_of(files.begin(), files.end(), [](const QString &name) { return endsWith(name, ".png"); });
+        }
+        if (unreadable || pictures)
             return Result<LiveObjects>(stopped(QStringLiteral("the folder %1 (the store has pictures but no canvases folder)").arg(canvasesDir)));
         break;
     }
