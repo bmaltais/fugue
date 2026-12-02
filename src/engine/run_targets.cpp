@@ -130,6 +130,18 @@ bool followsRunOn(const QList<Candidate> &candidates, const QString &target, con
     return true;
 }
 
+bool applyRunOn(Requirement &requirement, const QString &runOn, const QList<Candidate> &candidates) {
+    const bool placed = requirement.nodePin.isEmpty() && !runOn.isEmpty() && helperCapabilities().contains(requirement.capability) &&
+                        followsRunOn(candidates, runOn, requirement.capability);
+    if (placed) {
+        if (runOn == QLatin1String("local"))
+            requirement.runLocal = true;
+        else
+            requirement.nodePin = runOn;
+    }
+    return placed;
+}
+
 void describeCandidates(const QList<ProviderInstance> &instances, std::function<void(QList<Candidate>)> done, const MakeProvider &make) {
     struct Pending {
         int left = 0;

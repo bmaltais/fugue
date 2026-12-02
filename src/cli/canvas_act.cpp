@@ -243,9 +243,8 @@ Result<qint64> wholeNumber(const Command &command, const QString &name, qint64 l
 }
 
 void cancelBound(const RunFolder &folder, Context &context) {
-    QueueEntry entry;
-    const Queue queue(context.queueDir);
-    cancelRun(folder, queue.find(folder.id(), &entry) ? std::optional<QueueEntry>(entry) : std::nullopt, context);
+    const std::optional<LaneEntry> entry = findRun(context.queueDir, context.lockPath, folder.id());
+    cancelRun(folder, entry ? std::optional<QueueEntry>(entry->entry) : std::nullopt, context);
 }
 
 } // namespace

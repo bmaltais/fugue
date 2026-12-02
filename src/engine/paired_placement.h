@@ -24,6 +24,7 @@
 #include <functional>
 #include <optional>
 
+#include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/error.h"
 #include "engine/node_kernel.h"
@@ -41,6 +42,10 @@ bool onlyModelsMissing(const ReadinessPlan &plan);
 // What a node of `type` holding `inputs` asks a provider for, as the scheduler reads it from the type's ProviderKernel; nothing for a type
 // that has none (not a provider node). The usual PairedPlacementRequest::requirementOf.
 std::optional<Requirement> kernelRequirement(const Kernels &kernels, const NodeType &type, const Values &inputs);
+
+// The inputs a node holds before anything runs, as the scheduler's resolveInputs would give them for what is known: literals, handles
+// and lists of them, else the spec's default. A link's value and a random seed are not known yet, so they are left out, as under validate.
+Values knownInputs(const NodeType &type, const CompiledNode &node);
 
 using PairedRequirementOf = std::function<std::optional<Requirement>(const NodeType &type, const Values &inputs)>;
 

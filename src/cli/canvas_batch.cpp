@@ -112,16 +112,14 @@ canvas::BatchRunResult waitForRun(const RunFolder &folder, Context &context, con
             }
         if (g_stop.load() && !cancelling) {
             cancelling = true;
-            QueueEntry entry;
-            const Queue queue(context.queueDir);
-            cancelRun(folder, queue.find(folder.id(), &entry) ? std::optional<QueueEntry>(entry) : std::nullopt, context);
+            const std::optional<LaneEntry> entry = findRun(context.queueDir, context.lockPath, folder.id());
+            cancelRun(folder, entry ? std::optional<QueueEntry>(entry->entry) : std::nullopt, context);
         }
         // A worker that died leaves no run.done (9.8): the same look as `fugue run --wait` takes.
         if (pass % 10 == 0) {
-            Lock lock(context.lockPath);
-            endDeadRuns(context, lock);
+            endDeadRuns(context);
             const qint64 pid = qint64(folder.state().value("pid").toDouble());
-            const bool orphan = !isTerminal(folder.status()) && !Queue(context.queueDir).find(folder.id()) && !isRunWorker(pid, folder.id());
+            const bool orphan = !isTerminal(folder.status()) && !findRun(context.queueDir, context.lockPath, folder.id()) && !isRunWorker(pid, folder.id());
             orphaned = orphan ? orphaned + 1 : 0;
             if (orphaned >= 2)
                 folder.finish(RunStatus::Failed, {makeError("internal", "The run's worker is gone.")}, utcNow());

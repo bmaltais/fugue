@@ -15,9 +15,13 @@
 // the going run's events each second for its node and progress, and list the history.
 //
 // A row of `entries` (queue order, the active run first) is
-//   {run, name, workflow, status: "running"|"waiting", position (0 running, 1.. waiting),
+//   {run, name, workflow, status: "running"|"waiting", position (0 running, 1.. waiting, in the run's own lane),
+//    lane ("local", or the name of the RunPod instance or paired helper whose lane it is in, spec 9.8),
+//    held (a run of this window held back for an earlier run of its tab: no queue entry yet, always "waiting", behind its lane's rows),
 //    source: "window"|"cli", mine (a run of this window), since (ms since the epoch: when it
 //    started, or was queued), node (path id of the node going, or ""), progress (0..1, or -1)}
+// Runs of different lanes go at once, each lane one at a time: `laneCount` is how many lanes have rows now, and the panel names a row's lane
+// when it is more than one.
 // and a row of `history` (newest first)
 //   {run, name, workflow, status: "ok"|"failed"|"cancelled", seconds (or -1), ended (ms),
 //    label (the prompt, else the first output's file name, else ""), lead (the file of the first image
@@ -58,6 +62,8 @@ class RunQueue : public QObject {
     Q_PROPERTY(QVariantList history READ history NOTIFY changed)
     // Runs going and waiting, of any process.
     Q_PROPERTY(int count READ count NOTIFY changed)
+    // How many lanes (run_lane.h) have a run going or waiting.
+    Q_PROPERTY(int laneCount READ laneCount NOTIFY changed)
     // True while the Queue area that shows the rows is made: progress and the history are kept current.
     Q_PROPERTY(bool watching READ watching WRITE setWatching NOTIFY watchingChanged)
 
@@ -71,6 +77,7 @@ public:
     QVariantList entries() const { return m_entries; }
     QVariantList history() const { return m_history; }
     int count() const { return int(m_entries.size()); }
+    int laneCount() const { return m_laneCount; }
     bool watching() const { return m_watching; }
     void setWatching(bool watching);
 
@@ -96,6 +103,7 @@ signals:
 
 private:
     void schedule() { m_later.start(); }
+    void watchLanes();
 
     RunQueuePaths m_paths;
     RunService *m_service;
@@ -104,6 +112,7 @@ private:
     QTimer m_later; // coalesces a burst of changes
     QTimer m_tick;  // one second while watching: the going run's progress
     QVariantList m_entries;
+    int m_laneCount = 0;
     QVariantList m_history;
     QHash<QString, RunIdentity> m_identities; // by run id: ended runs do not change
     bool m_watching = false;

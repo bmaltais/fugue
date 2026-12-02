@@ -25,6 +25,7 @@
 #include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/queue.h"
+#include "engine/run_lane.h"
 #include "engine/run_folder.h"
 
 namespace fugue::cli {
@@ -44,9 +45,12 @@ Errors applySetOverrides(Document &document, const QStringList &overrides);
 // workflow as compiled (empty for a compiled graph), `file` the path the run is recorded under. Returns the queued run's
 // folder, or why it could not start. `notes` are warnings the run says of itself (kept in run.json, given to the worker: they end in
 // run.done's errors, each on its node). `alsoRead` are files this run may read besides the file roots (13.6): the sweep's sheet reads its cells' pictures, wherever the output folder is. The canvas batch (cli/canvas_batch.cpp) starts each picture's run this way.
+// `laneAllowed` (`fugue run` only): the run is queued in the lane of the one RunPod instance or paired helper all its nodes are placed on
+// (run_lane_choice.h), else in the local queue; every other start (canvas actions, a sweep's cells, an app) is local. The lane's name is
+// in run.json as `lane`. "Run first" goes ahead of the waiting runs of that lane.
 Result<RunFolder> startCompiledRun(const Compilation &compilation, const QJsonObject &document, const QString &file, bool first, Context &context,
                                    const QJsonObject &allowRemote = {},
-                                   const QStringList &alsoRead = {}, const Errors &notes = {});
+                                   const QStringList &alsoRead = {}, const Errors &notes = {}, bool laneAllowed = false);
 
 // `fugue runs cancel`: removes a waiting run's entry, or signals the worker.
 Reply cancelRun(const Command &command, Context &context);
@@ -59,10 +63,11 @@ Reply cancelRun(const RunFolder &folder, const std::optional<QueueEntry> &seen, 
 // the process exit code as the reply's.
 Reply runWorker(const Command &command, Context &context);
 
-// Ends, as failed, every run whose worker died (9.8): the dead entries leave the queue
-// (Queue::discardDead) and each of their runs gets its status, `ended` and run.done.
-// `lock` is the engine lock, held or not; it is left as it was.
-void endDeadRuns(const Context &context, Lock &lock);
+// Ends, as failed, every run whose worker died (9.8), in every lane (run_lane.h): the dead entries leave the queue
+// (Queue::discardDead) and each of their runs gets its status, `ended` and run.done. Each lane's lock is taken for the look and let go.
+void endDeadRuns(const Context &context);
+// The same for the one lane `lane`, whose lock `lock` the caller may hold (a worker holds its lane's for its run); it is left as it was.
+void endDeadRuns(const Context &context, const RunLane &lane, Lock &lock);
 // Removes what killed processes left of answers being written (RunFolder::livePath): ends their dead runs, and removes the live.jsonl of
 // every run that is not in the queue. Called when a window or a run's worker starts.
 void sweepLive(const Context &context);

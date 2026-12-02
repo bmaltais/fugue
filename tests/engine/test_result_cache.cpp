@@ -14,7 +14,12 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+
+#include <atomic>
+#include <thread>
 
 #include <vips/vips8>
 
@@ -23,6 +28,7 @@
 #include "engine/json.h"
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
+#include "engine/rw_lock.h"
 #include "engine/vips.h"
 
 using namespace fugue;
@@ -304,6 +310,251 @@ private slots:
         QVERIFY(!w.cache->contains(key(2)));
         QVERIFY(w.cache->contains(key(3)));
         QVERIFY(w.cache->evict().isEmpty());
+    }
+
+    void aBlobThatAppearsWhileAFileIsMovedIsTheOneWanted() {
+        World w = world();
+        ResultCache::Options options;
+        options.clock = [this] { return m_now; };
+        int moves = 0;
+        // Another run's store gets its file into blobs/ after this one looked and before it moved its own.
+        options.beforeBlobMove = [&](const QString &blob) {
+            ++moves;
+            QFile other(blob);
+            QVERIFY(other.open(QIODevice::WriteOnly));
+            other.write("same-bytes");
+        };
+        w.cache = std::make_unique<ResultCache>(w.root, options);
+        const QString path = storeData(w, key(1), "a", "same-bytes");
+        QCOMPARE(moves, 1);
+        QCOMPARE(w.cache->blobCount(), 1);
+        QCOMPARE(contents(path), QByteArray("same-bytes"));
+        QVERIFY(w.cache->lookup(key(1), UsedBy{"/w/a.fugue", "a"}, *w.hashes).has_value());
+    }
+
+    // --- eviction at a run's end (10.5, rw_lock.h) ---
+
+    void aRunAloneEvictsAtItsEnd() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        RwLock run(RwLock::storePathFor(w.root));
+        QVERIFY(run.tryShared()); // the run holds the store as it goes
+        QCOMPARE(w.cache->evictAtRunEnd(run), QStringList{key(1)});
+        QVERIFY(!run.sharedHeld() && !run.exclusiveHeld());
+        QCOMPARE(w.cache->size(), qint64(10));
+    }
+
+    void theLastOfTwoRunsToEndEvicts() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        RwLock first(RwLock::storePathFor(w.root)), second(RwLock::storePathFor(w.root));
+        QVERIFY(first.tryShared());
+        QVERIFY(second.tryShared());
+        QVERIFY(w.cache->evictAtRunEnd(first).isEmpty()); // another run is going: skipped
+        QCOMPARE(w.cache->size(), qint64(20));
+        QVERIFY(!QFile::exists(w.cache->evictDuePath())); // not yet twice the limit
+        QCOMPARE(w.cache->evictAtRunEnd(second), QStringList{key(1)});
+        QCOMPARE(w.cache->size(), qint64(10));
+    }
+
+    void aRefusedEvictionFarOverTheLimitLeavesAMarkerTheNextOneRemoves() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(3), "c", "cccccccccc");
+        RwLock first(RwLock::storePathFor(w.root)), second(RwLock::storePathFor(w.root));
+        QVERIFY(first.tryShared());
+        QVERIFY(second.tryShared());
+        QVERIFY(w.cache->evictAtRunEnd(first).isEmpty());
+        QVERIFY(QFile::exists(w.cache->evictDuePath())); // 30 bytes over a limit of 12: more than twice
+        QCOMPARE(w.cache->evictAtRunEnd(second).size(), 2);
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+    }
+
+    // Two runs that missed the same key both store it: the second write must keep the first one's use, or `cache clear --workflow` of
+    // the second would remove what the first still uses.
+    void twoRunsThatStoreTheSameKeyBothKeepTheirUse() {
+        World w = world();
+        storeData(w, key(1), "a", "same-bytes", "/w/a.fugue");
+        storeData(w, key(1), "b", "same-bytes", "/w/b.fugue"); // missed it before the first had stored
+        const std::optional<CacheEntry> entry = w.cache->entryOf(key(1));
+        QVERIFY(entry);
+        QCOMPARE(entry->usedBy.size(), 2);
+        QVERIFY(w.cache->clear("/w/b.fugue").contains(key(1)) == false); // A's use keeps it
+        QVERIFY(w.cache->contains(key(1)));
+        QCOMPARE(w.cache->clear("/w/a.fugue"), QStringList{key(1)});
+    }
+
+    // A lookup writes its use back on the record as it is when it writes, not as it read it: another run's use, added between,
+    // stays.
+    void aLookupKeepsTheUseAnotherRunAddedMeanwhile() {
+        World w = world();
+        storeData(w, key(1), "a", "same-bytes", "/w/a.fugue");
+        ResultCache::Options options;
+        options.limitBytes = ResultCache::defaultLimit;
+        options.clock = [this] { return m_now; };
+        ResultCache other(w.root, options);
+        options.beforeLookupWrite = [&](const QString &) { QVERIFY(other.lookup(key(1), UsedBy{"/w/c.fugue", "c"}, *w.hashes).has_value()); };
+        ResultCache first(w.root, options);
+        QVERIFY(first.lookup(key(1), UsedBy{"/w/b.fugue", "b"}, *w.hashes).has_value());
+        QCOMPARE(w.cache->entryOf(key(1))->usedBy.size(), 3); // a, c (written between) and b
+    }
+
+    // The drop of host files writes its tombstone before it looks for records: a lookup whose write comes after the look
+    // would put the record back. It does not keep one made with a dropped mark, as store() does.
+    void aLookupDoesNotKeepARecordDroppedBetweenItsReadAndWrite() {
+        World w = world();
+        const auto stored = w.cache->store(key(1), "fugue/fake", dataOutput(w, "a", "same-bytes"), w.nodes + "/a", UsedBy{"/w/a.fugue", "a"},
+                                           *w.hashes, {"host-file-mark"});
+        QVERIFY(stored.ok());
+        ResultCache::Options options;
+        options.clock = [this] { return m_now; };
+        options.beforeLookupWrite = [&](const QString &) { QCOMPARE(w.cache->dropMadeWith("host-file-mark").keys, QStringList{key(1)}); };
+        ResultCache looker(w.root, options);
+        QVERIFY(looker.lookup(key(1), UsedBy{"/w/b.fugue", "b"}, *w.hashes).has_value()); // served: its files were there when it looked
+        QVERIFY(!w.cache->contains(key(1)));
+    }
+
+    // Whether the record's file on disk carries the dropped flag.
+    static bool flagged(const World &w, const QString &key) {
+        return QJsonDocument::fromJson(contents(w.root + "/keys/" + key.mid(QStringLiteral("sha256:").size()) + ".json")).object().value("dropped").toBool();
+    }
+
+    // Marking a frozen record as dropped is a change of a record like any other: it waits for the record lock (records.lock), so a lookup
+    // that holds it while it reads and writes the record cannot write it back without the flag.
+    void markingAFrozenRecordDroppedWaitsForTheRecordLock() {
+        World w = world();
+        QVERIFY(w.cache->store(key(1), "fugue/fake", dataOutput(w, "a", "same-bytes"), w.nodes + "/a", UsedBy{"/w/a.fugue", "a"}, *w.hashes, {"host-file-mark"}).ok());
+        QVERIFY(w.cache->hold(key(1), Holder{"holder", "kept"}));
+        const int lock = ::open(QFile::encodeName(w.root + "/records.lock").constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        QVERIFY(lock >= 0);
+        QCOMPARE(::flock(lock, LOCK_EX), 0); // as a lookup holds it between its read and its write
+        std::atomic<bool> ended{false};
+        ResultCache::Dropped dropped;
+        std::thread drop([&] {
+            ResultCache::Options options;
+            options.clock = [this] { return m_now; };
+            ResultCache other(w.root, options);
+            dropped = other.dropMadeWith("host-file-mark");
+            ended = true;
+        });
+        struct Finish { // a failed check below must not leave the thread running (std::terminate) or the lock held
+            std::thread &thread;
+            int lock;
+            ~Finish() {
+                ::flock(lock, LOCK_UN);
+                if (thread.joinable())
+                    thread.join();
+                ::close(lock);
+            }
+        } finish{drop, lock};
+        QTest::qWait(200); // a state that must stay: the drop is waiting
+        QVERIFY(!ended.load());
+        QVERIFY(!flagged(w, key(1)));
+        ::flock(lock, LOCK_UN);
+        drop.join();
+        QCOMPARE(dropped.frozenKept, 1);
+        QVERIFY(flagged(w, key(1)));
+    }
+
+    // The marker of an eviction left for later goes wherever the store is brought under its limit: an eviction (the cleaning of
+    // 10.6 calls it), a clear, garbage collection; and stays while the store is over.
+    void theEvictionMarkerGoesWhereverTheStoreComesUnderItsLimit() {
+        World w = world(12);
+        const auto mark = [&] {
+            QFile due(w.cache->evictDuePath());
+            QVERIFY(due.open(QIODevice::WriteOnly));
+            due.write("x");
+        };
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        mark();
+        w.cache->collectGarbage(); // nothing removed: still over
+        QVERIFY(QFile::exists(w.cache->evictDuePath()));
+        QCOMPARE(w.cache->evict(), QStringList{key(1)}); // brought under the limit
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        mark();
+        QVERIFY(w.cache->evict().isEmpty()); // already under it: a marker a refused run left behind goes too
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        mark();
+        w.cache->clearMatching({}, false); // a clear of all
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        // A dry run changes nothing.
+        storeData(w, key(3), "c", "cccccccccc");
+        mark();
+        w.cache->clearMatching({}, true);
+        QVERIFY(QFile::exists(w.cache->evictDuePath()));
+    }
+
+    // A lane's run that is to start meets the marker: it evicts once and alone and removes it, or, with another run holding the store, is
+    // held back and changes nothing. With no marker it asks nothing of the lock at all.
+    void aRunThatMeetsTheEvictionMarkerSettlesItOrWaits() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        RwLock other(RwLock::storePathFor(w.root));
+        QVERIFY(other.tryShared()); // a run of another lane goes
+        QVERIFY(w.cache->settleEvictDue()); // no marker: nothing to do, the other run is no hindrance
+        QCOMPARE(w.cache->size(), qint64(20));
+        QFile marker(w.cache->evictDuePath());
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        QVERIFY(!w.cache->settleEvictDue()); // held back
+        QCOMPARE(w.cache->size(), qint64(20));
+        QVERIFY(QFile::exists(w.cache->evictDuePath()));
+        other.release();
+        QVERIFY(w.cache->settleEvictDue());
+        QCOMPARE(w.cache->size(), qint64(10));
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        // A marker a refused run wrote after the last run evicted (the store fits): settled all the same.
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        QVERIFY(w.cache->settleEvictDue());
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        RwLock probe(RwLock::storePathFor(w.root));
+        QVERIFY(probe.tryExclusive()); // the store was let go
+        probe.release();
+        // Frozen results keep the store over its limit however it is evicted: nothing more can go, so the marker goes all the same
+        // (a run that waited for it would otherwise wait for good).
+        storeData(w, key(5), "e", "eeeeeeeeeeeeeeee");
+        QVERIFY(w.cache->hold(key(5), Holder{"holder", "kept"}));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        QVERIFY(w.cache->settleEvictDue());
+        QVERIFY(w.cache->size() > 12);
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+    }
+
+    // A store whose lock cannot be had (here `store.lock` is a folder, which no open() takes) holds no run back (spec 10.6): it takes no
+    // run's end for a reason to leave the marker, and one already there is settled at once, with nothing evicted. A lane's run that waited
+    // for a marker nobody can settle would wait for ever.
+    void aStoreThatCannotBeLockedLeavesNoMarkerAndHoldsNoRunBack() {
+        World w = world(12);
+        storeData(w, key(1), "a", "aaaaaaaaaa");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(2), "b", "bbbbbbbbbb");
+        m_now = m_now.addSecs(1);
+        storeData(w, key(3), "c", "cccccccccc");
+        QVERIFY(QDir().mkpath(RwLock::storePathFor(w.root)));
+        RwLock run(RwLock::storePathFor(w.root));
+        QVERIFY(run.tryShared()); // counts as held, guards nothing
+        QVERIFY(w.cache->evictAtRunEnd(run).isEmpty()); // what removes from the store is refused ...
+        QVERIFY(!QFile::exists(w.cache->evictDuePath())); // ... and no marker is left, though 30 bytes are over twice a limit of 12
+        QCOMPARE(w.cache->size(), qint64(30));
+        QFile marker(w.cache->evictDuePath()); // one left by an older Fugue, or by a store that could be locked then
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        QVERIFY(w.cache->settleEvictDue()); // settled: the run goes on
+        QVERIFY(!QFile::exists(w.cache->evictDuePath()));
+        QCOMPARE(w.cache->size(), qint64(30));
     }
 
     void aBlobTwoRecordsShareStaysWhileOneOfThemDoes() {

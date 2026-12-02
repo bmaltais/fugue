@@ -13,6 +13,7 @@
 #include "cli/compile_step.h"
 #include "cli/process.h"
 #include "engine/queue.h"
+#include "engine/run_lane.h"
 #include "cli/run_text.h"
 #include "cli/runs.h"
 #include "engine/compiler.h"
@@ -48,13 +49,6 @@ Reply loadFailed(const Errors &errors) {
 
 Result<RunFolder> openRun(const Command &command, Context &context) {
     return RunFolder::open(context.runsRoot, command.positionals.at(0));
-}
-
-// A run whose worker died is ended before it is shown, so it does not read as running
-// for ever.
-void endDeadRuns(const Context &context) {
-    Lock lock(context.lockPath);
-    endDeadRuns(context, lock);
 }
 
 // Per-node state from the events (9.4).
@@ -280,10 +274,14 @@ Reply runsList(const Command &, Context &context) {
     endDeadRuns(context);
     QJsonArray runs;
     QStringList lines;
-    QMap<QString, int> positions; // 0 is the run that is going, then the waiting ones in order
-    const QList<QueueEntry> queued = Queue(context.queueDir).entries();
-    for (int i = 0; i < queued.size(); ++i)
-        positions.insert(queued.at(i).run, i);
+    // 0 is the run that is going, then the waiting ones in order, in each lane's own queue (run_lane.h); the lane's name goes with it.
+    QMap<QString, int> positions;
+    QMap<QString, QString> laneOf;
+    QMap<QString, int> next;
+    for (const LaneEntry &queued : allEntries(context.queueDir, context.lockPath)) {
+        positions.insert(queued.entry.run, next[queued.lane.id]++);
+        laneOf.insert(queued.entry.run, queued.lane.name());
+    }
     const QStringList ids = QDir(context.runsRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
     for (const QString &id : ids) {
         const Result<RunFolder> folder = RunFolder::open(context.runsRoot, id);
@@ -295,8 +293,10 @@ Reply runsList(const Command &, Context &context) {
         for (const char *key : {"workflow", "started", "ended"})
             if (state.contains(key))
                 run.insert(key, state.value(key));
-        if (positions.contains(id) && !isTerminal(status))
+        if (positions.contains(id) && !isTerminal(status)) {
             run.insert("position", positions.value(id));
+            run.insert("lane", laneOf.value(id));
+        }
         runs.append(run);
         lines << QStringLiteral("%1  %2").arg(id, run.value("status").toString());
     }

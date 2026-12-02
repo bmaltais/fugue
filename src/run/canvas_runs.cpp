@@ -563,7 +563,7 @@ void CanvasRuns::setClockSource(RunClock::Now now) {
 
 // The pill's clock moves once a second while a run goes; the timer rests when none does.
 void CanvasRuns::tickClock() {
-    if (m_active.isEmpty())
+    if (m_going.isEmpty())
         m_clockTimer.stop();
     if (m_tabs.value(m_shownTab).clock.running()) {
         emit clockChanged();
@@ -617,6 +617,10 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
     request.entered = m_canvas->scopePath();
     request.first = first;
     request.noPictures = noPictures();
+    // A run of a tab may go in the lane of one RunPod instance or paired helper, beside a run of this computer (spec 9.2); two runs of
+    // one tab never go at once, whatever their lanes (the key of the tab: RunRequest::serial). Batch and Continue are runs of the tab.
+    request.lanes = true;
+    request.serial = tab;
     const QString id = m_service->start(request);
     // The seeds this run was sent: a Continue holds them (an Increment seed is no output and no `auto`), and the check after a
     // Continue uses its answers.
@@ -633,9 +637,9 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
     m_checkFromEdit = false;
     m_tabOf.insert(id, tab);
     if (first) {
-        // After the run going and the ones already started ahead, as the queue sorts them.
-        int at = m_active.isEmpty() ? 0 : 1;
-        while (at < m_order.size() && m_first.contains(m_order.at(at)))
+        // After the runs going and the ones already started ahead, as the queue sorts them.
+        int at = 0;
+        while (at < m_order.size() && (goingOf(m_order.at(at)) || m_first.contains(m_order.at(at))))
             ++at;
         m_order.insert(at, id);
         m_first.insert(id);
@@ -672,11 +676,52 @@ QString CanvasRuns::startOne(const QString &tab, const QString &target, bool fir
     return id;
 }
 
+// The shown tab's run: the one going, else the last of its waiting ones. A tab with no run of its own cancels the first run going in the
+// window, else the last waiting one (what the pill shows).
 void CanvasRuns::cancel() {
-    if (!m_active.isEmpty())
-        m_service->cancel(m_active);
+    if (const Going *mine = goingOfTab(m_shownTab)) {
+        m_service->cancel(mine->run);
+        return;
+    }
+    for (auto it = m_order.crbegin(); it != m_order.crend(); ++it)
+        if (m_tabOf.value(*it) == m_shownTab) {
+            m_service->cancel(*it);
+            return;
+        }
+    if (!m_going.isEmpty())
+        m_service->cancel(m_going.first().run);
     else if (!m_order.isEmpty())
         m_service->cancel(m_order.last());
+}
+
+CanvasRuns::Going *CanvasRuns::goingOf(const QString &run) {
+    for (Going &each : m_going)
+        if (each.run == run)
+            return &each;
+    return nullptr;
+}
+
+const CanvasRuns::Going *CanvasRuns::goingOfTab(const QString &tab) const {
+    for (const Going &each : m_going)
+        if (each.tab == tab)
+            return &each;
+    return nullptr;
+}
+
+bool CanvasRuns::hasRuns(const QString &tab) const {
+    return std::any_of(m_order.cbegin(), m_order.cend(), [&](const QString &run) { return m_tabOf.value(run) == tab; });
+}
+
+const CanvasRuns::Going *CanvasRuns::pillRun() const {
+    if (const Going *mine = goingOfTab(m_shownTab))
+        return mine;
+    if (hasRuns(m_shownTab) || m_going.isEmpty())
+        return nullptr;
+    return &m_going.first();
+}
+
+int CanvasRuns::otherRuns() const {
+    return int(std::count_if(m_order.cbegin(), m_order.cend(), [&](const QString &run) { return m_tabOf.value(run) != m_shownTab; }));
 }
 
 void CanvasRuns::setContext() {
@@ -1043,6 +1088,9 @@ void CanvasRuns::showTab() {
     emit gpuMemoryChanged();
     emit runTimeChanged();
     emit clockChanged();
+    // The pill is of the shown tab's run: what it reads (running, the other runs, the node, the progress) is another's now.
+    emit changed();
+    emit progressChanged();
     noteWaiting();
     noteTabStates();
     scheduleCheck(false);
@@ -1094,7 +1142,13 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
     const QString path = event.value("node").toString();
 
     if (kind == QLatin1String("run.started")) {
-        m_active = run;
+        if (!goingOf(run) && m_order.contains(run)) { // a run shown again from its folder (replay) is not going
+            Going started;
+            started.run = run;
+            started.tab = tab;
+            m_going.append(started);
+            emit progressChanged();
+        }
         // The time a run took counts from here, so a wait in the queue is not in it. A run shown again from its folder (replay)
         // is not one of the window's: it has no clock.
         if (m_order.contains(run)) {
@@ -1127,7 +1181,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         return;
     }
     // The answer a text node writes (#837). What ends it (the node's end, the run's) is one of the events below, which show the node again.
-    if (kind != QLatin1String("run.done") || run == m_active) // not a queued run that was cancelled
+    if (kind != QLatin1String("run.done") || goingOf(run)) // not a queued run that was cancelled
         runs.writing.take(event);
     if (kind == QLatin1String("node.text")) {
         if (tab == m_shownTab)
@@ -1223,14 +1277,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         if (m_endedTabOf.size() >= 32)
             m_endedTabOf.clear();
         m_endedTabOf.insert(run, m_tabOf.take(run));
-        if (m_active == run) {
-            m_active.clear();
-            m_activeNode.clear();
-            m_activeNodePath.clear();
-            m_activeProgress = -1;
-            m_activeMessage.clear();
-            m_activeItem = -1;
-            m_activeItems = 0;
+        if (goingOf(run)) {
+            m_going.removeIf([&](const Going &each) { return each.run == run; });
             emit progressChanged();
         }
         setContext();
@@ -1261,12 +1309,13 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             if (event.contains("items") && (top == path || m_nodeInfo.value(top).resultFrom == path) && takeItems(view, top, kind, event))
                 show(tab, top);
         }
-        if (path == m_activeNodePath) {
-            m_activeProgress = event.value("value").toDouble();
-            m_activeMessage = event.value("message").toString();
+        // This run's own record, by its id: another run going at once may be on a node of the same path id.
+        if (Going *going = goingOf(run); going && path == going->nodePath) {
+            going->progress = event.value("value").toDouble();
+            going->message = event.value("message").toString();
             if (event.contains("items") && event.value("items").toInt() >= 2) {
-                m_activeItem = event.value("item").toInt(-1);
-                m_activeItems = event.value("items").toInt();
+                going->item = event.value("item").toInt(-1);
+                going->items = event.value("items").toInt();
             }
         }
         if (!m_progressTimer.isActive())
@@ -1277,12 +1326,14 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
     if (!known.contains(kind))
         return;
     if (kind == QLatin1String("node.running")) {
-        m_activeNodePath = path;
-        m_activeNode = nodeTitle(tab, path);
-        m_activeProgress = -1;
-        m_activeMessage.clear();
-        m_activeItem = -1;
-        m_activeItems = 0;
+        if (Going *going = goingOf(run)) {
+            going->nodePath = path;
+            going->node = nodeTitle(tab, path);
+            going->progress = -1;
+            going->message.clear();
+            going->item = -1;
+            going->items = 0;
+        }
         emit progressChanged();
     } else if (kind == QLatin1String("node.error")) {
         const Error error = Error::fromJson(event.value("error").toObject());

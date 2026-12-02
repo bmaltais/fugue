@@ -224,7 +224,7 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
     // The window's Shortcut list (activeKeys) is made again on `changed` only: a body that flips the paste on changes nothing else.
     QObject::connect(&window, &WindowView::changed, &commands, &CommandRegistry::changed);
     commands.setHandler(QStringLiteral("run.cancel"), [&window, &view, &runs] {
-        if (cancelIsTheApps(window.facts(), runs.running(), view.status()))
+        if (cancelIsTheApps(window.facts(), runs.anyRunning(), view.status()))
             view.cancel();
         else
             runs.cancel();

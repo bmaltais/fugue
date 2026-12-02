@@ -59,6 +59,8 @@ public:
     }
 
     bool listen() { return m_server.listen(QHostAddress::LocalHost, 0); }
+    // On an address of this computer other than the loopback (a fake paired host that the code under test takes for another machine).
+    bool listenOn(const QHostAddress &address) { return m_server.listen(address, 0); }
     // Listens on a Unix socket at `path` instead (the ssh tunnel's end, tests/engine/test_ssh_session.cpp). It is the same server: the
     // handlers and the recorded requests are shared.
     bool listenLocal(const QString &path) {

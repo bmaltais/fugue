@@ -2382,3 +2382,14 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Why: a swap is never silent, and it is known before Generate. No Undo: the run's copy has the file, nothing is edited.
 - Rules met: Words (the file and the tier), Primary (no control added), Stable layout (the line the bar has).
 - Not checked by a person: right to left, and a real read of several GB.
+
+### 2026-12-01 Runs of two tabs at once: the pill, Cancel and the Queue area name a lane (#849 slice 3; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: the run pill (`runPillText`, `runPillCount`), the toolbar's Cancel (`runCancelButton`) and the Queue area's rows (`queueDetail`). No control added.
+- Old: one run went at a time, so the pill, Cancel and the Queue area were of "the" run.
+- New: a tab whose nodes are all on one RunPod instance or paired helper runs beside another tab's run on this computer. The pill and Cancel are of the shown tab's run; a tab with no run shows the first one going; a tab whose runs only wait says "Waiting for the GPU". The pill's count says "3 runs" once runs of other tabs are going or waiting, "1 of 3" for one tab's batch as before. In the Queue area each lane is numbered by itself, and when more than one lane has a row each row's second line begins with its lane ("This computer · Waiting, from the window", "gx10 · Sampler 40% · from the window").
+- Also: a run held back for an earlier run of its tab (two lanes) has no queue entry, but the Queue area lists it as waiting behind its lane's rows, its second line "After this tab's run, from the window", with Cancel and Move to the front working on it.
+- Why: the shown tab's run is the one a person looks at and means by Cancel (Fitts: no new control to reach); the lane is named only when it is news, so the usual single-lane window reads as before.
+- Also (a bug the right-to-left picture showed, older than this change): the Queue area's rows were placed by absolute `x`, so in a mirrored window the buttons lay over the name and the spinner. They are anchored now (`mark`, the text, the time, the buttons, the progress line; the history rows too), so the whole row mirrors, the progress line growing from the start edge.
+- Rules met: Primary (nothing added), Words (the lane's name is the instance's own), Stable layout (the pill grows by its count only), Right to left (the rows mirror; the lane leads the line as the node does).
+- Not checked by a person: a real remote run beside a local one, and the pictures on a real display. Pictures (dark, light, right to left, a run here and a run on the helper going) are in `~/.cache/fugue-verify/2026-12-01-run-lanes/pictures/` (not kept in the repository).

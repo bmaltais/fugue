@@ -14,6 +14,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <QUuid>
 
 #include <QPointer>
 
@@ -44,7 +45,10 @@
 #include "cli/compile_step.h"
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
+#include "engine/run_lane.h"
+#include "engine/run_lane_choice.h"
 #include "engine/run_targets.h"
+#include "engine/rw_lock.h"
 #include "engine/scheduler.h"
 
 namespace fugue {
@@ -90,8 +94,9 @@ QJsonObject thumbnailOf(const QJsonObject &handle, const QString &dir) {
         const QImage image = reader.read();
         if (image.isNull() || !QDir().mkpath(dir))
             return {};
-        // Written under another name and renamed, so a reader never sees half a file.
-        const QString part = file + QStringLiteral(".part");
+        // Written under a name of its own and renamed, so a reader never sees half a file, and two threads that make the same
+        // thumbnail (each lane has its own) never write one file.
+        const QString part = file + QLatin1Char('.') + QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".part");
         if (!image.save(part, "PNG") || !QFile::rename(part, file)) {
             QFile::remove(part);
             if (!QFileInfo::exists(file))
@@ -130,6 +135,8 @@ bool isImage(const QJsonValue &value) {
 
 } // namespace
 
+QJsonObject runThumbnailOf(const QJsonObject &handle, const QString &dir) { return thumbnailOf(handle, dir); }
+
 // Lives on the run thread; every method runs there.
 class RunThread : public QObject {
     Q_OBJECT
@@ -141,7 +148,13 @@ class RunThread : public QObject {
     };
 
 public:
-    explicit RunThread(RunSetup setup) : m_setup(std::move(setup)) { m_gate->owner = this; }
+    // `instance` empty: the local lane's thread; else the thread of that instance's lane (run_lane.h), which is given runs that have been
+    // through the local thread's questions (startInLane) and never checks.
+    explicit RunThread(RunSetup setup, QString instance = {}) : m_setup(std::move(setup)), m_instance(std::move(instance)) {
+        m_gate->owner = this;
+        // What ends a run of this thread's own frees its tab's next run (a run of another lane tells the local thread through noteEvent).
+        connect(this, &RunThread::event, this, &RunThread::noteEvent, Qt::DirectConnection);
+    }
 
     ~RunThread() override { closeGate(); }
 
@@ -151,9 +164,11 @@ public:
     }
 
     void init() {
+        const bool local = m_instance.isEmpty();
         if (m_setup.addNodeTypes) {
             m_setup.addNodeTypes(m_context.registry);
-            m_setup.addNodeTypes(m_compileRegistry);
+            if (local) // a lane thread never compiles
+                m_setup.addNodeTypes(m_compileRegistry);
         }
         if (m_setup.addKernels)
             m_setup.addKernels(m_context.kernels);
@@ -166,9 +181,12 @@ public:
             m_context, m_setup.cacheRoot.isEmpty() ? ResultCache::defaultRoot() : m_setup.cacheRoot,
             m_setup.hashesPath.isEmpty() ? FileHashes::defaultPath() : m_setup.hashesPath);
         m_process->environment.models = &m_models;
-        cli::sweepLive(m_context);
+        m_lane = local ? localLane(m_context.queueDir, m_context.lockPath) : instanceLane(m_instance, m_context.queueDir, m_context.lockPath);
+        if (local)
+            cli::sweepLive(m_context); // every lane's: the local thread is made first and lives as long as the window
         m_thumbnails = m_setup.thumbnailDir.isEmpty() ? thumbnailsDir() : m_setup.thumbnailDir;
-        m_lock = std::make_unique<Lock>(m_context.lockPath, Queue::crossRootLockFor(m_context.lockPath));
+        m_lock = std::make_unique<Lock>(m_lane.lockPath, m_lane.crossRootLock);
+        m_store = std::make_unique<RwLock>(RwLock::storePathFor(m_process->cache.root()));
         m_poll = new QTimer(this);
         m_poll->setInterval(50);
         connect(m_poll, &QTimer::timeout, this, &RunThread::poll);
@@ -199,12 +217,18 @@ public:
         for (const Parked &parked : std::as_const(m_parked))
             emit event(parked.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
         m_parked.clear();
+        for (const Deferred &deferred : std::as_const(m_deferred)) // held back for an earlier run of their tab: never queued
+            emit event(deferred.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+        m_deferred.clear();
         for (const Waiting &waiting : std::as_const(m_waiting))
             if (queue().remove(waiting.folder.id()))
                 waiting.folder.finish(RunStatus::Cancelled, {}, now());
         m_waiting.clear();
+        if (m_setup.duringShutdown)
+            m_setup.duringShutdown();
         if (m_active)
             endActiveRun();
+        m_store.reset();
         m_lock.reset();
     }
 
@@ -229,6 +253,7 @@ public:
             m_process->hashes.save();
         }
         queue().remove(m_activeId);
+        m_process->cache.evictAtRunEnd(*m_store); // as the run's end does (begin)
     }
 
     // On the run thread once its event loop has ended (QThread::finished), so no check is
@@ -239,10 +264,26 @@ public:
         m_process.reset();
     }
 
+    // The runs of one tab (RunRequest::serial), in the order they were started: where each is (its lane, once it is known) until it ends.
+    struct Flight {
+        QString id;
+        QString serial;
+        bool classified = false;
+        QString lane; // the instance whose lane it is in; empty: the local lane
+    };
+    struct Deferred {
+        QString id;
+        RunRequest request;
+        Compilation compilation;
+        QString lane;
+    };
+
     // `consented`: the person has said yes to what the run sends off this machine (answerRemote), so it is not asked again.
     void start(const QString &id, const RunRequest &request, bool consented = false) {
+        Q_ASSERT(m_lane.isLocal()); // a lane thread is given runs that went through all this (startInLane)
         if (m_quitting)
             return;
+        noteArrival(id, request);
         // checkGraph waits on providers with an event loop of its own, which delivers what is
         // queued here meanwhile: a start then waits for the check to end (compiling would
         // replace the providers the check is using), which it ends at once. A check waits
@@ -264,6 +305,131 @@ public:
             if (m_quitting || consent != Consent::Go)
                 return; // asked (it waits), or the check was cut short (it is started again first), or the window is closing
         }
+        admit(id, request, compilation);
+    }
+
+    // --- lanes (spec 9.2, 9.8) ---
+
+    // How the local thread hands a run to a lane's thread (made by the window's RunService, on its own thread): the lane's instance and
+    // what is to be done there. Set before the thread starts.
+    std::function<void(const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver)> m_handOver;
+
+    // The run has been through its questions. Which lane it goes in (the CLI's classifier, asked now and never again: a run is in one
+    // lane for its whole life), and whether an earlier run of its tab holds it back; then it is queued, here or in its lane.
+    void admit(const QString &id, const RunRequest &request, const Compilation &compilation) {
+        QString lane;
+        if (request.lanes && !request.live)
+            lane = laneInstanceFor(compilation.value(), m_compileRegistry, m_context.kernels, cli::registeredInstances(m_compileRegistry));
+        if (Flight *flight = flightOf(id)) {
+            flight->classified = true;
+            flight->lane = lane;
+        }
+        m_deferred.append(Deferred{id, request, compilation, lane});
+        releaseDeferred();
+        // Still held back for an earlier run of its tab: it has no queue entry, so the window is told, for its Queue area.
+        for (const Deferred &held : std::as_const(m_deferred))
+            if (held.id == id)
+                emit event(id, {{"event", "run.held"}, {"workflow", request.workflow}, {"lane", lane}});
+    }
+
+    // "Run first" of a run that is held back: it goes ahead of the waiting runs of its lane once it is let go.
+    void runFirst(const QString &id) {
+        for (Deferred &held : m_deferred)
+            if (held.id == id)
+                held.request.first = true;
+    }
+
+    // Every deferred run that no earlier run of its tab holds back goes, in the order the runs were started.
+    void releaseDeferred() {
+        for (bool again = true; again && !m_quitting;) {
+            again = false;
+            int best = -1, bestAt = 0;
+            for (int i = 0; i < m_deferred.size(); ++i) {
+                const int at = flightIndex(m_deferred.at(i).id);
+                if (at >= 0 && blocked(at))
+                    continue;
+                if (best < 0 || at < bestAt) {
+                    best = i;
+                    bestAt = at;
+                }
+            }
+            if (best < 0)
+                break;
+            const Deferred ready = m_deferred.takeAt(best);
+            go(ready);
+            again = !m_deferred.isEmpty();
+        }
+    }
+
+    void go(const Deferred &run) {
+        const Errors notes = m_notes.take(run.id);
+        if (run.lane.isEmpty()) {
+            enqueue(run.id, run.request, run.compilation, notes);
+            return;
+        }
+        if (!m_handOver) {
+            emit event(run.id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Failed)},
+                                {"errors", toJson(Errors{makeError("internal", "There is no lane for this run.")})}});
+            return;
+        }
+        m_handOver(run.id, run.lane, [id = run.id, request = run.request, compilation = run.compilation, notes](RunThread *lane) {
+            lane->startInLane(id, request, compilation, notes);
+        });
+    }
+
+    // A lane's thread is given the run: the same steps as a local one's, in the lane's queue and under its lock.
+    void startInLane(const QString &id, const RunRequest &request, const Compilation &compilation, const Errors &notes) {
+        Q_ASSERT(!m_lane.isLocal());
+        if (m_quitting) {
+            emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+            return;
+        }
+        enqueue(id, request, compilation, notes);
+    }
+
+    void noteArrival(const QString &id, const RunRequest &request) {
+        if (request.serial.isEmpty() || flightIndex(id) >= 0)
+            return;
+        Flight flight;
+        flight.id = id;
+        flight.serial = request.serial;
+        m_flights.append(flight);
+    }
+    int flightIndex(const QString &id) const {
+        for (int i = 0; i < m_flights.size(); ++i)
+            if (m_flights.at(i).id == id)
+                return i;
+        return -1;
+    }
+    Flight *flightOf(const QString &id) {
+        const int at = flightIndex(id);
+        return at < 0 ? nullptr : &m_flights[at];
+    }
+    // Whether an earlier run of the same tab is in another lane, or not placed in one yet: then this one waits for it to end. A run with
+    // no tab (a canvas action) is never held back.
+    bool blocked(int at) const {
+        const Flight &run = m_flights.at(at);
+        for (int i = 0; i < at; ++i) {
+            const Flight &before = m_flights.at(i);
+            if (before.serial == run.serial && (!before.classified || before.lane != run.lane))
+                return true;
+        }
+        return false;
+    }
+    // Any run's end, this thread's or a lane's (RunService connects the lane threads' events here): its tab's next run may go.
+    void noteEvent(const QString &run, const QJsonObject &event) {
+        if (event.value("event").toString() != QLatin1String("run.done"))
+            return;
+        const int at = flightIndex(run);
+        if (at < 0)
+            return;
+        m_flights.removeAt(at);
+        if (!m_deferred.isEmpty() && !m_quitting)
+            QTimer::singleShot(0, this, [this] { releaseDeferred(); });
+    }
+
+    // A run's folder and its entry in its lane's queue, then it waits for its turn (poll). `notes`: what it says of itself when it starts.
+    void enqueue(const QString &id, const RunRequest &request, const Compilation &compilation, const Errors &notes) {
         const Result<RunFolder> folder = RunFolder::create(m_context.runsRoot, id);
         if (!folder) {
             emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Failed)},
@@ -276,8 +442,8 @@ public:
         written += folder->writeWorkflow(request.document.toJson());
         if (m_setup.roots)
             written += folder->writeRoots(*m_setup.roots);
-        if (!hasErrors(written) && !queue().enqueueForThisProcess(id, request.workflow, request.first))
-            written << makeError("internal", "The run queue could not be written.", "Check " + m_context.queueDir);
+        if (!hasErrors(written) && (!ensureLane(m_lane) || !queue().enqueueForThisProcess(id, request.workflow, request.first)))
+            written << makeError("internal", "The run queue could not be written.", "Check " + m_lane.queueDir);
         if (hasErrors(written)) {
             queue().remove(id);
             emit event(id, folder->finish(RunStatus::Failed, written, now()));
@@ -289,7 +455,7 @@ public:
         waiting.options.workflow = request.workflow;
         waiting.options.document = request.document.toJson();
         waiting.options.roots = m_setup.roots;
-        waiting.options.warnings = compilation.problems() + m_notes.take(id);
+        waiting.options.warnings = compilation.problems() + notes;
         m_waiting.append(waiting);
         m_poll->start();
         poll();
@@ -303,6 +469,7 @@ public:
     // question instead of asking again. Again: another start or a run's turn cut the check short, so the request goes back to
     // the front of the parked ones and is checked again; it is never queued unasked.
     Consent askRemote(const QString &id, const RunRequest &request, const CompiledGraph &graph) {
+        Q_ASSERT(m_lane.isLocal()); // a lane thread never checks
         const QList<ProviderInstance> instances = cli::registeredInstances(m_compileRegistry);
         // A node a person placed (a pin, or the workflow's Run on) is checked too: a target that is gone refuses the run here, before it queues (#405).
         // A live preview never waits for it: a target that is down fails the run at its node, with the reason.
@@ -462,6 +629,8 @@ public:
     }
 
     QString consentPath() const { return m_setup.consentPath.isEmpty() ? RemoteConsent::defaultPath() : m_setup.consentPath; }
+
+    int deferredRuns() const { return int(m_deferred.size()); }
 
     // How many runs wait on an off-machine question now (tests: every run has joined before the answer).
     int askedRuns() const {
@@ -857,6 +1026,13 @@ public:
                 return;
             }
         }
+        for (int i = 0; i < m_deferred.size(); ++i) { // held back for an earlier run of its tab: it was never queued
+            if (m_deferred.at(i).id == id) {
+                m_deferred.removeAt(i);
+                emit event(id, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+                return;
+            }
+        }
         if (m_active && m_activeId == id) {
             m_active->cancel();
             return;
@@ -930,6 +1106,9 @@ public:
     void reloadNodeTypes() { m_typesWanted.fetch_add(1); }
 
     void check(const RunRequest &request, int ticket) {
+        Q_ASSERT(m_lane.isLocal()); // a lane thread never checks
+        if (!m_lane.isLocal())
+            return;
         m_check = request;
         m_checkTicket = ticket;
         if (!m_active && !m_checking)
@@ -953,7 +1132,7 @@ private:
         QSet<QString> noPictures; // path ids whose thumbnails are not made (RunRequest::noPictures)
     };
 
-    Queue queue() const { return Queue(m_context.queueDir); }
+    Queue queue() const { return m_lane.queue(); }
 
     // The nodes of a waiting run whose type is gone, is at another version than it was compiled
     // to, or comes from a pack that is not trusted at the version installed now (6.7): a pack
@@ -1033,7 +1212,7 @@ private:
             m_poll->stop();
             return;
         }
-        cli::endDeadRuns(m_context, *m_lock);
+        cli::endDeadRuns(m_context, m_lane, *m_lock); // this thread's lane; RunQueue looks at the others
         const QList<QueueEntry> entries = queue().entries();
         // A waiting run whose entry is gone was cancelled from outside, which ended it.
         for (int i = m_waiting.size() - 1; i >= 0; --i) {
@@ -1048,9 +1227,23 @@ private:
                                        [&](const Waiting &w) { return w.folder.id() == first; });
         if (mine == m_waiting.end() || !m_lock->tryAcquire())
             return;
+        // The cleaning that wants the result store alone comes first (each tries once), then the run's shared hold of
+        // it (rw_lock.h), once and without waiting. When something holds the store alone the engine lock goes back at
+        // once and the next poll tries again, so a long clear never stops this thread, and Cancel still reaches it.
+        if (m_setup.collectGarbage) {
+            cli::collectGarbageIfDue(m_context, m_process->cache.root());
+            pruneThumbnails();
+        }
+        // A lane's run adds to a store that is waiting for an eviction only when the eviction was done (the CLI worker's rule): a store far
+        // over its limit that a refused run left behind is evicted now, once and alone, and only a refusal holds this run back.
+        if ((!m_lane.isLocal() && !cli::settleEvictionDue(m_process->cache.root())) || !m_store->tryShared()) {
+            m_lock->release();
+            return;
+        }
         if (!queue().activate(first)) {
             // Its entry went meanwhile (a `fugue runs cancel`): the lock goes back at once, or
             // every worker would wait on a window that runs nothing. The next poll ends the run.
+            m_store->release();
             m_lock->release();
             return;
         }
@@ -1066,6 +1259,7 @@ private:
         if (const Errors changed = changedSinceCompiled(waiting.graph); hasErrors(changed)) {
             queue().remove(id);
             emit event(id, waiting.folder.finish(RunStatus::Failed, changed, now()));
+            m_store->release();
             m_lock->release();
             return;
         }
@@ -1074,13 +1268,21 @@ private:
         if (hasErrors(providerProblems)) {
             queue().remove(id);
             emit event(id, waiting.folder.finish(RunStatus::Failed, providerProblems, now()));
+            m_store->release();
             m_lock->release();
             return;
         }
-        if (m_setup.collectGarbage) {
-            cli::collectGarbageIfDue(m_context, *m_process);
-            pruneThumbnails();
-        }
+        // A lane's run was queued for an instance as the providers were then, and they are read again now: a name that has become this
+        // computer's, or another kind of instance, ends the run before it can use this GPU, which this lane holds no lock for.
+        if (!m_lane.isLocal())
+            if (const std::optional<Error> gone = laneInstanceError(m_lane.instance, cli::registeredInstances(m_context.registry))) {
+                queue().remove(id);
+                emit event(id, waiting.folder.finish(RunStatus::Failed, {*gone}, now()));
+                m_store->release();
+                m_lock->release();
+                return;
+            }
+        waiting.options.onlyInstance = m_lane.instance; // empty for the local lane
         waiting.options.warnings += providerProblems;
         waiting.options.remoteAllowed = RemoteConsent(consentPath()).allowedNames(cli::registeredInstances(m_context.registry));
         // The limit may have changed in Settings since the last run (10.6).
@@ -1099,6 +1301,7 @@ private:
             queue().remove(id);
             m_active.release()->deleteLater();
             m_activeId.clear();
+            m_process->cache.evictAtRunEnd(*m_store); // lets the shared hold go, then evicts if no other run holds the store
             m_lock->release();
             if (m_checkTicket >= 0)
                 QTimer::singleShot(0, this, &RunThread::checkNow);
@@ -1109,9 +1312,13 @@ private:
 
     // Thumbnails are copies, made again when a result is shown and its copy is gone, so the
     // ones not shown for 7 days go, and the oldest past the limit (10.6), at most once an hour.
-    // The run's turn has come and its engine lock is held, so the cleaning takes none.
+    // The run's turn has come and its engine lock is held, so the cleaning takes none; it takes the result store's
+    // lock alone, once (a run on another lane keeps it for the next poll).
     void pruneThumbnails() {
         if (m_pruned.isValid() && m_pruned.elapsed() < 3600 * 1000)
+            return;
+        RwLock alone(RwLock::storePathFor(m_process->cache.root()));
+        if (!alone.tryExclusive())
             return;
         m_pruned.start();
         CacheFolders folders;
@@ -1207,7 +1414,8 @@ private:
     }
 
     void checkNow() {
-        if (m_active || m_checking || m_quitting || m_checkTicket < 0)
+        Q_ASSERT(m_lane.isLocal());
+        if (!m_lane.isLocal() || m_active || m_checking || m_quitting || m_checkTicket < 0)
             return;
         m_checking = true;
         const int ticket = m_checkTicket;
@@ -1306,6 +1514,8 @@ private:
     }
 
     RunSetup m_setup;
+    QString m_instance; // the instance whose lane this thread serves; empty: the local lane
+    RunLane m_lane;     // set by init()
     TrustStore m_trust{m_setup.trustPath.isEmpty() ? TrustStore::defaultPath() : m_setup.trustPath};
     cli::Context m_context;
     Registry m_compileRegistry;
@@ -1317,6 +1527,7 @@ private:
     ResidentModels m_models;
     QString m_thumbnails;
     std::unique_ptr<Lock> m_lock;
+    std::unique_ptr<RwLock> m_store; // the run's shared hold of the result store, from its turn to its end
     QTimer *m_poll = nullptr;
     QList<Waiting> m_waiting;
     std::unique_ptr<Run> m_active;
@@ -1326,6 +1537,9 @@ private:
     QHash<QString, QJsonObject> m_itemThumbs; // path|hash -> its thumbnail, for the run in progress
     bool m_cancelAsked = false;
     QList<Parked> m_parked; // started while a check was under way
+    // The local thread's: the runs of a tab and the ones held back for an earlier run of it.
+    QList<Flight> m_flights;
+    QList<Deferred> m_deferred;
     // The off-machine question (#404) and the runs of one batch that wait for its answer, oldest first; the first is its lead.
     struct Asking {
         QList<Parked> runs;
@@ -1396,37 +1610,124 @@ private:
 };
 
 RunService::RunService(RunSetup setup, QObject *parent)
-    : QObject(parent), m_runsRoot(setup.runsRoot.isEmpty() ? RunFolder::defaultRoot() : setup.runsRoot),
+    : QObject(parent), m_setup(setup), m_runsRoot(setup.runsRoot.isEmpty() ? RunFolder::defaultRoot() : setup.runsRoot),
       m_cacheRoot(setup.cacheRoot.isEmpty() ? ResultCache::defaultRoot() : setup.cacheRoot), m_thread(new QThread(this)), m_worker(new RunThread(std::move(setup))) {
     qRegisterMetaType<fugue::RunOutcome>();
     m_thread->setObjectName(QStringLiteral("fugue-run"));
     m_worker->moveToThread(m_thread);
-    connect(m_worker, &RunThread::event, this, &RunService::event);
+    connect(m_worker, &RunThread::event, this, [this](const QString &run, const QJsonObject &event) {
+        noted(run, event);
+        emit this->event(run, event);
+    });
     connect(m_worker, &RunThread::checked, this, &RunService::checked);
     connect(m_worker, &RunThread::filePreviewed, this, &RunService::filePreviewed);
     connect(m_worker, &RunThread::remoteConsentNeeded, this, &RunService::remoteConsentNeeded);
     connect(m_worker, &RunThread::hostDownloadsNeeded, this, &RunService::hostDownloadsNeeded);
+    m_worker->m_handOver = [this](const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver) {
+        // From the local thread: the lane's thread is made, and spoken to, on this one.
+        QMetaObject::invokeMethod(this, [this, run, instance, deliver] { handOver(run, instance, deliver); }, Qt::QueuedConnection);
+    };
     m_thread->start();
     QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->init(); }, Qt::BlockingQueuedConnection);
 }
 
 RunService::~RunService() {
-    QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->shutdown(); }, Qt::BlockingQueuedConnection);
+    m_closing = true; // no lane is made, and no run is handed over, from here
+    // Every lane is cancelled first, each on its own thread, and then waited for: two runs that end in a second each end in a second.
+    QList<RunThread *> workers{m_worker};
+    for (const LaneThread &lane : std::as_const(m_lanes))
+        workers.prepend(lane.worker);
+    for (RunThread *worker : std::as_const(workers))
+        QMetaObject::invokeMethod(worker, [worker] { worker->shutdown(); }, Qt::QueuedConnection);
+    for (RunThread *worker : std::as_const(workers))
+        QMetaObject::invokeMethod(worker, [] {}, Qt::BlockingQueuedConnection); // behind its shutdown
     // quit() also ends a check's own event loop; the worker goes on its thread once that is
     // over (finished, connected directly, comes from the run thread itself).
+    QList<QThread *> threads{m_thread};
     connect(m_thread, &QThread::finished, m_worker, [w = m_worker] { w->teardown(); delete w; }, Qt::DirectConnection);
-    m_thread->quit();
-    m_thread->wait();
+    for (const LaneThread &lane : std::as_const(m_lanes)) {
+        threads.append(lane.thread);
+        connect(lane.thread, &QThread::finished, lane.worker, [w = lane.worker] { w->teardown(); delete w; }, Qt::DirectConnection);
+    }
+    for (QThread *thread : std::as_const(threads))
+        thread->quit();
+    for (QThread *thread : std::as_const(threads))
+        thread->wait();
+}
+
+RunThread *RunService::laneFor(const QString &instance) {
+    if (const auto found = m_lanes.constFind(instance); found != m_lanes.cend())
+        return found->worker;
+    if (m_closing)
+        return nullptr;
+    auto *thread = new QThread(this);
+    thread->setObjectName(QStringLiteral("fugue-lane-%1").arg(m_lanes.size() + 1));
+    auto *worker = new RunThread(m_setup, instance);
+    worker->moveToThread(thread);
+    connect(worker, &RunThread::event, this, [this](const QString &run, const QJsonObject &event) {
+        noted(run, event);
+        emit this->event(run, event);
+    });
+    // A lane run's end frees the next run of its tab, which waits on the local thread.
+    connect(worker, &RunThread::event, m_worker, &RunThread::noteEvent);
+    thread->start();
+    QMetaObject::invokeMethod(worker, [worker] { worker->init(); }, Qt::QueuedConnection);
+    m_lanes.insert(instance, LaneThread{thread, worker});
+    return worker;
+}
+
+void RunService::handOver(const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver) {
+    if (m_setup.beforeHandOver)
+        m_setup.beforeHandOver(run);
+    RunThread *lane = laneFor(instance);
+    if (!lane) { // the window is closing
+        emit event(run, {{"event", "run.done"}, {"status", runStatusName(RunStatus::Cancelled)}});
+        return;
+    }
+    QMetaObject::invokeMethod(lane, [lane, deliver] { deliver(lane); }, Qt::QueuedConnection);
+    // A Cancel that came before this, while the run was on its way, found it nowhere: it is made again, behind the run.
+    if (m_cancelling.contains(run))
+        QMetaObject::invokeMethod(lane, [lane, run] { lane->cancel(run); }, Qt::QueuedConnection);
+}
+
+// What the window keeps of a run's events: where it is held (no queue entry yet), and, until it ends, that it is the window's own.
+void RunService::noted(const QString &run, const QJsonObject &event) {
+    const QString kind = event.value("event").toString();
+    if (kind == QLatin1String("run.held")) {
+        const QString lane = event.value("lane").toString();
+        m_held.append(HeldRun{run, event.value("workflow").toString(), lane.isEmpty() ? QStringLiteral("local") : lane, QDateTime::currentMSecsSinceEpoch()});
+    } else if (kind == QLatin1String("run.queued") || kind == QLatin1String("run.started") || kind == QLatin1String("run.done")) {
+        m_held.removeIf([&](const HeldRun &held) { return held.run == run; });
+    }
+    if (kind == QLatin1String("run.done")) {
+        m_started.remove(run);
+        m_cancelling.remove(run); // a cancel is kept only until its run ends
+    }
+}
+
+bool RunService::isHeld(const QString &run) const {
+    return std::any_of(m_held.cbegin(), m_held.cend(), [&](const HeldRun &held) { return held.run == run; });
+}
+
+void RunService::runFirst(const QString &run) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, run] { w->runFirst(run); }, Qt::QueuedConnection);
 }
 
 QString RunService::start(const RunRequest &request) {
     const QString id = request.id.isEmpty() ? newRunId() : request.id;
+    m_started.insert(id);
     QMetaObject::invokeMethod(m_worker, [w = m_worker, id, request] { w->start(id, request); }, Qt::QueuedConnection);
     return id;
 }
 
 void RunService::cancel(const QString &run) {
+    // Whichever thread has the run ends it; the others find nothing. Kept until the run ends, for a hand-over that is still on its way:
+    // only for a run this service started and that has not ended (a run that is gone leaves nothing behind).
+    if (m_started.contains(run))
+        m_cancelling.insert(run);
     QMetaObject::invokeMethod(m_worker, [w = m_worker, run] { w->cancel(run); }, Qt::QueuedConnection);
+    for (const LaneThread &lane : std::as_const(m_lanes))
+        QMetaObject::invokeMethod(lane.worker, [w = lane.worker, run] { w->cancel(run); }, Qt::QueuedConnection);
 }
 
 void RunService::answerRemote(const QString &run, bool allow, int revision) {
@@ -1456,12 +1757,21 @@ void RunService::replay(const QString &run) {
 }
 
 void RunService::reloadNodeTypes() {
-    m_worker->reloadNodeTypes(); // thread-safe: see RunThread::reloadNodeTypes
+    // Every thread fills its registries again before its next run (thread-safe: see RunThread::reloadNodeTypes).
+    m_worker->reloadNodeTypes();
+    for (const LaneThread &lane : std::as_const(m_lanes))
+        lane.worker->reloadNodeTypes();
 }
 
 int RunService::downloadingRuns() const {
     int count = 0;
     QMetaObject::invokeMethod(m_worker, [this, &count] { count = m_worker->downloadingRuns(); }, Qt::BlockingQueuedConnection);
+    return count;
+}
+
+int RunService::deferredRuns() const {
+    int count = 0;
+    QMetaObject::invokeMethod(m_worker, [this, &count] { count = m_worker->deferredRuns(); }, Qt::BlockingQueuedConnection);
     return count;
 }
 
@@ -1474,6 +1784,16 @@ int RunService::askedRuns() const {
 void RunService::onRunThread(const std::function<void()> &call) {
     QMetaObject::invokeMethod(m_worker, [call] { call(); }, Qt::BlockingQueuedConnection);
 }
+
+bool RunService::onLaneThread(const QString &instance, const std::function<void()> &call) {
+    const auto found = m_lanes.constFind(instance);
+    if (found == m_lanes.cend())
+        return false;
+    QMetaObject::invokeMethod(found->worker, [call] { call(); }, Qt::BlockingQueuedConnection);
+    return true;
+}
+
+QStringList RunService::laneThreads() const { return m_lanes.keys(); }
 
 } // namespace fugue
 

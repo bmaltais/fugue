@@ -19,7 +19,9 @@
 #include "engine/json.h"
 #include "engine/paths.h"
 #include "engine/queue.h"
+#include "engine/run_lane.h"
 #include "engine/result_cache.h"
+#include "engine/rw_lock.h"
 #include "engine/run_folder.h"
 #include "engine/settings.h"
 
@@ -257,10 +259,7 @@ CacheManager::CacheManager(CacheFolders folders, Clock clock) : m_folders(std::m
 
 CacheStatus CacheManager::status(const CachePolicy &policy) const {
     CacheStatus status;
-    QSet<QString> queued;
-    if (!m_folders.queue.isEmpty())
-        for (const QueueEntry &entry : Queue(m_folders.queue).entries())
-            queued.insert(entry.run);
+    const QSet<QString> queued = queuedRuns(m_folders.queue);
 
     if (!m_folders.results.isEmpty()) {
         const ResultCache cache(m_folders.results);
@@ -330,6 +329,17 @@ CacheStatus CacheManager::status(const CachePolicy &policy) const {
     return status;
 }
 
+// The store's lock goes with the engine lock: a manager with no engine lock (a test's folders) takes none.
+QString CacheManager::storeLockPath() const {
+    return m_folders.lock.isEmpty() ? QString() : RwLock::storePathFor(m_folders.results);
+}
+
+// What removing results or previews takes, once each and in this order (rw_lock.h): the engine lock, then the result store's
+// lock alone. False when a run holds either. A manager with no engine lock (a test's folders) takes none, and is never refused.
+bool CacheManager::takeAlone(Lock &engine, RwLock &store) const {
+    return m_folders.lock.isEmpty() || (engine.tryAcquire() && store.tryExclusive());
+}
+
 KindOutcome CacheManager::clearResults(const ClearRequest &request) const {
     KindOutcome outcome;
     outcome.kind = CacheKind::Results;
@@ -349,9 +359,11 @@ KindOutcome CacheManager::clearResults(const ClearRequest &request) const {
                             && (filter.node.isEmpty() || by.node == filter.node));
         outcome.kept += older && uses ? 1 : 0;
     }
-    // A run takes the engine lock for as long as it goes; what it has stored must stay.
+    // A run takes the engine lock for as long as it goes, and the store's lock shared (rw_lock.h: a run on
+    // another lane holds only that one); what it has stored must stay. Engine lock first, then the store's.
     Lock lock(m_folders.lock);
-    if (!request.dryRun && !m_folders.lock.isEmpty() && !lock.tryAcquire()) {
+    RwLock store(storeLockPath());
+    if (!request.dryRun && !takeAlone(lock, store)) {
         outcome.skipped = QStringLiteral("a run is going");
         return outcome;
     }
@@ -364,6 +376,13 @@ KindOutcome CacheManager::clearResults(const ClearRequest &request) const {
 KindOutcome CacheManager::clearThumbnails(const ClearRequest &request) const {
     KindOutcome outcome;
     outcome.kind = CacheKind::Thumbnails;
+    // A run on another lane may be making a preview: previews are cleared as results are.
+    Lock lock(m_folders.lock);
+    RwLock store(storeLockPath());
+    if (!request.dryRun && !takeAlone(lock, store)) {
+        outcome.skipped = QStringLiteral("a run is going");
+        return outcome;
+    }
     const QDateTime cutoff = request.olderThanSeconds > 0 ? now().addSecs(-request.olderThanSeconds) : QDateTime();
     for (const PictureFile &file : thumbnailFiles(m_folders)) {
         if (cutoff.isValid() && !(file.changed < cutoff))
@@ -379,10 +398,7 @@ KindOutcome CacheManager::clearThumbnails(const ClearRequest &request) const {
 KindOutcome CacheManager::clearRuns(const ClearRequest &request) const {
     KindOutcome outcome;
     outcome.kind = CacheKind::Runs;
-    QSet<QString> queued;
-    if (!m_folders.queue.isEmpty())
-        for (const QueueEntry &entry : Queue(m_folders.queue).entries())
-            queued.insert(entry.run);
+    const QSet<QString> queued = queuedRuns(m_folders.queue);
     const QDateTime cutoff = request.olderThanSeconds > 0 ? now().addSecs(-request.olderThanSeconds) : QDateTime();
     for (const RunInfo &run : listRuns(m_folders, queued, now())) {
         if (!request.workflow.isEmpty() && run.workflow != request.workflow)
@@ -468,10 +484,7 @@ ClearReport CacheManager::cleanupLocked(const CachePolicy &policy) const {
     if (!m_folders.runs.isEmpty()) {
         KindOutcome outcome;
         outcome.kind = CacheKind::Runs;
-        QSet<QString> queued;
-        if (!m_folders.queue.isEmpty())
-            for (const QueueEntry &entry : Queue(m_folders.queue).entries())
-                queued.insert(entry.run);
+        const QSet<QString> queued = queuedRuns(m_folders.queue);
         QList<RunInfo> ended;
         for (const RunInfo &run : listRuns(m_folders, queued, now()))
             if (!run.active && !queued.contains(run.id))
@@ -495,7 +508,8 @@ ClearReport CacheManager::cleanupLocked(const CachePolicy &policy) const {
 
 ClearReport CacheManager::cleanup(const CachePolicy &policy) const {
     Lock lock(m_folders.lock);
-    if (!m_folders.lock.isEmpty() && !lock.tryAcquire()) {
+    RwLock store(storeLockPath());
+    if (!takeAlone(lock, store)) {
         // A run holds the engine: leave its results and previews alone, and tidy the runs.
         CacheFolders runsOnly;
         runsOnly.runs = m_folders.runs;

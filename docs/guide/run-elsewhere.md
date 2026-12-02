@@ -149,6 +149,20 @@ fugue runpod terminate --pod <id>   # ends a stray pod
 
 Each takes `--provider <name>` when you have more than one RunPod service.
 
+### A run on one host while another runs here
+
+`fugue run` puts a run in its own lane when every node that runs is placed on one RunPod service or one paired helper (each node's
+**Run on** pin, or the workflow's Run on for a stage the helper can run): it then starts while a run on this computer goes, and the
+other way round, because they use different machines. Runs on the same host keep their order, and `fugue run --first` goes ahead of the
+waiting runs of that host only. `fugue run --json` says which lane the run is in (`lane`: `local`, or the host's name), and `fugue runs
+list --json` gives every queued run its lane and its place in it. A run with a node on Automatic, a node that uses this computer's GPU,
+two hosts, an SSH host or a cloud service is an ordinary run in the local queue. A node of a lane run that would end up anywhere else
+fails with `placed_elsewhere` before it runs; it never falls back to this computer's GPU. The window does the same with a tab's runs
+and the App view's (not a canvas action or a live preview): a tab whose nodes are all on one such host runs beside a run of another tab
+on this computer, the run pill and Cancel are those of the tab you are looking at, and the Queue area names each run's lane once more
+than one has a run. A tab never has two runs going: a second run of it that would go to another lane waits until the first ends.
+Clearing the cache while any run goes is refused, as before.
+
 ## SSH hosts
 
 An SSH host is any Linux machine you can ssh into: a desktop in the next room, a server, a DGX Spark. You can add

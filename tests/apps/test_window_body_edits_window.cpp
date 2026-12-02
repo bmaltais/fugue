@@ -58,6 +58,14 @@ const char *const calcJson = R"({"fugue": 1, "graph": {"nodes": {
     "calc": {"type": "fugue/expression", "version": "1.0.0", "inputs": {"formula": "1 + 1"}},
     "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "calc.number"}}}}}})";
 
+// The same graph with an app block over it.
+const char *const calcAppJson = R"({"fugue": 1,
+  "app": {"format": 1, "title": "Calc", "defaultView": "app", "inputs": [{"role": "prompt", "targets": ["calc.formula"], "label": "Formula"}],
+          "outputs": [{"node": "show"}]},
+  "graph": {"nodes": {
+    "calc": {"type": "fugue/expression", "version": "1.0.0", "inputs": {"formula": "1 + 1"}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "calc.number"}}}}}})";
+
 } // namespace
 
 class TestWindowBodyEditsWindow : public Test {
@@ -539,6 +547,38 @@ private slots:
         press("sideTab-app");
         QTRY_VERIFY(find("noAppView"));
         QVERIFY(app().commands.trigger("run.cancel"));
+        QTRY_VERIFY(!rig().runs.busy());
+    }
+    // The App's own run is the one Escape cancels under No app yet only when no graph run goes in the window, whichever tab it is of: the
+    // shown tab's own graph run waits (its pill says so), but a run of another tab goes, and that is the graph's run to cancel.
+    void cancelUnderNoAppYetLeavesTheAppsRunWhileAGraphRunOfAnotherTabGoes() {
+        start(calcJson);
+        Lock held(rig().setup.lockPath);
+        QVERIFY(held.tryAcquire());
+        rig().runs.start(false);
+        QTRY_COMPARE(rig().runs.count(), 1);
+        const QString going = rig().runs.runs().first();
+        emit rig().service.event(going, {{"event", "run.started"}}); // another tab's run goes, as far as the window knows
+        QVERIFY(rig().runs.anyRunning());
+        start(calcAppJson);
+        rig().runId = "app-run";
+        rig().view.run();
+        rig().view.onEvent("app-run", {{"event", "run.started"}});
+        QCOMPARE(rig().view.status(), QString("running"));
+        rig().runs.start(false); // this tab's graph run: it waits
+        QTRY_COMPARE(rig().runs.count(), 2);
+        const QString waiting = rig().runs.runs().last();
+        QVERIFY(app().model.appBuilder()->begin()); // the app is taken out while its run goes: No app yet, the run still the App's
+        QVERIFY(app().model.appBuilder()->removeApp());
+        press("sideTab-app");
+        QTRY_VERIFY(find("noAppView"));
+        QVERIFY(!rig().runs.running()); // the shown tab's own run waits
+        QCOMPARE(rig().view.status(), QString("running"));
+        QVERIFY(app().commands.trigger("run.cancel"));
+        QTRY_COMPARE(rig().runs.count(), 1); // the graph's run went
+        QVERIFY(!rig().runs.runs().contains(waiting));
+        QCOMPARE(rig().cancelled, QStringList()); // and not the App's
+        rig().service.cancel(going);
         QTRY_VERIFY(!rig().runs.busy());
     }
     // --- a node sent to a graph no area shows ---

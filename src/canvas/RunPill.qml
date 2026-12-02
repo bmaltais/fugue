@@ -5,7 +5,8 @@ import "../kit"
 
 // The run pill, top right of the canvas (docs/canvas-look.md 11): while a run of the window
 // is waiting or going, a spinner, "Running", the node and its percent, and "1 of 3" when
-// more are queued, and the run's clock ("Running Sampler 2 of 4 40% · 0:42"); after a run, its total ("Done in 1:23", "Failed after 0:31")
+// more are queued ("3 runs" when some belong to other tabs: runs of two tabs may go at once, one on this computer and one on a pod),
+// and the run's clock ("Running Sampler 2 of 4 40% · 0:42"); after a run, its total ("Done in 1:23", "Failed after 0:31")
 // and the count of its errors, kept until the next run starts. A click lists the errors with the
 // path id of each node (spec 12.7: "an error panel with the node's path id"); a click on one
 // selects the node it shows on.
@@ -88,9 +89,11 @@ Item {
                 font.features: { "tnum": 1 }
             }
             Text {
+                objectName: "runPillCount"
                 visible: pill.runs.count > 1
                 anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("1 of %1").arg(pill.runs.count)
+                // One tab's runs (a batch) are "1 of 3"; runs of other tabs go beside them (a run on a pod beside one here), so the pill counts all.
+                text: pill.runs.otherRuns > 0 ? qsTr("%n runs", "", pill.runs.count) : qsTr("1 of %1").arg(pill.runs.count)
                 color: pill.look.label
                 font.pixelSize: pill.look.labelSize
                 font.features: { "tnum": 1 }

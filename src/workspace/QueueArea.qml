@@ -43,7 +43,11 @@ AreaView {
         const wanted = rows.map(r => r.run)
         return wanted.join("\n") === ids.join("\n") ? ids : wanted
     }
-    readonly property var noRow: ({run: "", name: "", workflow: "", status: "waiting", position: 0, source: "cli", label: "", lead: "", leadKind: "",
+    // Runs of different lanes go at once (a run on a pod beside one on this computer, spec 9.8): each row says whose lane it is in once
+    // more than one lane has a row; "local" is this computer, any other is the name of the instance.
+    readonly property bool lanesShown: App.runQueue ? App.runQueue.laneCount > 1 : false
+    function laneName(lane) { return lane === "local" ? qsTr("This computer") : lane }
+    readonly property var noRow: ({run: "", name: "", workflow: "", status: "waiting", position: 0, lane: "local", held: false, source: "cli", label: "", lead: "", leadKind: "",
                                    since: 0, node: "", progress: -1, seconds: -1, ended: 0})
     readonly property real u: look.unit
     // Milliseconds since the epoch, read each second while the panel is shown.
@@ -153,7 +157,8 @@ AreaView {
                     HoverHandler { id: hoverEntry }
                     Item {
                         id: mark
-                        x: panel.u
+                        anchors.left: parent.left // anchors, not x: the row mirrors right to left
+                        anchors.leftMargin: panel.u
                         width: 5 * panel.u
                         height: parent.height
                         Glyph {
@@ -180,8 +185,10 @@ AreaView {
                         }
                     }
                     Column {
-                        x: mark.x + mark.width + panel.u
-                        width: parent.width - x - buttons.width - elapsed.width - 3 * panel.u
+                        anchors.left: mark.right
+                        anchors.leftMargin: panel.u
+                        anchors.right: elapsed.left
+                        anchors.rightMargin: panel.u
                         anchors.verticalCenter: parent.verticalCenter
                         Text {
                             objectName: "queueName"
@@ -203,11 +210,14 @@ AreaView {
                             text: {
                                 const m = entry.row
                                 const from = m.source === "cli" ? qsTr("from the command line") : qsTr("from the window")
+                                const where = panel.lanesShown ? panel.laneName(m.lane) + " · " : ""
+                                if (m.held)
+                                    return where + qsTr("After this tab's run, %1").arg(from)
                                 if (!entry.running)
-                                    return qsTr("Waiting, %1").arg(from)
+                                    return where + qsTr("Waiting, %1").arg(from)
                                 const what = m.node !== "" ? m.node + (m.progress >= 0 ? " " + Math.round(m.progress * 100) + "%" : "")
                                                            : qsTr("Starting")
-                                return what + " · " + from
+                                return where + what + " · " + from
                             }
                         }
                     }
@@ -248,8 +258,9 @@ AreaView {
                     }
                     Rectangle {
                         visible: entry.running && entry.row.progress >= 0
-                        x: panel.u
-                        y: parent.height - 2
+                        anchors.left: parent.left
+                        anchors.leftMargin: panel.u
+                        anchors.bottom: parent.bottom
                         width: Math.max(0, (parent.width - 2 * panel.u) * entry.row.progress)
                         height: 2
                         color: panel.look.accent
@@ -304,7 +315,8 @@ AreaView {
                     TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: App.runQueue.showResults(done.modelData) }
                     Glyph {
                         id: outcome
-                        x: panel.u + (5 * panel.u - width) / 2
+                        anchors.left: parent.left
+                        anchors.leftMargin: panel.u + (5 * panel.u - width) / 2
                         anchors.verticalCenter: parent.verticalCenter
                         look: panel.look
                         name: done.row.status === "ok" ? "check" : done.row.status === "failed" ? "circle-x" : "ban"
@@ -314,7 +326,8 @@ AreaView {
                     MediaThumb {
                         id: lead
                         objectName: "historyLead-" + done.modelData
-                        x: 7 * panel.u
+                        anchors.left: parent.left
+                        anchors.leftMargin: 7 * panel.u
                         anchors.verticalCenter: parent.verticalCenter
                         width: 7 * panel.u
                         height: 7 * panel.u
@@ -324,8 +337,10 @@ AreaView {
                         visible: item !== null
                     }
                     Column {
-                        x: 15 * panel.u
-                        width: parent.width - x - doneButtons.width - 2 * panel.u
+                        anchors.left: parent.left
+                        anchors.leftMargin: 15 * panel.u
+                        anchors.right: doneButtons.left
+                        anchors.rightMargin: panel.u
                         anchors.verticalCenter: parent.verticalCenter
                         Text {
                             objectName: "historyName"

@@ -39,6 +39,16 @@
 // Cancel (9.6): a waiting run leaves the queue and ends as cancelled; an active one is
 // cancelled cooperatively. `fugue runs cancel` reaches an active window run through the run
 // folder (RunFolder::requestCancel), which the run thread looks at while it runs.
+//
+// Lanes (spec 9.2, 9.8, #849). The thread above is the local lane's: this computer's GPU, `engine.lock`, the checks, the questions
+// before a run and everything that is asked of a host. A run that asks for it (RunRequest::lanes) and whose nodes are all placed on one
+// RunPod instance or one paired helper (laneInstanceFor, the CLI's own classifier, asked after the questions) is handed to that instance's
+// lane thread, made when first needed: a RunThread of its own, with its own registry, providers, resident models, result cache,
+// lane lock and hold of the result store. It starts and ends while a run of the local lane goes, and never checks. A lane thread
+// is the same class as the local one, which asserts where only the local lane may go.
+// Cancel reaches every thread (the one that has the run ends it), and one that comes before the hand-over is kept and applied behind it, so
+// it is never lost. A run with a `serial` key waits, unqueued, while an earlier run with the same key is in another lane (or in none yet),
+// so a tab never has two runs going. reloadNodeTypes() reaches every thread; closing the window cancels every lane and then waits.
 
 #include <QHash>
 #include <QJsonArray>
@@ -103,6 +113,12 @@ struct RunSetup {
     // Run folders and the result store are collected (10.5) at most once an hour, as the
     // CLI worker does; off in tests, whose folders are temporary.
     bool collectGarbage = true;
+    // For tests, called on the window's thread as a run is on its way to its lane, before the lane has it: a Cancel that comes now is the
+    // one that must not be lost.
+    std::function<void(const QString &run)> beforeHandOver;
+    // For tests, called on each run thread (the local one and every lane's) as the window closes, before its run is ended: a thread that takes
+    // time to wind down (a kernel that does not stop at once) shows whether the threads close side by side or one after the other.
+    std::function<void()> duringShutdown;
 };
 
 struct RunRequest {
@@ -120,7 +136,18 @@ struct RunRequest {
     bool live = false;
     // Path ids whose pictures this run does not make (#263): the canvas shows none for them.
     QSet<QString> noPictures;
+    // The run may go in the lane of one RunPod instance or paired helper, when all its nodes are placed there (spec 9.2). A canvas action
+    // and a live preview leave it false: they stay on this computer.
+    bool lanes = false;
+    // The runs of one key (the tab's id) never go at once: a run is not queued while an earlier run of its key is in another lane, or
+    // not placed in one yet; it waits (deferred), and Cancel, "run first" and closing the window work on it as on a queued one. Empty: no key.
+    QString serial;
 };
+
+// A copy of the image a result handle names (its "path", "hash"), at most 512 wide, in `dir`, made once per content: {"url", "width", "height",
+// "source"}, or {} when the file cannot be read. Every thread of the window makes thumbnails (each lane's does), so two may make the same one at
+// once; the file is written under a name of its own and renamed. Exposed for tests.
+QJsonObject runThumbnailOf(const QJsonObject &handle, const QString &dir);
 
 class RunService : public QObject {
     Q_OBJECT
@@ -166,9 +193,28 @@ public:
     int downloadingRuns() const;
     // Tests; blocks on the run thread. How many runs wait on an off-machine question (the runs a yes or a no will answer).
     int askedRuns() const;
+    // A run held back for an earlier run of its tab (RunRequest::serial) has no queue entry: the Queue area lists it from here
+    // (the `run.held` event; it is dropped at the run's `run.queued`, `run.started` or `run.done`). `lane`: "local" or the instance's name.
+    struct HeldRun {
+        QString run;
+        QString workflow;
+        QString lane;
+        qint64 since = 0; // ms since the epoch
+    };
+    QList<HeldRun> heldRuns() const { return m_held; }
+    bool isHeld(const QString &run) const;
+    // "Run first" of a held run: when it is let go it is queued ahead of the waiting runs of its lane.
+    void runFirst(const QString &run);
+
+    // Tests; blocks on the run thread. How many runs are held back, unqueued, for an earlier run of their tab (RunRequest::serial).
+    int deferredRuns() const;
 
     // Calls `call` on the run thread and waits for it (tests: a FakeProvider lives there).
     void onRunThread(const std::function<void()> &call);
+    // The same on the lane thread of `instance`; false (and `call` not called) when that lane has no thread yet. Tests.
+    bool onLaneThread(const QString &instance, const std::function<void()> &call);
+    // The instances that have a lane thread now. Tests.
+    QStringList laneThreads() const;
 
     // The packs changed (#70): the run thread fills its registries again (RunSetup::addNodeTypes)
     // before it next uses each, never under a run or a check in flight. The next compile (a run
@@ -196,10 +242,27 @@ signals:
     void hostDownloadsNeeded(const QString &run, const QJsonObject &plan, int revision);
 
 private:
+    // The lane thread of `instance`, made when first asked for; null once the window is closing.
+    RunThread *laneFor(const QString &instance);
+    // The local thread's hand-over of a run (RunThread::handOver): to its lane's thread, with a cancel behind it when one came meanwhile.
+    void handOver(const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver);
+    // A run's event, seen from the window: which runs are held, and nothing is kept of a run's cancel once it ends.
+    void noted(const QString &run, const QJsonObject &event);
+
+    struct LaneThread {
+        QThread *thread = nullptr;
+        RunThread *worker = nullptr;
+    };
+    RunSetup m_setup;
     QString m_runsRoot;
     QString m_cacheRoot;
     QThread *m_thread;
     RunThread *m_worker;
+    QHash<QString, LaneThread> m_lanes; // by the instance's name
+    QSet<QString> m_started;            // runs start() made and that have not ended
+    QSet<QString> m_cancelling;         // of those, the ones cancelled: a hand-over that comes later is cancelled behind
+    QList<HeldRun> m_held;
+    bool m_closing = false;
 };
 
 } // namespace fugue

@@ -35,7 +35,11 @@
 #include "engine/trust_store.h"
 #include "engine/queue.h"
 #include "engine/result_cache.h"
+#include "engine/rw_lock.h"
 #include "engine/embed.h"
+#include "engine/file_hashes.h"
+#include "engine/hash.h"
+#include "engine/paths.h"
 #include "engine/run_folder.h"
 #include "run/canvas_runs.h"
 #include "run/run_bar.h"
@@ -253,6 +257,38 @@ struct DescribeHangs {
 
 // The window with its runs. The fake provider is made on the run thread, where providers
 // live, and stays the same one for every run.
+// A result with a blob of its own in the window's result store (`root`/results), and a limit of one byte for the window's next
+// run (the settings file of this test's home, removed with the guard), so the run's end has something to evict.
+struct TinyResultLimit {
+    QString file = fugue::configDir() + "/settings.json";
+    TinyResultLimit() {
+        QDir().mkpath(fugue::configDir());
+        QFile settings(file);
+        if (!settings.open(QIODevice::WriteOnly))
+            qFatal("cannot write %s", qPrintable(file));
+        settings.write(R"({"cache_results_gb": 0.000000001})");
+    }
+    ~TinyResultLimit() { QFile::remove(file); }
+    static QString seed(const QString &root) {
+        const QByteArray bytes(64, 's');
+        QDir().mkpath(root + "/seed");
+        QFile blob(root + "/seed/latent.bin");
+        if (!blob.open(QIODevice::WriteOnly))
+            qFatal("cannot write the seed result");
+        blob.write(bytes);
+        blob.close();
+        fugue::FileHashes hashes(root + "/seed-hashes.json");
+        fugue::ResultCache cache(root + "/results");
+        const QString key = fugue::sha256(bytes);
+        const auto stored = cache.store(key, "fugue/fake",
+                                        {{"latent", QJsonObject{{"data", "fugue/latent"}, {"path", root + "/seed/latent.bin"}, {"hash", key}}}},
+                                        root + "/seed", fugue::UsedBy{"/w/seed.fugue", "s"}, hashes);
+        if (!stored.ok())
+            qFatal("cannot store the seed result");
+        return key;
+    }
+};
+
 struct RunApp {
     App app;
     std::shared_ptr<FakeProvider> fake;
@@ -2121,6 +2157,56 @@ private slots:
         QTRY_COMPARE(r.jobs().size(), 1);
         r.runs->cancel();
         QTRY_VERIFY(!r.runs->busy());
+    }
+
+    // A clear or a cleaning going on holds the result store alone (the store's lock, which a run on another lane has no engine lock to
+    // be kept out by): the run waits, with the engine lock let go between its tries, and starts when the clear has ended.
+    void aWindowRunWaitsForAClearGoingOnAndThenStarts() {
+        RunApp r(kGraph);
+        QVERIFY(r.app.open());
+        fugue::RwLock clearing(fugue::RwLock::storePathFor(r.app.dir.path() + "/results"));
+        QVERIFY(clearing.tryExclusive());
+
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!fugue::Queue(r.app.dir.path() + "/queue").entries().isEmpty());
+        QTest::qWait(300); // a few of the window's polls
+        QVERIFY(r.jobs().isEmpty());
+        QVERIFY(r.runs->busy() && !r.runs->running());
+        QTRY_VERIFY(fugue::Lock(r.app.dir.path() + "/engine.lock").tryAcquire()); // another process is not kept out of its turn
+
+        clearing.release();
+        QTRY_COMPARE(r.jobs().size(), 1);
+        r.runs->cancel();
+        QTRY_VERIFY(!r.runs->busy());
+    }
+
+    // 10.5: a run's end lets go of the result store and evicts to its limit, so the store is not kept for ever and the last run
+    // keeps it within its limit (rw_lock.h). Deleting the call that does it at a run's end leaves the seeded result in place and
+    // the shared hold held (the next clear or eviction would be refused for as long as the window lives).
+    void aWindowRunLetsGoOfTheStoreAndEvictsAtItsEnd() {
+        const TinyResultLimit limit;
+        RunApp r(kChain);
+        QVERIFY(r.app.open());
+        const QString seeded = TinyResultLimit::seed(r.app.dir.path());
+        fugue::ResultCache results(r.app.dir.path() + "/results");
+        QVERIFY(results.contains(seeded));
+        QVERIFY(r.runOnce());
+        QTRY_VERIFY(!results.contains(seeded));
+        fugue::RwLock clearing(fugue::RwLock::storePathFor(r.app.dir.path() + "/results"));
+        QTRY_VERIFY(clearing.tryExclusive()); // the window holds nothing of the store between runs
+    }
+
+    // The same when the window closes under a run that goes: it ends the run and evicts as a run's end does.
+    void aWindowThatClosesUnderARunEvictsAsItsEndDoes() {
+        const TinyResultLimit limit;
+        RunApp r(kChain, true);
+        QVERIFY(r.app.open());
+        const QString seeded = TinyResultLimit::seed(r.app.dir.path());
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(r.runs->running());
+        QVERIFY(fugue::ResultCache(r.app.dir.path() + "/results").contains(seeded)); // a run goes: nothing was evicted yet
+        r.close();
+        QVERIFY(!fugue::ResultCache(r.app.dir.path() + "/results").contains(seeded));
     }
 
     // A run started while a check waits on a slow provider waits for the check, then runs.

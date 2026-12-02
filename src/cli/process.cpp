@@ -10,6 +10,7 @@
 
 #include "engine/cache_manager.h"
 #include "engine/paths.h"
+#include "engine/rw_lock.h"
 
 namespace fugue::cli {
 
@@ -82,15 +83,24 @@ Process::Process(const Context &context, const QString &cacheRoot, const QString
     environment.gpuProcesses = [] { return fugue::gpuProcesses(); };
 }
 
-void collectGarbageIfDue(const Context &context, Process &process) {
+bool settleEvictionDue(const QString &resultsRoot) {
+    ResultCache cache(resultsRoot);
+    cache.setLimit(CachePolicy::current().resultsBytes);
+    return cache.settleEvictDue();
+}
+
+void collectGarbageIfDue(const Context &context, const QString &resultsRoot) {
     const QString stamp = stampPath();
     const QFileInfo info(stamp);
     if (info.exists() && info.lastModified().secsTo(QDateTime::currentDateTime()) < 3600)
         return;
     // The engine lock is held here (the run's own turn, or `fugue run`'s worker), so this is the
     // cleaning of 10.6 without taking it: the result store's limit and garbage, and the ended runs.
+    RwLock alone(RwLock::storePathFor(resultsRoot));
+    if (!alone.tryExclusive())
+        return; // no stamp: tried again at the next call
     CacheFolders folders;
-    folders.results = process.cache.root();
+    folders.results = resultsRoot;
     folders.runs = context.runsRoot;
     folders.queue = context.queueDir;
     CacheManager(folders).cleanupLocked(CachePolicy::current());

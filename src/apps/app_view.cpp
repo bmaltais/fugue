@@ -947,6 +947,9 @@ QString AppView::run() {
     request.document = withUses(bound.value(), usesOf(m_tab)); // the files chosen in place of missing models (#605)
     request.document.graph.runOn = m_workflowRunOn; // the choice now: the Run on control writes the canvas's document, not this copy
     request.live = m_liveRun;
+    // The tab's run may go in a lane beside a run of another tab (spec 9.2), a live preview never does; the tab never has two going.
+    request.lanes = !m_liveRun;
+    request.serial = m_tab;
     // The form as it was run, in the run's own folder: what makes the run a take after a restart (apps/app_takes.h).
     if (!m_takesKey.isEmpty())
         request.document.extra.insert(QLatin1String(app::takeKey), app::takeRecord(m_takesKey, valuesJson, modesJson));
@@ -1547,6 +1550,8 @@ QString AppView::continueWaiting() {
     if (!m_takesKey.isEmpty())
         request.document.extra.insert(QLatin1String(app::takeKey), app::takeRecord(m_takesKey, valuesJson, modesJson));
     request.workflow = waiting.workflow;
+    request.lanes = true;
+    request.serial = m_tab; // the tab's run that waited has ended: this one follows it
     request.from = waiting.node;
     for (auto node = waiting.resolved.begin(); node != waiting.resolved.end(); ++node) {
         const QJsonObject inputs = node.value().toObject();

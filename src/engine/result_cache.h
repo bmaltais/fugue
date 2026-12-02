@@ -34,6 +34,7 @@
 namespace fugue {
 
 class FileHashes;
+class RwLock;
 
 // The parts of a node's cache key (10.1).
 struct KeyParts {
@@ -94,6 +95,12 @@ public:
         // The time source for last-used times and grace periods; the system
         // clock when unset. Tests pass a fake one.
         Clock clock;
+        // For a test: called just before a file is moved into blobs/ as a new blob, so it can make another
+        // store's blob appear at that moment.
+        std::function<void(const QString &blob)> beforeBlobMove;
+        // For a test: called in lookup() after the record was read and its files found, before its use is written back, so another run
+        // (or a drop of host files) can act in that gap.
+        std::function<void(const QString &key)> beforeLookupWrite;
     };
 
     // $XDG_CACHE_HOME/fugue/results (~/.cache/fugue/results).
@@ -163,6 +170,24 @@ public:
     // not frozen, and the blobs nothing refers to any more, until the store
     // fits (10.5). Returns the keys removed.
     QStringList evict();
+    // The eviction at a run's end (10.5), for the caller that started the run. Eviction removes files a run on
+    // another lane may be reading, so it waits for the last run to end: `store` (the caller's hold of the store,
+    // rw_lock.h) is let go first, then taken alone, once. Taken: evict(), and `evict.due` goes. Refused: nothing
+    // is removed (the store may stay over its limit until the last run ends), and a store over twice its limit
+    // leaves the file `evict.due` beside the store's lock, for what decides whether another run may start. A store whose lock cannot
+    // be had at all (rw_lock.h, Alone::Cannot) is refused too, and leaves no marker (it would never be settled).
+    // Returns the keys removed.
+    QStringList evictAtRunEnd(RwLock &store);
+    // What a run in an instance's lane meets before it starts (run_lane.h): the marker of a store left over its limit. With no marker: true, and
+    // nothing is touched. With one: takes the store alone, once (rw_lock.h), evicts to the limit, removes the marker and lets go: true. Another
+    // holds the store: false, nothing is changed, and the run waits and asks again; a marker a refused run wrote after the last run evicted
+    // is settled the same way, whatever the size now. A store that cannot be locked at all: the marker goes, nothing is evicted, and true
+    // (no run waits for a lock nobody can take).
+    bool settleEvictDue();
+    // The marker file: `<the folder holding the results folder>/evict.due`. It goes wherever the store is brought under its limit
+    // (evict, clearing, garbage collection); one that stays (a refused run wrote it after the last run had evicted) is settled by
+    // the next run that meets it (evictAtRunEnd takes the store alone, tries once, and removes it).
+    QString evictDuePath() const;
 
     // Clear all, one workflow's results, or one node's (10.5). A result
     // another workflow or node also uses only loses its `used_by` line.
@@ -199,6 +224,8 @@ private:
     // Asks at the last moment: a result frozen since the caller looked stays. False when it did.
     bool removeUnlessFrozen(const QString &key) const;
     void removeUnreferencedBlobs(const QDateTime &olderThan) const;
+    // Removes `evict.due` when the store fits its limit (or has none): evict, a clear and garbage collection all call it.
+    void forgetEvictDueIfFits() const;
     std::optional<Values> resolve(const Record &record, FileHashes &hashes) const;
 
     QString m_root;

@@ -29,6 +29,8 @@
 
 namespace fugue {
 
+class Lock;
+class RwLock;
 struct Settings;
 
 enum class CacheKind { Results, Thumbnails, Runs };
@@ -45,7 +47,7 @@ struct CacheFolders {
     QString mediaThumbnails; // the media browser's (#133), a second folder of the thumbnails kind
     QString runs;
     QString queue; // the run queue folder (queue.h): runs in it are queued or going
-    QString lock;  // the engine lock
+    QString lock;  // the engine lock; empty takes no lock at all (the store's lock, beside `results`, goes with it)
 
     // The standard places: $XDG_CACHE_HOME/fugue/{results,thumbnails,thumbs,runs} and the queue and
     // lock in the state folder.
@@ -141,16 +143,18 @@ public:
     // a workflow with thumbnails.
     Result<ClearReport> clear(const ClearRequest &request) const;
 
-    // The automatic cleaning, with the engine lock taken here (a run going skips it): results
+    // The automatic cleaning, with the engine lock and the store's lock (rw_lock.h) taken here, in that order (a run going skips it): results
     // over their limit lose the least recently used, previews not shown for a week and the
     // oldest over their limit go, ended runs older than a week go but the newest few. Never
     // frozen results, never a run that is queued or going.
     ClearReport cleanup(const CachePolicy &policy) const;
-    // The same for a caller that holds the engine lock already (a run's own turn).
+    // The same for a caller that holds the engine lock and the store's lock alone already (a run's own turn, before its own hold).
     ClearReport cleanupLocked(const CachePolicy &policy) const;
 
 private:
     QDateTime now() const { return utcNow(m_clock); }
+    QString storeLockPath() const;
+    bool takeAlone(Lock &engine, RwLock &store) const;
     KindOutcome clearResults(const ClearRequest &request) const;
     KindOutcome clearThumbnails(const ClearRequest &request) const;
     KindOutcome clearRuns(const ClearRequest &request) const;

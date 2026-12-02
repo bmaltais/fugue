@@ -15,6 +15,9 @@
 #include <QSet>
 #include <QTimeZone>
 
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 #include "engine/canonical.h"
@@ -23,6 +26,7 @@
 #include "engine/clock.h"
 #include "engine/json.h"
 #include "engine/paths.h"
+#include "engine/rw_lock.h"
 
 namespace fugue {
 
@@ -52,6 +56,29 @@ bool hardLink(const QString &from, const QString &to) {
 Error storeError(const QString &message) {
     return makeError(QStringLiteral("internal"), message);
 }
+
+// The short lock of a key record's change, held for one read-and-write (the store's records.lock, beside the keys): two runs that make
+// the same key (each missed it before the other stored) or use it at once each add their own use, and neither may write over the other's.
+// It blocks: every holder is quick. Nothing else is taken while it is held but the record's own files.
+class RecordGuard {
+public:
+    explicit RecordGuard(const QString &root) {
+        QDir().mkpath(root);
+        m_fd = ::open(QFile::encodeName(root + QStringLiteral("/records.lock")).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (m_fd >= 0)
+            while (::flock(m_fd, LOCK_EX) != 0 && errno == EINTR) {
+            }
+    }
+    ~RecordGuard() {
+        if (m_fd >= 0)
+            ::close(m_fd);
+    }
+    RecordGuard(const RecordGuard &) = delete;
+    RecordGuard &operator=(const RecordGuard &) = delete;
+
+private:
+    int m_fd = -1;
+};
 
 } // namespace
 
@@ -223,9 +250,13 @@ ResultCache::Dropped ResultCache::dropMadeWith(const QString &mark) {
             continue;
         }
         ++dropped.frozenKept;
-        Record kept = record;
-        kept.dropped = true;
-        write(kept);
+        // The record as it is on disk now, under the short lock every other change of a record takes (store, lookup): a lookup that read it
+        // before and writes it after would put it back without the flag.
+        const RecordGuard guard(m_root);
+        if (std::optional<Record> kept = read(record.key)) {
+            kept->dropped = true;
+            write(*kept);
+        }
     }
     return dropped; // their blobs go with the next garbage collection, as an evicted record's do
 }
@@ -260,14 +291,20 @@ Result<Values> ResultCache::store(const QString &key, const QString &nodeType, c
         const QString suffix = QFileInfo(path).suffix().toLower();
         const QString name = suffix.isEmpty() ? hexOf(hash) : hexOf(hash) + QLatin1Char('.') + suffix;
         const QString blob = blobsDir() + QLatin1Char('/') + name;
-        if (QFile::exists(blob)) {
-            if (!QFile::remove(path))
-                return storeError(QStringLiteral("Cannot replace %1.").arg(path));
-        } else {
-            if (!QFile::rename(path, blob))
+        // The same content is the same blob: one that is there already, or that another run stores while this one
+        // moves its file (QFile::rename never replaces), is the one wanted, and this file only goes.
+        bool moved = false;
+        if (!QFile::exists(blob)) {
+            if (m_options.beforeBlobMove)
+                m_options.beforeBlobMove(blob);
+            moved = QFile::rename(path, blob);
+            if (!moved && !QFile::exists(blob))
                 return storeError(QStringLiteral("Cannot move %1 into the result cache.").arg(path));
-            QFile::setPermissions(blob, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
         }
+        if (moved)
+            QFile::setPermissions(blob, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+        else if (!QFile::remove(path))
+            return storeError(QStringLiteral("Cannot replace %1.").arg(path));
         // The run folder keeps the file under its old name (9.7). On another
         // filesystem a hard link cannot be made, so a copy stands in.
         if (!hardLink(blob, path) && !QFile::copy(blob, path))
@@ -338,8 +375,19 @@ Result<Values> ResultCache::store(const QString &key, const QString &nodeType, c
         record.outputs.insert(it.key(), tagged);
         placed.insert(it.key(), converted.value());
     }
-    if (!write(record))
-        return storeError(QStringLiteral("Cannot write the cache record %1.").arg(keyPath(key)));
+    {
+        // Another run that made the same key meanwhile has its use in the record already: it stays.
+        const RecordGuard guard(m_root);
+        if (const std::optional<Record> there = read(key)) {
+            QList<UsedBy> uses = there->usedBy;
+            for (const UsedBy &use : std::as_const(record.usedBy))
+                if (!uses.contains(use))
+                    uses.append(use);
+            record.usedBy = uses;
+        }
+        if (!write(record))
+            return storeError(QStringLiteral("Cannot write the cache record %1.").arg(keyPath(key)));
+    }
     // Made with a host's file that has turned out not to be the workflow's (#814): not kept. Checked after the write, so a drop under way
     // either sees this record or wrote its tombstone before this check.
     if (std::any_of(madeWith.cbegin(), madeWith.cend(), [this](const QString &mark) { return isDropped(mark); }))
@@ -420,10 +468,23 @@ std::optional<Values> ResultCache::lookup(const QString &key, const UsedBy &by, 
         removeUnlessFrozen(key); // a frozen one's file may be away for a while (a drive not mounted)
         return std::nullopt;
     }
-    record->lastUsed = now();
-    if (!record->usedBy.contains(by))
-        record->usedBy.append(by);
-    write(*record);
+    if (m_options.beforeLookupWrite)
+        m_options.beforeLookupWrite(key);
+    {
+        // The record as it is now, not as it was read: another run may have added its use since.
+        const RecordGuard guard(m_root);
+        const std::optional<Record> there = read(key);
+        Record changed = there ? *there : *record;
+        changed.lastUsed = now();
+        if (!changed.usedBy.contains(by))
+            changed.usedBy.append(by);
+        write(changed);
+        record = changed;
+    }
+    // A drop of the host files that made it, under way between the read and the write, wrote its tombstone before it looked for
+    // records: this one is not kept, as store() does (the result in hand was served, as it was resolved).
+    if (std::any_of(record->madeWith.cbegin(), record->madeWith.cend(), [this](const QString &mark) { return isDropped(mark); }))
+        removeUnlessFrozen(key);
     return outputs;
 }
 
@@ -560,8 +621,10 @@ int ResultCache::blobCount() const {
 
 QStringList ResultCache::evict() {
     qint64 total = size();
-    if (m_options.limitBytes <= 0 || total <= m_options.limitBytes)
+    if (m_options.limitBytes <= 0 || total <= m_options.limitBytes) {
+        forgetEvictDueIfFits();
         return {};
+    }
     const QList<Record> all = records();
     QHash<QString, int> references;
     for (const Record &record : all)
@@ -584,7 +647,56 @@ QStringList ResultCache::evict() {
                 total -= bytes;
         }
     }
+    forgetEvictDueIfFits();
     return removed;
+}
+
+// The marker says the store is far over its limit: it goes wherever the store has been brought under it. A store that has no limit
+// here is over none.
+void ResultCache::forgetEvictDueIfFits() const {
+    if (m_options.limitBytes <= 0 || size() <= m_options.limitBytes)
+        QFile::remove(evictDuePath());
+}
+
+QString ResultCache::evictDuePath() const { return QFileInfo(m_root).absoluteDir().filePath(QStringLiteral("evict.due")); }
+
+QStringList ResultCache::evictAtRunEnd(RwLock &store) {
+    store.release();
+    const RwLock::Alone got = store.tryAlone();
+    if (got == RwLock::Alone::Cannot) {
+        // A lock that cannot be had says nobody can hold the store against anyone, and nobody could ever take it alone to settle a marker:
+        // no marker, and one that is there goes, or a run of a lane would wait for it for ever (spec 10.6).
+        QFile::remove(evictDuePath());
+        return {};
+    }
+    if (got == RwLock::Alone::Held) {
+        if (m_options.limitBytes > 0 && size() > 2 * m_options.limitBytes) {
+            QFile due(evictDuePath());
+            if (QDir().mkpath(QFileInfo(due).absolutePath()) && due.open(QIODevice::WriteOnly))
+                due.write(QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toUtf8());
+        }
+        return {};
+    }
+    const QStringList removed = evict();
+    QFile::remove(evictDuePath());
+    store.release();
+    return removed;
+}
+
+bool ResultCache::settleEvictDue() {
+    if (!QFile::exists(evictDuePath()))
+        return true;
+    RwLock alone(RwLock::storePathFor(m_root));
+    const RwLock::Alone got = alone.tryAlone();
+    if (got == RwLock::Alone::Cannot) { // the store cannot be locked: no run is held back for it, and nothing is evicted (spec 10.6)
+        QFile::remove(evictDuePath());
+        return true;
+    }
+    if (got != RwLock::Alone::Taken)
+        return false;
+    evict();
+    QFile::remove(evictDuePath()); // whether or not it brought the store under its limit: nothing more can be evicted now
+    return true;
 }
 
 QStringList ResultCache::clear(const QString &workflow, const QString &node) {
@@ -646,6 +758,7 @@ ResultCache::Cleared ResultCache::clearMatching(const ClearFilter &filter, bool 
     // What was cleared goes at once; clearing is how a person frees space.
     if (!removed.isEmpty())
         removeUnreferencedBlobs(QDateTime());
+    forgetEvictDueIfFits();
     return cleared;
 }
 
@@ -680,6 +793,7 @@ void ResultCache::collectGarbage() {
             removeUnlessFrozen(record.key);
     }
     removeUnreferencedBlobs(now().addSecs(-gracePeriodSeconds));
+    forgetEvictDueIfFits();
 }
 
 } // namespace fugue

@@ -631,6 +631,10 @@ private:
             const ProviderEntry &entry = m_providers.at(i);
             if (!entry.provider || !entry.instance.enabled)
                 continue;
+            // A run in one instance's lane (spec 9.2) never uses an ssh host, and asking one starts its session, so a second helper on a
+            // host nobody wanted (a session is one process's, 8.7): it is left unasked, and a node that would need it ends in an error.
+            if (!m_options.onlyInstance.isEmpty() && entry.instance.type == QLatin1String("ssh"))
+                continue;
             connect(entry.provider.get(), &Provider::statusChanged, this,
                     [this, i](const QString &job, const JobStatus &status) { jobStatus(i, job, status); });
             ++m_describing;
@@ -1437,15 +1441,7 @@ private:
         requirement.nodePin = n.node->provider;
         requirement.workflowPin.clear();
         // The workflow's "Run on" (#405): a helper's stage goes to the host it names, or stays on this machine. The node's own pin wins.
-        const QString runOn = n.node->runOn;
-        placed.runOnStage = requirement.nodePin.isEmpty() && !runOn.isEmpty() && helperCapabilities().contains(requirement.capability)
-                            && followsRunOn(m_candidates, runOn, requirement.capability); // a target that cannot run the node leaves it on Automatic
-        if (placed.runOnStage) {
-            if (runOn == QLatin1String("local"))
-                requirement.runLocal = true;
-            else
-                requirement.nodePin = runOn;
-        }
+        placed.runOnStage = applyRunOn(requirement, n.node->runOn, m_candidates); // a target that cannot run the node leaves it on Automatic
         // A node that takes its model files in the job and whose files are not here can only run on a paired host (#395).
         QStringList missingHashes;
         if (!placed.runOnStage && requirement.model.isEmpty() && modelFilesElsewhere(n, missingHashes)) {
@@ -2126,12 +2122,37 @@ private:
         });
     }
 
+    // The last line of a run in the lane of one instance (RunOptions::onlyInstance): the error of a node that is about to run where the
+    // run may not go, else nothing. A node never falls back to this computer's GPU from such a lane.
+    std::optional<Error> outsideLane(const NodeRun &n) const {
+        if (m_options.onlyInstance.isEmpty() || !n.type)
+            return std::nullopt;
+        QString why;
+        if (n.providerKernel) {
+            if (n.selection && n.selection->instance != m_options.onlyInstance)
+                why = QStringLiteral("Node %1 would run on %2").arg(n.path, n.selection->instance);
+        } else {
+            const QJsonValue gpu = n.type->needs.value("gpu");
+            if (gpu.isObject() || (gpu.isBool() && gpu.toBool()))
+                why = QStringLiteral("Node %1 would use this computer's GPU").arg(n.path);
+        }
+        if (why.isEmpty())
+            return std::nullopt;
+        Error error = nodeError(QStringLiteral("placed_elsewhere"), QStringLiteral("%1, but this run goes only on %2.").arg(why, m_options.onlyInstance),
+                                QStringLiteral("Start the run again: where its nodes go is decided when it is queued, and the providers have changed since (%1 is the one it was queued for).")
+                                    .arg(m_options.onlyInstance));
+        error.node = n.path;
+        return error;
+    }
+
     // No cached result serves the node: it is placed to run.
     void missed(NodeRun &n, const std::optional<Errors> &hostGone) {
         if (hostGone)
             return giveUp(n, *hostGone);
         if (m_dry)
             return stale(n);
+        if (const std::optional<Error> outside = outsideLane(n))
+            return fail(n, *outside);
         // Nothing is sent to an off-machine service the person has not allowed (8.2, #404). A cached result sends nothing, so
         // this comes after the cache; the window and `fugue run` ask before the run, which makes this the last line.
         if (n.selection && n.instance >= 0 && placementOf(m_providers.at(n.instance).instance) == Placement::OffMachine &&
@@ -3601,8 +3622,12 @@ private:
                 d.ranItems = 0;
                 d.cursor = -1;
             }
-            d.phase = Phase::Ready;
             producerRunsAgain(d);
+            if (const std::optional<Error> outside = outsideLane(d)) { // made again where this run may not go (a lane)
+                fail(d, *outside);
+                continue;
+            }
+            d.phase = Phase::Ready;
         }
         producerRunsAgain(n);
         n.phase = Phase::Waiting; // prepared again once they are done: its inputs are their new files
@@ -3724,7 +3749,8 @@ private:
             if (onEvent)
                 onEvent(done);
             m_env.hashes->save();
-            m_env.cache->evict();
+            // No eviction here: the run still holds the result store shared (rw_lock.h), which keeps eviction out. Whoever
+            // started the run evicts after it let that go (ResultCache::evictAtRunEnd).
         }
         if (onFinished)
             onFinished();

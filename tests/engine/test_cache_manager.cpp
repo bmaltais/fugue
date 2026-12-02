@@ -11,6 +11,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <csignal>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "engine/cache_manager.h"
@@ -19,6 +21,7 @@
 #include "engine/queue.h"
 #include "engine/result_cache.h"
 #include "engine/run_folder.h"
+#include "engine/rw_lock.h"
 #include "engine/settings.h"
 
 using namespace fugue;
@@ -282,6 +285,82 @@ private slots:
         QVERIFY(!QDir(w.folders.runs + "/stuck").exists());
 
         engine.release();
+        QVERIFY(outcome(w.manager->clear(request).value(), CacheKind::Results).skipped.isEmpty());
+        QVERIFY(!w.cache->contains(key(1)));
+    }
+
+    // A run on another lane holds only the store's lock, not the engine lock: a clear, a cleaning and a preview clear
+    // are refused or skipped all the same, and its results and previews stay.
+    void aRunHoldingOnlyTheStoreKeepsEveryRemovalOut() {
+        World w = world();
+        storeData(w, 1, "a", 1000);
+        thumbnail(w, "old-512.png", 400, m_now.addDays(-10));
+        RwLock run(RwLock::storePathFor(w.folders.results));
+        QVERIFY(run.tryShared());
+
+        ClearRequest request;
+        request.kinds = {CacheKind::Results, CacheKind::Thumbnails};
+        const ClearReport busy = w.manager->clear(request).value();
+        QVERIFY(!outcome(busy, CacheKind::Results).skipped.isEmpty());
+        QVERIFY(!outcome(busy, CacheKind::Thumbnails).skipped.isEmpty());
+        CachePolicy policy;
+        policy.resultsBytes = 10;
+        const ClearReport tidied = w.manager->cleanup(policy);
+        QVERIFY(!outcome(tidied, CacheKind::Results).skipped.isEmpty());
+        QVERIFY(!outcome(tidied, CacheKind::Thumbnails).skipped.isEmpty());
+        QVERIFY(w.cache->contains(key(1)));
+        QVERIFY(QFile::exists(w.folders.thumbnails + "/old-512.png"));
+
+        // A look at what a clear would remove takes no lock.
+        request.dryRun = true;
+        QVERIFY(outcome(w.manager->clear(request).value(), CacheKind::Results).skipped.isEmpty());
+
+        run.release();
+        request.dryRun = false;
+        const ClearReport cleared = w.manager->clear(request).value();
+        QVERIFY(outcome(cleared, CacheKind::Results).skipped.isEmpty());
+        QVERIFY(outcome(cleared, CacheKind::Thumbnails).skipped.isEmpty());
+        QVERIFY(!w.cache->contains(key(1)));
+        QVERIFY(!QFile::exists(w.folders.thumbnails + "/old-512.png"));
+    }
+
+    // The holder is a process of its own, killed hard: the system lets its hold go, so nothing waits on it for good.
+    void aRunThatWasKilledNoLongerKeepsAClearOut() {
+        World w = world();
+        storeData(w, 1, "a", 1000);
+        int ready[2];
+        QVERIFY(::pipe(ready) == 0);
+        const pid_t child = ::fork();
+        QVERIFY(child >= 0);
+        if (child == 0) {
+            RwLock held(RwLock::storePathFor(w.folders.results));
+            if (!held.tryShared())
+                ::_exit(3);
+            const char byte = 'x';
+            if (::write(ready[1], &byte, 1) != 1)
+                ::_exit(4);
+            for (;;)
+                ::pause();
+        }
+        struct Reaper { // the holder never outlives the test, passed or not
+            pid_t child;
+            ~Reaper() {
+                if (child > 0) {
+                    ::kill(child, SIGKILL);
+                    ::waitpid(child, nullptr, 0);
+                }
+            }
+        } holder{child};
+        char byte = 0;
+        QCOMPARE(::read(ready[0], &byte, 1), ssize_t(1));
+        ::close(ready[0]);
+        ::close(ready[1]);
+        ClearRequest request;
+        QVERIFY(!outcome(w.manager->clear(request).value(), CacheKind::Results).skipped.isEmpty());
+        QVERIFY(w.cache->contains(key(1)));
+        ::kill(child, SIGKILL);
+        ::waitpid(child, nullptr, 0);
+        holder.child = 0;
         QVERIFY(outcome(w.manager->clear(request).value(), CacheKind::Results).skipped.isEmpty());
         QVERIFY(!w.cache->contains(key(1)));
     }
