@@ -19,6 +19,15 @@ std::optional<CropBox> rectBox(int x, int y, int width, int height, int canvasWi
 // A one-channel mask of the picture's size, 1 inside `box`.
 Pixels boxMask(const CropBox &box, int canvasWidth, int canvasHeight);
 
+// Canvas Region's `grow` (OpenFill's "Repaint margin"): how many pixels a grow of `percent` (of the selection's larger side)
+// reaches: round(max(6, min(48, percent% of the larger side of `bounds`))), and 0 for a percent of 0 or less.
+constexpr int kGrowLeast = 6, kGrowMost = 48;
+int growPixels(double percent, const CropBox &bounds);
+
+// `mask` (one channel, the canvas's size) grown outward by `pixels` (round, soft edges stay soft: the Canvas view's Select > Modify
+// Grow). 0 pixels is the mask itself.
+Pixels grownMask(const Pixels &mask, int pixels);
+
 // `mask` (one channel, any size) where it belongs: stretched to `box`, which lies inside the canvas, and 0 outside it.
 Pixels placedMask(const Pixels &mask, const CropBox &box, int canvasWidth, int canvasHeight);
 
