@@ -738,6 +738,7 @@ Item {
         onCanvasChanged: { root.freeRect = root.noRect; root.selectionLast = false; root.maskAlone = false; root.selectionWords = ""; selectionLayer.reset() }
         onPictureChanged: if (head + revisionB !== root.selectionLastOf) root.selectionLast = false
         maskLayer: layerMask
+        differenceWanted: root.comparing // |A - B| is made only while comparing
         onFollowChanged: root.freeRect = root.noRect
     }
     // Where a select action's result goes (#238): this view's selection, if this view asked for it. Every rule is in its header.

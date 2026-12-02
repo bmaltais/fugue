@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QImageReader>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QVariantMap>
@@ -213,6 +214,7 @@ void CanvasHistory::clearCompare() {
     m_sizeA = m_sizeB = QSize();
     m_summary.clear();
     emit compareChanged();
+    emit differenceChanged();
 }
 
 void CanvasHistory::reload() {
@@ -267,27 +269,69 @@ void CanvasHistory::reload() {
         clearCompare();
 }
 
+Result<mask::MaskPaint> CanvasHistory::tilePixels(const CanvasStore &s, const QString &hash, int width, int height, int channels) {
+    if (const mask::MaskPaint *known = m_tiles.object(hash))
+        return *known;
+    Result<mask::MaskPaint> tile = s.tilePixels(hash, width, height, channels);
+    if (tile)
+        m_tiles.insert(hash, new mask::MaskPaint(tile.value()), std::max<qsizetype>(1, qsizetype(width) * height * channels / 1024));
+    return tile;
+}
+
+Result<mask::PaintDocument> CanvasHistory::loadDocument(const QString &revision) {
+    const CanvasStore s = store();
+    const Result<canvas::Revision> found = s.revision(m_canvas, revision);
+    if (!found)
+        return Result<mask::PaintDocument>(found.errors());
+    const Result<canvas::Tree> tree = s.tree(found->tree);
+    if (!tree)
+        return Result<mask::PaintDocument>(tree.errors());
+    return canvas::documentOf(tree.value(), [&](const QString &hash, int width, int height, int channels) { return tilePixels(s, hash, width, height, channels); });
+}
+
+QString CanvasHistory::picturePath(const QString &revision) const {
+    return m_folder.filePath(revision.mid(QStringLiteral("sha256:").size()) + QStringLiteral(".png"));
+}
+
 bool CanvasHistory::picture(const QString &revision, QUrl *url, QSize *size) {
-    const QString path = m_folder.filePath(revision.mid(QStringLiteral("sha256:").size()) + QStringLiteral(".png"));
-    const Result<mask::PaintDocument> document = store().load(m_canvas, revision);
+    const QString path = picturePath(revision);
+    *url = QUrl::fromLocalFile(path);
+    m_pictures.removeOne(revision);
+    m_pictures.append(revision);
+    // Made before: its size is in the file's header, and the revision is not decoded again.
+    if (const QSize made = QImageReader(path).size(); made.isValid()) {
+        *size = made;
+        return true;
+    }
+    const Result<mask::PaintDocument> document = loadDocument(revision);
     if (!document) {
         fail(document.errors());
         return false;
     }
     *size = QSize(document->width(), document->height());
-    if (!QFile::exists(path)) {
-        const Result<QByteArray> png = document->flattenToPng();
-        if (!png) {
-            fail(png.errors());
-            return false;
-        }
-        QFile file(path);
-        if (!m_folder.isValid() || !file.open(QIODevice::WriteOnly) || file.write(png.value()) != png->size()) {
-            fail({makeError(QStringLiteral("io_error"), tr("The picture of revision %1 could not be written.").arg(shortOf(revision)))});
-            return false;
-        }
+    // A picture for this view alone, in its own folder, so not compressed: level 6 took 0.17 s on 1080 × 993, level 1 0.07 s.
+    const Result<QByteArray> png = document->flatten().toPng(0);
+    if (!png) {
+        fail(png.errors());
+        return false;
     }
-    *url = QUrl::fromLocalFile(path);
+    QFile file(path);
+    if (!m_folder.isValid() || !file.open(QIODevice::WriteOnly) || file.write(png.value()) != png->size()) {
+        fail({makeError(QStringLiteral("io_error"), tr("The picture of revision %1 could not be written.").arg(shortOf(revision)))});
+        return false;
+    }
+    // At 4 MB a picture, the folder (in /tmp, memory on most systems) keeps the latest few and what is shown; one dropped is
+    // made again from the decoded tiles in about 0.06 s.
+    constexpr qsizetype kept = 8;
+    for (qsizetype i = 0; m_pictures.size() > kept && i < m_pictures.size();) {
+        const QString &old = m_pictures.at(i);
+        if (old == revision || old == m_a || old == m_b || old == m_head) {
+            ++i;
+            continue;
+        }
+        QFile::remove(picturePath(old));
+        m_pictures.removeAt(i);
+    }
     return true;
 }
 
@@ -335,30 +379,11 @@ void CanvasHistory::compare(const QString &a, const QString &b) {
     m_sourceB = urlB;
     m_sizeA = sizeA;
     m_sizeB = sizeB;
-    m_difference = QUrl();
     if (!m_notice.isEmpty()) {
         m_notice.clear();
         emit noticeChanged();
     }
-    // |A - B| as a picture of its own, when they are the same size (CompareView's difference mode).
-    if (sizeA == sizeB && a != b) {
-        QImage first(urlA.toLocalFile()), second(urlB.toLocalFile());
-        if (!first.isNull() && first.size() == second.size()) {
-            first = first.convertToFormat(QImage::Format_ARGB32);
-            second = second.convertToFormat(QImage::Format_ARGB32);
-            QImage out(first.size(), QImage::Format_ARGB32);
-            for (int y = 0; y < out.height(); ++y) {
-                const QRgb *p = reinterpret_cast<const QRgb *>(first.constScanLine(y));
-                const QRgb *q = reinterpret_cast<const QRgb *>(second.constScanLine(y));
-                QRgb *o = reinterpret_cast<QRgb *>(out.scanLine(y));
-                for (int x = 0; x < out.width(); ++x)
-                    o[x] = qRgba(qAbs(qRed(p[x]) - qRed(q[x])), qAbs(qGreen(p[x]) - qGreen(q[x])), qAbs(qBlue(p[x]) - qBlue(q[x])), 255);
-            }
-            const QString path = m_folder.filePath(QStringLiteral("diff-") + shortOf(a) + QLatin1Char('-') + shortOf(b) + QStringLiteral(".png"));
-            if (out.save(path, "PNG"))
-                m_difference = QUrl::fromLocalFile(path);
-        }
-    }
+    const bool differenceMoved = updateDifference();
     canvas::TreeDiff diff = canvas::diffTrees(ta.value(), tb.value());
     canvas::tightenBounds(&diff, ta.value(), tb.value(), [&](const QString &h, int w, int ht, int c) { return s.tilePixels(h, w, ht, c); });
     m_summary.clear();
@@ -369,6 +394,45 @@ void CanvasHistory::compare(const QString &a, const QString &b) {
     if (diff.identical())
         m_summary << tr("No difference");
     emit compareChanged();
+    if (differenceMoved)
+        emit differenceChanged();
+}
+
+void CanvasHistory::setDifferenceWanted(bool wanted) {
+    if (wanted == m_differenceWanted)
+        return;
+    m_differenceWanted = wanted;
+    updateDifference();
+    emit differenceChanged();
+}
+
+bool CanvasHistory::updateDifference() {
+    const QUrl before = m_difference;
+    m_difference = QUrl();
+    // |A - B| as a picture of its own, when they are the same size (CompareView's difference mode); each pair once.
+    if (m_differenceWanted && !m_a.isEmpty() && m_a != m_b && m_sizeA == m_sizeB) {
+        const QString path = m_folder.filePath(QStringLiteral("diff-") + shortOf(m_a) + QLatin1Char('-') + shortOf(m_b) + QStringLiteral(".png"));
+        if (QFile::exists(path)) {
+            m_difference = QUrl::fromLocalFile(path);
+        } else {
+            QImage first(m_sourceA.toLocalFile()), second(m_sourceB.toLocalFile());
+            if (!first.isNull() && first.size() == second.size()) {
+                first = first.convertToFormat(QImage::Format_ARGB32);
+                second = second.convertToFormat(QImage::Format_ARGB32);
+                QImage out(first.size(), QImage::Format_ARGB32);
+                for (int y = 0; y < out.height(); ++y) {
+                    const QRgb *p = reinterpret_cast<const QRgb *>(first.constScanLine(y));
+                    const QRgb *q = reinterpret_cast<const QRgb *>(second.constScanLine(y));
+                    QRgb *o = reinterpret_cast<QRgb *>(out.scanLine(y));
+                    for (int x = 0; x < out.width(); ++x)
+                        o[x] = qRgba(qAbs(qRed(p[x]) - qRed(q[x])), qAbs(qGreen(p[x]) - qGreen(q[x])), qAbs(qBlue(p[x]) - qBlue(q[x])), 255);
+                }
+                if (out.save(path, "PNG"))
+                    m_difference = QUrl::fromLocalFile(path);
+            }
+        }
+    }
+    return m_difference != before;
 }
 
 void CanvasHistory::useCanvas(const QString &id) {
