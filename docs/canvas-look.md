@@ -661,7 +661,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   (under it when there is no room above), 9u tall, `popup` fill, `hairline` edge, corner
   `min(R, 10)`, no shadow (it would fall on the selection). Buttons 7u square, 14 px glyphs in
   `label`, `menu-row` and `text` under the pointer, 40% when off: Run to here (`arrow-right-to-line`) and Run from here (`arrow-right-from-line`) side by side (one node), Bypass,
-  Color (the color menu), Frame, Enter (a group), Open Image (a node with an image), Delete, and
+  Color (the color menu), Frame, Enter (a group), Open image (a node with an image), Delete, and
   "…" (the node's menu). Hidden during a gesture, a title edit, the drop list or the magnifier.
 - **Magnifier** (#74, off unless Settings > General turns it on, #123): far out, the node a short hover rests on at zoom 1 over itself, on a
   `canvas` card with a `hairline-strong` edge and a level 3 shadow, its ports live.
