@@ -1,10 +1,14 @@
 #include "workflow/model_browser.h"
 
 #include <QCollator>
+#include <QCoreApplication>
+#include <QDesktopServices>
 #include <QFileInfo>
 #include <QLocale>
 #include <QMap>
 #include <QPointer>
+#include <QProcess>
+#include <QStandardPaths>
 
 #include <algorithm>
 #include <limits>
@@ -13,6 +17,7 @@
 
 #include "canvas/canvas_model.h"
 #include "engine/file_hashes.h"
+#include "engine/helper_update.h"
 #include "engine/model_family.h"
 #include "engine/host_models.h"
 #include "engine/model_inspect.h"
@@ -23,6 +28,7 @@
 #include "engine/model_weights.h"
 #include "engine/node_type.h"
 #include "engine/sandbox.h"
+#include "engine/ssh_session.h"
 #include "engine/templates.h"
 #include "workflow/model_downloads.h"
 #include "workflow/workflows.h"
@@ -30,6 +36,60 @@
 namespace fugue {
 
 namespace {
+
+// The ssh destination the file manager reaches a host at (sftp://): an SSH host's own, the host `fugue pair` set the helper up on, or a
+// hand-made helper entry's "ssh". Empty when none is known, or it is no destination ssh takes (it could be read as an option).
+QString sshReachOf(const ProviderInstance &instance) {
+    QString destination;
+    if (instance.type == QLatin1String("ssh"))
+        destination = sshDestinationOf(instance.address);
+    else if (const std::optional<ManagedHost> managed = managedHost(instance))
+        destination = managed->host;
+    else if (instance.type == QLatin1String("fugue-helper"))
+        destination = instance.settings.value(QStringLiteral("ssh")).toString().trimmed();
+    return validSshDestination(destination) ? destination : QString();
+}
+
+// The file manager on a host's folder. `gio mount` makes the host's sftp:// a place of the desktop (gvfs, with the person's ssh keys and
+// config), then `gio open` gives the folder to the default file manager, which opens it through gvfs. Unmounted, nothing opens it:
+// xdg-open hands an sftp:// address it has no handler for to the web browser, and a file manager such as Flea takes a path. Without
+// gio, the desktop's handler for sftp:// is asked. `failed` gets what went wrong, in words.
+void openOverSftp(const QUrl &folder, const std::function<void(const QString &)> &failed) {
+    const QString gio = QStandardPaths::findExecutable(QStringLiteral("gio"));
+    const QString shown = folder.toDisplayString();
+    if (gio.isEmpty()) {
+        if (!QDesktopServices::openUrl(folder))
+            failed(QCoreApplication::translate("fugue::ModelBrowser", "Nothing on this computer opens %1.").arg(shown));
+        return;
+    }
+    // One step of gio; `next` runs when it worked. "Already mounted" is no failure.
+    const auto run = [gio, shown, failed](const QStringList &arguments, std::function<void()> next) {
+        auto *process = new QProcess;
+        process->setProgram(gio);
+        process->setArguments(arguments);
+        process->setStandardInputFile(QProcess::nullDevice()); // a password asked for fails, never waits
+        const auto end = [process, shown, failed, next](bool ok) {
+            const QStringList said = QString::fromUtf8(process->readAllStandardError()).trimmed().split(QLatin1Char('\n'));
+            process->deleteLater();
+            if (ok || said.last().contains(QLatin1String("already mounted"), Qt::CaseInsensitive)) {
+                if (next)
+                    next();
+                return;
+            }
+            failed(QCoreApplication::translate("fugue::ModelBrowser", "%1 could not be opened: %2")
+                       .arg(shown, sandbox::printable(said.last().isEmpty() ? process->errorString() : said.last())));
+        };
+        QObject::connect(process, &QProcess::finished, process, [end](int code, QProcess::ExitStatus status) { end(status == QProcess::NormalExit && code == 0); });
+        QObject::connect(process, &QProcess::errorOccurred, process, [end](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                end(false);
+        });
+        process->start();
+    };
+    QUrl server = folder;
+    server.setPath(QStringLiteral("/"));
+    run({QStringLiteral("mount"), server.toString()}, [run, folder] { run({QStringLiteral("open"), folder.toString()}, {}); });
+}
 
 QCollator nameOrder() {
     QCollator collator;
@@ -460,6 +520,12 @@ ModelBrowser::ModelBrowser(const Registry *registry, CanvasModel *canvas, QObjec
     m_soon.setSingleShot(true);
     m_soon.setInterval(300); // a burst of changes is one read
     connect(&m_soon, &QTimer::timeout, this, &ModelBrowser::startScan);
+    m_openHostFolder = [self = QPointer<ModelBrowser>(this)](const QUrl &folder) {
+        openOverSftp(folder, [self](const QString &failed) {
+            if (self && self->m_workflows)
+                self->m_workflows->notify(failed);
+        });
+    };
 }
 
 ModelBrowser::~ModelBrowser() {
@@ -705,7 +771,7 @@ void ModelBrowser::applyPlaces() {
         QList<PlaceFile> local;
         local.reserve(m_files.size());
         for (const BrowserFile &file : std::as_const(m_files))
-            local.append({file.type, file.model.name, file.model.size, file.model.handle.value(QStringLiteral("hash")).toString(), {}, 0});
+            local.append({file.type, file.model.name, file.model.size, file.model.handle.value(QStringLiteral("hash")).toString(), {}, 0, {}});
         placed = placeModels(local, hosts);
     }
     for (qsizetype i = 0; i < m_files.size(); ++i)
@@ -724,6 +790,7 @@ void ModelBrowser::applyPlaces() {
         file.kind = kinds.value(file.type);
         file.at = only.at;
         file.maybeHere = only.maybeHere;
+        file.hostFolder = only.file.folder;
         ListedModel &model = file.model;
         model.name = only.file.name;
         model.size = std::max<qint64>(0, only.file.size);
@@ -911,10 +978,44 @@ const BrowserFile *ModelBrowser::find(const QString &key) const {
 // Why a file that only hosts have takes no loader, with where it is.
 QString ModelBrowser::notHereText(const BrowserFile &file) const { return absentLine(file) + QLatin1Char(' ') + tr("On: %1").arg(placesLine(file.at)); }
 
+ModelBrowser::HostFolder ModelBrowser::hostFolderOf(const BrowserFile &file) const {
+    const auto instance = std::find_if(m_instances.cbegin(), m_instances.cend(), [&file](const ProviderInstance &each) { return each.name == file.model.host; });
+    if (file.local || instance == m_instances.cend())
+        return {};
+    const QString host = sandbox::printable(instance->name);
+    if (instance->type == QLatin1String("runpod"))
+        return {{}, tr("%1 is a RunPod pod: its folders cannot be opened from here.").arg(host)};
+    if (instance->type == QLatin1String("ssh") && !instance->settings.value(QStringLiteral("jump")).toString().trimmed().isEmpty())
+        return {{}, tr("Fugue reaches %1 through a jump host, which the file manager cannot use.").arg(host)};
+    QUrl url;
+    url.setScheme(QStringLiteral("sftp"));
+    url.setAuthority(sshReachOf(*instance));
+    if (!url.isValid() || url.host().isEmpty())
+        return {{}, tr("Fugue does not know how to reach %1 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.").arg(host)};
+    if (file.hostFolder.isEmpty())
+        return {{}, tr("The helper on %1 does not say which of its folders holds this file: update it.").arg(host)};
+    url.setPath(file.hostFolder);
+    return {url, {}};
+}
+
+void ModelBrowser::openHostFolder(const QString &key) {
+    const BrowserFile *file = find(key);
+    if (!file || file->local)
+        return;
+    const HostFolder folder = hostFolderOf(*file);
+    if (folder.url.isValid()) {
+        if (m_openHostFolder)
+            m_openHostFolder(folder.url);
+    } else if (m_workflows && !folder.why.isEmpty()) {
+        m_workflows->notify(folder.why);
+    }
+}
+
 QVariantMap ModelBrowser::details(const QString &key) const {
     const BrowserFile *file = find(key);
     if (!file)
         return {};
+    const HostFolder hostFolder = hostFolderOf(*file);
     const std::optional<PortType> type = PortType::parse(file->type);
     const std::optional<FileLoader> loader = type && file->local ? loaderFor(*m_registry, *type, file->model.name) : std::nullopt;
     // Where it is and how it was told (#848): only once a host has files, else the panel says what it said before.
@@ -932,12 +1033,15 @@ QVariantMap ModelBrowser::details(const QString &key) const {
     return {{"title", file->title},
             {"fullName", file->fullName},
             {"path", file->model.path},
-            {"folder", file->local ? sandbox::printable(QFileInfo(file->model.path).absolutePath()) : QString()},
+            {"folder", file->local ? sandbox::printable(QFileInfo(file->model.path).absolutePath())
+                                   : hostFolder.url.isValid() ? sandbox::printable(hostFolder.url.toDisplayString()) : hostFolder.why},
             {"local", file->local},
             {"on", on},
             {"matched", matched},
             {"maybeHere", file->maybeHere},
             {"notHere", file->local ? QString() : absentLine(*file)},
+            {"hostFolder", hostFolder.url.toString()},
+            {"noFolder", hostFolder.why},
             {"size", sizeShown(file->model.size)},
             {"kind", file->kind},
             {"family", file->family},

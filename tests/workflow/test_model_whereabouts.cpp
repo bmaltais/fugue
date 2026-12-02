@@ -26,7 +26,7 @@ const QString kH2 = QStringLiteral("sha256:") + QString(64, QLatin1Char('2'));
 
 const QString kH3 = QStringLiteral("sha256:") + QString(64, QLatin1Char('3'));
 
-PlaceFile file(const QString &name, qint64 size, const QString &hash = {}, const QString &type = kType) { return {type, name, size, hash, {}, 0}; }
+PlaceFile file(const QString &name, qint64 size, const QString &hash = {}, const QString &type = kType) { return {type, name, size, hash, {}, 0, {}}; }
 
 HostPlace host(const QString &name, const QList<PlaceFile> &files, bool off = false, PlaceKind kind = PlaceKind::Helper) {
     HostPlace place;

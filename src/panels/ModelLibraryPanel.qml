@@ -71,6 +71,13 @@ Item {
         else
             fileActivated(row.key)
     }
+    function openFolder(key) {
+        const file = browser.details(key)
+        if (file.local)
+            folderRequested(file.path)
+        else
+            browser.openHostFolder(key)
+    }
     function openMenu(x, y) {
         const key = currentKey
         const file = browser.details(key)
@@ -78,10 +85,12 @@ Item {
             return
         const entries = [{text: file.loader !== "" ? qsTr("Add %1").arg(file.loader) : file.local ? qsTr("No installed node takes this file")
                                 : file.maybeHere ? qsTr("Not known to be on this computer") : qsTr("Not on this computer"),
-                          value: {does: "add"}, detail: qsTr("Enter"), enabled: file.loader !== ""}]
+                          value: {does: "add"}, detail: file.loader !== "" ? qsTr("Enter") : "", enabled: file.loader !== ""}]
         for (const target of browser.targets(key))
             entries.push({text: target.text, value: {does: "set", node: target.node, input: target.input}})
-        entries.push({separator: true, enabled: false}, {text: qsTr("Open folder"), value: {does: "folder"}, enabled: file.local})
+        // A host's file opens over sftp where Fugue knows how to reach the host, else the row is off and says what is missing (#848).
+        entries.push({separator: true, enabled: false}, {text: qsTr("Open folder"), value: {does: "folder"}, enabled: file.local || file.hostFolder !== "",
+                                                         note: file.noFolder})
         const at = list.mapToItem(Overlay.overlay, x, y)
         const menu = menuComponent.createObject(root, {wantX: at.x, wantY: at.y, anchorWidth: 48 * u, entries: entries}) as WidgetMenu
         menu.picked.connect(value => {
@@ -90,7 +99,7 @@ Item {
             else if (value.does === "set")
                 root.fileSet(key, value.node, value.input)
             else
-                root.folderRequested(file.path)
+                root.openFolder(key)
         })
         menu.open()
     }
@@ -549,9 +558,9 @@ Item {
                 look: root.look
                 glyph: "folder"
                 text: qsTr("Open folder")
-                tip: root.current.local === false ? qsTr("A host's file has no folder here") : ""
-                enabled: root.hasCurrent && root.current.local !== false
-                onTapped: root.folderRequested(root.current.path)
+                tip: root.current.local !== false ? "" : root.current.noFolder || qsTr("Open its folder on the host in the file manager")
+                enabled: root.hasCurrent && (root.current.local !== false || root.current.hostFolder !== "")
+                onTapped: root.openFolder(root.currentKey)
             }
         }
     }

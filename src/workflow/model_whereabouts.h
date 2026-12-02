@@ -47,6 +47,7 @@ struct PlaceFile {
     QString hash;    // "sha256:<hex>"; empty: not known
     QString family;  // what the host says it is (a host's file only)
     int entry = 0;   // its place in the host's list: a file of two types is two PlaceFiles of one entry
+    QString folder;  // a host's file: the folder that holds it there, an absolute path; "" when the host did not say its root
 };
 
 // One host's kept list as the merge takes it: no files while it is not known.

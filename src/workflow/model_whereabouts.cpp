@@ -1,6 +1,7 @@
 #include "workflow/model_whereabouts.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QLocale>
 #include <QSet>
 
@@ -287,8 +288,9 @@ HostPlace hostPlaceOf(const ProviderInstance &instance, const HostModelList &lis
     place.files.reserve(list.models.size());
     for (int i = 0; i < int(list.models.size()); ++i) {
         const HostModel &model = list.models.at(i);
+        const QString folder = model.root.isEmpty() ? QString() : QDir::cleanPath(model.root + QLatin1Char('/') + model.name + QStringLiteral("/.."));
         for (const QString &type : typesOfFolder.value(model.folder))
-            place.files.append({type, model.handleName(), model.size, model.handleHash(), model.family, i});
+            place.files.append({type, model.handleName(), model.size, model.handleHash(), model.family, i, folder});
     }
     return place;
 }

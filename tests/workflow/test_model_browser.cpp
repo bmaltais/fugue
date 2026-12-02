@@ -133,8 +133,11 @@ struct Fixture {
             cache.record(instance, QJsonObject{{"models", files}, {"hashing", 0}});
         return instance;
     }
-    static QJsonObject hostFile(const QString &name, qint64 size, const QString &sha = {}) {
-        return QJsonObject{{"name", name}, {"size", double(size)}, {"sha256", sha.isEmpty() ? QJsonValue() : QJsonValue(sha)}, {"folder", name.section('/', 0, 0)}};
+    static QJsonObject hostFile(const QString &name, qint64 size, const QString &sha = {}, const QString &root = {}) {
+        QJsonObject file{{"name", name}, {"size", double(size)}, {"sha256", sha.isEmpty() ? QJsonValue() : QJsonValue(sha)}, {"folder", name.section('/', 0, 0)}};
+        if (!root.isEmpty())
+            file.insert("root", root); // the helper's model folder that holds it (a helper built before #848's follow-up says none)
+        return file;
     }
     QStringList chipIds() const {
         QStringList out;
@@ -641,7 +644,7 @@ private slots:
         QCOMPARE(theirs.value("on").toString(), QString("On: gx10"));
         QCOMPARE(theirs.value("notHere").toString(), QString("Not on this computer, so no loader can take it."));
         QCOMPARE(theirs.value("path").toString(), QString());
-        QCOMPARE(theirs.value("folder").toString(), QString()); // Open folder has nothing to open
+        QVERIFY(theirs.value("folder").toString().startsWith("Fugue does not know how to reach gx10 by ssh")); // why Open folder is off
         QCOMPARE(theirs.value("loader").toString(), QString());
         QVERIFY(!theirs.value("size").toString().isEmpty());
         // The rows: the host's model is in its family's group (or its kind's) after the local ones, with the place on its row.
@@ -678,6 +681,54 @@ private slots:
         QVERIFY(f.value(node, "diffusion_model").isEmpty());
         // The local file beside it still takes one.
         QVERIFY(f.browser->targets(f.key("fugue/vae", "vae/ae.safetensors")).size() >= 1);
+    }
+
+    // Open folder on a host's file: where Fugue knows how to reach the host by ssh (an SSH host, a `fugue pair` entry, a hand-made entry's
+    // "ssh") and the helper says which of its folders holds the file, the folder opens over sftp; else it says what is missing and
+    // opens nothing.
+    void aHostsFileOpensItsFolderOverSftpOrSaysWhatIsMissing() {
+        Fixture f;
+        QList<QUrl> opened;
+        f.browser->setOpenHostFolder([&opened](const QUrl &url) { opened << url; });
+        f.browser->follow(f.workflows.get());
+        const auto host = [&f](const QString &name, const QString &file, const QString &root, const QString &type, const QJsonObject &settings) {
+            f.addHost(name, QJsonArray{Fixture::hostFile(file, 50, {}, root)}, type);
+            f.hosts.last().settings = settings;
+        };
+        host("gx10", "diffusion_models/sub/by-hand.gguf", "/home/b/fugue-cache", "fugue-helper", {{"ssh", "gx10-f5f4"}});
+        host("paired", "vae/paired.safetensors", "/srv/models", "fugue-helper", {{"managed", QJsonObject{{"by", "fugue pair"}, {"host", "me@paired.lan"}}}});
+        host("box", "loras/box.safetensors", "/m", "ssh", {});
+        host("hopped", "loras/hopped.safetensors", "/m", "ssh", {{"jump", "hop"}});
+        host("plain", "loras/plain.safetensors", "/m", "fugue-helper", {});
+        host("hostile", "loras/hostile.safetensors", "/m", "fugue-helper", {{"ssh", "-oProxyCommand=touch x"}});
+        host("old", "loras/old.safetensors", {}, "fugue-helper", {{"ssh", "old"}});
+        host("stepping", "loras/stepping.safetensors", "/m/../etc", "fugue-helper", {{"ssh", "stepping"}});
+        host("pod", "loras/pod.safetensors", "/workspace/models", "runpod", {});
+        QVERIFY(f.read());
+        const auto folder = [&f](const QString &type, const QString &name) {
+            const QVariantMap details = f.browser->details(f.remoteKey(type, name));
+            return std::pair{details.value("hostFolder").toString(), details.value("noFolder").toString()};
+        };
+        QCOMPARE(folder(kDiffusion, "sub/by-hand.gguf"), std::pair(QString("sftp://gx10-f5f4/home/b/fugue-cache/diffusion_models/sub"), QString()));
+        QCOMPARE(folder("fugue/vae", "paired.safetensors"), std::pair(QString("sftp://me@paired.lan/srv/models/vae"), QString()));
+        QCOMPARE(folder(kLora, "box.safetensors"), std::pair(QString("sftp://box.example/m/loras"), QString()));
+        const QString noSsh = QStringLiteral("Fugue does not know how to reach %1 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.");
+        const QString noRoot = QStringLiteral("The helper on %1 does not say which of its folders holds this file: update it.");
+        QCOMPARE(folder(kLora, "hopped.safetensors"), std::pair(QString(), QString("Fugue reaches hopped through a jump host, which the file manager cannot use.")));
+        QCOMPARE(folder(kLora, "plain.safetensors"), std::pair(QString(), noSsh.arg("plain")));
+        QCOMPARE(folder(kLora, "hostile.safetensors"), std::pair(QString(), noSsh.arg("hostile")));
+        QCOMPARE(folder(kLora, "old.safetensors"), std::pair(QString(), noRoot.arg("old")));
+        QCOMPARE(folder(kLora, "stepping.safetensors"), std::pair(QString(), noRoot.arg("stepping")));
+        QCOMPARE(folder(kLora, "pod.safetensors"), std::pair(QString(), QString("pod is a RunPod pod: its folders cannot be opened from here.")));
+        // The details' folder line is the address, or why there is none.
+        QCOMPARE(f.browser->details(f.remoteKey(kLora, "box.safetensors")).value("folder").toString(), QString("sftp://box.example/m/loras"));
+        QCOMPARE(f.browser->details(f.remoteKey(kLora, "plain.safetensors")).value("folder").toString(), noSsh.arg("plain"));
+        // Opening: the address goes to the file manager; where there is none, nothing opens and the notice says why.
+        f.browser->openHostFolder(f.remoteKey(kDiffusion, "sub/by-hand.gguf"));
+        QCOMPARE(opened, QList<QUrl>{QUrl("sftp://gx10-f5f4/home/b/fugue-cache/diffusion_models/sub")});
+        f.browser->openHostFolder(f.remoteKey(kLora, "plain.safetensors"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(f.workflows->notice(), noSsh.arg("plain"));
     }
 
     // The chips: All, This computer and each host with files, counted; one at a time; they combine with the search and the families.

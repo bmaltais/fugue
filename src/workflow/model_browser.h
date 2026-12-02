@@ -32,6 +32,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -76,6 +77,7 @@ struct BrowserFile {
     bool local = true;     // false: only a host's list has it (#848): model.path is empty, and model.remote is set
     QList<ModelAt> at;     // where it is, this computer first; empty while no host has files
     bool maybeHere = false; // not local, and a file here has its name and could be it (HostOnlyFile)
+    QString hostFolder;    // not local: the folder that holds it on its host (model.host), "" when the host did not say its root
     QString remoteId;      // not local: tells apart the host rows of one name and size. Not a hash, which a host gives later: the row stays
                            // the current one
     QString key() const {
@@ -224,6 +226,8 @@ public:
     void setHosts(std::function<QList<ProviderInstance>()> hosts) { m_hosts = std::move(hosts); }
     void setHostCache(HostModelCache *cache) { m_cache = cache; }
     void setHostMake(HostModelCache::Make make) { m_make = std::move(make); }
+    // How a host's folder is opened (tests); by default the file manager over sftp (openHostFolder).
+    void setOpenHostFolder(std::function<void(const QUrl &)> open) { m_openHostFolder = std::move(open); }
 
     QString query() const { return m_query; }
     void setQuery(const QString &query);
@@ -251,7 +255,8 @@ public:
     Q_INVOKABLE QVariantMap rowAt(int index) const;
     Q_INVOKABLE int firstFile() const; // the first row that is a file here, else the first that is a file; -1 for none
     // What the panel's details show of a file: {title, fullName, path, folder, size, kind, family, why, note, loader (the node a drag
-    // makes, or empty), templates, standsIn}. Empty for a group or an unknown key.
+    // makes, or empty), templates, standsIn, and for a host's file hostFolder (the sftp:// address of its folder, or empty) and
+    // noFolder (why it has none)}. Empty for a group or an unknown key.
     Q_INVOKABLE QVariantMap details(const QString &key) const;
 
     // add, drop and set return what to say: why nothing was done, a warning about what was (a file the engine cannot load), or empty.
@@ -265,6 +270,8 @@ public:
     // way to drop on a row.
     Q_INVOKABLE QVariantList targets(const QString &key) const;
     Q_INVOKABLE QString set(const QString &key, const QString &node, const QString &input);
+    // Opens the folder of a host's file in the file manager, over sftp (details' hostFolder), else says why not (the notice).
+    Q_INVOKABLE void openHostFolder(const QString &key);
 
 signals:
     void queryChanged();
@@ -292,6 +299,12 @@ private:
     void nameAlike();
     void fillChips(const QList<HostPlace> &hosts);
     QString notHereText(const BrowserFile &file) const;
+    // A host's file's folder as an sftp:// address, or why there is none.
+    struct HostFolder {
+        QUrl url;
+        QString why;
+    };
+    HostFolder hostFolderOf(const BrowserFile &file) const;
     void scanned(const BrowserScan &scan, QList<BrowserFile> files, int generation);
     void mark(const BrowserScan &scan, int generation);
     void rebuild();
@@ -307,6 +320,7 @@ private:
     std::function<QList<ProviderInstance>()> m_hosts;
     HostModelCache *m_cache = nullptr;
     HostModelCache::Make m_make;
+    std::function<void(const QUrl &)> m_openHostFolder;
     QList<ProviderInstance> m_instances;       // the hosts (paired helpers, SSH hosts, RunPod), in the user's order
     QHash<QString, QStringList> m_typesOfFolder;
     QHash<QString, QString> m_hostFamilies;    // of the hosts' files, as applyPlaces found them last

@@ -3095,7 +3095,6 @@
   "Not on this computer, so no loader can take it.": "Not on this computer, so no loader can take it.",
   "Not known to be on this computer (a file here has its name), so no loader can take it.": "Not known to be on this computer (a file here has its name), so no loader can take it.",
   "Not known to be on this computer": "Not known to be on this computer",
-  "A host's file has no folder here": "A host's file has no folder here",
   "Apps: the library, to open or start one": "Apps: the library, to open or start one",
   "Templates: start from one": "Templates: start from one",
   "This app: this workflow as a form": "This app: this workflow as a form",
@@ -3118,5 +3117,12 @@
   "Show this workflow as an app (on a plain graph: No app yet, with a button to make one)": "Show this workflow as an app (on a plain graph: No app yet, with a button to make one)",
   "Show this workflow as a graph": "Show this workflow as a graph",
   "Results and pictures of the shown app": "Results and pictures of the shown app",
-  "Open in its own window": "Open in its own window"
+  "Open in its own window": "Open in its own window",
+  "Nothing on this computer opens %1.": "Nothing on this computer opens %1.",
+  "%1 could not be opened: %2": "%1 could not be opened: %2",
+  "%1 is a RunPod pod: its folders cannot be opened from here.": "%1 is a RunPod pod: its folders cannot be opened from here.",
+  "Fugue reaches %1 through a jump host, which the file manager cannot use.": "Fugue reaches %1 through a jump host, which the file manager cannot use.",
+  "Fugue does not know how to reach %1 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.": "Fugue does not know how to reach %1 by ssh: add an \"ssh\" field, the host as ssh names it, to its entry in providers.json.",
+  "The helper on %1 does not say which of its folders holds this file: update it.": "The helper on %1 does not say which of its folders holds this file: update it.",
+  "Open its folder on the host in the file manager": "Open its folder on the host in the file manager"
 }
