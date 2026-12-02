@@ -36,8 +36,11 @@ ApplicationWindow {
     // What a next start opens at: what was kept, and then what was left behind this run.
     property int keptWidth: remembered.width > 0 ? remembered.width : defaultWidth
     property int keptHeight: remembered.height > 0 ? remembered.height : defaultHeight
-    width: keptWidth
-    height: keptHeight
+    // A size is fitted to the screen it opens on (a size kept on a bigger one, or the default on a small one), never under the minimum.
+    readonly property int availableWidth: Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : keptWidth
+    readonly property int availableHeight: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : keptHeight
+    width: Math.max(minimumWidth, Math.min(keptWidth, availableWidth))
+    height: Math.max(minimumHeight, Math.min(keptHeight, availableHeight))
     // The page list (36u and its margins) and a page of settings still read at this size.
     minimumWidth: Math.round(100 * u)
     minimumHeight: Math.round(80 * u)
@@ -70,9 +73,12 @@ ApplicationWindow {
         }
     }
     onVisibleChanged: {
-        if (visible)
+        settled = false
+        settleTimer.stop()
+        if (visible) {
+            settleTimer.restart()
             panel.begin()
-        else {
+        } else {
             flushSize()
             // Closed in any way (its close, Escape, the window manager's), its sheet goes with it: it would be asked for in this window, which is gone.
             if (App.settings && App.settings.modelSetup.open && App.settings.modelSetup.where === "settings")
@@ -80,18 +86,40 @@ ApplicationWindow {
         }
     }
 
-    // The size is kept a moment after the last resize, and when the window closes.
+    // The size is kept a moment after the last resize the person made, and when the window closes or the program quits. A size the
+    // compositor gave (a tiling layout, a window rule, the configure that comes with the first show) is not theirs and is never kept: only a
+    // change after the window has settled (`settled`, a moment after it is shown) counts. The fitted size at open is not kept either.
+    property bool settled: false
+    property bool sizedByPerson: false
+    Timer { id: settleTimer; interval: 600; onTriggered: win.settled = true }
     Timer { id: sizeTimer; interval: 500; onTriggered: win.flushSize() }
     function flushSize() {
         sizeTimer.stop()
-        if (visibility !== Window.Windowed || (width === keptWidth && height === keptHeight))
+        if (!sizedByPerson || (width === keptWidth && height === keptHeight))
             return
+        sizedByPerson = false
         remembered.remember(width, height)
         keptWidth = width
         keptHeight = height
     }
-    onWidthChanged: if (visible) sizeTimer.restart()
-    onHeightChanged: if (visible) sizeTimer.restart()
+    function sized() {
+        if (!visible || !settled || visibility === Window.Maximized || visibility === Window.FullScreen)
+            return // a maximized window's size is the screen's, not a size to open at
+        sizedByPerson = true
+        sizeTimer.restart()
+    }
+    onVisibilityChanged: state => {
+        if (state === Window.Maximized || state === Window.FullScreen) {
+            sizeTimer.stop()
+            sizedByPerson = false
+        }
+    }
+    onWidthChanged: sized()
+    onHeightChanged: sized()
+    Connections {
+        target: App.commands
+        function onQuitting() { win.flushSize() } // the program ends with this window shown: a resize a moment old is kept too
+    }
 
     Rectangle {
         anchors.fill: parent

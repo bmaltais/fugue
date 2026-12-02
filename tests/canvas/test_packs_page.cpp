@@ -165,6 +165,7 @@ private slots:
         qputenv("XDG_STATE_HOME", m_xdg.filePath("state").toUtf8());
     }
     void cleanupTestCase() { QDir(m_source).removeRecursively(); }
+    void cleanup() { QFile::remove(m_xdg.filePath("state/fugue/settings-window.json")); } // a shot or a layout test resizes Settings
     void init() {
         QDir(packs()).removeRecursively();
         QFile::remove(trustFile());

@@ -38,6 +38,19 @@ int settingsWindows() {
     return count;
 }
 
+// `want`, cut to the screen the Settings window opens on (the window fits itself to it).
+QSize fitted(App &app, QSize want) {
+    const QSize screen = app.settingsWindow()->screen()->availableGeometry().size();
+    return {qMax(app.settingsWindow()->minimumWidth(), qMin(want.width(), screen.width())),
+            qMax(app.settingsWindow()->minimumHeight(), qMin(want.height(), screen.height()))};
+}
+
+// A model folder setup sheet of the main window (place "") that is open: Settings' own is a child of the main window too.
+bool sheetOpenInTheMainWindow(App &app) {
+    const auto sheets = app.window->findChildren<QObject *>("modelSetupSheet");
+    return std::any_of(sheets.cbegin(), sheets.cend(), [](QObject *sheet) { return sheet->property("place").toString().isEmpty() && sheet->property("opened").toBool(); });
+}
+
 bool shown(App &app) { return app.settingsWindow() && app.settingsWindow()->isVisible() && app.settingsWindow()->isExposed(); }
 
 } // namespace
@@ -114,16 +127,17 @@ private slots:
         QVERIFY(app.settingsWindow()->isVisible());
     }
 
-    // The window's size is kept in the state folder and is what the next one opens at; only a resize writes it.
+    // The window's size is kept in the state folder and is what the next one opens at; only a resize by the person writes it.
     void itsSizeSurvivesARestart() {
         {
             App app(load(emptyDoc));
             QVERIFY(app.open());
             app.commands.trigger("app.settings");
             QTRY_VERIFY(shown(app));
-            QCOMPARE(app.settingsWindow()->size(), QSize(880, 600)); // the default
+            QCOMPARE(app.settingsWindow()->size(), fitted(app, QSize(880, 600))); // the default
             QVERIFY(!QFile::exists(sizeFile())); // nothing written for a window that was not resized
-            app.settingsWindow()->resize(1010, 640);
+            QTRY_VERIFY(app.settingsWindow()->property("settled").toBool());
+            app.settingsWindow()->resize(500, 460); // smaller than any screen: no fitting is in the way
             QTRY_VERIFY(QFile::exists(sizeFile())); // after the resize settled
             app.settingsWindow()->close();
         }
@@ -131,7 +145,55 @@ private slots:
         QVERIFY(again.open());
         again.commands.trigger("app.settings");
         QTRY_VERIFY(shown(again));
-        QCOMPARE(again.settingsWindow()->size(), QSize(1010, 640));
+        QCOMPARE(again.settingsWindow()->size(), QSize(500, 460));
+    }
+
+    // A size the compositor gave (a tiling layout, a rule, the configure of the first show) comes in the first moment and is not kept.
+    void aSizeGivenWhileItOpensIsNotKept() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("app.settings");
+        QVERIFY(app.settingsWindow() && app.settingsWindow()->isVisible());
+        app.settingsWindow()->resize(500, 460); // as it opens
+        QTRY_VERIFY(app.settingsWindow()->property("settled").toBool());
+        QTest::qWait(700); // longer than the save waits
+        QVERIFY(!QFile::exists(sizeFile()));
+        app.settingsWindow()->close();
+        QVERIFY(!QFile::exists(sizeFile()));
+    }
+
+    // A size kept on a bigger screen opens fitted to this one, and fitting it writes nothing: what was kept stays.
+    void aKeptSizeBiggerThanTheScreenIsFittedAndLeftAsItWas() {
+        QDir().mkpath(fugue::stateDir());
+        QFile file(sizeFile());
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"width": 15000, "height": 15000})");
+        file.close();
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(shown(app));
+        const QSize screen = app.settingsWindow()->screen()->availableGeometry().size();
+        QVERIFY(app.settingsWindow()->width() <= qMax(screen.width(), app.settingsWindow()->minimumWidth()));
+        QVERIFY(app.settingsWindow()->height() <= qMax(screen.height(), app.settingsWindow()->minimumHeight()));
+        QVERIFY(app.settingsWindow()->width() < 15000);
+        app.settingsWindow()->close();
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.readAll().contains("15000")); // not overwritten by the fitted size
+    }
+
+    // The program may end with the window shown and a resize under the save's wait: the quit keeps it.
+    void aResizeJustBeforeQuittingIsKept() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(shown(app));
+        QTRY_VERIFY(app.settingsWindow()->property("settled").toBool());
+        app.settingsWindow()->resize(500, 460);
+        QTRY_VERIFY(app.settingsWindow()->property("sizedByPerson").toBool()); // seen by the window
+        QVERIFY(!QFile::exists(sizeFile())); // not yet: the save waits for the resize to end
+        app.commands.quitNow(); // no question, and Settings stays shown
+        QVERIFY(QFile::exists(sizeFile()));
     }
 
     // Beside the canvas: the main window takes keys and presses while Settings is open, and Settings' keys are its own.
@@ -141,7 +203,10 @@ private slots:
         app.commands.trigger("app.settings");
         QTRY_VERIFY(shown(app));
         QVERIFY(QTest::qWaitForWindowActive(app.settingsWindow()));
+        QQuickItem *focused = app.settingsWindow()->activeFocusItem();
         QTest::keyClick(app.settingsWindow(), Qt::Key_Tab); // the main window's Tab is the node search: not here
+        QTRY_VERIFY(app.settingsWindow()->activeFocusItem() != focused); // the Tab was Settings' own: its focus moved
+        QTest::qWait(100); // the node search, if it had opened, is up by now
         QVERIFY(!find(app.window, "searchField"));
         QVERIFY(app.model.selectedIds().isEmpty());
         app.window->requestActivate();
@@ -179,7 +244,7 @@ private slots:
         app.commands.setUnsavedWork(true);
         app.commands.trigger("app.quit");
         QTRY_VERIFY(find(app.window, "quitKeep"));
-        QVERIFY(!app.settingsWindow()->isVisible());
+        QTRY_VERIFY(!app.settingsWindow()->isVisible());
     }
 
     // The model folder setup of Settings goes when Settings is closed in any way, and a request from the main window then opens it there.
@@ -193,8 +258,7 @@ private slots:
         app.settingsWindow()->close(); // as the window manager does (Super+W)
         QTRY_VERIFY(!app.settings.modelSetup()->isOpen());
         app.settings.modelSetup()->show(false);
-        QObject *sheet = nullptr;
-        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("modelSetupSheet")) && sheet->property("opened").toBool());
+        QTRY_VERIFY(sheetOpenInTheMainWindow(app));
         app.settings.modelSetup()->skip();
     }
 
@@ -205,8 +269,7 @@ private slots:
         app.commands.trigger("app.settings");
         QTRY_VERIFY(shown(app));
         app.settings.modelSetup()->show(false); // the main window's: Get ready's "Find model folders…"
-        QObject *sheet = nullptr;
-        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("modelSetupSheet")) && sheet->property("opened").toBool());
+        QTRY_VERIFY(sheetOpenInTheMainWindow(app));
         QTRY_VERIFY(!app.settingsWindow()->isVisible());
         app.settings.modelSetup()->skip();
     }
