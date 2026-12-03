@@ -90,7 +90,7 @@ private slots:
         QVERIFY2(registry.problems().isEmpty(), qPrintable(registry.problems().join('\n')));
         for (const char *id : {"run.start", "run.start-first", "run.to-here", "run.from-here", "run.cancel", "file.new", "file.open",
                                "file.save", "file.save-as", "file.close", "app.quit", "app.shortcuts", "app.settings",
-                               "edit.undo", "edit.redo", "edit.copy", "edit.paste", "edit.paste-connected", "edit.clone",
+                               "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste-connected", "edit.clone",
                                "edit.delete", "edit.select-all", "edit.rename", "node.bypass", "node.mute",
                                "node.collapse", "node.pin", "node.search", "frame.make", "group.make", "group.ungroup",
                                "group.enter", "group.leave", "view.fit", "view.zoom-in", "view.zoom-out",
@@ -442,6 +442,21 @@ private slots:
         QCOMPARE(registry.ownerOfPress(Qt::Key_V, Qt::ControlModifier), QString("canvas-view.paste-layer"));
         registry.setContextActive("canvas-view", false);
         QCOMPARE(registry.ownerOfPress(Qt::Key_V, Qt::ControlModifier), QString("edit.paste"));
+    }
+
+    // Cut (2026-12-02): Ctrl+X cuts nodes in the Graph and the selected pixels while a Canvas view is the one in use, as Ctrl+C copies.
+    void ctrlXCutsNodesInTheGraphAndPixelsInTheCanvasView() {
+        CommandRegistry registry;
+        fugue::registerDefaultCommands(registry);
+        for (const char *id : {"edit.cut", "canvas-view.cut"})
+            QVERIFY(registry.setHandler(id, [] {}));
+        registry.setContextActive("canvas", true);
+        QCOMPARE(registry.ownerOfPress(Qt::Key_X, Qt::ControlModifier), QString("edit.cut"));
+        registry.setContextActive("canvas-view", true);
+        QCOMPARE(registry.ownerOfPress(Qt::Key_X, Qt::ControlModifier), QString("canvas-view.cut"));
+        QVERIFY(!registry.actsOnGraph("canvas-view.cut"));
+        QVERIFY(registry.actsOnGraph("edit.cut"));
+        QVERIFY(CommandRegistry::belongsToTextField("Ctrl+X")); // a focused text field keeps its own cut
     }
 
     // One keymap for a picture and the Graph (#228, docs/ui-ergonomics.md D5): + and - zoom the Graph too, and a key

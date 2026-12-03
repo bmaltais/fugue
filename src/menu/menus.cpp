@@ -128,7 +128,7 @@ QVariantList bar() {
         // Clear image preview cache… is Settings > Cache's (its command stays, for the keymap and the CLI's listing).
         submenu(QT_TRANSLATE_NOOP("Menu", "&Edit"),
                 {command("edit.undo"), command("edit.redo"), separator(),
-                 command("edit.copy"), command("edit.paste"), command("edit.paste-connected"), separator(),
+                 command("edit.cut"), command("edit.copy"), command("edit.paste"), command("edit.paste-connected"), separator(),
                  command("edit.clear"), separator(), command("app.settings")}),
         submenu(QT_TRANSLATE_NOOP("Menu", "&Run"), runItems()),
         submenu(QT_TRANSLATE_NOOP("Menu", "&Window"), windowMenu()),
@@ -200,7 +200,7 @@ QVariantList canvasView() {
         // Edit: history, the clipboard, then transforming (Free transform with Flip and Rotate, as Photoshop's Edit has them).
         submenu(QT_TRANSLATE_NOOP("Menu", "&Edit"),
                 {command("canvas-view.undo"), command("canvas-view.redo"), separator(),
-                 command("canvas-view.copy"), command("canvas-view.copy-merged"), command("canvas-view.copy-mask"),
+                 command("canvas-view.cut"), command("canvas-view.copy"), command("canvas-view.copy-merged"), command("canvas-view.copy-mask"),
                  command("canvas-view.paste-layer"), command("canvas-view.paste-canvas"), separator(),
                  command("canvas-view.free-transform"),
                  submenu(QT_TRANSLATE_NOOP("Menu", "&Transform"),
@@ -271,7 +271,7 @@ QVariantList node() {
             ifOn("node.tidy"), align(true), distribute(true), separator(),
             ifOn("node.open-image"), ifOn("node.copy-image"), ifOn("node.save-image"), ifOn("compare.copy-a"), ifOn("compare.copy-b"),
             ifOn("compare.copy-view"), separator(),
-            command("edit.copy"),
+            command("edit.cut"), command("edit.copy"),
             command("edit.clone"), separator(), command("frame.make"), command("group.make"),
             ifOn("group.ungroup"), ifOn("group.enter"), ifOn("group.interface"), ifOn("group.make-unique"),
             ifOn("group.save-to-library"), ifOn("group.update"), ifOn("node.move-version"), separator(),

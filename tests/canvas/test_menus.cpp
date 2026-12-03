@@ -16,6 +16,7 @@
 
 #include "canvas_app.h"
 #include "menu/menu_commands.h"
+#include "workflow/image_inputs.h"
 #include "menu/menus.h"
 #include "../scroll_checks.h"
 #include "../window_grab.h"
@@ -213,7 +214,7 @@ private slots:
         QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
         QTRY_COMPARE(currentRow(app.window, "menuDropdown"), QString("menuItem-file.new"));
         app.key(Qt::Key_Right); // Edit, on its first row that can run (nothing to undo yet)
-        QTRY_COMPARE(currentRow(app.window, "menuDropdown"), QString("menuItem-edit.copy"));
+        QTRY_COMPARE(currentRow(app.window, "menuDropdown"), QString("menuItem-edit.cut"));
         app.key(Qt::Key_Left);
         QTRY_COMPARE(currentRow(app.window, "menuDropdown"), QString("menuItem-file.new"));
         // Run has nothing that can run here (this harness has no runs): Left and Right still move on.
@@ -671,6 +672,51 @@ private slots:
         QCOMPARE(app.model.selectedIds().size(), 3);
         QVERIFY(app.commands.triggerKey("Alt+A"));
         QVERIFY(app.model.selectedIds().isEmpty());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // Cut is Copy and Delete in one undo step: the nodes go to the clipboard, Paste brings them back, Undo brings the originals back;
+    // with nothing selected the row is off and the key does nothing (the clipboard stays as it was).
+    void cutTakesTheSelectedNodesToTheClipboardAsOneUndoStep() {
+        App app(load(framed));
+        QVERIFY(app.open());
+        QGuiApplication::clipboard()->setText(QStringLiteral("mine"));
+        QTest::keyClick(app.window, 'E', Qt::AltModifier);
+        QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
+        QVERIFY(!NEED("menuItem-edit.cut")->isEnabled());
+        QCOMPARE(NEED("menuItem-edit.cut")->property("entry").toMap().value("keys").toStringList().value(0), QString("Ctrl+X"));
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
+        app.commands.triggerKey("Ctrl+X"); // the row is off and the key does nothing
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("mine"));
+        QCOMPARE(app.model.document().graph.nodes.size(), 3);
+
+        app.model.select({"a", "c"});
+        const int steps = app.model.undoStack()->count();
+        QTest::keyClick(app.window, 'E', Qt::AltModifier);
+        QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
+        QVERIFY(NEED("menuItem-edit.cut")->isEnabled());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("menuItem-edit.cut")));
+        QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
+        QCOMPARE(app.model.document().graph.nodes.keys(), QStringList{"b"});
+        QCOMPARE(app.model.undoStack()->count(), steps + 1);
+        QVERIFY(QGuiApplication::clipboard()->mimeData()->hasFormat(QString::fromLatin1(canvasClipboardType)));
+        QVERIFY(app.commands.isEnabled("edit.paste"));
+        QVERIFY(app.commands.triggerKey("Ctrl+V"));
+        QCOMPARE(app.model.document().graph.nodes.size(), 3);
+        QCOMPARE(app.model.selectedIds().size(), 2);
+        QCOMPARE(app.model.undoStack()->count(), steps + 2);
+        app.model.undo(); // the paste
+        app.model.undo(); // the cut: one step brings both nodes back
+        QCOMPARE(app.model.document().graph.nodes.size(), 3);
+        QVERIFY(app.model.document().graph.nodes.contains("a") && app.model.document().graph.nodes.contains("c"));
+
+        // The key does the same from a selection (Ctrl+X on two nodes, then Ctrl+V).
+        app.model.select({"a", "b"});
+        QVERIFY(app.commands.triggerKey("Ctrl+X"));
+        QCOMPARE(app.model.document().graph.nodes.keys(), QStringList{"c"});
+        QVERIFY(app.commands.triggerKey("Ctrl+V"));
+        QCOMPARE(app.model.document().graph.nodes.size(), 3);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

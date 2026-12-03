@@ -1255,6 +1255,40 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // Edit > Cut and Ctrl+X (2026-12-02): with a selection, the picture goes to the clipboard and the pixels are cleared from the layer as ONE
+    // revision; with nothing selected the row is off and the key does nothing.
+    void editCutTakesTheSelectionToTheClipboardAndClearsItInOneRevision() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        openDialog(app);
+        QTRY_COMPARE(model(app)->property("canvasId").toString(), m_canvas);
+        QTRY_COMPARE(model(app)->property("layers").toList().size(), 1);
+        QGuiApplication::clipboard()->setText(QStringLiteral("keep me"));
+        const int revisions = int(canvas::CanvasStore::forSession().log(m_canvas)->size());
+        QQuickItem *row = menuRow(app, "Edit", "canvas-view.cut");
+        QVERIFY(row && !row->isEnabled()); // nothing selected
+        QCOMPARE(row->property("entry").toMap().value("keys").toStringList(), QStringList{"Ctrl+X"});
+        closeMenu(app);
+        QTest::mouseMove(app.window, QPoint(app.window->width() / 2, app.window->height() / 2));
+        QTest::keyClick(app.window, Qt::Key_X, Qt::ControlModifier);
+        QTest::qWait(100);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("keep me"));
+        QCOMPARE(int(canvas::CanvasStore::forSession().log(m_canvas)->size()), revisions);
+        viaMenu(app, "Select", "canvas-view.select-all");
+        QTRY_VERIFY(view(app)->property("hasFreeRect").toBool());
+        row = menuRow(app, "Edit", "canvas-view.cut");
+        QVERIFY(row && row->isEnabled());
+        closeMenu(app);
+        viaMenu(app, "Edit", "canvas-view.cut");
+        QTRY_COMPARE(int(canvas::CanvasStore::forSession().log(m_canvas)->size()), revisions + 1);
+        QTRY_VERIFY(QGuiApplication::clipboard()->mimeData()->hasImage());
+        QCOMPARE(QGuiApplication::clipboard()->image().size(), QSize(512, 512));
+        QCOMPARE(QGuiApplication::clipboard()->image().convertToFormat(QImage::Format_RGBA8888).pixelColor(5, 5), QColor(30, 60, 200, 255));
+        const PaintDocument cut = canvas::CanvasStore::forSession().load(m_canvas, canvas::CanvasStore::forSession().info(m_canvas)->head).value();
+        QCOMPARE(int(cut.pixels(cut.layer(0).id)->rgbaAt(5, 5).a), 0);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // The Layer menu opens with New layer, Duplicate layer and Delete layer (2026-12-02): the layers panel's own operations, as rows,
     // on its selection; each is one revision, and Delete layer is refused for a locked layer, as the panel's is.
     void theLayerMenuDuplicatesAndDeletesTheSelectedLayers() {

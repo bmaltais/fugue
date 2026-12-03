@@ -4509,6 +4509,7 @@ and the `?` overlay marks each one.
 | `app.settings` | Settings | Ctrl+, | same |
 | `edit.undo` | Undo | Ctrl+Z | same |
 | `edit.redo` | Redo | Ctrl+Shift+Z, Ctrl+Y | same |
+| `edit.cut` | Cut: the selected nodes to the clipboard (as Copy) and deleted (as Delete), one undo step; off with nothing selected; context `canvas` | Ctrl+X | added (2026-12-02; the standard Edit set: Undo, Redo, Cut, Copy, Paste) |
 | `edit.copy` | Copy | Ctrl+C | same |
 | `edit.paste` | Paste | Ctrl+V | same |
 | `edit.paste-connected` | Paste with connections | Ctrl+Shift+V | same |
@@ -4588,6 +4589,7 @@ and the `?` overlay marks each one.
 | `canvas-view.new`, `.open`, `.import`, `.export`, `.rename`, `.duplicate`, `.clear`, `.delete`, `.close` | The Canvas view's File menu: a canvas made, chosen, imported, exported (.png, .jpg, .webp, .ora), renamed, copied with its history, emptied (one undoable step), deleted for good, closed (#232) | none | added |
 | `canvas-view.duplicate-layer`, `canvas-view.delete-layer` | The Layer menu's Duplicate layer and Delete layer: the layers panel's own `canvas-layers.duplicate` and `canvas-layers.delete` on its selection, so a command is not left to a context menu alone (2026-12-02); Delete layer is refused for a locked layer, as the panel's | Ctrl+J; none | added |
 | `canvas-view.new-layer`, `.merge-down`, `.flatten`, `.group`, `.ungroup`, `.layer-properties` | The Layer menu's operations on the layers panel's selection (#252): an empty layer above the current one; the layer into the one under it; every shown layer made one; the selected layers in a new group, or the groups taken apart; the Layer properties dialog (name, opacity, blend, mask). One revision and one undo step each | Ctrl+Shift+N, Ctrl+E, none, Ctrl+G, Ctrl+Shift+G, none (Photoshop's keys) | added |
+| `canvas-view.cut` | Edit > Cut (the selected pixels of the current layer: Copy's picture on the clipboard, and the same pixels cleared from the layer as the Eraser clears them, so a soft edge fades; ONE revision, producer `canvas-view:cut`, history "Cut: <layer>"; off with nothing selected, a locked, mask or group layer, or an earlier revision shown; Ctrl+X while the Canvas view is the one in use, the Graph's Ctrl+X still cuts nodes; unlike Copy, nothing selected is not the whole layer, and the key does not fall back to the Graph's cut) | Ctrl+X | added (Photoshop's Cut; Qt's standard Cut) |
 | `canvas-view.copy`, `.copy-merged`, `.copy-mask` | Edit > Copy (the selected pixels of the current layer as a picture on the clipboard, the selection as its alpha, cut to its bounds; Ctrl+C while the Canvas view is the one in use, the Graph's Ctrl+C still copies nodes), Copy merged (every shown layer flattened) and Copy selection as mask (a gray picture of the canvas's size, white selected); nothing is stored; no selection is the whole layer (#327) | Ctrl+C; Ctrl+Shift+C; none | added (Photoshop's Copy and Copy Merged; Save selection as channel) |
 | `canvas-view.paste-layer`, `.paste-canvas`, `.place-picture` | Edit > Paste as new layer (the clipboard's picture as a layer above the current one, centered in the view, one revision; Ctrl+V while the Canvas view is the one in use, the Graph's Ctrl+V still pastes nodes), Paste as new canvas, and Canvas > Place picture… (a file as a layer); a picture file dropped on the picture does the same (#236) | Ctrl+V; none; none | added (Photoshop's Paste and Place) |
 | `canvas-view.flip-horizontal`, `.flip-vertical`, `.turn-clockwise`, `.turn-counterclockwise` | Edit > Transform: the current paint layer flipped about its center or turned a quarter turn, each one revision (#236) | none | added |
@@ -4673,7 +4675,7 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
   a run in progress). Contexts belong to commands, not to the keymap file.
 - **The window's menus and the areas' menus (#262, Blender's model).** The window bar holds what is global: File (in groups: start
   a workflow, template, app or project; the canvases; this workflow, to save, rename, make an app of or share; close; Quit last
-  and alone), Edit (document Undo and Redo, Copy, Paste and Paste with connections, Clear, Settings), Run, Window (the App view,
+  and alone), Edit (document Undo and Redo, Cut, Copy, Paste and Paste with connections, Clear, Settings), Run, Window (the App view,
   a Bars submenu, the panels as nouns with a check, focus mode and the areas' split, close, view and reset) and Help. Each area
   has a header with its view-type menu, then its view's own menus, then split and close. The Graph's are View (zoom, fit, links,
   pictures, the App view), Select (all, none, invert, jump along a link), Add (node search, the node library) and Node (names,

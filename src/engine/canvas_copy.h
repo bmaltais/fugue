@@ -43,6 +43,11 @@ mask::MaskPaint maskedPixels(const mask::PaintDocument &document, const mask::La
 // input_invalid, in words, for a selection of another size, nothing selected, or a rectangle wholly off the canvas.
 Result<CopiedPicture> copyArea(const mask::MaskPaint &source, const CopyArea &area);
 
+// Cut's other half (Edit > Cut): `source` (a layer's own pixels) with the area taken out, as the Eraser takes it: the alpha of a pixel
+// is multiplied by what is not selected there (a rectangle: set to 0 inside it; no selection and no rectangle: the whole picture), so a
+// feathered edge fades. Same size as `source`. input_invalid, in words, for the reasons copyArea gives.
+Result<mask::MaskPaint> clearedArea(const mask::MaskPaint &source, const CopyArea &area);
+
 // Copy selection as mask: one channel at the canvas's size, 255 where selected (a rectangle: inside it; no selection: all 255).
 Result<mask::MaskPaint> areaAsMask(int width, int height, const CopyArea &area);
 

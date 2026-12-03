@@ -32,5 +32,8 @@
   "Delete layer mask": "Slet lagmaske",
   "Turn the layer mask off": "Slå lagmasken fra",
   "Turn the layer mask on": "Slå lagmasken til",
-  "New": "Ny"
+  "New": "Ny",
+  "Cut": "Klip",
+  "Cut (%1 × %2)": "Klippet (%1 × %2)",
+  "Cut: %1": "Klip: %1"
 }

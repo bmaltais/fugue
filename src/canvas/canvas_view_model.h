@@ -214,6 +214,12 @@ public:
     // whole canvas). Nothing is stored. False, with `error` in words, when nothing could be copied; else a notice names what went.
     Q_INVOKABLE bool copyPicture(const QString &what, fugue::MaskLayer *selection, int position, double x = 0, double y = 0, double width = 0,
                                  double height = 0);
+    // Edit > Cut: what Copy ("layer") puts on the clipboard from the layer at `position`, and the same pixels taken out of the layer (the
+    // Eraser's way: the alpha is multiplied by what is not selected, so a soft edge fades), as ONE revision, producer `canvas-view:cut`,
+    // History "Cut: <layer>"; Undo brings them back (the clipboard keeps the picture). Unlike Copy, nothing selected is refused ("Nothing is
+    // selected.") rather than the whole layer. An area with no pixels left cuts nothing: false, no revision, no error. False, with `error` in words, for no selection, a locked layer, a mask or group layer, or
+    // not the Head shown; nothing is cut then and the clipboard is as it was.
+    Q_INVOKABLE bool cutPicture(fugue::MaskLayer *selection, int position, double x = 0, double y = 0, double width = 0, double height = 0);
     Q_INVOKABLE bool placeFile(const QString &pathOrUrl, double cx = -1, double cy = -1);
     // Whether a dragged file is one placeFile reads (a drop takes only pictures; the window's own drop keeps the rest).
     Q_INVOKABLE bool isPictureFile(const QString &pathOrUrl) const;
