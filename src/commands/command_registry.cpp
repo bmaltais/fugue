@@ -206,6 +206,14 @@ bool CommandRegistry::menuRouted(const Entry &entry) const {
 
 bool CommandRegistry::trigger(const QString &id) { return triggerOn(id, {}); }
 
+bool CommandRegistry::triggerOwn(const QString &id) {
+    const auto it = m_index.constFind(id);
+    if (it == m_index.constEnd())
+        return false;
+    const Entry &entry = m_entries[*it];
+    return entry.handler && entryOn(entry) && (!entry.enabledWhen || entry.enabledWhen()) && run(id);
+}
+
 bool CommandRegistry::triggerOn(const QString &id, const QVariantMap &target) {
     if (!isEnabled(id, target))
         return false;

@@ -469,12 +469,15 @@ void Workspace::registerCommands(CommandRegistry &commands) {
         commands.setEnabledWhen(id, [this, target, view] { return canShow(target(), view); });
         commands.setCheckedWhen(id, [this, target, view] { return viewOf(target()) == view; });
     }
-    // The window's Edit > Undo and Redo act on the active area, so the row does what its key does over that area: the Canvas view's
-    // own step (a mask stroke, the selection) when a Canvas is the active area, else the Graph's. The keys keep their handler.
-    for (const auto &[id, view] : {std::pair{"edit.undo", "canvas-view.undo"}, std::pair{"edit.redo", "canvas-view.redo"}}) {
-        const QString command = QString::fromLatin1(view);
+    // The window's Edit > Undo, Redo, Cut, Copy and Paste act on the active area, so the row does what its key does over that area: the
+    // Canvas view's own command (what its own Edit menu runs: a mask stroke, the selection, the layer's pixels) when a Canvas is the active
+    // area, else the Graph's. The keys keep their handler.
+    struct Route { const char *id, *view; };
+    for (const Route &route : {Route{"edit.undo", "canvas-view.undo"}, Route{"edit.redo", "canvas-view.redo"}, Route{"edit.cut", "canvas-view.cut"},
+                               Route{"edit.copy", "canvas-view.copy"}, Route{"edit.paste", "canvas-view.paste-layer"}}) {
+        const QString command = QString::fromLatin1(route.view);
         commands.setMenuRoute(
-            QString::fromLatin1(id), [this, target] { return viewOf(target()) == ViewRegistry::kCanvas; },
+            QString::fromLatin1(route.id), [this, target] { return viewOf(target()) == ViewRegistry::kCanvas; },
             [this, target, command] { emit canvasEditRequested(target(), command); });
     }
     // panel.queue's spec is the defaults' (commands/default_commands.cpp): its menu row is in Bars and panels.

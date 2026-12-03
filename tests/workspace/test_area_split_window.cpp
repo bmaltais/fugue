@@ -6,7 +6,9 @@
 // at start, and a damaged file gives the default window and is kept as .bad. The canvas store is the test's own
 // (FUGUE_HOME and the XDG folders point at a temporary folder).
 
+#include <QClipboard>
 #include <QDir>
+#include <QMimeData>
 #include <QPointer>
 #include <QQuickStyle>
 #include <QRegularExpression>
@@ -489,6 +491,59 @@ private slots:
         QCOMPARE(app.model.nodes()->rowCount(), 1);
         choose("menuItem-edit.undo"); // the shared canvas as the other tests found it
         QTRY_VERIFY(shown());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The window's Edit > Cut, Copy and Paste follow the active area as Undo and Redo do (2026-12-02): over a free Canvas area they are the
+    // Canvas view's (the layer's pixels, the clipboard's picture as a layer), never the hidden Graph's, whose selected node they would take.
+    void theWindowsEditCutCopyAndPasteActOnTheActiveCanvasAreaNotTheHiddenGraph() {
+        App app(load(blank));
+        QVERIFY(app.open());
+        const QString text = app.model.addNode("fugue/text", 0, 0);
+        QVERIFY(!text.isEmpty());
+        app.model.select({text});
+        QVERIFY(app.commands.trigger("area.split-column"));
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
+        QObject *view = area->property("view").value<QObject *>();
+        QObject *backend = view->property("backend").value<QObject *>();
+        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
+        QCOMPARE(app.workspace.active(), app.workspace.canvasArea());
+        QTRY_COMPARE(backend->property("layers").toList().size(), 1);
+        const auto layers = [backend] { return backend->property("layers").toList().size(); };
+        const auto head = [backend] { return backend->property("head").toString(); };
+        const auto choose = [&app](const char *row) {
+            QTest::keyClick(app.window, 'E', Qt::AltModifier);
+            QTRY_VERIFY(find(app.window, row) && find(app.window, row)->isEnabled());
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, row)));
+        };
+        QClipboard *clipboard = QGuiApplication::clipboard();
+        // Copy: the layer's picture, not the Graph's selected node.
+        clipboard->setText("mine");
+        choose("menuItem-edit.copy");
+        QTRY_VERIFY(clipboard->mimeData()->hasImage());
+        // Paste: the clipboard's picture is a new layer here; the Graph takes no node of it.
+        QImage picture(40, 40, QImage::Format_ARGB32);
+        picture.fill(Qt::red);
+        clipboard->setImage(picture);
+        const QString before = head();
+        choose("menuItem-edit.paste");
+        QTRY_COMPARE(layers(), 2);
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        // Cut: the selected pixels leave the layer, a new revision; the Graph's node stays.
+        QVERIFY(QMetaObject::invokeMethod(view, "runTool", Q_ARG(QVariant, "canvas-view.select-all")));
+        clipboard->setText("mine");
+        const QString pasted = head();
+        QVERIFY(pasted != before);
+        choose("menuItem-edit.cut");
+        QTRY_VERIFY(head() != pasted);
+        QVERIFY(clipboard->mimeData()->hasImage());
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        // The shared canvas as the other tests found it: both steps are the canvas's own to undo.
+        choose("menuItem-edit.undo");
+        choose("menuItem-edit.undo");
+        QTRY_COMPARE(head(), before);
+        QCOMPARE(layers(), 1);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

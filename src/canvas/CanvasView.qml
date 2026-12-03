@@ -707,9 +707,9 @@ Item {
             if (state === undefined || state.enabled)
                 root.runTool(id)
             else if (id === "canvas-view.paste-layer") // not on the latest version: the key still belongs to the Graph's paste
-                App.commands.trigger("edit.paste")
+                App.commands.triggerOwn("edit.paste")
             else if (id === "canvas-view.copy") // no layer to copy (a mask layer, none picked): the key still copies nodes
-                App.commands.trigger("edit.copy")
+                App.commands.triggerOwn("edit.copy")
         }
     }
     // Escape clears the selection wherever the focus is, as Ctrl+D does (a key to a focused item would miss it after a click
@@ -888,7 +888,7 @@ Item {
     }
     // Ctrl+V over this view: a picture on the clipboard is a layer; anything else is the Graph's paste (nodes), which this view's key hides.
     function pasteLayerOrNodes() {
-        if (!canvasData.clipboardHasPicture() && App.commands.trigger("edit.paste"))
+        if (!canvasData.clipboardHasPicture() && App.commands.triggerOwn("edit.paste"))
             return
         pasteLayer()
     }
