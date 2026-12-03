@@ -492,6 +492,61 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // One Undo for a Canvas area that follows a Region node (spec 12.11, 2026-12-02): the window's Edit > Undo and Redo and Ctrl+Z over the
+    // picture take back whichever came last of the canvas's revision (a layer hidden) and the region's step in the document (its
+    // rectangle), and Redo brings them back in the order they came.
+    void undoOverACanvasAreaThatFollowsARegionTakesBackWhicheverCameLast() {
+        App app(load(withRegion(m_canvas)));
+        QVERIFY(app.open());
+        QVERIFY(app.commands.trigger("area.split-column"));
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
+        QObject *view = area->property("view").value<QObject *>();
+        QObject *backend = view->property("backend").value<QObject *>();
+        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
+        QTRY_COMPARE(backend->property("followNode").toString(), QString("region"));
+        QCOMPARE(app.workspace.active(), app.workspace.canvasArea());
+        const auto shown = [backend] { return backend->property("layers").toList().at(0).toMap().value("visible").toBool(); };
+        const auto width = [&app] { return app.model.widgets()->regionState("region").value("width").toInt(); };
+        const auto choose = [&app](const char *row) {
+            QTest::keyClick(app.window, 'E', Qt::AltModifier);
+            QTRY_VERIFY(find(app.window, row) && find(app.window, row)->isEnabled());
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, row)));
+        };
+        QTRY_VERIFY(shown());
+        QVERIFY(QMetaObject::invokeMethod(backend, "setVisible", Q_ARG(QVariantList, QVariantList{0}), Q_ARG(bool, false)));
+        QTRY_VERIFY(!shown());
+        QTest::qWait(8); // the step is stamped by the clock, as the revision is
+        QVERIFY(app.model.widgets()->setRegion("region", 100, 60, 200, 96));
+        QCOMPARE(width(), 200);
+        // The region's step came last: the first Undo takes it, the second the hidden layer (the Graph's top step was the only one before).
+        choose("menuItem-edit.undo");
+        QTRY_COMPARE(width(), 160);
+        QVERIFY(!shown());
+        choose("menuItem-edit.undo");
+        QTRY_VERIFY(shown());
+        QCOMPARE(width(), 160);
+        // Redo is the same line the other way: the layer first, the rectangle after.
+        choose("menuItem-edit.redo");
+        QTRY_VERIFY(!shown());
+        QCOMPARE(width(), 160);
+        choose("menuItem-edit.redo");
+        QTRY_COMPARE(width(), 200);
+        QVERIFY(!shown());
+        // Ctrl+Z over the picture is the same Undo.
+        QQuickItem *surface = qobject_cast<QQuickItem *>(view);
+        QTest::mouseMove(app.window, centerOf(surface));
+        QTRY_VERIFY(view->property("keysHot").toBool());
+        app.key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(width(), 160);
+        QVERIFY(!shown());
+        app.key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(shown());
+        QCOMPARE(width(), 160);
+        QTest::mouseMove(app.window, QPoint(2, 2));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void aCanvasAreaFollowsTheSelectedRegionAndKeepsItsCanvas() {
         App app(load(withRegion(m_canvas)));
         QVERIFY(app.open());
