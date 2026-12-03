@@ -199,6 +199,7 @@ ModelCatalog ModelCatalog::parseFeed(const QByteArray &json, const QString &fami
         return catalog;
     }
     static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+    static const QRegularExpression plainId(QStringLiteral("^[a-z0-9][a-z0-9._-]{0,63}$"));
     static const QRegularExpression plainLabel(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"));
     static const QRegularExpression plainAddress(QStringLiteral("^\\S+$"));
     constexpr qint64 kMiB = 1024 * 1024;
@@ -216,6 +217,9 @@ ModelCatalog ModelCatalog::parseFeed(const QByteArray &json, const QString &fami
         model.licenseUrl = text(entry, "license_url");
         model.commercial = entry.value(QLatin1String("commercial")).toBool(true);
         model.attribution = entry.value(QLatin1String("attribution")).toBool(false);
+        // The id of another entry (a tokenizer) whose file the model reads from beside it: Get ready lists it with the model, by its hash.
+        const QJsonValue companion = entry.value(QLatin1String("companion"));
+        model.companion = companion.isString() ? companion.toString().toLower() : QString();
         const QString label = plainLabel.match(model.label).hasMatch() ? model.label : QString();
         const QString named = QStringLiteral("%1: %2 %3").arg(what, family, label.isEmpty() ? QStringLiteral("a version with a label that is not a plain word") : label);
         const bool sized = wholeNumber(entry.value(QLatin1String("size")));
@@ -230,6 +234,8 @@ ModelCatalog ModelCatalog::parseFeed(const QByteArray &json, const QString &fami
             why = QStringLiteral("its label is not a short plain word");
         else if (!plainRelativePath(model.file) || !isPlainText(model.file))
             why = QStringLiteral("its file name is not a plain relative path");
+        else if (!companion.isUndefined() && (!companion.isString() || !plainId.match(model.companion).hasMatch()))
+            why = QStringLiteral("its companion is not the plain id of a catalog entry");
         else if (modelFamily(resource, model.file) != family)
             why = QStringLiteral("its file name is not one of this family's (the picker would not offer it as a version)");
         else if (model.license.isEmpty())

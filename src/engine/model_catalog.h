@@ -20,7 +20,7 @@
 // The curated catalog (fugue-workflows #65, spec 8.9) is a layer of its own, read last and below the others: `models/<family-id>.json`
 // of the template feed's current folder, else of the bundled templates (TemplateLibrary::modelsFolder()). One file is one model family
 // with its tested versions, {"family": "FLUX.2 Klein 4B", "resource": "fugue/diffusion-model", "versions": [{"label", "name", "url",
-// "sha256", "size", "memory_mb"?, "tested": {"date", "nodes"}}]}, and each version becomes an entry with the id `feed:<family-id>:<label>`.
+// "sha256", "size", "memory_mb"?, "companion"?, "tested": {"date", "nodes"}}]}, and each version becomes an entry with the id `feed:<family-id>:<label>`.
 // It is parsed at the boundary (parseFeed) and a version is left out, with a sentence in problems(), when it is malformed, when its
 // URL is not a Hugging Face commit URL, when it has no test, or when its file name is not of the family; a file whose family is not the
 // one its own name says is left out whole. It never replaces an entry of another layer, nor repeats a file (sha256) one of them has.

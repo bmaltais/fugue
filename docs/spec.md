@@ -3106,7 +3106,7 @@ it as a module folder and run it with no code of its own in Fugue.
   come from (the template feed's current folder when one is in use, with a `models/` or without: a deletion upstream retracts the catalog;
   else the bundled templates, 11.10), one file per model family with its **tested versions**:
   `{"family": "FLUX.2 Klein 4B", "resource": "fugue/diffusion-model", "versions": [{"label": "bf16", "name": "flux-2-klein-4b.safetensors",
-  "url": "https://huggingface.co/<org>/<repo>/resolve/<40-hex commit>/<file>", "sha256", "size", "memory_mb"?, "license", "license_url"?, "commercial"?, "attribution"?, "tested": {"date": "YYYY-MM-DD",
+  "url": "https://huggingface.co/<org>/<repo>/resolve/<40-hex commit>/<file>", "sha256", "size", "memory_mb"?, "companion"?, "license", "license_url"?, "commercial"?, "attribution"?, "tested": {"date": "YYYY-MM-DD",
   "nodes": ["…"]}}]}`. It is parsed at the boundary (`ModelCatalog::parseFeed`): a file whose name is not a family id (lowercase letters, digits, dashes), more than 256 KB,
   with more than 64 versions, or whose `family` is not the one Fugue's family table gives for the file name (`flux2-klein-4b` is `FLUX.2 Klein 4B`) is left out whole; a version is
   left out, with a sentence in `problems()`, when its label is not a short plain word, its file name is not a plain relative path or not one of the family (the picker would not offer it),
@@ -3129,7 +3129,7 @@ it as a module folder and run it with no code of its own in Fugue.
   `attribution`, `author` and the `source` page, and optionally `companion`: the id of another entry whose file this one
   reads from beside it and a person never picks (VGGT's ONNX weights, `.onnx_data`, beside its graph). Get ready lists a
   workflow model's companion with it (from the catalog alone, by the model's hash), and the picker downloads it with the
-  model into the model's folder unless it is on disk. An entry with no https URL, no 64-digit sha256,
+  model into the model's folder unless it is on disk. A curated version may name its `companion` too (the plain id of an entry, 2026-12-03: Ming-Image's Q8_0 names `ming-ling-tokenizer`), so Get ready lists the tokenizer with a model that is not on disk yet. An entry with no https URL, no 64-digit sha256,
   no size, a file name that is not a plain relative path, or a repeated id is left out and
   reported: a model whose hash was not checked has no place in a catalog. A resource input's
   picker lists the entries of its type that are not on disk (none by that name, none with that
