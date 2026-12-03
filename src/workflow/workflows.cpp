@@ -1366,13 +1366,22 @@ StandIns Workflows::lookFor(const QJsonArray &models, FileHashes &hashes, bool e
     ModelLibrary library = ModelLibrary::current(m_registry); // one for the whole look: each type's folders are walked once
     library.setHostHaving(HostModelCache::shared().availabilityFunction()); // on a paired host: not missing (#735)
     QList<MissingModel> absent = library.missing(models, hashes);
+    // A model named by its file (`"exact": true` in its handle: the PhotoCraft panel's Model, which a command line takes by name and refuses when
+    // the file is not there) is that file or a download: no other file stands in for it.
+    QList<MissingModel> named;
+    absent.removeIf([&](const MissingModel &model) {
+        if (!model.handle.value(QStringLiteral("exact")).toBool())
+            return false;
+        named.append(model);
+        return true;
+    });
     const bool use = autoUseOn();
     // Here by a name alone: one that could not be read is missing, the others are read before a run.
-    QList<OnDiskUse> named;
+    QList<OnDiskUse> byFileName;
     if (use && (byName || !m_unreadable.isEmpty()))
-        named = unreadByName(models, library, hashes, ModelShapes::shared());
+        byFileName = unreadByName(models, library, hashes, ModelShapes::shared());
     QList<MissingModel> unreadable;
-    named.removeIf([&](const OnDiskUse &one) {
+    byFileName.removeIf([&](const OnDiskUse &one) {
         if (!m_unreadable.contains(one.match.path))
             return false;
         for (const QJsonValue entry : models)
@@ -1381,7 +1390,7 @@ StandIns Workflows::lookFor(const QJsonArray &models, FileHashes &hashes, bool e
         return true;
     });
     if (byName)
-        *byName = named;
+        *byName = byFileName;
     StandIns found;
     if (!absent.isEmpty()) {
         // Which of several files stands in depends on this machine's device; that one does, does not. The device is asked for off the window's
@@ -1406,6 +1415,7 @@ StandIns Workflows::lookFor(const QJsonArray &models, FileHashes &hashes, bool e
         *offered = found.uses;
     if (!use)
         found = StandIns{absent, {}};
+    found.missing += named;
     found.missing += unreadable;
     fitFolders(found.missing, library);
     return found;

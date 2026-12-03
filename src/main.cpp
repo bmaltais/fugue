@@ -406,7 +406,10 @@ int main(int argc, char *argv[]) {
         auto prepare = std::make_shared<QMetaObject::Connection>();
         *prepare = QObject::connect(&workflows, &fugue::Workflows::templateCardsChanged, window, [prepare, window] {
             QObject::disconnect(*prepare);
-            QMetaObject::invokeMethod(window, "prepareTemplatesDialog");
+            // Only the full window has a Templates dialog: the PhotoCraft panel and an app's window are other roots, and invoking a method they lack
+            // wrote "No such method" to the journal at every start.
+            if (window->metaObject()->indexOfMethod("prepareTemplatesDialog()") >= 0)
+                QMetaObject::invokeMethod(window, "prepareTemplatesDialog");
         });
     }
 

@@ -1084,6 +1084,25 @@ private slots:
         QCOMPARE(r.actions->missingWithModel("model-fill", "nothing.gguf").value("missing").toInt(), 1);
     }
 
+    // The command line names the file (`--set model=NAME`) and refuses one that is not there: another precision of the same model that is on disk is
+    // not a stand-in for it, so a catalog model chosen in the panel is a download while the action's own file is here (Use my file stays for the
+    // action's other models).
+    void aNamedCatalogModelIsADownloadEvenWhenAnotherPrecisionOfItIsHere() {
+        const QString folder = dataDir() + "/models/";
+        writeModel(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors", 1);
+        writeModel(folder + "text_encoders/qwen_3_4b.safetensors", 2); // a stand-in for the workflow's text encoder: the action runs with it
+        writeKleinCatalog();
+        Rig r;
+        r.addTemplate("model-fill", modelFillWithModelInput());
+        // The file the workflow names is another file of the same name (not its hash): its own model is a stand-in, as the bar says.
+        QCOMPARE(r.actions->missingWithModel("model-fill", "flux-2-klein-4b-fp8.safetensors").value("missing").toInt(), 0);
+        const QVariantMap chosen = r.actions->missingWithModel("model-fill", "flux-2-klein-4b-Q8_0.gguf");
+        QCOMPARE(chosen.value("missing").toInt(), 1);
+        QVERIFY(chosen.value("download").toString().contains("1"));
+        QVERIFY2(chosen.value("size").toString().contains("4"), qPrintable(chosen.value("size").toString()));
+        QCOMPARE(readinessOfAction(*r.actions, "model-fill", "flux-2-klein-4b-Q8_0.gguf").kind, ModelsReadiness::Kind::Missing);
+    }
+
     // Nothing is looked for in the model folders until somebody looks at the list: not when the window is made.
     void theModelFoldersAreReadWhenTheListIsFirstLookedAt() {
         const QString covering = dataDir() + "/models/diffusion_models/lazy/flux-2-klein-4b.safetensors";

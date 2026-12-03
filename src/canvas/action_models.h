@@ -42,7 +42,7 @@ QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, 
 
 // The models the action has to have when `model` stands for its own (a file's name from modelChoices): `models` with the own model's handle taken out
 // when `model` is on this computer, or put in place by the catalog's handle (with its source and size, so the download knows where from) when it
-// is only in the catalog. A name that is neither leaves `models` as it is: Fugue refuses it when the action runs.
+// is only in the catalog (its handle is `exact`: the file or a download, no stand-in, as the command line takes a name). A name that is neither leaves `models` as it is: Fugue refuses it when the action runs.
 QJsonArray modelsWith(const QJsonArray &models, const ModelInput &input, const QString &model, const ModelLibrary &library, const ModelCatalog &catalog);
 
 } // namespace fugue::canvas

@@ -104,6 +104,7 @@ QJsonArray modelsWith(const QJsonArray &models, const ModelInput &input, const Q
         instead = entry->handle();
         instead.insert(QStringLiteral("source"), entry->url);
         instead.insert(QStringLiteral("size"), double(entry->size));
+        instead.insert(QStringLiteral("exact"), true); // the command line takes this file by its name: no other file stands in for it
     }
     QJsonArray out;
     for (const QJsonValue &value : models) {
