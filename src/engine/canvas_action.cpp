@@ -99,22 +99,24 @@ bool linksTo(const InputValue &value, const PortRef &output) {
 }
 
 // The room the Region of an action that does not read its picture keeps for the blend (#882): the largest Blend of the Writes that take its
-// stitch (Canvas Write's default where a Write gives none), or nothing when one is linked and so not known before the run.
+// stitch (Canvas Write's default where a Write gives none), or nothing when one is linked and so not known before the run, or when no Write
+// takes the stitch straight from the Region (one through another node may still blend).
 std::optional<int> blendOfWrites(const Document &document, const ActionGraph &graph) {
     const PortRef stitch{graph.region, QStringLiteral("stitch")};
-    int widest = 0;
+    std::optional<int> widest;
     for (const QString &write : graph.writes) {
         const Node &node = document.graph.nodes[write];
         if (!linksTo(node.inputs.value(QStringLiteral("stitch")), stitch))
             continue;
+        widest = widest.value_or(0);
         const auto blend = node.inputs.constFind(QStringLiteral("blend"));
         if (blend == node.inputs.cend()) {
-            widest = std::max(widest, kWriteDefaultBlend);
+            widest = std::max(*widest, kWriteDefaultBlend);
             continue;
         }
         if (blend->kind() != InputValue::Kind::Literal)
             return std::nullopt;
-        widest = std::max(widest, blend->literal().toInt());
+        widest = std::max(*widest, blend->literal().toInt());
     }
     return widest;
 }

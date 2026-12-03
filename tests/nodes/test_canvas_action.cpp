@@ -1225,6 +1225,25 @@ private slots:
             const Compilation compiled = compile(*bound, m_registry);
             QVERIFY2(compiled.ok(), qPrintable(compiled.errors().value(0).message));
         }
+        // A Write whose stitch does not come straight from the Region, or whose Blend is linked, may still blend: the Region keeps its room (#882).
+        if (layer) {
+            ActionBinding binding;
+            binding.canvas = "c1";
+            binding.revision = "sha256:" + QString(64, 'a');
+            binding.rect = RouteRect{20, 30, 200, 150};
+            binding.values = {{"prompt", "a lighthouse"}};
+            for (const QString &change : {QStringLiteral("stitch elsewhere"), QStringLiteral("blend linked")}) {
+                Document changed = *document;
+                Node &write = changed.graph.nodes["write"];
+                if (change == "stitch elsewhere")
+                    write.inputs.remove(QStringLiteral("stitch"));
+                else
+                    write.inputs.insert(QStringLiteral("blend"), InputValue::link(PortRef{QStringLiteral("shape"), QStringLiteral("value")}));
+                const Result<Document> bound = bindAction(changed, **action, *graph, binding);
+                QVERIFY2(bound, qPrintable(firstMessage(bound.errors())));
+                QVERIFY2(!bound->graph.nodes.value("region").inputs.contains("blend_room"), qPrintable(change));
+            }
+        }
         // Without a rectangle the layer action takes the whole picture: the Region keeps its 0 0 0 0.
         if (layer) {
             ActionBinding binding;
