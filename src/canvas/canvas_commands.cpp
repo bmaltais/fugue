@@ -14,14 +14,16 @@ namespace {
 // One key press zooms as one wheel step does (ComfyUI's 1.1).
 constexpr qreal zoomStep = 1.1;
 
-void copyToClipboard(const CanvasModel &canvas) {
+// Whether anything was put on the clipboard.
+bool copyToClipboard(const CanvasModel &canvas) {
     const QString text = canvas.copySelection();
     if (text.isEmpty())
-        return;
+        return false;
     auto *data = new QMimeData;
     data->setData(QString::fromLatin1(canvasClipboardType), text.toUtf8());
     data->setText(text);
     QGuiApplication::clipboard()->setMimeData(data);
+    return true;
 }
 
 void pasteFromClipboard(CanvasModel &canvas, bool connected) {
@@ -47,10 +49,8 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("edit.redo", [model] { model->redo(); });
     // Cut is Copy and Delete: the copy is put on the clipboard first, so a copy that failed deletes nothing.
     commands.setHandler("edit.cut", [model] {
-        if (model->selectedIds().isEmpty())
-            return;
-        copyToClipboard(*model);
-        model->deleteSelection();
+        if (copyToClipboard(*model))
+            model->deleteSelection();
     });
     commands.setHandler("edit.copy", [model] { copyToClipboard(*model); });
     commands.setHandler("edit.paste", [model] { pasteFromClipboard(*model, false); });
