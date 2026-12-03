@@ -67,7 +67,8 @@ a release, `--no-cuda` skips the CUDA helper package, `--appimage` takes the App
 - **AppImage:** download `Fugue-*-x86_64.AppImage`, check it against `SHA256SUMS`, `chmod +x` it and run it. With
   no argument it opens the window; with a command (`Fugue-*.AppImage run flow.fugue`) it is the command line. The
   AppImage holds no generation helper: unpack the helper tarball for your GPU as
-  [docs/helper.md](docs/helper.md) says. What the host needs is in [docs/appimage.md](docs/appimage.md).
+  [docs/helper.md](docs/helper.md) says. What the host needs is in [docs/appimage.md](docs/appimage.md). Releases after
+  v0.1.0-test13 update with AppImageUpdate (`appimageupdatetool -O Fugue-*.AppImage`), which downloads only what changed.
 
 `install.sh` checks the signature of the release's `SHA256SUMS` and then every file against it (it needs openssl 3.0 or newer). By hand, `SHA256SUMS`
 alone catches a damaged download, not a replaced one: [docs/release.md](docs/release.md) has the signature's format.
