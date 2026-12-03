@@ -25,6 +25,13 @@
 
 namespace fugue::photocraft {
 
+// A file a host has of a model's name and another size (`models.host_files`): Fugue's window asks "Use it?", and the run reads it only on a yes.
+struct HostFile {
+    QString model; // the workflow's model, as its handle names it
+    QString file;  // the host's own file
+    double size = -1; // its bytes; -1 when the host does not say
+};
+
 // The models of the action that a place lacks (a host or a pod; the others have none to say).
 struct PlaceModels {
     int total = 0;
@@ -35,6 +42,7 @@ struct PlaceModels {
     int unknownSizes = 0;
     QStringList licenses;
     QStringList problems;
+    QList<HostFile> hostFiles; // of `missing`, the ones the host has its own file of the name for: the person's yes uses it
 };
 
 // A monthly budget against this run: Fugue's figure (engine/budget_check.h BudgetFigure::toJson).
@@ -93,7 +101,7 @@ class PhotoCraftPlaces : public QObject {
     Q_PROPERTY(QString tone READ tone NOTIFY changed)
     // Generate's word: "Download and run" when the place gets models first.
     Q_PROPERTY(QString generateText READ generateText NOTIFY changed)
-    // The question a run waits on (a monthly budget, or sending the picture to a service): {title, lines: [text], advice, yes}; empty when none is asked.
+    // The question a run waits on (a monthly budget, sending the picture to a service, or using a host's own file of a model's name): {title, lines: [text], advice, yes}; empty when none is asked.
     Q_PROPERTY(QVariantMap question READ question NOTIFY changed)
 
 public:
@@ -150,11 +158,13 @@ signals:
 
 private:
     const photocraft::Place &chosen() const;
-    // What a run on the chosen place needs a yes for: the services it would send to that the person has not allowed, the budgets it would pass.
+    // What a run on the chosen place needs a yes for: the services it would send to that the person has not allowed, the budgets it would pass, the
+    // host files (their names) it would read in place of the workflow's.
     struct Consent {
         QStringList allowRemote;
         QStringList overBudget;
-        bool isEmpty() const { return allowRemote.isEmpty() && overBudget.isEmpty(); }
+        QStringList hostFiles;
+        bool isEmpty() const { return allowRemote.isEmpty() && overBudget.isEmpty() && hostFiles.isEmpty(); }
         bool covers(const Consent &needed) const;
     };
     Consent needed() const;

@@ -3230,6 +3230,7 @@
   "%1: this run costs %2%3, and %4 of the month's %5 is spent or held.": "%1: this run costs %2%3, and %4 of the month's %5 is spent or held.",
   "%1 has a monthly budget of %2 and no price for a job of this run, so the run cannot be kept to it.": "%1 has a monthly budget of %2 and no price for a job of this run, so the run cannot be kept to it.",
   "Fugue is checking where this can run.": "Fugue is checking where this can run.",
+  "%1 has a file named %2 (%3), not known to be the workflow's. Generate asks whether to use it.": "%1 has a file named %2 (%3), not known to be the workflow's. Generate asks whether to use it.",
   "Fugue starts no paid job past a budget unless you say so; the budget stays as it is.": "Fugue starts no paid job past a budget unless you say so; the budget stays as it is.",
   "Fugue sends nothing off this computer unless you say so.": "Fugue sends nothing off this computer unless you say so.",
   "This yes is for this run only; the next one asks again.": "This yes is for this run only; the next one asks again.",
