@@ -84,7 +84,7 @@ Popup {
     // The query's words, for underlining what matched in a name.
     readonly property var words: search.query.toLowerCase().split(/\s+/).filter(w => w.length > 0)
     function escaped(text) {
-        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") // lint:markup escape for marked()
     }
     // The name with each word of the query found in it marked: the accent and an underline.
     function marked(name) {
@@ -100,15 +100,15 @@ Popup {
         let out = "", open = false
         for (let i = 0; i < name.length; ++i) {
             if (hit[i] && !open) {
-                out += "<u><font color=\"" + look.accent + "\">"
+                out += "<u><font color=\"" + look.accent + "\">" // lint:markup marked() escapes the name
                 open = true
             } else if (!hit[i] && open) {
-                out += "</font></u>"
+                out += "</font></u>" // lint:markup marked() escapes the name
                 open = false
             }
             out += escaped(name[i])
         }
-        return out + (open ? "</font></u>" : "")
+        return out + (open ? "</font></u>" : "") // lint:markup marked() escapes the name
     }
     // "Image/Transform" and its pack: "Image › Transform · fugue".
     function where(category, typeId) {
@@ -164,6 +164,7 @@ Popup {
                     Keys.onReturnPressed: root.accept(list.currentIndex)
                     Keys.onEnterPressed: root.accept(list.currentIndex)
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "searchHint"
                         visible: field.text === ""
                         anchors.left: parent.left
@@ -217,6 +218,7 @@ Popup {
                             corner: root.look.corner
                         }
                         Text {
+                            textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.search.filterChip
                             color: root.look.text
@@ -260,6 +262,7 @@ Popup {
                 // With no query the results are by category: each gets a heading.
                 section.property: root.words.length === 0 ? "category" : ""
                 section.delegate: Text {
+                    textFormat: Text.PlainText
                     required property string section
                     width: ListView.view.width - 3 * root.u
                     height: 7 * root.u
@@ -326,7 +329,7 @@ Popup {
                         anchors.rightMargin: 2.5 * root.u
                         y: parent.height / 2 - height + 1
                         text: root.marked(row.name)
-                        textFormat: Text.StyledText
+                        textFormat: Text.StyledText // lint:markup marked() escapes every character of the name
                         elide: Text.ElideRight
                         color: root.look.text
                         font.pixelSize: root.look.resultSize
@@ -359,6 +362,7 @@ Popup {
                             delegate: SignatureMark {}
                         }
                         Text {
+                            textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             leftPadding: 2
                             rightPadding: 2
@@ -372,6 +376,7 @@ Popup {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         id: versionText
                         objectName: "resultVersion"
                         anchors.right: parent.right
@@ -392,6 +397,7 @@ Popup {
                     width: parent.width - 8 * root.u
                     spacing: root.u
                     Text {
+                        textFormat: Text.PlainText
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         text: root.search.query !== "" ? qsTr("No node matches “%1”.").arg(root.search.query)
@@ -401,6 +407,7 @@ Popup {
                         font.pixelSize: root.look.textSize
                     }
                     Text {
+                        textFormat: Text.PlainText
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         text: qsTr("Search looks at names, categories and port types.")
@@ -428,6 +435,7 @@ Popup {
                     Keycap { look: root.look; text: "arrow-up"; glyph: true }
                     Keycap { look: root.look; text: "arrow-down"; glyph: true }
                     Text {
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         rightPadding: 2 * root.u
                         text: qsTr("Move")
@@ -436,6 +444,7 @@ Popup {
                     }
                     Keycap { look: root.look; text: "corner-down-left"; glyph: true }
                     Text {
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Add")
                         color: root.look.label
@@ -443,6 +452,7 @@ Popup {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.right: parent.right
                     anchors.rightMargin: 4 * root.u
                     anchors.verticalCenter: parent.verticalCenter

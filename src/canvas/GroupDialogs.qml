@@ -79,6 +79,7 @@ Item {
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: root.look.text
@@ -115,6 +116,7 @@ Item {
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -156,6 +158,7 @@ Item {
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -165,6 +168,7 @@ Item {
                           .arg(updateAsk.changes.from || "").arg(updateAsk.changes.to || "")
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -176,6 +180,7 @@ Item {
                       || qsTr("The inputs and outputs stay the same.")
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -221,6 +226,7 @@ Item {
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -274,7 +280,7 @@ Item {
             spacing: 3 * root.look.unit
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
-            Label { text: renameAsk.prompt }
+            Label { textFormat: Text.PlainText; text: renameAsk.prompt }
             ThemedTextField {
                 id: renameField
                 objectName: "renameField"

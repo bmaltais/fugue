@@ -150,7 +150,7 @@ Item {
                     HoverHandler { id: hover }
                     ToolTip.visible: hover.hovered && word.truncated
                     ToolTip.delay: seg.look.tooltipDelay
-                    ToolTip.text: word.text.replace(/</g, "‹") // the shared tooltip reads a tag as rich text
+                    ToolTip.text: word.text
                     TapHandler {
                         gesturePolicy: TapHandler.WithinBounds
                         onTapped: { if (seg.focusOnPress) seg.forceActiveFocus(Qt.MouseFocusReason); seg.choose(option.index) }

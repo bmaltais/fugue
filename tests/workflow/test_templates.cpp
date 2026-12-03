@@ -387,6 +387,75 @@ private slots:
         QCOMPARE(f.library().problems().size(), 5); // one warning each, naming why
     }
 
+    // Spec 4.5.1: a template's "How to use" is its workflow's first note, as written (Markdown, line breaks kept), cut at 8000 characters
+    // with control characters dropped; no note, or a blank first one, is none.
+    void theFirstNoteIsTheHowToUse() {
+        Fixture f;
+        auto noted = [](const QJsonArray &comments) {
+            QJsonObject flow = workflow({{"prompt", node("fugue/text", {{"text", "a fox"}})}});
+            flow.insert("layout", QJsonObject{{"comments", comments}});
+            return flow;
+        };
+        auto note = [](const QString &id, const QString &text) { return QJsonObject{{"id", id}, {"text", text}, {"pos", QJsonArray{0, 0}}, {"size", QJsonArray{200, 0}}}; };
+        makeTemplate(f.bundled.filePath("howto"), {{"title", "How"}},
+                     noted({note("c1", "# Use it\r\n\r\n1. Type\u0007 a prompt\u202E.\n2. **Run**"), note("c2", "Second")}));
+        makeTemplate(f.bundled.filePath("long"), {{"title", "Long"}}, noted({note("c1", QString(9000, 'x'))}));
+        makeTemplate(f.bundled.filePath("blank"), {{"title", "Blank"}}, noted({note("c1", "  \n "), note("c2", "Second")}));
+        makeTemplate(f.bundled.filePath("none"), {{"title", "None"}});
+        const TemplateLibrary library = f.library();
+        QCOMPARE(library.find("howto")->howToUse, QStringLiteral("# Use it\n\n1. Type a prompt.\n2. **Run**"));
+        QCOMPARE(library.find("long")->howToUse.size(), 8000);
+        QVERIFY(library.find("blank")->howToUse.isEmpty());
+        QVERIFY(library.find("none")->howToUse.isEmpty());
+    }
+
+    // The cut is on a grapheme (no half of a surrogate pair, no split emoji sequence), the bidi controls go and the joiner of an emoji sequence stays.
+    void theHowToUseIsCutOnAGraphemeAndKeepsEmojiJoiners() {
+        Fixture f;
+        auto noted = [](const QString &text) {
+            QJsonObject flow = workflow({{"prompt", node("fugue/text", {{"text", "a fox"}})}});
+            flow.insert("layout", QJsonObject{{"comments", QJsonArray{QJsonObject{{"id", "c1"}, {"text", text}, {"pos", QJsonArray{0, 0}}}}}});
+            return flow;
+        };
+        const QString family = QString::fromUtf8("\U0001F468\u200D\U0001F469\u200D\U0001F467");
+        QString emoji;
+        while (emoji.size() < 8100)
+            emoji += family;
+        makeTemplate(f.bundled.filePath("emoji"), {{"title", "Emoji"}}, noted(emoji));
+        makeTemplate(f.bundled.filePath("pairs"), {{"title", "Pairs"}}, noted(QString(7999, 'x') + QString::fromUtf8("\U0001F600 tail")));
+        makeTemplate(f.bundled.filePath("bidi"), {{"title", "Bidi"}},
+                     noted(QString::fromUtf8("a\u202Eb\u202C \u2066c\u2069 \u200Bd\u200E\u200F \uFEFFe \U0001F468\u200D\U0001F469 \u0633\u200C\u0645")));
+        const TemplateLibrary library = f.library();
+        const QString cut = library.find("emoji")->howToUse;
+        QVERIFY(cut.size() <= 8000);
+        QVERIFY(cut.size() > 7900);
+        QVERIFY(cut.endsWith(family)); // whole family sequences only
+        QVERIFY(cut.contains(QChar(0x200D)));
+        for (qsizetype i = 0; i < cut.size(); ++i) {
+            if (cut.at(i).isHighSurrogate()) {
+                QVERIFY(i + 1 < cut.size() && cut.at(i + 1).isLowSurrogate());
+                ++i;
+            } else {
+                QVERIFY(!cut.at(i).isLowSurrogate());
+            }
+        }
+        const QString pairs = library.find("pairs")->howToUse; // the pair would straddle the 8000th unit
+        QCOMPARE(pairs, QString(7999, 'x'));
+        QCOMPARE(library.find("bidi")->howToUse, QString::fromUtf8("ab c d e \U0001F468\u200D\U0001F469 \u0633\u200C\u0645"));
+    }
+
+    // A template's own folder is where its notes' pictures may come from; a loose file shares its folder, so its pictures are in a folder named
+    // for it (`<name>.assets`), never the shared one.
+    void aNoteTakesItsPicturesFromAFolderOfItsOwn() {
+        Fixture f;
+        makeTemplate(f.bundled.filePath("shot"), {{"title", "Shot"}});
+        writeJson(f.own.filePath("quick sketch.fugue"), workflow({{"p", node("fugue/text")}}));
+        const TemplateLibrary library = f.library();
+        QCOMPARE(library.find("shot")->noteFolder, f.bundled.filePath("shot"));
+        QCOMPARE(library.find("quick sketch")->noteFolder, f.own.filePath("quick sketch.assets"));
+        QVERIFY(library.find("quick sketch")->noteFolder != library.find("quick sketch")->folder);
+    }
+
     // The words a template shows about itself are one plain line: control and format characters dropped, white space collapsed, the
     // author cut at 64 characters.
     void theWordsOfATemplateAreCleaned() {

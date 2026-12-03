@@ -73,7 +73,9 @@
 #include "search/node_search.h"
 
 #include <QAbstractListModel>
+#include <QCache>
 #include <QSortFilterProxyModel>
+#include <QUrl>
 #include <functional>
 #include <QHash>
 #include <QMap>
@@ -85,6 +87,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
+
+#include "canvas/note_markdown.h"
+#include "canvas/note_pictures.h"
 
 #include <array>
 #include <map>
@@ -365,6 +370,59 @@ public:
     Q_INVOKABLE QString frameAt(qreal x, qreal y, qreal band) const;
     Q_INVOKABLE void renameFrame(const QString &frame, const QString &title);
     Q_INVOKABLE void deleteFrame(const QString &frame);
+
+    // Notes (spec 4.5 `comments`, docs/canvas-look.md 10): a comment is a Markdown note. One note at a time is selected, with the nodes
+    // unselected (a click on it, Select next note, Add note); Tab then walks its links, Enter follows one or edits the note.
+    Q_PROPERTY(QString selectedNote READ selectedNote NOTIFY noteSelectionChanged)
+    // The link of the selected note the keys are on (its index in the note's links), -1 for none.
+    Q_PROPERTY(int noteLink READ noteLink NOTIFY noteSelectionChanged)
+    QString selectedNote() const { return m_selectedNote; }
+    int noteLink() const { return m_noteLink; }
+    // The note's rendering (note_markdown.h) for the drawing's look: {html, links: [{href, text, kind, target}]}. `style` is {textPx,
+    // mono, strong, link}; the workflow's own folder is the picture folder.
+    // `style` also takes `folder` (the picture folder) and `graphLinks: false` (node and Frame links are not kept, for a note drawn over no graph
+    // of its own), and `noteId`, the workflow's note this is: the pictures of the notes of one workflow share a budget of pixels
+    // (noteImagePixelsPerDocument), a note's own pictures count there and the notes drawn after the budget is used show their alt text; with an id
+    // the pictures that have to be decoded (a file the process-wide cache of note_pictures.h does not have) are paid from the workflow's decoding
+    // budget, without one from a budget of the call's own.
+    // The answer is kept by the text and the style, so asking again for a selection or a focus is a lookup, as long as the picture files are
+    // as they were.
+    Q_INVOKABLE QVariantMap renderNote(const QString &text, const QVariantMap &style) const;
+    qint64 noteImagePixels() const; // the pixels the pictures of this workflow's notes hold as drawn (the tests, and the status)
+    qint64 notePictureSourceLeft() const { return m_notePictureSource; }
+    Q_INVOKABLE QString noteText(const QString &note) const;
+    Q_INVOKABLE bool hasNote(const QString &note) const;
+    QStringList noteIds() const;
+    // A new empty note at the point, selected: one undo step. Returns its id.
+    Q_INVOKABLE QString addNote(qreal x, qreal y);
+    // Selects the note alone (no node stays selected); an unknown id selects none.
+    Q_INVOKABLE void selectNote(const QString &note);
+    // The next (by = 1) or previous (-1) note in the file's order, brought into view; the first or last when none is selected.
+    Q_INVOKABLE void stepNote(int by);
+    Q_INVOKABLE void moveNote(const QString &note, qreal x, qreal y);
+    Q_INVOKABLE void deleteNote(const QString &note);
+    // Typing into a note's text (the text window): the first key of a visit opens an undo step, which ends with endNoteEdit, with
+    // another edit of the canvas, or with typing into another note.
+    Q_INVOKABLE void typeNote(const QString &note, const QString &text);
+    Q_INVOKABLE void endNoteEdit();
+    // What a note link does, for the tooltip and the status: {kind: "web"|"node"|"frame", target, exists, address, tip}; empty for a
+    // link a note may not carry.
+    Q_INVOKABLE QVariantMap noteLinkInfo(const QString &href) const;
+    // Follows a link: a node is selected and brought into view, a Frame's nodes are selected and the Frame is brought into view, and a
+    // web address is opened in the browser (only here, only from a click or a key). False when the link leads nowhere. Every surface that draws a
+    // note follows its links through here (NoteText.qml), and none hands an address to the system itself; `graphLinks` false refuses a node or
+    // Frame link (a note shown over no graph of its own).
+    Q_INVOKABLE bool followNoteLink(const QString &href, bool graphLinks = true);
+    // Whether the selected note has a link for Tab to move to: the `note-links` context of the registry follows it.
+    bool noteHasLinks() const;
+    // Tab and Shift+Tab on the selected note: the next or previous link, round the note's links. Enter: follows the focused link; with
+    // none focused it asks for the text window (noteEditRequested). False when the note has no link.
+    Q_INVOKABLE bool stepNoteLink(int by);
+    Q_INVOKABLE void activateNote();
+    // Where a web link opens (the system's browser; a test sets its own) and the workflow's own folder, which a note's pictures come from
+    // (a template's folder, or the folder of the file): read each time a note is drawn.
+    void setOpenUrl(std::function<void(const QUrl &)> openUrl) { m_openUrl = std::move(openUrl); }
+    void setNoteFolder(std::function<QString()> folder) { m_noteFolder = std::move(folder); }
 
     // The version the library has of the node's group when it is newer than the workflow's
     // definition ("update available"), else empty.
@@ -882,6 +940,11 @@ signals:
     // nodes, packs to trust) are asked of it (Workflows).
     void pasted(const fugue::Document &document);
     void framesChanged();
+    void noteSelectionChanged();
+    // The selected note's text window is asked for (Enter, Alt+T, a double-click): the window opens it.
+    void noteEditRequested(const QString &note);
+    // Add note: the window puts a note at the pointer, else in the middle of the view, and opens its text (`target` is the menu's point).
+    void noteAddRequested(const QVariantMap &target);
     void reroutesChanged();
     void arrangeGapRequested(); // the Gap… command: the view asks for a number (#839)
     void metricsChanged();
@@ -1178,6 +1241,33 @@ private:
     void reindexLinks(); // m_linksOf from m_links
     QHash<QString, QList<int>> m_linksOf; // node id -> link rows touching it
     QSet<QString> m_selected;
+    QString m_selectedNote;
+    int m_noteLink = -1;
+    bool m_keepNote = false;    // select() is being called by selectNote
+    QString m_noteSession;      // the note whose text is being typed: its undo step is open
+    bool m_noteWriting = false; // typeNote is writing: its own edit does not end the step
+    std::function<void(const QUrl &)> m_openUrl;
+    std::function<QString()> m_noteFolder;
+    // A rendering kept for a note: what it answers, the picture files it looked at (it is made again when one changed) and the pixels its pictures hold.
+    struct NoteRender {
+        QVariantMap drawn;
+        QList<fugue::PictureState> pictures;
+        qint64 pixels = 0;
+    };
+    mutable QCache<QString, NoteRender> m_noteRenders{512}; // cost: 1 + one per 64 K characters of html, so a note full of pictures is not kept many times
+    // The pixels the pictures of each note of this workflow hold as drawn (a note that renderNote was given an id for, and that is in the workflow):
+    // all together they stay within noteImagePixelsPerDocument. One entry a note: the canvas's note and the text window's preview draw the same
+    // pictures at the same size (and so take them from the same entry of the picture cache), whichever drew last.
+    mutable QHash<QString, qint64> m_notePixels;
+    // What the decoder may still read for this workflow's notes (fugue::noteImageSourcePixelsPerWorkflow when it was opened): a picture the cache
+    // has costs none of it, a distinct picture past it is words.
+    mutable qint64 m_notePictureSource = fugue::noteImageSourcePixelsPerWorkflow;
+    mutable QCache<QString, QVariantList> m_noteLinkLists{64};
+    QVariantList noteLinks(const QString &text) const;
+    // A comment with no id, or one an earlier comment has, gets its own, so it can be selected, edited and deleted; written on the next save.
+    static void ensureNoteIds(fugue::Document &document);
+    void setSelectedNote(const QString &note);
+    void checkNoteSelection(); // a note that is gone (an undo, another level) is not selected
     QVariantMap m_view;
     QSet<QString> m_keepExtension;
     bool updateKeptExtensions();

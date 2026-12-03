@@ -27,12 +27,12 @@ MenuItem {
     // A command row has it in `entry.access`, a submenu row is given it by the menu that holds it (CommandMenu.rebuild).
     property string submenuAccess: ""
     readonly property string access: entry !== undefined ? (entry.access ?? "") : submenuAccess
-    // The row's name with that letter underlined: where a word starts with it ("Save as": the A of "as"), else its first place in the name.
+    // The row's name, escaped (it is shown as StyledText whether or not it has a letter), with that letter underlined: where a word starts with it ("Save as": the A of "as"), else its first place in the name.
     readonly property string styledName: {
         const plain = text.replace("&", "")
+        const escape = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") // lint:markup escape for styledName
         if (access === "")
-            return plain
-        const escape = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            return escape(plain)
         const lower = plain.toLowerCase(), letter = access.toLowerCase()
         const inWord = c => c.toLowerCase() !== c.toUpperCase() || (c >= "0" && c <= "9")
         let at = -1
@@ -41,7 +41,7 @@ MenuItem {
                 at = i
         if (at < 0)
             at = lower.indexOf(letter)
-        return at < 0 ? escape(plain) : escape(plain.slice(0, at)) + "<u>" + escape(plain.slice(at, at + 1)) + "</u>" + escape(plain.slice(at + 1))
+        return at < 0 ? escape(plain) : escape(plain.slice(0, at)) + "<u>" + escape(plain.slice(at, at + 1)) + "</u>" + escape(plain.slice(at + 1)) // lint:markup styledName escapes the name
     }
 
     objectName: planned ? "menuPlanned-" + entry.issue + "-" + entry.label : entry !== undefined ? "menuItem-" + entry.command : subMenu ? "subMenu-" + subMenu.title.replace("&", "") : ""
@@ -102,6 +102,7 @@ MenuItem {
                 border.color: row.look.hairlineStrong
             }
             Text {
+                textFormat: Text.PlainText
                 visible: row.checkable && row.checked
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.look.glyph("check")
@@ -117,12 +118,13 @@ MenuItem {
             anchors.rightMargin: 4 * row.u
             anchors.verticalCenter: parent.verticalCenter
             text: row.styledName
-            textFormat: row.access !== "" ? Text.StyledText : Text.PlainText
+            textFormat: Text.StyledText // lint:markup styledName always escapes the name, so the format never depends on a second binding
             elide: Text.ElideRight
             font.pixelSize: row.look.textSize
             color: !row.enabled ? row.look.label : row.entry !== undefined && row.entry.danger === true ? row.look.error : row.look.text
         }
         Text {
+            textFormat: Text.PlainText
             id: keys
             anchors.right: chevron.visible ? chevron.left : parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -134,6 +136,7 @@ MenuItem {
             color: row.look.label
         }
         Text {
+            textFormat: Text.PlainText
             id: chevron
             visible: !!row.subMenu
             anchors.right: parent.right

@@ -25,7 +25,7 @@ Rectangle {
     readonly property string tip: label.truncated ? text : ""
     ToolTip.visible: hover.hovered && tip !== "" && !open
     ToolTip.delay: look.tooltipDelay
-    ToolTip.text: tip.replace(/</g, "‹") // the shared tooltip reads a tag as rich text
+    ToolTip.text: tip
     readonly property real pad: 2.5 * look.unit
     readonly property bool ring: activeFocus && FocusInput.keyboard // the ring is for the keyboard (KitSegmented)
 

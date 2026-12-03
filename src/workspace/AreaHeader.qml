@@ -115,6 +115,7 @@ Rectangle {
                 color: header.active ? header.look.accent : header.look.label
             }
             Text {
+                textFormat: Text.PlainText
                 id: typeLabel
                 anchors.verticalCenter: parent.verticalCenter
                 text: App.workspace ? App.workspace.views.name(header.viewType) : header.viewType

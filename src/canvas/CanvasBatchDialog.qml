@@ -48,6 +48,7 @@ Question {
         checkable: true
     }
     component Caption: Label {
+        textFormat: Text.PlainText
         color: root.look.label
         Layout.alignment: Qt.AlignTop
         Layout.topMargin: 1.5 * root.look.unit
@@ -103,6 +104,7 @@ Question {
                 spacing: 2 * root.look.unit
                 ThemedButton { objectName: "canvasBatchChooseIn"; text: qsTr("Choose folder…"); onClicked: root.chooseFolder(true) }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "canvasBatchInLabel"
                     horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
@@ -120,6 +122,7 @@ Question {
                 spacing: 2 * root.look.unit
                 ThemedButton { objectName: "canvasBatchChooseOut"; text: qsTr("Choose folder…"); onClicked: root.chooseFolder(false) }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "canvasBatchOutLabel"
                     horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
@@ -147,6 +150,7 @@ Question {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "canvasBatchNote"
             horizontalAlignment: Text.AlignLeft
             visible: !root.showsResults
@@ -169,6 +173,7 @@ Question {
             text: qsTr("Batch progress")
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "canvasBatchSummary"
             horizontalAlignment: Text.AlignLeft
             visible: root.showsResults
@@ -193,8 +198,9 @@ Question {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 2 * root.look.unit
-                    Label { text: resultRow.modelData.name; elide: Text.ElideMiddle; Layout.fillWidth: true ; horizontalAlignment: Text.AlignLeft }
+                    Label { textFormat: Text.PlainText; text: resultRow.modelData.name; elide: Text.ElideMiddle; Layout.fillWidth: true ; horizontalAlignment: Text.AlignLeft }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "canvasBatchStatus"
                         text: resultRow.modelData.status === "ok" ? qsTr("Done")
                               : resultRow.modelData.status === "failed" ? qsTr("Failed")
@@ -208,6 +214,7 @@ Question {
                     visible: errLabel.text !== ""
                     spacing: 2 * root.look.unit
                     Label {
+                        textFormat: Text.PlainText
                         id: errLabel
                         horizontalAlignment: Text.AlignLeft
                         Layout.fillWidth: true
@@ -232,6 +239,7 @@ Question {
             visible: errLabelAll.text !== ""
             spacing: 2 * root.look.unit
             Label {
+                textFormat: Text.PlainText
                 id: errLabelAll
                 horizontalAlignment: Text.AlignLeft
                 objectName: "canvasBatchError"

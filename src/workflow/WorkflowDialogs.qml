@@ -181,6 +181,7 @@ Item {
                 objectName: "downloadProgress"
                 spacing: 8
                 Label {
+                    textFormat: Text.PlainText
                     color: root.look.text
                     text: qsTr("Downloading %1").arg(notice.downloads.label)
                     elide: Text.ElideMiddle
@@ -196,6 +197,7 @@ Item {
                     text: qsTr("Download progress")
                 }
                 Label {
+                    textFormat: Text.PlainText
                     color: root.look.label
                     text: notice.downloads.progressText
                 }
@@ -223,6 +225,7 @@ Item {
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -262,6 +265,7 @@ Item {
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -327,6 +331,7 @@ Item {
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -334,6 +339,7 @@ Item {
                 text: qsTr("This workflow uses nodes from packs you have not allowed")
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -342,6 +348,7 @@ Item {
             Repeater {
                 model: App.workflows.pendingTrust
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property var modelData
                     horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
@@ -383,6 +390,7 @@ Item {
             LayoutMirroring.enabled: root.rightToLeft
             LayoutMirroring.childrenInherit: true
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -392,6 +400,7 @@ Item {
             Repeater {
                 model: App.workflows.recoverable
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property var modelData
                     horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true

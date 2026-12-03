@@ -829,13 +829,100 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
 - `gap`: the room, in world units (8 to 400), that Tidy and Distribute leave between nodes (#839), for the whole workflow, its groups included (it is not kept per group). Set and cleared in Node > Distribute > Gap…. Absent is not set: Tidy leaves 24, Distribute spreads the nodes over their span. A number outside the range is read as its nearest end, and anything else (zero, negative, not a number) as not set; a file is never refused for it.
 - `links`: reroute points, keyed by the target `<node id>.<input name>`, with `#<index>` added
   for an item of a list input (`merge.images#1`). A row of a repeating input is an input of its own (`apply.lora_2`, 6.1.2).
-- `comments`: free text notes on the canvas.
+- `comments`: **notes** on the canvas ([4.5.1](#451-notes)): each is `id` (`c1`, `c2`...), `text` (GitHub-flavoured Markdown), `pos`
+  and `size` (`[width, 0]`: the note is as tall as its text; a file written by an older Fugue with a height keeps it and the
+  height is ignored).
 - `view`: the last viewport. A workflow with none (a template, a file written by hand) is
   fitted to its nodes as it opens, as Fit does (12.4), so it never opens at 100% with nodes cut
   off; one with a `view` keeps it.
 - `groups`: the same structure for the inside of each group definition.
 
 Layout holds nothing that changes what a run does.
+
+
+#### 4.5.1 Notes
+
+A note is Markdown text on the canvas, for whoever opens the workflow: how to use it, what a stage does, where a setting came from. It is what
+ComfyUI's MarkdownNote is, as a canvas comment and not a node, so it has no ports, never runs and is no part of the graph.
+
+- **Markdown**: GitHub-flavoured, drawn by `renderNote` (`src/canvas/note_markdown.cpp`) with `QTextDocument::setMarkdown`: headings, bold,
+  italic, strike-through, lists (nested ones too), task lists, quotes, code (inline and fenced), links and tables. A line break typed in a
+  note is a line break (as in a GitHub comment). Headings use the type scale (the frame title's size, then a step above the text, then
+  the text; all DemiBold), code the monospace font; text, links and the selected ring are the theme's (docs/canvas-look.md 10).
+- **A note is untrusted** (a template or a stranger wrote it), so what it can do is closed:
+  1. **No raw HTML**: the parser runs with `MarkdownNoHTML`, so `<img>`, `<script>`, `<a>` stay the text that was typed.
+  2. **Nothing is fetched**: no picture or other resource is ever loaded from the network.
+  3. **A picture comes from a folder that belongs to this workflow alone**: a template's own folder (`template.json` beside `workflow.fugue`), or
+     for a workflow saved as a file `<name>.fugue` the sibling folder **`<name>.assets`** (as Typora keeps the pictures of `<name>.md`). The
+     folder the file sits in is shared with other files and is never read: a workflow loose in a shared folder (and a loose own template,
+     `templates/<name>.fugue`, whose pictures are in `templates/<name>.assets`) shows only the alt text of a picture whose folder is not
+     there. A picture is a plain relative path (`step.png`, `shots/step.png`) of a png, jpg, jpeg, webp, gif or bmp file (judged by its bytes,
+     not its name) of at most 16 MB, 16384 px a side and 10 megapixels (a 4K screenshot is 8.3), whose real path (links resolved) is inside the
+     folder; the folder itself must not be a link. An absolute path, a `..` or `.` part, a `:` (so `file:` and every scheme), a `\`, `%`, `?` or
+     `#`, and a link that leaves the folder are refused. The file is opened once: its size and time (the cache key) come from that handle, and a
+     file that has to be decoded is read once, whole, so the format, the dimensions and the pixels all come from the same bytes and a file
+     swapped between the check and the read is not read as the checked one.
+     **A picture is decoded once, and at the size it is drawn.** What a drawing costs does not depend on how often it is made, by how many
+     notes, or by which surface (the canvas's note, the text window's preview, a template's details, a keystroke, a Tab to another link):
+     (a) *one process-wide cache* (`src/canvas/note_pictures.*`), keyed by the file's real path, size, modified time and the width it is drawn
+     at, holds the picture scaled to the size it is held at (as PNG bytes) or the fact that the file may not be shown, bounded by 64 MB and
+     dropping the least recently used; every drawing takes its pictures from it and the decoder runs only on a miss. (b) *one decoding budget
+     for a workflow*, counted in the pixels of the files the decoder reads (a PNG is decoded whole before it is scaled): 64 megapixels from the
+     time the workflow is opened, spent only by a miss (a hit costs nothing); a distinct picture past it is words, and is decoded when the budget
+     is there again (another workflow opened). At about 45 to 125 megapixels a second that is at most 1 to 1.5 seconds of work, and 64 is
+     twelve screenshots of 5 megapixels or thirty of full HD. (c) the copy is at most twice the note's width (never up, at most 1 megapixel) and
+     is a `data:` image in the html, so the Text item never decodes the file and no path stays in the html; it is drawn at most as wide as the
+     note and at most twice that tall (600 px at most), the ratio kept, so a 232 x 16384 file is a thin strip, not a 16,000 px note. (Qt decodes an
+     `<img>` of a file at its full size whatever width the html gives: one 8000 x 8000 file cost 285 MB, four 1 GB, measured.) The copies are
+     budgeted too: 2 megapixels a note (8 MB in the Text item), 8 megapixels for all the notes of one workflow together, one entry a note: the
+     canvas's note and the text window's preview draw the same size and share it, and a note that is removed (deleted, or undone) gives its
+     share back. A picture past a budget, in reading order, is
+     words. At most 16 pictures a note are drawn; the rest, and a refused picture, show `[picture: <alt text>]`, or `[picture: not shown]`. A
+     workflow saved from a template to another folder does not carry the template's pictures: copy them to `<name>.assets`.
+  4. **A link is one of three kinds** and any other loses its link and stays text: `http` or `https` with a host and no user name (a web
+     link), `node:<id>` and `frame:<id>`. `file:`, `javascript:`, `mailto:`, `data:` and a bare `#word` are text. A link around a picture is
+     cleaned the same way and is listed with the others (its words are the picture's alt text), so the keys reach it. Where a note is drawn
+     over no graph of its own (a template's details), `node:` and `frame:` links are text too.
+  5. **A web link shows its address** (a pill while the pointer or the keys are on the link) and **opens only on a click or Return**, through
+     the one path every surface shares, `CanvasModel::followNoteLink` (`NoteText.qml` and `NoteTip.qml`): the canvas's note, the text window's
+     preview and a template's details. No surface calls `Qt.openUrlExternally` on a link of a note, and the template details' source and
+     community lines take the same path. The address shown is the one that opens: its host in ASCII (punycode, so a look-alike letter reads
+     as `xn--…`) and every other non-ASCII character, a bidi control among them, escaped (`%E2%80%AE`).
+  6. **Bounded**: at most 20,000 characters of a note are drawn (cut on a grapheme boundary, then a "…"; the note's text in the file is
+     untouched and the text window edits all of it), and a drawing is kept by the text, the look, the folder and the share of pixels left, so a
+     selection, a focus change or a repaint reads no file again. It is made again when a picture file it looked at (one it showed, or a name
+     that had no file yet) changes size or time, so a picture copied into `<name>.assets` shows at the next repaint of the note. The cache
+     empties when another workflow or level opens.
+  7. **Hidden characters are not drawn** (`engine/note_text.h`, the same cleaning as the "How to use"): the bidirectional controls (U+202A to U+202E,
+     U+2066 to U+2069, U+200E, U+200F, U+061C), zero-width and invisible characters (U+200B, U+2060 to U+206F, U+FEFF, the tag characters) and the
+     control characters go; the line break, the tab and the two joiners that spell words stay (U+200D in an emoji sequence, U+200C in Persian). The
+      cleaning is done twice: on the source, and on the parsed document, because an entity (`&#x202E;`) is a character only after parsing. A numeric
+      entity for a private-use character (U+E000 to U+F8FF), which the renderer carries through the parser as its own markers (a linked picture, a
+      line break), is written U+FFFD before parsing, so no entity can make a marker.
+   8. **No Text reads a stranger's string as markup**: every `Text`, `Label` and `TextEdit` in the QML names `textFormat`, and it is `PlainText` unless
+      the line says `lint:markup` and how the string is made safe (`bin/check-quick`, run by `bin/test`); a control's own label (`Button`...) needs a
+      `contentItem`; the shared tooltip is plain text; and the engine's network access manager refuses any address that is not `file:`, `data:` or
+      `qrc:` (`src/local_only_network.h`, tested), so even an `Image` source from a template names nothing that is fetched.
+- **`node:<id>` and `frame:<id>`** select that node (or the nodes of that Frame) and bring it into view; a node or Frame that is not in the
+  workflow says "No node <id> here" or "No Frame <id> here" in the pill and changes nothing.
+- **Selecting and editing**: a click selects a note (the node selection clears: one kind at a time), a drag moves it (one undo step "Move
+  note"), a double click, Alt+T (`node.edit-text`) or the Edit text… row of its menu opens the **text window** on the note ([6.2](#62-widgets)),
+  which shows the Markdown as it will be drawn under the editor and updates as you type; a run of typing is one undo step ("Edit note"). Delete
+  deletes the selected note ("Delete note"). Shift+N (`note.add`) adds a note at the pointer, selected and ready to write on.
+- **Keys**: Alt+] and Alt+[ select the next and previous note (in file order) and bring it into view (Photoshop's Select Forward and Backward
+  Layer; Ctrl+Alt+N stays File > New canvas…, anywhere). With a note selected (the `note` command context), Return follows the link the keys are
+  on or, with none focused, edits the note's text (`note.activate`). With a note selected **that has a link** (the `note-links` context),
+  Tab and Shift+Tab move through its links (`note.next-link`, `note.previous-link`; the link the keys are on is drawn on a tinted ground and its
+  target is in the pill); a note with no link leaves Tab to the node search (and to Enter group). Escape or a click elsewhere leaves the note.
+- **Older workflows**: a comment with no `id`, or an `id` an earlier comment has, is given its own (`c<n>`) when the workflow loads, so it can be
+  selected, edited and deleted; the ids are written on the next save, and a workflow just opened is not "unsaved" for it.
+- **How to use**: the workflow's **first note** is its "How to use". A template's detail in the Templates window shows it, and `fugue template
+  show <id>` prints it ([13.1](#131-commands)); `fugue template list --json` carries it as `how_to_use` (at most 8000 characters, cut on a
+  grapheme boundary, cleaned as a note is). (The App view does not show it yet.) The details draw it as a note, with web links only.
+- Notes are hidden at the zoomed-out tiers, as a comment always was. Tests: `tests/canvas/test_note_markdown.cpp` (the renderer and the
+  safety rules, with a hostile note), `tests/canvas/test_canvas_notes.cpp` (the model), `tests/canvas/test_canvas_notes_window.cpp`
+  (the window, with the keys), `tests/canvas/test_local_only_network.cpp` (nothing is fetched), `tests/canvas/test_new_canvas_window.cpp` (which command each key runs in each context, and that no Graph key takes
+  a window key) and `tests/workflow/test_templates.cpp` (the "How to use" and the picture folder).
 
 ### 4.6 Serialization rules
 
@@ -4546,6 +4633,10 @@ and the `?` overlay marks each one.
 | `port.go-source`, `port.go-target` | Go to source (an input) and Go to target (an output): select the node at the other end of the link and bring it into view; several targets are a short list (#838) | the port's context menu | added |
 | `port.jump`, `port.back` | Jump along the link of the port under the pointer (or the focused list row): to its source, or the first target, and the next on each press; Back to the node the jump came from, one place per press (#838) | J, Shift+J | added |
 | `node.search` | Add a node by search | double-click empty graph, Tab, Shift+A | keys added |
+| `note.add` | Add note: a Markdown note at the pointer, selected, ready to write (4.5.1; context `canvas`) | Shift+N | added |
+| `note.next`, `note.previous` | Select the next or previous note and bring it into view (4.5.1; the Select menu) | Alt+], Alt+[ (Photoshop's Select Forward and Backward Layer; Ctrl+Alt+N is `canvas.new`'s) | added |
+| `note.next-link`, `note.previous-link` | The selected note's next or previous link (context `note-links`, on while the selected note has a link; Tab and Shift+Tab are the node search's otherwise) | Tab, Shift+Tab | added |
+| `note.activate` | Follow the selected note's focused link; with none focused, edit the note's text (context `note`) | Return, Enter | added |
 | `frame.make` | Frame the selection | Ctrl+G | same |
 | `group.make` | Make a group | Ctrl+Shift+E | same |
 | `group.ungroup` | Ungroup | Ctrl+Shift+G | added |

@@ -3,7 +3,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import Fugue
-import "../canvas"
 import "../kit"
 
 // Settings as a window of its own (#748): resizable, movable, closable, and kept open beside the canvas (watching a RunPod pod's

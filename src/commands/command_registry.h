@@ -26,7 +26,7 @@ struct CommandSpec {
     QString label;       // the menu's shorter name ("Quit"); empty: the description
     QStringList keys;    // default key bindings, as QKeySequence portable text ("Ctrl+S")
     QStringList gestures; // bindings that are not keys, shown but not rebindable ("Alt+drag")
-    // Where the keys apply: app (everywhere), canvas, group-selected, compare, group (inside one),
+    // Where the keys apply: app (everywhere), canvas, note (a note is selected), note-links (a note with a link is selected), group-selected, compare, group (inside one),
     // run (a run is in progress), cover (No app yet is the body), canvas-view (over a Canvas view or while it has the focus: its tools, #230) or
     // canvas-layers (over a Canvas view's layers panel, #226). The
     // more specific context owns a key (12.4).

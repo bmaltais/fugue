@@ -146,7 +146,7 @@ private slots:
 
     void theGraphsSelectMenuHasAllNoneAndInvert() {
         const QVariantList graph = menus::tree("graph");
-        QCOMPARE(rows(menuOf(graph, "&Select")), (QStringList{"edit.select-all", "edit.select-none", "edit.select-invert", "-", "port.jump", "port.back"}));
+        QCOMPARE(rows(menuOf(graph, "&Select")), (QStringList{"edit.select-all", "edit.select-none", "edit.select-invert", "-", "port.jump", "port.back", "-", "note.next", "note.previous"}));
         QCOMPARE(rows(menuOf(graph, "&View")).last(), QString("view.toggle-app")); // moved to the bottom, kept in View
         QCOMPARE(rows(menuOf(graph, "&View")).first(), QString("view.zoom-in")); // zoom before fit
         QVERIFY(rows(menuOf(graph, "&Add")).contains("panel.nodes"));

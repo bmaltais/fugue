@@ -110,6 +110,7 @@ ApplicationWindow {
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text
             Label {
+                textFormat: Text.PlainText
                 id: hintLabel
                 anchors.centerIn: parent
                 color: App.theme.look.text

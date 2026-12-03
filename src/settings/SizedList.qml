@@ -45,6 +45,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         text: row.modelData.title
@@ -53,6 +54,7 @@ ColumnLayout {
                         font.weight: Font.DemiBold
                     }
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: row.modelData.detail
@@ -61,6 +63,7 @@ ColumnLayout {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     objectName: list.name + "-size-" + row.index
                     text: row.modelData.size
                     color: list.look.text

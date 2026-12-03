@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Fugue
-import "widgets"
 
 // How a result joins the selection (#238): New, Add, Subtract, Intersect, the one state MaskTools.selectMode. The options bar's row (the lasso, Object
 // select) and the task bar's (a select action) are both this. `keys`: the surface's drags and clicks have keys for three of them, and the tips say so.

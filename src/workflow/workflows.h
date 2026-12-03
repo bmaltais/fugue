@@ -504,6 +504,7 @@ private:
         std::unique_ptr<QUndoStack> undo; // while the tab is not shown
         LinkJump::Memory jumps;           // where its jumps along links came from (#838), while the tab is not shown
         QList<CarriedPack> carried; // the packs the template it was opened from carries (#118), else none
+        QString noteFolder;         // where its notes' pictures come from while it has no file: its template's own folder (Template::noteFolder)
         QString templateFolder;     // the folder of the template it was opened from (not a package's, which is gone), else empty (#398)
         // The package it was opened from (#394): its file, and while the tab lives the folder it was unpacked in when it carries
         // packs, which the Get ready sheet reads them from (a package that carries none is unpacked only while it opens).

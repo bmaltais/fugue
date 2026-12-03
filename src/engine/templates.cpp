@@ -29,6 +29,7 @@
 #include "engine/file_roots.h"
 #include "engine/ids.h"
 #include "engine/model_family.h"
+#include "engine/note_text.h"
 #include "engine/node_type.h"
 #include "engine/registry.h"
 
@@ -440,6 +441,17 @@ bool TemplateLibrary::bundledIsBuildTree() {
            && QDir::cleanPath(bundledRoot()) == QDir::cleanPath(QCoreApplication::applicationDirPath() + QStringLiteral("/templates"));
 }
 
+QString howToUse(const Document &document) {
+    constexpr qsizetype limit = 8000;
+    const QJsonArray comments = document.layout.value(QStringLiteral("comments")).toArray();
+    if (comments.isEmpty())
+        return {};
+    // Cut first (a grapheme boundary, so no half of a surrogate pair), cleaned after, cut again: what the cleaning drops makes room.
+    const QString first = comments.first().toObject().value(QStringLiteral("text")).toString();
+    const QString text = cutAtGrapheme(cleanNoteText(cutAtGrapheme(first, limit * 4)), limit).trimmed();
+    return text;
+}
+
 void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
     QSet<QString> seen;
     QList<std::pair<Template, int>> found; // with its category's place
@@ -508,6 +520,7 @@ void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
                 if (!root.online)
                     seen.insert(t.id); // a fetched one only takes its id once it opens: else the bundled one stays (#699)
                 t.folder = entry.absoluteFilePath();
+                t.noteFolder = t.folder;
                 t.workflow = folder.filePath(kWorkflow);
                 const TemplatePreview shown = previewFilesIn(t.folder);
                 t.preview = shown.still;
@@ -536,6 +549,7 @@ void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
                     continue;
                 seen.insert(t.id);
                 t.folder = entry.absolutePath();
+                t.noteFolder = noteFolderFor(entry.absoluteFilePath());
                 t.workflow = entry.absoluteFilePath();
                 t.title = t.id;
             } else {
@@ -582,6 +596,7 @@ void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
             t.models = document->models();
             t.providerModels = document->providerModels();
             t.families = modelFamilies(t.models);
+            t.howToUse = howToUse(*document);
             if (entry.isDir()) // not a loose .fugue file: its folder is the person's own
                 t.carriedPacks = carriedPacksOf(t.id, t.folder, document->requirements, problems);
             seen.insert(t.id);

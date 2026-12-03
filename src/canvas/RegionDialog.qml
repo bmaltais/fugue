@@ -145,6 +145,7 @@ LargeViewDialog {
                          root.context.width * k, root.context.height * k)
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "regionError"
             visible: !root.ready
             anchors.centerIn: parent
@@ -168,6 +169,7 @@ LargeViewDialog {
         width: parent ? parent.width : implicitWidth
         spacing: root.look.unit
         Text {
+            textFormat: Text.PlainText
             objectName: "regionInfo"
             width: parent.width
             elide: Text.ElideRight
@@ -183,6 +185,7 @@ LargeViewDialog {
             font.features: { "tnum": 1 }
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "regionNote"
             width: parent.width
             elide: Text.ElideRight

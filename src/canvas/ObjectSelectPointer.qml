@@ -103,6 +103,7 @@ Item {
                     border.width: 2
                     border.color: "white"
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         visible: !marker.modelData.hollow
                         text: marker.modelData.sign

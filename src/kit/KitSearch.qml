@@ -45,6 +45,7 @@ FocusScope {
         Accessible.role: Accessible.EditableText
         Accessible.name: field.placeholder
         Text {
+            textFormat: Text.PlainText
             visible: input.text === "" && !input.inputMethodComposing
             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
             horizontalAlignment: Text.AlignLeft // mirrored in a right-to-left window

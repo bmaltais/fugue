@@ -113,7 +113,7 @@ Popup {
                     font: mono.font
                     text: "00:00:00  Container "
                 }
-                Text { id: mono; visible: false; font.family: "monospace"; font.pixelSize: dialog.look.labelSize }
+                Text { textFormat: Text.PlainText; id: mono; visible: false; font.family: "monospace"; font.pixelSize: dialog.look.labelSize }
                 ListView {
                     id: list
                     objectName: "podLogList"
@@ -178,6 +178,7 @@ Popup {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "podLogEmpty"
                         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 4 * dialog.u }
                         visible: list.count === 0
@@ -201,6 +202,7 @@ Popup {
             }
 
             Text {
+                textFormat: Text.PlainText
                 objectName: "podLogState"
                 Layout.fillWidth: true
                 Layout.leftMargin: 4 * dialog.u

@@ -140,6 +140,7 @@ Popup {
             text: menu.query
             onTextEdited: menu.query = text
             Text {
+                textFormat: Text.PlainText
                 objectName: "widgetMenuSearchHint"
                 visible: field.text === ""
                 anchors.left: parent.left // the field's start, where its glyph and typed text are: the right right to left
@@ -317,7 +318,7 @@ Popup {
             ToolTip.visible: rowMouse.containsMouse && (label.truncated || (entry.modelData.tip ?? "") !== "")
             ToolTip.delay: menu.look.tooltipDelay
             // A name can come from another machine (a paired helper's list): no `<`, so the tooltip never reads it as rich text.
-            ToolTip.text: (entry.modelData.tip ?? label.text).replace(/</g, "\u2039")
+            ToolTip.text: entry.modelData.tip ?? label.text
             MouseArea {
                 id: rowMouse
                 anchors.fill: parent

@@ -149,6 +149,7 @@ Popup {
                     visible: registryProblem.text !== ""
                     spacing: dialog.u
                     Text {
+                        textFormat: Text.PlainText
                         id: registryProblem
                         objectName: "projectsRegistryProblem"
                         Layout.fillWidth: true
@@ -190,6 +191,7 @@ Popup {
                                 Layout.fillWidth: true
                                 spacing: 2 * dialog.u
                                 Text {
+                                    textFormat: Text.PlainText
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
                                     text: row.modelData.name
@@ -198,6 +200,7 @@ Popup {
                                     font.weight: Font.DemiBold
                                 }
                                 Text {
+                                    textFormat: Text.PlainText
                                     objectName: "projectCurrent-" + row.index
                                     visible: row.modelData.current
                                     text: qsTr("Current")
@@ -206,6 +209,7 @@ Popup {
                                     font.weight: Font.DemiBold
                                 }
                                 Text {
+                                    textFormat: Text.PlainText
                                     objectName: "projectState-" + row.index
                                     visible: row.modelData.state !== "ok"
                                     text: row.modelData.state === "missing" ? qsTr("Missing") : qsTr("Invalid") // status words capitalized, as Current
@@ -215,6 +219,7 @@ Popup {
                                 }
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 elide: Text.ElideMiddle
                                 text: row.modelData.path
@@ -222,6 +227,7 @@ Popup {
                                 font.pixelSize: dialog.look.captionSize
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 visible: row.modelData.stateText !== ""
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
@@ -230,6 +236,7 @@ Popup {
                                 font.pixelSize: dialog.look.labelSize
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 visible: !row.modelData.isDefault && row.usable
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
@@ -241,6 +248,7 @@ Popup {
                             }
                             // A question, not a button: only the list is touched, never the folder.
                             Text {
+                                textFormat: Text.PlainText
                                 objectName: "projectRemoveQuestion-" + row.index
                                 visible: row.asking
                                 Layout.fillWidth: true
@@ -375,6 +383,7 @@ Popup {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "newProjectPath"
                         Layout.fillWidth: true
                         wrapMode: Text.WrapAnywhere
@@ -400,6 +409,7 @@ Popup {
                                 onToggled: value => dialog.newInherits = dialog.toggled(dialog.newInherits, choice.modelData.id, value)
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 26 + 2 * dialog.u
                                 wrapMode: Text.Wrap
@@ -446,6 +456,7 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 3 * dialog.u
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "defaultProjectNote"
                     visible: dialog.model.currentIsDefault
                     Layout.fillWidth: true
@@ -455,6 +466,7 @@ Popup {
                     font.pixelSize: dialog.look.labelSize
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: dialog.model.currentIsDefault
                     text: dialog.model.indicator
                     color: dialog.look.text
@@ -489,6 +501,7 @@ Popup {
                                 onToggled: value => dialog.settingsInherits = dialog.toggled(dialog.settingsInherits, setChoice.modelData.id, value)
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 26 + 2 * dialog.u
                                 wrapMode: Text.Wrap
@@ -531,6 +544,7 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 3 * dialog.u
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "projectBlockedText"
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
@@ -564,6 +578,7 @@ Popup {
                 visible: dialog.error !== ""
                 spacing: dialog.u
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "projectsError"
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
@@ -579,6 +594,7 @@ Popup {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.alignment: Qt.AlignRight
                 text: qsTr("Esc to close")
                 color: dialog.look.label

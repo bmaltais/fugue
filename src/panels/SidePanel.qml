@@ -89,6 +89,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             anchors { left: parent.left; leftMargin: 3 * panel.u; right: buttons.left; rightMargin: panel.u; verticalCenter: parent.verticalCenter }
             text: panel.title
             elide: Text.ElideRight

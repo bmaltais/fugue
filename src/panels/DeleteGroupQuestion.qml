@@ -45,6 +45,7 @@ Question {
         anchors.fill: parent
         spacing: 3 * root.look.unit
         Label {
+            textFormat: Text.PlainText
             objectName: "deleteGroupTitle"
             horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true
@@ -53,6 +54,7 @@ Question {
             text: qsTr("Delete the group “%1” from your library?").arg(root.groupName)
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "deleteGroupDetail"
             horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true

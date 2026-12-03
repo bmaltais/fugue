@@ -19,7 +19,8 @@ import "../kit"
 // It has three kinds of subject (#715 slice 5), set by the call that opens it: a node's text input (`openFor`, above), a node's text
 // result (`openForResult`: a double-click on its excerpt; the whole text, read-only, following the node's runs), and an App form's text
 // field (`openForField`: the form's own value, `AppView.setValue` as it is typed; the form has no undo, so there is no step to keep and
-// nothing to end, and Escape keeps the text as everywhere).
+// nothing to end, and Escape keeps the text as everywhere). The fourth is a note's Markdown (`openForNote`, spec 4.5): written to the
+// comment as it is typed, one undo step for the visit, with the note drawn as it will be in a preview under the text.
 Popup {
     id: root
     objectName: "textDialog"
@@ -27,7 +28,7 @@ Popup {
     property WidgetEdit edits: null
     property CanvasModel canvasModel: null
     property AppView appView: null
-    // "input" (a node's text input), "result" (a node's text result, read-only) or "form" (an App form's field).
+    // "input" (a node's text input), "result" (a node's text result, read-only), "form" (an App form's field) or "note" (a canvas note).
     property string mode: ""
     property string nodeId
     property string inputName
@@ -51,7 +52,7 @@ Popup {
     // Re-read the linked input's source when the run state or the document changes.
     property int stamp: 0
     readonly property var source: stamp >= 0 && root.opened && linked ? edits.linkedText(nodeId, inputName) : ({ linked: false })
-    readonly property string title: mode === "form" || !canvasModel ? current.label : canvasModel.nodeTitle(nodeId) + " · " + current.label
+    readonly property string title: mode === "form" || mode === "note" || !canvasModel ? current.label : canvasModel.nodeTitle(nodeId) + " · " + current.label
     readonly property string shownText: linked ? (source.has ? source.text : "") : edit.text
     // The text is being typed or set by the window itself: a document change it made is not an outside edit.
     property bool busy: false
@@ -92,6 +93,8 @@ Popup {
     function inputsOf(m, node, formField) {
         if (m === "form")
             return [{ name: formField.key, label: formField.label, widget: "multiline", linked: false, syntax: "" }]
+        if (m === "note")
+            return canvasModel.hasNote(node) ? [{ name: node, label: qsTr("Note"), widget: "multiline", linked: false, syntax: "" }] : []
         if (m === "result") {
             const result = canvasModel.resultText(node)
             return result.has ? [{ name: result.output, label: result.label, widget: "multiline", linked: false, syntax: "" }] : []
@@ -104,6 +107,8 @@ Popup {
     function openFor(node, input) { show("input", node, input, null, {}) }
     // ... on the whole text a node's last run made (read-only).
     function openForResult(node) { show("result", node, "", null, {}) }
+    // ... on a canvas note's Markdown.
+    function openForNote(note) { show("note", note, note, null, {}) }
     // ... on an App form's text field, `field` being the form's own ({key, label, multiline}).
     function openForField(form, formField) { show("form", "", formField.key, form, formField) }
     // The visit on show ends first, while nodeId, inputName and mode are still its: its undo step is closed before another subject loads.
@@ -141,6 +146,8 @@ Popup {
         }
         if (mode === "result")
             return canvasModel.resultText(nodeId).text ?? ""
+        if (mode === "note")
+            return canvasModel.noteText(nodeId)
         const value = edits.value(nodeId, inputName)
         if (typeof value === "string")
             return value
@@ -162,10 +169,16 @@ Popup {
             appView.setValue(inputName, text)
             return ""
         }
+        if (mode === "note") {
+            canvasModel.typeNote(nodeId, text)
+            return ""
+        }
         return edits.typeInto(nodeId, inputName, text)
     }
     function finishSession() {
-        if (mode === "input")
+        if (mode === "note")
+            canvasModel.endNoteEdit()
+        else if (mode === "input")
             edits.finishInto(nodeId, inputName)
     }
     // Tab (1) and Shift+Tab (-1): the next text input of the node. With one only, the focus moves on in the window.
@@ -231,6 +244,8 @@ Popup {
     }
     Connections {
         target: root.canvasModel
+        // A note that went (an undo) closes the window, and an undo of its text shows here.
+        function onFramesChanged() { if (root.mode === "note") root.refresh() }
         function onScopeChanged() { root.refresh() }
         function onDocumentReset() { root.close() }
     }
@@ -304,6 +319,7 @@ Popup {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "textTitle"
                 anchors.left: parent.left
                 anchors.leftMargin: root.u
@@ -349,6 +365,7 @@ Popup {
                 onTapped: root.canvasModel.reveal(root.source.source)
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "textLinkNote"
                 anchors.left: parent.left
                 anchors.leftMargin: root.u
@@ -369,7 +386,7 @@ Popup {
             objectName: "textWell"
             anchors.top: root.linked ? linkLine.bottom : bar.bottom
             anchors.topMargin: root.u
-            anchors.bottom: footer.top
+            anchors.bottom: preview.visible ? preview.top : footer.top
             anchors.bottomMargin: root.u
             width: parent.width
             color: root.look.well
@@ -404,6 +421,8 @@ Popup {
                 TextEdit {
                     id: edit
                     objectName: "textArea"
+                    // The scroll bar lies over the edge it is on, the left one right to left: the text keeps clear of it on that side too.
+                    x: (flick.ScrollBar.vertical as FugueScrollBar).mirrored ? (flick.ScrollBar.vertical as FugueScrollBar).inset : 0
                     width: flick.width - (flick.ScrollBar.vertical as FugueScrollBar).inset
                     wrapMode: TextEdit.Wrap
                     readOnly: root.readOnly
@@ -457,6 +476,54 @@ Popup {
             }
         }
 
+        // A note's text drawn as the note draws it, as it is typed (the note itself may be under this window).
+        Item {
+            id: preview
+            objectName: "textPreview"
+            visible: root.mode === "note"
+            anchors.bottom: footer.top
+            anchors.bottomMargin: root.u
+            width: parent.width
+            height: visible ? Math.round(parent.height * 0.38) : 0
+            Rectangle { width: parent.width; height: 1; color: root.look.hairline }
+            Flickable {
+                id: previewFlick
+                anchors.fill: parent
+                anchors.topMargin: root.u
+                anchors.margins: 2 * root.u
+                contentWidth: width
+                contentHeight: previewText.height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
+                ScrollBar.vertical: FugueScrollBar { look: root.look }
+                NoteText {
+                    id: previewText
+                    bodyName: "textPreviewText"
+                    // The scroll bar lies over the edge it is on, which is the left one right to left: the text keeps clear of it on that side.
+                    x: (previewFlick.ScrollBar.vertical as FugueScrollBar).mirrored ? (previewFlick.ScrollBar.vertical as FugueScrollBar).inset : 0
+                    width: previewFlick.width - (previewFlick.ScrollBar.vertical as FugueScrollBar).inset
+                    visible: root.mode === "note"
+                    model: root.canvasModel
+                    look: root.look
+                    pixelSize: root.textPx
+                    // The pictures are the note's own width (58u, as the canvas draws them, not the window's): the same copies, so opening the window
+                    // decodes nothing and the note holds one share of the workflow's picture budget, not two.
+                    html: root.mode === "note" && root.canvasModel
+                          ? root.canvasModel.renderNote(root.shownText, {noteId: root.nodeId, textPx: root.textPx, mono: "monospace", strong: root.look.text,
+                                                                         link: root.look.accent, imageWidth: Math.round(58 * root.look.unit)}).html : ""
+                }
+            }
+            // Where the link under the pointer goes, before it is followed: over the preview's lower edge, outside what scrolls.
+            NoteTip {
+                objectName: "textPreviewTip"
+                textName: "textPreviewTipText"
+                look: root.look
+                info: previewText.info
+                anchors { left: parent.left; bottom: parent.bottom; leftMargin: 2 * root.u; bottomMargin: root.u }
+            }
+        }
+
         Item {
             id: footer
             objectName: "textFooter"
@@ -472,6 +539,7 @@ Popup {
             // What the document refused, else the first thing wrong with the syntax (its line in the words), else the node's own error.
             readonly property string problem: root.typedError !== "" ? root.typedError : highlight.problem !== "" ? highlight.problem : root.nodeError
             Text {
+                textFormat: Text.PlainText
                 id: counts
                 objectName: "textCounts"
                 anchors.left: parent.left
@@ -483,6 +551,7 @@ Popup {
                         .arg(qsTr("%n words", "", footer.words)).arg(qsTr("%n lines", "", footer.lines))
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "textProblem"
                 visible: footer.problem !== ""
                 anchors.right: grip.left

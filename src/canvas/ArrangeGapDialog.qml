@@ -48,7 +48,7 @@ Question {
         LayoutMirroring.childrenInherit: true
         RowLayout {
             spacing: 2 * ask.look.unit
-            Label { text: qsTr("Gap") }
+            Label { textFormat: Text.PlainText; text: qsTr("Gap") }
             ThemedTextField {
                 id: gapField
                 objectName: "arrangeGapField"
@@ -64,9 +64,10 @@ Question {
                 Accessible.description: ToolTip.text
                 onAccepted: ask.answer()
             }
-            Label { text: qsTr("units") }
+            Label { textFormat: Text.PlainText; text: qsTr("units") }
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap

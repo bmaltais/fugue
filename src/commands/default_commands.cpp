@@ -73,6 +73,20 @@ QList<Row> defaultRows() {
         {"node.item-disconnect", QT_TRANSLATE_NOOP("Command", "Disconnect the list item"), {}, {"Ctrl+Alt+click the item's socket"}, "canvas", "added",
          QT_TRANSLATE_NOOP("Command", "Disconnect")},
         {"node.search", QT_TRANSLATE_NOOP("Command", "Add a node by search"), {"Tab", "Shift+A"}, {"Double-click empty canvas"}, "canvas", "keys added"},
+        // Markdown notes (spec 4.5 comments, 12.4): the keys of a selected note are its own context, `note`.
+        {"note.add", QT_TRANSLATE_NOOP("Command", "Add a note: Markdown text on the canvas for whoever opens the workflow, at the pointer"), {"Shift+N"}, {}, "canvas", "added",
+         QT_TRANSLATE_NOOP("Command", "Add note")},
+        // Alt+] and Alt+[ are Photoshop's Select Forward and Backward Layer: the next and the previous of the things a canvas holds. Neither is bound
+        // in any context (test_new_canvas_window), and the Ctrl+Alt+N of File > New canvas… stays the window's.
+        {"note.next", QT_TRANSLATE_NOOP("Command", "Select the next note and bring it into view"), {"Alt+]"}, {}, "canvas", "added", QT_TRANSLATE_NOOP("Command", "Next note")},
+        {"note.previous", QT_TRANSLATE_NOOP("Command", "Select the previous note and bring it into view"), {"Alt+["}, {}, "canvas", "added",
+         QT_TRANSLATE_NOOP("Command", "Previous note")},
+        // Tab and Shift+Tab are the node search's and the Group's: a selected note takes them only when it has a link to move to.
+        {"note.next-link", QT_TRANSLATE_NOOP("Command", "The selected note's next link"), {"Tab"}, {}, "note-links", "added", QT_TRANSLATE_NOOP("Command", "Next link")},
+        {"note.previous-link", QT_TRANSLATE_NOOP("Command", "The selected note's previous link"), {"Shift+Tab"}, {}, "note-links", "added",
+         QT_TRANSLATE_NOOP("Command", "Previous link")},
+        {"note.activate", QT_TRANSLATE_NOOP("Command", "Follow the selected note's focused link; with none focused, edit the note's text"), {"Return", "Enter"}, {"Double-click the note"},
+         "note", "added", QT_TRANSLATE_NOOP("Command", "Follow link")},
         {"frame.make", QT_TRANSLATE_NOOP("Command", "Frame the selection"), {"Ctrl+G"}, {}, "canvas", same},
         {"group.make", QT_TRANSLATE_NOOP("Command", "Make a group"), {"Ctrl+Shift+E"}, {}, "canvas", same, QT_TRANSLATE_NOOP("Command", "Make group")},
         {"group.ungroup", QT_TRANSLATE_NOOP("Command", "Ungroup"), {"Ctrl+Shift+G"}, {}, "group-selected", "added"},

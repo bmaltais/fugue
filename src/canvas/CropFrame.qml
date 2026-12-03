@@ -131,6 +131,7 @@ Item {
         radius: frame.look.smallCorner
         color: Qt.rgba(0, 0, 0, 0.7)
         Text {
+            textFormat: Text.PlainText
             id: sizeText
             anchors.centerIn: parent
             text: qsTr("%1 × %2").arg(frame.shown.width).arg(frame.shown.height)

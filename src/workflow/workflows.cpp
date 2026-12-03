@@ -24,6 +24,7 @@
 #include "engine/model_recommend.h"
 #include "engine/model_speed.h"
 #include "engine/model_use.h"
+#include "engine/note_text.h"
 #include "engine/model_places.h"
 #include "engine/template_search.h"
 #include "engine/fugue_home.h"
@@ -365,6 +366,14 @@ Workflows::Workflows(CanvasModel *canvas, const Registry *registry, CommandRegis
     });
     connect(m_canvas->widgets(), &WidgetEdit::notice, this, &Workflows::notify);
     m_canvas->widgets()->setDownloads(m_downloads); // the model picker's catalog downloads share the line (#134)
+    // A note's pictures come from a folder that belongs to this workflow alone (note_markdown.h): for a saved file, the `<name>.assets` folder
+    // beside it, never the folder it shares with other files; for a tab not saved yet that was opened from a template, the template's own.
+    m_canvas->setNoteFolder([this] {
+        if (m_current < 0 || m_current >= count())
+            return QString();
+        const Tab &tab = m_tabs[size_t(m_current)];
+        return !tab.path.isEmpty() ? noteFolderFor(tab.path) : tab.noteFolder;
+    });
     // The cached cards (cachedTemplates) are read again, in the background, when what they say may have changed, and when a
     // download ended (its model is here now).
     m_templateSlice.setSingleShot(true);
@@ -1126,6 +1135,7 @@ bool Workflows::openTemplate(const Template &chosen, bool fromPackage) {
     } else {
         m_tabs[size_t(m_current)].carried = chosen.carriedPacks;
         m_tabs[size_t(m_current)].templateFolder = chosen.folder;
+        m_tabs[size_t(m_current)].noteFolder = chosen.noteFolder;
         emit tabsChanged(); // addTab's came before the folder was set, and the App view's launcher reads it (#398)
     }
     analyze(document.value(), chosen.title);
@@ -1255,6 +1265,9 @@ void Workflows::TemplateRead::step() {
                              {"inputs", inputs},
                              {"title", t.app ? t.app->title : t.title}, // an app's card says what the app is called (#387)
                              {"description", t.app ? t.app->summary : t.description},
+                             {"howToUse", t.howToUse},
+                             {"folder", t.folder},
+                             {"noteFolder", t.noteFolder},
                              {"app", t.app.has_value()},
                              {"appKind", t.app ? t.app->kind : QString()},
                              {"category", t.category},

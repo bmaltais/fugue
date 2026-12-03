@@ -144,6 +144,7 @@ Popup {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "runpodGpuStatus"
                         Layout.fillWidth: true
                         visible: text !== ""
@@ -158,6 +159,7 @@ Popup {
                         Row {
                             spacing: 1.5 * dialog.u
                             Text {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("VRAM")
                                 color: dialog.look.label
@@ -177,6 +179,7 @@ Popup {
                         Row {
                             spacing: 1.5 * dialog.u
                             Text {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("At most $ per hour")
                                 color: dialog.look.label
@@ -199,6 +202,7 @@ Popup {
                         Row {
                             spacing: 1.5 * dialog.u
                             Text {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Sort")
                                 color: dialog.look.label
@@ -266,6 +270,7 @@ Popup {
                         }
                         delegate: GpuRow {}
                         Text {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             visible: table.count === 0
                             text: qsTr("No GPU matches; change the search or the filters.")
@@ -277,6 +282,7 @@ Popup {
                         Layout.fillWidth: true
                         spacing: 2 * dialog.u
                         Text {
+                            textFormat: Text.PlainText
                             objectName: "runpodGpuCount"
                             Layout.fillWidth: true
                             text: qsTr("%1 of %2 GPUs shown").arg(dialog.picker.count).arg(dialog.picker.total)
@@ -307,12 +313,14 @@ Popup {
                     Layout.alignment: Qt.AlignTop
                     spacing: 2 * dialog.u
                     Text {
+                        textFormat: Text.PlainText
                         text: qsTr("Your order")
                         color: dialog.look.text
                         font.pixelSize: Math.round(dialog.look.textSize * 13 / 12)
                         font.weight: Font.Bold
                     }
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: qsTr("The first is tried first. Drag to reorder, or Alt+Up and Alt+Down; Delete takes one out.")
@@ -357,6 +365,7 @@ Popup {
                             onActiveFocusChanged: if (activeFocus && currentIndex < 0 && count > 0) currentIndex = 0
                             delegate: OrderRow {}
                             Text {
+                                textFormat: Text.PlainText
                                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 3 * dialog.u }
                                 visible: order.count === 0
                                 wrapMode: Text.Wrap
@@ -410,6 +419,7 @@ Popup {
         layoutDirection: alignRight ? Qt.RightToLeft : Qt.LeftToRight
         spacing: 1 * dialog.u
         Text {
+            textFormat: Text.PlainText
             id: head
             anchors.verticalCenter: parent.verticalCenter
             color: dialog.look.label
@@ -463,6 +473,7 @@ Popup {
                 glyph: gpuRow.chosen ? "" : "plus"
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: gpuRow.name
                 elide: Text.ElideRight
@@ -470,6 +481,7 @@ Popup {
                 font.pixelSize: dialog.look.textSize
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: 14 * dialog.u
                 horizontalAlignment: Text.AlignRight
                 text: qsTr("%1 GB").arg(gpuRow.memoryGb)
@@ -477,6 +489,7 @@ Popup {
                 font.pixelSize: dialog.look.textSize
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: 16 * dialog.u
                 horizontalAlignment: Text.AlignRight
                 text: gpuRow.priceText
@@ -484,6 +497,7 @@ Popup {
                 font.pixelSize: dialog.look.textSize
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: 18 * dialog.u
                 text: gpuRow.availability === "" ? "—"
                       : ({HIGH: qsTr("High"), MEDIUM: qsTr("Medium"), LOW: qsTr("Low"), NONE: qsTr("None free")})[gpuRow.availability] ?? gpuRow.availability
@@ -568,6 +582,7 @@ Popup {
             Column {
                 Layout.fillWidth: true
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     text: orderRow.modelData.name
                     elide: Text.ElideRight
@@ -575,6 +590,7 @@ Popup {
                     font.pixelSize: dialog.look.textSize
                 }
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     text: orderRow.modelData.known ? qsTr("%1 GB · %2 per hour").arg(orderRow.modelData.memoryGb).arg(orderRow.modelData.priceText)
                                                    : qsTr("Not in RunPod's list now: a start refuses it")

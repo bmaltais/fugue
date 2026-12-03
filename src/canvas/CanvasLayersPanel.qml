@@ -242,6 +242,7 @@ Rectangle {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 anchors.left: parent.left
                 anchors.leftMargin: root.u
                 anchors.verticalCenter: parent.verticalCenter
@@ -626,6 +627,7 @@ Rectangle {
                 width: parent.width
                 spacing: root.u
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "canvasLayersReadOnlyText"
                     width: parent.width
                     wrapMode: Text.Wrap
@@ -740,6 +742,7 @@ Rectangle {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "canvasLayerInfo"
                 visible: root.current !== null && root.current.from !== ""
                 width: parent.width

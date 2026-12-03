@@ -76,6 +76,7 @@ ColumnLayout {
             }
         }
         Text {
+            textFormat: Text.PlainText
             anchors { fill: parent; leftMargin: 2 * row.look.unit; rightMargin: 2 * row.look.unit }
             verticalAlignment: Text.AlignVCenter
             visible: row.random

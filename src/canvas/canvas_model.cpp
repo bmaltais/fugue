@@ -247,6 +247,8 @@ void CanvasModel::setDocument(const Document &document) {
     m_cropSeen.clear();   // and the pictures its Crops saw: another document's node may have the same id
     m_itemChoice.clear(); // the items chosen belong to the results of the document left
     emit documentReplaced();
+    m_noteSession.clear();
+    m_notePictureSource = noteImageSourcePixelsPerWorkflow; // a workflow opened has its whole decoding budget
     loadLevel(document);
     if (wasInGroup)
         emit scopeChanged();
@@ -256,6 +258,9 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_nodeList->beginResetModel();
     m_linkList->beginResetModel();
     m_document = document;
+    ensureNoteIds(m_document);
+    m_noteRenders.clear(); // the pictures a note names may have changed since it was drawn
+    m_notePixels.clear();
     updateKeptExtensions();
     // The run state is the level left's: an inner node's id may be an outer one's (the runs give the new level's at documentReset).
     m_run.clear();
@@ -303,6 +308,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     emit linkDragChanged();
     emit selectionChanged();
     clearItemFocus(); // another document or level: its rows are others
+    checkNoteSelection();
     emit documentReset();
 }
 
@@ -2455,6 +2461,8 @@ void CanvasModel::raise(const QString &node) {
 }
 
 void CanvasModel::select(const QStringList &ids, const QString &mode) {
+    if (!m_keepNote && !m_selectedNote.isEmpty() && mode != QLatin1String("subtract"))
+        setSelectedNote({});
     const QSet<QString> before = m_selected;
     QSet<QString> given;
     for (const QString &id : ids)

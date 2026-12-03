@@ -48,6 +48,7 @@ Question {
         checkable: true
     }
     component Caption: Label {
+        textFormat: Text.PlainText
         color: root.look.label
         Layout.alignment: Qt.AlignTop
         Layout.topMargin: 1.5 * root.look.unit
@@ -172,7 +173,7 @@ Question {
                         onTextEdited: backend.widthText = text
                         Accessible.name: qsTr("Width in pixels")
                     }
-                    Label { text: "×"; color: root.look.label }
+                    Label { textFormat: Text.PlainText; text: "×"; color: root.look.label }
                     ThemedTextField {
                         objectName: "canvasExportHeight"
                         Layout.preferredWidth: 20 * root.look.unit
@@ -181,7 +182,7 @@ Question {
                         onTextEdited: backend.heightText = text
                         Accessible.name: qsTr("Height in pixels")
                     }
-                    Label { text: qsTr("px"); color: root.look.label }
+                    Label { textFormat: Text.PlainText; text: qsTr("px"); color: root.look.label }
                 }
 
                 Caption { text: qsTr("Background"); visible: backend.hasBackground }
@@ -262,11 +263,12 @@ Question {
                 required property var modelData
                 width: fileList.width - (fileList.ScrollBar.vertical as FugueScrollBar).inset
                 spacing: 2 * root.look.unit
-                Label { text: fileRow.modelData.fileName; elide: Text.ElideMiddle; Layout.fillWidth: true ; horizontalAlignment: Text.AlignLeft }
-                Label { text: fileRow.modelData.size; color: root.look.label }
+                Label { textFormat: Text.PlainText; text: fileRow.modelData.fileName; elide: Text.ElideMiddle; Layout.fillWidth: true ; horizontalAlignment: Text.AlignLeft }
+                Label { textFormat: Text.PlainText; text: fileRow.modelData.size; color: root.look.label }
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "canvasExportSkipped"
             horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true
@@ -278,6 +280,7 @@ Question {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "canvasExportEstimate"
             horizontalAlignment: Text.AlignLeft
             Layout.fillWidth: true
@@ -290,6 +293,7 @@ Question {
             visible: errLabel.text !== ""
             spacing: 2 * root.look.unit
             Label {
+                textFormat: Text.PlainText
                 id: errLabel
                 horizontalAlignment: Text.AlignLeft
                 objectName: "canvasExportError"

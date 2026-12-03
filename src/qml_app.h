@@ -34,6 +34,7 @@
 #include "canvas/mask_tools.h" // a QML type (MaskTools, the tools and the brush of every surface that paints a mask, #511)
 #include "canvas/paint_layer.h" // a QML item (PaintLayer): likewise
 #include "canvas/float_place_qml.h" // a QML singleton (FloatPlace): the module registers it from here
+#include "canvas/web_link.h" // a QML singleton (WebLink): the one opener of an address from data
 #include "canvas/compare_detail_qml.h" // a QML singleton (CompareDetail): the module registers it from here
 #include "commands/command_registry.h"
 #include "menu/color_history.h"

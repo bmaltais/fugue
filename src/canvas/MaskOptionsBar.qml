@@ -66,6 +66,7 @@ Flow {
     }
 
     Text {
+        textFormat: Text.PlainText
         objectName: bar.prefix + "ToolName"
         height: 7 * bar.u
         verticalAlignment: Text.AlignVCenter

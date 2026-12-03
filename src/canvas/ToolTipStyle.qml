@@ -45,7 +45,7 @@ Item {
     property Item card: null
     property Text label: null
     Component { id: cardComponent; PopupCard {} }
-    Component { id: textComponent; Text { wrapMode: Text.Wrap } }
+    Component { id: textComponent; Text { textFormat: Text.PlainText; wrapMode: Text.Wrap } }
     Binding { target: tipStyle.tip; property: "leftPadding"; value: 1.75 * tipStyle.look.unit }
     Binding { target: tipStyle.tip; property: "rightPadding"; value: 1.75 * tipStyle.look.unit }
     Binding { target: tipStyle.tip; property: "topPadding"; value: 1.25 * tipStyle.look.unit }

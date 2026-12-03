@@ -885,7 +885,7 @@ private slots:
         QTRY_VERIFY(!more->isVisible());
     }
 
-    // #715: the tooltip of a cut value shows at most 12 lines, then "…" and how many are left; line breaks stay.
+    // #715: the tooltip of a cut value shows at most 12 lines, then "…" and how many are left; plain text, line breaks stay.
     void aCutValuesTooltipIsCappedAtTwelveLines() {
         WidgetApp app;
         QVERIFY(app.open());
@@ -898,11 +898,11 @@ private slots:
             QMetaObject::invokeMethod(node, "cutTip", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, text), Q_ARG(QVariant, 12));
             return out.toString();
         };
-        QCOMPARE(tip("one\ntwo"), QString("one<br>two"));
+        QCOMPARE(tip("one\ntwo"), QString("one\ntwo")); // plain text: the tooltip is PlainText
         const QString twenty = QStringList(QList<QString>(20, "line")).join('\n');
-        QCOMPARE(tip(twenty), QString("line<br>").repeated(11) + "line…<br><i>+8 lines</i>");
-        QVERIFY(tip(QString(2000, 'x')).endsWith("…<br><i>+33 lines</i>")); // 45 characters a line, 12 shown
-        QCOMPARE(tip("a<b"), QString("a&lt;b"));
+        QCOMPARE(tip(twenty), QString("line\n").repeated(11) + "line…\n+8 lines");
+        QVERIFY(tip(QString(2000, 'x')).endsWith("…\n+33 lines")); // 45 characters a line, 12 shown
+        QCOMPARE(tip("a<b"), QString("a<b")); // no escaping: nothing reads it as markup
     }
 
     void aToggleFlipsOnAClick() {
@@ -1618,6 +1618,8 @@ private slots:
         QCOMPARE(canvas_test::item(app.window->contentItem(), "downloadAskLicense")->property("text").toString(),
                  QString("CC-BY-NC-SA-4.0, not for commercial use"));
         QCOMPARE(canvas_test::item(app.window->contentItem(), "downloadAskHost")->property("text").toString(), QString("127.0.0.1"));
+        // No license address in the catalog entry: no "Read the license" button (an address that is not a plain web address is never offered).
+        QVERIFY(!canvas_test::item(app.window->contentItem(), "downloadAskLicenseLink")->isVisible());
         QCOMPARE(requests, 0);
         QMetaObject::invokeMethod(canvas_test::item(app.window->contentItem(), "downloadAskCancel"), "clicked");
         QTRY_VERIFY(!app.popup("downloadAsk"));

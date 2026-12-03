@@ -121,6 +121,7 @@ Popup {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "runpodDcStatus"
                     Layout.fillWidth: true
                     visible: text !== ""
@@ -164,6 +165,7 @@ Popup {
                     }
                     delegate: DcRow {}
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         visible: list.count === 0
                         text: dialog.runpod.dataCentersState === "loading" ? qsTr("Asking RunPod…")
@@ -173,6 +175,7 @@ Popup {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "runpodDcCount"
                     Layout.fillWidth: true
                     text: qsTr("%1 of %2 data centers shown").arg(dialog.picker.count - (dialog.volumeOnly ? 0 : 1)).arg(dialog.picker.total)
@@ -247,6 +250,7 @@ Popup {
             Column {
                 Layout.fillWidth: true
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     text: dcRow.dcId === "" ? dcRow.name
                           : dcRow.name === "" ? (dcRow.region !== "" ? qsTr("%1, %2").arg(dcRow.dcId).arg(dcRow.region) : dcRow.dcId)
@@ -257,6 +261,7 @@ Popup {
                     font.pixelSize: dialog.look.textSize
                 }
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     text: dcRow.warning !== "" ? dcRow.warning : dcRow.stock
                     elide: Text.ElideRight
@@ -265,6 +270,7 @@ Popup {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: dcRow.volumes
                 text: qsTr("Volumes")
                 color: dialog.look.label

@@ -80,6 +80,7 @@ Item {
                 color: ruler.look.label
             }
             Text {
+                textFormat: Text.PlainText
                 visible: tick.major
                 text: String(Math.round(tick.value))
                 color: ruler.look.label

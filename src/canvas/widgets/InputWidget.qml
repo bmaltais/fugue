@@ -251,6 +251,7 @@ Rectangle {
             color: pasteArea.containsMouse ? root.look.selectedRow : "transparent"
             border.color: root.look.hairline
             Text {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 text: qsTr("Paste")
                 color: root.look.label

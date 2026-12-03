@@ -68,6 +68,7 @@ Item {
             radius: lines.look.smallCorner
             color: Qt.rgba(0, 0, 0, 0.7)
             Text {
+                textFormat: Text.PlainText
                 id: chipText
                 anchors.centerIn: parent
                 text: (line.across ? qsTr("x %1") : qsTr("y %1")).arg(line.at)

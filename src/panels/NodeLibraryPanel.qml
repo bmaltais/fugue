@@ -94,6 +94,7 @@ Item {
             font.pixelSize: root.look.searchFieldSize
             Accessible.name: qsTr("Search nodes")
             Text {
+                textFormat: Text.PlainText
                 visible: field.text === "" && !field.preeditText
                 text: qsTr("Search nodes")
                 color: root.look.label
@@ -218,6 +219,7 @@ Item {
                 color: root.look.label
             }
             Text {
+                textFormat: Text.PlainText
                 x: chevron.x + 4.5 * root.u
                 width: (trash.item ? trash.x : countText.x) - x - root.u
                 anchors.verticalCenter: parent.verticalCenter
@@ -228,6 +230,7 @@ Item {
                 font.weight: row.category ? Font.DemiBold : Font.Normal
             }
             Text {
+                textFormat: Text.PlainText
                 id: countText
                 visible: row.category
                 x: parent.width - width - 3 * root.u - (list.ScrollBar.vertical as FugueScrollBar).inset
@@ -308,6 +311,7 @@ Item {
     }
 
     Text {
+        textFormat: Text.PlainText
         objectName: "nodeLibraryEmpty"
         visible: root.rows.length === 0
         anchors { left: parent.left; right: parent.right; top: fieldBar.bottom; margins: 3 * root.u; topMargin: 4 * root.u }
@@ -337,6 +341,7 @@ Item {
             y = scene.y + root.u
         }
         Text {
+            textFormat: Text.PlainText
             id: ghostText
             anchors.centerIn: parent
             color: root.look.text

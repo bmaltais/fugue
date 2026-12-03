@@ -56,7 +56,19 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("edit.paste", [model] { pasteFromClipboard(*model, false); });
     commands.setHandler("edit.paste-connected", [model] { pasteFromClipboard(*model, true); });
     commands.setHandler("edit.clone", [model] { model->cloneSelection(); });
-    commands.setHandler("edit.delete", [model] { model->deleteSelection(); });
+    commands.setHandler("edit.delete", [model] {
+        if (!model->selectedNote().isEmpty())
+            model->deleteNote(model->selectedNote());
+        else
+            model->deleteSelection();
+    });
+    // Notes: Add note puts one at the pointer (the middle of the view when the pointer is elsewhere) and asks for its text.
+    commands.setHandler("note.add", [model, &commands] { emit model->noteAddRequested(commands.target()); });
+    commands.setHandler("note.next", [model] { model->stepNote(1); });
+    commands.setHandler("note.previous", [model] { model->stepNote(-1); });
+    commands.setHandler("note.next-link", [model] { model->stepNoteLink(1); });
+    commands.setHandler("note.previous-link", [model] { model->stepNoteLink(-1); });
+    commands.setHandler("note.activate", [model] { model->activateNote(); });
     commands.setHandler("edit.select-all", [model] { model->selectAll(); });
     commands.setHandler("edit.select-none", [model] { model->selectNone(); });
     commands.setHandler("edit.select-invert", [model] { model->invertSelection(); });
@@ -83,9 +95,13 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         if (model->selectedIds().size() == 1)
             emit model->nodeRenameRequested(model->selectedIds().first());
     });
-    // Edit text… (#715): the text window on the node the menu was opened on, else the selected one. From a text field that holds the
+    // Edit text… (#715): the text window on the node the menu was opened on, else the selected one; on a selected note, its text. From a text field that holds the
     // focus the window takes that field's node (an empty `node` says so), whatever is selected.
     commands.setHandler("node.edit-text", [model, &commands] {
+        if (!model->selectedNote().isEmpty() && commands.target().value("node").toString().isEmpty()) {
+            emit model->noteEditRequested(model->selectedNote());
+            return;
+        }
         const QString node = model->textEditNode(commands.target().value("node").toString());
         if (!node.isEmpty() || commands.textFieldFocus())
             emit model->textEditRequested(node);
@@ -155,9 +171,13 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         const QStringList selected = model->selectedIds();
         commands.setContextActive(QStringLiteral("group-selected"), selected.size() == 1 && model->isGroup(selected.first()));
         commands.setContextActive(QStringLiteral("group"), model->inGroup());
+        commands.setContextActive(QStringLiteral("note"), !model->selectedNote().isEmpty());
+        commands.setContextActive(QStringLiteral("note-links"), model->noteHasLinks());
         commands.setContextActive(QStringLiteral("compare"), !model->selectedCompare().isEmpty());
     };
     QObject::connect(model, &CanvasModel::selectionChanged, &commands, contexts);
+    QObject::connect(model, &CanvasModel::noteSelectionChanged, &commands, contexts);
+    QObject::connect(model, &CanvasModel::framesChanged, &commands, contexts); // a note's text (typing, undo) may gain or lose its last link
     QObject::connect(model, &CanvasModel::scopeChanged, &commands, contexts);
     QObject::connect(model, &CanvasModel::documentReset, &commands, contexts);
     contexts();

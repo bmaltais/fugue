@@ -228,6 +228,7 @@ Rectangle {
                          : titleButton.hovered ? Qt.tint(bar.look.well, Qt.alpha(bar.look.text, 0.05)) : "transparent"
                 }
                 contentItem: Text {
+                    textFormat: Text.PlainText
                     text: titleButton.text
                     font.pixelSize: bar.look.textSize
                     color: bar.look.text
@@ -393,6 +394,7 @@ Rectangle {
                     onTapped: aboutPopup.close()
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors { left: parent.left; leftMargin: 5 * bar.u; verticalCenter: aboutClose.verticalCenter }
                     text: qsTr("MIT license.")
                     color: bar.look.label

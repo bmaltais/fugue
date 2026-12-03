@@ -102,6 +102,9 @@ struct Template {
     std::optional<TemplateCommunity> community; // set when template.json has `community` (11.10): built-in nodes only, no packs
     std::optional<TemplateApp> app; // set when the workflow has a readable `app` block and template.json does not say `false`
     QStringList families;      // the model families of its models (engine/model_family.h), read, never written
+    QString noteFolder;        // where its notes' pictures may come from (note_markdown.h): the template's own folder, or for a loose .fugue file the
+                               // `<name>.assets` folder beside it (a loose file shares its folder with others, which the pictures must not reach)
+    QString howToUse;          // the workflow's first note (Markdown, spec 4.5), cleaned: the template's "How to use"; empty when it has none
     bool own = false;
     bool inherited = false;    // the Default project's own template, read-only here (1.4.2); `own` is set too
     bool online = false;       // from the fetched feed (#699), not bundled
@@ -110,6 +113,12 @@ struct Template {
     QStringList neededPacks;   // namespaces of its packs not installed, or installed at another version
     QList<CarriedPack> carriedPacks; // the packs the folder holds, whether or not installed here
 };
+
+// The workflow's first note, which is its "How to use" (spec 4.5, 11.10): its text cleaned as a note's is (engine/note_text.h: control
+// characters and the ones that hide or reorder text dropped, line breaks, tabs and emoji joiners kept) and at most 8000 characters, cut at a
+// grapheme boundary; empty when the workflow has no note or the first is blank. Markdown, which the window draws as a note is drawn and the
+// CLI prints as it is.
+QString howToUse(const Document &document);
 
 // The namespaces (pack ids) of the node types `document` uses that are not installed at the
 // major it recorded with at least its minor (3.6), built-in `fugue` excluded. What a window

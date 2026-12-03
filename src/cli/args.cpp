@@ -63,7 +63,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
           {"secret", {1, 3, {"origin"}, {}, packSecret}}}},
         {"provider", {{"list", {0, 0, {}, {}, providerList}}}},
         {"model", {{"list", {0, 0, {"type", "family", "host"}, {"hash", "refresh"}, modelList}}, {"get", {1, 1, {"into", "on"}, {}, modelGet}}, {"find-folders", {0, 0, {"only"}, {}, modelFindFolders}}, {"check-catalog", {1, 1, {"templates"}, {}, modelCheckCatalog}}}},
-        {"template", {{"list", {0, 0, {}, {}, templateList}}, {"update", {0, 0, {}, {}, templateUpdate}}, {"prepare", {1, 1, {"on"}, {}, templatePrepare}}}},
+        {"template", {{"list", {0, 0, {}, {}, templateList}}, {"show", {1, 1, {}, {}, templateShow}}, {"update", {0, 0, {}, {}, templateUpdate}}, {"prepare", {1, 1, {"on"}, {}, templatePrepare}}}},
         {"app",
          {{"list", {0, 0, {}, {}, appList}},
           {"info", {1, 1, {}, {}, appInfo}},

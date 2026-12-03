@@ -97,6 +97,7 @@ Item {
         onDoubleClicked: root.activated()
     }
     Text {
+        textFormat: Text.PlainText
         visible: root.item === null
         anchors.centerIn: parent
         text: qsTr("Nothing to show")

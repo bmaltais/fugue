@@ -429,6 +429,70 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
+    // Spec 4.5.1: the template details show the workflow's first note as the "How to use", drawn as a note is: its Markdown, a web link
+    // kept and one that is not web lost, a raw tag left as text, and a picture of the template's own folder. A template with none shows no block.
+    // Pictures: FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>].
+    void theTemplateDetailsShowTheHowToUse() {
+        QTemporaryDir root;
+        const QString bundled = fugueSourceDir() + QStringLiteral("/templates");
+        for (const char *id : {"enhance-prompt", "camera-angles"})
+            for (const char *name : {"template.json", "workflow.fugue", "preview.webp", "poster.png"})
+                if (QFileInfo::exists(bundled + "/" + id + "/" + name)) {
+                    QDir().mkpath(root.path() + "/" + id);
+                    QVERIFY(QFile::copy(bundled + "/" + id + "/" + name, root.path() + "/" + id + "/" + name));
+                }
+        QFile flow(root.path() + "/enhance-prompt/workflow.fugue");
+        QVERIFY(flow.open(QIODevice::ReadWrite));
+        QJsonObject json = QJsonDocument::fromJson(flow.readAll()).object();
+        QJsonObject layout = json.value("layout").toObject();
+        layout.insert("comments", QJsonArray{QJsonObject{{"id", "c1"}, {"pos", QJsonArray{0, 0}}, {"size", QJsonArray{58, 0}},
+                                                         {"text", "# How to use\n\n1. Type a **prompt** in the first box.\n2. Press Run.\n\n"
+                                                                  "See [the docs](https://example.com/docs) and [a file](file:///etc/passwd). <script>x</script>"}}});
+        json.insert("layout", layout);
+        flow.resize(0);
+        flow.seek(0);
+        flow.write(QJsonDocument(json).toJson());
+        flow.close();
+        const QString themeName = qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night"));
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"), {}, Look{themeName, 12});
+        app.workflows.setTemplateRoots({{root.path(), false}});
+        QVERIFY(app.open());
+        QVERIFY(app.commands.run("file.templates"));
+        QObject *dialog = app.window->findChild<QObject *>("templatesDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY(find(app.window, "templateCard-enhance-prompt"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "showDetails", Q_ARG(QVariant, "enhance-prompt"), Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(find(app.window, "templateDetailsTitle"));
+        QQuickItem *how = find(app.window, "templateDetailsHowToUse");
+        QVERIFY(how);
+        QVERIFY(how->isVisible());
+        const QString html = how->property("text").toString();
+        QVERIFY2(html.contains("How to use") && html.contains("prompt") && html.contains("href=\"https://example.com/docs\""), qPrintable(html));
+        QVERIFY2(!html.contains("file:///") && !html.contains("<script"), qPrintable(html));
+        QVERIFY(html.contains("&lt;script&gt;"));
+        // A link of the note is followed through the model's one path: a web address opens, anything else (a file, another scheme, an address with
+        // credentials, a node of the workflow that is open, which this note is not drawn over) does nothing, whatever the surface is asked.
+        QVERIFY(app.openedUrls.isEmpty());
+        for (const char *href : {"file:///etc/passwd", "javascript:alert(1)", "https://user@example.com/", "node:prompt", "frame:f1", "mailto:a@b.c"})
+            QVERIFY(QMetaObject::invokeMethod(how, "linkActivated", Q_ARG(QString, QString::fromLatin1(href))));
+        QVERIFY(app.openedUrls.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(how, "linkActivated", Q_ARG(QString, "https://example.com/docs")));
+        QCOMPARE(app.openedUrls, QList<QUrl>{QUrl("https://example.com/docs")});
+        const QString dir = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (!dir.isEmpty()) {
+            const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG");
+            QDir().mkpath(dir);
+            QTest::qWait(400);
+            test_support::grab(app.window).save(dir + "/template-howto-" + themeName + (tag.isEmpty() ? QString() : "-" + tag) + ".png");
+        }
+        QVERIFY(QMetaObject::invokeMethod(dialog, "closeDetails"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "showDetails", Q_ARG(QVariant, "camera-angles"), Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(find(app.window, "templateDetailsTitle"));
+        QVERIFY(!find(app.window, "templateDetailsHowToUse")); // find skips what is not shown
+        qDeleteAll(app.engine.rootObjects());
+    }
+
     // Community templates (11.10): the card's chip, the details' line and the Community chip that hides them. The pictures with
     // FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>]: the Browse templates window with the badge, with the
     // filter turned off, and the details; the cards without the mark are the "without" of each.

@@ -349,6 +349,7 @@ Item {
                 spacing: 0
 
                 Text {
+                    textFormat: Text.PlainText
                     text: qsTr("New")
                     color: root.look.label
                     font.pixelSize: root.look.captionSize
@@ -421,6 +422,7 @@ Item {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     text: qsTr("Current")
                     color: root.look.label
                     font.pixelSize: root.look.captionSize
@@ -502,6 +504,7 @@ Item {
             Layout.fillWidth: true
             spacing: root.u
             Text {
+                textFormat: Text.PlainText
                 text: qsTr("Recent colors")
                 color: root.look.label
                 font.pixelSize: root.look.captionSize
@@ -543,6 +546,7 @@ Item {
         RowLayout {
             spacing: root.u
             Text {
+                textFormat: Text.PlainText
                 text: qsTr("Hex")
                 color: root.look.label
                 font.pixelSize: root.look.labelSize

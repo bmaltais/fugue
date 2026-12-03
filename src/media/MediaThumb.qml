@@ -50,6 +50,7 @@ Item {
     }
     // A favorite wears a star in the upper right corner.
     Text {
+        textFormat: Text.PlainText
         objectName: "favoriteMark"
         visible: cell.item?.favorite === true
         anchors.right: parent.right

@@ -46,6 +46,7 @@ RowLayout {
         onTapped: row.paint()
     }
     Text {
+        textFormat: Text.PlainText
         objectName: "appMaskState-" + row.field.key
         Layout.fillWidth: true
         text: row.notice !== "" ? row.notice : row.current !== "" ? qsTr("Painted") : qsTr("None")

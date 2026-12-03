@@ -412,6 +412,7 @@ Popup {
                 Layout.topMargin: sheet.look.unit
                 spacing: 2 * sheet.look.unit
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "getReadyLowSpace"
                     visible: sheet.view.hasDownloads && sheet.view.lowSpace
                     Layout.fillWidth: true
@@ -423,6 +424,7 @@ Popup {
                 Repeater {
                     model: sheet.view.problems
                     Text {
+                        textFormat: Text.PlainText
                         required property string modelData
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
@@ -437,6 +439,7 @@ Popup {
                     visible: sheet.view.question.text !== undefined
                     Layout.fillWidth: true
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: sheet.look.text
@@ -465,6 +468,7 @@ Popup {
                     visible: sheet.view.message !== ""
                     spacing: sheet.look.unit
                     Text {
+                        textFormat: Text.PlainText
                         id: readyMessage
                         objectName: "getReadyMessage"
                         Layout.fillWidth: true
@@ -494,6 +498,7 @@ Popup {
                         Layout.alignment: Qt.AlignTop
                     }
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: sheet.look.label

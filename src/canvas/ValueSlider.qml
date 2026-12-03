@@ -42,6 +42,7 @@ Rectangle {
         color: Qt.alpha(slider.look.accent, 0.22)
     }
     Text {
+        textFormat: Text.PlainText
         anchors.verticalCenter: parent.verticalCenter
         x: 1.5 * slider.look.unit
         text: slider.label
@@ -49,6 +50,7 @@ Rectangle {
         font.pixelSize: slider.look.labelSize
     }
     Text {
+        textFormat: Text.PlainText
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
         anchors.rightMargin: 1.5 * slider.look.unit

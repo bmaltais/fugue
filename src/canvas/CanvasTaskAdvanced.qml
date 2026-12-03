@@ -104,6 +104,7 @@ Popup {
             }
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasTaskAdvancedNone"
             Layout.fillWidth: true
             visible: pop.rows.length === 0
@@ -233,6 +234,7 @@ Popup {
             visible: pop.hasSeed
             spacing: pop.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "canvasTaskCountLabel"
                 Layout.preferredWidth: pop.availableWidth * 0.3 - pop.u
                 horizontalAlignment: Text.AlignLeft

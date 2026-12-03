@@ -167,7 +167,7 @@ Rectangle {
     }
     ToolTip.visible: hover.hovered && chip.tip !== "" && chip.visible
     ToolTip.delay: chip.look.tooltipDelay
-    ToolTip.text: chip.tip.replace(/</g, "‹") // the shared tooltip reads a tag as rich text, and a tip may have a name a person did not write
+    ToolTip.text: chip.tip
     Keys.enabled: chip.interactive
     Keys.onReturnPressed: chip.tapped()
     Keys.onEnterPressed: chip.tapped()

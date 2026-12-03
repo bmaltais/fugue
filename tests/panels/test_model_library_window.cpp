@@ -570,7 +570,8 @@ private slots:
         QTest::mouseMove(app.window, chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2)).toPoint());
         QObject *tip = nullptr;
         QTRY_VERIFY((tip = shownTip(app)));
-        QVERIFY2(tip->property("text").toString().contains(QStringLiteral("a ‹b>very")), qPrintable(tip->property("text").toString()));
+        // The tooltip is plain text (bin/check-quick holds every Text to its format): a host's name shows exactly as written.
+        QVERIFY2(tip->property("text").toString().contains(QStringLiteral("a <b>very</b> long name")), qPrintable(tip->property("text").toString()));
     }
 
     // A model that is only on a host: the mark, the tooltip's and the pointer's why, no Add, no Open folder, and nothing on the graph.

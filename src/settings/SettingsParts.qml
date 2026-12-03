@@ -48,6 +48,7 @@ QtObject {
                     Accessible.name: text
                 }
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "origin-" + setting.key
                     visible: setting.origin === "inherited"
                     text: qsTr("Inherited from Default")
@@ -168,6 +169,7 @@ QtObject {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: textInput.text === ""
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight

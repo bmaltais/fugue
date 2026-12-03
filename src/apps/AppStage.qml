@@ -147,6 +147,7 @@ Item {
                 onTapped: stage.appView.cancel()
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "appProgressText"
                 Layout.fillWidth: true
                 visible: stage.appView.busy
@@ -232,7 +233,7 @@ Item {
                     ]
                     onPicked: v => {
                         if (v === "large") stage.openLarge()
-                        else if (v === "folder") Qt.openUrlExternally(String(stage.pick.full).replace(/\/[^/]*$/, "/"))
+                        else if (v === "folder") Qt.openUrlExternally(String(stage.pick.full).replace(/\/[^/]*$/, "/")) // lint:local-path
                         else if (v === "input") stage.notice = stage.appView.useResultAsInput(stage.appView.imageKey(), stage.pick.full)
                         else if (v === "compare") stage.toggleCompare()
                     }
@@ -246,6 +247,7 @@ Item {
             visible: stage.appView.status === "failed" || stage.notice !== ""
             spacing: 2 * stage.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "appError"
                 Layout.fillWidth: true
                 text: stage.appView.status === "failed" ? stage.appView.error : stage.notice
@@ -279,6 +281,7 @@ Item {
             Repeater {
                 model: stage.appView.details
                 delegate: Text {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: parent.width
                     text: modelData.hint !== "" ? modelData.message + " " + modelData.hint : modelData.message
@@ -420,6 +423,7 @@ Item {
             clip: true
 
             Text {
+                textFormat: Text.PlainText
                 objectName: "appEmpty"
                 anchors.centerIn: parent
                 width: parent.width - 8 * stage.u
@@ -606,6 +610,7 @@ Item {
                     pixelSize: stage.look.textSize
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     visible: stage.appView.liveFrame === "" && !live.writes
                     text: stage.appView.status === "waiting" ? qsTr("Waiting for its turn…")
@@ -637,6 +642,7 @@ Item {
             Layout.fillWidth: true
             spacing: stage.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "appSizeLine"
                 Layout.fillWidth: true
                 text: [stage.isList ? qsTr("Item %1 of %2").arg(stage.itemIndex + 1).arg(stage.current.items.length)
@@ -688,6 +694,7 @@ Item {
             look: stage.look
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "appTakeInputs"
             Layout.fillWidth: true
             visible: text !== ""

@@ -213,6 +213,7 @@ Item {
         visible: grid.apps.length === 0 && (!App.workflows || App.workflows.templatesKnown) // not while the first read is under way
         spacing: 2 * grid.u
         Text {
+            textFormat: Text.PlainText
             objectName: "appShelfEmptyText"
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
