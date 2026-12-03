@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "../canvas/canvas_actions_rig.h"
 #include "../canvas/canvas_app.h"
 #include "../test_paths.h"
 #include "photocraft/photocraft_panel.h"
@@ -105,10 +106,10 @@ private slots:
         QTRY_COMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
         QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate")); // the task bar's word, whichever the action
         form(true, true, {});
-        // Remove: the same form; it needs a selection too.
+        // Remove: no prompt and the seed; it needs a selection too.
         pick("remove");
         QTRY_VERIFY(find(window, "photoCraftAction-remove") && panel.action() == QStringLiteral("remove"));
-        form(true, true, {});
+        form(false, true, {});
         QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
         // Expand: no prompt, the seed, a side and an amount; no selection needed, so Generate is ready with none.
         pick("expand");
@@ -279,6 +280,57 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // Up and Down in the prompt walk the Canvas task bar's own history (#847): the real CanvasActions store, read through the keys in the real window,
+    // and what the panel runs is in that store for the task bar's field too.
+    void upAndDownInThePromptWalkTheTaskBarsOwnHistory() {
+        QTemporaryDir scene;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", (fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_companion.sh")).toUtf8());
+        actions_test::Rig rig;
+        rig.actions->remember(QStringLiteral("generative-fill"), QStringLiteral("a red umbrella")); // typed in the task bar earlier
+        rig.actions->remember(QStringLiteral("generative-fill"), QStringLiteral("a fern"));
+        rig.actions->remember(QStringLiteral("expand"), QStringLiteral("a wide beach"));
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setBundledFolder({});
+        panel.setHistory([&rig](const QString &action) { return rig.actions->history(action); },
+                         [&rig](const QString &action, const QString &prompt) { rig.actions->remember(action, prompt); });
+        rig.app.photoCraft = &panel;
+        rig.app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(rig.app.open());
+        QQuickWindow *window = rig.app.window;
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QQuickItem *edit = nullptr;
+        QTRY_VERIFY((edit = find(window, "photoCraftPrompt-edit")));
+        QTRY_VERIFY(edit->hasActiveFocus());
+        const auto shows = [&](const QString &words) { QCOMPARE(edit->property("text").toString(), words); QCOMPARE(panel.prompt(), words); };
+        QTest::keyClick(window, Qt::Key_Up);
+        shows(QStringLiteral("a fern"));
+        QTest::keyClick(window, Qt::Key_Up);
+        shows(QStringLiteral("a red umbrella"));
+        QTest::keyClick(window, Qt::Key_Up); // the oldest: it stays
+        shows(QStringLiteral("a red umbrella"));
+        QTest::keyClick(window, Qt::Key_Down);
+        shows(QStringLiteral("a fern"));
+        QTest::keyClick(window, Qt::Key_Down);
+        shows(QString());
+        // The person's own words keep the cursor's keys.
+        typeText(window, "my words");
+        QTest::keyClick(window, Qt::Key_Up);
+        shows(QStringLiteral("my words"));
+        for (int i = 0; i < 8; ++i)
+            QTest::keyClick(window, Qt::Key_Backspace);
+        shows(QString());
+        // A run puts its words in the same store: the task bar's field would bring them back.
+        write(scene.filePath("fill.script"), QStringLiteral("{\"event\": \"done\", \"layer\": \"Fill\", \"seconds\": {\"out\": 1, \"fugue\": 1, \"back\": 1}}\n"));
+        typeText(window, "a lamp");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!panel.running() && !panel.resultKind().isEmpty());
+        QCOMPARE(rig.actions->history(QStringLiteral("generative-fill")), (QStringList{"a lamp", "a fern", "a red umbrella"}));
+        QCOMPARE(rig.actions->history(QStringLiteral("expand")), QStringList{"a wide beach"}); // another action's list is as it was
+    }
+
     void eachStateShowsItsPieces() {
         QTemporaryDir scene;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
@@ -333,8 +385,8 @@ private slots:
         QQuickItem *edit = nullptr;
         QTRY_VERIFY((edit = find(window, "photoCraftPrompt-edit")));
         QTRY_VERIFY(edit->hasActiveFocus());
-        QVERIFY(!find(window, "photoCraftGenerate")->isEnabled());
-        QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Describe what to put in the selection."));
+        QVERIFY(find(window, "photoCraftGenerate")->isEnabled()); // Fill needs no words: it fills from the surroundings
+        QVERIFY(!find(window, "photoCraftBlocker"));
         QVERIFY(!find(window, "photoCraftModelsText")); // models that are here say nothing, as the task bar's status row
         QVERIFY(!find(window, "photoCraftGetReady"));
         QVERIFY(find(window, "photoCraftSeedMode"));

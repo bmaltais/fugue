@@ -18,7 +18,7 @@ struct ActionWords {
     const char *promptBlocker = nullptr;
 };
 constexpr ActionWords kActions[] = {
-    {"fill", QT_TRANSLATE_NOOP("PhotoCraft", "Generative fill")},
+    {"fill", QT_TRANSLATE_NOOP("PhotoCraft", "Generative fill"), QT_TRANSLATE_NOOP("PhotoCraft", "What to put in the selection, or leave empty")},
     {"remove", QT_TRANSLATE_NOOP("PhotoCraft", "Remove")},
     {"expand", QT_TRANSLATE_NOOP("PhotoCraft", "Expand")},
     {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale")},
@@ -41,6 +41,7 @@ constexpr InputWords kInputs[] = {
     {"amount", QT_TRANSLATE_NOOP("PhotoCraft", "Grow by")},
     {"scale", QT_TRANSLATE_NOOP("PhotoCraft", "Scale")},
     {"method", QT_TRANSLATE_NOOP("PhotoCraft", "Method")},
+    {"strength", QT_TRANSLATE_NOOP("PhotoCraft", "Strength")}, // Fugue's own name for it: the Canvas task bar's Advanced popover says it too
     {"repaint_margin", QT_TRANSLATE_NOOP("PhotoCraft", "Repaint margin")}, // the name of Fugue's own input: the Canvas task bar's Advanced popover says it too
     {"size", QT_TRANSLATE_NOOP("PhotoCraft", "Size")},
     {"result_as", QT_TRANSLATE_NOOP("PhotoCraft", "Result as")},

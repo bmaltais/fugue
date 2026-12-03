@@ -242,6 +242,8 @@ public:
     Q_INVOKABLE void setVariations(const QString &id, int count);
 
     Q_INVOKABLE QStringList history(const QString &action) const;
+    // Puts `prompt` first in the action's history (what Generate does with the words it runs; the PhotoCraft panel's runs are remembered here too).
+    void remember(const QString &action, const QString &prompt);
     Q_INVOKABLE void clearHistory();
 
     // A run's error as the bar says it (design 4), for an action named `actionName`.
@@ -278,7 +280,6 @@ private:
     void endRun(const QString &run, const QString &status);
     void setError(const QString &line, const QString &code, const QString &action = {});
     QVariantMap refuse(const QString &why);
-    void remember(const QString &action, const QString &prompt);
     QJsonObject readSettings() const;
     void writeSettings(const QJsonObject &actions);
     QJsonObject settingsOf(const QString &id) const; // {values, count}

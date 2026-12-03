@@ -8,10 +8,12 @@
 //   "action": {"format": 1, "name": "Generative fill", "description": "...", "glyph": "sparkles",
 //              "selection": "required" | "optional" | "bounds" | "none", "region": "<Canvas Region id>",
 //              "inputs": [{"role": "prompt", "targets": ["encode.prompt"], "label", "section", "default", "min", "max",
-//                          "choices", "choice_values", "optional", "fallback"}, {"name": "steps", "targets": ["sample.steps"]}, ...]}
+//                          "choices", "choice_values", "optional", "fallback", "fallback_targets", "fallback_text"}, {"name": "steps", "targets": ["sample.steps"]}, ...]}
 // It is a top-level key the document keeps as `extra` on a round trip (spec 4.1) and it is outside sourceHash(), so it
 // changes no cache key. A role is one of prompt, negative_prompt, strength, seed, model, layer; an input with no role
-// is a plain one with a `name` (the list is the one an app block has, engine/input_binding.h). `fallback` (research G8) is the prompt a run uses when the person leaves it empty.
+// is a plain one with a `name` (the list is the one an app block has, engine/input_binding.h). `fallback` (research G8) is the prompt a run uses when the person leaves it empty. `fallback_targets` (a prompt only, with the text as `fallback_text`, which an older
+// Fugue does not read, so it still needs the prompt) says where it goes then, instead of the input's targets: Generative fill's typed words go to its Text Template's `a` and the fallback, a whole instruction, to the template's
+// `template` (a template with no placeholder is its own text), so the wrapper that fits an object inside the selection does not touch it.
 //
 // The check (design 1.3): the Region that takes the selection is `region`, or the one Canvas Region; every Canvas Write
 // takes its canvas from a Region of the shown canvas (the selection's, or one with a blank canvas); every target is a

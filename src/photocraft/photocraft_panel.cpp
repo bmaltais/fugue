@@ -138,6 +138,11 @@ void PhotoCraftPanel::setReadiness(std::function<ModelsReadiness(const QString &
     m_fetchModels = std::move(fetch);
 }
 
+void PhotoCraftPanel::setHistory(std::function<QStringList(const QString &)> read, std::function<void(const QString &, const QString &)> remember) {
+    m_readHistory = std::move(read);
+    m_remember = std::move(remember);
+}
+
 void PhotoCraftPanel::readModels() {
     const ShownAction *action = selected();
     m_models = m_readModels && action ? m_readModels(fugueActionOf(*action)) : ModelsReadiness();
@@ -317,7 +322,23 @@ void PhotoCraftPanel::setPrompt(const QString &text) {
     if (text == m_prompt)
         return;
     m_prompt = text;
+    m_historyStep = -1; // the person typed: what Up brings back next is the newest again
     emit changed();
+}
+
+bool PhotoCraftPanel::stepHistory(bool older) {
+    const ShownAction *action = selected();
+    if (!m_readHistory || !action || action->row.prompt == Need::None || running() || deciding())
+        return false;
+    const QStringList list = m_readHistory(fugueActionOf(*action));
+    // The task bar's rule: stepping goes on only while the field is empty or shows the prompt it brought back.
+    const bool shows = m_historyStep >= 0 && m_historyStep < list.size() && m_prompt == list.at(m_historyStep);
+    if (list.isEmpty() || (!m_prompt.isEmpty() && !shows))
+        return false;
+    m_historyStep = qBound(-1, (shows ? m_historyStep : -1) + (older ? 1 : -1), int(list.size()) - 1);
+    m_prompt = m_historyStep < 0 ? QString() : list.at(m_historyStep);
+    emit changed();
+    return true;
 }
 
 QString PhotoCraftPanel::seedText() const { return m_seedFixed ? QString::number(m_seed) : QString(); }
@@ -661,6 +682,9 @@ bool PhotoCraftPanel::generate() {
     if (!askFor())
         return false;
     const ShownAction &action = *selected();
+    if (m_remember && action.row.prompt != Need::None && !m_prompt.trimmed().isEmpty())
+        m_remember(fugueActionOf(action), m_prompt.trimmed());
+    m_historyStep = -1;
     QStringList arguments{QStringLiteral("run"), action.row.name};
     Request request;
     request.action = action.row.name;
@@ -1116,6 +1140,7 @@ QString PhotoCraftPanel::settleWords() const {
 
 // What the chosen action asks of a selection is told to the state; the models of the action are asked again.
 void PhotoCraftPanel::actionChanged() {
+    m_historyStep = -1;
     dispatch(Event::ofNeed(selected() ? selected()->row.selection : Need::Required));
     readModels();
     emit changed();

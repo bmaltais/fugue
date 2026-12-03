@@ -891,6 +891,97 @@ private slots:
         QVERIFY(bindAction(document, action, graph, none).error().message.contains("Select an area first"));
     }
 
+    // A fallback that goes to the wrapper's own text (Generative fill with no words, #847): the typed words go to the Text Template's `a`, and with none the
+    // whole instruction is the template, so the wrapper ("Add {a} in the middle of the area...") does not touch it and the Text Encode stays linked.
+    static QJsonObject wrappedFill(const QJsonValue &fallbackTargets, const QString &fallback = "Fill in what is around.", const QJsonObject &extra = {}) {
+        QJsonObject workflow = withNode(fillWorkflow(), "wrap", QJsonObject{{"type", "fugue/text-template"}, {"version", "1.0.0"},
+                                                                          {"inputs", QJsonObject{{"template", "Add {a} in the middle."}, {"a", "a fern"}}}});
+        workflow = withNode(workflow, "encode", QJsonObject{{"type", "fugue/text-encode"}, {"version", "1.0.0"},
+                                                            {"inputs", QJsonObject{{"prompt", QJsonObject{{"from", "wrap.text"}}},
+                                                                                   {"references", QJsonArray{QJsonObject{{"from", "region.image"}}}}}}});
+        return withAction(workflow, [&](QJsonObject &a) {
+            // With targets of its own the fallback is `fallback_text` and the prompt is not marked optional (an older Fugue then still needs it);
+            // without, it is the plain optional prompt with a `fallback`, as before.
+            QJsonObject prompt{{"role", "prompt"}, {"targets", QJsonArray{"wrap.a"}}};
+            if (fallbackTargets.isUndefined())
+                prompt.insert("optional", true);
+            if (!fallback.isEmpty())
+                prompt.insert(fallbackTargets.isUndefined() ? "fallback" : "fallback_text", fallback);
+            if (!fallbackTargets.isUndefined())
+                prompt.insert("fallback_targets", fallbackTargets);
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                prompt.insert(it.key(), it.value());
+            QJsonArray inputs = a.value("inputs").toArray();
+            inputs.replace(0, prompt);
+            a.insert("inputs", inputs);
+        });
+    }
+    void aFallbackCanBeTheWrappersOwnTextInsteadOfFillingItsPlaceholder() {
+        const Document document = load(wrappedFill(QJsonArray{"wrap.template"}));
+        const Action action = **actionOf(document);
+        QVERIFY(!action.needsPrompt());
+        QCOMPARE(action.input("prompt")->fallbackTargets.size(), 1);
+        const Result<ActionGraph> checked = checkAction(action, document, m_registry);
+        QVERIFY2(checked, qPrintable(firstMessage(checked.errors())));
+        const ActionGraph graph = checked.value();
+        const ActionBinding typed{"c1", "sha256:" + QString(64, 'a'), RouteRect{1, 2, 3, 4}, {}, {}, {}, {{"prompt", "a red umbrella"}}, {}};
+        const Document withWords = bindAction(document, action, graph, typed).value();
+        QCOMPARE(withWords.graph.nodes.value("wrap").inputs.value("a").literal(), QJsonValue("a red umbrella"));
+        QCOMPARE(withWords.graph.nodes.value("encode").inputs.value("prompt").from().toString(), QStringLiteral("wrap.text")); // the wrapper stays
+        for (const QString &empty : {QString(), QString("   ")}) {
+            const ActionBinding none{"c1", "sha256:" + QString(64, 'a'), RouteRect{1, 2, 3, 4}, {}, {}, {}, {{"prompt", empty}}, {}};
+            const Document without = bindAction(document, action, graph, none).value();
+            QCOMPARE(without.graph.nodes.value("wrap").inputs.value("template").literal(), QJsonValue("Fill in what is around."));
+            QCOMPARE(without.graph.nodes.value("wrap").inputs.value("a").literal(), QJsonValue("a fern")); // the workflow's own, unused
+            QCOMPARE(without.graph.nodes.value("encode").inputs.value("prompt").from().toString(), QStringLiteral("wrap.text")); // still linked: the layer is named as for words
+        }
+        // No prompt given at all (a batch, a script that sends none) is the same.
+        const ActionBinding unsaid{"c1", "sha256:" + QString(64, 'a'), RouteRect{1, 2, 3, 4}, {}, {}, {}, {}, {}};
+        QCOMPARE(bindAction(document, action, graph, unsaid).value().graph.nodes.value("wrap").inputs.value("template").literal(), QJsonValue("Fill in what is around."));
+    }
+    void aFallbackWithoutFallbackTargetsStillGoesToTheInputsOwnTargets() {
+        const Document document = load(wrappedFill(QJsonValue(QJsonValue::Undefined)));
+        const Action action = **actionOf(document);
+        QVERIFY(action.input("prompt")->fallbackTargets.isEmpty());
+        const ActionGraph graph = checkAction(action, document, m_registry).value();
+        const ActionBinding none{"c1", "sha256:" + QString(64, 'a'), RouteRect{1, 2, 3, 4}, {}, {}, {}, {}, {}};
+        const Document bound = bindAction(document, action, graph, none).value();
+        QCOMPARE(bound.graph.nodes.value("wrap").inputs.value("a").literal(), QJsonValue("Fill in what is around."));
+        QCOMPARE(bound.graph.nodes.value("encode").inputs.value("prompt").from().toString(), QStringLiteral("wrap.text"));
+    }
+    void aBadFallbackTargetIsSaidInWords() {
+        struct Case {
+            QJsonValue targets;
+            QString fallback;
+            QString says;
+            QJsonObject extra = {};
+        };
+        const QList<Case> cases{
+            {QJsonArray{"wrap.template"}, QString(), "a `fallback_text` to put there together"},
+            {QJsonArray{"wrap.template"}, "   ", "a `fallback_text` to put there together"},
+            {QJsonValue(QJsonValue::Undefined), QString(), "a `fallback_text` to put there together", {{"fallback_text", "y"}}},
+            {QJsonArray{"wrap.template"}, "x", "both `fallback` and `fallback_text`", {{"fallback", "y"}}},
+            {QJsonArray{"wrap.template"}, "x", "is `optional`: leave `optional` out", {{"optional", true}}},
+            {QJsonArray{"wrap.template"}, "x", "which only a prompt takes", {{"role", "negative_prompt"}}},
+            {QJsonArray{"nobody.prompt"}, "x", "fallback goes to nobody.prompt"},
+            {QJsonArray{"sample.steps"}, "x", "which takes number, not text"},
+            {QJsonArray{"encode"}, "x", "fallback target that is not"},
+            {QJsonArray{}, "x", "not a list"},
+            {QJsonValue("wrap.template"), "x", "not a list"},
+        };
+        for (const Case &c : cases) {
+            const Document document = load(wrappedFill(c.targets, c.fallback, c.extra));
+            const Result<std::optional<Action>> parsed = actionOf(document);
+            Errors errors = parsed ? Errors{} : parsed.errors();
+            if (parsed) {
+                const Result<ActionGraph> checked = checkAction(**parsed, document, m_registry);
+                errors = checked ? Errors{} : checked.errors();
+            }
+            QVERIFY2(!errors.isEmpty(), qPrintable("no error for " + c.says));
+            QVERIFY2(firstMessage(errors).contains(c.says), qPrintable(c.says + " in: " + firstMessage(errors)));
+        }
+    }
+
     // The fugue-workflows template carries the same action (#231 slice 2): the Canvas view's task bar lists it from the
     // library; the file compiled into Fugue is only the fallback of a library that lacks it, so the two must agree.
     void theGenerativeFillTemplateCarriesTheBundledAction() {
@@ -912,7 +1003,23 @@ private slots:
         const Result<std::optional<Action>> action = actionOf(*document);
         QVERIFY(action && action->has_value());
         QCOMPARE((*action)->name, QStringLiteral("Generative fill"));
-        QVERIFY((*action)->needsPrompt()); // an empty prompt changes nothing on Klein (research G8)
+        QVERIFY(!(*action)->needsPrompt()); // an empty prompt changes nothing on Klein (research G8): the action's fallback instruction fills from the surroundings
+        QCOMPARE((*action)->input("prompt")->fallbackTargets.size(), 1);
+        // A released Fugue, which reads neither `fallback_text` nor `fallback_targets` (the feed sends it this file), still needs the words: it would
+        // otherwise put the instruction into the wrapper's `a` ("Add Remove the object ... in the middle of the area").
+        QJsonObject older = document->extra.value("action").toObject();
+        QJsonArray olderInputs = older.value("inputs").toArray();
+        QJsonObject olderPrompt = olderInputs.at(0).toObject();
+        QCOMPARE(olderPrompt.value("role").toString(), QStringLiteral("prompt"));
+        olderPrompt.remove("fallback_text");
+        olderPrompt.remove("fallback_targets");
+        olderInputs.replace(0, olderPrompt);
+        older.insert("inputs", olderInputs);
+        Document olderDocument = *document;
+        olderDocument.extra.insert("action", older);
+        const Result<std::optional<Action>> olderAction = actionOf(olderDocument);
+        QVERIFY(olderAction && olderAction->has_value());
+        QVERIFY((*olderAction)->needsPrompt());
         const Result<ActionGraph> graph = checkAction(**action, *document, m_registry);
         QVERIFY2(graph, qPrintable(firstMessage(graph.errors())));
         const auto &nodes = document->graph.nodes;
@@ -926,6 +1033,14 @@ private slots:
         QVERIFY(bound);
         QCOMPARE(bound->graph.nodes.value("wrap").inputs.value("a").literal(), QJsonValue("a red umbrella")); // the words go into the wrapper
         QVERIFY(!hasErrors(compile(*bound, m_registry).problems()));
+        // With no words: the fallback instruction is the wrapper's text, the Text Encode stays linked to it, and it still compiles.
+        binding.values.remove("prompt");
+        const Result<Document> filled = bindAction(*document, **action, *graph, binding);
+        QVERIFY(filled);
+        QCOMPARE(filled->graph.nodes.value("wrap").inputs.value("template").literal(),
+                 QJsonValue("Remove the object and fill in what is behind it, matching the surroundings."));
+        QCOMPARE(filled->graph.nodes.value("encode").inputs.value("prompt").from().toString(), QStringLiteral("wrap.text"));
+        QVERIFY(!hasErrors(compile(*filled, m_registry).problems()));
     }
 
     // The Harmonize template (a pasted-together picture made one photograph): an optional selection, the prompt joined to the

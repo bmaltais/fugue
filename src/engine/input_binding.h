@@ -48,7 +48,10 @@ struct InputBinding {
     bool optional = false; // a prompt may be empty; an app's picture or mask may be left out (its branch is then bypassed)
     // Apps (#484): the nodes bypassed when an optional picture or mask is left empty; none means the targets' own nodes.
     QStringList bypass;
-    QString fallback;      // the prompt used when it is left empty (G8)
+    QString fallback;      // the prompt used when it is left empty (G8): `fallback`, or `fallback_text` beside `fallback_targets`
+    // Where the fallback goes instead of `targets` (a prompt only): Generative fill's typed words go to a Text Template's `a`, its fallback, a whole
+    // instruction, to that template's `template`. Empty: the fallback goes to `targets`.
+    QList<PortRef> fallbackTargets;
 
     // How a form and a binding name it: the name when it has one, else the role.
     QString key() const { return name.isEmpty() ? role : name; }
@@ -100,6 +103,9 @@ Errors checkInputTargets(const BindingReader &reader, const QList<InputBinding> 
 // into its number, a number held in min..max. Undefined: the workflow's own value stays. `invalid` for a word that is
 // none of the choices.
 Result<QJsonValue> resolveInputValue(const BindingReader &reader, const InputBinding &input, QJsonValue given);
+
+// Puts `value` in the fallback targets of `input`. A target whose node is gone is skipped.
+void setFallbackValue(Document &document, const InputBinding &input, const QJsonValue &value);
 
 // One input of a node given a value from outside the graph (an app form, --set, a sweep). A value that is bound to a picture (a Crop's
 // frame, a 3D View's camera) is meant for the picture of this run, whichever it is, so the picture it was set for (`source`) goes.

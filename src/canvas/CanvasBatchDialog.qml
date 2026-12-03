@@ -87,13 +87,13 @@ Question {
                 }
             }
 
-            Caption { text: qsTr("Prompt"); visible: root.actionRow !== null && root.actionRow.needsPrompt }
+            Caption { text: qsTr("Prompt"); visible: root.actionRow !== null && root.actionRow.hasPrompt === true }
             ThemedTextField {
                 id: promptField
                 objectName: "canvasBatchPrompt"
-                visible: root.actionRow !== null && root.actionRow.needsPrompt
+                visible: root.actionRow !== null && root.actionRow.hasPrompt === true // an optional prompt (Generative fill's, Refine's) may be given too
                 Layout.fillWidth: true
-                placeholderText: qsTr("What to put in each picture")
+                placeholderText: root.actionRow !== null && root.actionRow.needsPrompt ? qsTr("What to put in each picture") : qsTr("What to put in each picture, or leave empty")
                 Accessible.name: qsTr("Prompt")
             }
 

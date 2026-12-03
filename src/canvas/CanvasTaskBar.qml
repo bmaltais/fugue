@@ -600,7 +600,9 @@ Item {
                         : bar.selects ? (bar.namesIt ? (bar.looksInArea ? qsTr("What to select in the area") : qsTr("Name what to select"))
                                                      : qsTr("No words needed: press Select"))
                         : bar.current.hasPrompt === false ? qsTr("No prompt needed: press Generate")
-                        : bar.selection === null ? qsTr("Select an area first") : qsTr("Describe what to put in the selection")
+                        : bar.selection === null ? qsTr("Select an area first")
+                        : bar.current.needsPrompt === false ? qsTr("Describe what to put in the selection, or leave empty")
+                        : qsTr("Describe what to put in the selection")
                     maximumLength: 2000
                     Accessible.name: bar.namesIt ? qsTr("What to select") : qsTr("Prompt")
                     background: Rectangle {

@@ -555,8 +555,10 @@ the foot of the picture in a small area):
 - a **Select** group in that menu: the actions that make a selection instead of a picture ([Select subject and Select by
   words](masking.md#in-the-canvas-view-select-subject-and-select-by-words), also in the Select menu). With one chosen the button is
   **Select**, the field holds what to look for, and one more row says how the result goes into the selection;
-- the **prompt**: type what should be in the selection and press Enter (Ctrl+Enter is still Run of the Graph). Up and
-  Down in an empty field bring back earlier prompts; the clock button lists the last 20;
+- the **prompt**: type what should be in the selection and press Enter (Ctrl+Enter is still Run of the Graph); **leave it
+  empty and Generative fill fills the selection from what is around it** (the same instruction Remove uses, so the result is a
+  removal when there is something to take away). Up and Down in an empty field bring back earlier prompts; the clock button lists
+  the last 20;
 - **Generate**, which becomes **Cancel** while it runs (Escape too); a cancelled run adds nothing;
 - **Advanced**: a popover with the action's other settings (see below), **Count** and **Edit workflow** (opens the chosen
   action's graph as a new tab of the Graph and shows the Graph; Save asks where, and a bundled action is never written; from
@@ -595,6 +597,7 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
 - **Remove** takes out what is selected and fills it from its surroundings: no prompt, a fixed instruction, the selection
   blurred into the surroundings first and at least 128 px of them in view. For hard removals a LaMa pack
   ([Remove Object](../examples/packs/io.github.bmaltais.fugue-remove-object)) can do that first fill.
+- **Generative fill with no prompt** fills the selection from its surroundings: its fallback instruction (Remove's) is the wrapper's text in place of the wrapper that fits an object inside the selection around your words. The router gives it Remove's room (at least 128 px of surroundings in view), and `fugue canvas act generative-fill` does the same with no `--prompt`. Its Advanced **Strength** (0.05 to 1, the sampler's noise level; 1, the default, redraws the area in full, lower keeps more of what is under it) works as before, with or without words.
 - **Expand** grows the canvas, then continues the picture into the new border. It needs no selection: the bar shows a
   **Grow the canvas** row: how the canvas grows, **One side** (Left, Right, Top or Bottom, and how much, 25% or 50% of the
   picture's size on that side) or **to a shape**, Original, 1:1, 5:4, 4:3, 3:2 or 16:9. A shape grows the shorter axis the same on both
