@@ -191,14 +191,14 @@ private slots:
     void aHostThatHasTheModelsIsSaidAndTheRunGoesThereWithOnAlone() {
         write("places.json", answer({kAuto, kLocal, host("ready", models(3, 0, 0))}));
         PhotoCraftPanel panel;
-        panel.setReadiness([](const QString &) {
+        panel.setReadiness([](const QString &, const QString &) {
             ModelsReadiness missing;
             missing.kind = ModelsReadiness::Kind::Missing;
             missing.missing = 3;
             missing.size = QStringLiteral("8.9 GB");
             missing.canFetch = true;
             return missing;
-        }, [](const QString &) {});
+        }, [](const QString &, const QString &) {});
         readyPanel(panel);
         SOON_VERIFY(panel.places()->shown());
         QCOMPARE(panel.modelsKind(), QStringLiteral("missing")); // on this computer the models are not here...
