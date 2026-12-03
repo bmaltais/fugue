@@ -6,7 +6,9 @@
 // at start, and a damaged file gives the default window and is kept as .bad. The canvas store is the test's own
 // (FUGUE_HOME and the XDG folders point at a temporary folder).
 
+#include <QClipboard>
 #include <QDir>
+#include <QMimeData>
 #include <QPointer>
 #include <QQuickStyle>
 #include <QRegularExpression>
@@ -489,6 +491,114 @@ private slots:
         QCOMPARE(app.model.nodes()->rowCount(), 1);
         choose("menuItem-edit.undo"); // the shared canvas as the other tests found it
         QTRY_VERIFY(shown());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The window's Edit > Cut, Copy and Paste follow the active area as Undo and Redo do (2026-12-02): over a free Canvas area they are the
+    // Canvas view's (the layer's pixels, the clipboard's picture as a layer), never the hidden Graph's, whose selected node they would take.
+    void theWindowsEditCutCopyAndPasteActOnTheActiveCanvasAreaNotTheHiddenGraph() {
+        App app(load(blank));
+        QVERIFY(app.open());
+        const QString text = app.model.addNode("fugue/text", 0, 0);
+        QVERIFY(!text.isEmpty());
+        app.model.select({text});
+        QVERIFY(app.commands.trigger("area.split-column"));
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
+        QObject *view = area->property("view").value<QObject *>();
+        QObject *backend = view->property("backend").value<QObject *>();
+        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
+        QCOMPARE(app.workspace.active(), app.workspace.canvasArea());
+        QTRY_COMPARE(backend->property("layers").toList().size(), 1);
+        const auto layers = [backend] { return backend->property("layers").toList().size(); };
+        const auto head = [backend] { return backend->property("head").toString(); };
+        const auto choose = [&app](const char *row) {
+            QTest::keyClick(app.window, 'E', Qt::AltModifier);
+            QTRY_VERIFY(find(app.window, row) && find(app.window, row)->isEnabled());
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, row)));
+        };
+        QClipboard *clipboard = QGuiApplication::clipboard();
+        // Copy: the layer's picture, not the Graph's selected node.
+        clipboard->setText("mine");
+        choose("menuItem-edit.copy");
+        QTRY_VERIFY(clipboard->mimeData()->hasImage());
+        // Paste: the clipboard's picture is a new layer here; the Graph takes no node of it.
+        QImage picture(40, 40, QImage::Format_ARGB32);
+        picture.fill(Qt::red);
+        clipboard->setImage(picture);
+        const QString before = head();
+        choose("menuItem-edit.paste");
+        QTRY_COMPARE(layers(), 2);
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        // Cut: the selected pixels leave the layer, a new revision; the Graph's node stays.
+        QVERIFY(QMetaObject::invokeMethod(view, "runTool", Q_ARG(QVariant, "canvas-view.select-all")));
+        clipboard->setText("mine");
+        const QString pasted = head();
+        QVERIFY(pasted != before);
+        choose("menuItem-edit.cut");
+        QTRY_VERIFY(head() != pasted);
+        QVERIFY(clipboard->mimeData()->hasImage());
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        // The shared canvas as the other tests found it: both steps are the canvas's own to undo.
+        choose("menuItem-edit.undo");
+        choose("menuItem-edit.undo");
+        QTRY_COMPARE(head(), before);
+        QCOMPARE(layers(), 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // One Undo for a Canvas area that follows a Region node (spec 12.11, 2026-12-02): the window's Edit > Undo and Redo and Ctrl+Z over the
+    // picture take back whichever came last of the canvas's revision (a layer hidden) and the region's step in the document (its
+    // rectangle), and Redo brings them back in the order they came.
+    void undoOverACanvasAreaThatFollowsARegionTakesBackWhicheverCameLast() {
+        App app(load(withRegion(m_canvas)));
+        QVERIFY(app.open());
+        QVERIFY(app.commands.trigger("area.split-column"));
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
+        QObject *view = area->property("view").value<QObject *>();
+        QObject *backend = view->property("backend").value<QObject *>();
+        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
+        QTRY_COMPARE(backend->property("followNode").toString(), QString("region"));
+        QCOMPARE(app.workspace.active(), app.workspace.canvasArea());
+        const auto shown = [backend] { return backend->property("layers").toList().at(0).toMap().value("visible").toBool(); };
+        const auto width = [&app] { return app.model.widgets()->regionState("region").value("width").toInt(); };
+        const auto choose = [&app](const char *row) {
+            QTest::keyClick(app.window, 'E', Qt::AltModifier);
+            QTRY_VERIFY(find(app.window, row) && find(app.window, row)->isEnabled());
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, row)));
+        };
+        QTRY_VERIFY(shown());
+        QVERIFY(QMetaObject::invokeMethod(backend, "setVisible", Q_ARG(QVariantList, QVariantList{0}), Q_ARG(bool, false)));
+        QTRY_VERIFY(!shown());
+        QTest::qWait(8); // the step is stamped by the clock, as the revision is
+        QVERIFY(app.model.widgets()->setRegion("region", 100, 60, 200, 96));
+        QCOMPARE(width(), 200);
+        // The region's step came last: the first Undo takes it, the second the hidden layer (the Graph's top step was the only one before).
+        choose("menuItem-edit.undo");
+        QTRY_COMPARE(width(), 160);
+        QVERIFY(!shown());
+        choose("menuItem-edit.undo");
+        QTRY_VERIFY(shown());
+        QCOMPARE(width(), 160);
+        // Redo is the same line the other way: the layer first, the rectangle after.
+        choose("menuItem-edit.redo");
+        QTRY_VERIFY(!shown());
+        QCOMPARE(width(), 160);
+        choose("menuItem-edit.redo");
+        QTRY_COMPARE(width(), 200);
+        QVERIFY(!shown());
+        // Ctrl+Z over the picture is the same Undo.
+        QQuickItem *surface = qobject_cast<QQuickItem *>(view);
+        QTest::mouseMove(app.window, centerOf(surface));
+        QTRY_VERIFY(view->property("keysHot").toBool());
+        app.key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(width(), 160);
+        QVERIFY(!shown());
+        app.key(Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(shown());
+        QCOMPARE(width(), 160);
+        QTest::mouseMove(app.window, QPoint(2, 2));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

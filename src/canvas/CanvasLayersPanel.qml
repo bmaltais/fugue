@@ -117,8 +117,8 @@ Rectangle {
         case "canvas-layers.lower": if (sel.length > 0) model.lower(sel); break
         case "canvas-layers.delete": if (sel.length > 0) model.removeLayers(sel); break
         case "canvas-layers.mask": if (current && current.hasMask) model.setMaskEnabled(sel, !current.maskEnabled); break
-        case "canvas-layers.undo": model.undo(); break
-        case "canvas-layers.redo": model.redo(); break
+        case "canvas-layers.undo": model.undoLast(); break
+        case "canvas-layers.redo": model.redoNext(); break
         }
     }
     Connections {
@@ -257,18 +257,18 @@ Rectangle {
                     look: root.look
                     glyph: "undo-2"
                     accented: false
-                    enabled: root.model.canUndo
+                    enabled: root.model.undoTakes !== ""
                     tip: qsTr("Undo the last canvas change (%1)").arg(root.keysOf("canvas-layers.undo"))
-                    onTapped: root.model.undo()
+                    onTapped: root.model.undoLast()
                 }
                 ViewButton {
                     objectName: "canvasLayersRedo"
                     look: root.look
                     glyph: "redo-2"
                     accented: false
-                    enabled: root.model.canRedo
+                    enabled: root.model.redoTakes !== ""
                     tip: qsTr("Redo the canvas change (%1)").arg(root.keysOf("canvas-layers.redo"))
-                    onTapped: root.model.redo()
+                    onTapped: root.model.redoNext()
                 }
             }
         }

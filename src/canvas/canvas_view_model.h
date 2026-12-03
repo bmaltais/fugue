@@ -51,6 +51,8 @@
 #include <QTimer>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <utility>
+
 #include "canvas/canvas_history.h"
 #include "canvas/edit_in_session.h"
 #include "canvas/mask_layer.h"
@@ -59,6 +61,7 @@
 #include "engine/canvas_layer_ops.h"
 #include "engine/canvas_layer_tree.h"
 #include "engine/canvas_transform.h"
+#include "canvas/undo_merge.h"
 #include "canvas/widget_edit.h"
 
 namespace fugue {
@@ -93,6 +96,10 @@ class CanvasViewModel : public CanvasHistory {
     Q_PROPERTY(bool layersEditable READ layersEditable NOTIFY layersChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY layersChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY layersChanged)
+    // One Undo for a view that follows a Region node (spec 12.11, canvas/undo_merge.h): what Undo (Redo) takes now, "canvas" (the head
+    // back one revision), "document" (the region's step in the workflow) or "" (nothing). A free view has only the canvas's.
+    Q_PROPERTY(QString undoTakes READ undoTakes NOTIFY historyChanged)
+    Q_PROPERTY(QString redoTakes READ redoTakes NOTIFY historyChanged)
     Q_PROPERTY(int solo READ solo WRITE setSolo NOTIFY layersChanged)
     // The layer a Generate reads instead of the whole picture (#226, Canvas Region's Layer input): its name, "" for the picture as
     // it looks. Like `solo` a view state, not a revision; it ends with the canvas, or when a revision has no such layer.
@@ -147,6 +154,11 @@ public:
     bool layersEditable() const;
     bool canUndo() const { return m_canUndo && layersEditable(); }
     bool canRedo() const { return m_canRedo && layersEditable(); }
+    QString undoTakes() const;
+    QString redoTakes() const;
+    // The step undoTakes (redoTakes) names, taken. False when there is none.
+    Q_INVOKABLE bool undoLast();
+    Q_INVOKABLE bool redoNext();
     int solo() const { return m_solo; }
     void setSolo(int position);
     QString regionLayer() const { return m_regionLayer; }
@@ -322,6 +334,7 @@ signals:
     void regionChanged();
     void headNoticeChanged();
     void layersChanged();
+    void historyChanged(); // what Undo or Redo takes may have changed (the canvas's head, the workflow's stack, the followed node)
     void maskChanged();
     void transformChanged();
     void editInChanged();
@@ -375,7 +388,16 @@ private:
     QVariantMap m_region;
     QFileSystemWatcher m_watcher;
     QTimer m_settle;
-    QMetaObject::Connection m_undoLink;
+    QMetaObject::Connection m_undoLink, m_graphLink;
+    undomerge::Side sideToTake(bool undo) const;
+    std::pair<undomerge::Line, undomerge::Line> lines() const; // the canvas's, the document's
+    // On every historyChanged (first, before the bindings read the sides): what an edit of one line ended of the other's redo.
+    void noteNewSteps();
+    undomerge::Endings m_endings;
+    struct {
+        QString canvas, follow;
+        const QUndoStack *stack = nullptr;
+    } m_linesOf; // what m_endings has seen the lines of
     QString m_headNotice;
     QString m_noticeHead; // the Head the notice is about
     int m_retries = 0;
@@ -390,6 +412,7 @@ private:
     bool m_editing = false;
     bool m_canUndo = false;
     bool m_canRedo = false;
+    qint64 m_undoTime = 0, m_redoTime = 0; // when the head revision was made, and the one Redo would bring back (ms since the epoch)
     int m_solo = -1;
     QString m_regionLayer;
     QUrl m_soloSource;

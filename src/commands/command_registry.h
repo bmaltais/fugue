@@ -109,6 +109,9 @@ public:
     bool isEnabled(const QString &id, const QVariantMap &target) const;
     // What a menu does: runs the command only when it is enabled. False when it did not run.
     Q_INVOKABLE bool trigger(const QString &id);
+    // The command's own handler when it is enabled by its own check, never the menu route (setMenuRoute): what a key does. For a view
+    // that hands a key it does not use to the Graph's command, which a routed menu row would send back to the view.
+    Q_INVOKABLE bool triggerOwn(const QString &id);
     // The same, for a context menu: while the command checks and runs, target() is what the
     // menu was opened on ({frame: id} on a Frame, {x, y} in world coordinates on the canvas).
     Q_INVOKABLE bool triggerOn(const QString &id, const QVariantMap &target);

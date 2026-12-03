@@ -16,12 +16,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include "canvas/picture_import.h"
 #include "engine/canonical.h"
 #include "engine/canvas_copy.h"
 #include "workflow/image_inputs.h"
 #include "canvas/region_pick.h"
+#include "canvas/undo_merge.h"
+
+namespace {
+// A revision's `time` (ISO 8601 UTC with milliseconds) as ms since the epoch, never 0 (0 means no step).
+qint64 timeOf(const QString &iso) {
+    const QDateTime when = QDateTime::fromString(iso, Qt::ISODateWithMs);
+    return when.isValid() ? std::max<qint64>(1, when.toMSecsSinceEpoch()) : 1;
+}
+} // namespace
 
 namespace fugue {
 
@@ -51,6 +61,9 @@ CanvasViewModel::CanvasViewModel(QObject *parent) : CanvasHistory(parent) {
     m_maskIdle.setSingleShot(true);
     m_maskIdle.setInterval(400);
     connect(&m_maskIdle, &QTimer::timeout, this, [this] { commitMask(); });
+    for (const auto signal : {&CanvasViewModel::layersChanged, &CanvasViewModel::followChanged, &CanvasViewModel::maskChanged})
+        connect(this, signal, this, &CanvasViewModel::historyChanged);
+    connect(this, &CanvasViewModel::historyChanged, this, &CanvasViewModel::noteNewSteps); // first: the bindings read what it notes
     connect(this, &CanvasHistory::revisionsChanged, this, [this] { rebuild(); });
     connect(this, &CanvasHistory::compareChanged, this, [this] {
         rebuildLayers();
@@ -323,7 +336,10 @@ void CanvasViewModel::setEdits(WidgetEdit *edits) {
     if (m_edits == edits)
         return;
     QObject::disconnect(m_undoLink);
+    QObject::disconnect(m_graphLink);
     m_edits = edits;
+    if (m_edits)
+        m_graphLink = connect(m_edits, &WidgetEdit::graphChanged, this, &CanvasViewModel::historyChanged);
     if (m_edits && m_edits->undoStack())
         m_undoLink = connect(m_edits->undoStack(), &QUndoStack::indexChanged, this, [this] { updateRegion(); });
     emit followChanged();
@@ -601,6 +617,7 @@ void CanvasViewModel::rebuildLayers() {
     const bool sameRevision = shown == m_layersOf;
     m_layers.clear();
     m_canUndo = m_canRedo = false;
+    m_undoTime = m_redoTime = 0;
     if (!sameRevision) {
         endTransform(); // a transform in progress was of the revision before
         m_solo = -1;
@@ -617,8 +634,13 @@ void CanvasViewModel::rebuildLayers() {
             writeThumbnails(s, shown);
             if (layersEditable()) {
                 m_canUndo = !revision->parent.isEmpty();
+                m_undoTime = m_canUndo ? timeOf(revision->time) : 0;
                 const Result<QString> target = s.redoTarget(canvasId());
                 m_canRedo = target && !target->isEmpty();
+                if (m_canRedo) {
+                    const Result<canvas::Revision> next = s.revision(canvasId(), target.value());
+                    m_redoTime = next ? timeOf(next->time) : 0;
+                }
             }
         }
     }
@@ -1590,6 +1612,64 @@ bool CanvasViewModel::clearCanvas() {
     if (!layersEditable())
         return false;
     return land(store().clear(canvasId(), revisionB(), QStringLiteral("canvas-view:clear")), {});
+}
+
+// One Undo for a view that follows a Region node (spec 12.11). The canvas's line: the head revision's time to take back, the time of
+// what Redo would bring back. The document's line, only with a node followed: the steps on its stack that changed that node.
+std::pair<undomerge::Line, undomerge::Line> CanvasViewModel::lines() const {
+    undomerge::Line canvas{canUndo() ? m_undoTime : 0, canRedo() ? m_redoTime : 0};
+    undomerge::Line document;
+    if (m_edits && !m_follow.isEmpty())
+        document = {m_edits->undoStepTime(m_follow), m_edits->redoStepTime(m_follow)};
+    return {canvas, document};
+}
+
+// A redo step an edit of the other line ended is none; a mask stroke not stored yet is newer than any step.
+undomerge::Side CanvasViewModel::sideToTake(bool undo) const {
+    const auto [lineOfCanvas, lineOfDocument] = lines();
+    undomerge::Line canvas = m_endings.liveCanvas(lineOfCanvas);
+    if (m_maskDirty)
+        canvas.undo = std::numeric_limits<qint64>::max();
+    const undomerge::Line document = m_endings.liveDocument(lineOfDocument);
+    return undo ? undomerge::undoSide(canvas, document) : undomerge::redoSide(canvas, document);
+}
+
+void CanvasViewModel::noteNewSteps() {
+    const auto [canvas, document] = lines();
+    const QUndoStack *stack = m_edits ? m_edits->undoStack() : nullptr;
+    if (m_linesOf.canvas != canvasId() || m_linesOf.follow != m_follow || m_linesOf.stack != stack) {
+        m_linesOf = {canvasId(), m_follow, stack};
+        m_endings.restart(canvas, document);
+        return;
+    }
+    m_endings.note(canvas, document);
+}
+
+namespace {
+QString nameOf(undomerge::Side side) {
+    return side == undomerge::Side::Canvas ? QStringLiteral("canvas") : side == undomerge::Side::Document ? QStringLiteral("document") : QString();
+}
+} // namespace
+
+QString CanvasViewModel::undoTakes() const { return nameOf(sideToTake(true)); }
+QString CanvasViewModel::redoTakes() const { return nameOf(sideToTake(false)); }
+
+bool CanvasViewModel::undoLast() {
+    switch (sideToTake(true)) {
+    case undomerge::Side::Canvas: return undo();
+    case undomerge::Side::Document: m_edits->undoDocument(); return true;
+    case undomerge::Side::None: break;
+    }
+    return false;
+}
+
+bool CanvasViewModel::redoNext() {
+    switch (sideToTake(false)) {
+    case undomerge::Side::Canvas: return redo();
+    case undomerge::Side::Document: m_edits->redoDocument(); return true;
+    case undomerge::Side::None: break;
+    }
+    return false;
 }
 
 bool CanvasViewModel::undo() {

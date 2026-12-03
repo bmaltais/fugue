@@ -547,6 +547,43 @@ private slots:
         QCOMPARE(graphUndone, 3);
         QCOMPARE(asked.count(), 2);
     }
+
+    // Cut, Copy and Paste of the window's Edit menu follow the active area as Undo and Redo do: over a Canvas area the Canvas view's own
+    // command (what its Edit menu runs), never the hidden Graph's; the keys stay the Graph's handler.
+    void theWindowsCutCopyAndPasteRowsFollowTheActiveArea() {
+        CommandRegistry commands;
+        registerDefaultCommands(commands);
+        QStringList graph;
+        commands.setContextActive("canvas", true);
+        for (const char *id : {"edit.cut", "edit.copy", "edit.paste"}) {
+            QVERIFY(commands.setHandler(id, [&graph, id] { graph << id; }));
+            QVERIFY(commands.setEnabledWhen(id, [] { return true; }));
+        }
+        Workspace w;
+        w.registerCommands(commands);
+        QSignalSpy asked(&w, &Workspace::canvasEditRequested);
+        // The Graph is the active area: the rows are the Graph's.
+        for (const char *id : {"edit.cut", "edit.copy", "edit.paste"})
+            QVERIFY(commands.trigger(id));
+        QCOMPARE(graph, (QStringList{"edit.cut", "edit.copy", "edit.paste"}));
+        QCOMPARE(asked.count(), 0);
+        // A Canvas area is the active one: each row asks its view for the command its own Edit menu runs.
+        QVERIFY(w.splitArea(1, "row") == 2);
+        QCOMPARE(w.viewOf(w.active()), QString("canvas"));
+        for (const char *id : {"edit.cut", "edit.copy", "edit.paste"})
+            QVERIFY(commands.trigger(id));
+        QCOMPARE(graph.size(), 3);
+        QCOMPARE(asked.count(), 3);
+        QCOMPARE(asked.at(0).at(1).toString(), QString("canvas-view.cut"));
+        QCOMPARE(asked.at(1).at(1).toString(), QString("canvas-view.copy"));
+        QCOMPARE(asked.at(2).at(1).toString(), QString("canvas-view.paste-layer"));
+        QCOMPARE(asked.at(2).at(0).toInt(), 2);
+        // A key is the handler, as ever; the Graph's own command is reachable by triggerOwn, whatever the route.
+        QVERIFY(commands.run("edit.copy"));
+        QVERIFY(commands.triggerOwn("edit.paste"));
+        QCOMPARE(graph.size(), 5);
+        QCOMPARE(asked.count(), 3);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestWorkspace)
