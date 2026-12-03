@@ -417,8 +417,10 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     }
     if (reroutesChanged)
         emit this->reroutesChanged();
-    if (oldLayout.value("frames") != doc.layout.value("frames") || oldLayout.value("comments") != doc.layout.value("comments"))
+    if (oldLayout.value("frames") != doc.layout.value("frames") || oldLayout.value("comments") != doc.layout.value("comments")) {
         emit framesChanged();
+        checkNoteSelection();
+    }
     if (selectAdded && !added.isEmpty())
         select(added, QStringLiteral("replace"));
     else if (selectionLost)
@@ -554,6 +556,9 @@ QSet<QString> CanvasModel::exposedOn(const Document &level, const QString &node)
 // --- edit bounds and the undo stack ---------------------------------------------
 
 void CanvasModel::beginEdit() {
+    // A note being typed into ends its step first, so this edit is a step of its own (as a widget's text does).
+    if (!m_noteSession.isEmpty() && !m_noteWriting)
+        endNoteEdit();
     // A widget being typed into (#48) ends its step first, so this edit is a step of its own.
     if (m_widgets->editing() && !m_widgets->writing())
         m_widgets->endSession();

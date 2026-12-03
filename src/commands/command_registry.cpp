@@ -21,7 +21,7 @@ namespace fugue {
 namespace {
 
 // Least to most specific (12.4: the more specific context owns the key).
-const QStringList kContexts = {QStringLiteral("app"), QStringLiteral("canvas"), QStringLiteral("group-selected"),
+const QStringList kContexts = {QStringLiteral("app"), QStringLiteral("canvas"), QStringLiteral("note"), QStringLiteral("group-selected"),
                                QStringLiteral("compare"), QStringLiteral("group"), QStringLiteral("run"),
                                // No app yet is over the tab (apps/window_view.h): Escape is the way back, never the run's
                                QStringLiteral("cover"),
@@ -63,7 +63,7 @@ QString CommandRegistry::add(const CommandSpec &spec, Handler handler) {
         return QStringLiteral("%1 has no description").arg(spec.id);
     if (!kContexts.contains(spec.context))
         return QStringLiteral("%1: unknown context \"%2\"").arg(spec.id, spec.context);
-    Entry entry{spec, std::move(handler), {}, {}, {}, {}, {}, {}, {}, {}};
+    Entry entry{spec, std::move(handler), {}, {}, {}, {}, {}, {}, {}, {}, {}};
     entry.spec.keys.clear();
     for (const QString &key : spec.keys) {
         QString problem;
@@ -325,7 +325,7 @@ void CommandRegistry::setContextActive(const QString &context, bool active) {
 bool CommandRegistry::contextActive(const QString &context) const {
     if (!m_activeContexts.contains(context))
         return false;
-    const bool ofGraph = context == QLatin1String("group-selected") || context == QLatin1String("group") || context == QLatin1String("compare");
+    const bool ofGraph = context == QLatin1String("note") || context == QLatin1String("group-selected") || context == QLatin1String("group") || context == QLatin1String("compare");
     return !ofGraph || m_activeContexts.contains(QStringLiteral("canvas"));
 }
 

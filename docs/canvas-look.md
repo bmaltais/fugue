@@ -589,8 +589,14 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
 - **Breadcrumb** inside a group: a pill 4u from the top-left corner, height 7u, `popup` fill,
   `hairline` edge, corner `min(R, 14)`, level 2 shadow: `workflow › ◈ Two-pass upscale`, the
   current level in `text` DemiBold, the parents in `label` and clickable.
-- **Comment**: text only, `label` at size `t`, 16 px line height, a 2 px `hairline-strong` rule on
-  its left, 2.5u from the text, at most 58u wide. No fill, no shadow.
+- **Note** (a comment, spec 4.5.1): Markdown text, calm at rest: `label` at size `t`, 16 px line height, a 2 px `hairline-strong` rule on
+  its left, 2.5u from the text, 58u wide by default (the width a note's `size` gives). No fill, no shadow, no card. Headings are DemiBold in
+  `text` at 4/3 `t` (h1), 7/6 `t` (h2) and `t` (h3 and below); bold is `text`; code is monospace at 11/12 `t`; a link is `accent` and
+  underlined. A list level is indented by 1.5 `t`, and a paragraph, heading, list or code block ends with half a line of room. A picture is
+  the note's width at most. **Selected**: the rule turns `accent` and a thin `accent` edge shows. A link under the pointer or under the keys
+  shows its address (a web link) or its target ("Go to <name>") in a pill under the note (`popup` fill, `hairline` edge, level 2 shadow); the
+  link the keys are on is drawn on a tinted `accent` ground. An empty note shows "Empty note: double-click to write" in `label`. Right to
+  left: the note's text follows its own direction; the rule stays at the left, as a comment's did.
 
 ## 11. Canvas furniture
 

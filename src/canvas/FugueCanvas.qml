@@ -701,6 +701,24 @@ FocusScope {
             mediaDialog = mediaDialogComponent.createObject(canvas, {canvasModel: canvas.model})
         mediaDialog.openFor(node)
     }
+    // What a note's rendering takes from the look: the theme's text colours and the type scale, in world units.
+    function noteStyle(focusedLink) {
+        return {textPx: look.textSize, mono: "monospace", strong: look.text, link: look.accent, focusedLink: focusedLink,
+                focus: Qt.alpha(look.accent, 0.3), imageWidth: Math.round(58 * look.unit)}
+    }
+    // The text window on a note: its Markdown, with the note itself drawn as it is typed, and a preview under the text.
+    function openNoteText(note) {
+        if (!visible)
+            return
+        if (!textDialog)
+            textDialog = textDialogComponent.createObject(canvas, {edits: model.widgets, canvasModel: model})
+        textDialog.openForNote(note)
+    }
+    // Add note: at the menu's point, else under the pointer when it is over the canvas, else in the middle of the view; then its text.
+    function addNoteAt(target) {
+        const at = target.x !== undefined ? Qt.point(target.x, target.y) : pointerWorld()
+        openNoteText(model.addNote(at.x, at.y))
+    }
     // The text window of a node's text input (#715), made on the first use: `input` empty is the node's first multiline input.
     function openText(node, input) {
         if (!visible) // a Graph that is not shown has no text to edit (Alt+T on the App page names the hidden graph's selection)
@@ -948,32 +966,125 @@ FocusScope {
             }
         }
 
-        // Comments (10): text and a rule, nothing more.
+        // Notes (10, spec 4.5): a comment is Markdown, drawn as rich text and a rule, nothing more at rest. The text is the theme's `label` and
+        // `text`, the sizes are the type scale's. What may be in it (no HTML, no picture from the network, three kinds of link) is the
+        // model's renderNote. Selected: the rule is the accent and a thin accent edge shows; a link under the pointer or under the keys
+        // says where it goes in a small pill under the note (docs/canvas-look.md 10).
         Repeater {
             model: canvas.tier === 0 ? canvas.model.comments : []
             delegate: Item {
+                id: note
                 required property var modelData
-                x: modelData.x
-                y: modelData.y
-                width: Math.min(modelData.width, 58 * canvas.look.unit)
-                height: commentText.height + 4
+                readonly property bool selected: canvas.model.selectedNote === modelData.id
+                readonly property var rendered: canvas.model.renderNote(modelData.text, canvas.noteStyle(selected ? canvas.model.noteLink : -1))
+                readonly property real gutter: 2 + 2.5 * canvas.look.unit
+                // The link the pointer is over, else the one the keys are on, as the model describes it.
+                readonly property string pointed: body.hoveredLink
+                readonly property var focused: selected && canvas.model.noteLink >= 0 ? rendered.links[canvas.model.noteLink] : undefined
+                readonly property var linkInfo: pointed !== "" ? canvas.model.noteLinkInfo(pointed)
+                                              : focused ? canvas.model.noteLinkInfo(focused.href) : ({})
+                property real dx: 0
+                property real dy: 0
+                objectName: "note_" + modelData.id
+                x: modelData.x + dx
+                y: modelData.y + dy
+                width: Math.max(20 * canvas.look.unit, modelData.width)
+                height: Math.max(body.height, canvas.look.textSize * 1.4) + 4
+                Rectangle {
+                    visible: note.selected
+                    x: -canvas.look.unit
+                    y: -canvas.look.unit / 2
+                    width: parent.width + 2 * canvas.look.unit
+                    height: parent.height + canvas.look.unit
+                    radius: canvas.look.smallCorner
+                    color: "transparent"
+                    border.width: 1
+                    border.color: canvas.look.accent
+                }
                 Rectangle {
                     width: 2
                     height: parent.height
-                    color: canvas.look.hairlineStrong
+                    color: note.selected ? canvas.look.accent : canvas.look.hairlineStrong
+                }
+                // A press that is not on a link: select the note, drag to move it (one undo step), right-click for its menu, double-click to write.
+                MouseArea {
+                    id: grab
+                    objectName: "noteArea"
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    property point origin
+                    property bool moved: false
+                    onPressed: mouse => {
+                        canvas.forceActiveFocus()
+                        canvas.model.selectNote(note.modelData.id)
+                        origin = mapToItem(world, mouse.x, mouse.y)
+                        moved = false
+                        if (mouse.button === Qt.RightButton) {
+                            const at = mapToItem(canvas, mouse.x, mouse.y)
+                            canvas.menuRequested("note", at.x, at.y)
+                        }
+                    }
+                    onPositionChanged: mouse => {
+                        if (!pressed || !(pressedButtons & Qt.LeftButton))
+                            return
+                        const at = mapToItem(world, mouse.x, mouse.y)
+                        if (!moved && Math.hypot(at.x - origin.x, at.y - origin.y) * world.scale < 4)
+                            return
+                        moved = true
+                        note.dx += at.x - origin.x
+                        note.dy += at.y - origin.y
+                        origin = at // before the note moved under the pointer
+                    }
+                    onReleased: mouse => {
+                        if (moved && mouse.button === Qt.LeftButton)
+                            canvas.model.moveNote(note.modelData.id, note.x, note.y)
+                    }
+                    onDoubleClicked: mouse => {
+                        if (mouse.button === Qt.LeftButton)
+                            canvas.openNoteText(note.modelData.id)
+                    }
                 }
                 Text {
-                    id: commentText
-                    x: 2 + 2.5 * canvas.look.unit
+                    id: body
+                    objectName: "noteText"
+                    x: note.gutter
                     y: 2
                     width: parent.width - x
-                    text: parent.modelData.text
-                    textFormat: Text.PlainText
+                    text: note.modelData.text === "" ? "<i>" + qsTr("Empty note: double-click to write") + "</i>" : note.rendered.html
+                    textFormat: Text.RichText
                     wrapMode: Text.Wrap
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: 16
                     color: canvas.look.label
+                    linkColor: canvas.look.accent
                     font.pixelSize: canvas.look.textSize
+                    onLinkActivated: link => {
+                        canvas.model.selectNote(note.modelData.id)
+                        canvas.model.followNoteLink(link)
+                    }
+                }
+                // Where the link under the pointer or under the keys goes: a web address in full, a node or Frame by its name.
+                Rectangle {
+                    id: where
+                    objectName: "noteLinkTip"
+                    visible: note.linkInfo.tip !== undefined && note.linkInfo.tip !== ""
+                    y: parent.height + canvas.look.unit
+                    x: note.gutter
+                    width: Math.min(tipText.implicitWidth + 4 * canvas.look.unit, 80 * canvas.look.unit)
+                    height: tipText.implicitHeight + 2 * canvas.look.unit
+                    radius: canvas.look.smallCorner
+                    color: canvas.look.popup
+                    border.width: 1
+                    border.color: canvas.look.hairline
+                    Text {
+                        id: tipText
+                        objectName: "noteLinkTipText"
+                        anchors.centerIn: parent
+                        width: parent.width - 4 * canvas.look.unit
+                        text: note.linkInfo.tip ?? ""
+                        elide: Text.ElideMiddle
+                        textFormat: Text.PlainText
+                        color: note.linkInfo.exists === false ? canvas.look.error : canvas.look.text
+                        font.pixelSize: canvas.look.captionSize
+                    }
                 }
             }
         }
@@ -1671,6 +1782,8 @@ FocusScope {
                 canvas.openText(node, "")
         }
         function onFrameRenameRequested(frame) { canvas.renamingFrame = frame }
+        function onNoteEditRequested(note) { canvas.openNoteText(note) }
+        function onNoteAddRequested(target) { canvas.addNoteAt(target) }
     }
     // Where nodes run (#405): the menu of the targets that can run the nodes it is opened for (the header mark's press, or the node.run-on command from
     // the node menu or the Node menu), one choice pinning every node the target can run in one undo step.

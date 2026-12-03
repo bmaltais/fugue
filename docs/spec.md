@@ -829,13 +829,54 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
 - `gap`: the room, in world units (8 to 400), that Tidy and Distribute leave between nodes (#839), for the whole workflow, its groups included (it is not kept per group). Set and cleared in Node > Distribute > Gap…. Absent is not set: Tidy leaves 24, Distribute spreads the nodes over their span. A number outside the range is read as its nearest end, and anything else (zero, negative, not a number) as not set; a file is never refused for it.
 - `links`: reroute points, keyed by the target `<node id>.<input name>`, with `#<index>` added
   for an item of a list input (`merge.images#1`). A row of a repeating input is an input of its own (`apply.lora_2`, 6.1.2).
-- `comments`: free text notes on the canvas.
+- `comments`: **notes** on the canvas ([4.5.1](#451-notes)): each is `id` (`c1`, `c2`...), `text` (GitHub-flavoured Markdown), `pos`
+  and `size` (`[width, 0]`: the note is as tall as its text; a file written by an older Fugue with a height keeps it and the
+  height is ignored).
 - `view`: the last viewport. A workflow with none (a template, a file written by hand) is
   fitted to its nodes as it opens, as Fit does (12.4), so it never opens at 100% with nodes cut
   off; one with a `view` keeps it.
 - `groups`: the same structure for the inside of each group definition.
 
 Layout holds nothing that changes what a run does.
+
+
+#### 4.5.1 Notes
+
+A note is Markdown text on the canvas, for whoever opens the workflow: how to use it, what a stage does, where a setting came from. It is what
+ComfyUI's MarkdownNote is, as a canvas comment and not a node, so it has no ports, never runs and is no part of the graph.
+
+- **Markdown**: GitHub-flavoured, drawn by `renderNote` (`src/canvas/note_markdown.cpp`) with `QTextDocument::setMarkdown`: headings, bold,
+  italic, strike-through, lists (nested ones too), task lists, quotes, code (inline and fenced), links and tables. A line break typed in a
+  note is a line break (as in a GitHub comment). Headings use the type scale (the frame title's size, then a step above the text, then
+  the text; all DemiBold), code the monospace font; text, links and the selected ring are the theme's (docs/canvas-look.md 10).
+- **A note is untrusted** (a template or a stranger wrote it), so what it can do is closed:
+  1. **No raw HTML**: the parser runs with `MarkdownNoHTML`, so `<img>`, `<script>`, `<a>` stay the text that was typed.
+  2. **Nothing is fetched**: no picture or other resource is ever loaded from the network.
+  3. **A picture comes from the workflow's own folder only** (a template's folder, else the folder of the file): a plain relative path
+     (`inputs/step.png`) of a png, jpg, jpeg, webp, gif or bmp file of at most 16 MB whose real path (links resolved) is inside the
+     folder. An absolute path, a `..` or `.` part, a `:` (so `file:` and every scheme), a `\`, `%`, `?` or `#`, and a link that leaves the
+     folder are refused. A refused picture shows `[picture: <alt text>]`, or `[picture: not shown]`. A workflow saved to another folder
+     does not carry its template's pictures (they stay in the template's folder).
+  4. **A link is one of three kinds** and any other loses its link and stays text: `http` or `https` with a host and no user name (a web
+     link), `node:<id>` and `frame:<id>`. `file:`, `javascript:`, `mailto:`, `data:` and a bare `#word` are text.
+  5. **A web link shows its address** (a pill under the note while the pointer or the keys are on the link) and **opens only on a click or
+     Return**, through the same opener as the Documentation links (the `Open <address> in the browser` row).
+- **`node:<id>` and `frame:<id>`** select that node (or the nodes of that Frame) and bring it into view; a node or Frame that is not in the
+  workflow says "No node <id> here" or "No Frame <id> here" in the pill and changes nothing.
+- **Selecting and editing**: a click selects a note (the node selection clears: one kind at a time), a drag moves it (one undo step "Move
+  note"), a double click, Alt+T (`node.edit-text`) or the Edit text… row of its menu opens the **text window** on the note ([6.2](#62-widgets)),
+  which shows the Markdown as it will be drawn under the editor and updates as you type; a run of typing is one undo step ("Edit note"). Delete
+  deletes the selected note ("Delete note"). Shift+N (`note.add`) adds a note at the pointer, selected and ready to write on.
+- **Keys**: Ctrl+Alt+N and Ctrl+Alt+Shift+N select the next and previous note (in reading order, top to bottom) and bring it into view. With a note selected
+  (the `note` command context), Tab and Shift+Tab move through its links (`note.next-link`, `note.previous-link`; the link the keys are on
+  is drawn on a tinted ground and its target is in the pill) and Return follows the one they are on (`note.activate`); with none focused,
+  Return edits the note's text. Escape or a click elsewhere leaves the note.
+- **How to use**: the workflow's **first note** is its "How to use". A template's detail in the Templates window shows it, and `fugue template
+  show <id>` prints it ([13.1](#131-commands)); `fugue template list --json` carries it as `how_to_use` (at most 8000 characters, control
+  characters dropped). (The App view does not show it yet.)
+- Notes are hidden at the zoomed-out tiers, as a comment always was. Tests: `tests/canvas/test_note_markdown.cpp` (the renderer and the
+  safety rules, with a hostile note), `tests/canvas/test_canvas_notes.cpp` (the model) and `tests/canvas/test_canvas_notes_window.cpp`
+  (the window, with the keys).
 
 ### 4.6 Serialization rules
 
@@ -4546,6 +4587,10 @@ and the `?` overlay marks each one.
 | `port.go-source`, `port.go-target` | Go to source (an input) and Go to target (an output): select the node at the other end of the link and bring it into view; several targets are a short list (#838) | the port's context menu | added |
 | `port.jump`, `port.back` | Jump along the link of the port under the pointer (or the focused list row): to its source, or the first target, and the next on each press; Back to the node the jump came from, one place per press (#838) | J, Shift+J | added |
 | `node.search` | Add a node by search | double-click empty graph, Tab, Shift+A | keys added |
+| `note.add` | Add note: a Markdown note at the pointer, selected, ready to write (4.5.1; context `canvas`) | Shift+N | added |
+| `note.next`, `note.previous` | Select the next or previous note and bring it into view (4.5.1; the Select menu) | Ctrl+Alt+N, Ctrl+Alt+Shift+N | added |
+| `note.next-link`, `note.previous-link` | The selected note's next or previous link (context `note`, on while a note is selected; Tab and Shift+Tab are the node search's otherwise) | Tab, Shift+Tab | added |
+| `note.activate` | Follow the selected note's focused link; with none focused, edit the note's text (context `note`) | Return, Enter | added |
 | `frame.make` | Frame the selection | Ctrl+G | same |
 | `group.make` | Make a group | Ctrl+Shift+E | same |
 | `group.ungroup` | Ungroup | Ctrl+Shift+G | added |

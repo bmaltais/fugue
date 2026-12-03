@@ -86,6 +86,7 @@ Reply templateList(const Command &, Context &context) {
                                   {"folder", t.folder},
                                   {"workflow", t.workflow},
                                   {"preview", t.preview},
+                                  {"how_to_use", t.howToUse},
                                   {"models", needs},
                                   {"needed_packs", QJsonArray::fromStringList(t.neededPacks)},
                                   {"carried_packs", carriedAsJson(t)}});
@@ -110,6 +111,31 @@ Reply templateList(const Command &, Context &context) {
         reply.errors.append(problem);
     }
     return reply;
+}
+
+// `fugue template show <id>`: what a person reads before using a template: its title and words, and its "How to use", the workflow's first
+// note, as the Markdown it was written in (spec 4.5, 11.10).
+Reply templateShow(const Command &command, Context &context) {
+    const TemplateLibrary library(TemplateLibrary::standardRoots(), &context.registry);
+    const std::optional<Template> chosen = library.find(command.positionals.at(0));
+    if (!chosen) {
+        Error error = makeError("usage", QStringLiteral("There is no template \"%1\".").arg(command.positionals.at(0)),
+                                "Use the id of one `fugue template list` shows.");
+        for (const Template &t : library.list())
+            error.valid.append(t.id);
+        return Reply::failure(error);
+    }
+    QString text = chosen->title;
+    if (!chosen->description.isEmpty())
+        text += QStringLiteral("\n\n") + chosen->description;
+    text += QStringLiteral("\n\n") + (chosen->howToUse.isEmpty() ? QStringLiteral("(No how-to-use note: this template's workflow has no notes.)") : chosen->howToUse);
+    return Reply::success(QJsonObject{{"id", chosen->id},
+                                      {"title", chosen->title},
+                                      {"description", chosen->description},
+                                      {"how_to_use", chosen->howToUse},
+                                      {"folder", chosen->folder},
+                                      {"workflow", chosen->workflow}},
+                          text);
 }
 
 // `fugue template update` (#699): fetch the templates now, whatever settings.json's fetch_templates says (the person asked).

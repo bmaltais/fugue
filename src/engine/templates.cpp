@@ -440,6 +440,22 @@ bool TemplateLibrary::bundledIsBuildTree() {
            && QDir::cleanPath(bundledRoot()) == QDir::cleanPath(QCoreApplication::applicationDirPath() + QStringLiteral("/templates"));
 }
 
+QString howToUse(const Document &document) {
+    constexpr qsizetype limit = 8000;
+    const QJsonArray comments = document.layout.value(QStringLiteral("comments")).toArray();
+    if (comments.isEmpty())
+        return {};
+    QString text;
+    for (const QChar c : comments.first().toObject().value(QStringLiteral("text")).toString().replace(QStringLiteral("\r\n"), QStringLiteral("\n"))) {
+        if (c == QLatin1Char('\n') || c == QLatin1Char('\t') || (c.unicode() >= 0x20 && c.unicode() != 0x7f && c.category() != QChar::Other_Control
+                                                                  && c.category() != QChar::Other_Format))
+            text += c;
+        if (text.size() >= limit)
+            break;
+    }
+    return text.trimmed().isEmpty() ? QString() : text.trimmed();
+}
+
 void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
     QSet<QString> seen;
     QList<std::pair<Template, int>> found; // with its category's place
@@ -582,6 +598,7 @@ void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
             t.models = document->models();
             t.providerModels = document->providerModels();
             t.families = modelFamilies(t.models);
+            t.howToUse = howToUse(*document);
             if (entry.isDir()) // not a loose .fugue file: its folder is the person's own
                 t.carriedPacks = carriedPacksOf(t.id, t.folder, document->requirements, problems);
             seen.insert(t.id);

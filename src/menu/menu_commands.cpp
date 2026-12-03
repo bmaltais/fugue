@@ -247,6 +247,7 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     CanvasModel *model = &canvas;
     if (!openUrl)
         openUrl = [](const QUrl &url) { QDesktopServices::openUrl(url); };
+    model->setOpenUrl(openUrl); // a web link in a note opens the same way, and only from a click or a key
     registry.setHandler("help.docs", [openUrl] { openUrl(QUrl(QString::fromLatin1(docsUrl))); });
     registry.setHandler("help.report-issue", [openUrl] { openUrl(QUrl(QString::fromLatin1(issuesUrl))); });
 
@@ -278,7 +279,11 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setEnabledWhen("node.item-disconnect", [model, &registry] { return model->canDisconnectItem(registry.target()); });
     registry.setEnabledWhen("edit.undo", [model] { return model->canUndo(); });
     registry.setEnabledWhen("edit.redo", [model] { return model->canRedo(); });
-    for (const char *id : {"edit.select-none", "edit.cut", "edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute", "node.freeze",
+    // Delete takes a selected note too.
+    registry.setEnabledWhen("edit.delete", [model] { return !model->selectedIds().isEmpty() || !model->selectedNote().isEmpty(); });
+    registry.setEnabledWhen("note.next", [model] { return !model->noteIds().isEmpty(); });
+    registry.setEnabledWhen("note.previous", [model] { return !model->noteIds().isEmpty(); });
+    for (const char *id : {"edit.select-none", "edit.cut", "edit.copy", "edit.clone", "node.bypass", "node.mute", "node.freeze",
                            "node.collapse", "node.pin", "frame.make", "group.make"})
         registry.setEnabledWhen(QString::fromLatin1(id), selected);
     // Align needs two nodes to line up; distribute needs three, or there is no gap to even out (#58).
@@ -292,7 +297,7 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     // From a text field that holds the focus it needs no selection: the field's own node is the one (the window finds it).
     registry.setEnabledWhen("node.edit-text", [model, &registry] {
         const QString target = registry.target().value("node").toString();
-        return !model->textEditNode(target).isEmpty() || (target.isEmpty() && registry.textFieldFocus());
+        return !model->textEditNode(target).isEmpty() || (target.isEmpty() && (registry.textFieldFocus() || !model->selectedNote().isEmpty()));
     });
     // Rename: one node (#55), or a group's port the menu was opened on (#72).
     registry.setEnabledWhen("edit.rename", [model, &registry] {

@@ -105,6 +105,30 @@ Rectangle {
                     color: sheet.look.text
                     font.pixelSize: sheet.look.textSize
                 }
+                // The template's "How to use": its workflow's first note (spec 4.5.1), drawn as a note is. It is Markdown from a
+                // template or the feed, so it goes through the note renderer only (no raw HTML, no picture but its own folder's, only
+                // web links kept, none opened but by a click), never into a Text's own rich text.
+                Text {
+                    id: howToUse
+                    objectName: "templateDetailsHowToUse"
+                    readonly property var rendered: sheet.template.howToUse
+                        ? App.canvasModel.renderNote(sheet.template.howToUse, {textPx: sheet.look.textSize, mono: "monospace",
+                                                                               strong: sheet.look.text, link: sheet.look.accent,
+                                                                               imageWidth: 150 * sheet.u, folder: sheet.template.folder})
+                        : ({html: "", links: []})
+                    Layout.fillWidth: true
+                    visible: sheet.template.howToUse !== undefined && sheet.template.howToUse !== ""
+                    textFormat: Text.RichText
+                    text: rendered.html
+                    wrapMode: Text.Wrap
+                    color: sheet.look.label
+                    linkColor: sheet.look.accent
+                    font.pixelSize: sheet.look.textSize
+                    onLinkActivated: link => { if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link) }
+                    HoverHandler { cursorShape: howToUse.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: sheet.template.howToUse ?? ""
+                }
                 Text {
                     textFormat: Text.PlainText // text from a template.json or the feed is never rich text (it could fetch an address)
                     id: sourceLine

@@ -387,6 +387,28 @@ private slots:
         QCOMPARE(f.library().problems().size(), 5); // one warning each, naming why
     }
 
+    // Spec 4.5.1: a template's "How to use" is its workflow's first note, as written (Markdown, line breaks kept), cut at 8000 characters
+    // with control characters dropped; no note, or a blank first one, is none.
+    void theFirstNoteIsTheHowToUse() {
+        Fixture f;
+        auto noted = [](const QJsonArray &comments) {
+            QJsonObject flow = workflow({{"prompt", node("fugue/text", {{"text", "a fox"}})}});
+            flow.insert("layout", QJsonObject{{"comments", comments}});
+            return flow;
+        };
+        auto note = [](const QString &id, const QString &text) { return QJsonObject{{"id", id}, {"text", text}, {"pos", QJsonArray{0, 0}}, {"size", QJsonArray{200, 0}}}; };
+        makeTemplate(f.bundled.filePath("howto"), {{"title", "How"}},
+                     noted({note("c1", "# Use it\r\n\r\n1. Type\u0007 a prompt\u202E.\n2. **Run**"), note("c2", "Second")}));
+        makeTemplate(f.bundled.filePath("long"), {{"title", "Long"}}, noted({note("c1", QString(9000, 'x'))}));
+        makeTemplate(f.bundled.filePath("blank"), {{"title", "Blank"}}, noted({note("c1", "  \n "), note("c2", "Second")}));
+        makeTemplate(f.bundled.filePath("none"), {{"title", "None"}});
+        const TemplateLibrary library = f.library();
+        QCOMPARE(library.find("howto")->howToUse, QStringLiteral("# Use it\n\n1. Type a prompt.\n2. **Run**"));
+        QCOMPARE(library.find("long")->howToUse.size(), 8000);
+        QVERIFY(library.find("blank")->howToUse.isEmpty());
+        QVERIFY(library.find("none")->howToUse.isEmpty());
+    }
+
     // The words a template shows about itself are one plain line: control and format characters dropped, white space collapsed, the
     // author cut at 64 characters.
     void theWordsOfATemplateAreCleaned() {

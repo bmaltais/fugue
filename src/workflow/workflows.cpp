@@ -365,6 +365,13 @@ Workflows::Workflows(CanvasModel *canvas, const Registry *registry, CommandRegis
     });
     connect(m_canvas->widgets(), &WidgetEdit::notice, this, &Workflows::notify);
     m_canvas->widgets()->setDownloads(m_downloads); // the model picker's catalog downloads share the line (#134)
+    // A note's pictures come from the workflow's own folder (note_markdown.h): the template's it was opened from, else the folder of its file.
+    m_canvas->setNoteFolder([this] {
+        if (m_current < 0 || m_current >= count())
+            return QString();
+        const Tab &tab = m_tabs[size_t(m_current)];
+        return !tab.templateFolder.isEmpty() ? tab.templateFolder : tab.path.isEmpty() ? QString() : QFileInfo(tab.path).absolutePath();
+    });
     // The cached cards (cachedTemplates) are read again, in the background, when what they say may have changed, and when a
     // download ended (its model is here now).
     m_templateSlice.setSingleShot(true);
@@ -1255,6 +1262,8 @@ void Workflows::TemplateRead::step() {
                              {"inputs", inputs},
                              {"title", t.app ? t.app->title : t.title}, // an app's card says what the app is called (#387)
                              {"description", t.app ? t.app->summary : t.description},
+                             {"howToUse", t.howToUse},
+                             {"folder", t.folder},
                              {"app", t.app.has_value()},
                              {"appKind", t.app ? t.app->kind : QString()},
                              {"category", t.category},

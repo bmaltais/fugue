@@ -584,6 +584,39 @@ private slots:
         QVERIFY(!QFile::exists(m_dir.filePath("other.fugue")));
     }
 
+    // Spec 4.5, 11.10: the workflow's first note is the template's "How to use": `template show` prints it as written, and `template list`
+    // carries it. A template whose workflow has no note says so; an unknown id is a usage error naming the valid ones.
+    void aTemplateShowsItsFirstNoteAsHowToUse() {
+        const QScopeGuard tidy([this] {
+            for (const char *id : {"noted", "bare"})
+                QDir(m_dir.filePath(QString("templates/") + id)).removeRecursively();
+        });
+        write(m_dir.filePath("templates/noted/template.json"), R"({"title": "Noted", "description": "Shouts."})");
+        write(m_dir.filePath("templates/noted/workflow.fugue"),
+              R"({"fugue": 1, "graph": {"nodes": {"c": {"type": "fugue/shout", "version": "1.0.0", "inputs": {"in": "hi"}}}},
+                  "layout": {"comments": [{"id": "c1", "text": "# How to use\n\n1. Type in [Shout](node:c)\u0007.\n2. Press **Run**.", "pos": [0, 0], "size": [200, 0]},
+                                          {"id": "c2", "text": "Second note", "pos": [0, 100], "size": [200, 0]}]}})");
+        write(m_dir.filePath("templates/bare/template.json"), R"({"title": "Bare"})");
+        write(m_dir.filePath("templates/bare/workflow.fugue"), shoutyWorkflow);
+        Outcome o = fugue({"template", "show", "noted", "--json"});
+        QCOMPARE(o.exitCode, 0);
+        const QJsonObject data = o.json().value("data").toObject();
+        QCOMPARE(data.value("how_to_use").toString(), QString("# How to use\n\n1. Type in [Shout](node:c).\n2. Press **Run**."));
+        QCOMPARE(data.value("title").toString(), QString("Noted"));
+        o = fugue({"template", "show", "noted"});
+        QVERIFY2(o.out.contains("Noted\n\nShouts.\n\n# How to use\n\n1. Type in"), o.out.constData());
+        QVERIFY(!o.out.contains("Second note"));
+        o = fugue({"template", "show", "bare"});
+        QVERIFY(o.out.contains("No how-to-use note"));
+        o = fugue({"template", "list", "--json"});
+        for (const QJsonValue t : o.json().value("data").toObject().value("templates").toArray())
+            if (t.toObject().value("id").toString() == "noted")
+                QVERIFY(t.toObject().value("how_to_use").toString().startsWith("# How to use"));
+        o = fugue({"template", "show", "nope", "--json"});
+        QCOMPARE(o.exitCode, 1);
+        QCOMPARE(o.firstCode(), QString("usage"));
+    }
+
     // 11.10: `community` in `template list --json` and a mark in the plain list; one that breaks the rule is a warning, not listed.
     void aCommunityTemplateIsMarkedAndTheRuleIsKept() {
         const QScopeGuard tidy([this] { // others count templates

@@ -247,6 +247,7 @@ void CanvasModel::setDocument(const Document &document) {
     m_cropSeen.clear();   // and the pictures its Crops saw: another document's node may have the same id
     m_itemChoice.clear(); // the items chosen belong to the results of the document left
     emit documentReplaced();
+    m_noteSession.clear();
     loadLevel(document);
     if (wasInGroup)
         emit scopeChanged();
@@ -303,6 +304,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     emit linkDragChanged();
     emit selectionChanged();
     clearItemFocus(); // another document or level: its rows are others
+    checkNoteSelection();
     emit documentReset();
 }
 
@@ -2455,6 +2457,8 @@ void CanvasModel::raise(const QString &node) {
 }
 
 void CanvasModel::select(const QStringList &ids, const QString &mode) {
+    if (!m_keepNote && !m_selectedNote.isEmpty() && mode != QLatin1String("subtract"))
+        setSelectedNote({});
     const QSet<QString> before = m_selected;
     QSet<QString> given;
     for (const QString &id : ids)
