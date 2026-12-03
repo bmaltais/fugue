@@ -26,6 +26,7 @@
 #include "canvas/canvas_batch.h"
 #include "canvas/canvas_commands.h"
 #include "canvas/canvas_model.h"
+#include "canvas/layout_check.h"
 #include "search/node_search.h"
 #include "commands/command_registry.h"
 #include "cli/args.h"
@@ -72,6 +73,9 @@ int main(int argc, char *argv[]) {
         std::fprintf(stderr, "fugue: %s\n", qPrintable(homeError));
         return 2;
     }
+    // `fugue layout check <file>` needs the window's fonts, so it is a GUI application on Qt's offscreen platform (layout_check.h).
+    if (fugue::wantsLayoutCheck(argc, argv))
+        return fugue::runLayoutCheck(argc, argv);
     // `fugue <command>` is the command line (spec 13): no QGuiApplication, no
     // display, no QML. It must be decided before any application object exists.
     if (fugue::cli::wantsCli(argc, argv))

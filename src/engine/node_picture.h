@@ -40,6 +40,11 @@ bool isInputNode(const NodeType &type);
 // or a Load node. A number or a text node has none, so there is nothing to show or hide.
 bool hasPictureSlot(const NodeType &type);
 
+// Whether a run can put a picture on the node's face, a result or a live preview: a node with a picture slot, or one that denoises a
+// latent (a latent in and a latent out, as a Sampler), whose steps are previewed. The card reserves room for the largest of them
+// (CanvasModel::reservedRect), so a frame drawn around it never changes size during a run.
+bool canPreview(const NodeType &type);
+
 bool showsPicture(PictureMode mode, PictureRole role, bool inputNode, PictureOverride override);
 
 } // namespace fugue

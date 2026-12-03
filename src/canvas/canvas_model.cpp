@@ -699,7 +699,8 @@ qreal CanvasModel::autoWidth(const NodeRow &row, const Node &node) const {
 // normal row's middle. The run's thumbnail goes under. Auto-size (#49): a width the layout
 // does not pin fits the longest text value; a pinned height gives what the content does not
 // need to the thumbnail, else to the last multiline input.
-void CanvasModel::layOut(NodeRow &row) const {
+// `assumed` lays the node out as if that run had happened (reservedRect), else with the run it has.
+void CanvasModel::layOut(NodeRow &row, const RunInfo *assumed) const {
     row.thumbnail = {};
     row.strip = {};
     row.action = {};
@@ -765,13 +766,14 @@ void CanvasModel::layOut(NodeRow &row) const {
     for (const InputSpec &spec : row.specs)
         if (spec.internal)
             notUsed.insert(spec.name);
-    const auto run = m_run.constFind(row.id);
-    const bool hasThumbnail = run != m_run.constEnd() && !run->thumbnail.isEmpty();
+    const auto found = m_run.constFind(row.id);
+    const RunInfo *run = assumed ? assumed : found != m_run.constEnd() ? &*found : nullptr;
+    const bool hasThumbnail = run && !run->thumbnail.isEmpty();
     // A list result shows a strip of its items under the picture (12.7): a row of small squares, 6u high, 1u under the picture.
-    const bool hasStrip = run != m_run.constEnd() && run->items.size() >= 2;
+    const bool hasStrip = run && run->items.size() >= 2;
     // The strip is 6u high; one with checks to pick by (Choose Images waiting, #784) is 12u, so a cell holds a 6u check and still shows the picture.
-    const auto stripUnits = [&](const QHash<QString, RunInfo>::const_iterator &at) {
-        return at != m_run.constEnd() && !at->action.isEmpty() && !at->items.isEmpty() && at->items.first().toMap().contains("picked") ? 12 : 6;
+    const auto stripUnits = [](const RunInfo *at) {
+        return at && !at->action.isEmpty() && !at->items.isEmpty() && at->items.first().toMap().contains("picked") ? 12 : 6;
     };
     const qreal maxTall = qRound(40 * unit());
     const qreal textWidth = row.width - 10 * unit(); // the well's inset and padding, both sides
@@ -920,7 +922,7 @@ void CanvasModel::layOut(NodeRow &row) const {
             top += extra;
         }
         // The run ended at this node (Pause, Choose Images, #784): its count and Continue, in a row of their own under what it shows, 1u clear.
-        if (run != m_run.constEnd() && !run->action.isEmpty()) {
+        if (run && !run->action.isEmpty()) {
             row.action = QRectF(m_thumbInset, top + unit(), row.width - 2 * m_thumbInset, qRound(8 * unit()));
             top = row.action.bottom();
         }

@@ -604,6 +604,10 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   `frame-<role>-edge`, corner `r`, no shadow, no header bar. Title at (3u, 2u), frame-title size,
   `frame-<role>-title`. Selected: the node's accent ring. A frame never looks like a node: no
   fill change on hover, no header.
+- **A Frame's room** (spec 4.5): the stored rectangle is the drawn one; a run never changes it (principle 5: nothing on the canvas moves because a
+  result came). It holds each member's **reserved bounds**: the card, the footer band (3u, which a run gives every node) and the largest picture the node can show, a square the width of the card
+  (in the card under the rows, or under it a gap clear for a live preview whose picture is hidden), 8 units clear below and right. So a node that
+  can show a picture leaves its Frame room for it at rest, and Tidy leaves that room. `fugue layout check` finds a layout that does not.
 - **Frame titles when zoomed out** (#72): the title zooms with the canvas, as ComfyUI's group
   titles do, down to 10 px on screen, where it stops so it still reads: its size in world units is
   `max(round(t × 4/3), 10 / zoom)`. It never runs past the frame's width (elided). In the map and

@@ -53,9 +53,10 @@ bool CanvasModel::tidySelection() {
     QList<tidy::Node> nodes;
     for (const NodeRow &row : m_rows) {
         // On the whole units the edit is written in: a drag leaves a row between two, and a layout of those would move again next time.
-        QRectF rect = nodeRect(row.id);
+        QRectF rect = nodeRect(row.id), room = reservedRect(row.id); // the room: its largest picture too, so a result never covers what is below
         rect.moveTo(wholeUnit(rect.x()), wholeUnit(rect.y()));
-        nodes.append({row.id, rect, row.pinned, chosen.contains(row.id)});
+        room.moveTo(rect.topLeft());
+        nodes.append({row.id, rect, row.pinned, chosen.contains(row.id), room});
     }
     // The wires, from the row each one really leaves and enters.
     QList<tidy::Link> links;
