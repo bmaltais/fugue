@@ -527,6 +527,8 @@ private slots:
 
     // --- runs ---
 
+    // Each case names the App's run of its own: the view finds a run's tab by its id, so a name another case's tab still holds would
+    // take the events (a run started or cancelled there leaves its id on the tab), and "running" would never reach this case's tab.
     // Run > Cancel on a surface that is shown is that surface's own run: Escape on the App page leaves the graph's run alone.
     void escapeOnTheAppPageCancelsTheAppsRunAndNotTheGraphs() {
         start(calcJson);
@@ -540,10 +542,10 @@ private slots:
         app().key(Qt::Key_Escape); // no run of the app's: nothing to cancel
         QTest::qWait(150);
         QVERIFY(rig().runs.busy());
-        rig().runId = "app-run";
+        rig().runId = "escape-app-run";
         rig().view.run();
         app().key(Qt::Key_Escape);
-        QTRY_COMPARE(rig().cancelled, QStringList{"app-run"});
+        QTRY_COMPARE(rig().cancelled, QStringList{"escape-app-run"});
         QVERIFY(rig().runs.busy());
         rig().runs.cancel();
         QTRY_VERIFY(!rig().runs.busy());
@@ -551,10 +553,10 @@ private slots:
     // ... and on the graph of an app whose own run goes, it is the graph's, and Live stays on.
     void cancelOnTheGraphLeavesTheAppsRunAlone() {
         start(appJson);
-        rig().runId = "app-run";
+        rig().runId = "graph-cancel-app-run";
         rig().view.setLiveMode("live");
         rig().view.run();
-        rig().view.onEvent("app-run", {{"event", "run.started"}});
+        rig().view.onEvent("graph-cancel-app-run", {{"event", "run.started"}});
         QCOMPARE(rig().view.status(), QString("running"));
         press("sideTab-graph");
         QTRY_VERIFY(app().canvas->isVisible());
@@ -588,9 +590,9 @@ private slots:
         emit rig().service.event(going, {{"event", "run.started"}}); // another tab's run goes, as far as the window knows
         QVERIFY(rig().runs.anyRunning());
         start(calcAppJson);
-        rig().runId = "app-run";
+        rig().runId = "other-tab-app-run";
         rig().view.run();
-        rig().view.onEvent("app-run", {{"event", "run.started"}});
+        rig().view.onEvent("other-tab-app-run", {{"event", "run.started"}});
         QCOMPARE(rig().view.status(), QString("running"));
         rig().runs.start(false); // this tab's graph run: it waits
         QTRY_COMPARE(rig().runs.count(), 2);
