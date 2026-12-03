@@ -105,6 +105,9 @@ generator=(); command -v ninja >/dev/null && generator=(-G Ninja)
 # A release only when the checkout is exactly a v* tag (spec 8.12: the RunPod default image).
 release_build=OFF
 if tag=$(git -C "$root" describe --exact-match --tags --match 'v*' 2>/dev/null); then release_build=ON; fi
+# A tag's CI run that finds no tag would ship a development build (test14: git refused the container's checkout).
+[[ ${GITHUB_REF_TYPE:-} == tag && $release_build != ON ]] &&
+  die "this is the tag ${GITHUB_REF_NAME:-}'s build, but git describe finds no v* tag at the checkout: $(git -C "$root" describe --exact-match --tags --match 'v*' 2>&1)"
 cmake -S "$root" -B "$work/build" "${generator[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_CXX_FLAGS="$cxxflags" \
   -DCMAKE_INSTALL_PREFIX=/usr -DFUGUE_RELEASE_BUILD="$release_build" >/dev/null
 cmake --build "$work/build" --target fugue --parallel "$(nproc)"
@@ -219,6 +222,8 @@ rm -f "$out/$file" "$out/$file.zsync"
 (cd "$out" && ARCH=$arch "$appimagetool" --no-appstream --runtime-file "$runtime" -u "$update_info" "${file_url[@]}" "$appdir" "$file")
 chmod +x "$out/$file"
 [[ -s $out/$file.zsync ]] || die "appimagetool made no $file.zsync (it skips it when zsyncmake fails to start)"
+[[ $release_build != ON ]] || grep -aq "^URL: https://github.com/bmaltais/fugue/releases/download/$tag/$file\$" "$out/$file.zsync" ||
+  die "the .zsync does not name the release's AppImage by its full URL"
 # Read from the runtime's .upd_info section: the file's own --appimage-updateinformation starts the app instead under
 # APPIMAGE_EXTRACT_AND_RUN (exported above), and the build has no FUSE to run it any other way.
 [[ $(readelf -p .upd_info "$out/$file" | sed -n 's/^ *\[ *[0-9a-f]*\] *//p') == "$update_info" ]] || die "the update information is not in $file"
