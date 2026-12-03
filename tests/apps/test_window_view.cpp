@@ -46,8 +46,8 @@ private slots:
         split.split = true;
         QVERIFY(!pageShown(split));
     }
-    // Undo and redo of any step: the Graph is on screen, or a Canvas area with the document's region.
-    void aStepIsSeenOnTheGraphAndInASplitThatShowsItOrACanvas() {
+    // Undo and redo of any step: the Graph is on screen, or a Canvas area that follows a Region node.
+    void aStepIsSeenOnTheGraphAndInASplitThatShowsItOrAFollowedRegion() {
         QVERIFY(stepsOnScreen(facts(false)));
         QVERIFY(!stepsOnScreen(facts(true)));
         QVERIFY(!stepsOnScreen(facts(false, true)));
@@ -56,7 +56,7 @@ private slots:
         QVERIFY(stepsOnScreen(split)); // the Graph beside the App
         split.graphHidden = true;
         QVERIFY(!stepsOnScreen(split));
-        split.canvasArea = true;
+        split.regionShown = true;
         QVERIFY(stepsOnScreen(split));
     }
     // Run > Cancel: a surface that shows has its own run; No app yet shows neither, so there it is the run that goes.

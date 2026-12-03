@@ -13,6 +13,8 @@ AreaView {
     readonly property alias view: content
     property var edits: App.canvasModel.widgets
     property var selection: App.canvasModel.selection
+    // It follows a Region node (the one selected, or the one of its canvas): the document's steps show here (Main.qml regionShown).
+    readonly property bool followsRegion: content.followNode !== "" || content.followTarget !== ""
 
     // The area's own ground, the File > Canvas… dialog's surface color (nothing else draws behind an area), and the
     // dialog's 2u inset, so the view reads the same in both hosts.

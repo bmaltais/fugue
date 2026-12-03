@@ -40,7 +40,7 @@ bool graphOnScreen(const ViewFacts &facts) {
     return body == Body::Graph || (body == Body::Split && !facts.graphHidden);
 }
 
-bool stepsOnScreen(const ViewFacts &facts) { return graphOnScreen(facts) || (bodyOf(facts) == Body::Split && facts.canvasArea); }
+bool stepsOnScreen(const ViewFacts &facts) { return graphOnScreen(facts) || (bodyOf(facts) == Body::Split && facts.regionShown); }
 
 bool cancelIsTheApps(const ViewFacts &facts, bool graphRuns, const QString &appStatus) {
     const Body body = bodyOf(facts);
@@ -89,10 +89,10 @@ void WindowView::follow(AppShelf *shelf) {
     update();
 }
 
-void WindowView::setAreas(bool split, bool appActive, bool graphHidden, bool canvasArea) {
+void WindowView::setAreas(bool split, bool appActive, bool graphHidden, bool regionShown) {
     m_split = split;
     m_graphHidden = split && graphHidden;
-    m_canvasArea = split && canvasArea;
+    m_regionShown = split && regionShown;
     if (m_view)
         m_view->setAreas(split, appActive);
     update();
@@ -113,7 +113,7 @@ void WindowView::update() {
     ViewFacts now;
     now.split = m_split;
     now.graphHidden = m_graphHidden;
-    now.canvasArea = m_canvasArea;
+    now.regionShown = m_regionShown;
     if (m_shelf)
         now.landing = m_shelf->landing();
     if (m_view) {

@@ -202,8 +202,8 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
         commands.gate(QString::fromLatin1(id), uncovered);
     for (const char *id : {"run.to-here", "run.from-here"}) // the Graph's selection
         commands.gate(QString::fromLatin1(id), [&window] { return window.graphOnScreen(); });
-    // Nothing undoes a step nobody sees: where neither the Graph nor a Canvas area shows, undo and redo are on only when the step they would
-    // take is the app's own (Make app, Edit app, Remove app), which the App page and No app yet show.
+    // Nothing undoes a step nobody sees: where neither the Graph nor a Canvas area that follows a Region node shows, undo and redo are on
+    // only when the step they would take is the app's own (Make app, Edit app, Remove app), which the App page and No app yet show.
     const auto gateStep = [&window, &canvas, &commands](const char *id, bool (CanvasModel::*changesApp)() const) {
         commands.gate(QString::fromLatin1(id), [&window, &canvas, changesApp] {
             return stepsOnScreen(window.facts()) || (canvas.*changesApp)();
