@@ -48,7 +48,7 @@ struct InputBinding {
     bool optional = false; // a prompt may be empty; an app's picture or mask may be left out (its branch is then bypassed)
     // Apps (#484): the nodes bypassed when an optional picture or mask is left empty; none means the targets' own nodes.
     QStringList bypass;
-    QString fallback;      // the prompt used when it is left empty (G8)
+    QString fallback;      // the prompt used when it is left empty (G8): `fallback`, or `fallback_text` beside `fallback_targets`
     // Where the fallback goes instead of `targets` (a prompt only): Generative fill's typed words go to a Text Template's `a`, its fallback, a whole
     // instruction, to that template's `template`. Empty: the fallback goes to `targets`.
     QList<PortRef> fallbackTargets;

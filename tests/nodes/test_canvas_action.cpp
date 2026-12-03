@@ -893,18 +893,24 @@ private slots:
 
     // A fallback that goes to the wrapper's own text (Generative fill with no words, #847): the typed words go to the Text Template's `a`, and with none the
     // whole instruction is the template, so the wrapper ("Add {a} in the middle of the area...") does not touch it and the Text Encode stays linked.
-    static QJsonObject wrappedFill(const QJsonValue &fallbackTargets, const QString &fallback = "Fill in what is around.") {
+    static QJsonObject wrappedFill(const QJsonValue &fallbackTargets, const QString &fallback = "Fill in what is around.", const QJsonObject &extra = {}) {
         QJsonObject workflow = withNode(fillWorkflow(), "wrap", QJsonObject{{"type", "fugue/text-template"}, {"version", "1.0.0"},
                                                                           {"inputs", QJsonObject{{"template", "Add {a} in the middle."}, {"a", "a fern"}}}});
         workflow = withNode(workflow, "encode", QJsonObject{{"type", "fugue/text-encode"}, {"version", "1.0.0"},
                                                             {"inputs", QJsonObject{{"prompt", QJsonObject{{"from", "wrap.text"}}},
                                                                                    {"references", QJsonArray{QJsonObject{{"from", "region.image"}}}}}}});
         return withAction(workflow, [&](QJsonObject &a) {
-            QJsonObject prompt{{"role", "prompt"}, {"targets", QJsonArray{"wrap.a"}}, {"optional", true}};
+            // With targets of its own the fallback is `fallback_text` and the prompt is not marked optional (an older Fugue then still needs it);
+            // without, it is the plain optional prompt with a `fallback`, as before.
+            QJsonObject prompt{{"role", "prompt"}, {"targets", QJsonArray{"wrap.a"}}};
+            if (fallbackTargets.isUndefined())
+                prompt.insert("optional", true);
             if (!fallback.isEmpty())
-                prompt.insert("fallback", fallback);
+                prompt.insert(fallbackTargets.isUndefined() ? "fallback" : "fallback_text", fallback);
             if (!fallbackTargets.isUndefined())
                 prompt.insert("fallback_targets", fallbackTargets);
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                prompt.insert(it.key(), it.value());
             QJsonArray inputs = a.value("inputs").toArray();
             inputs.replace(0, prompt);
             a.insert("inputs", inputs);
@@ -948,9 +954,15 @@ private slots:
             QJsonValue targets;
             QString fallback;
             QString says;
+            QJsonObject extra = {};
         };
         const QList<Case> cases{
-            {QJsonArray{"wrap.template"}, QString(), "no `fallback` to put there"},
+            {QJsonArray{"wrap.template"}, QString(), "a `fallback_text` to put there together"},
+            {QJsonArray{"wrap.template"}, "   ", "a `fallback_text` to put there together"},
+            {QJsonValue(QJsonValue::Undefined), QString(), "a `fallback_text` to put there together", {{"fallback_text", "y"}}},
+            {QJsonArray{"wrap.template"}, "x", "both `fallback` and `fallback_text`", {{"fallback", "y"}}},
+            {QJsonArray{"wrap.template"}, "x", "is `optional`: leave `optional` out", {{"optional", true}}},
+            {QJsonArray{"wrap.template"}, "x", "which only a prompt takes", {{"role", "negative_prompt"}}},
             {QJsonArray{"nobody.prompt"}, "x", "fallback goes to nobody.prompt"},
             {QJsonArray{"sample.steps"}, "x", "which takes number, not text"},
             {QJsonArray{"encode"}, "x", "fallback target that is not"},
@@ -958,7 +970,7 @@ private slots:
             {QJsonValue("wrap.template"), "x", "not a list"},
         };
         for (const Case &c : cases) {
-            const Document document = load(wrappedFill(c.targets, c.fallback));
+            const Document document = load(wrappedFill(c.targets, c.fallback, c.extra));
             const Result<std::optional<Action>> parsed = actionOf(document);
             Errors errors = parsed ? Errors{} : parsed.errors();
             if (parsed) {
@@ -993,6 +1005,21 @@ private slots:
         QCOMPARE((*action)->name, QStringLiteral("Generative fill"));
         QVERIFY(!(*action)->needsPrompt()); // an empty prompt changes nothing on Klein (research G8): the action's fallback instruction fills from the surroundings
         QCOMPARE((*action)->input("prompt")->fallbackTargets.size(), 1);
+        // A released Fugue, which reads neither `fallback_text` nor `fallback_targets` (the feed sends it this file), still needs the words: it would
+        // otherwise put the instruction into the wrapper's `a` ("Add Remove the object ... in the middle of the area").
+        QJsonObject older = document->extra.value("action").toObject();
+        QJsonArray olderInputs = older.value("inputs").toArray();
+        QJsonObject olderPrompt = olderInputs.at(0).toObject();
+        QCOMPARE(olderPrompt.value("role").toString(), QStringLiteral("prompt"));
+        olderPrompt.remove("fallback_text");
+        olderPrompt.remove("fallback_targets");
+        olderInputs.replace(0, olderPrompt);
+        older.insert("inputs", olderInputs);
+        Document olderDocument = *document;
+        olderDocument.extra.insert("action", older);
+        const Result<std::optional<Action>> olderAction = actionOf(olderDocument);
+        QVERIFY(olderAction && olderAction->has_value());
+        QVERIFY((*olderAction)->needsPrompt());
         const Result<ActionGraph> graph = checkAction(**action, *document, m_registry);
         QVERIFY2(graph, qPrintable(firstMessage(graph.errors())));
         const auto &nodes = document->graph.nodes;

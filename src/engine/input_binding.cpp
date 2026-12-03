@@ -193,6 +193,22 @@ QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors
         input.label = text(object, "label", errors, what);
         input.section = text(object, "section", errors, what);
         input.fallback = text(object, "fallback", errors, what);
+        // A fallback with its own targets is `fallback_text`, a key an older Fugue does not read, so it still needs the prompt there; with `fallback`
+        // or `optional` it would take an empty one and put the instruction into `targets` (Generative fill's: "Add Remove the object ... in the middle").
+        const bool hasFallbackTargets = object.contains(QLatin1String("fallback_targets"));
+        const bool hasFallbackText = object.contains(QLatin1String("fallback_text"));
+        if (const QString fallbackText = text(object, "fallback_text", errors, what); hasFallbackText) {
+            if (!input.fallback.isEmpty())
+                errors << invalid(what + QStringLiteral(" has both `fallback` and `fallback_text`: a fallback with `fallback_targets` is `fallback_text` alone."));
+            input.fallback = fallbackText;
+        }
+        if (hasFallbackTargets != hasFallbackText || (hasFallbackText && input.fallback.trimmed().isEmpty()))
+            errors << invalid(what + QStringLiteral(" needs `fallback_targets` and a `fallback_text` to put there together."));
+        if (hasFallbackTargets && input.role != QLatin1String("prompt"))
+            errors << invalid(what + QStringLiteral(" has `fallback_targets`, which only a prompt takes."));
+        if (hasFallbackTargets && object.value(QLatin1String("optional")).toBool())
+            errors << invalid(what + QStringLiteral(" has `fallback_targets` and is `optional`: leave `optional` out. The fallback makes the prompt optional "
+                                                    "here, and an older Fugue, which does not read `fallback_text`, would run an empty prompt as it stands."));
         input.defaultValue = object.value(QLatin1String("default"));
         if (input.defaultValue.isObject() && input.defaultValue.toObject().contains(QLatin1String("from")))
             errors << invalid(what + QStringLiteral(" has a link as its default."));
@@ -278,7 +294,7 @@ QJsonObject toJson(const InputBinding &input) {
     if (input.optional)
         o.insert(QStringLiteral("optional"), true);
     if (!input.fallback.isEmpty())
-        o.insert(QStringLiteral("fallback"), input.fallback);
+        o.insert(input.fallbackTargets.isEmpty() ? QStringLiteral("fallback") : QStringLiteral("fallback_text"), input.fallback);
     if (!input.fallbackTargets.isEmpty()) {
         QJsonArray fallbackTargets;
         for (const PortRef &target : input.fallbackTargets)
@@ -369,8 +385,6 @@ Errors checkInputTargets(const BindingReader &reader, const QList<InputBinding> 
     for (const InputBinding &input : inputs) {
         if (input.fallbackTargets.isEmpty())
             continue;
-        if (input.fallback.trimmed().isEmpty())
-            errors << reader.invalid(QStringLiteral("The %1 has `fallback_targets` but no `fallback` to put there.").arg(describe(input)));
         std::optional<PortType> seen;
         for (const PortRef &target : input.targets) {
             const InputSpec *spec = nullptr;

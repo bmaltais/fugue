@@ -14,8 +14,8 @@
           "wrap.a"
         ],
         "label": "Prompt",
-        "optional": true,
-        "fallback": "Remove the object and fill in what is behind it, matching the surroundings.",
+        "optional": false,
+        "fallback_text": "Remove the object and fill in what is behind it, matching the surroundings.",
         "fallback_targets": [
           "wrap.template"
         ]
