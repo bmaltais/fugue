@@ -258,7 +258,7 @@ Rectangle {
                     glyph: "undo-2"
                     accented: false
                     enabled: root.model.undoTakes !== ""
-                    tip: qsTr("Undo the last canvas change (%1)").arg(root.keysOf("canvas-layers.undo"))
+                    tip: qsTr("Undo the last change to this canvas (%1)").arg(root.keysOf("canvas-layers.undo"))
                     onTapped: root.model.undoLast()
                 }
                 ViewButton {
@@ -267,7 +267,7 @@ Rectangle {
                     glyph: "redo-2"
                     accented: false
                     enabled: root.model.redoTakes !== ""
-                    tip: qsTr("Redo the canvas change (%1)").arg(root.keysOf("canvas-layers.redo"))
+                    tip: qsTr("Redo the change to this canvas (%1)").arg(root.keysOf("canvas-layers.redo"))
                     onTapped: root.model.redoNext()
                 }
             }

@@ -41,23 +41,34 @@ AreaView {
             content.canvasId = rows.length > 0 ? rows[0].id : ""
         // What it opened on (the newest, with none kept) is kept once its area listens.
         Qt.callLater(root.keep)
+        // The window's Edit rows over this area ask the view each time they are shown.
+        App.workspace.setCanvasEditProbe(areaId, command => root.editEnabled(command))
     }
     function keep() {
         if (content.canvasId !== "")
             areaStateEdited({canvasId: content.canvasId})
     }
-    // The window's Edit > Undo and Redo while this is the active area (Workspace::canvasEditRequested): the view's own step, as
-    // its area header's Edit menu runs it.
+    // The window's Edit > Undo, Redo, Cut, Copy and Paste while this is the active area (Workspace::canvasEditRequested): the view's own
+    // command, as its area header's Edit menu runs it, and the row is on when the view's row is. Paste is the picture's only: with just
+    // nodes on the clipboard it is off and does nothing (the view's own Ctrl+V and Edit row hand nodes to the Graph, which may be hidden).
+    function editEnabled(command) {
+        const state = content.menuState(command)
+        if (state !== undefined && !state.enabled)
+            return false
+        return command !== "canvas-view.paste-layer" || content.backend.clipboardHasPicture()
+    }
     Connections {
         target: App.workspace
         function onCanvasEditRequested(area, command) {
-            if (area !== root.areaId)
+            if (area !== root.areaId || !root.editEnabled(command))
                 return
-            const state = content.menuState(command)
-            if (state === undefined || state.enabled)
+            if (command === "canvas-view.paste-layer")
+                content.pasteLayer()
+            else
                 content.runTool(command)
         }
     }
+    Component.onDestruction: App.workspace.setCanvasEditProbe(areaId, undefined)
     Connections {
         target: content.backend
         // The workspace keeps it only when it differs from what it has.

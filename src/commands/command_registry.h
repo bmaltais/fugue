@@ -83,9 +83,10 @@ public:
     // area while the Graph, and with it the `canvas` context, is hidden.
     bool setAlsoWhen(const QString &id, Check check);
     // What choosing the command from a menu (trigger, triggerOn) does while `applies` holds: `instead` runs in place of the
-    // handler and the row is on, whatever the owner's check says. A key still runs the handler. For the window's Edit rows, which act
+    // handler, and the row is on when `enabled` says so, whatever the owner's check says (the route's own command may be off while
+    // the owner's is on, or the reverse). A key still runs the handler under the owner's check. For the window's Edit rows, which act
     // on the active area (a key acts on the view under the pointer, the `canvas-view` context's). False when the id is not registered.
-    bool setMenuRoute(const QString &id, Check applies, Handler instead);
+    bool setMenuRoute(const QString &id, Check applies, Handler instead, Check enabled);
     // A toggle's menu name follows the state of its target ("Bypass", then "Remove bypass"):
     // the check returns the English text of the name, or empty for the command's own label.
     // Translated in the "Command" context; the description (the `?` overlay) stays neutral.
@@ -227,7 +228,7 @@ private:
         std::function<QString()> labelWhen;
         QStringList keys; // effective, canonical
         QStringList userKeys; // the subset the user added
-        Check menuApplies; // setMenuRoute
+        Check menuApplies, menuEnabled; // setMenuRoute
         Handler menuInstead;
     };
     struct Edit {

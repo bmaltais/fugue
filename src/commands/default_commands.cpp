@@ -99,8 +99,8 @@ QList<Row> defaultRows() {
         {"canvas-layers.lower", QT_TRANSLATE_NOOP("Command", "Move the selected layers down"), {"Ctrl+["}, {"Drag a layer"}, "canvas-layers", "added"},
         {"canvas-layers.delete", QT_TRANSLATE_NOOP("Command", "Delete the selected layers"), {"X", "Delete"}, {}, "canvas-layers", "added"},
         {"canvas-layers.mask", QT_TRANSLATE_NOOP("Command", "Turn the layer mask off or on"), {}, {"Shift+click the mask"}, "canvas-layers", "added"},
-        {"canvas-layers.undo", QT_TRANSLATE_NOOP("Command", "Undo the last canvas change"), {"Ctrl+Z"}, {}, "canvas-layers", "added"},
-        {"canvas-layers.redo", QT_TRANSLATE_NOOP("Command", "Redo the canvas change"), {"Ctrl+Shift+Z", "Ctrl+Y"}, {}, "canvas-layers", "added"},
+        {"canvas-layers.undo", QT_TRANSLATE_NOOP("Command", "Undo the last change to this canvas"), {"Ctrl+Z"}, {}, "canvas-layers", "added"},
+        {"canvas-layers.redo", QT_TRANSLATE_NOOP("Command", "Redo the change to this canvas"), {"Ctrl+Shift+Z", "Ctrl+Y"}, {}, "canvas-layers", "added"},
         // The Canvas view's tool strip (#230): its keys while the pointer is over the view or it has the focus (Blender's
         // hover rule); Photoshop's keys (docs/ui-ergonomics.md References). Over the layers panel the panel's own win.
         {"canvas-view.tool-hand", QT_TRANSLATE_NOOP("Command", "Hand: drag the picture to pan"), {"H"}, {"Space held"}, "canvas-view", "added", QT_TRANSLATE_NOOP("Command", "Hand")},

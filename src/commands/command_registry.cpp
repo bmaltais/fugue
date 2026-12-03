@@ -134,12 +134,13 @@ bool CommandRegistry::setAlsoWhen(const QString &id, Check check) {
     return true;
 }
 
-bool CommandRegistry::setMenuRoute(const QString &id, Check applies, Handler instead) {
+bool CommandRegistry::setMenuRoute(const QString &id, Check applies, Handler instead, Check enabled) {
     const auto it = m_index.constFind(id);
     if (it == m_index.constEnd())
         return false;
     m_entries[*it].menuApplies = std::move(applies);
     m_entries[*it].menuInstead = std::move(instead);
+    m_entries[*it].menuEnabled = std::move(enabled);
     return true;
 }
 
@@ -195,7 +196,7 @@ bool CommandRegistry::isEnabled(const QString &id) const {
         return false;
     const Entry &entry = m_entries[*it];
     if (entry.handler && entryOn(entry) && menuRouted(entry))
-        return true;
+        return !entry.menuEnabled || entry.menuEnabled();
     return entry.handler && entryOn(entry) && (!entry.enabledWhen || entry.enabledWhen());
 }
 

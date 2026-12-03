@@ -446,11 +446,19 @@ private slots:
         QTRY_VERIFY(find(app.window, "canvasHeaderMenuBar"));
         const int canvasArea = app.workspace.canvasArea();
         QCOMPARE(app.workspace.active(), canvasArea);
+        // The canvas has a step to take back (a layer hidden), so the row is on; it is the view's own, so the Graph's (empty) one does not matter.
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
+        QObject *backend = area->property("view").value<QObject *>()->property("backend").value<QObject *>();
+        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
+        QVERIFY(QMetaObject::invokeMethod(backend, "setVisible", Q_ARG(QVariantList, QVariantList{0}), Q_ARG(bool, false)));
+        QTRY_VERIFY(!backend->property("layers").toList().at(0).toMap().value("visible").toBool());
         QTest::keyClick(app.window, 'E', Qt::AltModifier);
         QTRY_VERIFY(find(app.window, "menuItem-edit.undo"));
         QVERIFY(find(app.window, "menuItem-edit.undo")->isEnabled());
         QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "menuItem-edit.undo")));
         QTRY_COMPARE(asked.count(), 1);
+        QTRY_VERIFY(backend->property("layers").toList().at(0).toMap().value("visible").toBool()); // and the shared canvas is as it was
         QCOMPARE(asked.first().at(0).toInt(), canvasArea);
         QCOMPARE(asked.first().at(1).toString(), QString("canvas-view.undo"));
         // The key keeps its own owner: with the pointer nowhere over a Canvas view it is the Graph's handler.
@@ -552,6 +560,14 @@ private slots:
     // nothing to take back Undo and Redo are dimmed, though the Graph under it has a step, and with only nodes on the clipboard (no picture)
     // Paste is dimmed and a press on it changes neither the Graph nor the canvas (the hidden Graph takes no node).
     void theWindowsEditRowsOverACanvasAreaAreOnOnlyWhenItsOwnCommandIs() {
+        // A canvas of its own (the newest, so the new area opens on it): the shared one has the earlier tests' steps.
+        canvas::CanvasStore store = canvas::CanvasStore::forSession();
+        PaintDocument base(64, 64);
+        base.addLayer(LayerKind::Paint, "Base");
+        const auto made = store.create("Fresh", base, "new");
+        QVERIFY(made);
+        const QString fresh = made->id;
+        const auto removeIt = qScopeGuard([&store, fresh] { store.remove(fresh); });
         App app(load(blank));
         QVERIFY(app.open());
         const QString text = app.model.addNode("fugue/text", 0, 0); // a step the hidden Graph could take back
@@ -561,7 +577,7 @@ private slots:
         QQuickItem *area = nullptr;
         QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
         QObject *backend = area->property("view").value<QObject *>()->property("backend").value<QObject *>();
-        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
+        QTRY_COMPARE(backend->property("canvasId").toString(), fresh);
         QCOMPARE(app.workspace.active(), app.workspace.canvasArea());
         QTRY_COMPARE(backend->property("layers").toList().size(), 1);
         QCOMPARE(backend->property("undoTakes").toString(), QString()); // nothing of this canvas to take back
