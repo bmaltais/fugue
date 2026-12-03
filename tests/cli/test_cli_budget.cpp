@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "../test_paths.h"
+#include "engine/queue.h"
 #include "engine/run_folder.h"
 
 namespace {
@@ -136,6 +137,15 @@ class TestCliBudget : public QObject {
         const auto folder = fugue::RunFolder::open(runsRoot(), id);
         return folder.ok() ? folder->state().value("status").toString() : QString();
     }
+    // The status of a run that has ended and whose worker has exited, else empty: the worker still writes after run.json says the run
+    // ended (its queue entry, the file-hash memo), and init() removes those folders for the next test.
+    QString endedStatus(const QString &id) const {
+        const auto folder = fugue::RunFolder::open(runsRoot(), id);
+        if (!folder.ok())
+            return {};
+        const QJsonObject state = folder->state();
+        return fugue::isRunWorker(qint64(state.value("pid").toDouble()), id) ? QString() : state.value("status").toString();
+    }
     int runCount() const { return QDir(runsRoot()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(); }
     int jobsSent() const {
         QFile log(path("module.log"));
@@ -177,7 +187,7 @@ private slots:
         QCOMPARE(figure.value("percent").toInt(), 40);
         QCOMPARE(figure.value("state").toString(), QString("ok"));
         QVERIFY(first.warningCodes().isEmpty());
-        QTRY_COMPARE_WITH_TIMEOUT(statusOf(first.data().value("run").toString()), QString("ok"), 90000);
+        QTRY_COMPARE_WITH_TIMEOUT(endedStatus(first.data().value("run").toString()), QString("ok"), 90000);
         QCOMPARE(spendOf("Cloud").value("spent_usd").toDouble(), 0.02);
         QCOMPARE(spendOf("Cloud").value("remaining_usd").toDouble(), 0.03);
 
@@ -186,7 +196,7 @@ private slots:
         QVERIFY2(second.exitCode == 0, second.out.constData());
         QCOMPARE(second.data().value("budget").toArray().at(0).toObject().value("state").toString(), QString("near"));
         QCOMPARE(second.warningCodes(), QStringList{"budget_near"});
-        QTRY_COMPARE_WITH_TIMEOUT(statusOf(second.data().value("run").toString()), QString("ok"), 90000);
+        QTRY_COMPARE_WITH_TIMEOUT(endedStatus(second.data().value("run").toString()), QString("ok"), 90000);
 
         // A third would make it 0.06: refused before anything is made.
         const int runs = runCount(), jobs = jobsSent();
@@ -203,7 +213,7 @@ private slots:
         // The yes: it goes, and the month then holds six cents of a five cent budget.
         const Outcome past = fugue({"run", picture("c.fugue", "a third dot"), "--allow-remote", "Cloud", "--over-budget", "Cloud", "--json"});
         QVERIFY2(past.exitCode == 0, past.out.constData());
-        QTRY_COMPARE_WITH_TIMEOUT(statusOf(past.data().value("run").toString()), QString("ok"), 90000);
+        QTRY_COMPARE_WITH_TIMEOUT(endedStatus(past.data().value("run").toString()), QString("ok"), 90000);
         QCOMPARE(spendOf("Cloud").value("spent_usd").toDouble(), 0.06);
         QCOMPARE(spendOf("Cloud").value("remaining_usd").toDouble(), 0.0);
         // And the next without the flag is refused again: the yes was for that run.
@@ -217,7 +227,7 @@ private slots:
             const Outcome run = fugue({"run", picture("n.fugue", prompt), "--allow-remote", "Cloud", "--json"});
             QVERIFY2(run.exitCode == 0, run.out.constData());
             QVERIFY(!run.data().contains("budget"));
-            QTRY_COMPARE_WITH_TIMEOUT(statusOf(run.data().value("run").toString()), QString("ok"), 90000);
+            QTRY_COMPARE_WITH_TIMEOUT(endedStatus(run.data().value("run").toString()), QString("ok"), 90000);
         }
         const QJsonObject spend = spendOf("Cloud");
         QCOMPARE(spend.value("spent_usd").toDouble(), 0.06);
@@ -236,7 +246,7 @@ private slots:
         QCOMPARE(jobsSent(), 0);
         const Outcome sent = fugue({"run", flow, "--allow-remote", "Cloud", "--over-budget", "Cloud", "--json"});
         QVERIFY2(sent.exitCode == 0, sent.out.constData());
-        QTRY_COMPARE_WITH_TIMEOUT(statusOf(sent.data().value("run").toString()), QString("ok"), 90000);
+        QTRY_COMPARE_WITH_TIMEOUT(endedStatus(sent.data().value("run").toString()), QString("ok"), 90000);
         QCOMPARE(spendOf("Cloud").value("unknown_jobs").toInt(), 1);
         QCOMPARE(spendOf("Cloud").value("spent_usd").toDouble(), 0.0);
     }
@@ -267,8 +277,8 @@ private slots:
         const Outcome third = fugue({"run", picture("c.fugue", "third"), "--allow-remote", "Cloud", "--json"});
         QCOMPARE(third.firstCode(), QString("budget_exceeded"));
         QVERIFY(QFile::remove(path("hold"))); // the job ends
-        QTRY_COMPARE_WITH_TIMEOUT(statusOf(first), QString("ok"), 90000);
-        QTRY_COMPARE_WITH_TIMEOUT(statusOf(second), QString("failed"), 90000);
+        QTRY_COMPARE_WITH_TIMEOUT(endedStatus(first), QString("ok"), 90000);
+        QTRY_COMPARE_WITH_TIMEOUT(endedStatus(second), QString("failed"), 90000);
         QCOMPARE(jobsSent(), 1); // the second sent nothing
         const QJsonObject state = fugue::RunFolder::open(runsRoot(), second)->state();
         QCOMPARE(state.value("errors").toArray().at(0).toObject().value("code").toString(), QString("budget_exceeded"));
@@ -306,7 +316,7 @@ private slots:
         installCloud(QString());
         const Outcome free = fugue({"run", picture("b.fugue", "a dot"), "--allow-remote", "Cloud", "--json"});
         QVERIFY2(free.exitCode == 0, free.out.constData());
-        QTRY_COMPARE_WITH_TIMEOUT(statusOf(free.data().value("run").toString()), QString("ok"), 90000);
+        QTRY_COMPARE_WITH_TIMEOUT(endedStatus(free.data().value("run").toString()), QString("ok"), 90000);
     }
 
     // A budget in providers.json that cannot be one ("five") is no budget, and says so: a warning when providers are registered, and an invalid budget
@@ -320,7 +330,7 @@ private slots:
         QVERIFY2(fugue({"provider", "list"}).out.contains("budget invalid"), "provider list says it");
         const Outcome run = fugue({"run", picture("a.fugue", "a dot"), "--allow-remote", "Cloud", "--json"});
         QVERIFY2(run.exitCode == 0, run.out.constData());
-        QTRY_COMPARE_WITH_TIMEOUT(statusOf(run.data().value("run").toString()), QString("ok"), 90000);
+        QTRY_COMPARE_WITH_TIMEOUT(endedStatus(run.data().value("run").toString()), QString("ok"), 90000);
         const QJsonObject state = fugue::RunFolder::open(runsRoot(), run.data().value("run").toString())->state(); // the worker registers the providers, and says it
         QStringList codes;
         for (const QJsonValue &error : state.value("errors").toArray())
