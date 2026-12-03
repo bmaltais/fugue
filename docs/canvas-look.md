@@ -34,7 +34,9 @@ contrast table from the installed themes, so the three cannot drift apart.
    node, header and body, as ComfyUI's node colors do (#72), gently enough that text, labels and
    the type colors still read.
 3. **One elevation order:** canvas, frame, node, selected node, popup. Dark themes lift a surface
-   with a lighter fill; light themes with a white card and a soft shadow.
+   with a lighter fill; light themes with a white card and a soft shadow. With no Omarchy theme the
+   look takes Theme's own palette, light unless the system says dark (`Theme::fallbackPalette`);
+   both are held to the same contrast checks as every shipped theme.
 4. **Round corners by default, any radius holds.** Corners are 8 px unless the corner radius
    setting (General page) says otherwise: 0 to 16 px, or "Follow Omarchy" (Hyprland's rounding, 0
    on Omarchy's default). Every radius is a function of `r`, and nested radii follow

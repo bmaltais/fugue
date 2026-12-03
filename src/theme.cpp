@@ -4,23 +4,34 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStyleHints>
 
 namespace {
 
-// Without Omarchy: a dark surface and Omarchy's fallback yellow.
-const QHash<QString, QColor> &fallbackColors() {
-    static const QHash<QString, QColor> colors{
+// Without Omarchy the palette follows the system's color scheme: a dark surface with Omarchy's fallback yellow, or
+// (light, and also when the system says nothing) Omarchy's Catppuccin Latte with its blue as the accent, since a
+// yellow accent does not read on a light surface (2026-12-02, AppImage catalog review of test13).
+const QHash<QString, QColor> &fallbackColors(bool light = false) {
+    static const QHash<QString, QColor> dark{
         {"accent", QColor("#FFD60A")},  {"background", QColor("#0e0e10")}, {"foreground", QColor("#e6e6e9")},
         {"selection", QColor("#3a3a40")}, {"muted", QColor("#5c5c66")},    {"red", QColor("#f7768e")},
         {"green", QColor("#9ece6a")},   {"yellow", QColor("#e0af68")},     {"orange", QColor("#ff9e64")},
         {"blue", QColor("#7aa2f7")},    {"magenta", QColor("#bb9af7")},    {"cyan", QColor("#7dcfff")},
     };
-    return colors;
+    static const QHash<QString, QColor> bright{
+        {"accent", QColor("#1e66f5")},  {"background", QColor("#eff1f5")}, {"foreground", QColor("#4c4f69")},
+        {"selection", QColor("#ccd0da")}, {"muted", QColor("#acb0be")},   {"red", QColor("#d20f39")},
+        {"green", QColor("#40a02b")},   {"yellow", QColor("#df8e1d")},     {"orange", QColor("#d84e2b")},
+        {"blue", QColor("#1e66f5")},    {"magenta", QColor("#ea76cb")},    {"cyan", QColor("#179299")},
+    };
+    return light ? bright : dark;
 }
+
 
 // Older and hand-made themes name some colors differently. Each key takes the
 // first of its other names the theme has, in the order omarchy-theme-color
@@ -55,6 +66,11 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, armed);
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, armed);
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
+    // The fallback palette follows the system's scheme live; an Omarchy theme ignores it (reload decides).
+    if (qGuiApp) {
+        m_scheme = QGuiApplication::styleHints()->colorScheme();
+        connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Theme::setSystemScheme);
+    }
 
     // Corners follow Hyprland's effective rounding, which themes and personal
     // overrides can both set, so ask hyprctl rather than reading its config.
@@ -186,6 +202,15 @@ Theme::Palette Theme::readThemeColors(const QString &path) {
     return palette;
 }
 
+void Theme::setSystemScheme(Qt::ColorScheme scheme) {
+    if (scheme == m_scheme)
+        return;
+    m_scheme = scheme;
+    reload();
+}
+
+Theme::Palette Theme::fallbackPalette(bool light) { return {fallbackColors(light), light}; }
+
 int Theme::readTextSize(const QString &path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
@@ -208,12 +233,14 @@ int Theme::readTextSize(const QString &path) {
 QColor Theme::color(const QString &key) const {
     if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
         return *it;
-    return fallbackColors().value(key, fallbackColors().value("foreground"));
+    const auto &fallback = fallbackColors(m_fallbackLight);
+    return fallback.value(key, fallback.value("foreground"));
 }
 
 QVariantMap Theme::colors() const {
     QVariantMap colors;
-    for (auto it = fallbackColors().begin(); it != fallbackColors().end(); ++it)
+    const auto &fallback = fallbackColors(m_fallbackLight);
+    for (auto it = fallback.begin(); it != fallback.end(); ++it)
         colors.insert(it.key(), it.value());
     for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
         colors.insert(it.key(), it.value());
@@ -259,11 +286,16 @@ void Theme::reload() {
     m_textSize = textSize;
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
-    const bool light = palette.colors.isEmpty() ? false : palette.light;
+    // With no Omarchy theme the system's scheme picks the fallback; a theme, however partial, keeps the dark fallback
+    // under its own colors and says itself whether it is light.
+    // Dark only when the system says dark: no desktop (Unknown) reads as light, as the catalog's test system expects.
+    const bool fallbackLight = palette.colors.isEmpty() && m_scheme != Qt::ColorScheme::Dark;
+    const bool light = palette.colors.isEmpty() ? fallbackLight : palette.light;
     const bool first = m_look->tokens().canvas == QColor();
-    if (palette.colors != m_colors || light != m_light || sizeChanged || first) {
+    if (palette.colors != m_colors || light != m_light || fallbackLight != m_fallbackLight || sizeChanged || first) {
         m_colors = palette.colors;
         m_light = light;
+        m_fallbackLight = fallbackLight;
         refreshLook();
         emit changed();
     }

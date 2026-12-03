@@ -59,7 +59,8 @@ inline fugue::Document load(const QByteArray &json) {
 }
 
 // An Omarchy theme for the window: a shipped theme's palette by name (empty: Theme's
-// fallbacks) and Hyprland's rounding (negative: none, as without Hyprland). The canvas draws
+// fallbacks, the dark ones: App tells the Theme the system is dark, so the pixels the tests measure do not depend on what the
+// host's platform says; the light fallback has its own tests in fugue_tests.cpp) and Hyprland's rounding (negative: none, as without Hyprland). The canvas draws
 // with that rounding too, written as the old corner_radius setting, which migrates to the Corners slider (none: the default).
 struct Look {
     QString theme;
@@ -181,6 +182,7 @@ struct App {
     explicit App(const fugue::Document &document, const std::function<void(fugue::Registry &)> &addTypes = {},
                  const Look &look = {})
         : hyprctl(prepareLook(dir, look)), theme(dir.path(), nullptr, hyprctl) {
+        theme.setSystemScheme(Qt::ColorScheme::Dark);
         const auto fill = [addTypes](fugue::Registry &into) {
             fugue::nodes::addBuiltinNodeTypes(into);
             if (addTypes)
