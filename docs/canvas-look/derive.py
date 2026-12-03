@@ -253,8 +253,8 @@ def tokens(colors, light):
     # A tint steps down until the title on it still reads at 4.5:1.
     for role in ("muted", "blue", "green", "magenta", "orange"):
         rc = t["label"] if role == "muted" else colors[role]
-        t[f"frame-{role}"] = mix(t["canvas"], rc, 0.12 if light else 0.10)
-        t[f"frame-{role}-edge"] = mix(t["canvas"], rc, 0.35)
+        t[f"frame-{role}"] = mix(t["canvas"], rc, 0.07 if light else 0.10)
+        t[f"frame-{role}-edge"] = mix(t["canvas"], rc, 0.28 if light else 0.35)
         for k in (0.5, 0.6, 0.7, 0.8, 0.9, 1.0):
             t[f"frame-{role}-title"] = mix(rc, fg, k)
             if contrast(t[f"frame-{role}-title"], t[f"frame-{role}"]) >= 4.5:
