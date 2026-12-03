@@ -44,6 +44,9 @@ CanvasViewModel::CanvasViewModel(QObject *parent) : CanvasHistory(parent) {
     m_settle.setInterval(120);
     connect(&m_settle, &QTimer::timeout, this, &CanvasViewModel::refresh);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_settle.start(); });
+    // The session's store is watched from the start: a view given no store and no canvas (a new Canvas area) is never
+    // reloaded, and would never hear of a canvas made elsewhere. A store set later is watched instead (reload).
+    watch();
     // The strokes of a mask, batched: one revision once the brush has rested this long (#230).
     m_maskIdle.setSingleShot(true);
     m_maskIdle.setInterval(400);
@@ -71,11 +74,12 @@ void CanvasViewModel::watch() {
                 if (QDir(base + QLatin1Char('/') + canvasId() + sub).exists())
                     want << base + QLatin1Char('/') + canvasId() + sub;
     } else {
-        QDir above(store().root());
-        while (!above.exists() && above.cdUp()) {
-        }
-        if (above.exists())
-            want << above.path();
+        // The nearest folder that is there, however far up (QDir::cdUp stops at a parent that is not).
+        QString above = store().root();
+        while (!QFileInfo(above).isDir() && QFileInfo(above).path() != above)
+            above = QFileInfo(above).path();
+        if (QFileInfo(above).isDir())
+            want << above;
     }
     const QStringList have = m_watcher.directories();
     for (const QString &path : have)
