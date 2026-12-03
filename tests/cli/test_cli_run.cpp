@@ -288,7 +288,7 @@ private slots:
         QCOMPARE(result.data().value("status").toString(), QString("ok"));
         QCOMPARE(result.data().value("outputs").toObject().value("b").toObject().value("text").toString(),
                  QString("hello"));
-        QTRY_VERIFY_WITH_TIMEOUT(queued().isEmpty(), 10000); // the worker removed its entry
+        QVERIFY(queued().isEmpty()); // --follow ends with the worker: its entry is gone
     }
 
     void runWaitStreamsEventsAndExitsZero() {
@@ -298,6 +298,7 @@ private slots:
         QCOMPARE(lines.first().value("event").toString(), QString("run.queued"));
         QCOMPARE(lines.last().value("event").toString(), QString("run.done"));
         QCOMPARE(lines.last().value("status").toString(), QString("ok"));
+        QVERIFY(queued().isEmpty()); // --wait ends with the worker, whose last writes come after run.done: its entry is gone
     }
 
     void runWaitExitsOneWhenARunFails() {

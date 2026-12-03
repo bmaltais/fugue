@@ -144,6 +144,18 @@ void setRunWaitingTimingForTest(int announceAfterMs, int announceUnnamedAfterMs)
     g_announceUnnamedAfterMs = announceUnnamedAfterMs > 0 ? announceUnnamedAfterMs : 5000;
 }
 
+namespace {
+// The run has ended, but its worker still makes its last writes after run.done: the file-hash memo, its queue entry, an eviction of the
+// result store. Whoever waits for the run's end waits for those too, so what it does next (another run, a `cache clear`, removing the
+// folders) meets nothing still being written. A run that never had a worker has no pid, and a reused pid is no worker of this run.
+RunStatus afterWorker(const RunFolder &folder, RunStatus status) {
+    const qint64 pid = qint64(folder.state().value("pid").toDouble());
+    while (isRunWorker(pid, folder.id()))
+        QThread::msleep(20);
+    return status;
+}
+} // namespace
+
 RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaiting) {
     QElapsedTimer waited;
     waited.start();
@@ -161,12 +173,12 @@ RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaitin
         text.show();
         for (auto it = events.crbegin(); it != events.crend(); ++it)
             if (it->value("event").toString() == "run.done")
-                return parseRunStatus(it->value("status").toString());
+                return afterWorker(folder, parseRunStatus(it->value("status").toString()));
         const RunStatus state = parseRunStatus(folder.state().value("status").toString());
         // run.json is written just before run.done, so the event is given a moment to
         // arrive; after that its writer is gone and the state is the answer.
         if (isTerminal(state) && ++settling > 20)
-            return state;
+            return afterWorker(folder, state);
         // A worker that died leaves no run.done (9.8): twice a second, look for runs
         // whose worker is gone and end them, this one included.
         if (pass % 10 == 0) {
