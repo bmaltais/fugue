@@ -452,10 +452,10 @@ QList<MissingModel> ModelLibrary::missing(const Document &document, FileHashes &
 
 QJsonObject companionTokenizer(const QString &diffusionFile) {
     const std::optional<ModelShape> shape = diffusionFile.isEmpty() ? std::nullopt : ModelShapes::shared().of(diffusionFile);
-    if (!shape || !shape->needsQwen35Tokenizer)
+    if (!shape || shape->tokenizerId.isEmpty())
         return {};
     const ModelCatalog catalog = ModelCatalog::load();
-    const CatalogModel *entry = catalog.find(QStringLiteral("qwen3.5-tokenizer"));
+    const CatalogModel *entry = catalog.find(shape->tokenizerId);
     return entry ? entry->handle() : QJsonObject();
 }
 
@@ -521,7 +521,8 @@ QJsonArray withCompanions(const QJsonArray &models, const ModelLibrary &library,
             continue;
         listed.insert(tokenizer.value(QStringLiteral("hash")).toString());
         const ModelCatalog catalog = ModelCatalog::load(); // kept: `known` points into it
-        if (const CatalogModel *known = catalog.find(QStringLiteral("qwen3.5-tokenizer"))) {
+        const std::optional<ModelShape> shape = ModelShapes::shared().of(found.value());
+        if (const CatalogModel *known = shape ? catalog.find(shape->tokenizerId) : nullptr) {
             tokenizer.insert(QStringLiteral("source"), known->url);
             tokenizer.insert(QStringLiteral("size"), double(known->size));
         }

@@ -41,13 +41,17 @@ Error hostError(const QJsonObject &error, const ProviderInstance &instance) {
     const QString message = error.value("message").toString(QStringLiteral("The provider failed."));
     if (const QString capability = refusedCapability(message); !capability.isEmpty())
         return helperLacksCapability(capability, instance.name, instance.type);
-    // MOSS Image's tokenizer is a file the host's engine reads (#544): without it the engine says to pass one on its command line,
-    // which is not something a person here can do. The host's tokenizers folder is where it goes.
+    // MOSS Image's and Ming-Image's tokenizer is a file the host's engine reads (#544): without it the engine says to pass one on its
+    // command line, which is not something a person here can do. The host's tokenizers folder is where it goes.
     if (message.contains(QLatin1String("--tokenizer")) || message.contains(QLatin1String("qwen3.5_tokenizer")) ||
-        (message.contains(QLatin1String("requires")) && message.contains(QLatin1String("tokenizer"), Qt::CaseInsensitive)))
+        (message.contains(QLatin1String("requires")) && message.contains(QLatin1String("tokenizer"), Qt::CaseInsensitive))) {
+        const bool ling = message.contains(QLatin1String("Ling"));
+        const QString file = ling ? QStringLiteral("ming_image_ling_tokenizer.json") : QStringLiteral("qwen3.5_tokenizer.json");
         return makeError(QStringLiteral("model_missing"),
-                         QStringLiteral("The paired host has no Qwen3.5 tokenizer (qwen3.5_tokenizer.json), which MOSS Image reads."),
-                         QStringLiteral("Put qwen3.5_tokenizer.json in the tokenizers folder of the paired host (Get ready here downloads it to this machine only)."));
+                         QStringLiteral("The paired host has no %1 tokenizer (%2), which %3 reads.")
+                             .arg(ling ? QStringLiteral("Ling") : QStringLiteral("Qwen3.5"), file, ling ? QStringLiteral("Ming-Image") : QStringLiteral("MOSS Image")),
+                         QStringLiteral("Put %1 in the tokenizers folder of the paired host (Get ready here downloads it to this machine only).").arg(file));
+    }
     // These keep their codes (8.5, 8.8, 9.5); everything else the host says is about this job's work.
     if (code == QLatin1String("out_of_memory") || code == QLatin1String("cancelled") ||
         code == QLatin1String("model_missing") || code == QLatin1String("not_found") || // not_found: a host too old for an operation

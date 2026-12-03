@@ -108,12 +108,13 @@ struct ModelShape {
     // A transformer diffusion model's block width (its image projection's output), or the width
     // most of a LoRA's layers take; nothing when not told.
     std::optional<int> hidden;
-    // A language model text encoder's family ("qwen3", "qwen3.5", "qwen2.5"), or the one a
+    // A language model text encoder's family ("qwen3", "qwen3.5", "qwen2.5", "ling"), or the one a
     // diffusion model reads; empty when not known.
     QString llmFamily;
-    // MOSS-Image: the engine takes the official Qwen3.5 tokenizer.json as a file of its own (the
-    // tokenizer context option), which no model file carries.
-    bool needsQwen35Tokenizer = false;
+    // The catalog id of the tokenizer.json the engine takes as a file of its own (the `tokenizer` context option) because no model
+    // file carries it: MOSS-Image's official Qwen3.5 one ("qwen3.5-tokenizer"), Ming-Image's Ling one ("ming-ling-tokenizer").
+    // Empty for a model that reads none.
+    QString tokenizerId;
     // The quantization stable-diffusion.cpp has no kernels for that the file is in ("ComfyUI
     // nvfp4 quantization", "GPTQ"); empty when it can load it.
     QString unloadable;

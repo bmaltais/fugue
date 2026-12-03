@@ -28,6 +28,7 @@
 #include "engine/file_hashes.h"
 #include "engine/hash.h"
 #include "engine/media.h"
+#include "engine/model_catalog.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
 #include "engine/registry.h"
@@ -1110,6 +1111,77 @@ private slots:
         QVERIFY2(request, request ? "" : qPrintable(request.error().message));
         QCOMPARE(request->params.value("context").toObject().value("tokenizer").toString(),
                  Bench::modelPath("tokenizers/qwen3.5_tokenizer.json"));
+    }
+
+    // Ming-Image: a Lumina2 transformer with no pad tokens reads the Ling-mini encoder (a language model with a connector, 2560 wide
+    // at its proj_out) through the Ling tokenizer.json, which no model file holds.
+    QJsonObject ming(Bench &bench, bool lingEncoder) {
+        const QByteArray dit = safetensors({{"cap_embedder.0.weight", QJsonArray{2560}},
+                                            {"cap_embedder.1.weight", QJsonArray{3840, 2560}},
+                                            {"noise_refiner.0.attention_norm1.weight", QJsonArray{3840}},
+                                            {"x_embedder.weight", QJsonArray{3840, 64}}});
+        const QByteArray ling = safetensors({{"thinker.embed_tokens.weight", QJsonArray{157184, 2048}},
+                                             {"thinker.layers.0.attention.dense.weight", QJsonArray{2048, 2048}},
+                                             {"connector.layers.0.self_attn.q_proj.weight", QJsonArray{1536, 1536}},
+                                             {"proj_out.weight", QJsonArray{2560, 1536}}});
+        const QByteArray qwen3 = safetensors({{"model.embed_tokens.weight", QJsonArray{151936, 2560}},
+                                              {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}}});
+        return QJsonObject{{"diffusion_model", bench.model("fugue/diffusion-model", "diffusion_models/ming.safetensors", dit)},
+                           {"text_encoder", bench.model("fugue/text-encoder", "text_encoders/enc.safetensors", lingEncoder ? ling : qwen3)},
+                           {"vae", bench.model("fugue/vae", "vae/ming-vae.safetensors", safetensors({{"decoder.conv1.weight", QJsonArray{384, 16, 3, 3, 3}}}))}};
+    }
+
+    void mingWithAQwen3EncoderIsRefusedBeforeTheHelper() {
+        Bench bench;
+        const Result<JobRequest> request =
+            bench.request(kTextEncode, {{"model", Value(bench.loaded(ming(bench, false)))}, {"prompt", Value("a poster")}});
+        QVERIFY(!request);
+        QCOMPARE(request.error().code, QStringLiteral("model_mismatch"));
+        QVERIFY2(request.error().message.contains("the model reads"), qPrintable(request.error().message));
+    }
+
+    void mingWithoutATokenizerSaysWhereToGetIt() {
+        Bench bench;
+        QFile::remove(Bench::modelPath("tokenizers/ming_image_ling_tokenizer.json"));
+        const Result<JobRequest> request =
+            bench.request(kTextEncode, {{"model", Value(bench.loaded(ming(bench, true)))}, {"prompt", Value("a poster")}});
+        QVERIFY(!request);
+        QCOMPARE(request.error().code, QStringLiteral("model_missing"));
+        QVERIFY2(request.error().message.contains("ming_image_ling_tokenizer.json"), qPrintable(request.error().message));
+        QVERIFY2(request.error().hint.contains("Get ready"), qPrintable(request.error().hint));
+    }
+
+    void mingIsGivenTheLingTokenizerFromTheCatalogByItsHash() {
+        Bench bench;
+        const QScopeGuard cleanup([] { QFile::remove(Bench::modelPath("tokenizers/ming_image_ling_tokenizer.json")); });
+        // The catalog's own entry names the file and its sha256; a file of other bytes is not it, so the hash the catalog holds is the test.
+        const ModelCatalog catalog = ModelCatalog::load();
+        const CatalogModel *entry = catalog.find("ming-ling-tokenizer");
+        QVERIFY(entry);
+        QCOMPARE(entry->resource, QStringLiteral("fugue/tokenizer"));
+        QCOMPARE(entry->file, QStringLiteral("ming_image_ling_tokenizer.json"));
+        QCOMPARE(entry->size, qint64(12210709));
+        QCOMPARE(entry->license, QStringLiteral("MIT"));
+        // A person's entry of the same id replaces Fugue's: here, the file this test put in the folder.
+        const QByteArray bytes = "{\"version\": \"1.0\"}";
+        bench.model("fugue/tokenizer", "tokenizers/ming_image_ling_tokenizer.json", bytes);
+        QDir().mkpath(dataDir() + "/catalog");
+        const QScopeGuard catalogGuard([] { QFile::remove(dataDir() + "/catalog/test.json"); });
+        writeFile(dataDir() + "/catalog/test.json",
+                  QJsonDocument(QJsonObject{{"catalog", 1},
+                                            {"models", QJsonArray{QJsonObject{{"id", "ming-ling-tokenizer"},
+                                                                              {"resource", "fugue/tokenizer"},
+                                                                              {"title", "Ling tokenizer"},
+                                                                              {"file", "ming_image_ling_tokenizer.json"},
+                                                                              {"url", "https://example.com/tokenizer.json"},
+                                                                              {"size", bytes.size()},
+                                                                              {"sha256", QString(sha256(bytes)).remove("sha256:")}}}}})
+                      .toJson());
+        const Result<JobRequest> request =
+            bench.request(kTextEncode, {{"model", Value(bench.loaded(ming(bench, true)))}, {"prompt", Value("a poster")}});
+        QVERIFY2(request, request ? "" : qPrintable(request.error().message));
+        QCOMPARE(request->params.value("context").toObject().value("tokenizer").toString(),
+                 Bench::modelPath("tokenizers/ming_image_ling_tokenizer.json"));
     }
 
     // Z-Image's header (cap_embedder) and FLUX.2 Klein's (txt_in, no vector_in): models that read no tokenizer file.

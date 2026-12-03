@@ -304,6 +304,14 @@ QString textEncoderKey(const QJsonObject &encoder, const ModelLibrary &library, 
     return found ? encoderKeyOf(found.value()) : QStringLiteral("llm_path");
 }
 
+// The catalog's tokenizer a handle names (by its file name), or none.
+const CatalogModel *catalogTokenizer(const ModelCatalog &catalog, const QJsonObject &handle) {
+    for (const CatalogModel &model : catalog.all())
+        if (model.resource == QLatin1String("fugue/tokenizer") && model.file == handle.value(QStringLiteral("name")).toString())
+            return &model;
+    return nullptr;
+}
+
 // The tokenizer the engine is given, found on this machine: the companion of a model that reads the Qwen3.5 tokenizer
 // (#544), the one Load Models put in the model or, for a model made before that, the catalog's. A model that reads none is
 // given none. model_missing with the way to get it (Get ready) when it is not here; input_invalid for a path the engine
@@ -320,11 +328,11 @@ std::optional<Error> addTokenizer(QJsonObject &context, const QJsonObject &deriv
     const Result<QString> found = library.resolve(handle, hashes);
     if (!found) {
         const ModelCatalog catalog = ModelCatalog::load(); // kept: `entry` points into it
-        const CatalogModel *entry = catalog.find(QStringLiteral("qwen3.5-tokenizer"));
-        if (entry && entry->file == handle.value(QStringLiteral("name")).toString())
+        const CatalogModel *entry = catalogTokenizer(catalog, handle);
+        if (entry)
             return makeError(QStringLiteral("model_missing"),
-                             QStringLiteral("The MOSS Image model from Load Models reads the official Qwen3.5 tokenizer (%1, %2), and it is not in your tokenizers folder.")
-                                 .arg(entry->file, licenseLine(*entry)),
+                             QStringLiteral("The model from Load Models reads the official %1 (%2, %3), and it is not in your tokenizers folder.")
+                                 .arg(entry->title, entry->file, licenseLine(*entry)),
                              QStringLiteral("Click Get ready at the top of the workflow to download it."));
         return found.error();
     }
@@ -831,7 +839,7 @@ public:
             if (!found) {
                 Error missing = found.error();
                 missing.input = QStringLiteral("diffusion_model");
-                missing.message = QStringLiteral("MOSS Image reads the official Qwen3.5 tokenizer (%1), and it is not in your tokenizers folder.")
+                missing.message = QStringLiteral("The diffusion model reads an official tokenizer (%1), and it is not in your tokenizers folder.")
                                       .arg(tokenizer.value(QStringLiteral("name")).toString());
                 missing.hint = QStringLiteral("Click Get ready at the top of the workflow to download it.");
                 return {missing};

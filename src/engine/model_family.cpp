@@ -30,6 +30,7 @@ const QList<Rule> &rules() {
         // Krea 2 (#684), Turbo and Raw: one architecture, so one family; the files are told apart by their stem.
         {image, QStringLiteral("Krea 2"), re(QStringLiteral("krea[-_ ]?2"))},
         {image, QStringLiteral("Z-Image"), re(QStringLiteral("z[-_]?image"))},
+        {image, QStringLiteral("Ming-Image"), re(QStringLiteral("ming[-_]?image"))},
         {image, QStringLiteral("Qwen-Image"), re(QStringLiteral("qwen[-_]?image"))},
         // MiniMax H3: the image model (text to image and reference edits) above the video one, whose pattern also matches it.
         {image, QStringLiteral("MiniMax H3 Image"), re(QStringLiteral("minimax[-_]?h3[-_]?image|p[-_]?h3[-_]?image"))},
@@ -90,6 +91,7 @@ QString engineFamilyName(const QString &engineName) {
         add(QStringLiteral("Wan 2.2"), {QStringLiteral("Wan 2.2 I2V"), QStringLiteral("Wan 2.2 TI2V"), QStringLiteral("Wan 2.2 S2V")});
         add(QStringLiteral("Qwen-Image"), {QStringLiteral("Qwen Image"), QStringLiteral("Qwen Image Layered"), QStringLiteral("Qwen Image 2.1")});
         add(QStringLiteral("Z-Image"), {QStringLiteral("Z-Image"), QStringLiteral("Z-Image L2P")});
+        add(QStringLiteral("Ming-Image"), {QStringLiteral("Ming-Image")});
         add(QStringLiteral("Krea 2"), {QStringLiteral("Krea2")});
         add(QStringLiteral("MiniMax H3 Image"), {QStringLiteral("MiniMax-H3-Image"), QStringLiteral("P-H3-Image")});
         add(QStringLiteral("MiniMax H3"), {QStringLiteral("MiniMax-H3")});
