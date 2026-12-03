@@ -5,6 +5,7 @@ fugue-[0-9]*-x86_64.pkg.tar.zst
 fugue-[0-9]*-aarch64.pkg.tar.zst
 # appimage.yml
 Fugue-*-x86_64.AppImage
+Fugue-*-x86_64.AppImage.zsync
 # helper-tarballs.yml
 fugue-helper-cuda-x86_64-linux.tar.zst
 fugue-helper-vulkan-x86_64-linux.tar.zst

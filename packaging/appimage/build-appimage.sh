@@ -6,7 +6,9 @@
 # QT_ROOT is a Qt 6.12 (or newer) with qtmultimedia, qtimageformats and qtshadertools; the workflow
 # (.github/workflows/appimage.yml) installs it with aqtinstall in an Ubuntu 22.04 container, the oldest glibc
 # that Qt 6.12 supports. Needs cmake, ninja or make, a C++17 compiler, libvips 8.15+ (found by pkg-config) and libarchive headers, the Vulkan
-# loader headers, zlib and patchelf; curl and sha256sum for the tools below.
+# loader headers, zlib and patchelf; curl and sha256sum for the tools below; zsyncmake (the `zsync` package) for the .zsync file.
+#
+# The output is Fugue-<version>-x86_64.AppImage, its .zsync (what AppImageUpdate reads, docs/appimage.md) and a .sha256 of each.
 #
 # Third-party tools are downloaded once into $WORK/tools and checked against the sha256 below. Set
 # LINUXDEPLOY, LINUXDEPLOY_PLUGIN_QT, APPIMAGETOOL and APPIMAGE_RUNTIME to use copies you already trust.
@@ -53,6 +55,7 @@ fetch() { # fetch URL SHA256 FILE: reuse FILE when it already matches
   chmod +x "$file"
 }
 mkdir -p "$work/tools" "$out"
+out=$(cd "$out" && pwd) # zsyncmake writes its file to the working folder, so the pack step below runs in $out
 linuxdeploy=${LINUXDEPLOY:-$work/tools/linuxdeploy-x86_64.AppImage}
 ldqt=${LINUXDEPLOY_PLUGIN_QT:-$work/tools/linuxdeploy-plugin-qt-x86_64.AppImage}
 appimagetool=${APPIMAGETOOL:-$work/tools/appimagetool-x86_64.AppImage}
@@ -67,6 +70,9 @@ ln -sf "$ldqt" "$work/plugins/linuxdeploy-plugin-qt"
 
 # The containers have no FUSE: every AppImage tool unpacks itself and runs from there.
 export APPIMAGE_EXTRACT_AND_RUN=1
+
+# appimagetool makes the .zsync only when zsyncmake is installed, and otherwise just says "skipping": say so here instead.
+command -v zsyncmake >/dev/null || die "zsyncmake is needed for the .zsync file (apt: zsync)"
 
 # --- the version, as the package computes it (packaging/PKGBUILD pkgver) --------------------------------------
 # A container runs as another user than the checkout's owner: git refuses it ("dubious ownership") and prints nothing.
@@ -98,7 +104,7 @@ cxxflags="-include gio/gio.h $(pkg-config --cflags gio-2.0)"
 generator=(); command -v ninja >/dev/null && generator=(-G Ninja)
 # A release only when the checkout is exactly a v* tag (spec 8.12: the RunPod default image).
 release_build=OFF
-if git -C "$root" describe --exact-match --tags --match 'v*' >/dev/null 2>&1; then release_build=ON; fi
+if tag=$(git -C "$root" describe --exact-match --tags --match 'v*' 2>/dev/null); then release_build=ON; fi
 cmake -S "$root" -B "$work/build" "${generator[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_CXX_FLAGS="$cxxflags" \
   -DCMAKE_INSTALL_PREFIX=/usr -DFUGUE_RELEASE_BUILD="$release_build" >/dev/null
 cmake --build "$work/build" --target fugue --parallel "$(nproc)"
@@ -200,8 +206,18 @@ grep -aq "$vips_version" "$appdir/usr/lib/libvips.so.42" || die "the AppDir's li
 desktop-file-validate "$appdir/usr/share/applications/fugue.desktop" 2>/dev/null || say "desktop-file-validate is not installed or complains: not fatal"
 
 # --- pack ------------------------------------------------------------------------------------------------------------
-rm -f "$out/$file"
-ARCH=$arch "$appimagetool" --no-appstream --runtime-file "$runtime" "$appdir" "$out/$file"
+# Update information (docs/appimage.md, "Updates"): AppImageUpdate reads the .zsync at this fixed address, the copy of the newest
+# release's .zsync that the release job puts on the `appimage-latest` pre-release. Not the `gh-releases-zsync` form: its
+# `latest-pre` takes the first pre-release of the list, and `helper-main` (no AppImage) sorts among them.
+update_info="zsync|https://github.com/bmaltais/fugue/releases/download/appimage-latest/Fugue-$arch.AppImage.zsync"
+# A tag's .zsync names the AppImage by its release URL, so the copy on `appimage-latest` points at the right file; a build
+# that is no tag has no release, and zsyncmake's default (the file name, relative to the .zsync) stays.
+file_url=()
+[[ $release_build == ON ]] && file_url=(--file-url "https://github.com/bmaltais/fugue/releases/download/$tag/$file")
+rm -f "$out/$file" "$out/$file.zsync"
+(cd "$out" && ARCH=$arch "$appimagetool" --no-appstream --runtime-file "$runtime" -u "$update_info" "${file_url[@]}" "$appdir" "$file")
 chmod +x "$out/$file"
-(cd "$out" && sha256sum "$file" | tee "$file.sha256")
-say "done: $out/$file ($(du -h "$out/$file" | cut -f1))"
+[[ -s $out/$file.zsync ]] || die "appimagetool made no $file.zsync (it skips it when zsyncmake fails to start)"
+[[ $("$out/$file" --appimage-updateinformation) == "$update_info" ]] || die "the update information is not in $file"
+(cd "$out" && sha256sum "$file" | tee "$file.sha256" && sha256sum "$file.zsync" | tee "$file.zsync.sha256")
+say "done: $out/$file ($(du -h "$out/$file" | cut -f1)) and its .zsync"
