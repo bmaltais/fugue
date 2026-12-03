@@ -263,6 +263,33 @@ private slots:
 
     // --- undo and redo ---
 
+    // With the Graph hidden its steps are seen only where a Canvas area follows a Region node (the region is the document's): a free
+    // Canvas area shows none, so Ctrl+Z away from its picture takes back nothing of the Graph (the review of the menus, 2026-12-02).
+    void aHiddenGraphsStepIsUndoneOnlyWhereACanvasAreaFollowsARegion() {
+        for (const bool region : {false, true}) {
+            QJsonObject json = QJsonDocument::fromJson(plainJson()).object();
+            if (region) {
+                QJsonObject graph = json.value("graph").toObject(), nodes = graph.value("nodes").toObject();
+                nodes.insert("region", QJsonObject{{"type", "fugue/canvas-region"}, {"version", "1.0.0"}, {"inputs", QJsonObject{}}});
+                graph.insert("nodes", nodes);
+                json.insert("graph", graph);
+            }
+            start(QJsonDocument(json).toJson());
+            QVERIFY(!app().model.addNode("fugue/load-image", 0, 0).isEmpty());
+            const int before = nodes();
+            split();
+            QVERIFY(app().workspace.showView(app().workspace.graphArea(), "canvas"));
+            QTRY_COMPARE(app().workspace.graphArea(), 0);
+            QQuickItem *area = nullptr;
+            QTRY_VERIFY((area = find("canvasArea")) != nullptr);
+            QTRY_COMPARE(area->property("view").value<QObject *>()->property("followNode").toString(), region ? QString("region") : QString());
+            noTextField();
+            app().key(Qt::Key_Z, Qt::ControlModifier);
+            QCOMPARE(nodes(), region ? before - 1 : before);
+            app().commands.run("view.reset-layout");
+        }
+    }
+
     // A step of the graph is not taken back, nor brought again, on a body that does not show the graph: by key, by menu, by trigger.
     void aGraphStepIsNotUndoneWhereTheGraphIsNotShown_data() {
         QTest::addColumn<QByteArray>("json");
