@@ -152,6 +152,7 @@ void AppView::show(const QString &tab, const Document &document, const QString &
     m_app.reset();
     m_problem.clear();
     m_switchOff.clear();
+    m_warning.clear();
     const Result<std::optional<app::App>> parsed = app::appOf(document);
     if (parsed && parsed->has_value()) {
         m_app = **parsed;
@@ -159,11 +160,14 @@ void AppView::show(const QString &tab, const Document &document, const QString &
             app::pruneApp(*m_app, m_document, *m_registry);
             const app::AppCheck checked = app::checkAppIn(*m_app, m_document, *m_registry);
             m_switchOff = checked.switchOff; // what each switch leaves running when it is off, from the same pass as the check
-            for (const Error &error : checked.errors)
-                if (error.severity == Error::Severity::Error) { // a warning (a switch not checked, a `bypass` list ignored) does not stop the app
+            QStringList warned;
+            for (const Error &error : checked.errors) {
+                if (error.severity != Error::Severity::Error) // a warning (a switch not checked, a `bypass` list ignored) does not stop the app, and is said beside it
+                    warned << error.message;
+                else if (m_problem.isEmpty())
                     m_problem = error.message;
-                    break;
-                }
+            }
+            m_warning = warned.join(QLatin1Char('\n'));
         }
         TabState &state = m_state[tab];
         state.outputs = m_app->outputs;

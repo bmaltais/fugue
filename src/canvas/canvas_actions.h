@@ -88,7 +88,7 @@ class CanvasActions : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("made in C++, read through App")
     // [{id, name, description, glyph, selection, needsPrompt, hasLayer (its block has a layer role: it works on the current layer),
-    //   broken, reason, missing (models not here), total, download (the button's text, "" when nothing can be fetched), size,
+    //   broken, reason, warning (what the check could not settle, in lines; the action runs), missing (models not here), total, download (the button's text, "" when nothing can be fetched), size,
     //   onDisk (the files that stand in for missing models, in words: Workflows::missingModels),
     //   packMissing (a pack its nodes need is not installed), packName, packText ("Needs the Remove Background pack"),
     //   packInstallable (the template says where to get it), makesSelection (a select action, #238), needsPoints (it takes a click or a

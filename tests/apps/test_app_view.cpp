@@ -269,6 +269,26 @@ private slots:
         QCOMPARE(m_view->values().value("format"), QJsonValue("png"));
     }
 
+    // A switch the check could not look at (the workflow does not compile here: a node of a pack that is not installed) is said, beside the form and not
+    // as a problem: the app still runs.
+    void aSwitchThatWasNotCheckedIsSaidAsAWarningNotAProblem() {
+        const QJsonObject json = QJsonDocument::fromJson(R"({
+          "fugue": 1,
+          "app": {"format": 2, "title": "Scale",
+                  "inputs": [{"name": "scale", "label": "Scale", "bypass": ["up"]}],
+                  "outputs": [{"node": "save"}]},
+          "graph": {"nodes": {
+            "load": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "inputs/sample.png"}},
+            "up": {"type": "io.example.missing/ghost", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}}},
+            "save": {"type": "fugue/save-image", "version": "1.1.0", "inputs": {"image": {"from": "up.image"}, "name": "out"}}
+          }}
+        })").object();
+        m_view->show("a", load(json), {});
+        QVERIFY2(m_view->problem().isEmpty(), qPrintable(m_view->problem()));
+        QVERIFY2(m_view->warning().contains("was not checked for turning off"), qPrintable(m_view->warning()));
+        QVERIFY(m_view->canRun());
+    }
+
     // This app on a plain graph is a view of its own, per tab: "No app yet". Nothing leaves it by itself; the graph or an app made does.
     void noAppYetIsAViewOfAPlainGraphKeptPerTab() {
         QJsonObject plain = workflow();

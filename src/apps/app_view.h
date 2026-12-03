@@ -98,6 +98,8 @@ class AppView : public QObject {
     Q_PROPERTY(QVariantList fields READ fields NOTIFY appChanged)
     // Why Run cannot (the block does not fit the workflow), in one line; empty when it can.
     Q_PROPERTY(QString problem READ problem NOTIFY appChanged)
+    // What the check could not settle (a switch not checked for turning off, a `bypass` list the block's format ignores), in lines: the app runs, and says so.
+    Q_PROPERTY(QString warning READ warning NOTIFY appChanged)
     // "idle", "waiting", "running", "done", "failed" or "cancelled": how this tab's last run is going or ended.
     // The last run's wall-clock time as the run pill says it ("Done in 1:23", "Failed after 0:31", "Waiting for you · 0:42"), empty while a
     // run goes and before the first one (#792); the stage shows it on the result's line.
@@ -210,6 +212,7 @@ public:
     QString description() const { return m_app ? m_app->description : QString(); }
     QVariantList fields() const { return m_fields; }
     QString problem() const { return m_problem; }
+    QString warning() const { return m_warning; }
     QString status() const;
     QString runTime() const;
     bool busy() const;
@@ -541,6 +544,7 @@ private:
     bool m_split = false;   // the window has several areas (setAreas)
     bool m_areaApp = false; // and the active one shows the App view
     QString m_problem;
+    QString m_warning;
     QString m_runsOn;
     QString m_silentHost;
     QString m_offMachine;

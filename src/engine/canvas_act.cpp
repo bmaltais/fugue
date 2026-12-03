@@ -90,10 +90,13 @@ QList<ActionEntry> collectActions(const QList<ActionSource> &sources, const Regi
                     });
                 });
             const Result<ActionGraph> graph = checkAction(visible, entry.document, registry);
-            if (graph)
+            if (graph) {
                 entry.graph = graph.value();
-            else
+                for (const Error &warning : graph.warnings())
+                    entry.warned << warning.message;
+            } else {
                 entry.broken = graph.error().message;
+            }
         }
         entries << entry;
     }

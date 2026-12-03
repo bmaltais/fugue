@@ -171,6 +171,7 @@ void CanvasActions::readRows() {
                         {"needsPoints", e.graph.takesClick()},
                         {"broken", !e.broken.isEmpty()},
                         {"reason", e.broken},
+                        {"warning", e.warned.join(QLatin1Char('\n'))},
                         {"packMissing", !e.needPacks.isEmpty()},
                         {"packName", e.needPacks.isEmpty() ? QString() : e.needPacks.first().toMap().value("name").toString()},
                         {"packText", e.needPacks.isEmpty() ? QString() : tr("Needs the %1 pack").arg(e.needPacks.first().toMap().value("name").toString())},

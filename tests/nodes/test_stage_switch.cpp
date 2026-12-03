@@ -16,6 +16,7 @@
 #include "engine/document.h"
 #include "engine/lazy_reach.h"
 #include "engine/registry.h"
+#include "engine/stage_check.h"
 #include "nodes/builtin.h"
 
 using namespace fugue;
@@ -306,6 +307,112 @@ private slots:
         QCOMPARE(modelsThatRun(off).size(), 0);
         QCOMPARE(modeOf(off, "up"), NodeMode::Bypass); // what `canvas places` skips when it counts the services the nodes ask for
         QCOMPARE(modelsThatRun(canvas::withValues(entry, {})).size(), 1); // no value, no default: the stage is on
+    }
+
+    // What the check could not settle comes with the listed action (the bar's popover says it); the action is not broken for it.
+    void anActionListsWhatTheCheckCouldNotSettle() {
+        QJsonObject nodes{{"region", node("fugue/canvas-region", {})},
+                          {"up", node("io.example.missing/ghost", {{"image", from("region.image")}})},
+                          {"write", node("fugue/canvas-write", {{"image", from("up.image")}, {"canvas", from("region.canvas")}})}};
+        const QJsonObject json{{"fugue", 1},
+                               {"action", QJsonObject{{"format", 3}, {"name", "Scale"}, {"selection", "none"}, {"inputs", QJsonArray{sw("scale", {"up"})}}}},
+                               {"graph", QJsonObject{{"nodes", nodes}}}};
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile file(dir.filePath("scale.fugue"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(json).toJson());
+        file.close();
+        const QList<canvas::ActionEntry> entries = canvas::collectActions({canvas::ActionSource{"scale", file.fileName(), false, {}}}, m_registry);
+        QCOMPARE(entries.size(), 1);
+        QVERIFY2(entries.first().broken.isEmpty(), qPrintable(entries.first().broken));
+        QCOMPARE(entries.first().warned.size(), 1);
+        QVERIFY2(entries.first().warned.first().contains("was not checked for turning off"), qPrintable(entries.first().warned.join('\n')));
+    }
+
+    // The check is remembered by what it read: an app of four switches is 16 compiles, so a window that lists the template again, a download that finishes,
+    // or another command must not pay them again. A changed graph, block or node type is another answer. FUGUE_SHOW_TIMES=1 prints the times.
+    void theCheckIsRememberedByWhatItRead() {
+        QJsonObject nodes{{"load", node("fugue/load-image", {{"file", "a.png"}})}};
+        QJsonArray switches;
+        QString last = "load";
+        for (const char *name : {"s1", "s2", "s3", "s4"}) {
+            const QString id = QString("up%1").arg(name);
+            nodes.insert(id, node("fugue/resize-megapixels", {{"image", from(qPrintable(last + ".image"))}, {"megapixels", 4}}));
+            switches.append(sw(name, {id}));
+            last = id;
+        }
+        nodes.insert("save", node("fugue/save-image", {{"image", from(qPrintable(last + ".image"))}, {"name", "out"}}));
+        const Document document = load(workflow(appBlock(switches), nodes));
+        const App app = appOfDocument(document);
+        const auto timed = [&](const Document &doc, const char *what) {
+            QElapsedTimer timer;
+            timer.start();
+            const Errors errors = checkApp(app, doc, m_registry);
+            if (qEnvironmentVariableIsSet("FUGUE_SHOW_TIMES"))
+                qInfo("stage check, %s: %lld ms", what, qint64(timer.elapsed()));
+            return errors;
+        };
+        forgetSwitchChecks();
+        const int before = switchChecksRun();
+        const Errors first = timed(document, "first call (16 compiles)");
+        QVERIFY2(first.isEmpty(), qPrintable(messages(first)));
+        QCOMPARE(switchChecksRun(), before + 1);
+        const Errors again = timed(document, "second call (remembered)");
+        QCOMPARE(messages(again), messages(first));
+        QCOMPARE(switchChecksRun(), before + 1); // nothing compiled
+        // The graph changed: another answer. The block changed: another answer.
+        Document edited = document;
+        edited.graph.nodes["ups1"].inputs.insert("megapixels", InputValue::fromJson(8));
+        timed(edited, "edited graph");
+        QCOMPARE(switchChecksRun(), before + 2);
+        const Document other = load(workflow(appBlock(QJsonArray{switches.at(0), switches.at(1)}), nodes));
+        checkApp(appOfDocument(other), other, m_registry);
+        QCOMPARE(switchChecksRun(), before + 3);
+        forgetSwitchChecks();
+        timed(document, "after forgetting (as before the memory)");
+        QCOMPARE(switchChecksRun(), before + 4);
+    }
+
+    // The measurement behind the memory: a real template with four switches is 16 compiles (the reference and 15 combinations), twice that with optional
+    // pictures (flux2 klein has five), what each window listing, download or command paid before. FUGUE_SHOW_TIMES=1 prints the cold and remembered times.
+    void aRealTemplateWithFourSwitchesIsCheckedOncePerContent_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QStringList>("stages");
+        QTest::newRow("flux2 klein, 12 nodes, 5 optional pictures") << "flux2-klein-9b-da-edit" << QStringList{"size", "ref1", "ref2", "ref3"};
+        QTest::newRow("retro game title screen, 22 nodes") << "retro-game-title-screen" << QStringList{"pixels", "key", "match", "small"};
+    }
+    void aRealTemplateWithFourSwitchesIsCheckedOncePerContent() {
+        QFETCH(QString, name);
+        QFETCH(QStringList, stages);
+        QFile file(fugueSourceDir() + QStringLiteral("/templates/") + name + QStringLiteral("/workflow.fugue"));
+        if (!file.open(QIODevice::ReadOnly))
+            QSKIP("the templates submodule is not checked out");
+        QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+        QJsonObject block = json.value("app").toObject();
+        block.insert("format", 2);
+        QJsonArray inputs = block.value("inputs").toArray();
+        for (const QString &stage : stages)
+            inputs.append(sw(qPrintable(QStringLiteral("off_") + stage), {stage}));
+        block.insert("inputs", inputs);
+        json.insert("app", block);
+        const Document document = load(json);
+        const App app = appOfDocument(document);
+        const auto timed = [&](const char *what) {
+            QElapsedTimer timer;
+            timer.start();
+            checkApp(app, document, m_registry);
+            if (qEnvironmentVariableIsSet("FUGUE_SHOW_TIMES"))
+                qInfo("%s, 4 switches, %s: %.2f ms", qPrintable(name), what, double(timer.nsecsElapsed()) / 1e6);
+        };
+        forgetSwitchChecks();
+        const int before = switchChecksRun();
+        timed("cold");
+        timed("remembered");
+        forgetSwitchChecks();
+        timed("cold again");
+        timed("remembered again");
+        QCOMPARE(switchChecksRun(), before + 2);
     }
 
     // Review fixes (the stage switch's merge gate). A Switch whose condition is linked to another node cannot be judged, so either side counts as asked.

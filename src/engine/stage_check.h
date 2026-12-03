@@ -7,13 +7,15 @@
 // output with none comes back empty. So a stage that ends in the type it started with (a picture upscaled, a picture sharpened) is
 // simply skipped, and a stage that changes type in the middle (encode, sample, decode) leaves its readers with nothing.
 //
-// The check compiles the workflow with every switch on (the reference), then with a combination of them off (its targets, a Switch's
-// condition, take false too). A node outside the list that the second compile skips, and the first did not, because what it reads is now
+// The check compiles the workflow as a run would have it with every switch on and every optional picture filled (the reference; the modes are
+// bindModes', engine/input_binding.h, so the file's own mode of a picture's node never hides anything), then with a combination of them off (its targets,
+// a Switch's condition, take false too). A node outside the list that the second compile skips, and the first did not, because what it reads is now
 // empty (`upstream_empty`) or muted (`upstream_muted`) through a strict input, refuses the switch, in words that name the reader and its input.
 // A lazy input (spec 3.2) is not strict: a Switch whose chosen side the stage no longer feeds refuses it, one that chooses the other side
 // accepts it, which is how a stage that changes type ends: in a lazy Switch at its exit, chosen by the same switch (as its target). A
 // Switch whose condition is linked to another node cannot be judged, so either side counts as asked. A reader's mask input (an input of role
-// `mask`) that the stage's removal now feeds from an output that is not a mask (a bypassed node passes a picture on) refuses it too.
+// `mask`) that the stage's removal now feeds from a core node's picture (a bypassed node passes a picture on) refuses it too; fed from a pack node's output
+// that declares no `role` it only warns, as the check cannot tell a picture from a mask there.
 // The combinations: each switch alone, then every set of up to four switches off together (more: all of them), each also with every optional
 // picture of the block left empty, smallest first; a problem a smaller combination found is not said again. An optional prompt left empty
 // changes no node of the graph, so it adds no combination.
@@ -47,6 +49,14 @@ struct SwitchReport {
 // without an input it had (a link that goes empty, even to an optional input) refuses the switch.
 QList<SwitchReport> checkSwitches(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry,
                                   const QStringList &required = {});
+
+// The answer is remembered for the process, by what it read (the document's graph and groups, the block's inputs, `required`, the reader and the node
+// types the registry has for the nodes used): the same template is checked once per content, however often the window lists it, a download finishes or
+// a command asks. A check costs one compile for the reference and one for each combination (16 for an app of four switches, twice that with an optional
+// picture), so what a repeated call must not do is compile again.
+// The number of checks that really compiled (not answered from memory), and the memory forgotten: for the tests and the measurement of that claim.
+int switchChecksRun();
+void forgetSwitchChecks();
 
 // The errors and warnings of every report, in order (what checkApp and checkAction add).
 Errors switchErrors(const QList<SwitchReport> &reports);

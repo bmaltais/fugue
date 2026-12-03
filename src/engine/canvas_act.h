@@ -61,6 +61,7 @@ struct ActionEntry {
     std::optional<Action> action;
     ActionGraph graph;
     QString broken; // the reason it cannot run, in words
+    QStringList warned; // what the check could not settle, in words (a switch not checked, a `bypass` list a block's format ignores): the action runs, and says so
     QList<CarriedPack> carried; // the packs its template folder holds
     // The packs its nodes need that are not installed: {id, name, source, ref}. The action is not broken for that: the bar
     // offers to install them, and the inputs of the block that point into their nodes wait for them.

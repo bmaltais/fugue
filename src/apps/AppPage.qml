@@ -481,6 +481,19 @@ Rectangle {
                         copyText: page.appView.problem
                     }
                 }
+                // What the check could not settle: the app runs, and says so, quietly (an error above is red).
+                Text {
+                    objectName: "appWarning"
+                    Layout.fillWidth: true
+                    Layout.leftMargin: page.look.params.panelPad * page.u
+                    Layout.rightMargin: page.look.params.panelPad * page.u
+                    visible: page.appView.warning !== ""
+                    text: page.appView.warning
+                    color: page.look.label
+                    font.pixelSize: page.look.labelSize
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText // the check's words, with a pack's or a node's names in them
+                }
                 // Live (#471): off at first, per tab, for the session. Live re-runs once an input has been still for a moment (the
                 // canvas Live toggle's wording, #315); Repeat starts the next run as soon as one ends (with a Random seed: new
                 // pictures one after another). One at a time; Cancel ends either. Nothing runs, and nothing is armed, while both are off.

@@ -1,12 +1,17 @@
 #include "engine/stage_check.h"
 
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPair>
 #include <QSet>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <optional>
 
+#include "engine/canonical.h"
 #include "engine/compiler.h"
 #include "engine/node_type.h"
 #include "engine/registry.h"
@@ -213,8 +218,69 @@ QList<Problem> problemsOf(const Document &document, const Registry &registry, co
 
 } // namespace
 
+namespace {
+
+std::atomic<int> g_runs{0};
+
+// What the check read, as one key: the document's graph (and groups), the block's inputs, what the run itself needs, the reader (its words and code) and
+// which node types the registry has for the nodes used (a pack installed or updated meanwhile is another answer). The same key is the same answer.
+QString cacheKey(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry, const QStringList &required) {
+    QStringList types;
+    const auto note = [&](const Nodes &nodes) {
+        for (const Node &node : nodes) {
+            const NodeType *type = registry.nodeTypeFor(node.type, node.version.major);
+            types << node.type + QLatin1Char('@') + QString::number(node.version.major) + QLatin1Char('=') +
+                         (type ? type->version.toString() + QLatin1Char('/') + type->packVersion : QStringLiteral("-"));
+        }
+    };
+    note(document.graph.nodes);
+    for (const GroupDefinition &group : document.groups)
+        note(group.nodes);
+    types.sort();
+    types.removeDuplicates();
+    return QStringList{document.sourceHash(), canonicalHash(toJson(inputs)), reader.code, reader.noun, QString::number(reader.switchFormat), required.join(QLatin1Char('|')),
+                       types.join(QLatin1Char('|'))}.join(QLatin1Char('\n'));
+}
+
+QMutex g_cacheMutex;
+QHash<QString, QList<SwitchReport>> g_cache;
+constexpr int kCacheMax = 256; // a template library has fewer than this; a long session of edits forgets the oldest by starting over
+
+QList<SwitchReport> checkUncached(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry,
+                                  const QStringList &required);
+
+} // namespace
+
 QList<SwitchReport> checkSwitches(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry,
                                   const QStringList &required) {
+    if (std::none_of(inputs.cbegin(), inputs.cend(), [](const InputBinding &input) { return isSwitch(input); }))
+        return {}; // no switch: nothing to compile for, nothing to remember
+    const QString key = cacheKey(reader, inputs, document, registry, required);
+    {
+        const QMutexLocker lock(&g_cacheMutex);
+        if (const auto hit = g_cache.constFind(key); hit != g_cache.constEnd())
+            return hit.value();
+    }
+    const QList<SwitchReport> reports = checkUncached(reader, inputs, document, registry, required);
+    const QMutexLocker lock(&g_cacheMutex);
+    if (g_cache.size() >= kCacheMax)
+        g_cache.clear();
+    g_cache.insert(key, reports);
+    return reports;
+}
+
+int switchChecksRun() { return g_runs.load(); }
+
+void forgetSwitchChecks() {
+    const QMutexLocker lock(&g_cacheMutex);
+    g_cache.clear();
+}
+
+namespace {
+
+QList<SwitchReport> checkUncached(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry,
+                                  const QStringList &required) {
+    ++g_runs;
     QList<SwitchReport> reports;
     QList<const InputBinding *> switches;
     for (const InputBinding &input : inputs)
@@ -334,6 +400,8 @@ QList<SwitchReport> checkSwitches(const BindingReader &reader, const QList<Input
             reports[i].off = composedWords.at(i);
     return reports;
 }
+
+} // namespace
 
 Errors switchErrors(const QList<SwitchReport> &reports) {
     Errors errors;

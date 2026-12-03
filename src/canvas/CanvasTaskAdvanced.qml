@@ -112,6 +112,17 @@ Popup {
             font.pixelSize: pop.look.labelSize
             text: qsTr("This action has no other settings. Edit workflow shows what it does.")
         }
+        // What the check could not settle (a switch not checked for turning off, a `bypass` list the block's format ignores): the action runs, and says so.
+        Text {
+            objectName: "canvasTaskAdvancedWarning"
+            Layout.fillWidth: true
+            visible: (pop.current.warning ?? "") !== ""
+            wrapMode: Text.Wrap
+            color: pop.look.label
+            font.pixelSize: pop.look.labelSize
+            textFormat: Text.PlainText // the check's words, with a pack's or an action's names in them
+            text: pop.current.warning ?? ""
+        }
         Repeater {
             model: pop.rows
             delegate: Item {
