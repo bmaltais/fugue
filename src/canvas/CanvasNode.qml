@@ -75,16 +75,14 @@ Item {
     // (no port marks either). Bound to the tier, never to the zoom.
     property int tier: 0
     property bool hovered: false
-    // Text made safe to put in rich text.
-    function plainHtml(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
-    // The hover help of a port row: its label in bold (a list input's with its count, "References (2)"), then its description,
-    // as rich text.
+    // The hover help of a port row: its label (a list input's with its count, "References (2)") as the first line, then its
+    // description. Plain text: the tooltip is PlainText, since a name may come from a pack.
     function portTip(port) {
-        return "<b>" + plainHtml(port.countLabel || port.label) + "</b>" + (port.description ? "<br>" + plainHtml(port.description) : "")
+        return String(port.countLabel || port.label) + (port.description ? "\n" + port.description : "")
     }
     // A value cut on the card, whole in its row's tooltip but for 12 lines (#715): a 2,000-character prompt would fill the
     // window. The tooltip wraps at about 45 characters (ToolTipStyle), so a paragraph counts one line per 45; what is cut
-    // ends in "…" and "+N lines". Line breaks stay (rich text would fold them into spaces).
+    // ends in "…" and "+N lines". Plain text, line breaks as "\n".
     function cutTip(text, maxLines) {
         const perLine = 45
         const paragraphs = String(text).split("\n")
@@ -100,12 +98,12 @@ Item {
                     shown.push(paragraphs[i].slice(0, room * perLine).replace(/\s+$/, "") + "…")
                 else
                     shown[shown.length - 1] += "…"
-                return shown.map(plainHtml).join("<br>") + "<br><i>" + plainHtml(qsTr("+%n lines", "", rest)) + "</i>"
+                return shown.join("\n") + "\n" + qsTr("+%n lines", "", rest)
             }
             shown.push(paragraphs[i])
             used += need
         }
-        return shown.map(plainHtml).join("<br>")
+        return shown.join("\n")
     }
     property string hoverKey: "" // the port under the pointer: "o:<name>" or "i:<name>"
     property string activeCorner: "" // the resize corner under the pointer or being dragged
@@ -543,15 +541,15 @@ Item {
                     // A row of a repeating input that is turned off (#714) is faded, its On switch not.
                     opacity: dim ? 0.25 : modelData.rowOff === true ? 0.5 : 1
 
-                    // Hover help: the label in bold and the manifest's description (empty: none), then the whole value
+                    // Hover help: the label as a first line, the manifest's description (empty: none), then the whole value
                     // when the widget had to cut it short (a narrow node).
                     HoverHandler { id: inputHover }
                     readonly property bool valueCut: widgetLoader.item !== null && (widgetLoader.item as InputWidget).valueCut
                     ToolTip.visible: (overMe || under) && !face.dragging && face.full && shown && !hasItems
                                      && ((modelData.description || "") !== "" || valueCut || modelData.fullName !== undefined || modelData.setOnGroup === true)
                     ToolTip.delay: node.look.tooltipDelay
-                    ToolTip.text: node.portTip(modelData) + (modelData.setOnGroup === true ? "<br>" + qsTr("Set on the group, not here. Click to go to its card.") + (modelData.wired ? " " + qsTr("The wire into it is not used while the group sets it.") : "") : "") + (modelData.fullName !== undefined ? "<br>" + node.cutTip(modelData.fullName, 12)
-                                          : valueCut ? "<br>" + node.cutTip((widgetLoader.item as InputWidget).valueText, 12) : "")
+                    ToolTip.text: node.portTip(modelData) + (modelData.setOnGroup === true ? "\n" + qsTr("Set on the group, not here. Click to go to its card.") + (modelData.wired ? " " + qsTr("The wire into it is not used while the group sets it.") : "") : "") + (modelData.fullName !== undefined ? "\n" + node.cutTip(modelData.fullName, 12)
+                                          : valueCut ? "\n" + node.cutTip((widgetLoader.item as InputWidget).valueText, 12) : "")
 
                     Loader {
                         id: widgetLoader
@@ -658,8 +656,8 @@ Item {
                                     HoverHandler { id: itemHover }
                                     ToolTip.visible: itemHover.hovered && !face.dragging && itemRow.entry.source !== ""
                                     ToolTip.delay: node.look.tooltipDelay
-                                    ToolTip.text: "<b>" + node.plainHtml(itemRow.entry.tip) + "</b><br>" + node.plainHtml(itemRow.entry.label) + " ← " + node.plainHtml(itemRow.entry.source)
-                                                  + "<br><i>" + qsTr("Drag the grip, or Alt+Up and Alt+Down, to change the order.") + "</i>"
+                                    ToolTip.text: itemRow.entry.tip + "\n" + itemRow.entry.label + " ← " + itemRow.entry.source
+                                                  + "\n" + qsTr("Drag the grip, or Alt+Up and Alt+Down, to change the order.")
                                     Rectangle {
                                         x: face.u
                                         y: 1

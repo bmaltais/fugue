@@ -503,8 +503,8 @@ Item {
                     color: root.look.label
                     font.pixelSize: root.look.labelSize
                     textFormat: Text.RichText // lint:markup the path is escaped, the rest is our own sentence
-                    text: qsTr("Change keys in %1").arg("<tt>" + App.commands.keymapFile.replace(/&/g, "&amp;")
-                                                         .replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</tt>")
+                    text: qsTr("Change keys in %1").arg("<tt>" + App.commands.keymapFile.replace(/&/g, "&amp;") // lint:markup the path is escaped
+                                                         .replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</tt>") // lint:markup the path is escaped
                 }
                 Keycap { look: root.look; text: "?" }
                 Text {

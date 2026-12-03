@@ -318,7 +318,7 @@ Popup {
             ToolTip.visible: rowMouse.containsMouse && (label.truncated || (entry.modelData.tip ?? "") !== "")
             ToolTip.delay: menu.look.tooltipDelay
             // A name can come from another machine (a paired helper's list): no `<`, so the tooltip never reads it as rich text.
-            ToolTip.text: (entry.modelData.tip ?? label.text).replace(/</g, "\u2039")
+            ToolTip.text: entry.modelData.tip ?? label.text
             MouseArea {
                 id: rowMouse
                 anchors.fill: parent

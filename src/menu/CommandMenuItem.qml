@@ -32,7 +32,7 @@ MenuItem {
         const plain = text.replace("&", "")
         if (access === "")
             return plain
-        const escape = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        const escape = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") // lint:markup escape for styledName
         const lower = plain.toLowerCase(), letter = access.toLowerCase()
         const inWord = c => c.toLowerCase() !== c.toUpperCase() || (c >= "0" && c <= "9")
         let at = -1
@@ -41,7 +41,7 @@ MenuItem {
                 at = i
         if (at < 0)
             at = lower.indexOf(letter)
-        return at < 0 ? escape(plain) : escape(plain.slice(0, at)) + "<u>" + escape(plain.slice(at, at + 1)) + "</u>" + escape(plain.slice(at + 1))
+        return at < 0 ? escape(plain) : escape(plain.slice(0, at)) + "<u>" + escape(plain.slice(at, at + 1)) + "</u>" + escape(plain.slice(at + 1)) // lint:markup styledName escapes the name
     }
 
     objectName: planned ? "menuPlanned-" + entry.issue + "-" + entry.label : entry !== undefined ? "menuItem-" + entry.command : subMenu ? "subMenu-" + subMenu.title.replace("&", "") : ""

@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QFont>
+#include <QQmlProperty>
 #include <QQuickStyle>
 #include <QScopeGuard>
 #include <QUndoStack>
@@ -559,6 +560,16 @@ private slots:
         };
         QTRY_VERIFY(find());
         QCOMPARE(seed->property("text").toString(), QStringLiteral("Group: 12345"));
+        // Its row's tooltip is plain text (the shared tooltip is PlainText): no tag, one line per sentence.
+        QString tip;
+        for (QQuickItem *row = seed; row && tip.isEmpty(); row = row->parentItem()) {
+            QQmlProperty text(row, "ToolTip.text", qmlContext(row));
+            if (text.isValid() && text.read().toString().contains("Set on the group"))
+                tip = text.read().toString();
+        }
+        QVERIFY(!tip.isEmpty());
+        QVERIFY2(!tip.contains('<') && !tip.contains("&lt;"), qPrintable(tip));
+        QVERIFY2(tip.contains('\n'), qPrintable(tip));
         // A click on it goes up to the group's card, selected.
         QTest::mouseClick(app.window, Qt::LeftButton, {}, seed->mapToScene(QPointF(seed->width() - 4, seed->height() / 2)).toPoint());
         QTRY_VERIFY(!app.model.inGroup());

@@ -454,7 +454,7 @@ Item {
             }
             ToolTip.visible: hover.hovered && !row.group && tipGate.open && !drag.active
             ToolTip.delay: root.look.tooltipDelay
-            ToolTip.text: (row.where !== "" ? row.fullName + "\n" + row.where : row.fullName).replace(/</g, "‹") // the shared tooltip reads a tag as rich text
+            ToolTip.text: (row.where !== "" ? row.fullName + "\n" + row.where : row.fullName) // the shared tooltip is plain text
         }
     }
 
@@ -549,7 +549,7 @@ Item {
                 objectName: "modelLibraryAdd"
                 look: root.look
                 text: qsTr("Add") // not the loader's name: the buttons' place must not change with the file
-                tip: root.current.loader ? qsTr("Add %1, set to this file (Enter)").arg(root.current.loader).replace(/</g, "‹")
+                tip: root.current.loader ? qsTr("Add %1, set to this file (Enter)").arg(root.current.loader)
                      : root.current.local === false ? (root.current.notHere ?? "") : qsTr("No installed node takes this file")
                 enabled: root.hasCurrent && root.current.loader !== ""
                 onTapped: root.fileActivated(root.currentKey)

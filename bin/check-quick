@@ -145,6 +145,27 @@ if ((${#qml[@]})); then
   fi
 fi
 
+# 6b. Markup literals: the shared tooltip and every PlainText item draw a tag or an entity as typed ("<br>" shows as four characters). A QML
+#     string with `<br>`, `<b>`, `<i>`, `<u>`, `<tt>`, `<font`, `</` or `&nbsp; &lt; &gt; &amp; &quot;` is either a bug (write "\n", and no escaping)
+#     or markup on purpose for a StyledText or RichText item: that line says so with `lint:markup <why it is safe>`.
+if ((${#qml[@]})); then
+  hits=$(perl -ne '
+    my $n = $.; close ARGV if eof;
+    next if /^\s*\/\//;
+    next if /lint:markup/;
+    my $line = $_;
+    while ($line =~ /"((?:[^"\\\n]|\\.)*)"/g) {
+      my $str = $1;
+      if ($str =~ m{<(?:br|b|i|u|tt|font)[\s/>]|</|&(?:nbsp|lt|gt|amp|quot);}) { print "$ARGV:$n: $str\n"; last }
+    }' "${qml[@]}" || true)
+  if [[ -n $hits ]]; then
+    echo "bin/check-quick: an html tag or entity in a QML string on a line not marked lint:markup (a PlainText item and the shared tooltip draw it as typed):" >&2
+    echo "  ${hits//$'\n'/$'\n'  }" >&2
+    echo "  Use \"\\n\" for a line break and no escaping. Markup on purpose (a StyledText or RichText item): add lint:markup <how the string is made safe> to that line." >&2
+    failed=1
+  fi
+fi
+
 shards=$(perl -0777 -ne 'print "$1\n" if /set\(fugue_test_shards\s+(.*?)\)/s' CMakeLists.txt | grep -oE '[A-Za-z0-9_]+=[0-9]+' | cut -d= -f1 || true)
 for name in $shards; do
   source=$(git ls-files -co --exclude-standard -- "tests/*/$name.cpp" "tests/$name.cpp" | head -1)

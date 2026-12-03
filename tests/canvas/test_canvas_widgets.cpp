@@ -885,7 +885,7 @@ private slots:
         QTRY_VERIFY(!more->isVisible());
     }
 
-    // #715: the tooltip of a cut value shows at most 12 lines, then "…" and how many are left; line breaks stay.
+    // #715: the tooltip of a cut value shows at most 12 lines, then "…" and how many are left; plain text, line breaks stay.
     void aCutValuesTooltipIsCappedAtTwelveLines() {
         WidgetApp app;
         QVERIFY(app.open());
@@ -898,11 +898,11 @@ private slots:
             QMetaObject::invokeMethod(node, "cutTip", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, text), Q_ARG(QVariant, 12));
             return out.toString();
         };
-        QCOMPARE(tip("one\ntwo"), QString("one<br>two"));
+        QCOMPARE(tip("one\ntwo"), QString("one\ntwo")); // plain text: the tooltip is PlainText
         const QString twenty = QStringList(QList<QString>(20, "line")).join('\n');
-        QCOMPARE(tip(twenty), QString("line<br>").repeated(11) + "line…<br><i>+8 lines</i>");
-        QVERIFY(tip(QString(2000, 'x')).endsWith("…<br><i>+33 lines</i>")); // 45 characters a line, 12 shown
-        QCOMPARE(tip("a<b"), QString("a&lt;b"));
+        QCOMPARE(tip(twenty), QString("line\n").repeated(11) + "line…\n+8 lines");
+        QVERIFY(tip(QString(2000, 'x')).endsWith("…\n+33 lines")); // 45 characters a line, 12 shown
+        QCOMPARE(tip("a<b"), QString("a<b")); // no escaping: nothing reads it as markup
     }
 
     void aToggleFlipsOnAClick() {

@@ -17,7 +17,7 @@ Item {
     readonly property real u: look.unit
     readonly property int errorCount: runs.errors.length
     property bool listOpen: false
-    function escaped(text) { return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
+    function escaped(text) { return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") } // lint:markup escape for the StyledText below
 
     // The run ended at a Pause or Choose Images (9.10): not busy, not failed, waiting for you.
     readonly property bool waiting: !runs.busy && errorCount === 0 && runs.waitingCount > 0
@@ -150,7 +150,7 @@ Item {
                         width: parent.width - 10 * pill.u
                         // A node's id and an error's message come from the workflow (a template's, the feed's) and from what a node read: escaped, so
                         // none of it is markup (StyledText would load an <img> it names).
-                        text: "<b>" + pill.escaped(entry.modelData.node) + "</b> " + pill.escaped(entry.modelData.message)
+                        text: "<b>" + pill.escaped(entry.modelData.node) + "</b> " + pill.escaped(entry.modelData.message) // lint:markup both strings escaped
                         textFormat: Text.StyledText // lint:markup the two strings above are escaped
                         wrapMode: Text.Wrap
                         maximumLineCount: 3

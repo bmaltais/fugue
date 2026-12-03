@@ -84,7 +84,7 @@ Popup {
     // The query's words, for underlining what matched in a name.
     readonly property var words: search.query.toLowerCase().split(/\s+/).filter(w => w.length > 0)
     function escaped(text) {
-        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") // lint:markup escape for marked()
     }
     // The name with each word of the query found in it marked: the accent and an underline.
     function marked(name) {
@@ -100,15 +100,15 @@ Popup {
         let out = "", open = false
         for (let i = 0; i < name.length; ++i) {
             if (hit[i] && !open) {
-                out += "<u><font color=\"" + look.accent + "\">"
+                out += "<u><font color=\"" + look.accent + "\">" // lint:markup marked() escapes the name
                 open = true
             } else if (!hit[i] && open) {
-                out += "</font></u>"
+                out += "</font></u>" // lint:markup marked() escapes the name
                 open = false
             }
             out += escaped(name[i])
         }
-        return out + (open ? "</font></u>" : "")
+        return out + (open ? "</font></u>" : "") // lint:markup marked() escapes the name
     }
     // "Image/Transform" and its pack: "Image › Transform · fugue".
     function where(category, typeId) {

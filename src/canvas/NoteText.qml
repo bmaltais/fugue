@@ -30,7 +30,7 @@ Item {
         id: body
         objectName: root.bodyName
         width: root.width
-        text: root.empty ? "<i>" + root.placeholder + "</i>" : root.html
+        text: root.empty ? "<i>" + root.placeholder + "</i>" : root.html // lint:markup the placeholder is our own
         textFormat: Text.RichText // lint:markup renderNote's html only: no raw HTML, no picture but a data: copy, the placeholder is ours
         wrapMode: Text.Wrap
         color: root.look.label
