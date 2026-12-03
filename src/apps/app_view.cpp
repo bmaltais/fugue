@@ -151,14 +151,23 @@ void AppView::show(const QString &tab, const Document &document, const QString &
     m_workflowRunOn = document.graph.runOn;
     m_app.reset();
     m_problem.clear();
+    m_switchOff.clear();
+    m_warning.clear();
     const Result<std::optional<app::App>> parsed = app::appOf(document);
     if (parsed && parsed->has_value()) {
         m_app = **parsed;
         if (m_registry) {
             app::pruneApp(*m_app, m_document, *m_registry);
-            const Errors errors = app::checkApp(*m_app, m_document, *m_registry);
-            if (!errors.isEmpty())
-                m_problem = errors.first().message;
+            const app::AppCheck checked = app::checkAppIn(*m_app, m_document, *m_registry);
+            m_switchOff = checked.switchOff; // what each switch leaves running when it is off, from the same pass as the check
+            QStringList warned;
+            for (const Error &error : checked.errors) {
+                if (error.severity != Error::Severity::Error) // a warning (a switch not checked, a `bypass` list ignored) does not stop the app, and is said beside it
+                    warned << error.message;
+                else if (m_problem.isEmpty())
+                    m_problem = error.message;
+            }
+            m_warning = warned.join(QLatin1Char('\n'));
         }
         TabState &state = m_state[tab];
         state.outputs = m_app->outputs;
@@ -263,10 +272,20 @@ void AppView::buildFields() {
         keys << input.key();
     for (auto it = state.values.begin(); it != state.values.end();)
         it = keys.contains(it.key()) ? std::next(it) : state.values.erase(it);
+    // The sections a switch heads: a section name that is not Advanced, on a switch.
+    QSet<QString> headed;
+    for (const InputBinding &input : m_app->inputs)
+        if (isSwitch(input) && !input.section.isEmpty() && input.section.compare(QStringLiteral("Advanced"), Qt::CaseInsensitive) != 0)
+            headed.insert(input.section);
     for (const InputBinding &input : m_app->inputs) {
         const app::AppInput described = app::describeInput(input, m_document, m_registry);
         startValue(described, state);
-        m_fields << fieldFor(described, state);
+        QVariantMap field = fieldFor(described, state);
+        if (headed.contains(input.section)) {
+            field.insert("headedBy", input.section);
+            field.insert("heads", described.stage);
+        }
+        m_fields << field;
     }
     state.modelHeld.clear();
     for (const QVariant &field : std::as_const(m_fields)) {
@@ -320,6 +339,10 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
     }
     if (kind == QLatin1String("seed"))
         field.insert("mode", seedModeOf(described, state));
+    if (described.stage) {
+        field.insert("stage", true);
+        field.insert("off", m_switchOff.value(input.key()));
+    }
     if (kind == QLatin1String("image")) {
         // The template's own sample first: the block's default, else what the workflow holds, when it is a file there.
         QVariantList samples = samplesOf();
@@ -381,6 +404,19 @@ void AppView::setValue(const QString &key, const QVariant &value) {
 }
 
 QMap<QString, QJsonValue> AppView::values() const { return m_state.value(m_tab).values; }
+
+Document AppView::withModes(const Document &document, const QString &tab) const {
+    if (!m_app || tab != m_tab)
+        return document;
+    Document staged = document;
+    bindModes(staged, m_app->inputs, m_state.value(tab).values);
+    return staged;
+}
+
+bool AppView::decidesModes(const QString &key) const {
+    const InputBinding *input = inputOf(key);
+    return input && (isSwitch(*input) || isOptionalPicture(*input));
+}
 
 QVariant AppView::valueOf(const QString &key) const {
     const TabState state = m_state.value(m_tab);

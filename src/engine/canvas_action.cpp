@@ -3,12 +3,14 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QJsonArray>
+#include <QPair>
 #include <QSet>
 
 #include <algorithm>
 
 #include "engine/node_type.h"
 #include "engine/registry.h"
+#include "engine/stage_check.h"
 
 namespace fugue::canvas {
 
@@ -16,7 +18,7 @@ namespace {
 
 const BindingReader &reader() {
     static const BindingReader read{QStringLiteral("action"), QStringLiteral("action_invalid"), actionRoles(),
-                                    QStringLiteral("Edit workflow to fix the action's block, or the nodes it names.")};
+                                    QStringLiteral("Edit workflow to fix the action's block, or the nodes it names."), 3};
     return read;
 }
 
@@ -276,7 +278,9 @@ Result<Action> parseAction(const QJsonValue &block) {
         if (!kinds.contains(action.selection))
             errors << invalid(QStringLiteral("The action's `selection` is \"%1\"; it is required, optional, bounds or none.").arg(action.selection));
     }
-    action.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors);
+    // A switch is of format 3, not 2: a Fugue that reads format 2 (the click roles) would read it as a plain input and run the stage whatever the
+    // switch says, and the reader leaves a `bypass` list of an older block ignored, as that Fugue does (checkAction says so).
+    action.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors, action.format);
     for (const ActionInput &input : action.inputs) {
         if (!isClickRole(input.role))
             continue;
@@ -333,6 +337,57 @@ bool belongsToRun(const ActionGraph &graph, const Document &document, const Port
         }
     }
     return false;
+}
+
+namespace {
+
+// The nodes the run itself uses, by what they do: the Region (the shown canvas and the selection go in), Write, New, Select and Points in Region.
+// A stage must neither list one nor leave one without an input it had.
+const QList<QPair<QString, QString>> &ownKinds() {
+    static const QList<QPair<QString, QString>> kinds{{QLatin1String(regionType), QStringLiteral("a Canvas Region, where the shown canvas and the selection go in")},
+                                                      {QLatin1String(writeType), QStringLiteral("a Canvas Write, which puts the result on the canvas")},
+                                                      {QLatin1String(newType), QStringLiteral("a Canvas New, which makes the new canvas")},
+                                                      {QLatin1String(selectType), QStringLiteral("a Canvas Select, which stores the selection")},
+                                                      {QLatin1String(pointsType), QStringLiteral("a Points in Region, which maps the click into the picture")}};
+    return kinds;
+}
+
+} // namespace
+
+QList<SwitchReport> switchReports(const Action &action, const Document &document, const Registry &registry) {
+    QStringList own;
+    for (auto node = document.graph.nodes.cbegin(); node != document.graph.nodes.cend(); ++node)
+        for (const auto &kind : ownKinds())
+            if (node->type == kind.first)
+                own << node.key();
+    // A switch that lists one of the run's own nodes is refused in words and left out of the check; the others are checked as they are.
+    QMap<QString, SwitchReport> refused;
+    QList<ActionInput> sound;
+    for (const ActionInput &input : action.inputs) {
+        if (isSwitch(input))
+            for (const QString &id : input.bypass) {
+                const auto node = document.graph.nodes.constFind(id);
+                if (node == document.graph.nodes.cend())
+                    continue; // not a node: checkInputTargets-style checks say so elsewhere
+                for (const auto &kind : ownKinds())
+                    if (node->type == kind.first) {
+                        SwitchReport &report = refused[input.key()];
+                        report.key = input.key();
+                        report.errors << invalid(QStringLiteral("The %1 bypasses %2, %3: the run itself needs it, so it cannot be part of a stage that is turned off.")
+                                                     .arg(describe(input), id, kind.second),
+                                                 QStringLiteral("List only the nodes of the stage, not the nodes the action runs with."));
+                    }
+            }
+        if (!refused.contains(input.key()))
+            sound << input;
+    }
+    QList<SwitchReport> checked = checkSwitches(reader(), sound, document, registry, own);
+    QList<SwitchReport> reports;
+    auto next = checked.begin();
+    for (const ActionInput &input : action.inputs)
+        if (isSwitch(input))
+            reports << (refused.contains(input.key()) ? refused.value(input.key()) : *next++);
+    return reports;
 }
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry) {
@@ -432,9 +487,19 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
                 graph.words << target.node;
         graph.afterWords = readersOf(document, graph.words);
     }
+    // What a block too old to hold a switch ignores (a `bypass` list, an `off` key) is said, with the format that would make it one.
+    Errors warnings = ignoredWarnings(reader(), action.inputs, action.format);
+    // What turning a switch off does to the rest of the graph (engine/stage_check.h): only for a block whose nodes and targets all exist.
+    if (!hasErrors(errors)) {
+        const QList<SwitchReport> reports = switchReports(action, document, registry);
+        errors << switchErrors(reports);
+        for (const SwitchReport &report : reports)
+            graph.switchOff.insert(report.key, report.off);
+    }
+    errors << warnings;
     if (hasErrors(errors))
         return errors;
-    return graph;
+    return Result<ActionGraph>(graph, errors);
 }
 
 bool readsTheArea(const Document &document, const QString &region) {
@@ -471,10 +536,14 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
         if (binding.scale && !wholePicture)
             setLiteral(*regionNode, QStringLiteral("scale"), *binding.scale);
     }
+    // The stages the bar switched off are bypassed in the copy and the others put back, as an app's form does (engine/input_binding.h).
+    bindModes(bound, action.inputs, binding.values);
     for (const ActionInput &input : action.inputs) {
         if (isClickRole(input.role))
             continue; // the click's, put in last
         QJsonValue value = binding.values.value(input.key(), QJsonValue::Undefined);
+        if (isSwitch(input))
+            value = switchIsOn(input, document, value); // its targets (a Switch's condition) take on or off too
         if (input.role == QLatin1String("prompt") && (value.isUndefined() || value.toString().trimmed().isEmpty())) {
             if (!input.fallback.trimmed().isEmpty() && !input.fallbackTargets.isEmpty()) {
                 // The whole instruction goes where the fallback says (a wrapper's own text, not its placeholder); the input's own targets keep the workflow's value.

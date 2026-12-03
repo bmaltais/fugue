@@ -151,10 +151,18 @@ QJsonArray inputsJson(const ActionEntry &e) {
     QJsonArray out;
     if (!e.action)
         return out;
+    const QMap<QString, QString> &off = e.graph.switchOff; // what each switch leaves running when it is off, worked out with the check (engine/stage_check.h)
     for (const canvas::ActionInput &input : e.action->inputs) {
         if (canvas::isClickRole(input.role))
             continue; // a click's, given as --point and --box; `needs_points` says so
         QJsonObject row{{"key", input.key()}, {"label", input.label.isEmpty() ? input.key() : input.label}, {"advanced", canvas::inPopover(input)}};
+        if (isSwitch(input)) {
+            // A switch (spec 4.9): `--set <key>=on|off`; its nodes are bypassed while it is off, and `off` says what goes on in their place.
+            row.insert("type", "toggle");
+            row.insert("bypass", QJsonArray::fromStringList(input.bypass));
+            if (!off.value(input.key()).isEmpty())
+                row.insert("off", off.value(input.key()));
+        }
         if (input.choices)
             row.insert("choices", QJsonArray::fromStringList(*input.choices));
         if (!input.defaultValue.isUndefined())
@@ -176,10 +184,11 @@ Reply canvasActions(const Command &command, Context &context) {
     QJsonArray listed;
     QStringList lines;
     for (const ActionEntry &e : entries) {
-        const QList<MissingModel> missing = missingModels(e.document, context);
+        const Document staged = canvas::withValues(e, {}); // the action as a run with the bar's defaults has it: a stage that starts off needs none of its models
+        const QList<MissingModel> missing = missingModels(staged, context);
         const StandIns found = lacking(missing, context);
         const QList<MissingModel> &absent = uses ? found.missing : missing;
-        const int total = int(e.document.models().size()), onDisk = uses ? int(found.uses.size()) : 0;
+        const int total = int(modelsThatRun(staged).size()), onDisk = uses ? int(found.uses.size()) : 0;
         const QString pack = e.needPacks.isEmpty() ? QString() : e.needPacks.first().toMap().value("name").toString();
         QStringList needs;
         if (total > 0)
@@ -189,6 +198,7 @@ Reply canvasActions(const Command &command, Context &context) {
         if (!pack.isEmpty())
             needs << QStringLiteral("the %1 pack (not installed)").arg(pack);
         const QString selection = e.action ? e.action->selection : QStringLiteral("required");
+        const QJsonArray inputs = inputsJson(e);
         QJsonObject row{{"id", e.id},
                         {"name", nameOf(e)},
                         {"description", e.action ? e.action->description : QString()},
@@ -200,12 +210,12 @@ Reply canvasActions(const Command &command, Context &context) {
                         {"needs_points", e.graph.takesClick()},
                         {"needs", QJsonObject{{"models", total}, {"models_missing", int(absent.size())}, {"models_on_disk", onDisk}, {"pack", pack}}},
                         {"broken", !e.broken.isEmpty()},
-                        {"inputs", inputsJson(e)}};
+                        {"inputs", inputs}};
         if (!e.broken.isEmpty())
             row.insert("reason", e.broken);
         listed.append(row);
         QStringList keys;
-        for (const QJsonValue &input : inputsJson(e))
+        for (const QJsonValue &input : inputs)
             keys << input.toObject().value("key").toString();
         lines << QStringLiteral("%1  %2  selection: %3%4  needs: %5  inputs: %6")
                      .arg(e.id, nameOf(e), selection, (e.action && e.action->needsPrompt() ? QStringLiteral(", prompt") : QString()) +
@@ -277,7 +287,12 @@ Result<QJsonObject> setValues(const ActionEntry &e, const QStringList &sets, Con
                         error.valid.append(each.key());
             return Result<QJsonObject>(error);
         }
-        if (input->choices && input->choiceValues) {
+        if (isSwitch(*input)) {
+            const std::optional<bool> on = onOffOf(raw);
+            if (!on)
+                return Result<QJsonObject>(usageProblem(QStringLiteral("%1 is a switch: give on or off (or true or false), not \"%2\".").arg(key, raw)));
+            values.insert(key, *on);
+        } else if (input->choices && input->choiceValues) {
             const auto word = std::find_if(input->choices->cbegin(), input->choices->cend(), [&](const QString &c) { return c.compare(raw, Qt::CaseInsensitive) == 0; });
             if (word == input->choices->cend()) {
                 Error error = usageProblem(QStringLiteral("\"%1\" is not one of the choices of %2.").arg(raw, key));
@@ -865,7 +880,7 @@ QJsonObject modelsAt(const ActionEntry &e, const QString &place, Context &contex
     }
     for (const Error &problem : readiness.problems)
         problems.append(problem.message);
-    return QJsonObject{{"total", int(e.document.models().size())}, {"missing", missing}, {"missing_here", here}, {"fetchable", fetchable},
+    return QJsonObject{{"total", int(modelsThatRun(e.document).size())}, {"missing", missing}, {"missing_here", here}, {"fetchable", fetchable},
                        {"size_bytes", double(bytes)}, {"unknown_sizes", unknownSizes}, {"licenses", QJsonArray::fromStringList(licenses)},
                        {"problems", problems}, {"host_files", hostFiles}};
 }
@@ -906,7 +921,7 @@ Reply canvasPlaces(const Command &command, Context &context) {
     QList<QStringList> needs;
     for (auto node = bound.document.graph.nodes.cbegin(); node != bound.document.graph.nodes.cend(); ++node) {
         const NodeType *type = context.registry.nodeType(node->type);
-        if (!type || type->capabilities.isUndefined())
+        if (!type || type->capabilities.isUndefined() || node->mode == NodeMode::Bypass) // a bypassed node (a stage the --set turned off) asks no service
             continue;
         QStringList anyOf;
         const QJsonValue raw = type->capabilities;

@@ -29,7 +29,10 @@
 //   "text"    a prompt or a plain text, always a wrapping box that grows to 8 lines; `multiline` when it takes newlines (the prompt
 //             roles, a target with the multiline widget), `minLines` its first height (3 for a prompt, else 1)
 //   "number"  a strength, a steps, a number value; a drag field with `min` and `max`, else a text field; "" is the workflow's own
-//   "toggle"  a switch (a boolean in the workflow)
+//   "toggle"  a switch (a boolean in the workflow). A switch of the block (`stage`: no role, a `bypass` list, spec 4.9) takes a stage out of
+//             the run while it is off and says in `off` what goes on in its place ("Off: the picture goes on unscaled."); with a `section`
+//             (not Advanced) it heads that section: `heads` is true on it and `headedBy` names it on every input of the section, the
+//             switch included, so a form draws the section's other inputs dimmed (not hidden) while it is off
 //   "choice"  `choices` [{value, text}]: a block's choices
 //   "seed"    a number with a `mode` ("fixed", "random", "increment"), as a node's seed has: random binds a new seed for each
 //             run, increment binds the value and adds one after the run starts (valueChanged says it), fixed binds the value
@@ -95,6 +98,8 @@ class AppView : public QObject {
     Q_PROPERTY(QVariantList fields READ fields NOTIFY appChanged)
     // Why Run cannot (the block does not fit the workflow), in one line; empty when it can.
     Q_PROPERTY(QString problem READ problem NOTIFY appChanged)
+    // What the check could not settle (a switch not checked for turning off, a `bypass` list the block's format ignores), in lines: the app runs, and says so.
+    Q_PROPERTY(QString warning READ warning NOTIFY appChanged)
     // "idle", "waiting", "running", "done", "failed" or "cancelled": how this tab's last run is going or ended.
     // The last run's wall-clock time as the run pill says it ("Done in 1:23", "Failed after 0:31", "Waiting for you · 0:42"), empty while a
     // run goes and before the first one (#792); the stage shows it on the result's line.
@@ -184,6 +189,11 @@ public:
     bool liveArmed() const { return m_liveTimer.isActive(); }
 
     bool isApp() const { return m_app.has_value(); }
+    // `document` (the tab's workflow) with the nodes the form decides taken out as a run would (bindModes): a stage whose switch is off, an optional picture left
+    // empty. What the plan, the banner and the Needs panel judge the models of. A tab that is not the shown app's, or no app: `document` as it is.
+    Document withModes(const Document &document, const QString &tab) const;
+    // Whether the key's value decides which nodes run (a switch, an optional picture): what the models the app needs follow.
+    bool decidesModes(const QString &key) const;
     // "No app yet" is shown: the tab is a plain graph and This app was pressed in the left bar (showNoApp), until the person goes to another
     // view of the tab; in a split, the active area is the App's and the workflow has none. Nothing opens by itself.
     bool noApp() const { return !m_app && (m_split ? m_areaApp : m_noAppTabs.contains(m_tab)); }
@@ -202,6 +212,7 @@ public:
     QString description() const { return m_app ? m_app->description : QString(); }
     QVariantList fields() const { return m_fields; }
     QString problem() const { return m_problem; }
+    QString warning() const { return m_warning; }
     QString status() const;
     QString runTime() const;
     bool busy() const;
@@ -533,10 +544,12 @@ private:
     bool m_split = false;   // the window has several areas (setAreas)
     bool m_areaApp = false; // and the active one shows the App view
     QString m_problem;
+    QString m_warning;
     QString m_runsOn;
     QString m_silentHost;
     QString m_offMachine;
     QVariantList m_fields;
+    QMap<QString, QString> m_switchOff; // by key: what a switch leaves running when it is off (engine/stage_check.h), made with the check of the document
     AppModels *m_models = nullptr;
     NeedsModel *m_needs = nullptr;
     // Model fields waiting for a hash or a download, by ticket: the tab and the field that asked, so an answer that comes

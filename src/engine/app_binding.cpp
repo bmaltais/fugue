@@ -4,10 +4,13 @@
 #include <QPair>
 #include <QSet>
 
+#include <algorithm>
+
 #include "engine/app_input.h"
 #include "engine/node_type.h"
 #include "engine/picture_identity.h"
 #include "engine/registry.h"
+#include "engine/stage_check.h"
 
 namespace fugue::app {
 
@@ -15,7 +18,7 @@ namespace {
 
 const BindingReader &reader() {
     static const BindingReader read{QStringLiteral("app"), QStringLiteral("app_invalid"), appRoles(),
-                                    QStringLiteral("Edit the app's block, or the nodes it names.")};
+                                    QStringLiteral("Edit the app's block, or the nodes it names."), 2};
     return read;
 }
 
@@ -54,7 +57,7 @@ Result<App> parseApp(const QJsonValue &block) {
     }
     if (app.format > appFormat)
         return makeError(QStringLiteral("unsupported_format_version"),
-                         QStringLiteral("This app is of format %1, and this Fugue reads format %2.").arg(app.format).arg(appFormat),
+                         QStringLiteral("This app is of format %1, and this Fugue reads formats 1 to %2.").arg(app.format).arg(appFormat),
                          QStringLiteral("Needs a newer Fugue: update Fugue to use it."));
     const QString what = QStringLiteral("The app");
     app.title = reader().text(object, "title", errors, what).trimmed();
@@ -66,7 +69,7 @@ Result<App> parseApp(const QJsonValue &block) {
         if (app.defaultView != QLatin1String("app") && app.defaultView != QLatin1String("graph"))
             errors << reader().invalid(QStringLiteral("The app's `defaultView` is \"%1\"; it is app or graph.").arg(app.defaultView));
     }
-    app.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors);
+    app.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors, app.format);
     const QJsonValue outputs = object.value(QLatin1String("outputs"));
     if (!outputs.isUndefined() && !outputs.isArray())
         errors << reader().invalid(QStringLiteral("The app's `outputs` is not a list."));
@@ -129,7 +132,8 @@ Result<std::optional<App>> appOf(const Document &document) {
 }
 
 QJsonObject toJson(const App &app) {
-    QJsonObject o{{QStringLiteral("format"), app.format}, {QStringLiteral("title"), app.title}};
+    const bool switches = std::any_of(app.inputs.cbegin(), app.inputs.cend(), [](const InputBinding &input) { return isSwitch(input); });
+    QJsonObject o{{QStringLiteral("format"), switches ? std::max(app.format, 2) : app.format}, {QStringLiteral("title"), app.title}};
     if (!app.description.isEmpty())
         o.insert(QStringLiteral("description"), app.description);
     o.insert(QStringLiteral("defaultView"), app.defaultView);
@@ -184,7 +188,8 @@ Errors pruneApp(App &app, const Document &document, const Registry &registry) {
     return warnings;
 }
 
-Errors checkApp(const App &app, const Document &document, const Registry &registry) {
+AppCheck checkAppIn(const App &app, const Document &document, const Registry &registry) {
+    AppCheck check;
     Errors errors = checkInputTargets(reader(), app.inputs, document, registry);
     if (app.outputs.isEmpty())
         errors << reader().invalid(QStringLiteral("The app has no output: nothing would be shown."),
@@ -199,40 +204,44 @@ Errors checkApp(const App &app, const Document &document, const Registry &regist
         if (type && !type->sink)
             errors << reader().invalid(QStringLiteral("The app's output %1 is a %2 node, which is not a Save or Preview sink.")
                                            .arg(output.node, type->name));
+        for (const InputBinding &input : app.inputs)
+            if (isSwitch(input) && input.bypass.contains(output.node))
+                errors << reader().invalid(QStringLiteral("The %1 bypasses %2, which is an output of the app: with the switch off nothing would be shown.").arg(describe(input), output.node),
+                                           QStringLiteral("List only the nodes of the stage, not the Save or Preview that shows its result."));
     }
-    return errors;
+    // What a block too old to hold a switch ignores (a `bypass` list, an `off` key) is said, with the format that would make it one.
+    errors << ignoredWarnings(reader(), app.inputs, app.format);
+    // What turning a switch off does to the rest of the graph (engine/stage_check.h): only for a block whose targets and nodes all exist.
+    if (!hasErrors(errors)) {
+        const QList<SwitchReport> reports = checkSwitches(reader(), app.inputs, document, registry);
+        errors << switchErrors(reports);
+        for (const SwitchReport &report : reports)
+            check.switchOff.insert(report.key, report.off);
+    }
+    check.errors = errors;
+    return check;
 }
 
-namespace {
+Errors checkApp(const App &app, const Document &document, const Registry &registry) { return checkAppIn(app, document, registry).errors; }
 
-// The nodes an optional picture switches: its `bypass` list, else the nodes of its targets (a group instance stands for its branch).
-QStringList switched(const InputBinding &input) {
-    if (!input.bypass.isEmpty())
-        return input.bypass;
-    QStringList nodes;
-    for (const PortRef &target : input.targets)
-        if (!nodes.contains(target.node))
-            nodes << target.node;
-    return nodes;
+QList<SwitchReport> switchReports(const App &app, const Document &document, const Registry &registry) {
+    return checkSwitches(reader(), app.inputs, document, registry);
 }
-
-} // namespace
 
 Result<Document> bindApp(const Document &document, const App &app, const QMap<QString, QJsonValue> &values) {
     Document bound = document;
+    // The nodes the run takes out and puts back: an optional picture's branch (left empty it is out, filled it is back in, whatever the file
+    // held, #484) and the stages the form switched. Set once, by the one function the stage check uses too.
+    bindModes(bound, app.inputs, values);
     for (const InputBinding &input : app.inputs) {
-        if (input.optional && isPictureRole(input)) {
-            // An optional picture left empty (nothing given and no default, or an empty one given) takes its branch out of the run;
-            // filled, it puts the branch back in, whatever the file held (#484).
-            const QJsonValue given = values.contains(input.key()) ? values.value(input.key()) : input.defaultValue;
-            const bool empty = isBlank(given);
-            for (const QString &id : switched(input))
-                if (const auto node = bound.graph.nodes.find(id); node != bound.graph.nodes.end())
-                    node->mode = empty ? NodeMode::Bypass : NodeMode::Normal;
-            if (empty)
-                continue;
-        }
-        const Result<QJsonValue> resolved = resolveInputValue(reader(), input, values.value(input.key(), QJsonValue::Undefined));
+        // An optional picture left empty (nothing given and no default, or an empty one given) has no value to put in its targets.
+        if (isOptionalPicture(input) && isBlank(values.contains(input.key()) ? values.value(input.key()) : input.defaultValue))
+            continue;
+        QJsonValue given = values.value(input.key(), QJsonValue::Undefined);
+        // A switch's value is on or off, whichever words gave it, and its targets (a Switch's condition) take the same.
+        if (isSwitch(input))
+            given = switchIsOn(input, document, given);
+        const Result<QJsonValue> resolved = resolveInputValue(reader(), input, given);
         if (!resolved)
             return resolved.errors();
         setInputValue(bound, input, resolved.value());

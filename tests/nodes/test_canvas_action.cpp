@@ -269,7 +269,7 @@ private slots:
     }
 
     void aLaterFormatNeedsANewerFugue() {
-        const Result<Action> parsed = parseAction(withAction(fillWorkflow(), [](QJsonObject &a) { a.insert("format", 3); }).value("action"));
+        const Result<Action> parsed = parseAction(withAction(fillWorkflow(), [](QJsonObject &a) { a.insert("format", 4); }).value("action"));
         QVERIFY(!parsed);
         QCOMPARE(parsed.error().code, QStringLiteral("unsupported_format_version"));
         QVERIFY(parsed.error().hint.contains("Needs a newer Fugue"));
@@ -438,7 +438,7 @@ private slots:
         QVERIFY(!one);
         QCOMPARE(one.error().code, QStringLiteral("action_invalid"));
         QVERIFY2(one.error().message.contains("needs format 2"), qPrintable(one.error().message));
-        QCOMPARE(parsed(3).error().code, QStringLiteral("unsupported_format_version"));
+        QCOMPARE(parsed(4).error().code, QStringLiteral("unsupported_format_version"));
         // The box role is of format 2 as well.
         const Result<Action> box = parseAction(withAction(withInputs(pointsWorkflow(), QJsonArray{QJsonObject{{"role", "include_box"}, {"targets", QJsonArray{"points.box"}}}}),
                                                          [](QJsonObject &a) { a.insert("format", 1); }).value("action"));

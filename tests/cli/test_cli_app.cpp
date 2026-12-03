@@ -47,6 +47,39 @@ const char *kInvert = R"({"fugue": 1,
    "invert": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}}},
    "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "invert.image"}, "name": "app"}}}}})";
 
+// A stage the app switches (spec 4.9): the invert is on unless `invert_it` says off, and then the picture goes on as it came.
+const char *kSwitch = R"({"fugue": 1,
+ "app": {"format": 2, "title": "Invert on request", "description": "Inverts a picture if asked.",
+         "inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"},
+                    {"name": "invert_it", "label": "Invert the colors", "section": "Invert", "bypass": ["invert"], "off": "the picture goes on as it came"}],
+         "outputs": [{"node": "save", "label": "Result"}]},
+ "graph": {"nodes": {
+   "load": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": ""}},
+   "invert": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}}},
+   "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "invert.image"}, "name": "app"}}}}})";
+
+// A stage that holds a model this machine does not have: off, the run needs none of it.
+const char *kSwitchModel = R"({"fugue": 1,
+ "app": {"format": 2, "title": "Upscale on request", "inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"},
+                                                              {"name": "upscale_it", "label": "Upscale", "bypass": ["um", "up"]}],
+         "outputs": [{"node": "save", "label": "Result"}]},
+ "graph": {"nodes": {
+   "load": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": ""}},
+   "um": {"type": "fugue/load-upscale-model", "version": "1.0.0", "inputs": {"model": {"resource": "fugue/upscale-model", "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "not-here.pth"}}},
+   "up": {"type": "fugue/upscale-with-model", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}, "model": {"from": "um.model"}}},
+   "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "up.image"}, "name": "app"}}}}})";
+
+// A switch that cannot be turned off: the logo is a Load Image, which has no picture to pass on, and Blend needs it.
+const char *kSwitchRefused = R"({"fugue": 1,
+ "app": {"format": 2, "title": "Logo", "inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"},
+                                                 {"name": "logo", "label": "Add the logo", "bypass": ["logo"]}],
+         "outputs": [{"node": "save", "label": "Result"}]},
+ "graph": {"nodes": {
+   "load": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": ""}},
+   "logo": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "logo.png"}},
+   "mix": {"type": "fugue/blend", "version": "1.0.0", "inputs": {"base": {"from": "load.image"}, "top": {"from": "logo.image"}}},
+   "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "mix.image"}, "name": "app"}}}}})";
+
 // The same graph with a node of a pack that is not installed, and no source to get it from.
 const char *kNeedsPack = R"({"fugue": 1, "requires": {"packs": {"io.example.tools": {"version": "1.0.0"}}},
  "app": {"format": 1, "title": "Needs a pack", "inputs": [], "outputs": [{"node": "save", "label": "Result"}]},
@@ -239,6 +272,9 @@ private slots:
         write(path("work/needs-pack.fugue"), kNeedsPack);
         write(path("work/invert.fugue"), kInvert);
         write(path("work/optional.fugue"), kOptionalMask);
+        write(path("work/switch.fugue"), kSwitch);
+        write(path("work/switch-refused.fugue"), kSwitchRefused);
+        write(path("work/switch-model.fugue"), kSwitchModel);
         write(path("work/shade.fugue"), kShade);
         write(path("work/shade-stale.fugue"), kShadeStale);
     }
@@ -718,6 +754,70 @@ private slots:
         // The required one left out still fails before anything runs.
         const Outcome refused = fugue({"app", "run", path("work/optional.fugue"), "--json"});
         QCOMPARE(refused.code(), QString("missing_input"));
+    }
+
+    // A switch (spec 4.9): `app info` lists it as a toggle with its nodes and what goes on when it is off; `app run` takes on or off (and true or
+    // false) like any input and the stage is out of the run when off (the picture is the one that came in, so the file differs from the inverted
+    // one); a word that is neither is refused; a switch whose off state would starve a reader is refused in words that name the reader.
+    void aSwitchIsListedAsAToggleAndTakesOnAndOff() {
+        const Outcome info = fugue({"app", "info", path("work/switch.fugue"), "--json"});
+        QVERIFY2(info.exitCode == 0, info.out + info.err);
+        const QJsonObject row = info.data().value("inputs").toArray().at(1).toObject();
+        QCOMPARE(row.value("key").toString(), QString("invert_it"));
+        QCOMPARE(row.value("type").toString(), QString("toggle"));
+        QCOMPARE(row.value("bypass").toArray(), QJsonArray{"invert"});
+        QCOMPARE(row.value("off").toString(), QString("Off: the picture goes on as it came."));
+        QCOMPARE(row.value("default").toBool(), true);
+        QVERIFY(!row.value("required").toBool());
+        const Outcome text = fugue({"app", "info", path("work/switch.fugue")});
+        QVERIFY2(QString::fromUtf8(text.out).contains("Off: the picture goes on as it came."), text.out + text.err);
+
+        const QString out = path("work/switch-results");
+        const auto run = [&](const char *word) -> QByteArray {
+            const Outcome ran = fugue({"app", "run", path("work/switch.fugue"), "--input", "image=" + picture(), "--input", QString("invert_it=") + word,
+                                       "--out", out, "--json"});
+            if (ran.exitCode != 0 || ran.data().value("files").toArray().size() != 1) {
+                QTest::qFail(qPrintable(QString::fromUtf8(ran.out + ran.err)), __FILE__, __LINE__);
+                return {};
+            }
+            QFile file(ran.data().value("files").toArray().at(0).toString());
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QByteArray inverted = run("on");
+        const QByteArray off = run("off");
+        QVERIFY(!off.isEmpty());
+        QVERIFY(off != inverted); // the stage ran only when it was on
+        QCOMPARE(run("false"), off);
+        QCOMPARE(run("true"), inverted);
+        const Outcome nothing = fugue({"app", "run", path("work/switch.fugue"), "--input", "image=" + picture(), "--out", out, "--json"});
+        QVERIFY2(nothing.exitCode == 0, nothing.out + nothing.err); // a switch left out is on
+        const Outcome wrong = fugue({"app", "run", path("work/switch.fugue"), "--input", "image=" + picture(), "--input", "invert_it=maybe", "--json"});
+        QCOMPARE(wrong.code(), QString("usage"));
+        QVERIFY(wrong.error().value("message").toString().contains("takes on or off"));
+
+        const Outcome refused = fugue({"app", "info", path("work/switch-refused.fugue"), "--json"});
+        QCOMPARE(refused.code(), QString("app_invalid"));
+        QCOMPARE(refused.error().value("message").toString(),
+                 QString("The input \"logo\" cannot be turned off: Blend (mix) would get nothing on its input \"top\", because the bypassed Load Image (logo) has no input of that type to pass on."));
+        QVERIFY(refused.error().value("hint").toString().contains("Put a Switch after the stage"));
+        const Outcome refusedRun = fugue({"app", "run", path("work/switch-refused.fugue"), "--input", "image=" + picture(), "--json"});
+        QCOMPARE(refusedRun.code(), QString("app_invalid")); // nothing runs
+        // `fugue validate` finds the same fault, and passes the file whose switch is sound.
+        const Outcome validated = fugue({"validate", path("work/switch-refused.fugue"), "--json"});
+        QCOMPARE(validated.code(), QString("app_invalid"));
+        QVERIFY(validated.error().value("message").toString().contains("Blend (mix) would get nothing on its input \"top\""));
+        QCOMPARE(fugue({"validate", path("work/switch.fugue"), "--json"}).exitCode, 0);
+    }
+
+    // A stage that is off needs none of its models (the copy a run gets has it bypassed): `app run --input upscale_it=off` is ready on a machine that
+    // lacks the stage's model, which a run with the switch on refuses.
+    void aSwitchedOffStageNeedsNoModel() {
+        const QString file = path("work/switch-model.fugue");
+        const Outcome on = fugue({"app", "run", file, "--input", "image=" + picture(), "--json"});
+        QVERIFY2(on.exitCode != 0, on.out + on.err);
+        QVERIFY2(on.error().value("message").toString().contains("not-here.pth"), on.out + on.err);
+        const Outcome off = fugue({"app", "run", file, "--input", "image=" + picture(), "--input", "upscale_it=off", "--out", path("work/switch-model-results"), "--json"});
+        QVERIFY2(off.exitCode == 0, off.out + off.err);
     }
 
     void runPrintsTheFilesTheOutputNodeWroteInOut() {

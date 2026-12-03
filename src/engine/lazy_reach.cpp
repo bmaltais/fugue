@@ -4,6 +4,8 @@
 #include <QJsonObject>
 #include <QList>
 
+#include <algorithm>
+
 #include "engine/group_library.h"
 
 namespace fugue {
@@ -67,10 +69,37 @@ QSet<QString> conditionalModelHashes(const Document &document, const Registry &r
     return lazyOnly.subtract(certain);
 }
 
+QJsonArray modelsThatRun(const Document &document) {
+    const auto bypassed = [](const Node &node) { return node.mode == NodeMode::Bypass; };
+    const bool any = std::any_of(document.graph.nodes.cbegin(), document.graph.nodes.cend(), bypassed);
+    if (!any)
+        return document.models(); // the common case: nothing to take out, and no copy made
+    Document running = document;
+    for (Node &node : running.graph.nodes)
+        if (bypassed(node))
+            node.inputs.clear();
+    // A group definition no top-level instance of runs: every instance of it is bypassed (and there is one).
+    for (auto group = running.groups.begin(); group != running.groups.end(); ++group) {
+        bool used = false, runs = false;
+        for (const Node &node : document.graph.nodes)
+            if (node.type == group.key()) {
+                used = true;
+                runs = runs || !bypassed(node);
+            }
+        if (used && !runs) {
+            for (Node &inner : group->nodes)
+                inner.inputs.clear();
+            for (GroupInput &input : group->inputs)
+                input.defaultValue.reset();
+        }
+    }
+    return running.models();
+}
+
 QJsonArray modelsToHave(const Document &document, const Registry &registry) {
     const QSet<QString> lazyOnly = conditionalModelHashes(document, registry);
     QJsonArray models;
-    for (const QJsonValue model : document.models())
+    for (const QJsonValue model : modelsThatRun(document))
         if (!lazyOnly.contains(model.toObject().value(QStringLiteral("hash")).toString()))
             models.append(model);
     return models;
@@ -79,7 +108,7 @@ QJsonArray modelsToHave(const Document &document, const Registry &registry) {
 QJsonArray optionalModels(const Document &document, const Registry &registry) {
     const QSet<QString> lazyOnly = conditionalModelHashes(document, registry);
     QJsonArray models;
-    for (const QJsonValue model : document.models())
+    for (const QJsonValue model : modelsThatRun(document))
         if (lazyOnly.contains(model.toObject().value(QStringLiteral("hash")).toString()))
             models.append(model);
     return models;

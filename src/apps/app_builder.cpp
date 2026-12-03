@@ -347,8 +347,8 @@ QStringList AppBuilder::problems() const {
         found << tr("Pick at least one output: the Save or Preview node whose result the app shows.");
     const Errors errors = app::checkApp(m_draft, m_canvas->document(), registryOr(m_registry));
     for (const Error &error : errors) {
-        if (error.message.startsWith(QLatin1String("The app has no output")))
-            continue; // said above, in the builder's words
+        if (error.severity != Error::Severity::Error || error.message.startsWith(QLatin1String("The app has no output")))
+            continue; // a warning is not a problem; "no output" is said above, in the builder's words
         found << error.message;
     }
     return found;

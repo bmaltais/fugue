@@ -133,7 +133,7 @@ Result<Loaded> loadApp(const QString &ref, Context &context) {
 }
 
 // One input as `fugue app info` lists it: the description of engine/app_input.h in the CLI's words.
-QJsonObject inputJson(const InputBinding &given, const Document &document, const Registry &registry) {
+QJsonObject inputJson(const InputBinding &given, const Document &document, const Registry &registry, const QString &off = {}) {
     const app::AppInput described = app::describeInput(given, document, &registry);
     const InputBinding &input = described.binding;
     QJsonObject row{{"key", input.key()},
@@ -151,6 +151,12 @@ QJsonObject inputJson(const InputBinding &given, const Document &document, const
         row.insert("max", *input.max);
     if (input.choices)
         row.insert("choices", QJsonArray::fromStringList(*input.choices));
+    if (described.stage) {
+        // A switch (spec 4.9): the nodes it takes out of the run while off, and what goes on in their place.
+        row.insert("bypass", QJsonArray::fromStringList(input.bypass));
+        if (!off.isEmpty())
+            row.insert("off", off);
+    }
     return row;
 }
 
@@ -380,13 +386,19 @@ Reply appInfo(const Command &command, Context &context) {
     const Result<Loaded> loaded = loadApp(command.positionals.at(0), context);
     if (!loaded)
         return Reply::failure(loaded.errors());
-    const ReadinessPlan plan = planFor(*loaded, loaded->document, context);
+    Document staged = loaded->document;
+    bindModes(staged, loaded->app.inputs, {}); // the app as it starts: its switches at their defaults, its optional pictures empty
+    const ReadinessPlan plan = planFor(*loaded, staged, context);
     const bool ready = isReady(plan);
     // A missing pack leaves its nodes unknown, so the block cannot be checked against them: say what is missing first.
+    Errors warned; // the check's warnings (a switch not checked, a `bypass` list a format ignores)
+    QMap<QString, QString> off; // what each switch leaves running when it is off (engine/stage_check.h), from the same pass as the check
     if (ready) {
-        const Errors invalid = app::checkApp(loaded->app, loaded->document, context.registry);
-        if (hasErrors(invalid))
-            return Reply::failure(invalid);
+        const app::AppCheck checked = app::checkAppIn(loaded->app, loaded->document, context.registry);
+        if (hasErrors(checked.errors))
+            return Reply::failure(checked.errors);
+        warned = checked.errors;
+        off = checked.switchOff;
     }
     QJsonArray inputs;
     QStringList lines{QStringLiteral("%1 (%2)").arg(titleOf(*loaded), loaded->id)};
@@ -394,7 +406,7 @@ Reply appInfo(const Command &command, Context &context) {
         lines << loaded->app.description;
     lines << QStringLiteral("Inputs:");
     for (const InputBinding &input : loaded->app.inputs) {
-        const QJsonObject row = inputJson(input, loaded->document, context.registry);
+        const QJsonObject row = inputJson(input, loaded->document, context.registry, off.value(input.key()));
         inputs.append(row);
         QStringList facts{row.value("type").toString()};
         if (row.value("required").toBool())
@@ -414,6 +426,8 @@ Reply appInfo(const Command &command, Context &context) {
             facts << QStringLiteral("one of %1").arg(words.join(QStringLiteral(", ")));
         }
         lines << QStringLiteral("  %1  %2  (%3)").arg(row.value("key").toString(), row.value("label").toString(), facts.join(QStringLiteral(", ")));
+        if (row.contains("off"))
+            lines << QStringLiteral("      %1").arg(row.value("off").toString());
     }
     lines << QStringLiteral("Outputs:");
     for (const QJsonValue &output : outputsJson(*loaded))
@@ -428,7 +442,7 @@ Reply appInfo(const Command &command, Context &context) {
                      {"ready", ready}};
     PairedVerdict placement;
     if (!ready)
-        placement = pairedVerdict(plan, loaded->document, context, livePairedProbe());
+        placement = pairedVerdict(plan, staged, context, livePairedProbe());
     if (placement.runsOn()) {
         // Not here, but the paired helpers take it: Run goes there and the host checks the files (#395).
         const QString hosts = placement.hosts().join(QStringLiteral(", "));
@@ -457,6 +471,7 @@ Reply appInfo(const Command &command, Context &context) {
     }
     Reply reply = Reply::success(data, lines.join(QLatin1Char('\n')));
     reply.errors = loaded->stale;
+    reply.errors << warned;
     return reply;
 }
 
@@ -519,11 +534,14 @@ Reply appRun(const Command &command, Context &context) {
     if (!values)
         return Reply::failure(values.errors());
 
-    // Ready before the block is checked: a missing pack leaves nodes the block names unknown.
-    const ReadinessPlan plan = planFor(*loaded, loaded->document, context);
+    // Ready before the block is checked: a missing pack leaves nodes the block names unknown. The copy the run will have, as far as its modes go (a
+    // stage the form switched off, a picture left empty): what a bypassed node holds is not needed.
+    Document staged = loaded->document;
+    bindModes(staged, loaded->app.inputs, *values);
+    const ReadinessPlan plan = planFor(*loaded, staged, context);
     const PairedProbe probe = keptPairedProbe(livePairedProbe(), std::chrono::minutes(1)); // one question to the hosts per command
     if (!isReady(plan))
-        if (const PairedVerdict placement = pairedVerdict(plan, loaded->document, context, probe); !placement.allowsRun())
+        if (const PairedVerdict placement = pairedVerdict(plan, staged, context, probe); !placement.allowsRun())
             return failure(refused(*loaded, plan, placement));
     if (const Errors invalid = app::checkApp(loaded->app, loaded->document, context.registry); hasErrors(invalid))
         return Reply::failure(invalid);

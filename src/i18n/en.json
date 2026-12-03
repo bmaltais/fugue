@@ -1233,6 +1233,7 @@
   "Start on an empty graph. Apps and Templates are at the top of the left bar.": "Start on an empty graph. Apps and Templates are at the top of the left bar.",
   "Zoomed far out, a short hover over a node shows it at full size over itself, so a wire can start there. Off by default.": "Zoomed far out, a short hover over a node shows it at full size over itself, so a wire can start there. Off by default.",
   "Off": "Off",
+  "On": "On",
   "Brightness, percent": "Brightness, percent",
   "Current": "Current",
   "Current color %1, click to go back to it": "Current color %1, click to go back to it",

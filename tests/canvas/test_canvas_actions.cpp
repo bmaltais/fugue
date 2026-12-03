@@ -454,6 +454,46 @@ private slots:
         QVERIFY(r.actions->advanced("nowhere").isEmpty());
     }
 
+    // A switch of the block (spec 4.9) is a row of the Advanced popover that takes its stage out of the run's copy when it is off: here the
+    // model's own node, so an off run never asks the provider for a job. It is remembered like a choice, and the action's own state forgets it.
+    void aSwitchIsARowThatTakesItsStageOutOfTheRun() {
+        Rig r;
+        QByteArray json = QByteArray(kTestFill).replace(R"("format": 1)", R"("format": 3)").replace("Test fill", "Test switch")
+            .replace(R"({"role": "seed", "targets": ["gen.seed"]}])",
+                     R"({"role": "seed", "targets": ["gen.seed"]},
+                        {"name": "model_pass", "label": "Redraw with the model", "section": "Model", "bypass": ["gen"], "off": "the selection is put back as it was"}])");
+        r.addTemplate("lib-switch", json);
+        QVERIFY2(!r.row("lib-switch").value("broken").toBool(), qPrintable(r.row("lib-switch").value("reason").toString()));
+        const QVariantList rows = r.actions->advanced("lib-switch");
+        QCOMPARE(rows.size(), 1);
+        const QVariantMap row = rows.first().toMap();
+        QCOMPARE(row.value("kind").toString(), QStringLiteral("switch"));
+        QCOMPARE(row.value("key").toString(), QStringLiteral("model_pass"));
+        QCOMPARE(row.value("section").toString(), QStringLiteral("Model"));
+        QCOMPARE(row.value("value").toBool(), true);
+        QCOMPARE(row.value("note").toString(), QStringLiteral("Off: the selection is put back as it was."));
+        QVERIFY(r.actions->switchOf("lib-switch", "model_pass"));
+        QVERIFY(!r.actions->setSwitch("lib-switch", "seed", false));   // not a switch
+        QVERIFY(!r.actions->setChoice("lib-switch", "model_pass", "Off"));
+        QVERIFY(r.actions->setSwitch("lib-switch", "model_pass", false));
+        QVERIFY(!r.actions->switchOf("lib-switch", "model_pass"));
+        QVERIFY(r.actions->hasAdvancedChanges("lib-switch"));
+        QCOMPARE(r.actions->advanced("lib-switch").first().toMap().value("value").toBool(), false); // the popover reopens as it was left
+        const int before = int(r.jobs().size());
+        const QVariantMap started = press(r, {{"action", "lib-switch"}});
+        QVERIFY2(started.value("ok").toBool(), qPrintable(started.value("reason").toString()));
+        QTRY_VERIFY(!r.actions->busy());
+        QCOMPARE(int(r.jobs().size()), before); // the model's node is bypassed: no job
+        QCOMPARE(layers(head()), 2); // and the selection still landed as a layer
+        // On is what the action has, so it forgets the value, and the run asks the provider again.
+        QVERIFY(r.actions->setSwitch("lib-switch", "model_pass", true));
+        QVERIFY(!r.actions->hasAdvancedChanges("lib-switch"));
+        QVERIFY(press(r, {{"action", "lib-switch"}}).value("ok").toBool());
+        QTRY_COMPARE(int(r.jobs().size()), before + 1);
+        r.actions->cancel();
+        QTRY_VERIFY(!r.actions->busy());
+    }
+
     // Count N (slice 4, design 5): one Generate is N runs of the same head and selection with their own seeds; the first
     // layer is shown, the rest land hidden, each named with its place.
     void countMakesNRunsOfOneGenerateAndTheRestLandHidden() {

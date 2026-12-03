@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -47,7 +48,16 @@ struct InputBinding {
     std::optional<QList<double>> choiceValues;
     bool optional = false; // a prompt may be empty; an app's picture or mask may be left out (its branch is then bypassed)
     // Apps (#484): the nodes bypassed when an optional picture or mask is left empty; none means the targets' own nodes.
+    // On an input with no role it is a switch (isSwitch): the nodes bypassed while it is off.
     QStringList bypass;
+    // A switch's own words for what passes through while it is off ("the picture goes on unscaled"); empty: the check composes them.
+    QString off;
+    // Set by the reader on an input that has a `bypass` list and no role in a block too old to hold a switch (an app of format 1, an action of
+    // format 1 or 2): the list is ignored, as that Fugue's own older reading did, and checking says so. Never a switch (isSwitch).
+    bool switchIgnored = false;
+    // Set by the reader on a plain input (no `bypass` list, no role) that has an `off` key in a block too old to hold a switch: the key is ignored, as that
+    // Fugue's own older reading did, and checking says so. A block that holds switches refuses the key on a plain input.
+    bool offIgnored = false;
     QString fallback;      // the prompt used when it is left empty (G8): `fallback`, or `fallback_text` beside `fallback_targets`
     // Where the fallback goes instead of `targets` (a prompt only): Generative fill's typed words go to a Text Template's `a`, its fallback, a whole
     // instruction, to that template's `template`. Empty: the fallback goes to `targets`.
@@ -56,6 +66,38 @@ struct InputBinding {
     // How a form and a binding name it: the name when it has one, else the role.
     QString key() const { return name.isEmpty() ? role : name; }
 };
+
+// A switch (spec 4.9): an input with no role and a `bypass` list, in a block new enough to hold one (not `switchIgnored`). Its value is on or off; off takes the nodes of `bypass` out of the
+// run's copy (Bypass, spec 3.5), on puts them back to normal whatever the file says. It may also have `targets` (boolean inputs, such
+// as a Switch's `condition`), which then take the same value. The file is never changed. The one reader, binding and check of it are
+// here and in engine/stage_check.h, so an app, an action, the CLI and the window all mean the same.
+bool isSwitch(const InputBinding &input);
+// An app's optional picture or mask (role image or mask, `optional`): left empty, its branch is bypassed in the run's copy (#484).
+bool isOptionalPicture(const InputBinding &input);
+// The nodes an optional picture bypasses when it is left empty: its `bypass` list, else the nodes of its targets (a group instance stands for its branch).
+QStringList switchedNodes(const InputBinding &input);
+// "on" or "true" is true, "off" or "false" is false (any case); nothing else.
+std::optional<bool> onOffOf(const QString &word);
+// Whether the switch is on given `given` (a form's value: a bool, or the word on/off; Undefined for none): else the block's `default`,
+// else what its first target holds when that is a boolean, else on (a stage the file has is on).
+bool switchIsOn(const InputBinding &input, const Document &document, const QJsonValue &given);
+// The nodes a run's copy takes out of the run (`off`) and puts back (`on`).
+struct BypassModes {
+    QStringList on;
+    QStringList off;
+};
+// Adds the nodes of every switch of `inputs` to `modes`, by the value in `values` (by key) or the default.
+void addSwitches(BypassModes &modes, const QList<InputBinding> &inputs, const Document &document, const QMap<QString, QJsonValue> &values);
+// Bypasses `modes.off` and puts `modes.on` back to normal in the run's copy; a node in both stays bypassed. A node the document lacks is skipped.
+void setBypass(Document &document, const BypassModes &modes);
+// The modes of every node a block's inputs decide, set in the run's copy `document` from `values` (by key; the block's default for a key not in
+// it): the one function bindApp, bindAction and the stage check (engine/stage_check.h) share, so the check sees the copy a run gets.
+//   - An optional picture or mask (`isOptionalPicture`) left empty (blank given or default) bypasses its nodes, filled puts them back to Normal,
+//     in the list's order: a node two of them list takes the mode of the later one, as it always did (#484).
+//   - A switch off bypasses its nodes, on puts them back to Normal whatever the file says, after the pictures. Where a switch is involved off
+//     wins: a node a switch bypasses stays bypassed whatever a picture says, and a node a picture left empty stays bypassed with its switch on.
+// A node the document lacks is skipped. `values` is read as a run reads it: a switch's bool or word, a picture's file (blank is empty).
+void bindModes(Document &document, const QList<InputBinding> &inputs, const QMap<QString, QJsonValue> &values);
 
 // The roles both blocks know: prompt, negative_prompt, strength, seed, model, layer. An app adds image and mask (a file
 // input and a paint-mask input of a Load Image) with appRoles().
@@ -68,14 +110,19 @@ struct BindingReader {
     QString code;       // the error code of a block that is not well formed: "action_invalid", "app_invalid"
     QStringList roles;  // the roles it accepts
     QString fix;        // the default hint: what to edit
+    int switchFormat = 0; // the format of the block that first holds a switch: an input with a `bypass` list and no role in an older block is ignored
 
     Error invalid(const QString &message, const QString &hint = {}) const;
     // A text field of `object`: empty when absent, an error (and empty) when not text. `what` names the owner in the message.
     QString text(const QJsonObject &object, const char *key, Errors &errors, const QString &what) const;
     std::optional<double> number(const QJsonObject &object, const char *key, Errors &errors, const QString &what) const;
-    // The `inputs` value: nothing is an empty list; errors for what is not well formed (twice-named keys included).
-    QList<InputBinding> inputs(const QJsonValue &json, Errors &errors) const;
+    // The `inputs` value of a block of `format`: nothing is an empty list; errors for what is not well formed (twice-named keys included).
+    QList<InputBinding> inputs(const QJsonValue &json, Errors &errors, int format) const;
 };
+
+// The warnings for what a block of `format` too old to hold a switch ignores, as that Fugue's own older reading did: a `bypass` list on a plain input and an
+// `off` key on one (InputBinding::switchIgnored, offIgnored). Said with the format that would make a switch of it; an `off` alone has no such fix.
+Errors ignoredWarnings(const BindingReader &reader, const QList<InputBinding> &inputs, int format);
 
 // The input as the block writes it: only the fields that are set, in the order the schema lists them.
 QJsonObject toJson(const InputBinding &input);

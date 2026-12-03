@@ -287,6 +287,11 @@ public:
     // Names the canvas last used in a Canvas view, for File > Export compiled (a Canvas Region with no canvas chosen
     // reads it, #246). None: the newest canvas of the root.
     void setActiveCanvas(std::function<QString()> shown) { m_activeCanvas = std::move(shown); }
+    // What the App view's form decides about the shown workflow's nodes (its switches, its empty optional pictures: bindModes) is applied to the document the
+    // plan, the banner and the Needs panel judge, so a stage that is off needs none of its models. `view` gets the document and the tab's id and gives it back
+    // as the run will have it; unset, or for a tab that is not an app, the document is the file's own.
+    using RunView = std::function<Document(const Document &document, const QString &tab)>;
+    void setRunView(RunView view) { m_runView = std::move(view); }
     // At start, when no file was named: opens the saved workflows the last session had open, in
     // order, and shows the one that was shown. A file that is gone is skipped, and one banner line
     // says how many. From here on the open tabs are kept, after each change and at quit. A start with
@@ -581,6 +586,7 @@ private:
     RecoveryStore m_recovery;
     TrustStore m_trust;
     std::function<Errors(Registry &)> m_registerProviders;
+    RunView m_runView;
     std::function<QString()> m_activeCanvas;
     QTimer m_timer;
     std::vector<Tab> m_tabs;

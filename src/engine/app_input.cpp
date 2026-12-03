@@ -50,6 +50,8 @@ QJsonValue heldBy(const InputBinding &input, const Document &document) {
 QString kindOf(const InputBinding &input, const QJsonValue &held, const InputSpec *spec, bool resource) {
     if (isPictureRole(input) || input.role == QLatin1String("model") || input.role == QLatin1String("seed"))
         return input.role;
+    if (isSwitch(input))
+        return QStringLiteral("toggle"); // on or off, with or without a target
     if (input.choices && !input.choices->isEmpty())
         return QStringLiteral("choice");
     if (resource)
@@ -103,7 +105,11 @@ AppInput describeInput(const InputBinding &given, const Document &document, cons
     out.held = out.optionalPicture ? QJsonValue(QJsonValue::Undefined) : heldBy(input, document);
     out.kind = kindOf(input, out.held, out.spec, out.resource.has_value());
     out.randomSeed = !input.targets.isEmpty() && heldBy(input, document).toObject().contains(QLatin1String("auto"));
+    out.stage = isSwitch(input);
     out.own = !input.defaultValue.isUndefined() ? input.defaultValue : out.held;
+    // A switch is on unless the block or its target says otherwise (a stage the file has runs).
+    if (out.stage)
+        out.own = switchIsOn(input, document, QJsonValue::Undefined);
     out.defaultValue = !out.own.isUndefined() || out.optionalPicture ? out.own : (out.spec ? out.spec->defaultValue : QJsonValue(QJsonValue::Undefined));
     out.initial = initialOf(input, out.kind, out.spec, out.own);
     out.advanced = input.section.compare(QStringLiteral("Advanced"), Qt::CaseInsensitive) == 0;
@@ -119,7 +125,7 @@ QString cliTypeOf(const AppInput &input) {
     if (input.kind == QLatin1String("seed"))
         return QStringLiteral("number");
     if (input.kind == QLatin1String("toggle"))
-        return QStringLiteral("boolean");
+        return input.stage ? QStringLiteral("toggle") : QStringLiteral("boolean"); // a switch takes on or off and takes its stage out of the run
     if (input.kind == QLatin1String("text"))
         return input.portType.isEmpty() ? QStringLiteral("any") : input.portType;
     return input.kind;
@@ -171,10 +177,11 @@ Result<QJsonValue> AppInput::fromText(const QString &text, const ModelLookup &lo
         return QJsonValue(number);
     }
     if (kind == QLatin1String("toggle")) {
-        const QString word = text.trimmed().toLower();
-        if (word != QLatin1String("true") && word != QLatin1String("false"))
-            return Result<QJsonValue>(usage(QStringLiteral("The input \"%1\" takes true or false, not \"%2\".").arg(key, text)));
-        return QJsonValue(word == QLatin1String("true"));
+        const std::optional<bool> word = onOffOf(text);
+        if (!word)
+            return Result<QJsonValue>(usage(stage ? QStringLiteral("The input \"%1\" takes on or off (or true or false), not \"%2\".").arg(key, text)
+                                                  : QStringLiteral("The input \"%1\" takes true or false, not \"%2\".").arg(key, text)));
+        return QJsonValue(*word);
     }
     return QJsonValue(text);
 }

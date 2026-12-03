@@ -17,6 +17,7 @@
 #include "engine/canvas_router.h"
 #include "engine/canvas_store.h"
 #include "engine/edge_fill.h"
+#include "engine/lazy_reach.h"
 #include "engine/paths.h"
 #include "engine/registry.h"
 #include "canvas/widget_edit.h"
@@ -170,6 +171,7 @@ void CanvasActions::readRows() {
                         {"needsPoints", e.graph.takesClick()},
                         {"broken", !e.broken.isEmpty()},
                         {"reason", e.broken},
+                        {"warning", e.warned.join(QLatin1Char('\n'))},
                         {"packMissing", !e.needPacks.isEmpty()},
                         {"packName", e.needPacks.isEmpty() ? QString() : e.needPacks.first().toMap().value("name").toString()},
                         {"packText", e.needPacks.isEmpty() ? QString() : tr("Needs the %1 pack").arg(e.needPacks.first().toMap().value("name").toString())},
@@ -181,7 +183,7 @@ void CanvasActions::readRows() {
                         {"onDisk", QString()}};
         if (m_workflows) {
             // The models the action would run with: a model picked in the Advanced popover counts.
-            const QVariantMap missing = m_workflows->missingModels(withRemembered(e, remembered.value(e.id).toObject().value("values").toObject()).models());
+            const QVariantMap missing = m_workflows->missingModels(modelsThatRun(withRemembered(e, remembered.value(e.id).toObject().value("values").toObject())));
             row.insert("missing", missing.value("count"));
             row.insert("total", missing.value("total"));
             row.insert("download", missing.value("download"));
@@ -350,7 +352,7 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
     else if (m_link.enabled())
         act.seed = m_liveSeed; // live: the preview and the Generate that keeps it are the same picture
     act.count = live ? 1 : request.contains("count") ? request.value("count").toInt() : variations(id);
-    const QJsonArray models = withRemembered(*chosen, remembered).models();
+    const QJsonArray models = modelsThatRun(withRemembered(*chosen, remembered));
     RunModels found;
     act.models = [&]() -> Result<Uses> {
         if (m_workflows)
@@ -470,7 +472,7 @@ Result<canvas::BatchAction> CanvasActions::batchAction(const QString &id) const 
         return makeError(QStringLiteral("action_invalid"), tr("%1 works on a layer of a canvas, so it cannot run over a folder.").arg(chosen->action->name));
     if (chosen->action->selection == QLatin1String("bounds"))
         return makeError(QStringLiteral("action_invalid"), tr("%1 works on a crop frame beyond the canvas, so it cannot run over a folder.").arg(chosen->action->name));
-    const RunModels found = m_workflows ? m_workflows->modelsForRun(withRemembered(*chosen, {}).models()) : RunModels();
+    const RunModels found = m_workflows ? m_workflows->modelsForRun(modelsThatRun(withRemembered(*chosen, {}))) : RunModels();
     if (!found.missing.isEmpty())
         return makeError(QStringLiteral("model_missing"), tr("%1 needs models that are not on this machine. Download them first.").arg(chosen->action->name));
     if (!found.unread.isEmpty()) {
@@ -686,10 +688,19 @@ QVariantList CanvasActions::advanced(const QString &id) {
     m_form->setDocument(withRemembered(*e, values));
     m_loadingForm = false;
     for (const canvas::ActionInput &input : e->action->inputs) {
+        if (isSwitch(input)) {
+            // A stage on or off (spec 4.9): drawn as the choice's words On and Off; no node port of its own, so no widget of `form`. Its `note` was
+            // worked out once with the check (checkAction), not compiled again here.
+            const bool on = switchIsOn(input, e->document, values.value(input.key()));
+            rows << QVariantMap{{"key", input.key()}, {"node", QString()}, {"input", QString()}, {"note", e->graph.switchOff.value(input.key())},
+                                {"kind", "switch"}, {"label", input.label.isEmpty() ? input.key() : input.label}, {"value", on},
+                                {"changed", values.contains(input.key())}, {"section", input.section}};
+            continue;
+        }
         if (!inPopover(input) || input.targets.isEmpty())
             continue;
         const PortRef &target = input.targets.first();
-        QVariantMap row{{"key", input.key()}, {"node", target.node}, {"input", target.port}, {"note", QString()}};
+        QVariantMap row{{"key", input.key()}, {"node", target.node}, {"input", target.port}, {"note", QString()}, {"section", input.section}};
         if (input.choiceValues) {
             const QString word = values.value(input.key()).isString() && input.choices->contains(values.value(input.key()).toString())
                                      ? values.value(input.key()).toString() : input.defaultValue.toString();
@@ -720,8 +731,8 @@ void CanvasActions::syncForm() {
     const Document now = m_form->document();
     QJsonObject values = readSettings().value(e->id).toObject().value("values").toObject();
     for (const canvas::ActionInput &input : e->action->inputs) {
-        if (input.choiceValues || !inPopover(input) || input.targets.isEmpty())
-            continue;
+        if (isSwitch(input) || input.choiceValues || !inPopover(input) || input.targets.isEmpty())
+            continue; // a switch is remembered by setSwitch, whatever its targets hold
         const PortRef &target = input.targets.first();
         const auto node = now.graph.nodes.constFind(target.node);
         if (node == now.graph.nodes.constEnd())
@@ -763,6 +774,32 @@ bool CanvasActions::setChoice(const QString &id, const QString &key, const QStri
         values.remove(key);
     else
         values.insert(key, word);
+    if (values.isEmpty())
+        settings.remove("values");
+    else
+        settings.insert("values", values);
+    storeSettings(id, settings);
+    emit stateChanged();
+    return true;
+}
+
+bool CanvasActions::switchOf(const QString &id, const QString &key) const {
+    const Entry *e = entry(resolved(id));
+    const canvas::ActionInput *input = e && e->action ? e->action->input(key) : nullptr;
+    return input && isSwitch(*input) && switchIsOn(*input, e->document, settingsOf(id).value("values").toObject().value(key));
+}
+
+bool CanvasActions::setSwitch(const QString &id, const QString &key, bool on) {
+    const Entry *e = entry(resolved(id));
+    const canvas::ActionInput *input = e && e->action ? e->action->input(key) : nullptr;
+    if (!input || !isSwitch(*input))
+        return false;
+    QJsonObject settings = settingsOf(id);
+    QJsonObject values = settings.value("values").toObject();
+    if (switchIsOn(*input, e->document, QJsonValue::Undefined) == on) // what the action has anyway: nothing to remember
+        values.remove(key);
+    else
+        values.insert(key, on);
     if (values.isEmpty())
         settings.remove("values");
     else
@@ -895,7 +932,7 @@ QString CanvasActions::whyNotSelect(const QString &id, bool words) const {
 }
 
 QJsonArray CanvasActions::modelsOf(const Entry &entry, const QString &model) const {
-    const QJsonArray models = withRemembered(entry, {}).models();
+    const QJsonArray models = modelsThatRun(withRemembered(entry, {}));
     if (model.isEmpty() || !entry.action)
         return models;
     const std::optional<canvas::ModelInput> input = canvas::modelInputOf(*entry.action, entry.document);
@@ -931,7 +968,7 @@ QString CanvasActions::licenseWithModel(const QString &action, const QString &mo
 
 QString CanvasActions::downloadLicense(const QString &action) const {
     const Entry *chosen = entry(action);
-    return chosen ? licenseSentence(withRemembered(*chosen, settingsOf(action).value("values").toObject()).models()) : QString();
+    return chosen ? licenseSentence(modelsThatRun(withRemembered(*chosen, settingsOf(action).value("values").toObject()))) : QString();
 }
 
 QString CanvasActions::licenseSentence(const QJsonArray &models) const {
@@ -948,7 +985,7 @@ void CanvasActions::download(const QString &action) {
     const Entry *chosen = entry(action);
     if (!chosen || !m_workflows)
         return;
-    m_workflows->downloadModels(withRemembered(*chosen, settingsOf(action).value("values").toObject()).models(), QStringLiteral("action:") + action);
+    m_workflows->downloadModels(modelsThatRun(withRemembered(*chosen, settingsOf(action).value("values").toObject())), QStringLiteral("action:") + action);
     emit downloadsChanged();
 }
 

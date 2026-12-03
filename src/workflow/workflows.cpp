@@ -559,8 +559,11 @@ QSet<QString> Workflows::openFrozenKeys() const {
 Document Workflows::shownDocument() const {
     if (m_current < 0)
         return {};
-    const Document document = documentOf(m_current);
-    return withUses(document, m_choice->inForce(m_tabs[size_t(m_current)].id));
+    Document document = documentOf(m_current);
+    const QString &tab = m_tabs[size_t(m_current)].id;
+    if (m_runView)
+        document = m_runView(document, tab);
+    return withUses(document, m_choice->inForce(tab));
 }
 
 const QList<OnDiskUse> &Workflows::onDiskNow() const {
