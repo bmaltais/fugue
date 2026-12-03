@@ -275,6 +275,9 @@ int main(int argc, char *argv[]) {
     photoCraft.setChoicePath(fugue::stateDir() + QStringLiteral("/photocraft.json"));
     photoCraft.setReadiness([&canvasActions](const QString &action) { return fugue::readinessOfAction(canvasActions, action); },
                             [&canvasActions](const QString &action) { canvasActions.download(action); });
+    // Up and Down in its prompt walk the task bar's own prompt history, and what it runs is remembered there (one store, canvas-prompts.json).
+    photoCraft.setHistory([&canvasActions](const QString &action) { return canvasActions.history(action); },
+                          [&canvasActions](const QString &action, const QString &prompt) { canvasActions.remember(action, prompt); });
     const auto readModels = [&photoCraft] {
         if (photoCraft.active())
             photoCraft.readinessChanged();

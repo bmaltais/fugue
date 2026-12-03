@@ -11,6 +11,8 @@ import "../kit"
 // `placeholder` (the PhotoCraft panel's prompt, as the Canvas task bar's field has its own): words in the label colour while the field is empty,
 // in place of a label above it.
 // `enterAccepts` (the PhotoCraft panel's prompt): Enter says `accepted()` and Shift+Enter is the new line.
+// `stepHistory` (the PhotoCraft panel's prompt): a function (older) -> bool; Up (older) and Down call it and, when it says true, the key is taken
+// (an earlier prompt now fills the field). Null, or false, leaves the keys to the cursor.
 // `expandable` (#715 slice 5): while the pointer is over the well an expand button (Lucide `maximize-2`) shows at its top right, and
 // Alt+T in the field does the same: both ask for the text window (`expandRequested`), a larger editor on this field's own value.
 Rectangle {
@@ -23,6 +25,7 @@ Rectangle {
     property bool singleLine: false
     property bool expandable: false
     property bool enterAccepts: false
+    property var stepHistory: null
     readonly property bool focusedInside: edit.activeFocus
     function focusEdit() { edit.forceActiveFocus() }
     signal edited(string text)
@@ -103,6 +106,8 @@ Rectangle {
                     event.accepted = true
                 }
             }
+            Keys.onUpPressed: event => { event.accepted = area.stepHistory ? area.stepHistory(true) === true : false }
+            Keys.onDownPressed: event => { event.accepted = area.stepHistory ? area.stepHistory(false) === true : false }
             Keys.onReturnPressed: event => area.enter(event)
             Keys.onEnterPressed: event => area.enter(event)
             Keys.onTabPressed: event => { nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason); event.accepted = true }

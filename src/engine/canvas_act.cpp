@@ -390,8 +390,8 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         binding.padding = routed.padding;
         binding.scale = routed.scale;
     }
-    // Remove continues its surroundings, so it wants the router's Remove margin even when a prompt routed the pick elsewhere.
-    if (id == QLatin1String("remove") && !bounds)
+    // Remove continues its surroundings, so it wants the router's Remove margin even when a prompt routed the pick elsewhere (LaMa's Remove too).
+    if ((id == QLatin1String("remove") || id == QLatin1String("remove-lama")) && !bounds)
         binding.padding = std::max(binding.padding.value_or(0), RouteTuning{}.removeMinPadding);
     // The last check: the caller may read files for it, which a run refused for anything else never needs. A later round of a growth is
     // given the files of the first.

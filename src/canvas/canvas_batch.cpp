@@ -32,7 +32,7 @@ QVariantList CanvasBatch::actions() const {
         if (row.value("broken").toBool() || row.value("makesSelection").toBool() || row.value("selection").toString() == QLatin1String("bounds"))
             continue;
         out << QVariantMap{{"id", row.value("id")}, {"name", row.value("name")}, {"description", row.value("description")},
-                           {"needsPrompt", row.value("needsPrompt")}, {"missing", row.value("missing")}};
+                           {"needsPrompt", row.value("needsPrompt")}, {"hasPrompt", row.value("hasPrompt")}, {"missing", row.value("missing")}};
     }
     return out;
 }

@@ -325,7 +325,7 @@ private slots:
         for (const char *id : {"generative-fill", "refine", "remove", "expand", "harmonize", "remove-background-action", "upscale", "upscale-no-model"})
             QVERIFY2(by.contains(id), id);
         QCOMPARE(by["generative-fill"].value("selection").toString(), QString("required"));
-        QVERIFY(by["generative-fill"].value("needs_prompt").toBool());
+        QVERIFY(!by["generative-fill"].value("needs_prompt").toBool()); // no words: it fills from the surroundings (its fallback, #847)
         QCOMPARE(by["expand"].value("selection").toString(), QString("bounds"));
         QCOMPARE(by["upscale"].value("selection").toString(), QString("none"));
         QVERIFY(by["generative-fill"].value("needs").toObject().value("models_missing").toInt() > 0);

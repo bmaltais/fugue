@@ -155,6 +155,9 @@ public:
     // The models of an action (a Fugue action's id): `read` says whether they are here, `fetch` downloads what is missing. Without them nothing
     // blocks. They are first read when the panel becomes active.
     void setReadiness(std::function<ModelsReadiness(const QString &)> read, std::function<void(const QString &)> fetch);
+    // The prompt history is the Canvas task bar's own (CanvasActions::history and remember: per Fugue action, newest first, 200 of them, in canvas-prompts.json), so
+    // what is typed here is there too and the other way round. Without it Up and Down do nothing.
+    void setHistory(std::function<QStringList(const QString &)> read, std::function<void(const QString &, const QString &)> remember);
     // The file the chosen action is kept in across opens (a small JSON file in the state folder); empty keeps nothing. Read here.
     void setChoicePath(const QString &path);
 
@@ -238,6 +241,9 @@ public:
     // The seed (not while a fill goes). Random: a new number each time. Fixed: the shown number is used; the − and + step it by one.
     Q_INVOKABLE void setSeedMode(const QString &mode);
     Q_INVOKABLE void setSeedText(const QString &digits);
+    // Up (`older`) and Down in the prompt step through the chosen action's earlier prompts, as the task bar's field does: only while the field is empty
+    // or shows one of them (anything else is the person's text: false, and the key moves the cursor). False too when there is no history.
+    Q_INVOKABLE bool stepHistory(bool older);
     Q_INVOKABLE void rollSeed();
     Q_INVOKABLE bool stepSeed(int steps);
     // The models changed (the actions were read again, a download moved): read them again and say so. Read the first time the window is shown.
@@ -302,6 +308,9 @@ private:
     std::function<void(const QUrl &)> m_opener;
     std::function<ModelsReadiness(const QString &)> m_readModels;
     std::function<void(const QString &)> m_fetchModels;
+    std::function<QStringList(const QString &)> m_readHistory;
+    std::function<void(const QString &, const QString &)> m_remember;
+    int m_historyStep = -1; // the earlier prompt the field shows (0: the newest); -1: none
     ModelsReadiness m_models;
 
     // The actions: the table the form is built from, read by `actions --json` from the companion in `m_actionsFrom` (one command line; a

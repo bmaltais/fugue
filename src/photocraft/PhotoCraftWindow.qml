@@ -26,7 +26,8 @@ import "../settings"
 // "Fugue PhotoCraft", for a window rule (the app id is one for every window of the program).
 //
 // Keys (the main window's shortcuts are not active here, as in Settings: `ownKeys`): Enter in the prompt generates, Shift+Enter is a new
-// line; Escape cancels a run that is going and otherwise does nothing, it never closes the window; Ctrl+W closes it, Ctrl+Q quits.
+// line; Up and Down in the prompt walk the earlier prompts (the task bar's own history); Escape cancels a run that is going and otherwise does nothing,
+// it never closes the window; Ctrl+W closes it, Ctrl+Q quits.
 ApplicationWindow {
     id: win
     objectName: "photoCraftWindow"
@@ -290,6 +291,7 @@ ApplicationWindow {
                     placeholder: win.panel ? win.panel.promptLabel : ""
                     minLines: 2
                     enterAccepts: true
+                    stepHistory: older => win.panel ? win.panel.stepHistory(older) : false // Up and Down: the task bar's earlier prompts
                     enabled: !win.busy
                     opacity: enabled ? 1 : 0.6
                     text: win.panel ? win.panel.prompt : ""

@@ -179,6 +179,17 @@ QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors
             else
                 input.targets << *ref;
         }
+        if (const QJsonValue fallbackTargets = object.value(QLatin1String("fallback_targets")); !fallbackTargets.isUndefined()) {
+            for (const QJsonValue &target : fallbackTargets.toArray()) {
+                const std::optional<PortRef> ref = target.isString() ? PortRef::parse(target.toString()) : std::nullopt;
+                if (!ref)
+                    errors << invalid(QStringLiteral("%1 has a fallback target that is not \"<node>.<input>\".").arg(what));
+                else
+                    input.fallbackTargets << *ref;
+            }
+            if (!fallbackTargets.isArray() || fallbackTargets.toArray().isEmpty())
+                errors << invalid(what + QStringLiteral(" has `fallback_targets` that are not a list of \"<node>.<input>\"."));
+        }
         input.label = text(object, "label", errors, what);
         input.section = text(object, "section", errors, what);
         input.fallback = text(object, "fallback", errors, what);
@@ -268,6 +279,12 @@ QJsonObject toJson(const InputBinding &input) {
         o.insert(QStringLiteral("optional"), true);
     if (!input.fallback.isEmpty())
         o.insert(QStringLiteral("fallback"), input.fallback);
+    if (!input.fallbackTargets.isEmpty()) {
+        QJsonArray fallbackTargets;
+        for (const PortRef &target : input.fallbackTargets)
+            fallbackTargets.append(target.toString());
+        o.insert(QStringLiteral("fallback_targets"), fallbackTargets);
+    }
     if (!input.bypass.isEmpty())
         o.insert(QStringLiteral("bypass"), QJsonArray::fromStringList(input.bypass));
     return o;
@@ -348,6 +365,31 @@ Errors checkInputTargets(const BindingReader &reader, const QList<InputBinding> 
             }
         }
     }
+    // Where a fallback goes instead: the same kind of input as the targets, and it may be linked (the fallback replaces what the link brings).
+    for (const InputBinding &input : inputs) {
+        if (input.fallbackTargets.isEmpty())
+            continue;
+        if (input.fallback.trimmed().isEmpty())
+            errors << reader.invalid(QStringLiteral("The %1 has `fallback_targets` but no `fallback` to put there.").arg(describe(input)));
+        std::optional<PortType> seen;
+        for (const PortRef &target : input.targets) {
+            const InputSpec *spec = nullptr;
+            QString why;
+            if (targetSpec(document, registry, target, &spec, &why) == Target::Found) {
+                seen = spec->type.type;
+                break;
+            }
+        }
+        for (const PortRef &target : input.fallbackTargets) {
+            const InputSpec *spec = nullptr;
+            QString why;
+            if (targetSpec(document, registry, target, &spec, &why) != Target::Found)
+                errors << reader.invalid(QStringLiteral("The %1's fallback goes to %2, but %3.").arg(describe(input), target.toString(), why));
+            else if (seen && *seen != spec->type.type)
+                errors << reader.invalid(QStringLiteral("The %1's fallback goes to %2, which takes %3, not %4 as the input does.")
+                                             .arg(describe(input), target.toString(), spec->type.toString(), seen->toString()));
+        }
+    }
     return errors;
 }
 
@@ -380,6 +422,14 @@ void setInputValue(Document &document, const InputBinding &input, const QJsonVal
         return;
     for (const PortRef &target : input.targets)
         if (const auto node = document.graph.nodes.find(target.node); node != document.graph.nodes.end()) // a deleted node stays deleted
+            setNodeInput(*node, target.port, value);
+}
+
+void setFallbackValue(Document &document, const InputBinding &input, const QJsonValue &value) {
+    if (value.isUndefined())
+        return;
+    for (const PortRef &target : input.fallbackTargets)
+        if (const auto node = document.graph.nodes.find(target.node); node != document.graph.nodes.end())
             setNodeInput(*node, target.port, value);
 }
 

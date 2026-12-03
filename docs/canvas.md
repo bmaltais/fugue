@@ -555,8 +555,10 @@ the foot of the picture in a small area):
 - a **Select** group in that menu: the actions that make a selection instead of a picture ([Select subject and Select by
   words](masking.md#in-the-canvas-view-select-subject-and-select-by-words), also in the Select menu). With one chosen the button is
   **Select**, the field holds what to look for, and one more row says how the result goes into the selection;
-- the **prompt**: type what should be in the selection and press Enter (Ctrl+Enter is still Run of the Graph). Up and
-  Down in an empty field bring back earlier prompts; the clock button lists the last 20;
+- the **prompt**: type what should be in the selection and press Enter (Ctrl+Enter is still Run of the Graph); **leave it
+  empty and Generative fill fills the selection from what is around it** (the same instruction Remove uses, so the result is a
+  removal when there is something to take away). Up and Down in an empty field bring back earlier prompts; the clock button lists
+  the last 20;
 - **Generate**, which becomes **Cancel** while it runs (Escape too); a cancelled run adds nothing;
 - **Advanced**: a popover with the action's other settings (see below), **Count** and **Edit workflow** (opens the chosen
   action's graph as a new tab of the Graph and shows the Graph; Save asks where, and a bundled action is never written; from
@@ -593,8 +595,11 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   0.9 restyles). The prompt is optional: left empty it asks to refine the details. The strength is the action's Advanced
   input, offered as **Light** (0.55), **Default** (0.7) or **Restyle** (0.9).
 - **Remove** takes out what is selected and fills it from its surroundings: no prompt, a fixed instruction, the selection
-  blurred into the surroundings first and at least 128 px of them in view. For hard removals a LaMa pack
-  ([Remove Object](../examples/packs/io.github.bmaltais.fugue-remove-object)) can do that first fill.
+  blurred into the surroundings first and at least 128 px of them in view. **Remove with LaMa** (template `remove-lama`, the
+  action menu lists it beside Remove) is for hard removals: a LaMa pack ([Remove Object](../examples/packs/io.github.bmaltais.fugue-remove-object),
+  big-lama: code and weights Apache-2.0) does that first fill and the same Klein pass polishes it. It needs the pack (the bar offers to install it
+  and asks first) and a 208 MB LaMa model, which the bar offers to download. It has Remove's inputs. The PhotoCraft panel offers the two as Remove's **Method**, Klein or LaMa.
+- **Generative fill with no prompt** fills the selection from its surroundings: its fallback instruction (Remove's) goes to the Text Encode in place of your words, past the wrapper that fits an object inside the selection. The router gives it Remove's room (at least 128 px of surroundings in view), and `fugue canvas act generative-fill` does the same with no `--prompt`. Its Advanced **Strength** (0.05 to 1, the sampler's noise level; 1, the default, redraws the area in full, lower keeps more of what is under it) works as before, with or without words.
 - **Expand** grows the canvas, then continues the picture into the new border. It needs no selection: the bar shows a
   **Grow the canvas** row: how the canvas grows, **One side** (Left, Right, Top or Bottom, and how much, 25% or 50% of the
   picture's size on that side) or **to a shape**, Original, 1:1, 5:4, 4:3, 3:2 or 16:9. A shape grows the shorter axis the same on both

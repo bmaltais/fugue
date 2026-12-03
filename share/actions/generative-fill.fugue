@@ -2,7 +2,7 @@
   "fugue": 1,
   "action": {
     "name": "Generative fill",
-    "description": "Redraws the selection from the prompt, in the light of what is around it.",
+    "description": "Redraws the selection from the prompt, in the light of what is around it. With no prompt it fills the selection from its surroundings.",
     "glyph": "sparkles",
     "selection": "required",
     "format": 1,
@@ -14,7 +14,11 @@
           "wrap.a"
         ],
         "label": "Prompt",
-        "optional": false
+        "optional": true,
+        "fallback": "Remove the object and fill in what is behind it, matching the surroundings.",
+        "fallback_targets": [
+          "encode.prompt"
+        ]
       },
       {
         "role": "seed",

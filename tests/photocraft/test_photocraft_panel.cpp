@@ -757,11 +757,10 @@ private slots:
         QCOMPARE(panel.statusLine(), QStringLiteral("PhotoCraft 0.23.1 · %1 · selection 200 × 330").arg(isolated(QStringLiteral("nook.jpg"))));
         QVERIFY(!panel.statusIsProblem());
         QVERIFY(m_scene->saw(QStringLiteral("status --json FUGUE_BIN=/opt/this/fugue"))); // this Fugue, not another on PATH
-        QVERIFY(!panel.canGenerate());
-        QCOMPARE(panel.blocker(), QStringLiteral("Describe what to put in the selection."));
+        QVERIFY(panel.canGenerate()); // Fill needs no words
+        QVERIFY(panel.blocker().isEmpty());
         panel.setPrompt(QStringLiteral("a tall potted fern"));
         QVERIFY(panel.canGenerate());
-        QVERIFY(panel.blocker().isEmpty());
         // Hidden, it asks nothing more.
         panel.setActive(false);
         QTest::qWait(40); // a status already on its way may end
@@ -1088,7 +1087,12 @@ until %5
         panel.refresh();
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
-        const auto margin = [&panel] { return panel.inputs().at(0).toMap().value("current").toString(); };
+        const auto margin = [&panel] {
+            for (const QVariant &input : panel.inputs())
+                if (input.toMap().value("name").toString() == QLatin1String("repaint_margin"))
+                    return input.toMap().value("current").toString();
+            return QString();
+        };
         QCOMPARE(margin(), QStringLiteral("0"));
         panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("51")); // out of range
         panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("-1"));
@@ -1762,17 +1766,19 @@ wait
                 names << input.toMap().value("name").toString();
             return names;
         };
-        // Fill: a prompt that is needed, a seed, a count (it makes variations), and the one input of both Fill and Remove, an advanced number.
+        // Fill: a prompt that may be left empty, a seed, a count (it makes variations), and two advanced numbers (the strength and the repaint margin).
         QVERIFY(panel.showsPrompt() && panel.showsSeed());
-        QCOMPARE(inputNames(), (QStringList{"repaint_margin"}));
-        QVERIFY(panel.inputs().at(0).toMap().value("numeric").toBool() && panel.inputs().at(0).toMap().value("advanced").toBool());
+        QCOMPARE(inputNames(), (QStringList{"strength", "repaint_margin"}));
+        for (int i : {0, 1})
+            QVERIFY(panel.inputs().at(i).toMap().value("numeric").toBool() && panel.inputs().at(i).toMap().value("advanced").toBool());
         QVERIFY(panel.showsVariations());
         QCOMPARE(panel.variationsMax(), 4);
-        QCOMPARE(panel.blocker(), QStringLiteral("Describe what to put in the selection."));
-        QCOMPARE(panel.promptLabel(), QStringLiteral("What to put in the selection"));
-        panel.selectAction(QStringLiteral("remove")); // a prompt that is optional: no blocker with none
-        QCOMPARE(panel.promptLabel(), QStringLiteral("Describe it (optional)"));
-        QVERIFY(panel.showsPrompt() && panel.showsSeed());
+        QVERIFY(panel.blocker().isEmpty()); // nothing needs words
+        QCOMPARE(panel.promptLabel(), QStringLiteral("What to put in the selection, or leave empty"));
+        panel.selectAction(QStringLiteral("remove")); // no prompt, a seed, its method and the margin
+        QVERIFY(!panel.showsPrompt() && panel.showsSeed());
+        QCOMPARE(inputNames(), (QStringList{"method", "repaint_margin"}));
+        QVERIFY(!panel.inputs().at(0).toMap().value("numeric").toBool() && !panel.inputs().at(0).toMap().value("advanced").toBool()); // the method is an everyday choice
         QVERIFY(!panel.showsVariations()); // Remove's row has no count
         QVERIFY(panel.canGenerate());
         panel.selectAction(QStringLiteral("expand"));
@@ -1812,15 +1818,15 @@ wait
             line = m_scene->started("run").last();
         };
         const auto done = [](const QString &extra) { return QStringLiteral(R"({"event": "done", %1 "seconds": {"out": 1, "fugue": 2, "back": 0.5}})").arg(extra) + "\n"; };
-        // Remove: the prompt only when there is one, and a fixed seed.
+        // Remove: no prompt of its own, and a fixed seed.
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
-        QVERIFY2(line.startsWith(QStringLiteral("run remove --json ")), qPrintable(line)); // no prompt: none is sent
+        QVERIFY2(line.startsWith(QStringLiteral("run remove --input method=klein --json ")), qPrintable(line)); // no prompt: none is sent
         QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.5 s").arg(isolated(QStringLiteral("Removed"))));
         panel.setPrompt(QStringLiteral("a clean wall"));
         panel.setSeedMode(QStringLiteral("fixed"));
         panel.setSeedText(QStringLiteral("77"));
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
-        QVERIFY2(line.startsWith(QStringLiteral("run remove --prompt a clean wall --seed 77 --json ")), qPrintable(line));
+        QVERIFY2(line.startsWith(QStringLiteral("run remove --seed 77 --input method=klein --json ")), qPrintable(line)); // no prompt although one was typed
         // Expand: no prompt, the seed it takes, one --input for each choice, and its result in words of what was asked.
         runOnce(QStringLiteral("expand"), done(R"("layer": null, "document": null,)"));
         QVERIFY2(line.startsWith(QStringLiteral("run expand --seed 77 --input side=right --input amount=25% --json ")), qPrintable(line)); // no prompt although one was typed
@@ -1914,6 +1920,175 @@ wait
         QCOMPARE(panel.modelsText(), models.reason);
         QCOMPARE(panel.blocker(), QStringLiteral("Remove background cannot run.")); // not the same words twice: the models line says why
         QVERIFY(!panel.canGenerate());
+    }
+
+    // Remove's method (#847, OpenFill's removal model): Klein, the edit model alone, or LaMa (fills first, then Klein polishes); LaMa is a pack, so a pack
+    // that is missing is said in words and keeps Generate off, and the run says which method it asked for.
+    void theMethodOfRemoveChoosesItsFugueActionItsModelsAndItsPackWords() {
+        PhotoCraftPanel panel;
+        tune(panel);
+        QStringList asked;
+        ModelsReadiness models;
+        models.kind = ModelsReadiness::Kind::Ready;
+        panel.setReadiness([&](const QString &action) { asked << action; return models; }, [](const QString &) {});
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.selectAction(QStringLiteral("remove"));
+        QCOMPARE(asked.last(), QStringLiteral("remove")); // Klein is the default
+        const QVariantMap method = panel.inputs().at(0).toMap();
+        QCOMPARE(method.value("label").toString(), QStringLiteral("Method"));
+        QCOMPARE(method.value("current").toString(), QStringLiteral("klein"));
+        QCOMPARE(method.value("options").toList().at(0).toMap().value("text").toString(), QStringLiteral("Klein"));
+        QCOMPARE(method.value("options").toList().at(1).toMap().value("text").toString(), QStringLiteral("LaMa"));
+        QCOMPARE(panel.inputs().at(1).toMap().value("name").toString(), QStringLiteral("repaint_margin")); // still there beside the method
+        models.kind = ModelsReadiness::Kind::Broken;
+        models.reason = QStringLiteral("Needs the Remove Object pack. Install it in Settings > Packs.");
+        panel.setInput(QStringLiteral("method"), QStringLiteral("lama"));
+        QCOMPARE(asked.last(), QStringLiteral("remove-lama")); // the LaMa action's pack and models are the ones to have
+        QCOMPARE(panel.modelsKind(), QStringLiteral("broken"));
+        QCOMPARE(panel.modelsText(), models.reason);
+        QVERIFY(!panel.canGenerate());
+        QCOMPARE(panel.blocker(), QStringLiteral("Remove cannot run.")); // the models line says why
+        models.kind = ModelsReadiness::Kind::Ready;
+        panel.readinessChanged();
+        QVERIFY(panel.canGenerate());
+        m_scene->write(QStringLiteral("remove.script"), QStringLiteral(R"({"event": "done", "layer": "Remove", "seconds": {"out": 1, "fugue": 2, "back": 0.5}})") + "\n");
+        QVERIFY(panel.generate());
+        SOON_VERIFY(!panel.resultKind().isEmpty());
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run remove --input method=lama --json ")), qPrintable(m_scene->started("run").last()));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setInput(QStringLiteral("method"), QStringLiteral("klein")); // back: Klein's own models
+        QCOMPARE(asked.last(), QStringLiteral("remove"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run remove --input method=klein --json ")), qPrintable(m_scene->started("run").last()));
+    }
+
+    // Fill with no words (#847, OpenFill's empty prompt): allowed, nothing is sent as a prompt (Fugue then fills from the surroundings), the field says so.
+    void generativeFillNeedsNoWordsAndSendsNoPromptWhenThereAreNone() {
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.showsPrompt());
+        QCOMPARE(panel.promptLabel(), QStringLiteral("What to put in the selection, or leave empty"));
+        QVERIFY2(panel.canGenerate(), qPrintable(panel.blocker()));
+        panel.setPrompt(QStringLiteral("   "));
+        QVERIFY(panel.canGenerate());
+        m_scene->write("fill.script", R"({"event": "done", "layer": "Fill", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(!m_scene->started("run").last().contains(QStringLiteral("--prompt")), qPrintable(m_scene->started("run").last()));
+        panel.setPrompt(QStringLiteral("a fern"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run fill --prompt a fern --json ")), qPrintable(m_scene->started("run").last()));
+        // An action that needs its words still says so.
+        panel.selectAction(QStringLiteral("remove"));
+        QVERIFY(!panel.showsPrompt());
+    }
+
+    // Strength (#847): Fill's Advanced input, 10 to 100 percent, 100 (today's full redraw) by default and then not sent.
+    void theStrengthOfFillIsAWholePercentFrom10To100AndOnlyANonDefaultIsSent() {
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setPrompt(QStringLiteral("a fern"));
+        const QVariantMap strength = panel.inputs().at(0).toMap();
+        QCOMPARE(strength.value("name").toString(), QStringLiteral("strength"));
+        QCOMPARE(strength.value("label").toString(), QStringLiteral("Strength"));
+        QVERIFY(strength.value("numeric").toBool() && strength.value("advanced").toBool());
+        QCOMPARE(strength.value("low").toInt(), 10);
+        QCOMPARE(strength.value("high").toInt(), 100);
+        QCOMPARE(strength.value("current").toString(), QStringLiteral("100"));
+        const auto current = [&panel] { return panel.inputs().at(0).toMap().value("current").toString(); };
+        for (const QString &bad : {QStringLiteral("9"), QStringLiteral("101"), QStringLiteral("0.5"), QStringLiteral("x"), QString()})
+            panel.setInput(QStringLiteral("strength"), bad);
+        QCOMPARE(current(), QStringLiteral("100"));
+        m_scene->write("fill.script", R"({"event": "done", "layer": "Fill", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(!m_scene->started("run").last().contains(QStringLiteral("strength")), qPrintable(m_scene->started("run").last())); // the default says nothing
+        panel.setInput(QStringLiteral("strength"), QStringLiteral("55"));
+        panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("20"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run fill --prompt a fern --input strength=55 --input repaint_margin=20 --json ")), qPrintable(m_scene->started("run").last()));
+    }
+
+    // The prompt history is the task bar's (#847, OpenFill's Up and Down): per Fugue action, newest first, stepping only while the field is empty
+    // or shows one of them, and what a run says is remembered there. A store of the test's here; the window test uses the real CanvasActions.
+    void upAndDownStepThroughTheEarlierPromptsOfTheChosenAction() {
+        QHash<QString, QStringList> store{{"generative-fill", {"a fern", "a red umbrella"}}, {"create-layer", {"a wide beach"}}};
+        QStringList asked;
+        PhotoCraftPanel panel;
+        tune(panel);
+        QVERIFY(!panel.stepHistory(true)); // no store given: nothing to step through
+        panel.setHistory([&](const QString &action) { asked << action; return store.value(action); },
+                         [&](const QString &action, const QString &prompt) { store[action].removeAll(prompt); store[action].prepend(prompt); });
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.stepHistory(true));
+        QCOMPARE(asked.last(), QStringLiteral("generative-fill"));
+        QCOMPARE(panel.prompt(), QStringLiteral("a fern"));
+        QVERIFY(panel.stepHistory(true));
+        QCOMPARE(panel.prompt(), QStringLiteral("a red umbrella"));
+        QVERIFY(panel.stepHistory(true)); // the end: it stays on the oldest
+        QCOMPARE(panel.prompt(), QStringLiteral("a red umbrella"));
+        QVERIFY(panel.stepHistory(false));
+        QCOMPARE(panel.prompt(), QStringLiteral("a fern"));
+        QVERIFY(panel.stepHistory(false));
+        QCOMPARE(panel.prompt(), QString()); // back to the empty field
+        QVERIFY(panel.stepHistory(false));
+        QCOMPARE(panel.prompt(), QString());
+        // The person's own words are not replaced: the key is left to the cursor.
+        panel.setPrompt(QStringLiteral("my own words"));
+        QVERIFY(!panel.stepHistory(true));
+        QCOMPARE(panel.prompt(), QStringLiteral("my own words"));
+        panel.setPrompt(QString());
+        QVERIFY(panel.stepHistory(true)); // typing then clearing starts again at the newest
+        QCOMPARE(panel.prompt(), QStringLiteral("a fern"));
+        panel.setPrompt(QStringLiteral("a fern, bigger")); // an earlier prompt, edited, is the person's now
+        QVERIFY(!panel.stepHistory(true));
+        // An action with no prompt has no history to walk.
+        panel.setPrompt(QString());
+        panel.selectAction(QStringLiteral("remove"));
+        QVERIFY(!panel.stepHistory(true));
+        // A run remembers its words in the same store, newest first, once; none are remembered for an empty prompt.
+        panel.selectAction(QStringLiteral("fill"));
+        m_scene->write("fill.script", R"({"event": "done", "layer": "Fill", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        panel.setPrompt(QStringLiteral("  a lamp "));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QCOMPARE(store.value("generative-fill"), (QStringList{"a lamp", "a fern", "a red umbrella"}));
+        panel.setPrompt(QString());
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QCOMPARE(store.value("generative-fill").size(), 3);
+    }
+
+    // The list is that of the Fugue action that runs, so Create's two results (a new image, a layer) have one each, as the task bar's two actions do.
+    void theHistoryKeyIsTheFugueActionThatRuns() {
+        m_scene->write("actions.json", QString::fromUtf8(createRows()));
+        QHash<QString, QStringList> store{{"create", {"a barn"}}, {"create-layer", {"a wide beach"}}};
+        QStringList asked;
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setHistory([&](const QString &action) { asked << action; return store.value(action); }, [](const QString &, const QString &) {});
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.stepHistory(true));
+        QCOMPARE(asked.last(), QStringLiteral("create"));
+        QCOMPARE(panel.prompt(), QStringLiteral("a barn"));
+        panel.setPrompt(QString());
+        panel.setInput(QStringLiteral("result_as"), QStringLiteral("layer"));
+        QVERIFY(panel.stepHistory(true));
+        QCOMPARE(asked.last(), QStringLiteral("create-layer"));
+        QCOMPARE(panel.prompt(), QStringLiteral("a wide beach"));
     }
 
     void theSeedIsRandomOrFixedAndSteps() {
