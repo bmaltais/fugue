@@ -103,10 +103,17 @@ pkg-config --exists gio-2.0 || die "libglib2.0-dev (gio-2.0) is needed: libvips'
 cxxflags="-include gio/gio.h $(pkg-config --cflags gio-2.0)"
 generator=(); command -v ninja >/dev/null && generator=(-G Ninja)
 # A release only when the checkout is exactly a v* tag (spec 8.12: the RunPod default image).
-release_build=OFF
-if tag=$(git -C "$root" describe --exact-match --tags --match 'v*' 2>/dev/null); then release_build=ON; fi
+# test14 asked plain git here and got nothing in the container ("dubious ownership"), so its AppImage was a development build.
+release_build=OFF tag=
+if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then # a tag's CI run: that tag, which must be the checkout, or nothing is built
+  [[ $(gitc rev-parse "refs/tags/${GITHUB_REF_NAME:-}^{commit}" 2>&1) == "$(gitc rev-parse HEAD 2>&1)" ]] ||
+    die "this is the tag ${GITHUB_REF_NAME:-}'s build, but the tag is at $(gitc rev-parse "refs/tags/${GITHUB_REF_NAME:-}^{commit}" 2>&1) and the checkout at $(gitc rev-parse HEAD 2>&1)"
+  tag=$GITHUB_REF_NAME release_build=ON
+elif tag=$(gitc describe --exact-match --tags --match 'v*' 2>/dev/null); then
+  release_build=ON
+fi
 cmake -S "$root" -B "$work/build" "${generator[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_CXX_FLAGS="$cxxflags" \
-  -DCMAKE_INSTALL_PREFIX=/usr -DFUGUE_RELEASE_BUILD="$release_build" >/dev/null
+  -DCMAKE_INSTALL_PREFIX=/usr -DFUGUE_RELEASE_BUILD="$release_build" -DFUGUE_RELEASE_TAG="$tag" >/dev/null
 cmake --build "$work/build" --target fugue --parallel "$(nproc)"
 DESTDIR=$appdir cmake --install "$work/build" --prefix /usr
 [[ -d $appdir/usr/share/fugue/templates ]] || die "the templates are missing: run git submodule update --init"
@@ -219,6 +226,8 @@ rm -f "$out/$file" "$out/$file.zsync"
 (cd "$out" && ARCH=$arch "$appimagetool" --no-appstream --runtime-file "$runtime" -u "$update_info" "${file_url[@]}" "$appdir" "$file")
 chmod +x "$out/$file"
 [[ -s $out/$file.zsync ]] || die "appimagetool made no $file.zsync (it skips it when zsyncmake fails to start)"
+[[ $release_build != ON ]] || grep -aq "^URL: https://github.com/bmaltais/fugue/releases/download/$tag/$file\$" "$out/$file.zsync" ||
+  die "the .zsync does not name the release's AppImage by its full URL"
 # Read from the runtime's .upd_info section: the file's own --appimage-updateinformation starts the app instead under
 # APPIMAGE_EXTRACT_AND_RUN (exported above), and the build has no FUSE to run it any other way.
 [[ $(readelf -p .upd_info "$out/$file" | sed -n 's/^ *\[ *[0-9a-f]*\] *//p') == "$update_info" ]] || die "the update information is not in $file"

@@ -57,7 +57,13 @@ jobs:
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - name: Install git for the checkout
-        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+        # The container's root does not own the runner's checkout, so git refuses it ("dubious ownership") outside
+        # actions/checkout's own calls: build-appimage.sh's `git describe` then found no tag, and a tag's AppImage was a
+        # development build (test14). The script asks git through its own gitc now; this covers every other git call
+        # in the job (CMake's own). package.yml trusts the folder too.
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+          git config --system --add safe.directory '*'
 
       - uses: actions/checkout@v7
         with:
