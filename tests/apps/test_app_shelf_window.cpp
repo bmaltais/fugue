@@ -435,7 +435,7 @@ private slots:
     void theTemplateDetailsShowTheHowToUse() {
         QTemporaryDir root;
         const QString bundled = fugueSourceDir() + QStringLiteral("/templates");
-        for (const char *id : {"enhance-prompt", "camera-angles"})
+        for (const char *id : {"enhance-prompt", "text-to-image"})
             for (const char *name : {"template.json", "workflow.fugue", "preview.webp", "poster.png"})
                 if (QFileInfo::exists(bundled + "/" + id + "/" + name)) {
                     QDir().mkpath(root.path() + "/" + id);
@@ -487,7 +487,8 @@ private slots:
             test_support::grab(app.window).save(dir + "/template-howto-" + themeName + (tag.isEmpty() ? QString() : "-" + tag) + ".png");
         }
         QVERIFY(QMetaObject::invokeMethod(dialog, "closeDetails"));
-        QVERIFY(QMetaObject::invokeMethod(dialog, "showDetails", Q_ARG(QVariant, "camera-angles"), Q_ARG(QVariant, QVariant())));
+        // A template with no notes (text-to-image has none) shows no How to use.
+        QVERIFY(QMetaObject::invokeMethod(dialog, "showDetails", Q_ARG(QVariant, "text-to-image"), Q_ARG(QVariant, QVariant())));
         QTRY_VERIFY(find(app.window, "templateDetailsTitle"));
         QVERIFY(!find(app.window, "templateDetailsHowToUse")); // find skips what is not shown
         qDeleteAll(app.engine.rootObjects());
