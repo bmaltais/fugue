@@ -6,7 +6,7 @@ workflows add assets to one `v*` tag's release, so none of them edits that file:
 once loses lines (found in review of #599).
 
 - `package.yml` creates the release with the packages, each with a `<asset>.sha256` beside it.
-- `appimage.yml` and `helper-tarballs.yml` (the three x86_64 helper tarballs, the aarch64 CUDA one and the x86_64 CUDA pacman package) wait for the release, then
+- `appimage.yml` (the AppImage and its `.zsync`; it also commits the `.zsync` to the `appimage-zsync` branch, [appimage.md](appimage.md)) and `helper-tarballs.yml` (the three x86_64 helper tarballs, the aarch64 CUDA one and the x86_64 CUDA pacman package) wait for the release, then
   upload their assets and `<asset>.sha256` files. Nothing else.
 - `release-sums.yml` is the one writer. It polls the release until every glob in `packaging/release-assets.txt` has an asset and
   its checksum file, builds `SHA256SUMS` with `packaging/release-sums.sh`, signs it (`SHA256SUMS.sig`, below), and uploads both

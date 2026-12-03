@@ -76,7 +76,8 @@ jobs:
             libxcb-xkb1 libxcb-xinerama0 libxcb-randr0 libxcb-sync1 libxcb-xfixes0 libxcb-glx0 \
             meson xz-utils libglib2.0-dev libexpat1-dev libjpeg-dev libpng-dev libwebp-dev libtiff-dev \
             libheif-dev libexif-dev liblcms2-dev \
-            libva2 libva-drm2 libva-x11-2 libxrandr2 libxext6 libxv1 libvdpau1 libxcb-shm0 libx11-6
+            libva2 libva-drm2 libva-x11-2 libxrandr2 libxext6 libxv1 libvdpau1 libxcb-shm0 libx11-6 \
+            zsync
 
       - name: Cache CMake
         id: cmake-cache
@@ -290,13 +291,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: packaging/appimage # publish-update-pointer.sh only
       - uses: actions/download-artifact@v8
         with:
           name: appimage
           path: dist
-      - name: Wait for the release, then add the AppImage and its checksum file
-        # package.yml makes the release for the same tag. This adds the AppImage and <image>.sha256 (made by
-        # build-appimage.sh) and nothing else: release-sums.yml is the one writer of SHA256SUMS (docs/release.md).
+      - name: Wait for the release, then add the AppImage, its .zsync and their checksum files
+        # package.yml makes the release for the same tag. This adds the AppImage, <image>.zsync (AppImageUpdate's delta
+        # file) and a .sha256 of each (all made by build-appimage.sh) and nothing else: release-sums.yml is the one
+        # writer of SHA256SUMS (docs/release.md). Last, the .zsync is committed to the `appimage-zsync` branch, the one
+        # fixed address the AppImage's update information names (docs/appimage.md, "Updates").
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -307,8 +313,9 @@ jobs:
           [[ ${found:-0} == 1 ]] || { echo "no release appeared in two hours (did package.yml fail?)"; exit 1; }
           cd dist
           image=$(ls ./*-x86_64.AppImage); image=${image#./}
-          sha256sum -c "$image.sha256"
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$image" "$image.sha256"
+          sha256sum -c "$image.sha256" "$image.zsync.sha256"
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$image" "$image.sha256" "$image.zsync" "$image.zsync.sha256"
+          "$GITHUB_WORKSPACE/packaging/appimage/publish-update-pointer.sh" "$image.zsync" "$GITHUB_REF_NAME"
 
   prune-caches:
     name: Drop the superseded compiler caches
