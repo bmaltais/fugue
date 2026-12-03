@@ -509,6 +509,7 @@ Reply canvasAct(const Command &command, Context &context) {
     if (!overBudget)
         return Reply::failure(overBudget.errors());
     HostOptions hostOptions;
+    hostOptions.available = true;
     hostOptions.fetchMissing = command.has("fetch-missing");
     hostOptions.uploadMissing = command.has("upload-missing");
     hostOptions.useHostFiles = command.has("use-host-files");

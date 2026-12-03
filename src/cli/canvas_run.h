@@ -27,10 +27,11 @@ bool stopRequested();
 // go past it: the flag (`BudgetWay::Flag`, the commands that take it: `app run`, a sweep) or Settings alone (`canvas act`, `canvas batch`).
 // `host` is download on run for a run placed on a paired host (`canvas act --fetch-missing`, spec 8.3): nothing is fetched unless it says so.
 struct HostOptions {
+    bool available = false;     // the command takes these flags: a refusal for a host that lacks models names them
     bool fetchMissing = false;  // --fetch-missing: the host fetches the models it lacks, from their sources
     bool uploadMissing = false; // --upload-missing: this computer sends the files no source is known for
     bool useHostFiles = false;  // --use-host-files: a host's own file of the model's name and another size is used
-    bool offered() const { return fetchMissing || uploadMissing || useHostFiles; }
+    bool offered() const { return available || fetchMissing || uploadMissing || useHostFiles; }
 };
 Result<RunFolder> startBoundRun(const Document &bound, const QString &workflow, Context &context, const QJsonObject &allowRemote = {},
                                 const CompileSettings &settings = {}, const QStringList &alsoRead = {}, const QStringList &overBudget = {},
