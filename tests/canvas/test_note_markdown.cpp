@@ -5,12 +5,14 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTextDocumentFragment>
 #include <QtTest>
 
 #include "canvas/note_markdown.h"
+#include "canvas/note_pictures.h"
 
 using namespace fugue;
 
@@ -57,6 +59,12 @@ private slots:
     void anEntityCannotWriteAHiddenCharacter();
     void linkedPicturesSideBySideAreEachAPicture();
     void indentedCodeIsLeftAsTyped();
+    void aHardBreakTheParserWritesIsKept();
+    void anEntityCannotWriteOurMarkers();
+    void aTallPictureIsDrawnWithinAHeight();
+    void aPictureIsDecodedOnlyWhenTheCacheHasNotGotIt();
+    void theDecoderHasOneBudgetAndAHitCostsNone();
+    void theCacheDropsTheLeastRecentlyUsedByBytes();
 };
 
 void NoteMarkdownTest::rendersGithubMarkdown() {
@@ -369,7 +377,7 @@ void NoteMarkdownTest::aPictureNeedsAFolderOfItsOwnAndAReasonableSize() {
 // most): a big file costs the Text item no more than a small one.
 void NoteMarkdownTest::aPictureIsHeldAtTheSizeItIsDrawnAt() {
     QTemporaryDir folder;
-    QVERIFY(writePicture(folder.filePath(QStringLiteral("shot.png")), 4000, 3000)); // 12 million pixels, a few KB as a file
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("shot.png")), 3000, 2250)); // 6.75 million pixels, a few KB as a file
     const RenderedNote note = renderNote(QStringLiteral("![shot](shot.png)"), plainStyle(folder.path()));
     QCOMPARE(note.droppedImages, 0);
     static const QRegularExpression source(QStringLiteral("src=\"data:image/png;base64,([^\"]+)\""));
@@ -387,7 +395,7 @@ void NoteMarkdownTest::aPictureIsHeldAtTheSizeItIsDrawnAt() {
     const QRegularExpressionMatch icon = source.match(renderNote(QStringLiteral("![i](icon.png)"), plainStyle(folder.path())).html);
     QVERIFY(icon.hasMatch());
     QCOMPARE(QImage::fromData(QByteArray::fromBase64(icon.captured(1).toLatin1())).size(), QSize(40, 20));
-    // A very tall one is held within what one picture may cost.
+    // A very tall one is held within what one picture may cost, and drawn within a height (aTallPictureIsDrawnWithinAHeight).
     QVERIFY(writePicture(folder.filePath(QStringLiteral("tall.png")), 1200, 3000));
     const RenderedNote tall = renderNote(QStringLiteral("![t](tall.png)"), plainStyle(folder.path()));
     QVERIFY(tall.imagePixels <= noteImagePixelsPerPicture);
@@ -421,13 +429,6 @@ void NoteMarkdownTest::picturesStayWithinTheirPixelBudgets() {
     const RenderedNote huge = renderNote(QStringLiteral("![h](huge.png)"), plainStyle(folder.path()));
     QVERIFY(!huge.html.contains(QStringLiteral("<img")));
     QCOMPARE(huge.droppedImages, 1);
-    // Many big files: the decoder's own work is bounded too (four of 16 million is the note's share).
-    QVERIFY(writePicture(folder.filePath(QStringLiteral("edge.png")), 4000, 4000));
-    QString edges;
-    for (int i = 0; i < 6; ++i)
-        edges += QStringLiteral("![e%1](edge.png) ").arg(i);
-    const RenderedNote four = renderNote(edges, plainStyle(folder.path()));
-    QCOMPARE(int(four.html.count(QStringLiteral("<img"))), int(noteImageSourcePixelsPerNote / (4000 * 4000)));
 }
 
 // A file is judged by what its bytes are: a picture of another kind with a picture's name is words.
@@ -512,6 +513,195 @@ void NoteMarkdownTest::indentedCodeIsLeftAsTyped() {
     // And one in a list item's text, not in its code, is one.
     const RenderedNote item = renderNote(QStringLiteral("- item\n\n    ") + typed, plainStyle(folder.path()));
     QVERIFY2(item.html.contains(QStringLiteral("<img")), qPrintable(item.html));
+}
+
+// A hard break typed with two spaces or a backslash at the end of a line must not join the lines (`- a  \n  b` as `ab`), which it would if the
+// clean of the parsed document dropped what the importer wrote for it. Measured: Qt's importer makes a block of it (a list item's second line
+// is a new item), not a U+2028, so the clean's removal of U+2028 loses nothing; this test is the guard if that changes. An entity cannot write
+// a separator either.
+void NoteMarkdownTest::aHardBreakTheParserWritesIsKept() {
+    for (const QString &text : {QStringLiteral("- alpha  \n  beta"), QStringLiteral("- alpha\\\n  beta"), QStringLiteral("1. alpha  \n   beta"),
+                                QStringLiteral("para alpha  \nbeta"), QStringLiteral("> alpha  \n> beta"), QStringLiteral("alpha\\\nbeta"),
+                                QStringLiteral("- one\n- alpha  \n  beta\n- three")}) {
+        const RenderedNote note = renderNote(text, plainStyle());
+        const QString plain = QTextDocumentFragment::fromHtml(note.html).toPlainText();
+        QVERIFY2(plain.contains(QStringLiteral("alpha")) && plain.contains(QStringLiteral("beta")) && !plain.contains(QStringLiteral("alphabeta")),
+                 qPrintable(text + QLatin1Char('\n') + plain + QLatin1Char('\n') + note.html));
+        QVERIFY2(!note.html.contains(QChar(0x2028)), qPrintable(note.html));
+    }
+    // An entity cannot write one: it is nothing, as the other hidden characters are.
+    const RenderedNote entity = renderNote(QStringLiteral("a&#x2028;b &#8232;c"), plainStyle());
+    QVERIFY2(!entity.html.contains(QStringLiteral("<br")), qPrintable(entity.html));
+    QVERIFY(QTextDocumentFragment::fromHtml(entity.html).toPlainText().contains(QStringLiteral("ab c")));
+}
+
+// A numeric reference to a private-use character is decoded by the parser after the source was cleaned of them, so it would write one of our
+// markers (a linked picture's, a hard break's). It is U+FFFD instead.
+void NoteMarkdownTest::anEntityCannotWriteOurMarkers() {
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("a.png"))));
+    const QRegularExpression privateUse(QStringLiteral("[\\x{E000}-\\x{F8FF}]"));
+    // The first linked picture of the note is marker U+E000: a link that says it by entity before it must stay words, not the picture.
+    for (const QString &reference : {QStringLiteral("&#xE000;"), QStringLiteral("&#57344;"), QStringLiteral("&#xe000;"), QStringLiteral("&#x0E000;"),
+                                     QStringLiteral("&#XE000;")}) {
+        const RenderedNote note = renderNote(QStringLiteral("[%1](https://example.com/x) [![a](a.png)](https://example.com/y)").arg(reference),
+                                             plainStyle(folder.path()));
+        QCOMPARE(int(note.html.count(QStringLiteral("<img"))), 1);
+        QVERIFY2(!note.html.contains(privateUse), qPrintable(reference + QLatin1Char('\n') + note.html));
+        QVERIFY2(note.html.contains(QChar(0xFFFD)), qPrintable(reference));
+        QCOMPARE(note.links.size(), 2);
+        QCOMPARE(note.links.at(0).text, QString(QChar(0xFFFD)));
+    }
+    // The hard break's own mark, and the ends of the range, in the middle of a paragraph.
+    for (const QString &reference : {QStringLiteral("&#xF8FF;"), QStringLiteral("&#63743;"), QStringLiteral("&#xE03F;"), QStringLiteral("&#xE040;"),
+                                     QStringLiteral("&#xE001;")}) {
+        const RenderedNote note = renderNote(QStringLiteral("a%1b").arg(reference), plainStyle(folder.path()));
+        QVERIFY2(!note.html.contains(privateUse) && !note.html.contains(QStringLiteral("<br")), qPrintable(reference + QLatin1Char('\n') + note.html));
+        QVERIFY2(note.html.contains(QChar(0xFFFD)), qPrintable(reference));
+    }
+    // Just outside the range they are the characters they name.
+    QVERIFY(renderNote(QStringLiteral("a&#xF900;b&#xDFFF;c"), plainStyle()).html.contains(QChar(0xF900)));
+    // A typed private-use character was already removed from the source, as before.
+    QVERIFY(!renderNote(QString::fromUtf8("abc"), plainStyle()).html.contains(privateUse));
+}
+
+// A picture is drawn within a height as well as a width, so a thin file cannot make a note thousands of pixels tall.
+void NoteMarkdownTest::aTallPictureIsDrawnWithinAHeight() {
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("strip.png")), 232, 16384));
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("portrait.png")), 1200, 3000));
+    static const QRegularExpression height(QStringLiteral("height=\"([0-9.]+)\""));
+    static const QRegularExpression width(QStringLiteral("width=\"([0-9.]+)\""));
+    const RenderedNote strip = renderNote(QStringLiteral("![s](strip.png)"), plainStyle(folder.path()));
+    QVERIFY2(strip.html.contains(QStringLiteral("<img")), qPrintable(strip.html));
+    QVERIFY2(height.match(strip.html).captured(1).toDouble() <= 2 * 232, qPrintable(strip.html));
+    QVERIFY(width.match(strip.html).captured(1).toDouble() > 0);
+    QVERIFY2(strip.imagePixels < 100000, qPrintable(QString::number(strip.imagePixels))); // held at 2x the drawn size, not 464 x 32768
+    // The ratio is kept: the portrait is made smaller as a whole.
+    const RenderedNote portrait = renderNote(QStringLiteral("![p](portrait.png)"), plainStyle(folder.path()));
+    const double h = height.match(portrait.html).captured(1).toDouble();
+    const double w = width.match(portrait.html).captured(1).toDouble();
+    QVERIFY2(h <= 464.01 && qAbs(w / h - 1200.0 / 3000.0) < 0.01, qPrintable(portrait.html));
+    // Where a note is drawn wider (a template's details) the cap is 600 px.
+    NoteStyle wide = plainStyle(folder.path());
+    wide.maxImageWidth = 1200;
+    const RenderedNote details = renderNote(QStringLiteral("![p](portrait.png)"), wide);
+    QCOMPARE(int(height.match(details.html).captured(1).toDouble()), noteImageMaxHeight);
+}
+
+// A file is decoded when the cache does not have it (its path, size, modified time and the width it is drawn at) and then not again: not by
+// the next drawing, a keystroke, a focus, another look, nor by another note naming it.
+void NoteMarkdownTest::aPictureIsDecodedOnlyWhenTheCacheHasNotGotIt() {
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("a.png")), 600, 400));
+    const int start = notePictureDecodes();
+    NoteStyle style = plainStyle(folder.path());
+    QVERIFY(renderNote(QStringLiteral("![a](a.png)"), style).html.contains(QStringLiteral("<img")));
+    QCOMPARE(notePictureDecodes(), start + 1);
+    // Typing after it, another look, the keys on a link, the same file named four times, another note of the workflow: nothing decodes.
+    QString typed = QStringLiteral("![a](a.png) [x](https://example.com/)");
+    for (int i = 0; i < 20; ++i) {
+        typed += QLatin1Char('x');
+        style.focusedLink = i % 2 - 1;
+        style.textPx = 12 + i % 3;
+        QVERIFY(renderNote(typed + QStringLiteral(" ![b](a.png) ![c](a.png) ![d](a.png)"), style).html.contains(QStringLiteral("<img")));
+    }
+    QCOMPARE(notePictureDecodes(), start + 1);
+    // Another width to draw at is another picture; the same file changed is another picture; each once.
+    style.maxImageWidth = 100;
+    QVERIFY(renderNote(QStringLiteral("![a](a.png)"), style).html.contains(QStringLiteral("<img")));
+    QVERIFY(renderNote(QStringLiteral("![a](a.png) again"), style).html.contains(QStringLiteral("<img")));
+    QCOMPARE(notePictureDecodes(), start + 2);
+    style.maxImageWidth = 232;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("a.png")), 610, 400));
+    QVERIFY(renderNote(QStringLiteral("![a](a.png)"), style).html.contains(QStringLiteral("<img")));
+    QVERIFY(renderNote(QStringLiteral("![a](a.png) ![a](a.png)"), style).html.contains(QStringLiteral("<img")));
+    QCOMPARE(notePictureDecodes(), start + 3);
+    // A file that may not be shown is looked at once as well (not read again at each drawing), and costs no decode.
+    QFile fake(folder.filePath(QStringLiteral("fake.png")));
+    QVERIFY(fake.open(QIODevice::WriteOnly));
+    fake.write("not a picture");
+    fake.close();
+    for (int i = 0; i < 5; ++i)
+        QVERIFY(!renderNote(QStringLiteral("![f](fake.png) ").repeated(i + 1), style).html.contains(QStringLiteral("<img")));
+    QCOMPARE(notePictureDecodes(), start + 3);
+}
+
+// The decoder's pixels are one budget for a workflow, spent only by a file the cache does not have; a hit costs none of it, and a picture past
+// the budget is words (and is shown once the budget is there: it is not a fact about the file).
+void NoteMarkdownTest::theDecoderHasOneBudgetAndAHitCostsNone() {
+    QTemporaryDir folder;
+    constexpr int side = 3000; // 9 million pixels: the largest a file may have is 10
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("p0.png")), side, side));
+    const int files = int(noteImageSourcePixelsPerWorkflow / (qint64(side) * side)) + 1; // one more than the budget holds
+    QString text;
+    for (int i = 0; i < files; ++i) {
+        if (i > 0)
+            QVERIFY(QFile::copy(folder.filePath(QStringLiteral("p0.png")), folder.filePath(QStringLiteral("p%1.png").arg(i))));
+        text += QStringLiteral("![p%1](p%1.png) ").arg(i);
+    }
+    QVERIFY(files <= noteImageLimit);
+    NoteStyle style = plainStyle(folder.path());
+    style.maxImageWidth = 20; // so what the Text item may hold is not what stops it here
+    qint64 left = noteImageSourcePixelsPerWorkflow;
+    style.sourcePixelsLeft = &left;
+    const int start = notePictureDecodes();
+    const RenderedNote first = renderNote(text, style);
+    QCOMPARE(int(first.html.count(QStringLiteral("<img"))), files - 1);
+    QCOMPARE(first.droppedImages, 1);
+    QCOMPARE(notePictureDecodes(), start + files - 1);
+    QCOMPARE(left, noteImageSourcePixelsPerWorkflow - qint64(files - 1) * side * side);
+    // Drawn again, and by another note: the hits are free, the one past the budget is words again, nothing decodes.
+    const qint64 spent = left;
+    QCOMPARE(int(renderNote(text, style).html.count(QStringLiteral("<img"))), files - 1);
+    QCOMPARE(int(renderNote(text + QStringLiteral("more"), style).html.count(QStringLiteral("<img"))), files - 1);
+    QCOMPARE(left, spent);
+    left = 0; // nothing left at all: the files the cache has are still shown
+    QCOMPARE(int(renderNote(text + QStringLiteral("again"), style).html.count(QStringLiteral("<img"))), files - 1);
+    QCOMPARE(notePictureDecodes(), start + files - 1);
+    // The budget came back (another workflow opened): the picture that was words is decoded and shown.
+    left = noteImageSourcePixelsPerWorkflow;
+    QCOMPARE(int(renderNote(text + QStringLiteral("last"), style).html.count(QStringLiteral("<img"))), files);
+    QCOMPARE(notePictureDecodes(), start + files);
+    // A file over the per-file cap is words and costs no decode, however the budget stands.
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("big.png")), 4000, 2600)); // 10.4 million pixels
+    QVERIFY(!renderNote(QStringLiteral("![b](big.png)"), style).html.contains(QStringLiteral("<img")));
+    QCOMPARE(notePictureDecodes(), start + files);
+}
+
+// The cache holds a number of bytes and drops what was used least recently when a picture does not fit.
+void NoteMarkdownTest::theCacheDropsTheLeastRecentlyUsedByBytes() {
+    clearNotePictureCache();
+    QTemporaryDir folder;
+    QStringList paths;
+    for (const QString &name : {QStringLiteral("a.png"), QStringLiteral("b.png"), QStringLiteral("c.png")}) {
+        QImage image(120, 120, QImage::Format_RGB32);
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                image.setPixel(x, y, 0xff000000u | (QRandomGenerator::global()->generate() & 0xffffffu));
+        QVERIFY(image.save(folder.filePath(name)));
+        paths << QFileInfo(folder.filePath(name)).canonicalFilePath();
+    }
+    qint64 left = noteImageSourcePixelsPerWorkflow;
+    const int start = notePictureDecodes();
+    for (const QString &path : paths)
+        QVERIFY(!notePicture(path, 120, left).png.isEmpty()); // held at its own size (twice the width drawn is more than it has)
+    QCOMPARE(notePictureDecodes(), start + 3);
+    QVERIFY(!notePicture(paths.at(0), 120, left).png.isEmpty()); // a is the newest, then c, then b the oldest
+    QCOMPARE(notePictureDecodes(), start + 3);
+    const qint64 all = notePictureCacheCost();
+    QVERIFY(all > 3 * 20000); // noise: tens of KB each
+    setNotePictureCacheLimit(all - 1);
+    QVERIFY(notePictureCacheCost() <= all - 1);
+    QVERIFY(!notePicture(paths.at(0), 120, left).png.isEmpty()); // still there
+    QVERIFY(!notePicture(paths.at(2), 120, left).png.isEmpty());
+    QCOMPARE(notePictureDecodes(), start + 3);
+    QVERIFY(!notePicture(paths.at(1), 120, left).png.isEmpty()); // b was the one dropped: decoded again
+    QCOMPARE(notePictureDecodes(), start + 4);
+    QVERIFY(notePictureCacheCost() <= all - 1);
+    setNotePictureCacheLimit(notePictureCacheBytes);
+    clearNotePictureCache();
+    QCOMPARE(notePictureCacheCost(), qint64(0));
 }
 
 QTEST_MAIN(NoteMarkdownTest)

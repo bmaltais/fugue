@@ -8,9 +8,11 @@
 //     path inside the folder that belongs to this workflow alone (`baseDir`: a template's own folder, or `<name>.assets` beside a
 //     workflow's file), a picture file that exists with a size and dimensions the note may show, and its real path (links resolved)
 //     is inside the folder; anything else is replaced by its alt text. At most `noteImageLimit` pictures a note. A picture is never handed to the
-//     Text item as a file: it is read once (the bytes the checks were made on), decoded at the size it is drawn at (at most twice its width,
-//     never up) and written into the html as a `data:` image, so what the Text item decodes is bounded by the pixel budgets below, whatever
-//     size the file claims, and a file swapped afterwards changes nothing;
+//     Text item as a file: it comes from one process-wide cache (note_pictures.h), decoded only when the file is not in it, at the size it is
+//     drawn at (at most twice its width, never up; drawn at most twice the note's width tall) and written into the html as a `data:` image,
+//     so what the Text item decodes is bounded by the pixel budgets below, whatever size the file claims, drawing a note again (a keystroke, a
+//     selection, another surface) decodes nothing, and a file swapped afterwards changes nothing. What a workflow may make the decoder read is
+//     one budget (`sourcePixelsLeft`);
 //   - a link is kept only when it is `http`/`https` with a host, `node:<id>` or `frame:<id>`; any other (`file:`, `javascript:`,
 //     `mailto:`, a bare `#word`) loses its link and stays text, a link around a picture as well. The list of links is handed back so
 //     the window can show where a web link goes and so a keyboard can reach each one;
@@ -29,13 +31,9 @@ namespace fugue {
 constexpr qsizetype noteTextLimit = 20000; // the characters of a note that are drawn
 constexpr int noteImageLimit = 16;         // the pictures of a note that are drawn
 
-// What pictures may cost, in pixels. `Output` is what the Text item decodes and holds (the scaled copy in the html); `Source` is what the
-// decoder reads to make it (a PNG is decoded whole before it is scaled, so one picture is at most `noteImageSourcePixels`).
-constexpr qint64 noteImageSourcePixels = 16 * 1000 * 1000;       // one picture's file, as decoded
-constexpr qint64 noteImageSourcePixelsPerNote = 64 * 1000 * 1000; // all the files of one note read
-constexpr qint64 noteImagePixelsPerPicture = 1000 * 1000;        // one picture as drawn (a screenshot at twice the width is 0.3 million)
-constexpr qint64 noteImagePixelsPerNote = 2 * 1000 * 1000;       // all the pictures of one note as drawn: 8 MB in the Text item
-constexpr qint64 noteImagePixelsPerDocument = 8 * 1000 * 1000;   // all the notes of one workflow together: 32 MB
+// What the Text item may hold of pictures, in pixels (what the decoder may read, and the cache that spares it, are note_pictures.h's).
+constexpr qint64 noteImagePixelsPerNote = 2 * 1000 * 1000;     // all the pictures of one note as drawn: 8 MB in the Text item
+constexpr qint64 noteImagePixelsPerDocument = 8 * 1000 * 1000; // all the notes of one workflow together: 32 MB
 
 // One link of a note, in reading order.
 struct NoteLink {
@@ -57,6 +55,7 @@ struct NoteStyle {
     bool graphLinks = true;                 // node and Frame links: false where the note is not drawn over its own graph (a template's details)
     int maxImageWidth = 232;                // a picture is scaled down to this, never up (and decoded at twice this at most)
     qint64 pixelBudget = noteImagePixelsPerNote; // the pictures of this note may be this many pixels as drawn: the note's own, less what the other notes of the workflow hold
+    qint64 *sourcePixelsLeft = nullptr;     // the workflow's decoding budget (note_pictures.h), spent by every picture the rendering has to decode; null: a budget of its own
     int focusedLink = -1;                   // the link the keys are on (its index in `links`), drawn on `focusBackground`
     QColor focusBackground;
 };

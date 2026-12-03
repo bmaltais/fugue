@@ -89,6 +89,7 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "canvas/note_markdown.h"
+#include "canvas/note_pictures.h"
 
 #include <array>
 #include <map>
@@ -381,10 +382,14 @@ public:
     // mono, strong, link}; the workflow's own folder is the picture folder.
     // `style` also takes `folder` (the picture folder) and `graphLinks: false` (node and Frame links are not kept, for a note drawn over no graph
     // of its own), and `noteId`, the workflow's note this is: the pictures of the notes of one workflow share a budget of pixels
-    // (noteImagePixelsPerDocument), a note's own pictures count there and the notes drawn after the budget is used show their alt text.
+    // (noteImagePixelsPerDocument), a note's own pictures count there and the notes drawn after the budget is used show their alt text; with an id
+    // the pictures that have to be decoded (a file the process-wide cache of note_pictures.h does not have) are paid from the workflow's decoding
+    // budget, without one from a budget of the call's own.
     // The answer is kept by the text and the style, so asking again for a selection or a focus is a lookup, as long as the picture files are
     // as they were.
     Q_INVOKABLE QVariantMap renderNote(const QString &text, const QVariantMap &style) const;
+    qint64 noteImagePixels() const; // the pixels the pictures of this workflow's notes hold as drawn (the tests, and the status)
+    qint64 notePictureSourceLeft() const { return m_notePictureSource; }
     Q_INVOKABLE QString noteText(const QString &note) const;
     Q_INVOKABLE bool hasNote(const QString &note) const;
     QStringList noteIds() const;
@@ -1250,9 +1255,13 @@ private:
         qint64 pixels = 0;
     };
     mutable QCache<QString, NoteRender> m_noteRenders{512}; // cost: 1 + one per 64 K characters of html, so a note full of pictures is not kept many times
-    // The pixels the pictures of each note of this workflow hold as drawn (a note that renderNote was given an id for): all together they stay within
-    // noteImagePixelsPerDocument.
+    // The pixels the pictures of each note of this workflow hold as drawn (a note that renderNote was given an id for, and that is in the workflow):
+    // all together they stay within noteImagePixelsPerDocument. One entry a note: the canvas's note and the text window's preview draw the same
+    // pictures at the same size (and so take them from the same entry of the picture cache), whichever drew last.
     mutable QHash<QString, qint64> m_notePixels;
+    // What the decoder may still read for this workflow's notes (fugue::noteImageSourcePixelsPerWorkflow when it was opened): a picture the cache
+    // has costs none of it, a distinct picture past it is words.
+    mutable qint64 m_notePictureSource = fugue::noteImageSourcePixelsPerWorkflow;
     mutable QCache<QString, QVariantList> m_noteLinkLists{64};
     QVariantList noteLinks(const QString &text) const;
     // A comment with no id, or one an earlier comment has, gets its own, so it can be selected, edited and deleted; written on the next save.

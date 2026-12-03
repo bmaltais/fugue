@@ -857,15 +857,26 @@ ComfyUI's MarkdownNote is, as a canvas comment and not a node, so it has no port
      folder the file sits in is shared with other files and is never read: a workflow loose in a shared folder (and a loose own template,
      `templates/<name>.fugue`, whose pictures are in `templates/<name>.assets`) shows only the alt text of a picture whose folder is not
      there. A picture is a plain relative path (`step.png`, `shots/step.png`) of a png, jpg, jpeg, webp, gif or bmp file (judged by its bytes,
-     not its name) of at most 16 MB, 16384 px a side and 16 megapixels, whose real path (links resolved) is inside the folder; the folder
-     itself must not be a link. An absolute path, a `..` or `.` part, a `:` (so `file:` and every scheme), a `\`, `%`, `?` or `#`, and a link
-     that leaves the folder are refused. The file is opened and read once, whole: the format, the dimensions and the pixels all come from those
-     bytes, so a file swapped between the check and the read is not read as the checked one.
-     **A picture is decoded at the size it is drawn.** The render holds a copy scaled to at most twice the note's width (never up, at most 1
-     megapixel) as a `data:` image in the html, so the Text item never decodes the file and no path stays in the html. (Qt decodes an `<img>`
-     of a file at its full size whatever width the html gives: one 8000 x 8000 file cost 285 MB, four 1 GB, measured.) The pixels of those
-     copies are budgeted: 2 megapixels a note (8 MB in the Text item), 8 megapixels for all the notes of one workflow together, and the files
-     decoded for one note at most 64 megapixels (a PNG is decoded whole before it is scaled). A picture past a budget, in reading order, is
+     not its name) of at most 16 MB, 16384 px a side and 10 megapixels (a 4K screenshot is 8.3), whose real path (links resolved) is inside the
+     folder; the folder itself must not be a link. An absolute path, a `..` or `.` part, a `:` (so `file:` and every scheme), a `\`, `%`, `?` or
+     `#`, and a link that leaves the folder are refused. The file is opened once: its size and time (the cache key) come from that handle, and a
+     file that has to be decoded is read once, whole, so the format, the dimensions and the pixels all come from the same bytes and a file
+     swapped between the check and the read is not read as the checked one.
+     **A picture is decoded once, and at the size it is drawn.** What a drawing costs does not depend on how often it is made, by how many
+     notes, or by which surface (the canvas's note, the text window's preview, a template's details, a keystroke, a Tab to another link):
+     (a) *one process-wide cache* (`src/canvas/note_pictures.*`), keyed by the file's real path, size, modified time and the width it is drawn
+     at, holds the picture scaled to the size it is held at (as PNG bytes) or the fact that the file may not be shown, bounded by 64 MB and
+     dropping the least recently used; every drawing takes its pictures from it and the decoder runs only on a miss. (b) *one decoding budget
+     for a workflow*, counted in the pixels of the files the decoder reads (a PNG is decoded whole before it is scaled): 64 megapixels from the
+     time the workflow is opened, spent only by a miss (a hit costs nothing); a distinct picture past it is words, and is decoded when the budget
+     is there again (another workflow opened). At about 45 to 125 megapixels a second that is at most 1 to 1.5 seconds of work, and 64 is
+     twelve screenshots of 5 megapixels or thirty of full HD. (c) the copy is at most twice the note's width (never up, at most 1 megapixel) and
+     is a `data:` image in the html, so the Text item never decodes the file and no path stays in the html; it is drawn at most as wide as the
+     note and at most twice that tall (600 px at most), the ratio kept, so a 232 x 16384 file is a thin strip, not a 16,000 px note. (Qt decodes an
+     `<img>` of a file at its full size whatever width the html gives: one 8000 x 8000 file cost 285 MB, four 1 GB, measured.) The copies are
+     budgeted too: 2 megapixels a note (8 MB in the Text item), 8 megapixels for all the notes of one workflow together, one entry a note: the
+     canvas's note and the text window's preview draw the same size and share it, and a note that is removed (deleted, or undone) gives its
+     share back. A picture past a budget, in reading order, is
      words. At most 16 pictures a note are drawn; the rest, and a refused picture, show `[picture: <alt text>]`, or `[picture: not shown]`. A
      workflow saved from a template to another folder does not carry the template's pictures: copy them to `<name>.assets`.
   4. **A link is one of three kinds** and any other loses its link and stays text: `http` or `https` with a host and no user name (a web
@@ -885,7 +896,9 @@ ComfyUI's MarkdownNote is, as a canvas comment and not a node, so it has no port
   7. **Hidden characters are not drawn** (`engine/note_text.h`, the same cleaning as the "How to use"): the bidirectional controls (U+202A to U+202E,
      U+2066 to U+2069, U+200E, U+200F, U+061C), zero-width and invisible characters (U+200B, U+2060 to U+206F, U+FEFF, the tag characters) and the
      control characters go; the line break, the tab and the two joiners that spell words stay (U+200D in an emoji sequence, U+200C in Persian). The
-      cleaning is done twice: on the source, and on the parsed document, because an entity (`&#x202E;`) is a character only after parsing.
+      cleaning is done twice: on the source, and on the parsed document, because an entity (`&#x202E;`) is a character only after parsing. A numeric
+      entity for a private-use character (U+E000 to U+F8FF), which the renderer carries through the parser as its own markers (a linked picture, a
+      line break), is written U+FFFD before parsing, so no entity can make a marker.
    8. **No Text reads a stranger's string as markup**: every `Text`, `Label` and `TextEdit` in the QML names `textFormat`, and it is `PlainText` unless
       the line says `lint:markup` and how the string is made safe (`bin/check-quick`, run by `bin/test`); a control's own label (`Button`...) needs a
       `contentItem`; the shared tooltip is plain text; and the engine's network access manager refuses any address that is not `file:`, `data:` or

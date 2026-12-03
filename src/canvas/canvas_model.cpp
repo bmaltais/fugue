@@ -248,6 +248,7 @@ void CanvasModel::setDocument(const Document &document) {
     m_itemChoice.clear(); // the items chosen belong to the results of the document left
     emit documentReplaced();
     m_noteSession.clear();
+    m_notePictureSource = noteImageSourcePixelsPerWorkflow; // a workflow opened has its whole decoding budget
     loadLevel(document);
     if (wasInGroup)
         emit scopeChanged();

@@ -507,9 +507,11 @@ Popup {
                     model: root.canvasModel
                     look: root.look
                     pixelSize: root.textPx
+                    // The pictures are the note's own width (58u, as the canvas draws them, not the window's): the same copies, so opening the window
+                    // decodes nothing and the note holds one share of the workflow's picture budget, not two.
                     html: root.mode === "note" && root.canvasModel
                           ? root.canvasModel.renderNote(root.shownText, {noteId: root.nodeId, textPx: root.textPx, mono: "monospace", strong: root.look.text,
-                                                                         link: root.look.accent, imageWidth: Math.round(previewFlick.width)}).html : ""
+                                                                         link: root.look.accent, imageWidth: Math.round(58 * root.look.unit)}).html : ""
                 }
             }
             // Where the link under the pointer goes, before it is followed: over the preview's lower edge, outside what scrolls.

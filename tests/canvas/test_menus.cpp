@@ -651,6 +651,11 @@ private slots:
         QVERIFY(NEED("menuItem-edit.rename")->property("access").toString().isEmpty());
         QVERIFY(!NEED("menuItem-edit.rename")->property("styledName").toString().contains("<u>"));
         QCOMPARE(NEED("menuItem-edit.rename")->property("text").toString(), QString("Rename"));
+        // The name is always escaped, with or without a letter, and always drawn as StyledText, so a label with markup in it (a name from a template
+        // or a plugin) is shown as typed whichever of the two bindings the row has been given first.
+        QCOMPARE(NEED("menuItem-edit.rename")->property("styledName").toString(), QString("Rename"));
+        QVERIFY(NEED("menuItem-edit.rename")->setProperty("text", QString("A <img src=\"x\"> <b>y</b> && more")));
+        QCOMPARE(NEED("menuItem-edit.rename")->property("styledName").toString(), QString("A &lt;img src=\"x\"&gt; &lt;b&gt;y&lt;/b&gt; &amp; more"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

@@ -11,6 +11,7 @@
 #include <QtTest>
 
 #include "canvas/canvas_model.h"
+#include "canvas/note_pictures.h"
 #include "engine/document.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
@@ -40,6 +41,14 @@ const char *workflow = R"({
                {"id": "c1", "text": "# How to use\n\nWrite in [Prompt](node:prompt), see [Inputs](frame:f1) and [the card](https:\/\/example.com\/card).", "pos": [0, -200], "size": [240, 0]},
                {"id": "c2", "text": "Nothing to follow here", "pos": [400, -200], "size": [240, 0]}]}
 })";
+
+// A workflow of no nodes and `count` empty notes n0, n1, ...
+QByteArray notesWorkflow(int count) {
+    QJsonArray comments;
+    for (int i = 0; i < count; ++i)
+        comments.append(QJsonObject{{"id", QString("n%1").arg(i)}, {"text", QString()}, {"pos", QJsonArray{i * 300, 0}}, {"size", QJsonArray{240, 0}}});
+    return QJsonDocument(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject{}}}}, {"layout", QJsonObject{{"comments", comments}}}}).toJson();
+}
 
 } // namespace
 
@@ -304,26 +313,211 @@ private slots:
         image.fill(Qt::blue);
         QVERIFY(image.save(folder.filePath("a.png"))); // held at 464 x 464
         CanvasModel canvas(&m_registry);
-        canvas.setDocument(document(workflow));
+        canvas.setDocument(document(notesWorkflow(6).constData()));
         QString text;
         for (int i = 0; i < 9; ++i) // a note's own share holds nine of them
             text += "![p](a.png) ";
         int total = 0;
         QList<int> counts;
-        for (int note = 0; note < 6; ++note) {
-            const int shown = canvas.renderNote(text, {{"folder", folder.path()}, {"noteId", QString("n%1").arg(note)}}).value("html").toString().count("<img");
+        for (const QString &id : canvas.noteIds()) {
+            const int shown = canvas.renderNote(text, {{"folder", folder.path()}, {"noteId", id}}).value("html").toString().count("<img");
             counts << shown;
             total += shown;
         }
         QCOMPARE(counts.first(), 9);
         QVERIFY2(counts.last() < 9, qPrintable(QString::number(counts.last())));
         QVERIFY2(qint64(total) * 464 * 464 <= noteImagePixelsPerDocument, qPrintable(QString::number(total)));
+        QVERIFY(canvas.noteImagePixels() <= noteImagePixelsPerDocument);
         // The same note asked for again keeps its own share (it is not counted against itself).
         QCOMPARE(canvas.renderNote(text, {{"folder", folder.path()}, {"noteId", "n0"}}).value("html").toString().count("<img"), 9);
         // A render with no id is the note's own share only (the template details).
         QCOMPARE(canvas.renderNote(text, {{"folder", folder.path()}}).value("html").toString().count("<img"), 9);
     }
 
+    // The canvas's note and the text window's preview draw the same pictures at the same size (the preview is given the note's width, not the
+    // window's), so they are one entry of the picture cache and one share of the workflow's budget, whichever draws last, and a note's pictures
+    // are counted once.
+    void theCanvasNoteAndItsPreviewShareOnePictureAndOneShare() {
+        QTemporaryDir folder;
+        QImage image(900, 600, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(folder.filePath("a.png")));
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(notesWorkflow(3).constData()));
+        const QString text = "![a](a.png) text";
+        const int start = notePictureDecodes();
+        const QVariantMap onCanvas{{"folder", folder.path()}, {"noteId", "n0"}, {"textPx", 12}, {"imageWidth", 232}};
+        const QVariantMap inPreview{{"folder", folder.path()}, {"noteId", "n0"}, {"textPx", 14}, {"imageWidth", 232}, {"link", "#88aaff"}};
+        QVERIFY(canvas.renderNote(text, onCanvas).value("html").toString().contains("<img"));
+        const qint64 held = canvas.noteImagePixels();
+        QCOMPARE(held, qint64(464) * 309);
+        QVERIFY(canvas.renderNote(text, inPreview).value("html").toString().contains("<img"));
+        QVERIFY(canvas.renderNote(text + " typed", inPreview).value("html").toString().contains("<img"));
+        QVERIFY(canvas.renderNote(text, onCanvas).value("html").toString().contains("<img"));
+        QCOMPARE(notePictureDecodes(), start + 1);
+        QCOMPARE(canvas.noteImagePixels(), held);
+    }
+
+    // A note that is gone holds none of the workflow's picture budget: deleted, or undone, its entry is dropped at the next drawing.
+    void aRemovedNotesPicturesAreNoLongerCounted() {
+        QTemporaryDir folder;
+        QImage image(1000, 1000, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(folder.filePath("a.png")));
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(notesWorkflow(2).constData()));
+        const QVariantMap look{{"folder", folder.path()}};
+        const auto draw = [&](const QString &id, const QString &text) {
+            QVariantMap style = look;
+            style.insert("noteId", id);
+            return canvas.renderNote(text, style).value("html").toString().count("<img");
+        };
+        QCOMPARE(draw("n0", "![a](a.png)"), 1);
+        QCOMPARE(draw("n1", "![a](a.png) ![a](a.png)"), 2);
+        const qint64 each = qint64(464) * 464;
+        QCOMPARE(canvas.noteImagePixels(), 3 * each);
+        canvas.deleteNote("n1");
+        QCOMPARE(draw("n0", "![a](a.png)"), 1);
+        QCOMPARE(canvas.noteImagePixels(), each); // n1's entry went with the note
+        // An added note, written with a picture, then undone (the typing and the note): the same.
+        const QString added = canvas.addNote(0, 0);
+        canvas.typeNote(added, "![a](a.png)");
+        canvas.endNoteEdit();
+        QCOMPARE(draw(added, "![a](a.png)"), 1);
+        QCOMPARE(canvas.noteImagePixels(), 2 * each);
+        canvas.undo();
+        canvas.undo();
+        QVERIFY(!canvas.hasNote(added));
+        QCOMPARE(draw("n0", "![a](a.png)"), 1);
+        QCOMPARE(canvas.noteImagePixels(), each);
+        // An id that is no note of the workflow is never counted.
+        QCOMPARE(draw("nowhere", "![a](a.png)"), 1);
+        QCOMPARE(canvas.noteImagePixels(), each);
+    }
+
+    // The hostile workflow (the third review of the Markdown notes): about 150 notes each naming a big picture four times, from the public feed or
+    // a community pull request. What opening it may cost does not depend on the number of notes or of references: the file is decoded once (a
+    // hit in the process-wide cache costs nothing), distinct files stop at the workflow's budget, a file past the per-file cap is words, and a
+    // keystroke or a focus decodes nothing. The bound asserted is on decoder runs; the time and the peak memory are printed for the record.
+    void aHostileWorkflowOpensWithinABound() {
+        const auto peakMegabytes = [] {
+            QFile status("/proc/self/status");
+            if (!status.open(QIODevice::ReadOnly))
+                return qint64(-1);
+            for (const QByteArray &line : status.readAll().split('\n'))
+                if (line.startsWith("VmHWM"))
+                    return line.simplified().split(' ').value(1).toLongLong() / 1024;
+            return qint64(-1);
+        };
+        const auto resetPeak = [] {
+            QFile reset("/proc/self/clear_refs"); // the peak counts from here (Linux)
+            if (reset.open(QIODevice::WriteOnly))
+                reset.write("5");
+        };
+        const auto noise = [](int width, int height, const QString &path) {
+            QImage image(width, height, QImage::Format_RGB32);
+            quint32 x = 2463534242u;
+            for (int y = 0; y < image.height(); ++y) {
+                quint32 *line = reinterpret_cast<quint32 *>(image.scanLine(y));
+                for (int i = 0; i < image.width(); ++i) {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    line[i] = 0xff000000u | ((x & 1u) ? 0x40u : 0u);
+                }
+            }
+            return image.save(path);
+        };
+        QTemporaryDir folder;
+        const auto open = [&](const char *what, const QStringList &names) {
+            QJsonArray comments;
+            for (int i = 0; i < 150; ++i) {
+                const QString name = names.at(i % names.size());
+                comments.append(QJsonObject{{"id", QString("c%1").arg(i + 1)},
+                                            {"text", QString("note %1\n\n![a](%2)\n\n![b](%2)\n\n![c](%2)\n\n![d](%2)").arg(i).arg(name)},
+                                            {"pos", QJsonArray{i * 10, 0}}, {"size", QJsonArray{240, 0}}});
+            }
+            const QJsonObject doc{{"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject{}}}}, {"layout", QJsonObject{{"comments", comments}}}};
+            CanvasModel canvas(&m_registry);
+            canvas.setDocument(document(QJsonDocument(doc).toJson().constData()));
+            struct Result { int shown; int decodes; qint64 ms; };
+            const auto drawAll = [&] {
+                const int start = notePictureDecodes();
+                QElapsedTimer timer;
+                timer.start();
+                int shown = 0;
+                for (const QString &id : canvas.noteIds())
+                    shown += canvas.renderNote(canvas.noteText(id), {{"folder", folder.path()}, {"noteId", id}, {"imageWidth", 232}, {"textPx", 12}})
+                                 .value("html").toString().count("<img");
+                return Result{shown, notePictureDecodes() - start, timer.elapsed()};
+            };
+            clearNotePictureCache();
+            resetPeak();
+            const Result opened = drawAll();
+            const qint64 peak = peakMegabytes();
+            // Drawn again (a level loaded, the look changed): the pictures come from the cache.
+            canvas.setDocument(document(QJsonDocument(doc).toJson().constData()));
+            const Result again = drawAll();
+            qInfo().noquote() << QString("HOSTILE %1: 150 notes x 4 pictures: opened in %2 ms, %3 decoder runs, %4 pictures shown, peak %5 MB; opened again: %6 ms, %7 runs")
+                                     .arg(what).arg(opened.ms).arg(opened.decodes).arg(opened.shown).arg(peak).arg(again.ms).arg(again.decodes);
+            return std::pair{opened, again};
+        };
+
+        // 16384 x 976, as hostile as the premise allows (16 megapixels): past the per-file cap, so words, and not read again at each of 600 mentions.
+        {
+            QImage flat(16384, 976, QImage::Format_RGB32); // what is in it does not matter: it is refused by its size, without a decode
+            flat.fill(Qt::darkCyan);
+            QVERIFY(flat.save(folder.filePath("wide.png")));
+        }
+        const auto wide = open("one 16384x976 file", {"wide.png"});
+        QCOMPARE(wide.first.decodes, 0);
+        QCOMPARE(wide.first.shown, 0);
+        QCOMPARE(wide.second.decodes, 0);
+
+        // A file within the cap (8.4 megapixels): decoded once for the 600 mentions, and not again when the workflow is opened again.
+        QVERIFY(noise(4096, 2048, folder.filePath("big.png")));
+        const auto big = open("one 4096x2048 file", {"big.png"});
+        QCOMPARE(big.first.decodes, 1);
+        QVERIFY(big.first.shown > 0);
+        QCOMPARE(big.second.decodes, 0);
+
+        // Distinct files of 4 megapixels, as many as notes: the decoder stops at the workflow's budget, the rest are words.
+        QVERIFY(noise(2000, 2000, folder.filePath("d0.png")));
+        QStringList names;
+        for (int i = 0; i < 150; ++i) {
+            if (i > 0)
+                QVERIFY(QFile::copy(folder.filePath("d0.png"), folder.filePath(QString("d%1.png").arg(i))));
+            names << QString("d%1.png").arg(i);
+        }
+        const auto distinct = open("150 distinct 2000x2000 files", names);
+        const int most = int(noteImageSourcePixelsPerWorkflow / (2000 * 2000));
+        QVERIFY2(distinct.first.decodes <= most, qPrintable(QString::number(distinct.first.decodes)));
+        QVERIFY(distinct.first.decodes > 0);
+        QVERIFY2(distinct.first.shown < 4 * 150, "the files past the budget are words");
+        // Opened again the cache has the ones that were decoded, and the budget is whole again: each opening is bounded the same.
+        QVERIFY2(distinct.second.decodes <= most, qPrintable(QString::number(distinct.second.decodes)));
+    }
+
+    // A keystroke, a Tab to another link and the text window opening decode nothing: the render is made again, the pictures come from the cache.
+    void typingAndFocusNeverDecode() {
+        QTemporaryDir folder;
+        QImage image(900, 600, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(folder.filePath("a.png")));
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(workflow));
+        const QString id = canvas.addNote(0, 0);
+        const int start = notePictureDecodes();
+        QString text;
+        for (int i = 0; i < 30; ++i) {
+            text += i == 0 ? "![a](a.png) see [one](node:gen) and [two](https://example.com/) " : "x";
+            canvas.typeNote(id, text);
+            const QVariantMap drawn = canvas.renderNote(canvas.noteText(id), {{"folder", folder.path()}, {"noteId", id}, {"focusedLink", i % 3 - 1}});
+            QVERIFY(drawn.value("html").toString().contains("<img"));
+        }
+        canvas.endNoteEdit();
+        QCOMPARE(notePictureDecodes(), start + 1);
+    }
     // A web address is shown as it opens: the host in ASCII (punycode), so a look-alike letter or a character that reorders text cannot pass for
     // another address; and it is that address that opens.
     void aWebAddressIsShownAsAsciiAndOpensAsShown() {

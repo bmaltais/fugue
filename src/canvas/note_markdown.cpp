@@ -1,14 +1,11 @@
 #include "canvas/note_markdown.h"
 
+#include "canvas/note_pictures.h"
 #include "engine/note_text.h"
 
-#include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
-#include <QImage>
-#include <QImageReader>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -18,7 +15,6 @@
 #include <QUrl>
 
 #include <algorithm>
-#include <cmath>
 #include <optional>
 #include <vector>
 
@@ -26,8 +22,6 @@ namespace fugue {
 namespace {
 
 constexpr int maxLinkLength = 2048;
-constexpr qint64 maxImageBytes = 16 * 1024 * 1024;
-constexpr int maxImageSide = 16384;
 
 // What a line break typed in a paragraph is carried as through the parser (withHardBreaks), then made a line break in the document. A private-use
 // character, not U+2028 itself: the document is cleaned of U+2028 after parsing (an entity can write one), and a break of ours must survive that.
@@ -198,10 +192,11 @@ struct Picture {
     qint64 pixels = 0; // what the Text item holds
 };
 
-// What the pictures of one note may still cost.
+// What the pictures of one note may still cost: the pixels the Text item may hold, and the decoder's pixels (the workflow's, shared with its
+// other notes: note_pictures.h).
 struct Budget {
     qint64 pixels;
-    qint64 source = noteImageSourcePixelsPerNote;
+    qint64 *source;
 };
 
 } // namespace
@@ -218,11 +213,10 @@ bool pictureStatesCurrent(const QList<PictureState> &states) {
 namespace {
 
 // The picture a note may show: a plain relative path of picture-named files inside `baseDir`, the folder that belongs to this workflow alone
-// (note_markdown.h), found there with every link resolved. The file is opened once and read once: the size, the format, the dimensions and the
-// pixels all come from those bytes, so it cannot be swapped between a check and the read. What comes back is a copy at the size the note draws
-// it at (at most twice its width, so a sharper screen has pixels to use; never larger than the file), held in the html itself: the Text item
-// decodes that copy, never the file, so whatever the file claims is never decoded at its own size by anything but the one decoder here, which
-// the limits of note_markdown.h bound. Nothing when it may not be shown. `states` gets the file's state for a plain name, found or not.
+// (note_markdown.h), found there with every link resolved. The picture itself comes from the process-wide cache (note_pictures.h): the file is
+// decoded only on a miss, at the size the note draws it at (at most twice its width, never larger than the file), and held in the html as a
+// `data:` image, so the Text item decodes that copy, never the file, and what a drawing costs does not grow with how often it is made. Nothing
+// when it may not be shown. `states` gets the file's state for a plain name, found or not.
 std::optional<Picture> localPicture(const QString &name, const QString &baseDir, int drawWidth, Budget &budget, QList<PictureState> &states) {
     if (baseDir.isEmpty() || !plainName(name) || name.contains(QLatin1Char(':')) || name.contains(QLatin1Char('\\'))
         || name.contains(QLatin1Char('%')) || name.contains(QLatin1Char('?')) || name.contains(QLatin1Char('#')) || name.startsWith(QLatin1Char('/')))
@@ -243,49 +237,14 @@ std::optional<Picture> localPicture(const QString &name, const QString &baseDir,
     const QString path = info.canonicalFilePath();
     if (root.isEmpty() || path.isEmpty() || !path.startsWith(root + QLatin1Char('/')) || !info.isFile())
         return std::nullopt;
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > maxImageBytes)
+    const NotePicture picture = notePicture(path, drawWidth, *budget.source, budget.pixels);
+    if (picture.png.isEmpty())
         return std::nullopt;
-    QByteArray bytes = file.read(maxImageBytes + 1); // a file that grows is cut
-    if (bytes.size() > maxImageBytes)
-        return std::nullopt;
-    QBuffer buffer(&bytes);
-    buffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&buffer);
-    static const QList<QByteArray> formats{"png", "jpeg", "webp", "gif", "bmp"};
-    if (!formats.contains(reader.format().toLower())) // what the bytes are, not what the name says
-        return std::nullopt;
-    const QSize size = reader.size();
-    if (!size.isValid() || size.isEmpty() || size.width() > maxImageSide || size.height() > maxImageSide)
-        return std::nullopt;
-    const qint64 sourcePixels = qint64(size.width()) * size.height();
-    if (sourcePixels > noteImageSourcePixels || sourcePixels > budget.source)
-        return std::nullopt;
-    // The size it is held at: twice the width it is drawn at, no more than the file has, and no more than a picture may cost.
-    const qreal toWidth = std::min<qreal>(size.width(), qreal(drawWidth) * 2);
-    QSizeF held(toWidth, toWidth * size.height() / size.width());
-    if (held.width() * held.height() > noteImagePixelsPerPicture)
-        held *= std::sqrt(qreal(noteImagePixelsPerPicture) / (held.width() * held.height()));
-    const QSize target(std::max(1, qRound(held.width())), std::max(1, qRound(held.height())));
-    const qint64 pixels = qint64(target.width()) * target.height();
+    const qint64 pixels = qint64(picture.held.width()) * picture.held.height();
     if (pixels > budget.pixels)
         return std::nullopt;
-    budget.source -= sourcePixels; // the decoder runs: that is the cost, whatever comes of it
-    reader.setScaledSize(target);
-    reader.setAutoTransform(false);
-    QImage image = reader.read();
-    if (image.isNull())
-        return std::nullopt;
-    if (image.size() != target) // a format whose decoder cannot scale as it reads
-        image = image.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    QByteArray encoded;
-    QBuffer out(&encoded);
-    out.open(QIODevice::WriteOnly);
-    if (!image.save(&out, "PNG"))
-        return std::nullopt;
     budget.pixels -= pixels;
-    const qreal scale = std::min<qreal>(1.0, qreal(drawWidth) / size.width());
-    return Picture{QStringLiteral("data:image/png;base64,") + QString::fromLatin1(encoded.toBase64()), QSizeF(size.width() * scale, size.height() * scale), pixels};
+    return Picture{QStringLiteral("data:image/png;base64,") + QString::fromLatin1(picture.png.toBase64()), picture.drawn, pixels};
 }
 
 struct Piece {
@@ -314,8 +273,28 @@ QString pictureWords(const QTextCharFormat &format) {
     return alt.isEmpty() ? QCoreApplication::translate("Note", "not shown") : alt;
 }
 
+// The parser decodes a numeric character reference into the character it names, so `&#xE000;` would write one of our own markers (the private-use
+// range: markLinkedPictures and withHardBreaks). Such a reference is written as U+FFFD before parsing, so after parsing a marker in the document is
+// ours alone. (A reference in code is not decoded by the parser and shows as typed; one of these in code shows U+FFFD, which no note needs.)
+QString withoutMarkerReferences(const QString &text) {
+    static const QRegularExpression reference(QStringLiteral("&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{1,7}));"));
+    QString out;
+    qsizetype from = 0;
+    for (QRegularExpressionMatchIterator it = reference.globalMatch(text); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        const uint code = match.hasCaptured(1) ? match.captured(1).toUInt(nullptr, 16) : match.captured(2).toUInt();
+        if (code < markerBase || code > 0xF8FF)
+            continue;
+        out += QStringView(text).mid(from, match.capturedStart() - from);
+        out += QChar::ReplacementCharacter;
+        from = match.capturedEnd();
+    }
+    return from == 0 ? text : out + QStringView(text).mid(from);
+}
+
 // The text a parser has decoded, cleaned the way the source was (an entity such as `&#x202E;` is a character only after parsing), and the
-// breaks of withHardBreaks made real. Fragment by fragment, from the end, so the positions before it hold.
+// breaks of withHardBreaks made real. Fragment by fragment, from the end, so the positions before it hold. (Qt's importer writes a hard break
+// of its own, two spaces or a backslash before a line end, as a new block, not as a U+2028: aHardBreakTheParserWritesIsKept.)
 void cleanDocument(QTextDocument &doc) {
     struct Edit {
         int position;
@@ -383,6 +362,7 @@ RenderedNote renderNote(const QString &markdown, const NoteStyle &style) {
 
     static const QRegularExpression privateUse(QStringLiteral("[\\x{E000}-\\x{F8FF}]"));
     text.remove(privateUse); // the markers below are ours alone
+    text = withoutMarkerReferences(text);
     std::vector<LinkedPicture> linked;
     text = markLinkedPictures(text, linked);
 
@@ -399,7 +379,8 @@ RenderedNote renderNote(const QString &markdown, const NoteStyle &style) {
     // are one fragment of the document.
     std::vector<Piece> pieces;
     int pictures = 0;
-    Budget budget{std::min(style.pixelBudget, noteImagePixelsPerNote)};
+    qint64 ownSource = noteImageSourcePixelsPerWorkflow; // a rendering with no workflow behind it has a decoding budget of its own
+    Budget budget{std::min(style.pixelBudget, noteImagePixelsPerNote), style.sourcePixelsLeft ? style.sourcePixelsLeft : &ownSource};
     for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
         const int heading = block.blockFormat().headingLevel();
         for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
