@@ -54,10 +54,14 @@ QString host(const QString &state, const QString &models, const QString &reason 
              models.isEmpty() ? QString() : QStringLiteral(R"(, "models": %1)").arg(models));
 }
 
-QString models(int total, int missing, int fetchable, int here = 0, double bytes = 8351029224.0) {
-    return QStringLiteral(R"({"total": %1, "missing": %2, "missing_here": %3, "fetchable": %4, "size_bytes": %5, "unknown_sizes": 0, "licenses": [], "problems": []})")
-        .arg(total).arg(missing).arg(here).arg(fetchable).arg(bytes, 0, 'f', 0);
+QString models(int total, int missing, int fetchable, int here = 0, double bytes = 8351029224.0, const QString &hostFiles = QStringLiteral("[]")) {
+    return QStringLiteral(R"({"total": %1, "missing": %2, "missing_here": %3, "fetchable": %4, "size_bytes": %5, "unknown_sizes": 0, "licenses": [], "problems": [], "host_files": %6})")
+        .arg(total).arg(missing).arg(here).arg(fetchable).arg(bytes, 0, 'f', 0).arg(hostFiles);
 }
+
+// The host has a file of the model's name and another size (`canvas places`, models.host_files): the one gx10 has in place of the Qwen3 text encoder.
+const QString kOwnFile = QStringLiteral(
+    R"([{"model": "qwen3/Qwen3-4B-Q8_0.gguf", "file": "flux2-klein-4b-sdcpp-cuda/004c5cd45fc1b6f0/Qwen3-4B-Q8_0.gguf", "size": 4280404704}])");
 
 QString cloud(const QString &state, const QString &cost, const QString &budget, bool allowed) {
     return QStringLiteral(R"({"name": "Cloud", "kind": "cloud", "state": "ready", "billed": false, "off_machine": true, "allowed": %1%2%3})")
@@ -151,6 +155,25 @@ private slots:
         QVERIFY(!parsePlaces(R"({"ok": true, "data": {"places": [{"name": "x", "kind": "host", "state": "ready", "models": {"missing": "two"}}]}})", &why));
     }
 
+    // The files a host has in place of the workflow's (`models.host_files`) are read as they are said: which model, the host's file and its size. A list that
+    // is not one, or a row with no file, is a reason, never a guess; an older Fugue says none.
+    void aHostsOwnFileOfAModelsNameIsRead() {
+        QString why;
+        const auto list = parsePlaces(answer({kAuto, kLocal, host("ready", models(3, 1, 0, 0, 0, kOwnFile))}), &why);
+        QVERIFY2(list, qPrintable(why));
+        const PlaceModels &read = *list->places.at(2).models;
+        QCOMPARE(read.hostFiles.size(), 1);
+        QCOMPARE(read.hostFiles.first().model, QStringLiteral("qwen3/Qwen3-4B-Q8_0.gguf"));
+        QCOMPARE(read.hostFiles.first().file, QStringLiteral("flux2-klein-4b-sdcpp-cuda/004c5cd45fc1b6f0/Qwen3-4B-Q8_0.gguf"));
+        QCOMPARE(read.hostFiles.first().size, 4280404704.0);
+        const auto older = parsePlaces(answer({kAuto, kLocal, host("ready", R"({"total": 3, "missing": 1, "fetchable": 0})")}), &why);
+        QVERIFY2(older && older->places.at(2).models->hostFiles.isEmpty(), qPrintable(why));
+        QVERIFY(!parsePlaces(answer({kAuto, kLocal, host("ready", models(3, 1, 0, 0, 0, R"("qwen3")"))}), &why));
+        QVERIFY(why.contains(QStringLiteral("host_files")));
+        QVERIFY(!parsePlaces(answer({kAuto, kLocal, host("ready", models(3, 1, 0, 0, 0, R"([{"model": "qwen3/Qwen3-4B-Q8_0.gguf"}])"))}), &why));
+        QVERIFY(why.contains(QStringLiteral("file")));
+    }
+
     // The panel asks Fugue where the action that runs can go, and shows the chooser only when there is a choice to make.
     void thePlacesAreAskedOfFugueForTheActionThatRunsAndShownWhenThereIsAChoice() {
         write("places.json", answer({kAuto, kLocal}));
@@ -231,6 +254,94 @@ private slots:
         QVERIFY(panel.generate());
         SOON_VERIFY(!runs().isEmpty());
         QVERIFY2(runs().first().contains(QStringLiteral("--on gx10 --fetch-missing --json")), qPrintable(runs().first()));
+    }
+
+    // A host that has its own file of a model's name and another size (gx10's Qwen3 text encoder under the Q8_0 Klein) is not blocked: Generate asks Fugue's own
+    // question, in Fugue's words, and the yes is `--use-host-files` for that run alone. Cancel sends nothing; a yes whose run could not start is not kept.
+    void aHostsOwnFileOfTheModelsNameIsAskedAndTheYesIsForThatRunAlone() {
+        write("places.json", answer({kAuto, kLocal, host("ready", models(3, 1, 0, 0, 0, kOwnFile))}));
+        PhotoCraftPanel panel;
+        readyPanel(panel);
+        panel.setPrompt(QStringLiteral("a fern"));
+        SOON_VERIFY(panel.places()->shown());
+        panel.places()->select(QStringLiteral("gx10"));
+        QVERIFY2(panel.blocker().isEmpty(), qPrintable(panel.blocker()));
+        QCOMPARE(panel.places()->tone(), QStringLiteral("warn"));
+        QCOMPARE(panel.places()->generateText(), QStringLiteral("Generate")); // nothing downloads
+        QCOMPARE(panel.places()->line(),
+                 QStringLiteral("gx10 has a file named flux2-klein-4b-sdcpp-cuda/004c5cd45fc1b6f0/Qwen3-4B-Q8_0.gguf (4.3 GB), not known to be the workflow's. "
+                                "Generate asks whether to use it."));
+        QVERIFY(panel.canGenerate());
+        QVERIFY(!panel.generate()); // asks first
+        QVERIFY(runs().isEmpty());
+        const QVariantMap asked = panel.places()->question();
+        QCOMPARE(asked.value("title").toString(), QStringLiteral("Use the files gx10 has?")); // the window's own words
+        QCOMPARE(asked.value("lines").toStringList(),
+                 QStringList{QStringLiteral("gx10 has a file named flux2-klein-4b-sdcpp-cuda/004c5cd45fc1b6f0/Qwen3-4B-Q8_0.gguf (4.3 GB). Use it?")});
+        QCOMPARE(asked.value("yes").toString(), QStringLiteral("Use and run"));
+        QVERIFY(asked.value("advice").toString().contains(QStringLiteral("The run reads the host's file, and its nodes say it is not the workflow's own.")));
+        QVERIFY(asked.value("advice").toString().contains(QStringLiteral("This yes is for this run only")));
+        // No: nothing is started, and no yes is left over.
+        panel.places()->answer(false);
+        QTest::qWait(50);
+        QVERIFY(runs().isEmpty());
+        QVERIFY(!panel.places()->arguments().contains(QStringLiteral("--use-host-files")));
+        QVERIFY(!panel.generate()); // asked again
+        // Yes: the run goes with the flag, and no --fetch-missing (nothing is downloaded).
+        panel.places()->answer(true);
+        SOON_VERIFY(!runs().isEmpty());
+        QVERIFY2(runs().first().contains(QStringLiteral("--on gx10 --use-host-files --json")), qPrintable(runs().first()));
+        QVERIFY(!runs().first().contains(QStringLiteral("--fetch-missing")));
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        write("fill.script", "{\"event\": \"done\", \"layer\": \"Fill\", \"document\": null, \"seconds\": {\"out\": 0.1, \"fugue\": 0.2, \"back\": 0.1}}\n");
+        QVERIFY(!panel.generate()); // the yes was for that run: asked again, and nothing more was sent
+        QCOMPARE(runs().size(), 1);
+        // A yes whose run could not start (the companion gone the moment it was given) is not kept for the next.
+        const QByteArray companion = qgetenv("FUGUE_PHOTOCRAFT");
+        qputenv("FUGUE_PHOTOCRAFT", scenePath(*m_dir, QStringLiteral("no-companion")).toUtf8());
+        panel.places()->answer(true);
+        QTest::qWait(50);
+        QCOMPARE(runs().size(), 1);
+        qputenv("FUGUE_PHOTOCRAFT", companion);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(!panel.generate()); // asked again
+        QVERIFY(!panel.places()->question().isEmpty());
+        QVERIFY(!panel.places()->arguments().contains(QStringLiteral("--use-host-files")));
+    }
+
+    // The question holds every yes the run needs: a host that also downloads models asks about its file and still sends --fetch-missing (that press is
+    // the download's yes), and one yes sends both flags.
+    void aHostFileAndAFetchAreOneRunAndTheYesesAreOneQuestion() {
+        write("places.json", answer({kAuto, kLocal, host("ready", models(3, 2, 1, 0, 8351029224.0, kOwnFile))}));
+        PhotoCraftPanel panel;
+        readyPanel(panel);
+        panel.setPrompt(QStringLiteral("a fern"));
+        SOON_VERIFY(panel.places()->shown());
+        panel.places()->select(QStringLiteral("gx10"));
+        QVERIFY2(panel.blocker().isEmpty(), qPrintable(panel.blocker()));
+        QCOMPARE(panel.places()->generateText(), QStringLiteral("Download and run"));
+        QVERIFY(panel.places()->line().contains(QStringLiteral("gx10 does not have 1 of the models for Generative fill: 8.4 GB.")));
+        QVERIFY(panel.places()->line().contains(QStringLiteral("Generate asks whether to use it.")));
+        QVERIFY(!panel.generate());
+        panel.places()->answer(true);
+        SOON_VERIFY(!runs().isEmpty());
+        QVERIFY2(runs().first().contains(QStringLiteral("--on gx10 --fetch-missing --use-host-files --json")), qPrintable(runs().first()));
+    }
+
+    // A file the host has that cannot stand in (Fugue says why, in `problems`), or models it cannot get besides it, stay blocked: no question is offered.
+    void aHostFileBesideModelsTheHostCannotGetStaysBlocked() {
+        write("places.json", answer({kAuto, kLocal, host("ready", models(3, 2, 0, 0, 0, kOwnFile))}));
+        PhotoCraftPanel panel;
+        readyPanel(panel);
+        panel.setPrompt(QStringLiteral("a fern"));
+        SOON_VERIFY(panel.places()->shown());
+        panel.places()->select(QStringLiteral("gx10"));
+        QCOMPARE(panel.blocker(), QStringLiteral("gx10 lacks models it cannot get."));
+        QCOMPARE(panel.places()->tone(), QStringLiteral("error"));
+        QVERIFY(!panel.generate());
+        QVERIFY(panel.places()->question().isEmpty());
     }
 
     // Models a host cannot get itself block Generate, in words; so does a host that does not answer, and a RunPod pod that is not up, which bills.

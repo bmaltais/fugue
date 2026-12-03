@@ -821,6 +821,7 @@ QJsonObject modelsAt(const ActionEntry &e, const QString &place, Context &contex
             licenses << model.license;
     }
     QJsonArray problems;
+    QJsonArray hostFiles; // the host's own files of the models' names that the person may say yes to ("Use it?")
     int missing = 0, fetchable = 0, unknownSizes = 0;
     qint64 bytes = 0;
     CompileSettings settings;
@@ -850,9 +851,10 @@ QJsonObject modelsAt(const ActionEntry &e, const QString &place, Context &contex
                     bytes += item.size;
                 else
                     ++unknownSizes;
+            } else if (item.sameName && item.downloadable()) {
+                hostFiles.append(QJsonObject{{"model", item.model}, {"file", item.hostFile}, {"size", double(item.hostSize)}});
             } else if (item.sameName) {
-                problems.append(QStringLiteral("%1 has its own %2, not known to be the workflow's %3: the run uses it only when you say so (Run on in Fugue's "
-                                               "window, or `--use-host-files`).").arg(item.host, item.hostFile, item.model));
+                problems.append(QStringLiteral("%1 has a file named %2, and %3").arg(item.host, item.hostFile, item.why));
             } else if (item.uploadable) {
                 problems.append(QStringLiteral("%1 cannot get %2 itself (no source is known): this computer can send it (Run on in Fugue's window, or "
                                                "`--upload-missing`).").arg(item.host, item.model));
@@ -865,7 +867,7 @@ QJsonObject modelsAt(const ActionEntry &e, const QString &place, Context &contex
         problems.append(problem.message);
     return QJsonObject{{"total", int(e.document.models().size())}, {"missing", missing}, {"missing_here", here}, {"fetchable", fetchable},
                        {"size_bytes", double(bytes)}, {"unknown_sizes", unknownSizes}, {"licenses", QJsonArray::fromStringList(licenses)},
-                       {"problems", problems}};
+                       {"problems", problems}, {"host_files", hostFiles}};
 }
 
 } // namespace

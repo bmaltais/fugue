@@ -611,6 +611,59 @@ private slots:
         app.closeWindow();
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
+
+    // A host that has its own file of a model's name and another size: the panel asks the window's question, `Use the files gx10 has?`, and the yes (`Use and run`)
+    // is --use-host-files of that run; Cancel starts nothing.
+    void aHostsOwnFileIsAskedInTheWindowsWords() {
+        QTemporaryDir scene;
+        QTemporaryDir kept;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Fill\", \"document\": null, \"seconds\": {\"out\": 1, \"fugue\": 2, \"back\": 1}}\n");
+        write(scene.filePath("places.json"), R"({"ok": true, "data": {"action": "generative-fill", "places": [
+            {"name": "", "kind": "auto", "state": "unknown", "billed": false},
+            {"name": "local", "kind": "local", "state": "ready", "billed": false},
+            {"name": "gx10", "kind": "host", "state": "ready", "billed": false, "models": {"total": 3, "missing": 1, "missing_here": 0, "fetchable": 0, "size_bytes": 0, "unknown_sizes": 0, "licenses": [], "problems": [],
+              "host_files": [{"model": "qwen3/Qwen3-4B-Q8_0.gguf", "file": "klein/Qwen3-4B-Q8_0.gguf", "size": 4280404704}]}}]}})");
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setChoicePath(kept.filePath("photocraft.json"));
+        panel.setPlacesProgram(fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_places_fugue.sh"));
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_VERIFY(find(window, "photoCraftPlace-gx10"));
+        tap(window, find(window, "photoCraftPlace-gx10"));
+        QTRY_VERIFY(textOf(window, "photoCraftPlaceLine").contains(QStringLiteral("gx10 has a file named klein/Qwen3-4B-Q8_0.gguf (4.3 GB)")));
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
+        QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        tap(window, find(window, "photoCraftGenerate"));
+        QObject *ask = nullptr;
+        QTRY_VERIFY((ask = window->findChild<QObject *>("photoCraftPlaceAsk")) && ask->property("opened").toBool());
+        QCOMPARE(textOf(window, "photoCraftPlaceAskTitle"), QStringLiteral("Use the files gx10 has?"));
+        QCOMPARE(textOf(window, "photoCraftPlaceAskLine"), QStringLiteral("gx10 has a file named klein/Qwen3-4B-Q8_0.gguf (4.3 GB). Use it?"));
+        QCOMPARE(textOf(window, "photoCraftPlaceAskYes"), QStringLiteral("Use and run"));
+        tap(window, find(window, "photoCraftPlaceAskCancel"));
+        QTRY_VERIFY(!ask->property("opened").toBool());
+        QTest::qWait(100);
+        {
+            QFile before(scene.filePath("calls"));
+            QVERIFY(before.open(QIODevice::ReadOnly));
+            QVERIFY2(!QString::fromUtf8(before.readAll()).contains(QStringLiteral(" start run ")), "a No starts nothing");
+        }
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(ask->property("opened").toBool());
+        tap(window, find(window, "photoCraftPlaceAskYes"));
+        QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QFile calls(scene.filePath("calls"));
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QVERIFY2(QString::fromUtf8(calls.readAll()).contains(QStringLiteral("--on gx10 --use-host-files --json")), "the yes is in the run's flags");
+        app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
 };
 
 QTEST_MAIN(TestPhotoCraftWindow)

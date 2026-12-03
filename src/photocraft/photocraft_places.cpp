@@ -76,6 +76,24 @@ bool parseModels(const QJsonObject &json, PlaceModels *models, QString *why) {
     models->unknownSizes = int(unknown);
     models->licenses = strings(json.value(QStringLiteral("licenses")));
     models->problems = strings(json.value(QStringLiteral("problems")));
+    const QJsonValue files = json.value(QStringLiteral("host_files")); // an older Fugue says none
+    if (!files.isUndefined() && !files.isNull()) {
+        if (!files.isArray()) {
+            if (why)
+                *why = QStringLiteral("\"host_files\" is not a list");
+            return false;
+        }
+        for (const QJsonValue &row : files.toArray()) {
+            HostFile file;
+            if (!row.isObject() || !text(row.toObject(), "model", &file.model, why, true) || !text(row.toObject(), "file", &file.file, why, true) ||
+                !number(row.toObject(), "size", &file.size, why)) {
+                if (why && why->isEmpty())
+                    *why = QStringLiteral("a host file is not an object");
+                return false;
+            }
+            models->hostFiles.append(file);
+        }
+    }
     return true;
 }
 
@@ -171,6 +189,9 @@ QString sizeText(double bytes) {
     const double gb = bytes / 1e9;
     return gb >= 1 ? QStringLiteral("%1 GB").arg(gb, 0, 'f', 1) : QStringLiteral("%1 MB").arg(std::max<qint64>(1, qint64(std::llround(bytes / 1e6))));
 }
+
+// How big a host's own file is, as the window says it ("4.3 GB"); a size the host does not say is said so.
+QString fileSizeText(double bytes) { return bytes > 0 ? sizeText(bytes) : QCoreApplication::translate("fugue::PhotoCraftPlaces", "size unknown"); }
 
 const Place &automatic() {
     static const Place place{{}, QStringLiteral("auto"), QStringLiteral("unknown"), {}, false, false, true, std::nullopt, {}, {}, {}};
@@ -341,13 +362,17 @@ QStringList PhotoCraftPlaces::sentences() const {
         const QString label = m_label.isEmpty() ? tr("this action") : m_label;
         if (!models.problems.isEmpty()) {
             out << models.problems.first();
-        } else if (models.missing > 0 && models.fetchable >= models.missing) {
-            out << tr("%1 does not have %n of the models for %2: %3. Generate gets them there first, from where they come from.", "", models.missing)
-                       .arg(name, label, models.unknownSizes > 0 ? tr("size unknown") : sizeText(models.sizeBytes));
-            out << (models.licenses.isEmpty() ? tr("License not stated.") : tr("License: %1.").arg(models.licenses.join(QStringLiteral(", "))));
-        } else if (models.missing > 0) {
+        } else if (models.missing > models.fetchable + models.hostFiles.size()) {
             out << tr("%1 does not have %n of the models for %2, and cannot get all of them itself. Put them there, or run somewhere else.", "", models.missing)
                        .arg(name, label);
+        } else if (models.missing > 0) {
+            if (models.fetchable > 0) {
+                out << tr("%1 does not have %n of the models for %2: %3. Generate gets them there first, from where they come from.", "", models.fetchable)
+                           .arg(name, label, models.unknownSizes > 0 ? tr("size unknown") : sizeText(models.sizeBytes));
+                out << (models.licenses.isEmpty() ? tr("License not stated.") : tr("License: %1.").arg(models.licenses.join(QStringLiteral(", "))));
+            }
+            for (const HostFile &file : models.hostFiles) // Fugue's window asks it as "Use it?" at Generate; the line says it is coming
+                out << tr("%1 has a file named %2 (%3), not known to be the workflow's. Generate asks whether to use it.").arg(name, file.file, fileSizeText(file.size));
         } else if (models.missingHere == 0) {
             out << tr("%1 has the models for %2.").arg(name, label);
         }
@@ -380,7 +405,7 @@ QString PhotoCraftPlaces::tone() const {
         return {};
     if (place.state == QLatin1String("not_running") || place.state == QLatin1String("not_answering"))
         return QStringLiteral("error");
-    if (place.models && (!place.models->problems.isEmpty() || place.models->missing > place.models->fetchable))
+    if (place.models && (!place.models->problems.isEmpty() || place.models->missing > place.models->fetchable + place.models->hostFiles.size()))
         return QStringLiteral("error");
     for (const PlaceBudget &figure : place.budget)
         if (figure.state != QLatin1String("ok"))
@@ -392,7 +417,8 @@ QString PhotoCraftPlaces::tone() const {
 
 QString PhotoCraftPlaces::generateText() const {
     const Place &place = chosen();
-    return place.away() && place.state == QLatin1String("ready") && place.models && place.models->missing > 0 && place.models->fetchable >= place.models->missing
+    return place.away() && place.state == QLatin1String("ready") && place.models && place.models->fetchable > 0 &&
+                   place.models->fetchable + place.models->hostFiles.size() >= place.models->missing
                ? tr("Download and run")
                : tr("Generate");
 }
@@ -407,7 +433,7 @@ QString PhotoCraftPlaces::blocker() const {
         return tr("%1 has no pod up.").arg(placeText(place));
     if (place.state == QLatin1String("not_answering"))
         return tr("%1 is not answering.").arg(placeText(place));
-    if (place.away() && place.models && place.models->missing > place.models->fetchable)
+    if (place.away() && place.models && place.models->missing > place.models->fetchable + place.models->hostFiles.size())
         return tr("%1 lacks models it cannot get.").arg(placeText(place));
     if (place.away() && place.models && !place.models->problems.isEmpty())
         return place.models->problems.first();
@@ -425,7 +451,7 @@ bool PhotoCraftPlaces::Consent::covers(const Consent &needed) const {
     const auto all = [](const QStringList &have, const QStringList &want) {
         return std::all_of(want.cbegin(), want.cend(), [&](const QString &name) { return have.contains(name); });
     };
-    return all(allowRemote, needed.allowRemote) && all(overBudget, needed.overBudget);
+    return all(allowRemote, needed.allowRemote) && all(overBudget, needed.overBudget) && all(hostFiles, needed.hostFiles);
 }
 
 PhotoCraftPlaces::Consent PhotoCraftPlaces::needed() const {
@@ -436,6 +462,10 @@ PhotoCraftPlaces::Consent PhotoCraftPlaces::needed() const {
     for (const PlaceBudget &figure : place.budget)
         if ((figure.state == QLatin1String("over") || figure.state == QLatin1String("unpriced")) && !out.overBudget.contains(figure.instance))
             out.overBudget << figure.instance;
+    if (place.away() && place.models)
+        for (const HostFile &file : place.models->hostFiles)
+            if (!out.hostFiles.contains(file.file))
+                out.hostFiles << file.file;
     return out;
 }
 
@@ -448,9 +478,11 @@ QStringList PhotoCraftPlaces::arguments() {
         out << QStringLiteral("--on") << place.name;
     else if (place.kind == QLatin1String("cloud"))
         out << QStringLiteral("--provider") << place.name;
-    if (place.away() && place.models && place.models->missing > 0)
+    if (place.away() && place.models && place.models->fetchable > 0)
         out << QStringLiteral("--fetch-missing");
     // Only what the person said yes to in the question just answered, never a kept or a guessed yes.
+    if (!m_granted.hostFiles.isEmpty())
+        out << QStringLiteral("--use-host-files"); // the host's own files that were asked about, for this run
     for (const QString &name : std::as_const(m_granted.allowRemote))
         out << QStringLiteral("--allow-remote") << name;
     for (const QString &name : std::as_const(m_granted.overBudget))
@@ -488,10 +520,18 @@ bool PhotoCraftPlaces::mustAsk(const QString &actionLabel) {
         lines.append(tr("%1 would send your picture and words to %2, which is not on this computer.").arg(actionLabel.isEmpty() ? tr("This action") : actionLabel, place.name));
         advice << tr("Fugue sends nothing off this computer unless you say so.");
     }
+    if (!need.hostFiles.isEmpty() && place.models) { // the window's own question for a host's file of the model's name, in its words
+        if (title.isEmpty())
+            title = tr("Use the files %1 has?").arg(place.name);
+        for (const HostFile &file : place.models->hostFiles)
+            if (need.hostFiles.contains(file.file))
+                lines.append(tr("%1 has a file named %2 (%3). Use it?").arg(place.name, file.file, fileSizeText(file.size)));
+        advice << tr("The run reads the host's file, and its nodes say it is not the workflow's own.");
+    }
     advice << tr("This yes is for this run only; the next one asks again.");
     m_asked = need;
     m_question = QVariantMap{{"title", title}, {"lines", lines}, {"advice", advice.join(QLatin1Char(' '))},
-                             {"yes", need.allowRemote.isEmpty() ? tr("Run anyway") : tr("Send and run")}};
+                             {"yes", !need.allowRemote.isEmpty() ? tr("Send and run") : !need.overBudget.isEmpty() ? tr("Run anyway") : tr("Use and run")}};
     emit changed();
     return true;
 }
