@@ -5,7 +5,9 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QTextDocumentFragment>
 #include <QtTest>
 
 #include "canvas/note_markdown.h"
@@ -43,6 +45,12 @@ private slots:
     void aPictureNeverLeavesTheFolder();
     void onlyThreeKindsOfLinkSurvive();
     void linksAreListedInReadingOrder();
+    void aLinkAroundAPictureIsCleanedAndListed();
+    void aNoteIsCutAtTheLimitAndItsPicturesCounted();
+    void aTablesAndADefinitionsLinesAreNotBrokenIntoThem();
+    void theListIndentIsRewrittenOnlyInStyles();
+    void hiddenCharactersAreNotDrawn();
+    void aPictureNeedsAFolderOfItsOwnAndAReasonableSize();
 };
 
 void NoteMarkdownTest::rendersGithubMarkdown() {
@@ -191,6 +199,163 @@ void NoteMarkdownTest::linksAreListedInReadingOrder() {
     QCOMPARE(note.links.at(0).text, QStringLiteral("prompt"));
     QCOMPARE(note.links.at(1).text, QStringLiteral("the model card"));
     QCOMPARE(note.links.at(2).text, QStringLiteral("Upscale"));
+}
+
+
+// A link around a picture is as much a link as any: cleaned the same way, listed so the keys reach it, whether the picture is shown or not.
+void NoteMarkdownTest::aLinkAroundAPictureIsCleanedAndListed() {
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("ok.png"))));
+    // Dangerous targets around a picture that is shown and around one that is not: the link goes, the picture or its words stay.
+    for (const QString &href : {QStringLiteral("javascript:alert(1)"), QStringLiteral("file:///etc/passwd"), QStringLiteral("mailto:a@b.c"),
+                                QStringLiteral("https://user@evil.example/")}) {
+        for (const QString &picture : {QStringLiteral("ok.png"), QStringLiteral("missing.png")}) {
+            const RenderedNote note = renderNote(QStringLiteral("[![the shot](%1)](%2)").arg(picture, href), plainStyle(folder.path()));
+            QVERIFY2(!note.html.contains(QStringLiteral("href=")), qPrintable(href + picture + note.html));
+            QVERIFY2(!note.html.contains(QStringLiteral("<a ")), qPrintable(href + picture + note.html));
+            QVERIFY(note.links.isEmpty());
+            QVERIFY2(note.droppedLinks == 1, qPrintable(href + QLatin1Char(' ') + picture + QLatin1Char('\n') + note.html));
+            QCOMPARE(note.html.contains(QStringLiteral("<img")), picture == QStringLiteral("ok.png"));
+            QVERIFY(picture == QStringLiteral("ok.png") || note.html.contains(QStringLiteral("the shot")));
+        }
+    }
+    // A good link around a picture is listed (by the picture's alt text), kept on the picture or on its words, and in the same place for both.
+    for (const QString &picture : {QStringLiteral("ok.png"), QStringLiteral("missing.png")}) {
+        const RenderedNote note = renderNote(QStringLiteral("See [![the shot](%1)](node:gen) and [text](https://example.com/).").arg(picture),
+                                             plainStyle(folder.path()));
+        QCOMPARE(note.links.size(), 2);
+        QCOMPARE(note.links.at(0).href, QStringLiteral("node:gen"));
+        QCOMPARE(note.links.at(0).text, QStringLiteral("the shot"));
+        QCOMPARE(note.links.at(1).text, QStringLiteral("text"));
+        QVERIFY2(note.html.contains(QStringLiteral("href=\"node:gen\"")), qPrintable(note.html));
+        QCOMPARE(note.droppedLinks, 0);
+    }
+    // The focused one is the picture's link, and the keys' index counts it.
+    NoteStyle style = plainStyle(folder.path());
+    style.focusedLink = 0;
+    style.focusBackground = QColor("#334455");
+    QVERIFY(renderNote(QStringLiteral("[![the shot](missing.png)](node:gen)"), style).html.contains(QStringLiteral("#334455")));
+}
+
+// A note longer than the limit draws its first part and a "…"; pictures past the limit are words.
+void NoteMarkdownTest::aNoteIsCutAtTheLimitAndItsPicturesCounted() {
+    const QString line = QStringLiteral("0123456789 abcdefghij klmnopqrst uvwxyz\n\n");
+    QString big;
+    while (big.size() < noteTextLimit * 3)
+        big += line;
+    const RenderedNote cut = renderNote(big, plainStyle());
+    QVERIFY(cut.truncated);
+    QVERIFY(cut.html.contains(QStringLiteral("…")));
+    QVERIFY2(cut.html.size() < noteTextLimit * 6, qPrintable(QString::number(cut.html.size())));
+    QVERIFY(!renderNote(line, plainStyle()).truncated);
+    // Cut on a grapheme: no lone surrogate or half of an emoji sequence before the "…".
+    const QString family = QString::fromUtf8("\U0001F468\u200D\U0001F469\u200D\U0001F467");
+    QString emoji;
+    while (emoji.size() < noteTextLimit + 40)
+        emoji += family;
+    const RenderedNote emojiCut = renderNote(emoji, plainStyle());
+    QVERIFY(emojiCut.truncated);
+    const QString plain = QTextDocumentFragment::fromHtml(emojiCut.html).toPlainText();
+    QVERIFY(!plain.isEmpty());
+    for (qsizetype i = 0; i < plain.size(); ++i) {
+        if (plain.at(i).isHighSurrogate()) {
+            QVERIFY(i + 1 < plain.size() && plain.at(i + 1).isLowSurrogate());
+            ++i;
+        } else {
+            QVERIFY(!plain.at(i).isLowSurrogate());
+        }
+    }
+    QVERIFY(plain.contains(QChar(0x200D))); // the sequences are whole, joiners kept
+    // Pictures: the first noteImageLimit are drawn, the rest are their words.
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("ok.png"))));
+    QString many;
+    for (int i = 0; i < noteImageLimit + 5; ++i)
+        many += QStringLiteral("![p%1](ok.png) ").arg(i);
+    const RenderedNote pictures = renderNote(many, plainStyle(folder.path()));
+    QCOMPARE(int(pictures.html.count(QStringLiteral("<img"))), noteImageLimit);
+    QCOMPARE(pictures.droppedImages, 5);
+    QVERIFY(pictures.html.contains(QStringLiteral("p%1").arg(noteImageLimit + 4)));
+}
+
+// A table's last cell and a reference definition's address take no line break written into them.
+void NoteMarkdownTest::aTablesAndADefinitionsLinesAreNotBrokenIntoThem() {
+    const QChar separator(0x2028);
+    const QStringList notes{
+        QStringLiteral("a | b\n--|--\n1 | 2\n3 | 4\n\nafter"),
+        QStringLiteral("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"),
+        QStringLiteral("[label]: https://example.com/x\nnext line\n\n[go][label] and a paragraph\nof two lines"),
+        QStringLiteral("[^1]: a footnote\nsecond line\n\ntext[^1]")};
+    for (const QString &note : notes) {
+        const RenderedNote drawn = renderNote(note, plainStyle());
+        const QString plain = QTextDocumentFragment::fromHtml(drawn.html).toPlainText();
+        QVERIFY2(!plain.contains(separator) || note.contains(QStringLiteral("two lines")), qPrintable(note));
+        // Only the typed two-line paragraph keeps its break.
+        if (!note.contains(QStringLiteral("two lines")))
+            QVERIFY2(!drawn.html.contains(QStringLiteral("<br")), qPrintable(note + QLatin1Char('\n') + drawn.html));
+    }
+    // The table's cells are what was typed.
+    const RenderedNote table = renderNote(notes.at(0), plainStyle());
+    QVERIFY(table.html.contains(QStringLiteral("<table")));
+    const QString plain = QTextDocumentFragment::fromHtml(table.html).toPlainText();
+    QVERIFY(plain.contains(QStringLiteral("2")) && plain.contains(QStringLiteral("4")));
+    QVERIFY(!plain.contains(QChar(0x2028)));
+    // The rows after a paragraph still break where the person broke the line.
+    QVERIFY(renderNote(QStringLiteral("one\ntwo\n\n| a |\n|---|\n| 1 |"), plainStyle()).html.contains(QStringLiteral("one<br")));
+}
+
+// The 40 px indent of a list is rewritten where the writer puts it (a style attribute); the same words typed in a note are text.
+void NoteMarkdownTest::theListIndentIsRewrittenOnlyInStyles() {
+    const RenderedNote list = renderNote(QStringLiteral("- one\n  - two\n"), plainStyle());
+    QVERIFY2(list.html.contains(QStringLiteral("margin-left: 18px; -qt-list-indent: 0;")), qPrintable(list.html));
+    QVERIFY(!list.html.contains(QRegularExpression(QStringLiteral("-qt-list-indent: [1-9]"))));
+    const RenderedNote typed = renderNote(QStringLiteral("Write -qt-list-indent: 5; in the style and `-qt-list-indent: 7;` in code"), plainStyle());
+    QVERIFY2(typed.html.contains(QStringLiteral("Write -qt-list-indent: 5; in the style")), qPrintable(typed.html));
+    QVERIFY(typed.html.contains(QStringLiteral("-qt-list-indent: 7;")));
+    QVERIFY(!typed.html.contains(QStringLiteral("margin-left: 7")));
+    QVERIFY(!typed.html.contains(QStringLiteral("margin-left: 5")));
+}
+
+// What reorders or hides text is not drawn, the emoji joiner is, and a web address is shown in ASCII.
+void NoteMarkdownTest::hiddenCharactersAreNotDrawn() {
+    const QString bidi = QString::fromUtf8("safe\u202Etxt.exe\u202C \u2066x\u2069 \u200Bzero\u200E\u200F \uFEFFbom");
+    const RenderedNote note = renderNote(bidi, plainStyle());
+    const QString plain = QTextDocumentFragment::fromHtml(note.html).toPlainText();
+    for (const char16_t c : {u'\u202E', u'\u202C', u'\u2066', u'\u2069', u'\u200B', u'\u200E', u'\u200F', u'\uFEFF'})
+        QVERIFY2(!plain.contains(QChar(c)), qPrintable(QString::number(c, 16)));
+    QVERIFY(plain.contains(QStringLiteral("safetxt.exe")));
+    const RenderedNote joined = renderNote(QString::fromUtf8("\U0001F468\u200D\U0001F469"), plainStyle());
+    QVERIFY(QTextDocumentFragment::fromHtml(joined.html).toPlainText().contains(QChar(0x200D)));
+    NoteLink link;
+    QVERIFY(classifyNoteLink(QString::fromUtf8("https://\u0430pple.com/a b"), link) == false); // a space is no address
+    QVERIFY(classifyNoteLink(QString::fromUtf8("https://\u0430pple.com/%E2%80%AE"), link));
+    QVERIFY2(link.address.startsWith(QStringLiteral("https://xn--")), qPrintable(link.address));
+    QCOMPARE(link.href, QString::fromUtf8("https://\u0430pple.com/%E2%80%AE"));
+}
+
+// A picture comes only from the folder the caller names, which must be the workflow's own: a link in its place, or a file or a size the note may
+// not show, is words.
+void NoteMarkdownTest::aPictureNeedsAFolderOfItsOwnAndAReasonableSize() {
+    QTemporaryDir parent;
+    QVERIFY(writePicture(parent.filePath(QStringLiteral("flow.assets/ok.png"))));
+    QVERIFY(writePicture(parent.filePath(QStringLiteral("other.png"))));
+    QVERIFY(QFile::link(parent.filePath(QStringLiteral("flow.assets")), parent.filePath(QStringLiteral("linked.assets"))));
+    const QString note = QStringLiteral("![x](ok.png)");
+    QVERIFY(renderNote(note, plainStyle(parent.filePath(QStringLiteral("flow.assets")))).html.contains(QStringLiteral("<img")));
+    // The folder given is itself a link (the way into another folder): none.
+    QVERIFY(!renderNote(note, plainStyle(parent.filePath(QStringLiteral("linked.assets")))).html.contains(QStringLiteral("<img")));
+    // A picture of the folder the workflow shares with others is out of reach of the one named.
+    QVERIFY(!renderNote(QStringLiteral("![x](other.png)"), plainStyle(parent.filePath(QStringLiteral("flow.assets")))).html.contains(QStringLiteral("<img")));
+    // A file named like a picture that is not one, and one too large in its dimensions: words.
+    QFile fake(parent.filePath(QStringLiteral("flow.assets/fake.png")));
+    QVERIFY(fake.open(QIODevice::WriteOnly));
+    fake.write("not a picture");
+    fake.close();
+    const RenderedNote refused = renderNote(QStringLiteral("![a](fake.png)"), plainStyle(parent.filePath(QStringLiteral("flow.assets"))));
+    QVERIFY(!refused.html.contains(QStringLiteral("<img")));
+    QCOMPARE(refused.droppedImages, 1);
+    QVERIFY(writePicture(parent.filePath(QStringLiteral("flow.assets/wide.png")), 17000, 2));
+    QVERIFY(!renderNote(QStringLiteral("![a](wide.png)"), plainStyle(parent.filePath(QStringLiteral("flow.assets")))).html.contains(QStringLiteral("<img")));
 }
 
 QTEST_MAIN(NoteMarkdownTest)

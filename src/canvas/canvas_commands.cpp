@@ -172,10 +172,12 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         commands.setContextActive(QStringLiteral("group-selected"), selected.size() == 1 && model->isGroup(selected.first()));
         commands.setContextActive(QStringLiteral("group"), model->inGroup());
         commands.setContextActive(QStringLiteral("note"), !model->selectedNote().isEmpty());
+        commands.setContextActive(QStringLiteral("note-links"), model->noteHasLinks());
         commands.setContextActive(QStringLiteral("compare"), !model->selectedCompare().isEmpty());
     };
     QObject::connect(model, &CanvasModel::selectionChanged, &commands, contexts);
     QObject::connect(model, &CanvasModel::noteSelectionChanged, &commands, contexts);
+    QObject::connect(model, &CanvasModel::framesChanged, &commands, contexts); // a note's text (typing, undo) may gain or lose its last link
     QObject::connect(model, &CanvasModel::scopeChanged, &commands, contexts);
     QObject::connect(model, &CanvasModel::documentReset, &commands, contexts);
     contexts();

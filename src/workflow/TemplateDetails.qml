@@ -105,27 +105,24 @@ Rectangle {
                     color: sheet.look.text
                     font.pixelSize: sheet.look.textSize
                 }
-                // The template's "How to use": its workflow's first note (spec 4.5.1), drawn as a note is. It is Markdown from a
-                // template or the feed, so it goes through the note renderer only (no raw HTML, no picture but its own folder's, only
-                // web links kept, none opened but by a click), never into a Text's own rich text.
-                Text {
+                // The template's "How to use": its workflow's first note (spec 4.5.1), drawn as a note is. It is Markdown from a template or the
+                // feed, so it goes through the note renderer only (no raw HTML, no picture but its own folder's, only web links kept) and a link
+                // is followed through NoteText only: the address shows first, and only a web address opens. Never a Text's own rich text.
+                NoteText {
                     id: howToUse
-                    objectName: "templateDetailsHowToUse"
                     readonly property var rendered: sheet.template.howToUse
                         ? App.canvasModel.renderNote(sheet.template.howToUse, {textPx: sheet.look.textSize, mono: "monospace",
                                                                                strong: sheet.look.text, link: sheet.look.accent,
-                                                                               imageWidth: 150 * sheet.u, folder: sheet.template.folder})
+                                                                               imageWidth: 150 * sheet.u, folder: sheet.template.noteFolder ?? "",
+                                                                               graphLinks: false})
                         : ({html: "", links: []})
                     Layout.fillWidth: true
                     visible: sheet.template.howToUse !== undefined && sheet.template.howToUse !== ""
-                    textFormat: Text.RichText
-                    text: rendered.html
-                    wrapMode: Text.Wrap
-                    color: sheet.look.label
-                    linkColor: sheet.look.accent
-                    font.pixelSize: sheet.look.textSize
-                    onLinkActivated: link => { if (link.startsWith("https://") || link.startsWith("http://")) Qt.openUrlExternally(link) }
-                    HoverHandler { cursorShape: howToUse.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    bodyName: "templateDetailsHowToUse"
+                    model: App.canvasModel
+                    look: sheet.look
+                    graphLinks: false
+                    html: rendered.html
                     Accessible.role: Accessible.StaticText
                     Accessible.name: sheet.template.howToUse ?? ""
                 }
@@ -142,7 +139,7 @@ Rectangle {
                     font.pixelSize: sheet.look.textSize
                     font.underline: link !== "" && sourceHover.hovered
                     HoverHandler { id: sourceHover; cursorShape: sourceLine.link !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    TapHandler { gesturePolicy: TapHandler.WithinBounds; enabled: sourceLine.link !== ""; onTapped: Qt.openUrlExternally(sourceLine.link) }
+                    TapHandler { gesturePolicy: TapHandler.WithinBounds; enabled: sourceLine.link !== ""; onTapped: App.canvasModel.followNoteLink(sourceLine.link, false) }
                 }
                 Text {
                     textFormat: Text.PlainText // text from a template.json or the feed is never rich text (it could fetch an address)
@@ -158,7 +155,7 @@ Rectangle {
                     font.pixelSize: sheet.look.textSize
                     font.underline: link !== "" && communityHover.hovered
                     HoverHandler { id: communityHover; cursorShape: communityLine.link !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    TapHandler { gesturePolicy: TapHandler.WithinBounds; enabled: communityLine.link !== ""; onTapped: Qt.openUrlExternally(communityLine.link) }
+                    TapHandler { gesturePolicy: TapHandler.WithinBounds; enabled: communityLine.link !== ""; onTapped: App.canvasModel.followNoteLink(communityLine.link, false) }
                 }
                 Text {
                     textFormat: Text.PlainText // text from a template.json or the feed is never rich text (it could fetch an address)
@@ -316,5 +313,16 @@ Rectangle {
                 onClicked: sheet.open()
             }
         }
+    }
+
+    // Where the link under the pointer goes, before it is followed: the How to use's, the source's and the community's, over the foot of what scrolls.
+    NoteTip {
+        objectName: "templateDetailsLinkTip"
+        look: sheet.look
+        info: howToUse.info.tip ? howToUse.info
+              : sourceHover.hovered && sourceLine.link !== "" ? App.canvasModel.noteLinkInfo(sourceLine.link)
+              : communityHover.hovered && communityLine.link !== "" ? App.canvasModel.noteLinkInfo(communityLine.link) : ({})
+        x: scroll.x + 6 * sheet.u
+        y: scroll.y + scroll.height - height - sheet.u
     }
 }

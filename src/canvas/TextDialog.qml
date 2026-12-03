@@ -419,6 +419,8 @@ Popup {
                 TextEdit {
                     id: edit
                     objectName: "textArea"
+                    // The scroll bar lies over the edge it is on, the left one right to left: the text keeps clear of it on that side too.
+                    x: (flick.ScrollBar.vertical as FugueScrollBar).mirrored ? (flick.ScrollBar.vertical as FugueScrollBar).inset : 0
                     width: flick.width - (flick.ScrollBar.vertical as FugueScrollBar).inset
                     wrapMode: TextEdit.Wrap
                     readOnly: root.readOnly
@@ -493,21 +495,28 @@ Popup {
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: contentHeight > height
                 ScrollBar.vertical: FugueScrollBar { look: root.look }
-                Text {
+                NoteText {
                     id: previewText
-                    objectName: "textPreviewText"
+                    bodyName: "textPreviewText"
+                    // The scroll bar lies over the edge it is on, which is the left one right to left: the text keeps clear of it on that side.
+                    x: (previewFlick.ScrollBar.vertical as FugueScrollBar).mirrored ? (previewFlick.ScrollBar.vertical as FugueScrollBar).inset : 0
                     width: previewFlick.width - (previewFlick.ScrollBar.vertical as FugueScrollBar).inset
                     visible: root.mode === "note"
-                    text: root.mode === "note" && root.canvasModel
+                    model: root.canvasModel
+                    look: root.look
+                    pixelSize: root.textPx
+                    html: root.mode === "note" && root.canvasModel
                           ? root.canvasModel.renderNote(root.shownText, {textPx: root.textPx, mono: "monospace", strong: root.look.text,
                                                                          link: root.look.accent, imageWidth: Math.round(previewFlick.width)}).html : ""
-                    textFormat: Text.RichText
-                    wrapMode: Text.Wrap
-                    color: root.look.label
-                    linkColor: root.look.accent
-                    font.pixelSize: root.textPx
-                    onLinkActivated: link => root.canvasModel.followNoteLink(link)
                 }
+            }
+            // Where the link under the pointer goes, before it is followed: over the preview's lower edge, outside what scrolls.
+            NoteTip {
+                objectName: "textPreviewTip"
+                textName: "textPreviewTipText"
+                look: root.look
+                info: previewText.info
+                anchors { left: parent.left; bottom: parent.bottom; leftMargin: 2 * root.u; bottomMargin: root.u }
             }
         }
 

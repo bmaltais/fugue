@@ -73,6 +73,7 @@
 #include "search/node_search.h"
 
 #include <QAbstractListModel>
+#include <QCache>
 #include <QSortFilterProxyModel>
 #include <QUrl>
 #include <functional>
@@ -376,6 +377,8 @@ public:
     int noteLink() const { return m_noteLink; }
     // The note's rendering (note_markdown.h) for the drawing's look: {html, links: [{href, text, kind, target}]}. `style` is {textPx,
     // mono, strong, link}; the workflow's own folder is the picture folder.
+    // `style` also takes `folder` (the picture folder) and `graphLinks: false` (node and Frame links are not kept, for a note drawn over no graph
+    // of its own). The answer is kept by the text and the style, so asking again for a selection or a focus is a lookup.
     Q_INVOKABLE QVariantMap renderNote(const QString &text, const QVariantMap &style) const;
     Q_INVOKABLE QString noteText(const QString &note) const;
     Q_INVOKABLE bool hasNote(const QString &note) const;
@@ -396,8 +399,12 @@ public:
     // link a note may not carry.
     Q_INVOKABLE QVariantMap noteLinkInfo(const QString &href) const;
     // Follows a link: a node is selected and brought into view, a Frame's nodes are selected and the Frame is brought into view, and a
-    // web address is opened in the browser (only here, only from a click or a key). False when the link leads nowhere.
-    Q_INVOKABLE bool followNoteLink(const QString &href);
+    // web address is opened in the browser (only here, only from a click or a key). False when the link leads nowhere. Every surface that draws a
+    // note follows its links through here (NoteText.qml), and none hands an address to the system itself; `graphLinks` false refuses a node or
+    // Frame link (a note shown over no graph of its own).
+    Q_INVOKABLE bool followNoteLink(const QString &href, bool graphLinks = true);
+    // Whether the selected note has a link for Tab to move to: the `note-links` context of the registry follows it.
+    bool noteHasLinks() const;
     // Tab and Shift+Tab on the selected note: the next or previous link, round the note's links. Enter: follows the focused link; with
     // none focused it asks for the text window (noteEditRequested). False when the note has no link.
     Q_INVOKABLE bool stepNoteLink(int by);
@@ -1231,6 +1238,11 @@ private:
     bool m_noteWriting = false; // typeNote is writing: its own edit does not end the step
     std::function<void(const QUrl &)> m_openUrl;
     std::function<QString()> m_noteFolder;
+    mutable QCache<QString, QVariantMap> m_noteRenders{64};
+    mutable QCache<QString, QVariantList> m_noteLinkLists{64};
+    QVariantList noteLinks(const QString &text) const;
+    // A comment with no id, or one an earlier comment has, gets its own, so it can be selected, edited and deleted; written on the next save.
+    static void ensureNoteIds(fugue::Document &document);
     void setSelectedNote(const QString &note);
     void checkNoteSelection(); // a note that is gone (an undo, another level) is not selected
     QVariantMap m_view;

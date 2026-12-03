@@ -76,11 +76,14 @@ QList<Row> defaultRows() {
         // Markdown notes (spec 4.5 comments, 12.4): the keys of a selected note are its own context, `note`.
         {"note.add", QT_TRANSLATE_NOOP("Command", "Add a note: Markdown text on the canvas for whoever opens the workflow, at the pointer"), {"Shift+N"}, {}, "canvas", "added",
          QT_TRANSLATE_NOOP("Command", "Add note")},
-        {"note.next", QT_TRANSLATE_NOOP("Command", "Select the next note and bring it into view"), {"Ctrl+Alt+N"}, {}, "canvas", "added", QT_TRANSLATE_NOOP("Command", "Next note")},
-        {"note.previous", QT_TRANSLATE_NOOP("Command", "Select the previous note and bring it into view"), {"Ctrl+Alt+Shift+N"}, {}, "canvas", "added",
+        // Alt+] and Alt+[ are Photoshop's Select Forward and Backward Layer: the next and the previous of the things a canvas holds. Neither is bound
+        // in any context (test_new_canvas_window), and the Ctrl+Alt+N of File > New canvas… stays the window's.
+        {"note.next", QT_TRANSLATE_NOOP("Command", "Select the next note and bring it into view"), {"Alt+]"}, {}, "canvas", "added", QT_TRANSLATE_NOOP("Command", "Next note")},
+        {"note.previous", QT_TRANSLATE_NOOP("Command", "Select the previous note and bring it into view"), {"Alt+["}, {}, "canvas", "added",
          QT_TRANSLATE_NOOP("Command", "Previous note")},
-        {"note.next-link", QT_TRANSLATE_NOOP("Command", "The selected note's next link"), {"Tab"}, {}, "note", "added", QT_TRANSLATE_NOOP("Command", "Next link")},
-        {"note.previous-link", QT_TRANSLATE_NOOP("Command", "The selected note's previous link"), {"Shift+Tab"}, {}, "note", "added",
+        // Tab and Shift+Tab are the node search's and the Group's: a selected note takes them only when it has a link to move to.
+        {"note.next-link", QT_TRANSLATE_NOOP("Command", "The selected note's next link"), {"Tab"}, {}, "note-links", "added", QT_TRANSLATE_NOOP("Command", "Next link")},
+        {"note.previous-link", QT_TRANSLATE_NOOP("Command", "The selected note's previous link"), {"Shift+Tab"}, {}, "note-links", "added",
          QT_TRANSLATE_NOOP("Command", "Previous link")},
         {"note.activate", QT_TRANSLATE_NOOP("Command", "Follow the selected note's focused link; with none focused, edit the note's text"), {"Return", "Enter"}, {"Double-click the note"},
          "note", "added", QT_TRANSLATE_NOOP("Command", "Follow link")},

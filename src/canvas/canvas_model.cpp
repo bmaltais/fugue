@@ -257,6 +257,8 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_nodeList->beginResetModel();
     m_linkList->beginResetModel();
     m_document = document;
+    ensureNoteIds(m_document);
+    m_noteRenders.clear(); // the pictures a note names may have changed since it was drawn
     updateKeptExtensions();
     // The run state is the level left's: an inner node's id may be an outer one's (the runs give the new level's at documentReset).
     m_run.clear();

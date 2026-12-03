@@ -978,11 +978,8 @@ FocusScope {
                 readonly property bool selected: canvas.model.selectedNote === modelData.id
                 readonly property var rendered: canvas.model.renderNote(modelData.text, canvas.noteStyle(selected ? canvas.model.noteLink : -1))
                 readonly property real gutter: 2 + 2.5 * canvas.look.unit
-                // The link the pointer is over, else the one the keys are on, as the model describes it.
-                readonly property string pointed: body.hoveredLink
+                // The link the keys are on, when the note is selected.
                 readonly property var focused: selected && canvas.model.noteLink >= 0 ? rendered.links[canvas.model.noteLink] : undefined
-                readonly property var linkInfo: pointed !== "" ? canvas.model.noteLinkInfo(pointed)
-                                              : focused ? canvas.model.noteLinkInfo(focused.href) : ({})
                 property real dx: 0
                 property real dy: 0
                 objectName: "note_" + modelData.id
@@ -1044,47 +1041,26 @@ FocusScope {
                             canvas.openNoteText(note.modelData.id)
                     }
                 }
-                Text {
+                NoteText {
                     id: body
-                    objectName: "noteText"
                     x: note.gutter
                     y: 2
                     width: parent.width - x
-                    text: note.modelData.text === "" ? "<i>" + qsTr("Empty note: double-click to write") + "</i>" : note.rendered.html
-                    textFormat: Text.RichText
-                    wrapMode: Text.Wrap
-                    color: canvas.look.label
-                    linkColor: canvas.look.accent
-                    font.pixelSize: canvas.look.textSize
-                    onLinkActivated: link => {
-                        canvas.model.selectNote(note.modelData.id)
-                        canvas.model.followNoteLink(link)
-                    }
+                    model: canvas.model
+                    look: canvas.look
+                    html: note.rendered.html
+                    empty: note.modelData.text === ""
+                    placeholder: qsTr("Empty note: double-click to write")
+                    focusedHref: note.focused ? note.focused.href : ""
+                    onOpening: canvas.model.selectNote(note.modelData.id)
                 }
                 // Where the link under the pointer or under the keys goes: a web address in full, a node or Frame by its name.
-                Rectangle {
-                    id: where
+                NoteTip {
                     objectName: "noteLinkTip"
-                    visible: note.linkInfo.tip !== undefined && note.linkInfo.tip !== ""
-                    y: parent.height + canvas.look.unit
+                    look: canvas.look
+                    info: body.info
                     x: note.gutter
-                    width: Math.min(tipText.implicitWidth + 4 * canvas.look.unit, 80 * canvas.look.unit)
-                    height: tipText.implicitHeight + 2 * canvas.look.unit
-                    radius: canvas.look.smallCorner
-                    color: canvas.look.popup
-                    border.width: 1
-                    border.color: canvas.look.hairline
-                    Text {
-                        id: tipText
-                        objectName: "noteLinkTipText"
-                        anchors.centerIn: parent
-                        width: parent.width - 4 * canvas.look.unit
-                        text: note.linkInfo.tip ?? ""
-                        elide: Text.ElideMiddle
-                        textFormat: Text.PlainText
-                        color: note.linkInfo.exists === false ? canvas.look.error : canvas.look.text
-                        font.pixelSize: canvas.look.captionSize
-                    }
+                    y: parent.height + canvas.look.unit
                 }
             }
         }

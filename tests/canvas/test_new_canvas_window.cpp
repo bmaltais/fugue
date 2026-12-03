@@ -250,6 +250,56 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A window key is the window's wherever the person is: no command of the contexts that are on with the Graph (canvas, a selected note) takes
+    // it over. A new key that did (the notes' Ctrl+Alt+N once shadowed File > New canvas… on the canvas) fails here, and the owner of each key
+    // is asked in each context the way a key press is.
+    void noGraphKeyTakesAWindowKey() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        // The contexts that are on whenever the Graph is: the others (a Group, a compare, a run, the Canvas view) are specialised on purpose and
+        // take a bare letter or Escape from the window where they are on (the compare view's M).
+        const QStringList graph{"canvas", "note", "note-links"};
+        QStringList clashes;
+        for (const QString &id : app.commands.ids()) {
+            const QString context = app.commands.spec(id)->context;
+            if (context != "app")
+                continue;
+            for (const QString &key : app.commands.keys(id))
+                for (const QString &other : app.commands.ids())
+                    if (other != id && graph.contains(app.commands.spec(other)->context) && app.commands.keys(other).contains(key))
+                        clashes << QString("%1 (%2) is taken by %3 (%4)").arg(key, id, other, app.commands.spec(other)->context);
+        }
+        QVERIFY2(clashes.isEmpty(), qPrintable(clashes.join('\n')));
+    }
+
+    // Which command a key runs, with each context on: New canvas… is Ctrl+Alt+N on the canvas and with a note selected, the notes step by their
+    // own keys, and Tab is the node search unless the selected note has a link.
+    void aKeyRunsTheSameCommandInEveryContext() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        CommandRegistry &keys = app.commands;
+        keys.setContextActive("canvas", true);
+        QCOMPARE(keys.ownerOf("Ctrl+Alt+N"), QString("canvas.new"));
+        QCOMPARE(keys.ownerOf("Alt+]"), QString("note.next"));
+        QCOMPARE(keys.ownerOf("Alt+["), QString("note.previous"));
+        QCOMPARE(keys.ownerOf("Shift+N"), QString("note.add"));
+        QCOMPARE(keys.ownerOf("Tab"), QString("node.search"));
+        keys.setContextActive("note", true); // a note with no link selected
+        QCOMPARE(keys.ownerOf("Ctrl+Alt+N"), QString("canvas.new"));
+        QCOMPARE(keys.ownerOf("Alt+]"), QString("note.next"));
+        QCOMPARE(keys.ownerOf("Tab"), QString("node.search"));
+        QCOMPARE(keys.ownerOf("Shift+Tab"), QString());
+        QCOMPARE(keys.ownerOf("Return"), QString("note.activate"));
+        keys.setContextActive("note-links", true);
+        QCOMPARE(keys.ownerOf("Tab"), QString("note.next-link"));
+        QCOMPARE(keys.ownerOf("Shift+Tab"), QString("note.previous-link"));
+        QCOMPARE(keys.ownerOf("Ctrl+Alt+N"), QString("canvas.new"));
+        keys.setContextActive("group-selected", true);
+        QCOMPARE(keys.ownerOf("Ctrl+Alt+N"), QString("canvas.new"));
+        // Off the canvas (an App view, a Canvas area) the notes' keys are not live and the window's still are.
+        keys.setContextActive("canvas", false);
+        QCOMPARE(keys.ownerOf("Alt+]"), QString());
+        QCOMPARE(keys.ownerOf("Ctrl+Alt+N"), QString("canvas.new"));
+    }
+
     void theFileMenuHasBothRows() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
         QVERIFY(app.open());

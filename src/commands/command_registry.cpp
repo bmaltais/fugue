@@ -21,7 +21,7 @@ namespace fugue {
 namespace {
 
 // Least to most specific (12.4: the more specific context owns the key).
-const QStringList kContexts = {QStringLiteral("app"), QStringLiteral("canvas"), QStringLiteral("note"), QStringLiteral("group-selected"),
+const QStringList kContexts = {QStringLiteral("app"), QStringLiteral("canvas"), QStringLiteral("note"), QStringLiteral("note-links"), QStringLiteral("group-selected"),
                                QStringLiteral("compare"), QStringLiteral("group"), QStringLiteral("run"),
                                // No app yet is over the tab (apps/window_view.h): Escape is the way back, never the run's
                                QStringLiteral("cover"),
@@ -325,7 +325,7 @@ void CommandRegistry::setContextActive(const QString &context, bool active) {
 bool CommandRegistry::contextActive(const QString &context) const {
     if (!m_activeContexts.contains(context))
         return false;
-    const bool ofGraph = context == QLatin1String("note") || context == QLatin1String("group-selected") || context == QLatin1String("group") || context == QLatin1String("compare");
+    const bool ofGraph = context == QLatin1String("note") || context == QLatin1String("note-links") || context == QLatin1String("group-selected") || context == QLatin1String("group") || context == QLatin1String("compare");
     return !ofGraph || m_activeContexts.contains(QStringLiteral("canvas"));
 }
 

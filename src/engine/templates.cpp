@@ -29,6 +29,7 @@
 #include "engine/file_roots.h"
 #include "engine/ids.h"
 #include "engine/model_family.h"
+#include "engine/note_text.h"
 #include "engine/node_type.h"
 #include "engine/registry.h"
 
@@ -445,15 +446,10 @@ QString howToUse(const Document &document) {
     const QJsonArray comments = document.layout.value(QStringLiteral("comments")).toArray();
     if (comments.isEmpty())
         return {};
-    QString text;
-    for (const QChar c : comments.first().toObject().value(QStringLiteral("text")).toString().replace(QStringLiteral("\r\n"), QStringLiteral("\n"))) {
-        if (c == QLatin1Char('\n') || c == QLatin1Char('\t') || (c.unicode() >= 0x20 && c.unicode() != 0x7f && c.category() != QChar::Other_Control
-                                                                  && c.category() != QChar::Other_Format))
-            text += c;
-        if (text.size() >= limit)
-            break;
-    }
-    return text.trimmed().isEmpty() ? QString() : text.trimmed();
+    // Cut first (a grapheme boundary, so no half of a surrogate pair), cleaned after, cut again: what the cleaning drops makes room.
+    const QString first = comments.first().toObject().value(QStringLiteral("text")).toString();
+    const QString text = cutAtGrapheme(cleanNoteText(cutAtGrapheme(first, limit * 4)), limit).trimmed();
+    return text;
 }
 
 void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
@@ -524,6 +520,7 @@ void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
                 if (!root.online)
                     seen.insert(t.id); // a fetched one only takes its id once it opens: else the bundled one stays (#699)
                 t.folder = entry.absoluteFilePath();
+                t.noteFolder = t.folder;
                 t.workflow = folder.filePath(kWorkflow);
                 const TemplatePreview shown = previewFilesIn(t.folder);
                 t.preview = shown.still;
@@ -552,6 +549,7 @@ void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
                     continue;
                 seen.insert(t.id);
                 t.folder = entry.absolutePath();
+                t.noteFolder = noteFolderFor(entry.absoluteFilePath());
                 t.workflow = entry.absoluteFilePath();
                 t.title = t.id;
             } else {

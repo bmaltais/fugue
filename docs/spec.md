@@ -852,31 +852,51 @@ ComfyUI's MarkdownNote is, as a canvas comment and not a node, so it has no port
 - **A note is untrusted** (a template or a stranger wrote it), so what it can do is closed:
   1. **No raw HTML**: the parser runs with `MarkdownNoHTML`, so `<img>`, `<script>`, `<a>` stay the text that was typed.
   2. **Nothing is fetched**: no picture or other resource is ever loaded from the network.
-  3. **A picture comes from the workflow's own folder only** (a template's folder, else the folder of the file): a plain relative path
-     (`inputs/step.png`) of a png, jpg, jpeg, webp, gif or bmp file of at most 16 MB whose real path (links resolved) is inside the
-     folder. An absolute path, a `..` or `.` part, a `:` (so `file:` and every scheme), a `\`, `%`, `?` or `#`, and a link that leaves the
-     folder are refused. A refused picture shows `[picture: <alt text>]`, or `[picture: not shown]`. A workflow saved to another folder
-     does not carry its template's pictures (they stay in the template's folder).
+  3. **A picture comes from a folder that belongs to this workflow alone**: a template's own folder (`template.json` beside `workflow.fugue`), or
+     for a workflow saved as a file `<name>.fugue` the sibling folder **`<name>.assets`** (as Typora keeps the pictures of `<name>.md`). The
+     folder the file sits in is shared with other files and is never read: a workflow loose in a shared folder (and a loose own template,
+     `templates/<name>.fugue`, whose pictures are in `templates/<name>.assets`) shows only the alt text of a picture whose folder is not
+     there. A picture is a plain relative path (`step.png`, `shots/step.png`) of a png, jpg, jpeg, webp, gif or bmp file of at most 16 MB and 16384 px
+     a side (64 megapixels) whose real path (links resolved) is inside the folder; the folder itself must not be a link. An absolute path,
+     a `..` or `.` part, a `:` (so `file:` and every scheme), a `\`, `%`, `?` or `#`, and a link that leaves the folder are refused. The size and
+     the dimensions are read from the one open file the checks were made on, so a file swapped between the check and the read is not read as
+     the checked one. At most 16 pictures a note are drawn; the rest, and a refused picture, show `[picture: <alt text>]`, or `[picture: not
+     shown]`. A workflow saved from a template to another folder does not carry the template's pictures: copy them to `<name>.assets`.
   4. **A link is one of three kinds** and any other loses its link and stays text: `http` or `https` with a host and no user name (a web
-     link), `node:<id>` and `frame:<id>`. `file:`, `javascript:`, `mailto:`, `data:` and a bare `#word` are text.
-  5. **A web link shows its address** (a pill under the note while the pointer or the keys are on the link) and **opens only on a click or
-     Return**, through the same opener as the Documentation links (the `Open <address> in the browser` row).
+     link), `node:<id>` and `frame:<id>`. `file:`, `javascript:`, `mailto:`, `data:` and a bare `#word` are text. A link around a picture is
+     cleaned the same way and is listed with the others (its words are the picture's alt text), so the keys reach it. Where a note is drawn
+     over no graph of its own (a template's details), `node:` and `frame:` links are text too.
+  5. **A web link shows its address** (a pill while the pointer or the keys are on the link) and **opens only on a click or Return**, through
+     the one path every surface shares, `CanvasModel::followNoteLink` (`NoteText.qml` and `NoteTip.qml`): the canvas's note, the text window's
+     preview and a template's details. No surface calls `Qt.openUrlExternally` on a link of a note, and the template details' source and
+     community lines take the same path. The address shown is the one that opens: its host in ASCII (punycode, so a look-alike letter reads
+     as `xn--…`) and every other non-ASCII character, a bidi control among them, escaped (`%E2%80%AE`).
+  6. **Bounded**: at most 20,000 characters of a note are drawn (cut on a grapheme boundary, then a "…"; the note's text in the file is
+     untouched and the text window edits all of it), and a drawing is kept by the text, the look and the folder, so a selection, a focus change
+     or a repaint reads no file again (the cache empties when another workflow or level opens).
+  7. **Hidden characters are not drawn** (`engine/note_text.h`, the same cleaning as the "How to use"): the bidirectional controls (U+202A to U+202E,
+     U+2066 to U+2069, U+200E, U+200F, U+061C), zero-width and invisible characters (U+200B, U+2060 to U+206F, U+FEFF, the tag characters) and the
+     control characters go; the line break, the tab and the two joiners that spell words stay (U+200D in an emoji sequence, U+200C in Persian).
 - **`node:<id>` and `frame:<id>`** select that node (or the nodes of that Frame) and bring it into view; a node or Frame that is not in the
   workflow says "No node <id> here" or "No Frame <id> here" in the pill and changes nothing.
 - **Selecting and editing**: a click selects a note (the node selection clears: one kind at a time), a drag moves it (one undo step "Move
   note"), a double click, Alt+T (`node.edit-text`) or the Edit text… row of its menu opens the **text window** on the note ([6.2](#62-widgets)),
   which shows the Markdown as it will be drawn under the editor and updates as you type; a run of typing is one undo step ("Edit note"). Delete
   deletes the selected note ("Delete note"). Shift+N (`note.add`) adds a note at the pointer, selected and ready to write on.
-- **Keys**: Ctrl+Alt+N and Ctrl+Alt+Shift+N select the next and previous note (in reading order, top to bottom) and bring it into view. With a note selected
-  (the `note` command context), Tab and Shift+Tab move through its links (`note.next-link`, `note.previous-link`; the link the keys are on
-  is drawn on a tinted ground and its target is in the pill) and Return follows the one they are on (`note.activate`); with none focused,
-  Return edits the note's text. Escape or a click elsewhere leaves the note.
+- **Keys**: Alt+] and Alt+[ select the next and previous note (in file order) and bring it into view (Photoshop's Select Forward and Backward
+  Layer; Ctrl+Alt+N stays File > New canvas…, anywhere). With a note selected (the `note` command context), Return follows the link the keys are
+  on or, with none focused, edits the note's text (`note.activate`). With a note selected **that has a link** (the `note-links` context),
+  Tab and Shift+Tab move through its links (`note.next-link`, `note.previous-link`; the link the keys are on is drawn on a tinted ground and its
+  target is in the pill); a note with no link leaves Tab to the node search (and to Enter group). Escape or a click elsewhere leaves the note.
+- **Older workflows**: a comment with no `id`, or an `id` an earlier comment has, is given its own (`c<n>`) when the workflow loads, so it can be
+  selected, edited and deleted; the ids are written on the next save, and a workflow just opened is not "unsaved" for it.
 - **How to use**: the workflow's **first note** is its "How to use". A template's detail in the Templates window shows it, and `fugue template
-  show <id>` prints it ([13.1](#131-commands)); `fugue template list --json` carries it as `how_to_use` (at most 8000 characters, control
-  characters dropped). (The App view does not show it yet.)
+  show <id>` prints it ([13.1](#131-commands)); `fugue template list --json` carries it as `how_to_use` (at most 8000 characters, cut on a
+  grapheme boundary, cleaned as a note is). (The App view does not show it yet.) The details draw it as a note, with web links only.
 - Notes are hidden at the zoomed-out tiers, as a comment always was. Tests: `tests/canvas/test_note_markdown.cpp` (the renderer and the
-  safety rules, with a hostile note), `tests/canvas/test_canvas_notes.cpp` (the model) and `tests/canvas/test_canvas_notes_window.cpp`
-  (the window, with the keys).
+  safety rules, with a hostile note), `tests/canvas/test_canvas_notes.cpp` (the model), `tests/canvas/test_canvas_notes_window.cpp`
+  (the window, with the keys), `tests/canvas/test_new_canvas_window.cpp` (which command each key runs in each context, and that no Graph key takes
+  a window key) and `tests/workflow/test_templates.cpp` (the "How to use" and the picture folder).
 
 ### 4.6 Serialization rules
 
@@ -4588,8 +4608,8 @@ and the `?` overlay marks each one.
 | `port.jump`, `port.back` | Jump along the link of the port under the pointer (or the focused list row): to its source, or the first target, and the next on each press; Back to the node the jump came from, one place per press (#838) | J, Shift+J | added |
 | `node.search` | Add a node by search | double-click empty graph, Tab, Shift+A | keys added |
 | `note.add` | Add note: a Markdown note at the pointer, selected, ready to write (4.5.1; context `canvas`) | Shift+N | added |
-| `note.next`, `note.previous` | Select the next or previous note and bring it into view (4.5.1; the Select menu) | Ctrl+Alt+N, Ctrl+Alt+Shift+N | added |
-| `note.next-link`, `note.previous-link` | The selected note's next or previous link (context `note`, on while a note is selected; Tab and Shift+Tab are the node search's otherwise) | Tab, Shift+Tab | added |
+| `note.next`, `note.previous` | Select the next or previous note and bring it into view (4.5.1; the Select menu) | Alt+], Alt+[ (Photoshop's Select Forward and Backward Layer; Ctrl+Alt+N is `canvas.new`'s) | added |
+| `note.next-link`, `note.previous-link` | The selected note's next or previous link (context `note-links`, on while the selected note has a link; Tab and Shift+Tab are the node search's otherwise) | Tab, Shift+Tab | added |
 | `note.activate` | Follow the selected note's focused link; with none focused, edit the note's text (context `note`) | Return, Enter | added |
 | `frame.make` | Frame the selection | Ctrl+G | same |
 | `group.make` | Make a group | Ctrl+Shift+E | same |

@@ -26,10 +26,50 @@ qsizetype indexOfNote(const QJsonArray &comments, const QString &id) {
 
 QVariantMap linkMap(const NoteLink &link) {
     static const QStringList kinds{QStringLiteral("web"), QStringLiteral("node"), QStringLiteral("frame")};
-    return {{"href", link.href}, {"text", link.text}, {"kind", kinds.at(int(link.kind))}, {"target", link.target}};
+    return {{"href", link.href}, {"text", link.text}, {"kind", kinds.at(int(link.kind))}, {"target", link.target}, {"address", link.address}};
+}
+
+QString colorKey(const QColor &color) { return color.isValid() ? color.name(QColor::HexArgb) : QString(); }
+
+// What a drawing depends on, as one key: the look, the folder the pictures come from, and the text as far as it is drawn (a note is cut at
+// noteTextLimit, so the text past a few characters more does not change it).
+QString renderKey(const QString &text, const NoteStyle &look) {
+    return QStringList{QString::number(look.textPx), look.monoFamily, colorKey(look.strong), colorKey(look.link), look.baseDir,
+                       QString::number(look.maxImageWidth), QString::number(look.focusedLink), colorKey(look.focusBackground),
+                       look.graphLinks ? QStringLiteral("g") : QStringLiteral("-"), text.left(noteTextLimit + 64)}
+        .join(QChar(0x1f));
 }
 
 } // namespace
+
+void CanvasModel::ensureNoteIds(fugue::Document &document) {
+    QJsonArray comments = document.layout.value("comments").toArray();
+    if (comments.isEmpty())
+        return;
+    QSet<QString> taken;
+    QList<qsizetype> unnamed; // a comment with no id, or an id an earlier one has: it gets its own
+    for (qsizetype i = 0; i < comments.size(); ++i) {
+        const QString id = comments.at(i).toObject().value("id").toString();
+        if (id.isEmpty() || taken.contains(id))
+            unnamed << i;
+        else
+            taken.insert(id);
+    }
+    if (unnamed.isEmpty())
+        return;
+    int n = 0;
+    for (const qsizetype i : unnamed) {
+        QString id;
+        do
+            id = QStringLiteral("c%1").arg(++n);
+        while (taken.contains(id));
+        taken.insert(id);
+        QJsonObject comment = comments.at(i).toObject();
+        comment.insert("id", id);
+        comments.replace(i, comment);
+    }
+    document.layout.insert("comments", comments);
+}
 
 QVariantMap CanvasModel::renderNote(const QString &text, const QVariantMap &style) const {
     NoteStyle look;
@@ -43,11 +83,34 @@ QVariantMap CanvasModel::renderNote(const QString &text, const QVariantMap &styl
     look.maxImageWidth = std::max(1, style.value("imageWidth", 232).toInt());
     look.focusedLink = style.value("focusedLink", -1).toInt();
     look.focusBackground = QColor(style.value("focus").toString());
+    look.graphLinks = style.value("graphLinks", true).toBool();
+    // The drawing is asked for again on every selection, focus change and key, and reads the picture files: asked twice, it is made once.
+    const QString key = renderKey(text, look);
+    if (const QVariantMap *known = m_noteRenders.object(key))
+        return *known;
     const RenderedNote note = fugue::renderNote(text, look);
     QVariantList links;
     for (const NoteLink &link : note.links)
         links.append(linkMap(link));
-    return {{"html", note.html}, {"links", links}};
+    const QVariantMap drawn{{"html", note.html}, {"links", links}, {"truncated", note.truncated}};
+    m_noteRenders.insert(key, new QVariantMap(drawn));
+    return drawn;
+}
+
+// The links of a note's text, for the keys: they do not depend on the look or the pictures, so a note's are made once.
+QVariantList CanvasModel::noteLinks(const QString &text) const {
+    const QString key = text.left(noteTextLimit + 64);
+    if (const QVariantList *known = m_noteLinkLists.object(key))
+        return *known;
+    QVariantList links;
+    for (const NoteLink &link : fugue::renderNote(text, NoteStyle{}).links)
+        links.append(linkMap(link));
+    m_noteLinkLists.insert(key, new QVariantList(links));
+    return links;
+}
+
+bool CanvasModel::noteHasLinks() const {
+    return !m_selectedNote.isEmpty() && !noteLinks(noteText(m_selectedNote)).isEmpty();
 }
 
 QString CanvasModel::noteText(const QString &id) const {
@@ -187,11 +250,10 @@ QVariantMap CanvasModel::noteLinkInfo(const QString &href) const {
     if (!classifyNoteLink(href, link))
         return {};
     QVariantMap info = linkMap(link);
-    info.insert("address", link.href);
     switch (link.kind) {
     case NoteLink::Kind::Web:
         info.insert("exists", true);
-        info.insert("tip", tr("Open %1 in the browser").arg(link.href));
+        info.insert("tip", tr("Open %1 in the browser").arg(link.address));
         break;
     case NoteLink::Kind::Node: {
         const bool exists = rowOf(link.target) >= 0;
@@ -215,17 +277,20 @@ QVariantMap CanvasModel::noteLinkInfo(const QString &href) const {
     return info;
 }
 
-bool CanvasModel::followNoteLink(const QString &href) {
+bool CanvasModel::followNoteLink(const QString &href, bool graphLinks) {
     NoteLink link;
-    if (!classifyNoteLink(href, link))
+    if (!classifyNoteLink(href, link) || (!graphLinks && link.kind != NoteLink::Kind::Web))
         return false;
     switch (link.kind) {
-    case NoteLink::Kind::Web:
+    case NoteLink::Kind::Web: {
+        // The address the person was shown, not the text the note wrote.
+        const QUrl url = QUrl::fromEncoded(link.address.toLatin1(), QUrl::StrictMode);
         if (m_openUrl)
-            m_openUrl(QUrl(link.href));
+            m_openUrl(url);
         else
-            QDesktopServices::openUrl(QUrl(link.href));
+            QDesktopServices::openUrl(url);
         return true;
+    }
     case NoteLink::Kind::Node:
         if (rowOf(link.target) < 0)
             return false;
@@ -255,7 +320,7 @@ bool CanvasModel::followNoteLink(const QString &href) {
 bool CanvasModel::stepNoteLink(int by) {
     if (m_selectedNote.isEmpty())
         return false;
-    const QVariantList links = renderNote(noteText(m_selectedNote), {}).value("links").toList();
+    const QVariantList links = noteLinks(noteText(m_selectedNote));
     if (links.isEmpty())
         return false;
     const int count = int(links.size());
@@ -267,7 +332,7 @@ bool CanvasModel::stepNoteLink(int by) {
 void CanvasModel::activateNote() {
     if (m_selectedNote.isEmpty())
         return;
-    const QVariantList links = renderNote(noteText(m_selectedNote), {}).value("links").toList();
+    const QVariantList links = noteLinks(noteText(m_selectedNote));
     if (m_noteLink >= 0 && m_noteLink < links.size())
         followNoteLink(links.at(m_noteLink).toMap().value("href").toString());
     else

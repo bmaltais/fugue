@@ -593,10 +593,14 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   its left, 2.5u from the text, 58u wide by default (the width a note's `size` gives). No fill, no shadow, no card. Headings are DemiBold in
   `text` at 4/3 `t` (h1), 7/6 `t` (h2) and `t` (h3 and below); bold is `text`; code is monospace at 11/12 `t`; a link is `accent` and
   underlined. A list level is indented by 1.5 `t`, and a paragraph, heading, list or code block ends with half a line of room. A picture is
-  the note's width at most. **Selected**: the rule turns `accent` and a thin `accent` edge shows. A link under the pointer or under the keys
+  the note's width at most, and comes only from the folder that belongs to this workflow (`<name>.assets`, spec 4.5.1); at most 20,000
+  characters are drawn, then a "…". **Selected**: the rule turns `accent` and a thin `accent` edge shows. A link under the pointer or under the keys
   shows its address (a web link) or its target ("Go to <name>") in a pill under the note (`popup` fill, `hairline` edge, level 2 shadow); the
-  link the keys are on is drawn on a tinted `accent` ground. An empty note shows "Empty note: double-click to write" in `label`. Right to
-  left: the note's text follows its own direction; the rule stays at the left, as a comment's did.
+  link the keys are on is drawn on a tinted `accent` ground; the address is the one that opens, its host in ASCII. The same pill (`NoteTip`) and the
+  same link path (`NoteText`) serve the text window's preview (over the preview's lower left edge) and a template's details (over the foot of
+  what scrolls). An empty note shows "Empty note: double-click to write" in `label`. Right to
+  left: the note's text follows its own direction; the rule stays at the left, as a comment's did. In the text window the editor's and the
+  preview's text start clear of the scroll bar on whichever edge it is on (mirrored, it is the left one).
 
 ## 11. Canvas furniture
 

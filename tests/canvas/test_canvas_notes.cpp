@@ -215,6 +215,118 @@ private slots:
         QVERIFY(opened.isEmpty());
     }
 
+    // An older workflow's comment may have no id, or an id another has: each gets its own on load, so each can be selected, edited and deleted.
+    void aNoteWithNoIdOrASharedIdGetsItsOwnOnLoad() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {}},
+          "layout": {"comments": [
+            {"text": "no id", "pos": [0, 0]},
+            {"id": "c1", "text": "first c1", "pos": [10, 0]},
+            {"id": "c1", "text": "second c1", "pos": [20, 0]},
+            {"id": "", "text": "empty id", "pos": [30, 0]},
+            {"id": "c2", "text": "c2", "pos": [40, 0]}]}})"));
+        const QStringList ids = canvas.noteIds();
+        QCOMPARE(ids.size(), 5);
+        QCOMPARE(QSet<QString>(ids.begin(), ids.end()).size(), 5);
+        QVERIFY(!ids.contains(""));
+        QCOMPARE(ids.at(1), QString("c1")); // the first of a shared id and the ids that were fine keep theirs
+        QCOMPARE(ids.at(4), QString("c2"));
+        QCOMPARE(canvas.noteText(ids.at(1)), QString("first c1"));
+        QCOMPARE(canvas.noteText(ids.at(2)), QString("second c1"));
+        // Each acts on itself: the second c1 is edited, selected and deleted alone.
+        canvas.typeNote(ids.at(2), "edited");
+        canvas.endNoteEdit();
+        QCOMPARE(canvas.noteText(ids.at(1)), QString("first c1"));
+        QCOMPARE(canvas.noteText(ids.at(2)), QString("edited"));
+        canvas.selectNote(ids.at(0));
+        QCOMPARE(canvas.selectedNote(), ids.at(0));
+        canvas.deleteNote(ids.at(0));
+        QCOMPARE(canvas.noteIds().size(), 4);
+        QVERIFY(!canvas.hasNote(ids.at(0)));
+        // Written on the next save.
+        for (const QJsonValue &comment : QJsonDocument::fromJson(canvas.document().save()).object().value("layout").toObject().value("comments").toArray())
+            QVERIFY(!comment.toObject().value("id").toString().isEmpty());
+        // A note added afterwards never takes one in use.
+        const QString added = canvas.addNote(0, 0);
+        const QStringList now = canvas.noteIds();
+        QCOMPARE(now.size(), 5);
+        QCOMPARE(QSet<QString>(now.begin(), now.end()).size(), 5);
+    }
+
+    // A note is drawn once for a text, a look and a folder: asking again (a selection, a focus) reads no file.
+    void aRenderIsMadeOnceForAnUnchangedNote() {
+        QTemporaryDir folder;
+        QImage image(10, 10, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(folder.filePath("a.png")));
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(workflow));
+        const QVariantMap style{{"folder", folder.path()}};
+        const QString text = "![a](a.png)";
+        const QString first = canvas.renderNote(text, style).value("html").toString();
+        QVERIFY(first.contains("<img"));
+        QVERIFY(QFile::remove(folder.filePath("a.png")));
+        QCOMPARE(canvas.renderNote(text, style).value("html").toString(), first); // from the first drawing, not the folder
+        QVERIFY(!canvas.renderNote(text, {{"folder", folder.path()}, {"textPx", 14}}).value("html").toString().contains("<img")); // another look: drawn again
+        canvas.setDocument(document(workflow)); // another document: the pictures may differ
+        QVERIFY(!canvas.renderNote(text, style).value("html").toString().contains("<img"));
+    }
+
+    // A web address is shown as it opens: the host in ASCII (punycode), so a look-alike letter or a character that reorders text cannot pass for
+    // another address; and it is that address that opens.
+    void aWebAddressIsShownAsAsciiAndOpensAsShown() {
+        CanvasModel canvas(&m_registry);
+        QStringList opened;
+        canvas.setOpenUrl([&opened](const QUrl &url) { opened << url.toString(QUrl::FullyEncoded); });
+        canvas.setDocument(document(workflow));
+        const QString lookalike = QString::fromUtf8("https://\u0430pple.com/\u202egpj.exe");
+        const QVariantMap info = canvas.noteLinkInfo(lookalike);
+        QVERIFY2(info.value("tip").toString().contains("xn--"), qPrintable(info.value("tip").toString()));
+        const QString address = info.value("address").toString();
+        QVERIFY(address.startsWith("https://xn--"));
+        for (const QChar c : address)
+            QVERIFY2(c.unicode() < 0x80, qPrintable(address)); // nothing but ASCII: a bidi control is escaped as %E2%80%AE
+        QVERIFY(address.contains("%E2%80%AE"));
+        QVERIFY(canvas.followNoteLink(lookalike));
+        QCOMPARE(opened, QStringList{address});
+        // The rendering lists it with an address of the same kind; the bidi control typed in the note is not drawn, and so not in its link.
+        const QVariantList links = canvas.renderNote("[x](" + lookalike + ")", {}).value("links").toList();
+        QCOMPARE(links.size(), 1);
+        QCOMPARE(links.at(0).toMap().value("address").toString(), QString("https://xn--pple-43d.com/gpj.exe"));
+    }
+
+    // A note drawn over no graph of its own (a template's details) keeps no node or Frame link, and follows none.
+    void aNoteOverNoGraphFollowsOnlyWebLinks() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(workflow));
+        QStringList opened;
+        canvas.setOpenUrl([&opened](const QUrl &url) { opened << url.toString(); });
+        const QString text = "[a](node:gen) [b](frame:f1) [c](https://example.com/)";
+        QCOMPARE(canvas.renderNote(text, {}).value("links").toList().size(), 3);
+        QCOMPARE(canvas.renderNote(text, {{"graphLinks", false}}).value("links").toList().size(), 1);
+        QVERIFY(!canvas.renderNote(text, {{"graphLinks", false}}).value("html").toString().contains("node:gen"));
+        QVERIFY(!canvas.followNoteLink("node:gen", false));
+        QVERIFY(!canvas.followNoteLink("frame:f1", false));
+        QVERIFY(canvas.selectedIds().isEmpty());
+        QVERIFY(canvas.followNoteLink("https://example.com/", false));
+        QCOMPARE(opened, QStringList{"https://example.com/"});
+    }
+
+    // The keys of a note's links are live only while the selected note has one.
+    void aNoteHasLinksToMoveToOnlyWhenItHasSome() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(workflow));
+        QVERIFY(!canvas.noteHasLinks());
+        canvas.selectNote("c1");
+        QVERIFY(canvas.noteHasLinks());
+        canvas.selectNote("c2");
+        QVERIFY(!canvas.noteHasLinks());
+        canvas.typeNote("c2", "now [one](node:gen)");
+        QVERIFY(canvas.noteHasLinks());
+        canvas.typeNote("c2", "none again");
+        QVERIFY(!canvas.noteHasLinks());
+    }
+
     // The note's picture folder is the workflow's own (the model asks the provider each time).
     void aNoteShowsPicturesOnlyFromTheWorkflowsFolder() {
         QTemporaryDir folder;

@@ -471,6 +471,14 @@ private slots:
         QVERIFY2(html.contains("How to use") && html.contains("prompt") && html.contains("href=\"https://example.com/docs\""), qPrintable(html));
         QVERIFY2(!html.contains("file:///") && !html.contains("<script"), qPrintable(html));
         QVERIFY(html.contains("&lt;script&gt;"));
+        // A link of the note is followed through the model's one path: a web address opens, anything else (a file, another scheme, an address with
+        // credentials, a node of the workflow that is open, which this note is not drawn over) does nothing, whatever the surface is asked.
+        QVERIFY(app.openedUrls.isEmpty());
+        for (const char *href : {"file:///etc/passwd", "javascript:alert(1)", "https://user@example.com/", "node:prompt", "frame:f1", "mailto:a@b.c"})
+            QVERIFY(QMetaObject::invokeMethod(how, "linkActivated", Q_ARG(QString, QString::fromLatin1(href))));
+        QVERIFY(app.openedUrls.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(how, "linkActivated", Q_ARG(QString, "https://example.com/docs")));
+        QCOMPARE(app.openedUrls, QList<QUrl>{QUrl("https://example.com/docs")});
         const QString dir = qEnvironmentVariable("FUGUE_SHOT_DIR");
         if (!dir.isEmpty()) {
             const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG");

@@ -80,6 +80,7 @@ private slots:
         QCOMPARE(app.openedUrls, QList<QUrl>{QUrl("https://example.com/card")});
         // A link a note may not carry does nothing, even when something asks.
         QVERIFY(QMetaObject::invokeMethod(text, "linkActivated", Q_ARG(QString, "file:///etc/passwd")));
+        QVERIFY(QMetaObject::invokeMethod(text, "linkActivated", Q_ARG(QString, "https://user@example.com/")));
         QCOMPARE(app.openedUrls.size(), 1);
         // A node link selects the node.
         QVERIFY(QMetaObject::invokeMethod(text, "linkActivated", Q_ARG(QString, "node:gen")));
@@ -92,7 +93,7 @@ private slots:
         QVERIFY(app.open());
         app.canvas->forceActiveFocus();
         QVERIFY(app.model.selectedNote().isEmpty());
-        QTest::keyClick(app.window, Qt::Key_N, Qt::ControlModifier | Qt::AltModifier);
+        QTest::keyClick(app.window, Qt::Key_BracketRight, Qt::AltModifier);
         QCOMPARE(app.model.selectedNote(), QString("c1"));
         QQuickItem *tip = item(noteItem(app, "c1"), "noteLinkTip");
         QVERIFY(tip);
@@ -124,6 +125,71 @@ private slots:
         QVERIFY(app.model.selectedNote().isEmpty());
         QTest::keyClick(app.window, Qt::Key_Tab);
         QTRY_VERIFY(shown(app.window->contentItem(), "searchField") || shown(app.window->contentItem(), "nodeSearch"));
+    }
+
+    // A selected note with no link has no link to move to, so Tab is what it is on the canvas: the node search.
+    void tabIsTheNodeSearchWhileTheSelectedNoteHasNoLink() {
+        App app(load(board));
+        QVERIFY(app.open());
+        app.canvas->forceActiveFocus();
+        const QString id = app.model.addNote(0, 0);
+        app.model.typeNote(id, "Nothing to follow here");
+        app.model.endNoteEdit();
+        app.model.selectNote(id);
+        QVERIFY(!app.model.noteHasLinks());
+        QTest::keyClick(app.window, Qt::Key_Tab);
+        QTRY_VERIFY(shown(app.window->contentItem(), "searchField") || shown(app.window->contentItem(), "nodeSearch"));
+        QCOMPARE(app.model.noteLink(), -1);
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!shown(app.window->contentItem(), "searchField") && !shown(app.window->contentItem(), "nodeSearch"));
+        // The same note once it has a link: Tab moves to it, and the search stays closed.
+        app.canvas->forceActiveFocus();
+        app.model.typeNote(id, "See [Prompt](node:prompt)");
+        app.model.endNoteEdit();
+        app.model.selectNote(id);
+        QVERIFY(app.model.noteHasLinks());
+        QTest::keyClick(app.window, Qt::Key_Tab);
+        QCOMPARE(app.model.noteLink(), 0);
+    }
+
+    // The window's New canvas… key still works with a note selected (the notes' own keys are others).
+    void newCanvasKeyIsStillTheWindowsOnTheCanvas() {
+        App app(load(board));
+        QVERIFY(app.open());
+        app.canvas->forceActiveFocus();
+        app.model.selectNote("c1");
+        QCOMPARE(app.commands.ownerOf("Ctrl+Alt+N"), QString("canvas.new"));
+        QTest::keyClick(app.window, Qt::Key_N, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_VERIFY(app.window->findChild<QObject *>("newCanvasDialog"));
+        QCOMPARE(app.model.selectedNote(), QString("c1")); // the key did not step to another note
+    }
+
+    // Right to left, the text window's note mode: the scroll bar is on the left edge, and the text starts clear of it, in the editor and the preview.
+    void inRightToLeftTheTextKeepsClearOfTheScrollBar() {
+        App app(load(board));
+        QVERIFY(app.open());
+        app.canvas->forceActiveFocus();
+        QString long_;
+        for (int i = 0; i < 60; ++i)
+            long_ += QString("line %1 of a long note\n\n").arg(i);
+        app.model.typeNote("c1", long_);
+        app.model.endNoteEdit();
+        app.model.selectNote("c1");
+        QTest::keyClick(app.window, Qt::Key_T, Qt::AltModifier);
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = shown(app.window->contentItem(), "textArea")) != nullptr);
+        QQuickItem *preview = shown(app.window->contentItem(), "textPreviewText");
+        QVERIFY(preview);
+        QTRY_VERIFY(area->width() > 0);
+        QQuickItem *previewBox = preview->parentItem(); // the NoteText the preview's Text is in
+        QCOMPARE(area->x(), 0.0);
+        QCOMPARE(previewBox->x(), 0.0);
+        QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        QTRY_VERIFY(area->x() > 0);
+        QTRY_VERIFY(previewBox->x() > 0);
+        QCOMPARE(area->x(), item(area->parentItem()->parentItem(), "fugueScrollBar")->width());
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+        QTRY_COMPARE(area->x(), 0.0);
     }
 
     // Alt+T on a selected note opens the text window on its Markdown; each key writes the comment, the note and the preview follow, Escape
@@ -208,7 +274,7 @@ private slots:
         QTest::qWait(300);
         QVERIFY(test_support::grab(app.window).save(out + "/note-" + tag + ".png"));
         app.canvas->forceActiveFocus();
-        QTest::keyClick(app.window, Qt::Key_N, Qt::ControlModifier | Qt::AltModifier);
+        QTest::keyClick(app.window, Qt::Key_BracketRight, Qt::AltModifier);
         QTest::keyClick(app.window, Qt::Key_Tab);
         QTest::keyClick(app.window, Qt::Key_Tab);
         QTest::qWait(300);

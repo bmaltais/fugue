@@ -593,8 +593,9 @@ private slots:
         });
         write(m_dir.filePath("templates/noted/template.json"), R"({"title": "Noted", "description": "Shouts."})");
         write(m_dir.filePath("templates/noted/workflow.fugue"),
+              // (A `#` in a raw string makes moc read the rest as a directive and emit nothing: written as \u0023, which the JSON reader turns back.)
               R"({"fugue": 1, "graph": {"nodes": {"c": {"type": "fugue/shout", "version": "1.0.0", "inputs": {"in": "hi"}}}},
-                  "layout": {"comments": [{"id": "c1", "text": "# How to use\n\n1. Type in [Shout](node:c)\u0007.\n2. Press **Run**.", "pos": [0, 0], "size": [200, 0]},
+                  "layout": {"comments": [{"id": "c1", "text": "\u0023 How to use\n\n1. Type in [Shout](node:c)\u0007.\n2. Press **Run**.", "pos": [0, 0], "size": [200, 0]},
                                           {"id": "c2", "text": "Second note", "pos": [0, 100], "size": [200, 0]}]}})");
         write(m_dir.filePath("templates/bare/template.json"), R"({"title": "Bare"})");
         write(m_dir.filePath("templates/bare/workflow.fugue"), shoutyWorkflow);
