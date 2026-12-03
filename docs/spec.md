@@ -4907,7 +4907,7 @@ turning it on later never brings back an old session. Rules:
     `CanvasViewModel::undoTakes`, `redoTakes`, `undoLast` and `redoNext`. The Canvas view's `canvas-view.undo` and `canvas-view.redo`
     run them (Ctrl+Z over the picture, the area's Edit menu, the window's Edit > Undo and Redo over a Canvas area), and so do the
     Layers panel's buttons and keys. The head notice's Undo (a run's layer) stays the canvas's own step.
-- The window follows the Omarchy theme live and the desktop text size. With no Omarchy theme it follows the system's color scheme (`QStyleHints::colorScheme`) live: the dark palette (near-black, yellow accent) only when the system says dark, else a light one (Omarchy's catppuccin-latte); an Omarchy theme always wins and ignores the scheme. The corners
+- The window follows the Omarchy theme live and the desktop text size. With no Omarchy theme it follows the system's color scheme (`QStyleHints::colorScheme`) live: the dark palette (near-black, yellow accent) only when the system says dark, else a light one (Omarchy's catppuccin-latte). The system's answer is Qt's, and when Qt has none (a bare Wayland compositor) the XDG desktop portal's `org.freedesktop.appearance` `color-scheme`, read without waiting and followed live; an Omarchy theme always wins and ignores both. The corners
   (nodes, wells, chips, menus, popups, thumbnails, search) are 8 px unless the corner radius
   setting says otherwise: 0 to 16 px, or "Follow Omarchy" for Hyprland's rounding (#63).
 - Translations use the app template's translator, English first, with right-to-left layouts working.
