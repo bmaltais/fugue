@@ -115,6 +115,54 @@ QString describe(const InputBinding &input) {
     return input.name.isEmpty() ? QStringLiteral("%1 role").arg(input.role) : QStringLiteral("input \"%1\"").arg(input.name);
 }
 
+bool isSwitch(const InputBinding &input) { return input.role.isEmpty() && !input.bypass.isEmpty(); }
+
+std::optional<bool> onOffOf(const QString &word) {
+    const QString lower = word.trimmed().toLower();
+    if (lower == QLatin1String("on") || lower == QLatin1String("true"))
+        return true;
+    if (lower == QLatin1String("off") || lower == QLatin1String("false"))
+        return false;
+    return std::nullopt;
+}
+
+bool switchIsOn(const InputBinding &input, const Document &document, const QJsonValue &given) {
+    const auto read = [](const QJsonValue &value) -> std::optional<bool> {
+        if (value.isBool())
+            return value.toBool();
+        return value.isString() ? onOffOf(value.toString()) : std::nullopt;
+    };
+    if (const std::optional<bool> own = read(given))
+        return *own;
+    if (const std::optional<bool> fallback = read(input.defaultValue))
+        return *fallback;
+    if (!input.targets.isEmpty()) {
+        const PortRef &target = input.targets.first();
+        const auto node = document.graph.nodes.constFind(target.node);
+        if (node != document.graph.nodes.constEnd()) {
+            const InputValue held = node->inputs.value(target.port);
+            if (held.kind() == InputValue::Kind::Literal && held.literal().isBool())
+                return held.literal().toBool();
+        }
+    }
+    return true;
+}
+
+void addSwitches(BypassModes &modes, const QList<InputBinding> &inputs, const Document &document, const QMap<QString, QJsonValue> &values) {
+    for (const InputBinding &input : inputs)
+        if (isSwitch(input))
+            (switchIsOn(input, document, values.value(input.key(), QJsonValue::Undefined)) ? modes.on : modes.off) << input.bypass;
+}
+
+void setBypass(Document &document, const BypassModes &modes) {
+    for (const QString &id : modes.on)
+        if (const auto node = document.graph.nodes.find(id); node != document.graph.nodes.end())
+            node->mode = NodeMode::Normal;
+    for (const QString &id : modes.off)
+        if (const auto node = document.graph.nodes.find(id); node != document.graph.nodes.end())
+            node->mode = NodeMode::Bypass;
+}
+
 Error BindingReader::invalid(const QString &message, const QString &hint) const {
     return makeError(code, message, hint.isEmpty() ? fix : hint);
 }
@@ -170,7 +218,10 @@ QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors
                                                    : QStringLiteral("%1 has a name that is not a-z, 0-9 and _.").arg(at));
         const QString what = input.key().isEmpty() ? at : QStringLiteral("The %1's input \"%2\"").arg(noun, input.key());
         const QJsonValue targets = object.value(QLatin1String("targets"));
-        if (!targets.isArray() || targets.toArray().isEmpty())
+        // A switch (no role, a `bypass` list) may have none: it only takes its nodes out of the run.
+        const QJsonValue switched = object.value(QLatin1String("bypass"));
+        const bool isSwitchBlock = input.role.isEmpty() && switched.isArray() && !switched.toArray().isEmpty();
+        if ((!targets.isArray() || targets.toArray().isEmpty()) && !isSwitchBlock)
             errors << invalid(what + QStringLiteral(" names no targets (\"<node>.<input>\")."));
         for (const QJsonValue &target : targets.toArray()) {
             const std::optional<PortRef> ref = target.isString() ? PortRef::parse(target.toString()) : std::nullopt;
@@ -224,6 +275,16 @@ QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors
                 input.bypass << node.toString();
             if (!bypass.isArray() || input.bypass.contains(QString()))
                 errors << invalid(what + QStringLiteral(" has a `bypass` that is not a list of node ids."));
+        }
+        input.off = text(object, "off", errors, what);
+        if (!input.off.isEmpty() && !isSwitch(input))
+            errors << invalid(what + QStringLiteral(" has `off`, which only a switch (no role, a `bypass` list) takes."));
+        if (isSwitch(input)) {
+            if (!input.defaultValue.isUndefined() && !input.defaultValue.isBool())
+                errors << invalid(what + QStringLiteral(" is a switch, so its `default` is true (on) or false (off)."));
+            if (object.contains(QLatin1String("choices")) || object.contains(QLatin1String("choice_values")) || object.contains(QLatin1String("min")) ||
+                object.contains(QLatin1String("max")) || object.contains(QLatin1String("optional")) || object.contains(QLatin1String("fallback")))
+                errors << invalid(what + QStringLiteral(" is a switch (it has a `bypass` list and no role): it is on or off, and takes no choices, range, `optional` or `fallback`."));
         }
         if (const QJsonValue choices = object.value(QLatin1String("choices")); !choices.isUndefined()) {
             QStringList words;
@@ -303,6 +364,10 @@ QJsonObject toJson(const InputBinding &input) {
     }
     if (!input.bypass.isEmpty())
         o.insert(QStringLiteral("bypass"), QJsonArray::fromStringList(input.bypass));
+    if (!input.off.isEmpty())
+        o.insert(QStringLiteral("off"), input.off);
+    if (isSwitch(input) && input.targets.isEmpty())
+        o.remove(QStringLiteral("targets")); // a switch with no target writes none (an older Fugue reads format 1's `targets` as needed)
     return o;
 }
 
@@ -327,7 +392,23 @@ QStringList pruneStaleTargets(QList<InputBinding> &inputs, const Document &docum
                 ++target;
             }
         }
-        if (input->targets.isEmpty() && before > 0) {
+        if (isSwitch(*input)) {
+            // A node of the stage that is gone is no longer switched; a switch with none left has nothing to switch.
+            for (auto node = input->bypass.begin(); node != input->bypass.end();) {
+                if (document.graph.nodes.contains(*node)) {
+                    ++node;
+                    continue;
+                }
+                report << QStringLiteral("The %1 switches %2, which is gone: the workflow has no node %2.").arg(describe(*input), *node);
+                node = input->bypass.erase(node);
+            }
+            if (input->bypass.isEmpty()) {
+                report << QStringLiteral("The %1 has no node left to switch, so it is dropped.").arg(describe(*input));
+                input = inputs.erase(input);
+                continue;
+            }
+        }
+        if (input->targets.isEmpty() && before > 0 && !isSwitch(*input)) {
             report << QStringLiteral("The %1 has no target left, so it is dropped.").arg(describe(*input));
             input = inputs.erase(input);
         } else {
@@ -362,6 +443,10 @@ Errors checkInputTargets(const BindingReader &reader, const QList<InputBinding> 
                 continue;
             }
             seen = spec->type.type;
+            if (isSwitch(input) && (spec->type.type.id != QLatin1String("boolean") || spec->type.list))
+                errors << reader.invalid(QStringLiteral("The %1 is an on/off switch, but %2 takes %3, not true or false.")
+                                             .arg(describe(input), target.toString(), spec->type.toString()),
+                                         QStringLiteral("Aim a switch at a boolean input such as a Switch's condition, or leave its targets out."));
             if (input.choiceValues && (spec->type.type.id != QLatin1String("number") || spec->type.list))
                 errors << reader.invalid(QStringLiteral("The %1 has choice_values, but %2 takes %3, not a number.")
                                              .arg(describe(input), target.toString(), spec->type.toString()));

@@ -62,6 +62,7 @@
 #include "engine/document.h"
 #include "engine/input_binding.h"
 #include "engine/result.h"
+#include "engine/stage_check.h"
 
 namespace fugue {
 class Registry;
@@ -124,6 +125,9 @@ struct ActionGraph {
 // Whether `target` (a node's input, or a group instance's exposed one, however deep) is one the run puts the shown canvas and
 // the selection in.
 bool belongsToRun(const ActionGraph &graph, const Document &document, const PortRef &target);
+
+// What turning each of the action's switches off does (engine/stage_check.h), as checkAction reports it: the words of what passes through.
+QList<SwitchReport> switchReports(const Action &action, const Document &document, const Registry &registry);
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry);
 

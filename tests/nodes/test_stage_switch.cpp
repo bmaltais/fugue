@@ -1,0 +1,304 @@
+// Switches (spec 4.9, engine/stage_check.h): an app or action input with no role and a `bypass` list takes a stage out of the run's copy
+// while it is off. What is proved here: the binding (off bypasses, on puts back whatever the file says, the file is never changed), the
+// check (a stage whose removal starves a reader through a strict input is refused in words that name the reader and the input, a stage
+// that ends in a lazy Switch chosen by the same switch is accepted, what passes through is said) and the real template it is proved on.
+// The window's form and the CLI are in test_app_view and test_cli_app.
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QtTest>
+
+#include "../test_paths.h"
+#include "engine/app_binding.h"
+#include "engine/canvas_action.h"
+#include "engine/compiler.h"
+#include "engine/document.h"
+#include "engine/registry.h"
+#include "nodes/builtin.h"
+
+using namespace fugue;
+using namespace fugue::app;
+
+namespace {
+
+// A picture through a stage that keeps its type (`up`), and one that goes through a latent and back (`enc`, `dec`), the way a second
+// pass does. `pick` is a Switch at the exit of that second pass; `save` reads it. Written by `json`.
+QJsonObject node(const char *type, const QJsonObject &inputs, const char *mode = nullptr) {
+    QJsonObject out{{"type", type}, {"version", "1.0.0"}, {"inputs", inputs}};
+    if (mode)
+        out.insert("mode", mode);
+    return out;
+}
+
+QJsonObject from(const char *port) { return QJsonObject{{"from", port}}; }
+
+QJsonObject workflow(const QJsonObject &block, const QJsonObject &nodes) {
+    return QJsonObject{{"fugue", 1}, {"app", block}, {"graph", QJsonObject{{"nodes", nodes}}}};
+}
+
+QJsonObject appBlock(const QJsonArray &inputs, int format = 2) {
+    return QJsonObject{{"format", format}, {"title", "Stage"}, {"inputs", inputs}, {"outputs", QJsonArray{QJsonObject{{"node", "save"}}}}};
+}
+
+// Load, then Resize (the stage `up`, picture to picture), then Save.
+QJsonObject pictureStage() {
+    return QJsonObject{{"load", node("fugue/load-image", {{"file", "a.png"}})},
+                       {"up", node("fugue/resize-megapixels", {{"image", from("load.image")}, {"megapixels", 4}})},
+                       {"save", node("fugue/save-image", {{"image", from("up.image")}, {"name", "out"}})}};
+}
+
+// Load, an encode and a decode (the stage: picture to latent to picture), then Save, which reads the decode directly or through a Switch.
+QJsonObject latentStage(bool throughSwitch) {
+    QJsonObject nodes{{"load", node("fugue/load-image", {{"file", "a.png"}})},
+                      {"enc", node("fugue/vae-encode", {{"image", from("load.image")}})},
+                      {"dec", node("fugue/vae-decode", {{"latent", from("enc.latent")}})}};
+    if (throughSwitch) {
+        nodes.insert("pick", node("fugue/switch", {{"condition", true}, {"on_true", from("dec.image")}, {"on_false", from("load.image")}}));
+        nodes.insert("save", node("fugue/save-image", {{"image", from("pick.value")}, {"name", "out"}}));
+    } else {
+        nodes.insert("save", node("fugue/save-image", {{"image", from("dec.image")}, {"name", "out"}}));
+    }
+    return nodes;
+}
+
+QJsonObject sw(const char *name, const QJsonArray &bypass, const QJsonObject &more = {}) {
+    QJsonObject input{{"name", name}, {"bypass", bypass}, {"label", "Stage"}};
+    for (auto it = more.begin(); it != more.end(); ++it)
+        input.insert(it.key(), it.value());
+    return input;
+}
+
+Document load(const QJsonObject &json) {
+    const Result<Document> loaded = Document::fromJson(json);
+    if (!loaded)
+        qFatal("fixture does not load: %s", qPrintable(loaded.error().message));
+    return loaded.value();
+}
+
+App appOfDocument(const Document &document) {
+    const Result<std::optional<App>> parsed = appOf(document);
+    if (!parsed || !parsed->has_value())
+        qFatal("fixture has no readable app: %s", parsed ? "none" : qPrintable(parsed.error().message));
+    return **parsed;
+}
+
+QString messages(const Errors &errors) {
+    QStringList all;
+    for (const Error &error : errors)
+        all << error.message;
+    return all.join(QLatin1Char('\n'));
+}
+
+CompileOptions allowUnset() {
+    CompileOptions options;
+    options.allowUnsetInputs = true; // the fixtures leave the pictures and the model to the run
+    return options;
+}
+
+NodeMode modeOf(const Document &document, const char *node) { return document.graph.nodes.value(node).mode; }
+
+} // namespace
+
+class TestStageSwitch : public QObject {
+    Q_OBJECT
+    Registry m_registry;
+
+private slots:
+    void initTestCase() { nodes::addBuiltinNodeTypes(m_registry); }
+
+    // Off bypasses the listed nodes in the run's copy; on puts them back to normal whatever the file says; the file is never changed.
+    void offBypassesTheStageAndOnPutsItBack() {
+        QJsonObject nodes = pictureStage();
+        nodes.insert("up", node("fugue/resize-megapixels", {{"image", from("load.image")}}, "mute")); // the file has it muted
+        const Document document = load(workflow(appBlock({sw("scale", {"up"}, {{"off", "the picture goes on unscaled"}})}), nodes));
+        const App app = appOfDocument(document);
+        QVERIFY2(checkApp(app, document, m_registry).isEmpty(), qPrintable(messages(checkApp(app, document, m_registry))));
+
+        const Result<Document> off = bindApp(document, app, {{"scale", false}});
+        QVERIFY(off);
+        QCOMPARE(modeOf(*off, "up"), NodeMode::Bypass);
+        const Result<Document> on = bindApp(document, app, {{"scale", true}});
+        QVERIFY(on);
+        QCOMPARE(modeOf(*on, "up"), NodeMode::Normal); // not Mute, as the file had it
+        const Result<Document> unsaid = bindApp(document, app, {});
+        QCOMPARE(modeOf(*unsaid, "up"), NodeMode::Normal); // a switch is on unless something says otherwise
+        const Result<Document> words = bindApp(document, app, {{"scale", "off"}});
+        QCOMPARE(modeOf(*words, "up"), NodeMode::Bypass);
+        QCOMPARE(modeOf(document, "up"), NodeMode::Mute); // the file's document is untouched
+
+        // The run's copy compiles to what the words say: off, Save reads the picture straight from Load; on, it reads Resize.
+        const Compilation compiledOff = compile(*off, m_registry);
+        QVERIFY(compiledOff.ok());
+        QVERIFY(!compiledOff->nodes.contains("up"));
+        QCOMPARE(compiledOff->nodes.value("save").inputs.value("image").from().node, QStringLiteral("load"));
+        const Compilation compiledOn = compile(*on, m_registry);
+        QVERIFY(compiledOn.ok());
+        QCOMPARE(compiledOn->nodes.value("save").inputs.value("image").from().node, QStringLiteral("up"));
+    }
+
+    void aDefaultOfFalseStartsTheStageOff() {
+        const Document document = load(workflow(appBlock({sw("scale", {"up"}, {{"default", false}})}), pictureStage()));
+        const App app = appOfDocument(document);
+        QCOMPARE(modeOf(*bindApp(document, app, {}), "up"), NodeMode::Bypass);
+        QCOMPARE(modeOf(*bindApp(document, app, {{"scale", true}}), "up"), NodeMode::Normal);
+    }
+
+    // A node that two inputs list stays out while any of them is off.
+    void aNodeAnyInputBypassesStaysBypassed() {
+        const Document document = load(workflow(appBlock({sw("one", {"up"}), sw("two", {"up"})}), pictureStage()));
+        const App app = appOfDocument(document);
+        QCOMPARE(modeOf(*bindApp(document, app, {{"one", false}, {"two", true}}), "up"), NodeMode::Bypass);
+        QCOMPARE(modeOf(*bindApp(document, app, {{"one", true}, {"two", true}}), "up"), NodeMode::Normal);
+    }
+
+    // The declaration: a switch is of format 2, takes a boolean default, boolean targets, nodes of the workflow, and none of an app's outputs.
+    void aSwitchIsDeclaredInWords() {
+        const QJsonObject nodes = pictureStage();
+        // Format 1 would be read by an older Fugue as a plain input, so the stage would run whatever the switch says.
+        const Result<App> old = parseApp(appBlock({sw("scale", {"up"})}, 1));
+        QVERIFY(!old);
+        QVERIFY2(old.error().message.contains("needs format 2"), qPrintable(old.error().message));
+        const Result<App> number = parseApp(appBlock({sw("scale", {"up"}, {{"default", 3}})}));
+        QVERIFY(!number);
+        QVERIFY(number.error().message.contains("true (on) or false (off)"));
+        const Result<App> words = parseApp(appBlock({sw("scale", {"up"}, {{"choices", QJsonArray{"a"}}})}));
+        QVERIFY(!words);
+
+        const auto checked = [&](const QJsonObject &input) {
+            const Document document = load(workflow(appBlock({input}), nodes));
+            return messages(checkApp(appOfDocument(document), document, m_registry));
+        };
+        QVERIFY2(checked(sw("scale", {"ghost"})).contains("ghost, which is not a node"), "a node the workflow lacks");
+        QVERIFY2(checked(sw("scale", {"save"})).contains("an output of the app"), "the app's own output");
+        QVERIFY2(checked(sw("scale", {"up"}, {{"targets", QJsonArray{"up.megapixels"}}})).contains("takes number, not true or false"), "a target that is not a boolean");
+        QVERIFY2(checked(sw("scale", {"up"})).isEmpty(), qPrintable(checked(sw("scale", {"up"}))));
+        // It is written back as it was read, and as format 2 whatever format the block said (a hand-made App value).
+        const Document document = load(workflow(appBlock({sw("scale", {"up"}, {{"off", "x"}})}), nodes));
+        QCOMPARE(toJson(appOfDocument(document)).value("inputs").toArray().at(0).toObject(), sw("scale", {"up"}, {{"off", "x"}}));
+    }
+
+    // Refused: with the stage off, Save has nothing on its image, because the decode has no picture to pass on.
+    void aStageThatLeavesAReaderEmptyIsRefusedInWords() {
+        const Document document = load(workflow(appBlock({sw("detail", {"enc", "dec"})}), latentStage(false)));
+        const Errors errors = checkApp(appOfDocument(document), document, m_registry);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(errors.first().code, QStringLiteral("app_invalid"));
+        QCOMPARE(errors.first().message,
+                 QStringLiteral("The input \"detail\" cannot be turned off: Save Image (save) would get nothing on its input \"image\", "
+                                "because the bypassed VAE Decode (dec) has no input of that type to pass on."));
+        QVERIFY(errors.first().hint.contains("Put a Switch after the stage"));
+        // The same through a stage that lists only the first node: the decode is still there and has nothing to read.
+        const Document partial = load(workflow(appBlock({sw("detail", {"enc"})}), latentStage(false)));
+        QVERIFY(messages(checkApp(appOfDocument(partial), partial, m_registry)).contains("VAE Decode (dec) would get nothing on its input \"latent\""));
+    }
+
+    // Accepted: the stage ends in a lazy Switch, and the switch's own value is its condition, so off chooses the side that skips the stage.
+    void aLazySwitchAtTheExitAcceptsIt() {
+        const Document document = load(workflow(appBlock({sw("detail", {"enc", "dec"}, {{"targets", QJsonArray{"pick.condition"}}, {"off", "the picture goes on as it came"}})}),
+                                                latentStage(true)));
+        const App app = appOfDocument(document);
+        QVERIFY2(checkApp(app, document, m_registry).isEmpty(), qPrintable(messages(checkApp(app, document, m_registry))));
+        const Result<Document> off = bindApp(document, app, {{"detail", false}});
+        QVERIFY(off);
+        QCOMPARE(off->graph.nodes.value("pick").inputs.value("condition").literal(), QJsonValue(false)); // the same value drives the Switch
+        QCOMPARE(modeOf(*off, "enc"), NodeMode::Bypass);
+        QCOMPARE(modeOf(*off, "dec"), NodeMode::Bypass);
+        const Compilation compiled = compile(*off, m_registry, allowUnset());
+        QVERIFY2(compiled.ok(), qPrintable(messages(compiled.problems())));
+        QVERIFY(compiled->skipped.isEmpty()); // nothing starves
+        QCOMPARE(compiled->nodes.value("pick").lazyDropped.value("on_true"), QStringLiteral("upstream_empty")); // the stage's side is empty and not asked for
+        const Result<Document> on = bindApp(document, app, {{"detail", true}});
+        QCOMPARE(on->graph.nodes.value("pick").inputs.value("condition").literal(), QJsonValue(true));
+        QCOMPARE(modeOf(*on, "dec"), NodeMode::Normal);
+    }
+
+    // Refused: the Switch exists but nothing tells it to choose the other side while the stage is off.
+    void aSwitchThatStillChoosesTheStageIsRefused() {
+        const Document document = load(workflow(appBlock({sw("detail", {"enc", "dec"})}), latentStage(true))); // pick.condition is written true
+        const Errors errors = checkApp(appOfDocument(document), document, m_registry);
+        QCOMPARE(errors.size(), 1);
+        QVERIFY2(errors.first().message.contains("Switch (pick) would ask for its input \"on_true\", which the stage no longer feeds"), qPrintable(errors.first().message));
+        QVERIFY(errors.first().hint.contains("Give the Switch's condition to this input's targets"));
+    }
+
+    // What passes through: the block's words, else the nodes that read the stage and what they read instead.
+    void whatPassesThroughIsSaid() {
+        const Document said = load(workflow(appBlock({sw("scale", {"up"}, {{"off", "the picture goes on unscaled"}})}), pictureStage()));
+        QCOMPARE(switchReports(appOfDocument(said), said, m_registry).first().off, QStringLiteral("Off: the picture goes on unscaled."));
+        const Document composed = load(workflow(appBlock({sw("scale", {"up"})}), pictureStage()));
+        const QList<SwitchReport> reports = switchReports(appOfDocument(composed), composed, m_registry);
+        QCOMPARE(reports.size(), 1);
+        QCOMPARE(reports.first().key, QStringLiteral("scale"));
+        QCOMPARE(reports.first().off, QStringLiteral("Off: Save Image (save) takes Load Image (load) instead."));
+        QVERIFY(reports.first().errors.isEmpty());
+    }
+
+    // An action's block is the same list: a switch is of format 2, is bound the same way and is checked in checkAction.
+    void anActionTakesTheSameSwitch() {
+        QJsonObject nodes = pictureStage();
+        nodes.remove("load");
+        nodes.remove("save");
+        nodes.insert("region", node("fugue/canvas-region", {}));
+        nodes.insert("up", node("fugue/resize-megapixels", {{"image", from("region.image")}, {"megapixels", 4}}));
+        nodes.insert("write", node("fugue/canvas-write", {{"image", from("up.image")}, {"canvas", from("region.canvas")}}));
+        const auto block = [](int format) {
+            return QJsonObject{{"format", format}, {"name", "Scale"}, {"selection", "none"}, {"inputs", QJsonArray{sw("scale", {"up"})}}};
+        };
+        const auto make = [&](int format) { return load(QJsonObject{{"fugue", 1}, {"action", block(format)}, {"graph", QJsonObject{{"nodes", nodes}}}}); };
+        QVERIFY(!canvas::actionOf(make(1)));
+        const Document document = make(2);
+        const Result<std::optional<canvas::Action>> parsed = canvas::actionOf(document);
+        QVERIFY2(parsed, parsed ? "" : qPrintable(parsed.error().message));
+        const canvas::Action &action = **parsed;
+        const Result<canvas::ActionGraph> graph = canvas::checkAction(action, document, m_registry);
+        QVERIFY2(graph, graph ? "" : qPrintable(graph.errors().first().message));
+        canvas::ActionBinding binding;
+        binding.canvas = "c1";
+        binding.revision = "r1";
+        binding.rect = canvas::RouteRect{0, 0, 64, 64};
+        binding.values.insert("scale", false);
+        const Result<Document> off = canvas::bindAction(document, action, *graph, binding);
+        QVERIFY2(off, off ? "" : qPrintable(off.errors().first().message));
+        QCOMPARE(modeOf(*off, "up"), NodeMode::Bypass);
+        binding.values.insert("scale", true);
+        QCOMPARE(modeOf(*canvas::bindAction(document, action, *graph, binding), "up"), NodeMode::Normal);
+    }
+
+    // The real template: Retro Game Title Screen's pixel pass is a picture-to-picture stage. Switches are added to its block here (the
+    // shipped template is not changed).
+    void theRealTemplateTakesAStageOutAndRefusesAnother() {
+        QFile file(fugueSourceDir() + QStringLiteral("/templates/retro-game-title-screen/workflow.fugue"));
+        if (!file.open(QIODevice::ReadOnly))
+            QSKIP("the templates submodule is not checked out");
+        QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+        QJsonObject block = json.value("app").toObject();
+        block.insert("format", 2);
+        QJsonArray inputs = block.value("inputs").toArray();
+        inputs.append(sw("pixelate", {"pixels"}, {{"label", "Pixelate"}, {"section", "Pixelate"}, {"off", "the picture goes on as drawn"}}));
+        block.insert("inputs", inputs);
+        json.insert("app", block);
+        const Document document = load(json);
+        const App app = appOfDocument(document);
+        QVERIFY2(checkApp(app, document, m_registry).isEmpty(), qPrintable(messages(checkApp(app, document, m_registry))));
+        const Result<Document> off = bindApp(document, app, {{"pixelate", false}});
+        QVERIFY(off);
+        const Compilation compiledOff = compile(*off, m_registry, allowUnset());
+        QVERIFY(compiledOff.ok());
+        QVERIFY(!compiledOff->nodes.contains("pixels"));
+        QCOMPARE(compiledOff->nodes.value("save").inputs.value("image").from().node, QStringLiteral("start")); // the picture the pixel pass would have taken
+        QCOMPARE(modeOf(document, "pixels"), NodeMode::Normal);
+
+        // Refused: the scene's decode is the destination of the paste, and with it bypassed there is no picture to paste onto.
+        QJsonArray bad = inputs;
+        bad.append(sw("redraw_scene", {"scene"}, {{"label", "Scene"}}));
+        block.insert("inputs", bad);
+        json.insert("app", block);
+        const Document refused = load(json);
+        const Errors errors = checkApp(appOfDocument(refused), refused, m_registry);
+        QVERIFY(!errors.isEmpty());
+        QVERIFY2(messages(errors).contains("The input \"redraw_scene\" cannot be turned off: Composite Masked (place) would get nothing on its input \"destination\""), qPrintable(messages(errors)));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestStageSwitch)
+#include "test_stage_switch.moc"

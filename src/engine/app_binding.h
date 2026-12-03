@@ -35,6 +35,7 @@
 #include "engine/document.h"
 #include "engine/input_binding.h"
 #include "engine/result.h"
+#include "engine/stage_check.h"
 
 namespace fugue {
 
@@ -42,7 +43,7 @@ class Registry;
 
 namespace app {
 
-inline constexpr int appFormat = 1;
+inline constexpr int appFormat = 2; // the newest block this Fugue reads; a block that says nothing is 1, and a switch needs 2
 
 struct AppOutput {
     QString node;  // a sink's id
@@ -61,7 +62,7 @@ struct AppCompare {
 };
 
 struct App {
-    int format = appFormat;
+    int format = 1;
     QString title;
     QString description;
     QString defaultView = QStringLiteral("app"); // "app" or "graph": what opening shows first
@@ -90,9 +91,14 @@ Errors pruneApp(App &app, const Document &document, const Registry &registry);
 // What does not fit the graph, as errors `app_invalid` in words.
 Errors checkApp(const App &app, const Document &document, const Registry &registry);
 
+// What turning each of the app's switches off does (engine/stage_check.h): the words of what passes through, and why it cannot be turned off
+// (the same errors checkApp reports). Compiles the workflow once per switch: ask when a form or a listing is built, not on every frame.
+QList<SwitchReport> switchReports(const App &app, const Document &document, const Registry &registry);
+
 // The run's copy of the workflow with the values in (by InputBinding::key()); an input with no value keeps its block
 // default, else the workflow's own. An optional picture or mask left empty bypasses its branch (its `bypass` nodes, else the
-// nodes of its targets) in the copy, and a filled one puts it back (#484). The file is never changed.
+// nodes of its targets) in the copy, and a filled one puts it back (#484). A switch does the same by its value: off bypasses its
+// `bypass` nodes, on puts them back to normal, whatever the file says; a node some input bypasses stays bypassed. The file is never changed.
 Result<Document> bindApp(const Document &document, const App &app, const QMap<QString, QJsonValue> &values);
 
 } // namespace app

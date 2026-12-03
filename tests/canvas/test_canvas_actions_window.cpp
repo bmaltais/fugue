@@ -910,6 +910,41 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // A switch of the block (spec 4.9) is the words On and Off in the popover: Off remembers it, says what goes on in the stage's place, and dims the
+    // other rows of its section (not hidden); On puts them back.
+    void aSwitchIsOnAndOffInTheAdvancedPopoverAndDimsItsSection() {
+        Rig r;
+        const QByteArray json = QByteArray(kTestAdvanced).replace(R"("format": 1)", R"("format": 2)").replace("Test advanced", "Test switch")
+            .replace(R"("min": 0.1, "max": 1, "section": "Advanced")", R"("min": 0.1, "max": 1, "section": "Model")")
+            .replace(R"({"role": "seed", "targets": ["gen.seed"]},)",
+                     R"({"role": "seed", "targets": ["gen.seed"]},
+                        {"name": "model_pass", "label": "Redraw with the model", "section": "Model", "bypass": ["gen"], "off": "the selection is put back as it was"},)");
+        r.addTemplate("lib-switch", json);
+        QVERIFY(r.app.open());
+        openDialog(r.app);
+        drawRectangle(r.app, 80);
+        QTRY_VERIFY(taskBar(r.app));
+        chooseAction(r.app, indexOf(r, "lib-switch"));
+        click(r.app, "canvasTaskAdvancedButton");
+        QTRY_VERIFY(r.app.window->findChild<QObject *>("canvasTaskAdvanced")->property("opened").toBool());
+        QTRY_VERIFY(find(r.app.window, "canvasTaskAdvancedChoice-model_pass-on"));
+        QQuickItem *strength = find(r.app.window, "canvasTaskAdvancedRow-strength");
+        QVERIFY(strength);
+        QCOMPARE(strength->opacity(), 1.0);
+        QVERIFY(!find(r.app.window, "canvasTaskAdvancedOff-model_pass")); // on: nothing is said
+        click(r.app, "canvasTaskAdvancedChoice-model_pass-off");
+        QTRY_VERIFY(!r.actions->switchOf("lib-switch", "model_pass"));
+        QTRY_COMPARE(strength->opacity(), 0.45);
+        QVERIFY(find(r.app.window, "canvasTaskAdvancedWidget-strength")); // dimmed, not hidden
+        QQuickItem *said = nullptr;
+        QTRY_VERIFY((said = find(r.app.window, "canvasTaskAdvancedOff-model_pass")) != nullptr);
+        QCOMPARE(said->property("text").toString(), QStringLiteral("Off: the selection is put back as it was."));
+        click(r.app, "canvasTaskAdvancedChoice-model_pass-on");
+        QTRY_VERIFY(r.actions->switchOf("lib-switch", "model_pass"));
+        QTRY_COMPARE(strength->opacity(), 1.0);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // Right to left the whole popover is the left to right one mirrored: a row's label at the start and its value or words at the end, a slider's
     // fill growing from the start edge with the drag measured from it, Count's label and buttons in the other order, and the popover hung from
     // the button's other edge. Left to right nothing moves.

@@ -9,6 +9,7 @@
 
 #include "engine/node_type.h"
 #include "engine/registry.h"
+#include "engine/stage_check.h"
 
 namespace fugue::canvas {
 
@@ -278,6 +279,10 @@ Result<Action> parseAction(const QJsonValue &block) {
     }
     action.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors);
     for (const ActionInput &input : action.inputs) {
+        // A switch is of format 2 too: an older Fugue would read its targets and run the stage whatever the switch says.
+        if (isSwitch(input) && action.format < 2)
+            errors << invalid(QStringLiteral("The %1 is a switch, which needs format 2.").arg(describe(input)),
+                              QStringLiteral("Write \"format\": 2 in the action's block."));
         if (!isClickRole(input.role))
             continue;
         // A click's role is of format 2: an older Fugue stops at the format, this one says which input needs it.
@@ -333,6 +338,10 @@ bool belongsToRun(const ActionGraph &graph, const Document &document, const Port
         }
     }
     return false;
+}
+
+QList<SwitchReport> switchReports(const Action &action, const Document &document, const Registry &registry) {
+    return checkSwitches(reader(), action.inputs, document, registry);
 }
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry) {
@@ -432,6 +441,9 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
                 graph.words << target.node;
         graph.afterWords = readersOf(document, graph.words);
     }
+    // What turning a switch off does to the rest of the graph (engine/stage_check.h).
+    if (!hasErrors(errors))
+        errors << switchErrors(checkSwitches(reader(), action.inputs, document, registry));
     if (hasErrors(errors))
         return errors;
     return graph;
@@ -471,10 +483,16 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
         if (binding.scale && !wholePicture)
             setLiteral(*regionNode, QStringLiteral("scale"), *binding.scale);
     }
+    // The stages the bar switched off are bypassed in the copy and the others put back, as an app's form does (engine/input_binding.h).
+    BypassModes modes;
+    addSwitches(modes, action.inputs, document, binding.values);
+    setBypass(bound, modes);
     for (const ActionInput &input : action.inputs) {
         if (isClickRole(input.role))
             continue; // the click's, put in last
         QJsonValue value = binding.values.value(input.key(), QJsonValue::Undefined);
+        if (isSwitch(input))
+            value = switchIsOn(input, document, value); // its targets (a Switch's condition) take on or off too
         if (input.role == QLatin1String("prompt") && (value.isUndefined() || value.toString().trimmed().isEmpty())) {
             if (!input.fallback.trimmed().isEmpty() && !input.fallbackTargets.isEmpty()) {
                 // The whole instruction goes where the fallback says (a wrapper's own text, not its placeholder); the input's own targets keep the workflow's value.

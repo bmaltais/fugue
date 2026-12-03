@@ -84,6 +84,21 @@ const char *lookApp = R"({
   }}
 })";
 
+// A stage the form switches (spec 4.9): the Upscale section is headed by a switch, and its other input is the stage's own.
+const char *stageApp = R"({
+  "fugue": 1,
+  "app": {"format": 2, "title": "Scale a picture", "defaultView": "app",
+          "inputs": [{"name": "title", "targets": ["save.name"], "label": "Name"},
+                     {"name": "scale", "label": "Make it bigger", "section": "Upscale", "bypass": ["up"], "off": "the picture goes on unscaled"},
+                     {"name": "size", "targets": ["up.megapixels"], "label": "Size in megapixels", "min": 1, "max": 16, "section": "Upscale"}],
+          "outputs": [{"node": "save", "label": "Picture"}]},
+  "graph": {"nodes": {
+    "load": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "inputs/sample.png"}},
+    "up": {"type": "fugue/resize-megapixels", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}, "megapixels": 4}},
+    "save": {"type": "fugue/save-image", "version": "1.1.0", "inputs": {"image": {"from": "up.image"}, "name": "out"}}
+  }}
+})";
+
 // A made-up readiness plan (what the Get ready sheet would list) for the Needs panel: two models, one of them held by node "up" of
 // mediaWithModel, and no pack, so Download all starts at once.
 const QString upscaleHash = "sha256:" + QString(64, QLatin1Char('c'));
@@ -1204,6 +1219,52 @@ private slots:
         QCOMPARE(toggle->property("checked").toBool(), false);
         QVERIFY(app.commands.run("run.start"));
         QCOMPARE(started.first().document.graph.nodes.value("grow").inputs.value("tapered_corners").toJson(), QJsonValue(false));
+        qDeleteAll(app.engine.rootObjects());
+    }
+
+    // A switch with a section heads it: the section's other inputs stay in the form, dimmed while it is off; Space flips it, the form says what
+    // goes on in place of the stage, and the run's copy has the stage bypassed (spec 4.9). FUGUE_SHOT_DIR=<dir> [FUGUE_SHOT_THEME=<omarchy theme>
+    // FUGUE_SHOT_TAG=<tag>] takes `toggle-section-on` and `toggle-section-off`.
+    void aSwitchHeadsItsSectionAndTheOthersDimWhileItIsOff() {
+        App app(load(stageApp), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
+        Rig rig(app);
+        QVERIFY(app.open());
+        QTRY_VERIFY(find(app.window, "appSection-Upscale"));
+        QQuickItem *toggle = find(app.window, "appInput-scale");
+        QQuickItem *size = find(app.window, "appSectionInput-size");
+        QVERIFY(toggle && size && find(app.window, "appInput-size"));
+        QVERIFY(!find(app.window, "appInput-title")->parentItem()->objectName().startsWith("appSection")); // the plain input is not in the section
+        QCOMPARE(toggle->property("checked").toBool(), true);
+        QCOMPARE(size->opacity(), 1.0);
+        const auto shot = [&](const char *name) {
+            if (const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR"); !out.isEmpty()) {
+                QTest::qWait(250);
+                QDir().mkpath(out);
+                QVERIFY(test_support::grab(app.window).save(out + "/" + name + qEnvironmentVariable("FUGUE_SHOT_TAG") + ".png"));
+            }
+        };
+        shot("toggle-section-on");
+        toggle->forceActiveFocus();
+        QTRY_VERIFY(toggle->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_Space);
+        QTRY_COMPARE(rig.view.valueOf("scale").toBool(), false);
+        QTRY_COMPARE(toggle->property("checked").toBool(), false);
+        QTRY_COMPARE(size->opacity(), 0.45);                         // dimmed, not hidden
+        QVERIFY(find(app.window, "appInput-size"));
+        bool said = false;
+        for (QQuickItem *text : textsIn(app.window->contentItem()))
+            said = said || text->property("text").toString() == QStringLiteral("Off: the picture goes on unscaled.");
+        QVERIFY(said);
+        shot("toggle-section-off");
+        QVERIFY(app.commands.run("run.start"));
+        QCOMPARE(rig.started.last().document.graph.nodes.value("up").mode, NodeMode::Bypass);
+        QCOMPARE(app.model.document().graph.nodes.value("up").mode, NodeMode::Normal); // the open workflow is not changed
+        emit rig.service.event("r1", {{"event", "run.done"}, {"status", "ok"}});
+        QTRY_VERIFY(!rig.view.busy());
+        QTest::keyClick(app.window, Qt::Key_Space);
+        QTRY_COMPARE(size->opacity(), 1.0);
+        QVERIFY(app.commands.run("run.start"));
+        QCOMPARE(rig.started.last().document.graph.nodes.value("up").mode, NodeMode::Normal);
         qDeleteAll(app.engine.rootObjects());
     }
 

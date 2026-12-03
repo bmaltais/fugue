@@ -180,7 +180,7 @@ private slots:
     }
 
     void aLaterFormatNeedsANewerFugue() {
-        const Result<App> parsed = parseApp(withBlock([](QJsonObject &b) { b.insert("format", 2); }).value("app"));
+        const Result<App> parsed = parseApp(withBlock([](QJsonObject &b) { b.insert("format", 3); }).value("app"));
         QVERIFY(!parsed);
         QCOMPARE(parsed.error().code, QStringLiteral("unsupported_format_version"));
     }

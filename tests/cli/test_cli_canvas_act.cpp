@@ -45,6 +45,15 @@ const char *kFill = R"({"fugue": 1,
    "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
    "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Fill"}}}}})";
 
+// The stand-in fill with a switch (spec 1.2 of the canvas actions design, format 2): the invert is a stage, and off the picture is written as it came.
+const char *kSwitchFill = R"({"fugue": 1,
+ "action": {"format": 2, "name": "Stand-in fill with a switch", "selection": "required", "region": "region",
+            "inputs": [{"name": "flip_it", "label": "Invert", "section": "Invert", "bypass": ["flip"], "off": "the picture goes on as it came"}]},
+ "graph": {"nodes": {
+   "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 16, "height": 16, "padding": 0, "scale": 1, "multiple": 1}},
+   "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
+   "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Fill"}}}}})";
+
 // Create (#847), a new canvas from words: no Region (it reads nothing of the canvas), a picture of the chosen side, a Canvas New. The words go to a
 // node nothing reads, as the fill's do. A seed role, so a Count makes one canvas for each.
 const char *kCreate = R"({"fugue": 1,
@@ -351,6 +360,34 @@ private slots:
         QCOMPARE(layers(id).size(), 2);
         QVERIFY2(ran.err.contains("write done"), ran.err); // progress is on stderr
         QVERIFY(fugue({"canvas", "act", id, fill, "--rect", "40,40,16,16", "--wait"}).out.contains("New layer(s)")); // the plain text says what came of it
+    }
+
+    // A switch (design 1.2) is set by --set like any input, with on or off (true or false): off, the stage is out of the run's copy and the layer is
+    // the white canvas as it came; on (and left out), it is inverted. A word that is neither is refused before anything runs.
+    void aSwitchIsSetByOnAndOff() {
+        const auto center = [&](const QString &id) -> int {
+            const QString picture = path(QString("work/%1.png").arg(id));
+            if (fugue({"canvas", "export", id, picture, "--json"}).exitCode != 0)
+                return -1;
+            QFile file(picture);
+            if (!file.open(QIODevice::ReadOnly))
+                return -1;
+            const fugue::Result<fugue::mask::MaskPaint> image = fugue::mask::MaskPaint::fromPicture(file.readAll());
+            return image ? image->rgbaAt(8, 8).r : -1;
+        };
+        const QString file = write("switch-fill.fugue", kSwitchFill);
+        const auto run = [&](const QStringList &extra) {
+            const QString id = canvas(32);
+            const Outcome ran = fugue(QStringList{"canvas", "act", id, file, "--rect", "0,0,16,16", "--wait", "--json"} + extra);
+            return ran.exitCode == 0 ? center(id) : -1;
+        };
+        QCOMPARE(run({}), 0);                          // left out: on, inverted (white to black)
+        QCOMPARE(run({"--set", "flip_it=on"}), 0);
+        QCOMPARE(run({"--set", "flip_it=off"}), 255);  // the picture as it came
+        QCOMPARE(run({"--set", "flip_it=false"}), 255);
+        QCOMPARE(run({"--set", "flip_it=true"}), 0);
+        const Outcome wrong = fugue({"canvas", "act", canvas(32), file, "--rect", "0,0,16,16", "--set", "flip_it=maybe", "--json"});
+        QCOMPARE(wrong.errorCode(), QString("usage"));
     }
 
     // The same run without --wait queues and returns at once; the layer arrives when the worker is done.

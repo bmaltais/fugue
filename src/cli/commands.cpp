@@ -16,6 +16,8 @@
 #include "engine/run_lane.h"
 #include "cli/run_text.h"
 #include "cli/runs.h"
+#include "engine/app_binding.h"
+#include "engine/canvas_action.h"
 #include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/json.h"
@@ -144,6 +146,24 @@ Reply nodeDescribe(const Command &command, Context &context) {
     return Reply::success(QJsonObject{{"nodes", nodes}}, QString::fromUtf8(writeJson(nodes)));
 }
 
+namespace {
+
+Errors switchFaults(const Document &document, const Registry &registry) {
+    Errors errors;
+    if (const auto app = app::appOf(document); app && app->has_value()) {
+        app::App block = **app;
+        app::pruneApp(block, document, registry);
+        errors << switchErrors(app::switchReports(block, document, registry));
+    }
+    if (const auto action = canvas::actionOf(document); action && action->has_value()) {
+        canvas::Action block = **action;
+        errors << switchErrors(canvas::switchReports(block, document, registry));
+    }
+    return errors;
+}
+
+} // namespace
+
 Reply validateWorkflow(const Command &command, Context &context) {
     const Result<Document> document = Document::loadFile(command.positionals.at(0));
     if (!document)
@@ -158,6 +178,10 @@ Reply validateWorkflow(const Command &command, Context &context) {
         addOnDiskHints(validation.errors, *document, context);
     if (hasErrors(validation.errors))
         return Reply::failure(validation.errors);
+    // A switch of the app or action block that cannot be turned off without starving a node (spec 4.9) is a fault of the file, found here as
+    // `fugue app info` and the canvas find it: the rest of the block is those commands' to check.
+    if (const Errors starved = switchFaults(checked, context.registry); !starved.isEmpty())
+        return Reply::failure(starved);
     // The state of every node (10.3), for people too.
     QStringList lines{QStringLiteral("%1 is valid.").arg(command.positionals.at(0))};
     for (auto it = validation.nodes.begin(); it != validation.nodes.end(); ++it) {

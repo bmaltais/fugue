@@ -53,8 +53,26 @@ Rectangle {
         id: textDialogComponent
         TextDialog { onClosed: if (page.visible) page.forceActiveFocus() }
     }
-    readonly property var visibleFields: appView.fields.filter(f => !f.advanced)
+    // A switch with a section (not Advanced) heads it (spec 4.9): the section's inputs, its other ones, are drawn under it dimmed while it is off.
+    readonly property var visibleFields: appView.fields.filter(f => !f.advanced && !f.headedBy)
     readonly property var advancedFields: appView.fields.filter(f => f.advanced)
+    readonly property var switchSections: {
+        const out = []
+        for (const f of appView.fields) {
+            if (f.advanced || !f.headedBy)
+                continue
+            let section = out.find(s => s.name === f.headedBy)
+            if (!section) {
+                section = {name: f.headedBy, head: null, members: []}
+                out.push(section)
+            }
+            if (f.heads && !section.head)
+                section.head = f
+            else
+                section.members.push(f)
+        }
+        return out
+    }
     // The form's width. Automatic: a quarter of the window, at least 80u (320px at the default size), at most 40%. Once its border
     // was dragged: that width, kept between 80u (less in a narrow area) and what leaves the stage 100u.
     readonly property real autoPanelWidth: Math.min(0.4 * width, Math.max(80 * u, 0.25 * width))
@@ -393,6 +411,49 @@ Rectangle {
                                     expandable: true
                                     onExpandRequested: f => page.openText(f)
                                     onEdited: (key, value) => page.appView.setValue(key, value)
+                                }
+                            }
+                        }
+                        // The sections a switch heads: its row, then the section's other inputs, dimmed (not hidden) while it is off.
+                        Repeater {
+                            model: page.switchSections
+                            delegate: Column {
+                                id: stage
+                                required property var modelData
+                                objectName: "appSection-" + modelData.name
+                                width: parent.width
+                                readonly property string headKey: modelData.head ? modelData.head.key : ""
+                                property bool on: modelData.head ? page.appView.valueOf(modelData.head.key) !== false : true
+                                Connections {
+                                    target: page.appView
+                                    function onValueChanged(key) { if (key === stage.headKey) stage.on = page.appView.valueOf(key) !== false }
+                                }
+                                KitSection {
+                                    look: page.look
+                                    text: stage.modelData.name
+                                }
+                                KitGroup {
+                                    look: page.look
+                                    AppInput {
+                                        visible: stage.modelData.head !== null
+                                        field: stage.modelData.head ?? ({key: "", label: "", kind: "toggle"})
+                                        onEdited: (key, value) => {
+                                            stage.on = value === true
+                                            page.appView.setValue(key, value)
+                                        }
+                                    }
+                                    Repeater {
+                                        model: stage.modelData.members
+                                        delegate: AppInput {
+                                            required property var modelData
+                                            objectName: "appSectionInput-" + modelData.key
+                                            field: modelData
+                                            opacity: stage.on ? 1 : 0.45
+                                            expandable: true
+                                            onExpandRequested: f => page.openText(f)
+                                            onEdited: (key, value) => page.appView.setValue(key, value)
+                                        }
+                                    }
                                 }
                             }
                         }

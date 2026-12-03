@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -47,7 +48,10 @@ struct InputBinding {
     std::optional<QList<double>> choiceValues;
     bool optional = false; // a prompt may be empty; an app's picture or mask may be left out (its branch is then bypassed)
     // Apps (#484): the nodes bypassed when an optional picture or mask is left empty; none means the targets' own nodes.
+    // On an input with no role it is a switch (isSwitch): the nodes bypassed while it is off.
     QStringList bypass;
+    // A switch's own words for what passes through while it is off ("the picture goes on unscaled"); empty: the check composes them.
+    QString off;
     QString fallback;      // the prompt used when it is left empty (G8): `fallback`, or `fallback_text` beside `fallback_targets`
     // Where the fallback goes instead of `targets` (a prompt only): Generative fill's typed words go to a Text Template's `a`, its fallback, a whole
     // instruction, to that template's `template`. Empty: the fallback goes to `targets`.
@@ -56,6 +60,26 @@ struct InputBinding {
     // How a form and a binding name it: the name when it has one, else the role.
     QString key() const { return name.isEmpty() ? role : name; }
 };
+
+// A switch (spec 4.9): an input with no role and a `bypass` list. Its value is on or off; off takes the nodes of `bypass` out of the
+// run's copy (Bypass, spec 3.5), on puts them back to normal whatever the file says. It may also have `targets` (boolean inputs, such
+// as a Switch's `condition`), which then take the same value. The file is never changed. The one reader, binding and check of it are
+// here and in engine/stage_check.h, so an app, an action, the CLI and the window all mean the same.
+bool isSwitch(const InputBinding &input);
+// "on" or "true" is true, "off" or "false" is false (any case); nothing else.
+std::optional<bool> onOffOf(const QString &word);
+// Whether the switch is on given `given` (a form's value: a bool, or the word on/off; Undefined for none): else the block's `default`,
+// else what its first target holds when that is a boolean, else on (a stage the file has is on).
+bool switchIsOn(const InputBinding &input, const Document &document, const QJsonValue &given);
+// The nodes a run's copy takes out of the run (`off`) and puts back (`on`).
+struct BypassModes {
+    QStringList on;
+    QStringList off;
+};
+// Adds the nodes of every switch of `inputs` to `modes`, by the value in `values` (by key) or the default.
+void addSwitches(BypassModes &modes, const QList<InputBinding> &inputs, const Document &document, const QMap<QString, QJsonValue> &values);
+// Bypasses `modes.off` and puts `modes.on` back to normal in the run's copy; a node in both stays bypassed. A node the document lacks is skipped.
+void setBypass(Document &document, const BypassModes &modes);
 
 // The roles both blocks know: prompt, negative_prompt, strength, seed, model, layer. An app adds image and mask (a file
 // input and a paint-mask input of a Load Image) with appRoles().

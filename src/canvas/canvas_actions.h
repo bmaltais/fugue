@@ -236,13 +236,18 @@ public:
     Result<canvas::BatchAction> batchAction(const QString &id) const;
 
     // The Advanced popover's rows for an action ("auto" is the one Auto falls back to): [{key, label, kind ("widget": an
-    // InputWidget of `form` at node.input; "choice": a word of `choices`), node, input, choices, value (the word), note}].
+    // InputWidget of `form` at node.input; "choice": a word of `choices`; "switch": On or Off), node, input, choices, value (the word, or a switch's bool), note
+    // (a switch's "Off: ..." words), section}].
     // Loads `form` with the action's workflow and the remembered values. Empty for an action that is broken or has none.
     Q_INVOKABLE QVariantList advanced(const QString &id);
     // The word a choice input stands at: the remembered one, else the block's default; empty for an input that is none.
     Q_INVOKABLE QString choiceOf(const QString &id, const QString &key) const;
     // A choice input's word, remembered; the default word forgets it. An unknown word is refused: false.
     Q_INVOKABLE bool setChoice(const QString &id, const QString &key, const QString &word);
+    // A switch input's state (spec 4.9): remembered, else the block's default, else on; false for an input that is none. setSwitch remembers it (the
+    // action's own state forgets it); false for an input that is no switch. The popover draws it as the words On and Off (kind "switch").
+    Q_INVOKABLE bool switchOf(const QString &id, const QString &key) const;
+    Q_INVOKABLE bool setSwitch(const QString &id, const QString &key, bool on);
     // Forgets the remembered Advanced values of the action (not Count); the form reloads.
     Q_INVOKABLE void resetAdvanced(const QString &id);
     // Whether the action has remembered Advanced values.

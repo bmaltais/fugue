@@ -133,7 +133,7 @@ Result<Loaded> loadApp(const QString &ref, Context &context) {
 }
 
 // One input as `fugue app info` lists it: the description of engine/app_input.h in the CLI's words.
-QJsonObject inputJson(const InputBinding &given, const Document &document, const Registry &registry) {
+QJsonObject inputJson(const InputBinding &given, const Document &document, const Registry &registry, const QString &off = {}) {
     const app::AppInput described = app::describeInput(given, document, &registry);
     const InputBinding &input = described.binding;
     QJsonObject row{{"key", input.key()},
@@ -151,6 +151,12 @@ QJsonObject inputJson(const InputBinding &given, const Document &document, const
         row.insert("max", *input.max);
     if (input.choices)
         row.insert("choices", QJsonArray::fromStringList(*input.choices));
+    if (described.stage) {
+        // A switch (spec 4.9): the nodes it takes out of the run while off, and what goes on in their place.
+        row.insert("bypass", QJsonArray::fromStringList(input.bypass));
+        if (!off.isEmpty())
+            row.insert("off", off);
+    }
     return row;
 }
 
@@ -389,12 +395,16 @@ Reply appInfo(const Command &command, Context &context) {
             return Reply::failure(invalid);
     }
     QJsonArray inputs;
+    QMap<QString, QString> off; // what each switch leaves running when it is off (engine/stage_check.h)
+    if (ready)
+        for (const SwitchReport &report : app::switchReports(loaded->app, loaded->document, context.registry))
+            off.insert(report.key, report.off);
     QStringList lines{QStringLiteral("%1 (%2)").arg(titleOf(*loaded), loaded->id)};
     if (!loaded->app.description.isEmpty())
         lines << loaded->app.description;
     lines << QStringLiteral("Inputs:");
     for (const InputBinding &input : loaded->app.inputs) {
-        const QJsonObject row = inputJson(input, loaded->document, context.registry);
+        const QJsonObject row = inputJson(input, loaded->document, context.registry, off.value(input.key()));
         inputs.append(row);
         QStringList facts{row.value("type").toString()};
         if (row.value("required").toBool())
@@ -414,6 +424,8 @@ Reply appInfo(const Command &command, Context &context) {
             facts << QStringLiteral("one of %1").arg(words.join(QStringLiteral(", ")));
         }
         lines << QStringLiteral("  %1  %2  (%3)").arg(row.value("key").toString(), row.value("label").toString(), facts.join(QStringLiteral(", ")));
+        if (row.contains("off"))
+            lines << QStringLiteral("      %1").arg(row.value("off").toString());
     }
     lines << QStringLiteral("Outputs:");
     for (const QJsonValue &output : outputsJson(*loaded))

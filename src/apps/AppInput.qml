@@ -20,7 +20,8 @@ Item {
     property var current: field.value
     // A text field (the wide row's fallback): the one the text window can open.
     readonly property bool isText: !["toggle", "choice", "number", "seed", "image", "mask", "model"].includes(field.kind)
-    readonly property string hint: field.hint ?? ""
+    // A switch that is off says what goes on in place of its stage ("Off: the picture goes on unscaled."), under its name.
+    readonly property string hint: field.stage === true && root.current === false && (field.off ?? "") !== "" ? field.off : (field.hint ?? "")
     signal edited(string key, var value)
     // The text window is asked for on a text field (#715): the page that has one connects it (a preview of the form has none, and
     // its fields show no expand button).

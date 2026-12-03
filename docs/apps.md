@@ -17,7 +17,7 @@ If the app needs a model or a pack you do not have, a **Needs** block at the top
 1. Open the workflow and press **Ctrl+Alt+M** (File > Make app…).
 2. Give it a title and, optionally, a description.
 3. Add the inputs the form should show: choose the node inputs (a Load Image's picture, a prompt, a seed, a number), give each a
-   label, and mark the rarely used ones **Advanced**. An input can say "optional": a picture left empty skips its branch.
+   label, and mark the rarely used ones **Advanced**. An input can say "optional": a picture left empty skips its branch. A **switch** (a name, a list of nodes to bypass, and what goes on when it is off) turns a whole stage, such as an upscale or a second pass, on or off; Fugue checks that nothing after the stage is starved when it is off, and refuses the declaration in words if it is.
 4. Choose the output: the Save or Preview node whose result is the app's result.
 5. **Apply**. The workflow now shows as the app. Ctrl+Z takes the block out again; File > Edit app… changes it later.
 

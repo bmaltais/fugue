@@ -29,7 +29,10 @@
 //   "text"    a prompt or a plain text, always a wrapping box that grows to 8 lines; `multiline` when it takes newlines (the prompt
 //             roles, a target with the multiline widget), `minLines` its first height (3 for a prompt, else 1)
 //   "number"  a strength, a steps, a number value; a drag field with `min` and `max`, else a text field; "" is the workflow's own
-//   "toggle"  a switch (a boolean in the workflow)
+//   "toggle"  a switch (a boolean in the workflow). A switch of the block (`stage`: no role, a `bypass` list, spec 4.9) takes a stage out of
+//             the run while it is off and says in `off` what goes on in its place ("Off: the picture goes on unscaled."); with a `section`
+//             (not Advanced) it heads that section: `heads` is true on it and `headedBy` names it on every input of the section, the
+//             switch included, so a form draws the section's other inputs dimmed (not hidden) while it is off
 //   "choice"  `choices` [{value, text}]: a block's choices
 //   "seed"    a number with a `mode` ("fixed", "random", "increment"), as a node's seed has: random binds a new seed for each
 //             run, increment binds the value and adds one after the run starts (valueChanged says it), fixed binds the value
@@ -537,6 +540,7 @@ private:
     QString m_silentHost;
     QString m_offMachine;
     QVariantList m_fields;
+    QMap<QString, QString> m_switchOff; // by key: what a switch leaves running when it is off (engine/stage_check.h), made with the fields
     AppModels *m_models = nullptr;
     NeedsModel *m_needs = nullptr;
     // Model fields waiting for a hash or a download, by ticket: the tab and the field that asked, so an answer that comes

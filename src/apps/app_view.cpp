@@ -263,10 +263,25 @@ void AppView::buildFields() {
         keys << input.key();
     for (auto it = state.values.begin(); it != state.values.end();)
         it = keys.contains(it.key()) ? std::next(it) : state.values.erase(it);
+    // What each switch leaves running when it is off, asked once for the form (a compile per switch).
+    m_switchOff.clear();
+    if (m_registry && std::any_of(m_app->inputs.cbegin(), m_app->inputs.cend(), [](const InputBinding &input) { return isSwitch(input); }))
+        for (const SwitchReport &report : app::switchReports(*m_app, m_document, *m_registry))
+            m_switchOff.insert(report.key, report.off);
+    // The sections a switch heads: a section name that is not Advanced, on a switch.
+    QSet<QString> headed;
+    for (const InputBinding &input : m_app->inputs)
+        if (isSwitch(input) && !input.section.isEmpty() && input.section.compare(QStringLiteral("Advanced"), Qt::CaseInsensitive) != 0)
+            headed.insert(input.section);
     for (const InputBinding &input : m_app->inputs) {
         const app::AppInput described = app::describeInput(input, m_document, m_registry);
         startValue(described, state);
-        m_fields << fieldFor(described, state);
+        QVariantMap field = fieldFor(described, state);
+        if (headed.contains(input.section)) {
+            field.insert("headedBy", input.section);
+            field.insert("heads", described.stage);
+        }
+        m_fields << field;
     }
     state.modelHeld.clear();
     for (const QVariant &field : std::as_const(m_fields)) {
@@ -320,6 +335,10 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
     }
     if (kind == QLatin1String("seed"))
         field.insert("mode", seedModeOf(described, state));
+    if (described.stage) {
+        field.insert("stage", true);
+        field.insert("off", m_switchOff.value(input.key()));
+    }
     if (kind == QLatin1String("image")) {
         // The template's own sample first: the block's default, else what the workflow holds, when it is a file there.
         QVariantList samples = samplesOf();

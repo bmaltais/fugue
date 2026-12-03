@@ -685,11 +685,24 @@ QVariantList CanvasActions::advanced(const QString &id) {
     m_loadingForm = true;
     m_form->setDocument(withRemembered(*e, values));
     m_loadingForm = false;
+    // What each switch leaves running when it is off, in words (engine/stage_check.h): asked once for the popover.
+    QMap<QString, QString> off;
+    if (m_registry && std::any_of(e->action->inputs.cbegin(), e->action->inputs.cend(), [](const canvas::ActionInput &input) { return isSwitch(input); }))
+        for (const SwitchReport &report : canvas::switchReports(*e->action, e->document, *m_registry))
+            off.insert(report.key, report.off);
     for (const canvas::ActionInput &input : e->action->inputs) {
+        if (isSwitch(input)) {
+            // A stage on or off (spec 4.9): drawn as the choice's words On and Off; no node port of its own, so no widget of `form`.
+            const bool on = switchIsOn(input, e->document, values.value(input.key()));
+            rows << QVariantMap{{"key", input.key()}, {"node", QString()}, {"input", QString()}, {"note", off.value(input.key())},
+                                {"kind", "switch"}, {"label", input.label.isEmpty() ? input.key() : input.label}, {"value", on},
+                                {"changed", values.contains(input.key())}, {"section", input.section}};
+            continue;
+        }
         if (!inPopover(input) || input.targets.isEmpty())
             continue;
         const PortRef &target = input.targets.first();
-        QVariantMap row{{"key", input.key()}, {"node", target.node}, {"input", target.port}, {"note", QString()}};
+        QVariantMap row{{"key", input.key()}, {"node", target.node}, {"input", target.port}, {"note", QString()}, {"section", input.section}};
         if (input.choiceValues) {
             const QString word = values.value(input.key()).isString() && input.choices->contains(values.value(input.key()).toString())
                                      ? values.value(input.key()).toString() : input.defaultValue.toString();
@@ -720,8 +733,8 @@ void CanvasActions::syncForm() {
     const Document now = m_form->document();
     QJsonObject values = readSettings().value(e->id).toObject().value("values").toObject();
     for (const canvas::ActionInput &input : e->action->inputs) {
-        if (input.choiceValues || !inPopover(input) || input.targets.isEmpty())
-            continue;
+        if (isSwitch(input) || input.choiceValues || !inPopover(input) || input.targets.isEmpty())
+            continue; // a switch is remembered by setSwitch, whatever its targets hold
         const PortRef &target = input.targets.first();
         const auto node = now.graph.nodes.constFind(target.node);
         if (node == now.graph.nodes.constEnd())
@@ -763,6 +776,32 @@ bool CanvasActions::setChoice(const QString &id, const QString &key, const QStri
         values.remove(key);
     else
         values.insert(key, word);
+    if (values.isEmpty())
+        settings.remove("values");
+    else
+        settings.insert("values", values);
+    storeSettings(id, settings);
+    emit stateChanged();
+    return true;
+}
+
+bool CanvasActions::switchOf(const QString &id, const QString &key) const {
+    const Entry *e = entry(resolved(id));
+    const canvas::ActionInput *input = e && e->action ? e->action->input(key) : nullptr;
+    return input && isSwitch(*input) && switchIsOn(*input, e->document, settingsOf(id).value("values").toObject().value(key));
+}
+
+bool CanvasActions::setSwitch(const QString &id, const QString &key, bool on) {
+    const Entry *e = entry(resolved(id));
+    const canvas::ActionInput *input = e && e->action ? e->action->input(key) : nullptr;
+    if (!input || !isSwitch(*input))
+        return false;
+    QJsonObject settings = settingsOf(id);
+    QJsonObject values = settings.value("values").toObject();
+    if (switchIsOn(*input, e->document, QJsonValue::Undefined) == on) // what the action has anyway: nothing to remember
+        values.remove(key);
+    else
+        values.insert(key, on);
     if (values.isEmpty())
         settings.remove("values");
     else

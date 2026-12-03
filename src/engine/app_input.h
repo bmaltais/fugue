@@ -9,7 +9,7 @@
 // Pure: no state, no window, no file written. Nothing here changes what a run binds.
 //
 // Kinds (one vocabulary): image, mask, model, seed, choice, toggle, number, text. The CLI's `type` strings are a mapping of
-// these (cliTypeOf): image, mask, model, choice and number are the same, a seed is "number", a toggle is "boolean" (the port type), and text is the
+// these (cliTypeOf): image, mask, model, choice and number are the same, a seed is "number", a toggle is "boolean" (the port type) and a switch (stage, below) "toggle", and text is the
 // target's port type ("text"), or "any" when the input has no target spec.
 
 #include <QJsonValue>
@@ -45,6 +45,7 @@ struct AppInput {
     QJsonValue initial;                  // what a form starts on (a toggle's bool, a choice in force, a seed's number; Undefined for none)
     bool required = false;               // a run cannot do without it: a picture or mask with none, a prompt with no fallback
     bool advanced = false;               // section Advanced
+    bool stage = false;                  // a switch (isSwitch): on or off, its `bypass` nodes out of the run while off; kind is toggle
     bool optionalPicture = false;        // an optional image or mask: left empty it is left out of the run, its branch bypassed (#484)
     bool randomSeed = false;             // a seed the workflow leaves to the engine ({"auto": "random"})
 
@@ -59,7 +60,7 @@ struct AppInput {
     using ModelLookup = std::function<Result<QJsonObject>(const PortType &, const QString &)>;
     // The text of a `--input` value (already read from a file when it was `@<file>`) as the JSON value to bind: a picture or
     // mask is a path made absolute, which must name a file; a model is a handle as JSON, else a name `lookup` resolves; a
-    // number and a seed take a number (a seed also `auto` or `random`, the engine's own); a toggle takes true or false; a
+    // number and a seed take a number (a seed also `auto` or `random`, the engine's own); a toggle takes true or false (a switch also on or off); a
     // choice and text are as typed. Errors are `usage` (the text does not fit) or `file_not_found`.
     Result<QJsonValue> fromText(const QString &text, const ModelLookup &lookup = {}) const;
 };

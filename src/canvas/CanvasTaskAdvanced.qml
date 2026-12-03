@@ -30,6 +30,15 @@ Popup {
     readonly property real u: look.unit
     readonly property var form: actions ? actions.form : null
     readonly property bool changed: tick >= 0 && actions !== null && (current.id ?? "") !== "" && actions.hasAdvancedChanges(current.id)
+    // The sections a switch of the block heads that are off now (the switch is on unless remembered off): their other rows are dimmed, not hidden.
+    readonly property var offSections: {
+        const out = []
+        if (tick >= 0 && actions)
+            for (const row of rows)
+                if (row.kind === "switch" && (row.section ?? "") !== "" && row.section.toLowerCase() !== "advanced" && !actions.switchOf(current.id ?? "", row.key))
+                    out.push(row.section)
+        return out
+    }
     readonly property bool hasSeed: current.hasSeed === true && current.makesSelection !== true // a selection is made one at a time
 
     parent: Overlay.overlay
@@ -108,14 +117,22 @@ Popup {
             delegate: Item {
                 id: entry
                 required property var modelData
-                readonly property bool isChoice: modelData.kind === "choice"
+                // A switch (spec 4.9) is a choice of the words On and Off: a stage that is on, or taken out of the run.
+                readonly property bool isSwitch: modelData.kind === "switch"
+                readonly property bool isChoice: modelData.kind === "choice" || isSwitch
+                readonly property var words: isSwitch ? [qsTr("On"), qsTr("Off")] : (modelData.kind === "choice" ? modelData.choices : [])
+                // The other rows of a section whose switch is off.
+                opacity: !isSwitch && (modelData.section ?? "") !== "" && pop.offSections.includes(modelData.section) ? 0.45 : 1
                 objectName: "canvasTaskAdvancedRow-" + modelData.key
                 Layout.fillWidth: true
-                Layout.preferredHeight: 7 * pop.u
+                Layout.preferredHeight: isSwitch && pop.tick >= 0 && !pop.actions.switchOf(pop.current.id, modelData.key) && (modelData.note ?? "") !== "" ? 11 * pop.u : 7 * pop.u
                 // A choice's words, a segmented row; the one chosen is the quiet marking.
                 Row {
                     visible: entry.isChoice
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 7 * pop.u // a switch's note goes under it
                     spacing: pop.u
                     Text {
                         objectName: "canvasTaskAdvancedLabel-" + entry.modelData.key
@@ -130,45 +147,70 @@ Popup {
                         text: entry.modelData.label
                     }
                     Repeater {
-                        model: entry.isChoice ? entry.modelData.choices : []
+                        model: entry.words
                         delegate: ViewButton {
                             id: word
                             required property string modelData
-                            objectName: "canvasTaskAdvancedChoice-" + entry.modelData.key + "-" + modelData
+                            required property int index
+                            objectName: "canvasTaskAdvancedChoice-" + entry.modelData.key + "-" + (entry.isSwitch ? (index === 0 ? "on" : "off") : modelData)
                             look: pop.look
                             text: modelData
-                            current: pop.tick >= 0 && pop.actions.choiceOf(pop.current.id, entry.modelData.key) === modelData
+                            current: pop.tick >= 0 && (entry.isSwitch ? pop.actions.switchOf(pop.current.id, entry.modelData.key) === (index === 0)
+                                                                      : pop.actions.choiceOf(pop.current.id, entry.modelData.key) === modelData)
                             checkable: true
                             accented: false
-                            onTapped: { pop.actions.setChoice(pop.current.id, entry.modelData.key, modelData); pop.tick++ }
+                            onTapped: {
+                                if (entry.isSwitch)
+                                    pop.actions.setSwitch(pop.current.id, entry.modelData.key, index === 0)
+                                else
+                                    pop.actions.setChoice(pop.current.id, entry.modelData.key, modelData)
+                                pop.tick++
+                            }
                         }
                     }
                 }
+                // What goes on in place of the stage while the switch is off.
+                Text {
+                    objectName: "canvasTaskAdvancedOff-" + entry.modelData.key
+                    visible: entry.isSwitch && pop.tick >= 0 && !pop.actions.switchOf(pop.current.id, entry.modelData.key) && (entry.modelData.note ?? "") !== ""
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    horizontalAlignment: Text.AlignLeft
+                    elide: Text.ElideRight
+                    color: pop.look.label
+                    font.pixelSize: pop.look.labelSize
+                    textFormat: Text.PlainText
+                    text: entry.modelData.note ?? ""
+                }
                 // Anything else: the Graph's widget over the form, its label drawn over the well's start part (its left; right to left the widget mirrors) as a node face does.
-                Item {
+                Loader {
+                    active: !entry.isSwitch // a switch has no node port to draw a widget on
                     visible: !entry.isChoice
                     anchors.fill: parent
-                    InputWidget {
-                        objectName: "canvasTaskAdvancedWidget-" + entry.modelData.key
-                        anchors.fill: parent
-                        edits: pop.form ? pop.form.widgets : null
-                        nodeId: entry.modelData.node
-                        port: pop.form && edits && edits.graphRevision >= 0 ? pop.form.inputPort(entry.modelData.node, entry.modelData.input) : ({})
-                        look: pop.look
-                    }
-                    Text {
-                        objectName: "canvasTaskAdvancedLabel-" + entry.modelData.key
-                        anchors.left: parent.left // over the well's start part: its right right to left, where the widget's value is at the left
-                        anchors.leftMargin: 2 * pop.u
-                        width: parent.width * 0.45 - 3 * pop.u
-                        height: parent.height
-                        horizontalAlignment: Text.AlignLeft
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                        color: pop.look.label
-                        font.pixelSize: pop.look.labelSize
-                        text: entry.modelData.label
-                        textFormat: Text.PlainText
+                    sourceComponent: Item {
+                        InputWidget {
+                            objectName: "canvasTaskAdvancedWidget-" + entry.modelData.key
+                            anchors.fill: parent
+                            edits: pop.form ? pop.form.widgets : null
+                            nodeId: entry.modelData.node
+                            port: pop.form && edits && edits.graphRevision >= 0 ? pop.form.inputPort(entry.modelData.node, entry.modelData.input) : ({})
+                            look: pop.look
+                        }
+                        Text {
+                            objectName: "canvasTaskAdvancedLabel-" + entry.modelData.key
+                            anchors.left: parent.left // over the well's start part: its right right to left, where the widget's value is at the left
+                            anchors.leftMargin: 2 * pop.u
+                            width: parent.width * 0.45 - 3 * pop.u
+                            height: parent.height
+                            horizontalAlignment: Text.AlignLeft
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            color: pop.look.label
+                            font.pixelSize: pop.look.labelSize
+                            text: entry.modelData.label
+                            textFormat: Text.PlainText
+                        }
                     }
                 }
             }
