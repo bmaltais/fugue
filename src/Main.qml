@@ -353,7 +353,28 @@ ApplicationWindow {
     Connections {
         target: App.workspace
         function onChanged() { win.syncAppAreas() }
-        function onActiveChanged() { win.syncAppAreas() }
+        function onActiveChanged() {
+            win.syncAppAreas()
+            win.focusActiveArea()
+        }
+    }
+    // An area made active by a command (a split, a view switched) takes the keys from the area that had them, as a press does: the
+    // keys left in the Graph would make its area the active one again when they come back to it (a menu closing), and the window's
+    // Edit > Undo, which follows the active area, would then act on the Graph. Keys in a panel or a dialog stay where they are.
+    function focusActiveArea() {
+        if (!areaHost || !App.workspace)
+            return
+        const view = areas.viewOf(App.workspace.active)
+        if (!view)
+            return
+        let inHost = false
+        for (let at = win.activeFocusItem; at; at = at.parent) {
+            if (at === view)
+                return
+            inHost = inHost || at === areaHost
+        }
+        if (inHost)
+            view.forceActiveFocus()
     }
     // The key, the left bar and the builder ask the App view for one view or the other; in a split the areas do it.
     Connections {

@@ -410,6 +410,10 @@ Item {
     readonly property bool maskSelected: !selectionLayer.empty
     // Undo and Redo go to the selection: Quick Mask is on, the lasso is the tool, or the selection just changed.
     readonly property bool selectionUndoes: quickMask || ((lassoing || selectionLast) && (selectionLayer.canUndo || selectionLayer.canRedo))
+    // Else they go to the canvas's own history while a layer mask is painted, or while the view follows no Region node (free mode): then
+    // nothing of this view is in the document, and its top step is one nobody here sees (a layer hidden is what Undo takes back). The
+    // target is read too: the view follows it a pass later (the delayed Binding below).
+    readonly property bool canvasUndoes: paintsMask || (canvasData.followNode === "" && followTarget === "")
     // What Deselect can clear now: the free rectangle, the node's area (when its numbers are not linked or compared), the painted selection.
     readonly property bool deselectable: (rectSelected && (!regionValid || regionEditable)) || maskSelected
     // Escape clears the selection when nothing else wants it: no drag, no run of the task bar or the Graph.
@@ -536,8 +540,8 @@ Item {
         case "canvas-view.duplicate-layer": return {enabled: canvasData.layersEditable && chosenRows.length > 0}
         case "canvas-view.delete-layer": return {enabled: canvasData.layersEditable && chosenRows.length > 0 && !layersPanel.lockedIn(layersPanel.chosen)}
         case "canvas-view.layer-properties": return {enabled: canvasData.layersEditable && layersPanel.current !== null}
-        case "canvas-view.undo": return {enabled: !selectionUndoes || selectionLayer.canUndo}
-        case "canvas-view.redo": return {enabled: !selectionUndoes || selectionLayer.canRedo}
+        case "canvas-view.undo": return {enabled: selectionUndoes ? selectionLayer.canUndo : !canvasUndoes || canvasData.canUndo || canvasData.maskPending}
+        case "canvas-view.redo": return {enabled: selectionUndoes ? selectionLayer.canRedo : !canvasUndoes || canvasData.canRedo}
         // The keys the view handles by hand are shown as text (they are not bound twice).
         case "canvas-view.fit": return {enabled: shows, keys: ["Home"]}
         case "canvas-view.actual-size": return {enabled: shows, keys: ["1"]}
@@ -621,7 +625,8 @@ Item {
         case "canvas-view.mask-overlay": if (compareOn) pictureView.flip(); else if (quickMask) selectionOverlay = !selectionOverlay; else maskOverlay = !maskOverlay; break
         case "canvas-view.mask-alone": maskAlone = !maskAlone; break
         case "canvas-view.mask-invert": if (selectionPainted) selectionLayer.invert(); else canvasData.invertMask(); break
-        // Undo follows what is being done: a Quick Mask stroke, a layer mask's revision, else the document's (the region).
+        // Undo follows what is being done: a Quick Mask stroke, a layer mask's revision, the canvas's own step with no Region node
+        // followed, else the document's (the region).
         case "canvas-view.new": newCanvas(); break
         case "canvas-view.open": chooseCanvas(); break
         case "canvas-view.import": importPicture(); break
@@ -676,12 +681,12 @@ Item {
         case "canvas-view.clear-guides": guidesData.clearGuides(); break
         case "canvas-view.undo":
             if (selectionUndoes) selectionLayer.undo()
-            else if (paintsMask || canvasData.maskPending) canvasData.undo()
+            else if (canvasUndoes || canvasData.maskPending) canvasData.undo()
             else App.canvasModel.undo() // the document's, whatever the window's body is: the region is on screen here
             break
         case "canvas-view.redo":
             if (selectionUndoes) selectionLayer.redo()
-            else if (paintsMask) canvasData.redo()
+            else if (canvasUndoes) canvasData.redo()
             else App.canvasModel.redo()
             break
         }

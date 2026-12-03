@@ -456,6 +456,42 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A Canvas area that follows no Region node has nothing in the document: the window's Edit > Undo takes back its own last change (a
+    // layer hidden), and the Graph's step under it stays (the review of the menus, 2026-12-02: it took a node nobody saw).
+    void theWindowsEditUndoTakesBackAFreeCanvasAreasOwnChange() {
+        App app(load(blank));
+        QVERIFY(app.open());
+        QVERIFY(!app.model.addNode("fugue/text", 0, 0).isEmpty());
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        QVERIFY(app.commands.trigger("area.split-column"));
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
+        QObject *backend = area->property("view").value<QObject *>()->property("backend").value<QObject *>();
+        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
+        QCOMPARE(backend->property("followNode").toString(), QString());
+        // The split gives the new area the keys too: they come back to it when a menu closes, so it stays the active one.
+        QCOMPARE(app.workspace.active(), app.workspace.canvasArea());
+        QTRY_VERIFY(area->hasActiveFocus());
+        const auto shown = [backend] { return backend->property("layers").toList().at(0).toMap().value("visible").toBool(); };
+        QTRY_VERIFY(shown());
+        QVERIFY(QMetaObject::invokeMethod(backend, "setVisible", Q_ARG(QVariantList, QVariantList{0}), Q_ARG(bool, false)));
+        QTRY_VERIFY(!shown());
+        const auto choose = [&app](const char *row) {
+            QTest::keyClick(app.window, 'E', Qt::AltModifier);
+            QTRY_VERIFY(find(app.window, row) && find(app.window, row)->isEnabled());
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, row)));
+        };
+        choose("menuItem-edit.undo");
+        QTRY_VERIFY(shown());
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        choose("menuItem-edit.redo"); // hides it again; the Graph is untouched
+        QTRY_VERIFY(!shown());
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        choose("menuItem-edit.undo"); // the shared canvas as the other tests found it
+        QTRY_VERIFY(shown());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void aCanvasAreaFollowsTheSelectedRegionAndKeepsItsCanvas() {
         App app(load(withRegion(m_canvas)));
         QVERIFY(app.open());

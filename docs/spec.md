@@ -4582,7 +4582,7 @@ and the `?` overlay marks each one.
 | `canvas-view.quick-mask` | Quick Mask: any brush paints the selection, and the whole selection shows as the red overlay, on whenever Q is turned on (`\` hides it) | Q | added (Photoshop's key) |
 | `canvas-view.add-mask` | Add a layer mask to the selected layer (one revision; the brush takes it) | Ctrl+Shift+M | added |
 | `canvas-view.mask-overlay`, `canvas-view.mask-alone`, `canvas-view.mask-invert` | Show or hide the overlay of the mask; show the mask (or the painted selection) alone, white on black, while a brush has it (#511); invert the mask or the selection | `\`, Alt+`\`, Ctrl+I | added (Photoshop's keys) |
-| `canvas-view.undo`, `canvas-view.redo` | Undo, redo in the Canvas view: a Quick Mask stroke in Quick Mask, a lasso or a selection from a layer while the lasso is the tool or right after it changed, the canvas while a layer mask is painted, else the document's (the region) | Ctrl+Z; Ctrl+Shift+Z, Ctrl+Y | added |
+| `canvas-view.undo`, `canvas-view.redo` | Undo, redo in the Canvas view: a Quick Mask stroke in Quick Mask, a lasso or a selection from a layer while the lasso is the tool or right after it changed, the canvas while a layer mask is painted or while the view follows no Region node (then nothing of it is in the document: a layer hidden is what comes back), else the document's (the region) | Ctrl+Z; Ctrl+Shift+Z, Ctrl+Y | added |
 | `canvas-view.select-all`, `canvas-view.deselect`, `canvas-view.invert-selection` | Select all, Deselect (the free rectangle, the Region node's area set to 0, 0, 0, 0 as one undo step, the painted selection; Escape does it too when nothing is dragging or running), Inverse of the painted selection (#232) | Ctrl+A, Ctrl+D (Escape), Ctrl+Shift+I | Ctrl+A added: the view's own, over the Graph's select all |
 | `canvas-view.selection-expand`, `.selection-contract`, `.selection-feather`, `.selection-border`, `.selection-smooth`, `.selection-transform` | Select > Modify (each asks one pixel amount) and Transform selection (scale %, rotate, move): on the painted selection, or on the rectangle painted into it first; one step of the selection's undo (#251) | none | added |
 | `canvas-view.new`, `.open`, `.import`, `.export`, `.rename`, `.duplicate`, `.clear`, `.delete`, `.close` | The Canvas view's File menu: a canvas made, chosen, imported, exported (.png, .jpg, .webp, .ora), renamed, copied with its history, emptied (one undoable step), deleted for good, closed (#232) | none | added |
@@ -4684,7 +4684,8 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
   a view type's header holds is `menus::viewMenus`. A command is listed once in a menu, and not at two levels of one tree (App view
   and Node library are also in a header beside the window's, as a view's own way to the same act). **Edit > Undo and Redo of the window
   follow the active area** (2026-12-02): over a Canvas area they run the Canvas view's own step (`canvas-view.undo`), else the
-  Graph's; a key still goes to the view under the pointer. A menu row shows the **first key** of its command, the standard one
+  Graph's; a key still goes to the view under the pointer. An area made active by a command (a split, a view switched) also takes
+  the keys from the area that had them, as a press does, so a menu closing does not hand the active area back to the Graph. A menu row shows the **first key** of its command, the standard one
   (Ctrl+Q, Ctrl+Shift+Z, Ctrl+= and Ctrl+-); the others stay bound. The Graph's header is also above the graph while the window has
   one area; in a header too narrow for the titles they fold into one Menu button. Only the window bar's menus have Alt letters (F,
   E, R, W, H) and **access keys on their rows** (a letter of each name, picked from the name in the language shown, underlined; a
@@ -5024,7 +5025,7 @@ and the window keeps its item budget.
   areas of a split. The Apps and Templates windows are dialogs over the body and never change it. What acts on the graph or the app asks it whether that is on screen: the `canvas` context (so a covered graph takes no
   key), Run and Run first (off under No app yet), Run to and from here, Paste, undo and redo (any step where the Graph or a
   Canvas area shows; on the App page, No app yet and a split with neither, only a step that changes the `app` block and nothing else; the
-  Canvas view's own undo works over every body and takes back whatever step is on top), a node, a model or a picture sent from a panel and a dropped picture (No app yet goes
+  Canvas view's own undo works over every body and takes back whatever step is on top, or the canvas's own when the view follows no Region node), a node, a model or a picture sent from a panel and a dropped picture (No app yet goes
   and the graph is shown first, laid out, and the node lands in the middle of its view), the app builder (it opens
   over the tab's own view, its pick and Show node bring the graph, and it comes back from the pick over the view it came from), Escape
   (`view.back`), the panels and the bar. **A drop** is aimed only where the graph is seen under the pointer: else no node is under it, so a
