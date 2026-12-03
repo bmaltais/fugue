@@ -128,7 +128,7 @@ private slots:
         QQuickStyle::setStyle("Material");
         QFile view(dir.filePath("TestView.qml"));
         QVERIFY(view.open(QIODevice::WriteOnly));
-        view.write("import QtQuick\nRectangle { objectName: \"testView\"; color: \"#c04040\" }\n");
+        view.write("import QtQuick\nRectangle { objectName: \"testView\"; color: \"#c04040\"; function answer() { return 42 } }\n");
         view.close();
         views.add({"test", "Test", "box", QUrl::fromLocalFile(view.fileName()), QSizeF(100, 50),
                    ViewRegistry::Multiplicity::Many});
@@ -235,6 +235,10 @@ private slots:
         QVERIFY(!unknown);
         QCOMPARE(viewOf(2), test.data());
         QCOMPARE(geometry(test), QRectF(480, 0, 320, 600));
+        // The node that made it is gone; the view still runs its functions (a Canvas area's header menus call its view).
+        QVariant answer;
+        QVERIFY(QMetaObject::invokeMethod(test.data(), "answer", Q_RETURN_ARG(QVariant, answer)));
+        QCOMPARE(answer.toInt(), 42);
         // Area 2 showing another view is another view.
         window->setProperty("tree", branch("row", {{0.6, leaf(1, "graph")}, {0.4, leaf(2, "storyboard")}}));
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
