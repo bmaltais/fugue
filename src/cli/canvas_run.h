@@ -24,7 +24,7 @@ bool stopRequested();
 // `allowRemote` is allowRemoteFingerprints() of `--allow-remote`; `settings` are the compile's `--to` and `--provider`; `alsoRead` are files the run may read besides the file roots.
 // A service whose monthly budget the run would pass is refused with budget_exceeded (budget_unpriced when a node cannot be priced) unless it
 // is in `overBudget` (`--over-budget`, #403 part 4); a warning for one it takes near its budget goes to the log. `way` is how the refusal says to
-// go past it: the flag (`BudgetWay::Flag`, the commands that take it: `app run`, a sweep) or Settings alone (`canvas act`, `canvas batch`).
+// go past it: the flag (`BudgetWay::Flag`, the commands that take it: `app run`, a sweep, `canvas act`) or Settings alone (`canvas batch`).
 // `host` is download on run for a run placed on a paired host (`canvas act --fetch-missing`, spec 8.3): nothing is fetched unless it says so.
 struct HostOptions {
     bool available = false;     // the command takes these flags: a refusal for a host that lacks models names them

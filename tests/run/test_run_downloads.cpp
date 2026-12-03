@@ -1151,6 +1151,48 @@ private slots:
         QCOMPARE(notes.first().code, QStringLiteral("model_other_size_on_host"));
         QVERIFY2(notes.first().message.contains("its size differs"), qPrintable(notes.first().message));
     }
+
+    // A look (`canvas places`, #847): the run's own plan for the host, and nothing the run would do with it: no hash asked of the host, no
+    // note, no replacement, nothing kept, nothing refused. The plan says what the run then asks: a file of the same name and another size.
+    void aLookIsTheRunsPlanAndDoesNothing() {
+        QTemporaryDir home;
+        cli::Context context;
+        context.log = [](const QString &) {};
+        ProviderInstance gx;
+        gx.name = QStringLiteral("gx10");
+        HostModelList list = listOf(QStringLiteral("diffusion_models/a.safetensors"), 100);
+        HostModelCache kept(home.filePath("host_models"));
+        QMap<QString, QStringList> asked;
+        cli::FetchMissing options;
+        options.offered = true;
+        options.allowed = true;
+        options.hostModels = &kept;
+        options.askToHash = [&](const QMap<QString, QStringList> &names) { asked = names; };
+        options.sourceLookup = [&list](const Registry *, const QJsonArray &) {
+            SourceLookup lookup = lookupOf({known("a.safetensors", 100, kHub + "a.safetensors", kHash)});
+            lookup.hostFile = [&list](const QString &, const QJsonObject &handle, qint64 size) -> std::optional<HostFileMatch> { return list.match(handle, size); };
+            return lookup;
+        };
+        Uses replacements;
+        options.replacements = &replacements;
+        Errors notes;
+        options.notes = &notes;
+        HostDownloadPlan plan;
+        options.planned = &plan;
+        const QList<HostModelNeed> lacking = {need(handleOf("a.safetensors", kHash))};
+        QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(plan.items.size(), 1);
+        QVERIFY(plan.items.first().present); // by name and size: the run reads it, nothing to get
+        QVERIFY(asked.isEmpty() && notes.isEmpty() && replacements.isEmpty() && kept.unverified(gx).isEmpty());
+        list = listOf(QStringLiteral("diffusion_models/a.safetensors"), 120);
+        QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(plan.items.size(), 1);
+        QVERIFY(plan.items.first().sameName && !plan.items.first().present); // the run asks about it (--use-host-files)
+        QVERIFY(plan.toFetch().isEmpty());
+        QVERIFY(asked.isEmpty() && notes.isEmpty() && replacements.isEmpty());
+        QVERIFY(cli::hostDownloadProblems({}, {gx}, context, options).isEmpty());
+        QVERIFY(plan.isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestRunDownloads)

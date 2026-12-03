@@ -182,6 +182,17 @@ static std::function<void(const QString &, int)> hashingOnStderr() {
 
 Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<ProviderInstance> &instances, Context &context,
                             const FetchMissing &fetchMissing) {
+    const auto sources = [&] {
+        SourceLookup lookup = fetchMissing.sourceLookup ? fetchMissing.sourceLookup(&context.registry, fetchMissing.documentModels)
+                                                        : defaultSourceLookup(&context.registry, fetchMissing.documentModels, nullptr, hashingOnStderr());
+        if (!fetchMissing.readers.isEmpty())
+            lookup.readers = fetchMissing.readers;
+        return lookup;
+    };
+    if (fetchMissing.planned) { // a look: the plan, before anything is said, kept, asked or moved
+        *fetchMissing.planned = lacking.isEmpty() ? HostDownloadPlan() : planHostDownloads(lacking, sources());
+        return {};
+    }
     HostModelCache &kept = fetchMissing.hostModels ? *fetchMissing.hostModels : HostModelCache::shared();
     // A warning of the run on its nodes (#814): in its output and its run.done when the caller takes them, else on the log.
     const auto note = [&](const QString &code, const QString &message, const QStringList &nodes) {
@@ -209,11 +220,7 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
     }
     if (lacking.isEmpty())
         return {};
-    SourceLookup lookup = fetchMissing.sourceLookup ? fetchMissing.sourceLookup(&context.registry, fetchMissing.documentModels)
-                                                    : defaultSourceLookup(&context.registry, fetchMissing.documentModels, nullptr, hashingOnStderr());
-    if (!fetchMissing.readers.isEmpty())
-        lookup.readers = fetchMissing.readers;
-    const HostDownloadPlan plan = planHostDownloads(lacking, lookup);
+    const HostDownloadPlan plan = planHostDownloads(lacking, sources());
     const QString hosts = plan.hosts().join(QLatin1String(", "));
     if (fetchMissing.replacements)
         *fetchMissing.replacements = plan.uses();

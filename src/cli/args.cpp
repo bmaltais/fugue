@@ -94,7 +94,7 @@ const QMap<QString, QMap<QString, Spec>> &table() {
           {"export", {1, 2, {"format", "quality", "scale", "size", "width", "height", "background", "prefix"}, {"layers", "history", "estimate", "lossless", "only-visible", "no-masks"}, canvasExport}},
           {"batch", {3, 3, {"format", "quality", "scale", "size", "width", "height", "background", "prompt", "seed"}, {"lossless", "keep", "use-on-disk", "no-use-on-disk"}, canvasBatch}},
           {"act", {0, 2, {"prompt", "seed", "count", "layer", "rect", "selection", "selection-out", "point", "box", "expand", "percent", "pixels", "ratio", "orientation", "margins", "set", "on", "provider", "allow-remote", "over-budget"}, {"wait", "list", "use-on-disk", "no-use-on-disk", "fetch-missing", "upload-missing", "use-host-files"}, canvasAct}},
-          {"places", {1, 1, {}, {}, canvasPlaces}},
+          {"places", {1, 1, {"set"}, {}, canvasPlaces}},
           {"actions", {0, 0, {}, {}, canvasActions}},
           {"log", {1, 1, {"limit"}, {}, canvasLog}},
           {"show", {1, 1, {}, {}, canvasShow}},
@@ -255,8 +255,9 @@ Result<Command> parseArguments(const QStringList &rawArgs) {
                                   : QStringLiteral("%1 to %2").arg(spec.minPositionals).arg(spec.maxPositionals))
                          .arg(command.positionals.size()));
 
-    // `canvas act` takes <input>=<value> as well (canvasAct checks its own).
-    for (const QString &set : command.name == "canvas.act" ? QStringList() : command.options.value("set")) {
+    // `canvas act` and `canvas places` take <input>=<value> as well (canvas_act.cpp setValues checks theirs).
+    const bool actionSets = command.name == "canvas.act" || command.name == "canvas.places";
+    for (const QString &set : actionSets ? QStringList() : command.options.value("set")) {
         // <node>.<input>=<value>
         const int dot = set.indexOf('.');
         const int equals = set.indexOf('=');

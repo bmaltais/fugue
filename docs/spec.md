@@ -1968,7 +1968,7 @@ A provider instance is a configured use of a provider module, stored in
   pod. `fugue run <file> --on <name|local|auto>` replaces it for one run, and so does `fugue canvas act <canvas> <action> --on <name|local|auto>`
   (#847: the PhotoCraft panel's Run on; with `--provider`, `--fetch-missing`, `--allow-remote` and `--over-budget` as `run` takes them; placed on a host the models it
   reads are the host's, not this computer's files). `fugue canvas places <action>` lists where an action can run: the same targets as the window's Run on, whether each
-  answers, the models it lacks and can get itself, and what it would cost there with the month's budget. Readiness follows it
+  answers, the models the run lacks there and which `--fetch-missing` gets (the run's own check, as a look that moves nothing), with `--set` the values the run binds (`--set model=<file>`), and what it would cost there with the month's budget. Readiness follows it
   ([6.6](#66-installing)). Only the nodes the target can run follow it (the target is a configured,
   enabled instance that is not known to lack the node's capability): the others stay on Automatic.
 - **Download on run (owner request, 2026-11-28).** A run placed on a host (Run on, or a node's pin) that lacks models it reads is not refused when

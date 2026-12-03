@@ -141,9 +141,27 @@ private slots:
         QCOMPARE(pod.value("state").toString(), QString("not_running"));
         QVERIFY(pod.value("billed").toBool());
         QVERIFY2(pod.value("reason").toString().contains("pod"), qPrintable(pod.value("reason").toString()));
+        // A pod is off this computer as the run's consent check judges it: the panel asks before a run sends the picture there.
+        QVERIFY(pod.value("off_machine").toBool());
+        QVERIFY(!pod.value("allowed").toBool());
+        QVERIFY(!listed.place("local").contains("off_machine"));
         QCOMPARE(listed.place("local").value("state").toString(), QString("ready"));
         // An action that is not there is named back with the ones that are.
         QCOMPARE(fugue({"canvas", "places", "nowhere", "--json"}).errorCode(), QString("file_not_found"));
+    }
+
+    // `--set` is `canvas act`'s, read by the same code: the panel sends the Model chooser's file as `--set model=<name>` so each place speaks of the model
+    // that will run. A name Fugue does not list is refused with the names it does, as the run refuses it; an input the action has not, likewise.
+    void theValuesOfTheRunAreReadAsCanvasActReadsThem() {
+        installProviders(QString());
+        const Outcome unknown = fugue({"canvas", "places", "generative-fill", "--set", "model=not-a-model.gguf", "--json"});
+        QCOMPARE(unknown.errorCode(), QString("usage"));
+        QVERIFY2(unknown.error().value("message").toString().contains("not-a-model.gguf"), unknown.out.constData());
+        const Outcome noInput = fugue({"canvas", "places", "generative-fill", "--set", "nope=1", "--json"});
+        QCOMPARE(noInput.errorCode(), QString("usage"));
+        QVERIFY(noInput.error().value("valid").toArray().contains(QJsonValue("model")));
+        const Outcome noNode = fugue({"canvas", "places", "generative-fill", "--set", "nowhere.steps=2", "--json"});
+        QCOMPARE(noNode.errorCode(), QString("usage"));
     }
 
     // A cloud service that can run every provider node of the action is a place (it is pinned with --provider), with what the run would cost there and
