@@ -1,6 +1,7 @@
 #include "canvas/action_models.h"
 
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -43,6 +44,13 @@ std::optional<ModelInput> modelInputOf(const Action &action, const Document &doc
     return ModelInput{type, handle};
 }
 
+// A base model (flux-2-klein-base-4b) shares its distilled model's family and shapes, but the action runs the distilled
+// model's few steps and guidance: a base model is offered only for an action whose own model is a base one.
+static bool isBase(const QString &name) {
+    static const QRegularExpression word(QStringLiteral("(^|[-_. ])base([-_. ]|$)"), QRegularExpression::CaseInsensitiveOption);
+    return word.match(QFileInfo(name).fileName()).hasMatch();
+}
+
 QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, FileHashes &hashes, const ModelCatalog &catalog) {
     QVariantList rows;
     const std::optional<PortType> portType = PortType::parse(input.type);
@@ -51,6 +59,7 @@ QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, 
     const QString family = modelFamily(input.type, input.name());
     if (family.isEmpty())
         return rows;
+    const bool base = isBase(input.name());
     QList<ModelFile> files = library.list(*portType);
     std::sort(files.begin(), files.end(), [](const ModelFile &a, const ModelFile &b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
 
@@ -64,7 +73,7 @@ QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, 
                             {"note", QString()},
                             {"id", QString()}});
     for (const ModelFile &file : std::as_const(files)) {
-        if (sameFile(file.name, input.name()) || modelFamily(input.type, QFileInfo(file.path).fileName()) != family)
+        if (sameFile(file.name, input.name()) || modelFamily(input.type, QFileInfo(file.path).fileName()) != family || isBase(file.name) != base)
             continue;
         rows.append(QVariantMap{{"value", file.name},
                                 {"title", modelDisplayName(file.name)},
@@ -75,7 +84,7 @@ QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, 
                                 {"id", QString()}});
     }
     for (const CatalogModel &model : catalog.missing(input.type, library, *portType, hashes)) {
-        if (sameFile(model.file, input.name()) || modelFamily(input.type, model.file) != family)
+        if (sameFile(model.file, input.name()) || modelFamily(input.type, model.file) != family || isBase(model.file) != base)
             continue;
         rows.append(QVariantMap{{"value", model.file},
                                 {"title", model.title},

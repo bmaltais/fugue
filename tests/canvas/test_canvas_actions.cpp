@@ -1026,13 +1026,15 @@ private slots:
     }
 
     // The PhotoCraft panel's Model chooser (#847): the action's own model, the files of its family that are here, the catalog's of that family
-    // that are not. A model of another family needs another text encoder: it is not offered. Nothing is offered for an action with no Model.
+    // that are not. A model of another family needs another text encoder: it is not offered, nor a base model for an action whose own model is
+    // distilled (its few steps and guidance 1 would give a base model poor results). Nothing is offered for an action with no Model.
     void theModelChoicesAreTheFamilyOfTheActionsOwnModelHereAndInTheCatalog() {
         const QString folder = dataDir() + "/models/";
         writeModel(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors", 1);
         writeModel(folder + "diffusion_models/flux-2-klein-4b-Q4_K_M.gguf", 2);
         writeModel(folder + "diffusion_models/flux-2-klein-9b-Q8_0.gguf", 3); // another family
         writeModel(folder + "diffusion_models/my-merge.safetensors", 4);      // no family the table names
+        writeModel(folder + "diffusion_models/flux-2-klein-base-4b-fp8.safetensors", 5); // the base of a distilled action: not offered
         writeKleinCatalog();
         Rig r;
         r.addTemplate("model-fill", modelFillWithModelInput());
