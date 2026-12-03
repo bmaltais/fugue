@@ -345,10 +345,19 @@ ApplicationWindow {
             appPageItem = null
         }
     }
-    // What the body needs of the areas (#450): whether the window is split, whether its active area shows the App, and whether none shows the Graph.
+    // A Canvas area follows a Region node, so the document's steps show there with the Graph hidden (apps/window_view.h, stepsOnScreen);
+    // read again as the views change and as each starts or stops following.
+    readonly property bool regionShown: {
+        const shown = []
+        areas.shownViews(shown)
+        return shown.some(view => view.followsRegion === true)
+    }
+    onRegionShownChanged: syncAppAreas()
+    // What the body needs of the areas (#450): whether the window is split, whether its active area shows the App, whether none shows the
+    // Graph, and whether a Canvas area follows a Region node.
     function syncAppAreas() {
         App.windowView.setAreas(areaHost !== null, App.workspace ? App.workspace.viewOf(App.workspace.active) === "app" : false,
-                                App.workspace !== null && App.workspace.graphArea === 0, App.workspace !== null && App.workspace.canvasArea > 0)
+                                App.workspace !== null && App.workspace.graphArea === 0, win.regionShown)
     }
     Connections {
         target: App.workspace

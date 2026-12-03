@@ -55,7 +55,11 @@ class TestCanvasViewModel : public QObject {
     canvas::CanvasStore store() const { return canvas::CanvasStore(m_dir.filePath("store")); }
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // The session's store (a view given no store) is the test's own.
+        qputenv("XDG_DATA_HOME", m_dir.filePath("data").toUtf8());
+    }
 
     void init() {
         QDir(m_dir.filePath("store")).removeRecursively();
@@ -233,6 +237,17 @@ private slots:
         const int before = view.canvases().size();
         QVERIFY(store().create("Second", m_base, "new"));
         QTRY_COMPARE_WITH_TIMEOUT(view.canvases().size(), before + 1, 3000);
+    }
+
+    // A view given nothing (a new Canvas area: the session's store, no canvas) hears of a canvas made elsewhere, so its
+    // "No canvases yet" gives way.
+    void aViewGivenNothingHearsOfACanvasMadeElsewhere() {
+        CanvasViewModel view;
+        QSignalSpy told(&view, &CanvasHistory::storeChanged);
+        QCOMPARE(view.canvases().size(), 0);
+        QVERIFY(canvas::CanvasStore::forSession().create("Elsewhere", m_base, "new"));
+        QTRY_VERIFY_WITH_TIMEOUT(told.size() > 0, 3000);
+        QCOMPARE(view.canvases().size(), 1);
     }
 
     // A candidate a run adds is added the way the command line adds one (addRevision from the head, no head move).

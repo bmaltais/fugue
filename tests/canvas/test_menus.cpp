@@ -123,6 +123,14 @@ QQuickItem *rowAt(QObject *menu, int index) {
 void openGraphMenu(App &app, const char *title) {
     QQuickItem *button = nullptr;
     QTRY_VERIFY_WITH_TIMEOUT((button = find(app.window, QStringLiteral("graphMenuTitle-") + title)), 5000);
+    // A click lands where the title is now: wait until a header still moving (bars coming back after Focus mode) has stopped.
+    QPointF last = button->mapToScene(QPointF());
+    for (int still = 0, spins = 0; still < 3 && spins < 100; ++spins) {
+        QTest::qWait(10);
+        const QPointF now = button->mapToScene(QPointF());
+        still = now == last ? still + 1 : 0;
+        last = now;
+    }
     QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(button));
     QTRY_VERIFY(isOpen(app.window, "graphMenuDropdown"));
 }

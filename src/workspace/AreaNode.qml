@@ -157,6 +157,25 @@ QtObject {
         adopted = false
         viewKey = ""
     }
+    // A view of type `type` for area `id`, made here, in the root's context: a reshape keeps a view and destroys the node
+    // that made it, and a view made in that node's context could no longer run a function of its own.
+    function createView(type: string, id: int, state: var): Item {
+        let component = null
+        if (registry && registry.contains(type)) {
+            component = Qt.createComponent(registry.component(type))
+            if (component.status === Component.Error) {
+                console.warn(component.errorString())
+                component = null
+            }
+        }
+        if (!component)
+            return placeholder.createObject(host, {viewType: type}) as Item
+        const made = component.createObject(host, {areaId: id, areaState: state}) as Item
+        const areaView = made as AreaView
+        if (areaView)
+            areaView.areaStateEdited.connect(edited => controller?.setAreaState(id, edited))
+        return made
+    }
     // These read `node` itself: the bindings above may not have caught up with it inside onNodeChanged.
     function makeView() {
         const type = node.view
@@ -169,24 +188,7 @@ QtObject {
             const key = id + ":" + type
             const pool = topNode().spare
             const kept = pool ? pool[key] ?? null : null
-            if (kept) {
-                view = kept
-            } else {
-                let component = null
-                if (registry && registry.contains(type)) {
-                    component = Qt.createComponent(registry.component(type))
-                    if (component.status === Component.Error) {
-                        console.warn(component.errorString())
-                        component = null
-                    }
-                }
-                view = component ? component.createObject(host, {areaId: id, areaState: node.state?.[type] ?? {}}) as Item
-                                 : placeholder.createObject(host, {viewType: type}) as Item
-                const made = view as AreaView
-                const root = topNode()
-                if (made)
-                    made.areaStateEdited.connect(state => root.controller?.setAreaState(id, state))
-            }
+            view = kept ?? topNode().createView(type, id, node.state?.[type] ?? {})
             viewKey = key
         }
         if (host && header)
