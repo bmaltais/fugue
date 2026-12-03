@@ -341,8 +341,9 @@ Tokens tokens(const QHash<QString, QColor> &colors, bool light) {
 
 RoleTokens roleTokens(const Tokens &t, const QColor &role, const QColor &text, bool light) {
     RoleTokens r;
-    r.frame = mix(t.canvas, role, light ? .12 : .10);
-    r.frameEdge = mix(t.canvas, role, .35);
+    // A light canvas shows a tint far more than a dark one, so its fill and edge are softer.
+    r.frame = mix(t.canvas, role, light ? .07 : .10);
+    r.frameEdge = mix(t.canvas, role, light ? .28 : .35);
     for (const double k : {.5, .6, .7, .8, .9, 1.0}) {
         r.frameTitle = mix(role, text, k);
         if (contrast(r.frameTitle, r.frame) >= 4.5)

@@ -146,8 +146,8 @@ private slots:
         QVERIFY(std::abs(t.scrim.alphaF() - 0.22) < 0.01);
 
         const look::RoleTokens blue = look::roleTokens(t, flexokiLight.value("blue"), flexokiLight.value("foreground"), true);
-        COMPARE_COLOR(blue.frame, "#dbe0de");
-        COMPARE_COLOR(blue.frameEdge, "#aabed0");
+        COMPARE_COLOR(blue.frame, "#e5e7e1");
+        COMPARE_COLOR(blue.frameEdge, "#b9c8d4");
         COMPARE_COLOR(blue.frameTitle, "#18375a");
         COMPARE_COLOR(blue.tint, "#d6dde3");
     }
