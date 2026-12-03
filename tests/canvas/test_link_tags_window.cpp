@@ -83,10 +83,13 @@ private slots:
     void cleanupTestCase() { m_app.reset(); }
     void init() {
         settle(true);
-        QTest::mouseMove(app().window, app().screen(900, 700)); // the pointer on nothing
+        QTest::mouseMove(app().window, app().screen(850, 600)); // the pointer on nothing
         QTRY_COMPARE(count(wires()), 7);
     }
-    void cleanup() { QVERIFY2(app().warnings.isEmpty(), qPrintable(app().warnings.join('\n'))); }
+    void cleanup() {
+        if (m_app) // the pictures test took it down
+            QVERIFY2(app().warnings.isEmpty(), qPrintable(app().warnings.join('\n')));
+    }
 
     void aTaggedLinkDrawsNoLongWireAtRestOnlyStubsAndTitles() {
         QCOMPARE(visibleWires(), 1); // six tagged links draw no long path: only the plain wire into Refine
