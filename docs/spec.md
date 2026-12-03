@@ -4502,9 +4502,9 @@ list`, and copied out by opening one or by `fugue workflow new <file> --template
   block with no flag in a folder's `template.json`, a block that does not read (the template is then no app and opens as an
   ordinary graph), an `app` object with a field that is not text or an unknown field. An app card shows the app's name and
   one line; the Templates window has an **Apps** chip beside Ready to run (`templatesApps`, hidden while no template is an
-  app, reset when the dialog opens) that keeps only the apps. Opening an app template opens its tab as any template does, and
-  the tab opens in the view the block's `defaultView` names (12.17): the App view for an app, with **Open in Graph** giving
-  the same workflow as an ordinary tab. Samples in `inputs/` are the inputs' defaults, as for any template.
+  app, reset when the dialog opens) that keeps only the apps. Opening an app template opens its tab as any template does, in the
+  graph (This graph), from the Templates window, its details or any open-template path (2026-12-03, owner); the App view is one click
+  away (This app), and the Apps shelf's choice and `fugue --app` open it there (12.17). Samples in `inputs/` are the inputs' defaults, as for any template.
   `fugue template list` gives `app` for each: `false`, or `{"title", "summary", "kind"}`; `fugue app list` lists the templates
   with this flag (one definition of "an app" for the window and the command).
 - **Search (#369).** Every word typed must match at the start of a word (a letter or digit after a space,
@@ -5577,7 +5577,7 @@ header, border or file; areas are there for whoever asks for them (Window, or a 
 ### 12.17 The App view (#385, epic #397)
 
 A workflow whose document has an `app` block (4.9) opens as one simple screen instead of the graph when its `defaultView` is
-`app`. The screen has no graph or node vocabulary in it.
+`app`, except a tab opened from a template, which opens on its graph (11.10, 2026-12-03); the Apps shelf's choice shows the App view. The screen has no graph or node vocabulary in it.
 
 - **A tab mode in one area, a view type in a split (#450).** With one area the App view is a mode of the workflow's tab: the
   window's body shows it in the canvas's place (`Main.qml`, `appPageItem`, made only while shown). With several areas, `app` is a
@@ -5709,7 +5709,7 @@ A workflow whose document has an `app` block (4.9) opens as one simple screen in
   button, Make an app from this graph, which runs `app.make`, Ctrl+Alt+M); an empty tab, nothing (This app is off). The
   key `view.toggle-app` (Ctrl+Alt+A, Window > App view, checked while the App view is shown, Graph > View > App view) does exactly what the
   other of This app and This graph would; on an empty tab it does nothing. In a split window the areas trade their views (`Workspace::toggleApp`), also on a plain graph, whose App area shows No app yet: no builder opens. Undo and redo of the app block are followed at once. The view runs its own copy of the workflow, taken again before each run and while the form is on screen, however the workflow was edited (an undo from anywhere, the Graph beside it, a Save As): typed values stay (also while a bound node is gone, until the block itself drops the input), and the form is made again only when something it shows changed. A split leaves No app yet, in every tab. The choice is per tab and kept for the session; a tab opens in the view its
-  `defaultView` names. A run started from the App view does not paint its results on the graph's nodes. The window bar has no App | Graph switch (removed 2026-12-01).
+  `defaultView` names (a template's tab: the graph). A run started from the App view does not paint its results on the graph's nodes. The window bar has no App | Graph switch (removed 2026-12-01).
 - **The apps shelf** (#388, `apps/app_shelf.h`, `AppsDialog.qml`). **Apps is a window**, as Templates is: a modal window over whatever the body is
   (the graph, the App page, No app yet, a split), which it leaves as it was, opened by File > All apps… (`app.show-all`, Ctrl+Shift+A), Fugue's mark at
   the window bar's start and Apps in the left bar; an app's own window opens it from its rail. It has the Templates window's frame (1200 x 800 at most) and

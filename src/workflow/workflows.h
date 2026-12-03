@@ -490,6 +490,7 @@ private:
         std::shared_ptr<QTemporaryDir> unpacked;
     };
     PendingPackage m_pendingPackage;
+    QString m_nextTemplateFolder; // the template folder the next addTab's tab came from, set before its first tabsChanged (the App view decides its view on it)
 
     struct Tab {
         QString id;

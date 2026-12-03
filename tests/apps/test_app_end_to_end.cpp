@@ -96,8 +96,10 @@ private slots:
         app.appView = &view;
         QVERIFY(app.open());
 
-        // The template opens as the form: the picture (its own sample) and the factor, no graph.
+        // The template opens on its graph; This app shows the form: the picture (its own sample) and the factor, no graph.
         QVERIFY(app.workflows.openTemplateById("bigger"));
+        QTRY_VERIFY(find(app.window, "canvas"));
+        view.showApp();
         QTRY_VERIFY(find(app.window, "appPage"));
         QVERIFY(!find(app.window, "canvas"));
         QTRY_VERIFY(find(app.window, "appImageShown-image"));

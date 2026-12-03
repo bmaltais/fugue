@@ -314,6 +314,7 @@ private slots:
     void aRightClickAndTheKeysOpenTheListOfAnAppAndItsOwnWindowIsStarted() {
         App &app = start(appJson);
         QVERIFY(app.workflows.openTemplateById("restyle"));
+        m_rig->view.showApp(); // a template opens on its graph
         QTRY_VERIFY(find(app.window, "appPage"));
         QTRY_VERIFY(lit(app, "app"));
         click(app, row(app, "app"), Qt::RightButton);

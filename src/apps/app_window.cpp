@@ -253,6 +253,8 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
 
 void bindLeftBar(WindowView &window, SidePanels *bar, AppShelf &shelf, AppView &view, Workflows &workflows, AppLauncher *launcher, CommandRegistry &commands,
                  bool ownWindow) {
+    // Choosing an app on the shelf opens it as an app; a template opened anywhere else shows its graph (AppView::show).
+    QObject::connect(&shelf, &AppShelf::chosen, &view, [&view] { view.showApp(); });
     // Going to a view. Each switches and nothing else: no builder, no dialog opens by itself (Make an app is a button on No app yet).
     const auto go = [&window, &view, &commands](View target) {
         const bool split = window.facts().split;

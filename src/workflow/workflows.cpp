@@ -755,6 +755,7 @@ int Workflows::addTab(const Document &document, const QString &path, const QStri
     tab.holder = path.isEmpty() ? untitledHolder(tab.id) : fileHolder(path);
     tab.title = title.isEmpty() ? untitledName() : title;
     tab.document = document;
+    tab.templateFolder = std::exchange(m_nextTemplateFolder, QString());
     // A saved workflow gets its remembered color back; any other tab the first color no open tab has.
     tab.color = m_tabColors.value(path, -1);
     if (tab.color < 0)
@@ -1121,6 +1122,7 @@ bool Workflows::openTemplate(const Template &chosen, bool fromPackage) {
         setNotice(tr("Could not open the template %1: %2").arg(chosen.title, firstMessage(errors)));
         return false;
     }
+    m_nextTemplateFolder = fromPackage ? QString() : chosen.folder;
     addTab(document.value(), {}, chosen.title, true, true);
     // Its carried packs stay in the template's folder, so a package (unpacked only while it
     // opens) offers none; the workflow's requires.packs source is its offer then (#91). An app bundle's folder lives as long

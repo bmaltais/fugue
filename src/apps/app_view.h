@@ -428,6 +428,7 @@ private:
     };
     struct TabState {
         bool seen = false;
+        bool fromTemplate = false; // the tab's template folder was met: opening a template shows the graph, the App view is one click away
         bool graph = false;
         QMap<QString, QJsonValue> values;
         QMap<QString, QString> seedModes;

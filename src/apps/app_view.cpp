@@ -175,6 +175,10 @@ void AppView::show(const QString &tab, const Document &document, const QString &
             state.seen = true;
             state.graph = m_app->defaultView == QLatin1String("graph");
         }
+        if (!templateFolder.isEmpty() && !state.fromTemplate) { // a template's folder is set a moment after its tab is made: its first sight decides
+            state.fromTemplate = true;
+            state.graph = true;
+        }
         if (m_noAppTabs.remove(tab)) // This app was what was shown, and it has an app now (a redo)
             state.graph = false;
     }
