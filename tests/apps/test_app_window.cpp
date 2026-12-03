@@ -225,8 +225,8 @@ class TestAppWindow : public QObject {
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
 
-    // A template of the catalog (#387, tests/apps/templates/): opening it by id is the App view; Open in Graph is its workflow as a tab.
-    void anAppTemplateOpensAsTheAppAndOpenInGraphIsItsWorkflow() {
+    // A template of the catalog (#387, tests/apps/templates/): opening it by id shows its graph (2026-12-03); This app is one click away.
+    void anAppTemplateOpensOnTheGraphAndTheAppViewIsOneClickAway() {
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
         Rig rig(app);
         app.workflows.setTemplateRoots({{(fugueSourceDir() + QStringLiteral("/tests/apps/templates")), false}});
@@ -239,14 +239,14 @@ private slots:
         QCOMPARE(card.value("title").toString(), QStringLiteral("Test app"));
 
         QVERIFY(app.workflows.openTemplateById("test-app"));
+        QTRY_VERIFY(find(app.window, "canvas"));
+        QVERIFY(!find(app.window, "appPage"));
+        QCOMPARE(app.model.document().graph.nodes.value("encode").inputs.value("prompt").toJson(), QJsonValue("a quiet lake"));
+
+        rig.view.showApp();
         QTRY_VERIFY(find(app.window, "appPage"));
-        QVERIFY(!find(app.window, "canvas"));
         QCOMPARE(find(app.window, "appTitle")->property("title").toString(), QStringLiteral("Block title")); // the view is the binding's; the card's words are the catalog's
         QVERIFY(find(app.window, "appInput-prompt"));
-
-        rig.view.openInGraph(); // the button is the first test's
-        QTRY_VERIFY(find(app.window, "canvas"));
-        QCOMPARE(app.model.document().graph.nodes.value("encode").inputs.value("prompt").toJson(), QJsonValue("a quiet lake"));
         qDeleteAll(app.engine.rootObjects());
     }
 
@@ -262,6 +262,7 @@ private slots:
             app.workflows.setTemplateRoots({{root, false}});
             QVERIFY(app.open());
             QVERIFY(app.workflows.openTemplateById(id));
+            rig.view.showApp(); // a template opens on its graph
             QTRY_VERIFY(find(app.window, "appPage"));
             QQuickItem *picture = nullptr;
             QTRY_VERIFY((picture = find(app.window, "appImageShown-image")) != nullptr);
