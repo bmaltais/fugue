@@ -223,8 +223,10 @@ void CanvasGesture::press(const QPointF &screen, const QPointF &world, int butto
         m_canvas->beginMove(hit);
         return;
     }
-    // A Frame's edge or corner resizes it (5.1); a node or a port over it won above.
-    const QVariantMap edge = button == Qt::LeftButton ? frameEdgeAt(world) : QVariantMap();
+    // A Frame's edge or corner resizes it (5.1); a node or a port over it won above, and so does a wire that crosses the edge.
+    const bool onWire = button == Qt::LeftButton && m_tier == 0 && m_zoom > 0
+        && !m_canvas->linkAt(world.x(), world.y(), 6 / m_zoom).value(QStringLiteral("rows")).toList().isEmpty();
+    const QVariantMap edge = button == Qt::LeftButton && !onWire ? frameEdgeAt(world) : QVariantMap();
     if (edge.contains(QStringLiteral("frame"))) {
         m_pressedNode.clear();
         emit pressedNodeChanged();
