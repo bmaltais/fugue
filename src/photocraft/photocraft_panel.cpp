@@ -172,7 +172,8 @@ void PhotoCraftPanel::readModels() {
         m_models.reason = tr("%1 is no longer in Fugue's model folders. Choose another Model.").arg(modelDisplayName(chosen));
     }
     m_places->setLabel(action ? action->label : QString());
-    m_places->setAction(action ? fugueActionOf(*action) : QString()); // where it can run follows what runs
+    // Where it can run follows what runs: the action and the Model chooser's file (the companion sends it as `--set model=`, so does this).
+    m_places->setAction(action ? fugueActionOf(*action) : QString(), chosen.isEmpty() ? QStringList() : QStringList{QStringLiteral("model=") + chosen});
 }
 
 void PhotoCraftPanel::readinessChanged() {
@@ -335,7 +336,7 @@ QString PhotoCraftPanel::blocker() const {
         return tr("The last run is still finishing.");
     if (const QString why = m_places->blocker(); !why.isEmpty())
         return why; // the place it runs on does not answer, or lacks models it cannot get
-    switch (m_places->localModelsMatter() ? m_models.kind : ModelsReadiness::Kind::Unknown) {
+    switch (localModels()) {
     case ModelsReadiness::Kind::Missing: return tr("Get the models first.");
     case ModelsReadiness::Kind::Downloading: return tr("The models are downloading.");
     case ModelsReadiness::Kind::Broken: return tr("%1 cannot run.").arg(action->label); // the models line above says why
@@ -484,9 +485,7 @@ QString PhotoCraftPanel::resultWords() const {
 }
 
 QString PhotoCraftPanel::modelsKind() const {
-    if (!m_places->localModelsMatter())
-        return QStringLiteral("unknown"); // the place says it (Run on), not this computer's files
-    switch (m_models.kind) {
+    switch (localModels()) { // placed elsewhere, the place says it (Run on), not this computer's files
     case ModelsReadiness::Kind::Unknown: return QStringLiteral("unknown");
     case ModelsReadiness::Kind::Ready: return QStringLiteral("ready");
     case ModelsReadiness::Kind::Missing: return QStringLiteral("missing");
@@ -497,9 +496,7 @@ QString PhotoCraftPanel::modelsKind() const {
 }
 
 QString PhotoCraftPanel::modelsText() const {
-    if (!m_places->localModelsMatter())
-        return {};
-    switch (m_models.kind) {
+    switch (localModels()) {
     case ModelsReadiness::Kind::Unknown:
         return {};
     case ModelsReadiness::Kind::Ready:
@@ -520,7 +517,15 @@ QString PhotoCraftPanel::modelsText() const {
 }
 
 bool PhotoCraftPanel::canGetReady() const {
-    return m_places->localModelsMatter() && m_models.kind == ModelsReadiness::Kind::Missing && m_models.canFetch && static_cast<bool>(m_fetchModels) && selected();
+    return localModels() == ModelsReadiness::Kind::Missing && m_models.canFetch && static_cast<bool>(m_fetchModels) && selected();
+}
+
+// This computer's models as they bear on the run: all of it for Automatic and This computer; for a place that runs it elsewhere only what is
+// wrong wherever it runs (Broken: the action, a pack, a model file no longer listed), as the files here are not what it reads.
+ModelsReadiness::Kind PhotoCraftPanel::localModels() const {
+    if (m_places->localModelsMatter() || m_models.kind == ModelsReadiness::Kind::Broken)
+        return m_models.kind;
+    return ModelsReadiness::Kind::Unknown;
 }
 
 // --- the state ----------------------------------------------------------------------------------------------------

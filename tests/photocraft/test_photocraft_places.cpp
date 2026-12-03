@@ -279,7 +279,13 @@ private slots:
         QVERIFY(!panel.generate());
         QVERIFY(runs().isEmpty());
         QCOMPARE(panel.places()->question().value("title").toString(), QStringLiteral("This run would go past a monthly budget"));
-        QVERIFY(panel.places()->question().value("lines").toStringList().first().contains(QStringLiteral("Cloud: this run costs $0.020, and $0.040 of the month's $0.050 is spent or held.")));
+        // One question for all the yes the run needs: the budget, and the sending, so a yes to one is never a silent yes to the other.
+        const QStringList asked = panel.places()->question().value("lines").toStringList();
+        QCOMPARE(asked.size(), 2);
+        QVERIFY(asked.first().contains(QStringLiteral("Cloud: this run costs $0.020, and $0.040 of the month's $0.050 is spent or held.")));
+        QCOMPARE(asked.at(1), QStringLiteral("Generative fill would send your picture and words to Cloud, which is not on this computer."));
+        QCOMPARE(panel.places()->question().value("yes").toString(), QStringLiteral("Send and run"));
+        QVERIFY(panel.places()->question().value("advice").toString().contains(QStringLiteral("This yes is for this run only")));
         panel.places()->answer(false);
         QVERIFY(panel.places()->question().isEmpty());
         QTest::qWait(50);
@@ -293,6 +299,60 @@ private slots:
         write("fill.script", "{\"event\": \"done\", \"layer\": \"Fill\", \"document\": null, \"seconds\": {\"out\": 0.1, \"fugue\": 0.2, \"back\": 0.1}}\n");
         QVERIFY(!panel.generate()); // asked again: the yes was for that run
         QCOMPARE(runs().size(), 1);
+    }
+
+    // A yes whose run could not start (the companion gone the moment it was given) is not kept: the next Generate asks again and sends no yes.
+    void aYesWhoseRunCouldNotStartIsNotKeptForTheNext() {
+        write("places.json", answer({kAuto, kLocal, cloud("ready", R"({"kind": "about", "amount": "$0.02"})", figure("over", 0.04, 0.05, 0.02), false)}));
+        PhotoCraftPanel panel;
+        readyPanel(panel);
+        panel.setPrompt(QStringLiteral("a fern"));
+        SOON_VERIFY(panel.places()->shown());
+        panel.places()->select(QStringLiteral("Cloud"));
+        QVERIFY(!panel.generate());
+        QVERIFY(!panel.places()->question().isEmpty());
+        const QByteArray companion = qgetenv("FUGUE_PHOTOCRAFT");
+        qputenv("FUGUE_PHOTOCRAFT", scenePath(*m_dir, QStringLiteral("no-companion")).toUtf8());
+        panel.places()->answer(true); // the run cannot start: no companion
+        QTest::qWait(50);
+        QVERIFY(runs().isEmpty());
+        qputenv("FUGUE_PHOTOCRAFT", companion);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(!panel.generate()); // asked again
+        QVERIFY(!panel.places()->question().isEmpty());
+        QVERIFY(runs().isEmpty());
+        QVERIFY(!panel.places()->arguments().contains(QStringLiteral("--allow-remote")));
+    }
+
+    // The Model chooser's file is the one the run sends (`--set model=`), so it is the one the places are asked about: the host line and Download and
+    // run describe the model that will really run (#899). While the place is asked again for it, a run there waits.
+    void thePlacesAreAskedForTheModelTheRunWillUse() {
+        write("actions.json", R"([{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "result": "layer",
+                                   "inputs": [{"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]}])");
+        write("places.json", answer({kAuto, kLocal, host("ready", models(3, 0, 0))}));
+        PhotoCraftPanel panel;
+        panel.setModelChoices([](const QString &) {
+            return QVariantList{QVariantMap{{"value", ""}, {"title", "flux-2-klein-4b-fp8"}, {"here", true}, {"own", true}},
+                                QVariantMap{{"value", "flux-2-klein-4b-Q8_0.gguf"}, {"title", "FLUX.2 Klein 4B (Q8_0)"}, {"here", false}, {"own", false}}};
+        });
+        readyPanel(panel);
+        panel.setPrompt(QStringLiteral("a fern"));
+        SOON_VERIFY(panel.places()->shown());
+        QCOMPARE(lines("places-calls").last(), QStringLiteral("canvas places generative-fill --json")); // the action's own model: nothing set
+        panel.places()->select(QStringLiteral("gx10"));
+        QCOMPARE(panel.places()->line(), QStringLiteral("gx10 has the models for Generative fill."));
+        write("places.delay", "0.3");
+        write("places.json", answer({kAuto, kLocal, host("ready", models(3, 1, 1))}));
+        panel.setInput(QStringLiteral("model"), QStringLiteral("flux-2-klein-4b-Q8_0.gguf"));
+        QCOMPARE(panel.blocker(), QStringLiteral("Fugue is checking where this can run."));
+        QVERIFY(!panel.generate());
+        SOON_COMPARE(panel.places()->generateText(), QStringLiteral("Download and run"));
+        QCOMPARE(lines("places-calls").last(), QStringLiteral("canvas places generative-fill --set model=flux-2-klein-4b-Q8_0.gguf --json"));
+        QVERIFY(panel.places()->line().startsWith(QStringLiteral("gx10 does not have 1 of the models for Generative fill")));
+        QVERIFY(panel.generate());
+        SOON_VERIFY(!runs().isEmpty());
+        QVERIFY2(runs().first().contains(QStringLiteral("--input model=flux-2-klein-4b-Q8_0.gguf --on gx10 --fetch-missing --json")), qPrintable(runs().first()));
     }
 
     // A service that is allowed already and within its budget needs no question: the line says what the month holds.

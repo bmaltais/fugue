@@ -296,6 +296,7 @@ private:
     // The model input of the action, if it has one, and the file chosen for it ("" the action's own).
     const photocraft::ShownInput *modelInputOf(const photocraft::ShownAction &action) const;
     QString chosenModel(const photocraft::ShownAction &action) const;
+    ModelsReadiness::Kind localModels() const;
     void saveChoice() const;
     QString resultWords() const;
     void abortStatus();

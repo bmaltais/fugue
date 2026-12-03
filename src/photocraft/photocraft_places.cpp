@@ -208,11 +208,15 @@ PhotoCraftPlaces::~PhotoCraftPlaces() {
     }
 }
 
-void PhotoCraftPlaces::setAction(const QString &fugueAction) {
-    if (fugueAction == m_action)
+void PhotoCraftPlaces::setAction(const QString &fugueAction, const QStringList &sets) {
+    if (fugueAction == m_action && sets == m_sets)
         return;
+    if (fugueAction != m_action) {
+        m_list = {};
+        m_listSets.clear();
+    }
     m_action = fugueAction;
-    m_list = {};
+    m_sets = sets;
     m_problem.clear();
     request();
     emit changed();
@@ -243,10 +247,13 @@ void PhotoCraftPlaces::request() {
     auto *process = new QProcess(this);
     process->setStandardInputFile(QProcess::nullDevice());
     process->setProgram(m_program);
-    process->setArguments({QStringLiteral("canvas"), QStringLiteral("places"), m_action, QStringLiteral("--json")});
-    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus how) {
+    QStringList arguments{QStringLiteral("canvas"), QStringLiteral("places"), m_action};
+    for (const QString &set : std::as_const(m_sets))
+        arguments << QStringLiteral("--set") << set;
+    process->setArguments(arguments << QStringLiteral("--json"));
+    connect(process, &QProcess::finished, this, [this, process, sets = m_sets](int code, QProcess::ExitStatus how) {
         if (process == m_process)
-            end(code, how);
+            end(sets, code, how);
     });
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart || process != m_process)
@@ -262,7 +269,7 @@ void PhotoCraftPlaces::request() {
     process->start();
 }
 
-void PhotoCraftPlaces::end(int exitCode, QProcess::ExitStatus how) {
+void PhotoCraftPlaces::end(const QStringList &sets, int exitCode, QProcess::ExitStatus how) {
     QProcess *process = m_process;
     m_process = nullptr;
     m_limit.stop();
@@ -272,8 +279,9 @@ void PhotoCraftPlaces::end(int exitCode, QProcess::ExitStatus how) {
     const std::optional<PlaceList> read = how == QProcess::NormalExit || exitCode == 0 ? parsePlaces(output, &why) : std::nullopt;
     if (!read && why.isEmpty())
         why = tr("Fugue stopped.");
-    if (read && read->action == m_action) {
+    if (read && read->action == m_action && sets == m_sets) {
         m_list = *read;
+        m_listSets = sets;
         m_problem.clear();
     } else if (!read) {
         m_problem = why;
@@ -295,6 +303,7 @@ void PhotoCraftPlaces::select(const QString &value) {
         return;
     m_wanted = value;
     m_question.clear();
+    m_asked = {};
     emit changed();
 }
 
@@ -389,6 +398,8 @@ QString PhotoCraftPlaces::generateText() const {
 }
 
 QString PhotoCraftPlaces::blocker() const {
+    if (m_process && m_wanted != QLatin1String("auto") && (m_list.action != m_action || m_listSets != m_sets))
+        return tr("Fugue is checking where this can run."); // the place chosen is not yet known for this action or model
     const Place &place = chosen();
     if (!shown())
         return {};
@@ -410,6 +421,24 @@ bool PhotoCraftPlaces::localModelsMatter() const {
     return place.models->missingHere > 0;
 }
 
+bool PhotoCraftPlaces::Consent::covers(const Consent &needed) const {
+    const auto all = [](const QStringList &have, const QStringList &want) {
+        return std::all_of(want.cbegin(), want.cend(), [&](const QString &name) { return have.contains(name); });
+    };
+    return all(allowRemote, needed.allowRemote) && all(overBudget, needed.overBudget);
+}
+
+PhotoCraftPlaces::Consent PhotoCraftPlaces::needed() const {
+    const Place &place = chosen();
+    Consent out;
+    if (place.offMachine && !place.allowed)
+        out.allowRemote << place.name;
+    for (const PlaceBudget &figure : place.budget)
+        if ((figure.state == QLatin1String("over") || figure.state == QLatin1String("unpriced")) && !out.overBudget.contains(figure.instance))
+            out.overBudget << figure.instance;
+    return out;
+}
+
 QStringList PhotoCraftPlaces::arguments() {
     const Place &place = chosen();
     QStringList out;
@@ -421,45 +450,48 @@ QStringList PhotoCraftPlaces::arguments() {
         out << QStringLiteral("--provider") << place.name;
     if (place.away() && place.models && place.models->missing > 0)
         out << QStringLiteral("--fetch-missing");
-    if (m_yes) {
-        if (place.offMachine && !place.allowed)
-            out << QStringLiteral("--allow-remote") << place.name;
-        for (const PlaceBudget &figure : place.budget)
-            if (figure.state == QLatin1String("over") || figure.state == QLatin1String("unpriced"))
-                out << QStringLiteral("--over-budget") << figure.instance;
-        m_yes = false; // the yes was for this run
-    }
+    // Only what the person said yes to in the question just answered, never a kept or a guessed yes.
+    for (const QString &name : std::as_const(m_granted.allowRemote))
+        out << QStringLiteral("--allow-remote") << name;
+    for (const QString &name : std::as_const(m_granted.overBudget))
+        out << QStringLiteral("--over-budget") << name;
+    m_granted = {}; // the yes was for this run
     return out;
 }
 
 bool PhotoCraftPlaces::mustAsk(const QString &actionLabel) {
     m_label = actionLabel;
     const Place &place = chosen();
-    if (m_yes)
+    const Consent need = needed();
+    if (need.isEmpty() || m_granted.covers(need))
         return false;
+    // Everything the run needs a yes for is in one question: a yes to a budget is never also a silent yes to sending the picture.
     QVariantList lines;
-    QString title, advice, yes;
+    QStringList advice;
+    QString title;
     for (const PlaceBudget &figure : place.budget) {
-        if (figure.state != QLatin1String("over") && figure.state != QLatin1String("unpriced"))
+        if (!need.overBudget.contains(figure.instance) || (figure.state != QLatin1String("over") && figure.state != QLatin1String("unpriced")))
             continue;
         const bool over = figure.state == QLatin1String("over");
-        title = over ? tr("This run would go past a monthly budget") : tr("This run has a job nobody can price");
+        if (title.isEmpty())
+            title = over ? tr("This run would go past a monthly budget") : tr("This run has a job nobody can price");
         lines.append(over ? tr("%1: this run costs %2%3, and %4 of the month's %5 is spent or held.")
                                 .arg(figure.instance, figure.atLeast ? tr("at least ") : QString(), usd(figure.estimateUsd), usd(figure.spentUsd), usd(figure.budgetUsd))
                           : tr("%1 has a monthly budget of %2 and no price for a job of this run, so the run cannot be kept to it.")
                                 .arg(figure.instance, usd(figure.budgetUsd)));
-        advice = tr("Fugue starts no paid job past a budget unless you say so. Run anyway lets this run go; the budget stays as it is.");
-        yes = tr("Run anyway");
     }
-    if (lines.isEmpty() && place.offMachine && !place.allowed) {
-        title = tr("Send your picture to %1?").arg(place.name);
+    if (!lines.isEmpty())
+        advice << tr("Fugue starts no paid job past a budget unless you say so; the budget stays as it is.");
+    if (!need.allowRemote.isEmpty()) {
+        if (title.isEmpty())
+            title = tr("Send your picture to %1?").arg(place.name);
         lines.append(tr("%1 would send your picture and words to %2, which is not on this computer.").arg(actionLabel.isEmpty() ? tr("This action") : actionLabel, place.name));
-        advice = tr("Fugue sends nothing off this computer unless you say so, and remembers a yes for this service.");
-        yes = tr("Send and run");
+        advice << tr("Fugue sends nothing off this computer unless you say so.");
     }
-    if (lines.isEmpty())
-        return false;
-    m_question = QVariantMap{{"title", title}, {"lines", lines}, {"advice", advice}, {"yes", yes}};
+    advice << tr("This yes is for this run only; the next one asks again.");
+    m_asked = need;
+    m_question = QVariantMap{{"title", title}, {"lines", lines}, {"advice", advice.join(QLatin1Char(' '))},
+                             {"yes", need.allowRemote.isEmpty() ? tr("Run anyway") : tr("Send and run")}};
     emit changed();
     return true;
 }
@@ -468,9 +500,11 @@ void PhotoCraftPlaces::answer(bool yes) {
     if (m_question.isEmpty())
         return;
     m_question.clear();
-    m_yes = yes;
+    m_granted = yes ? m_asked : Consent();
+    m_asked = {};
     emit changed();
-    emit answered(yes);
+    emit answered(yes); // the panel starts the run again at once, and that run reads the yes
+    m_granted = {};     // a run that could not start keeps no yes for a later one
 }
 
 } // namespace fugue

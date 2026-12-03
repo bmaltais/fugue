@@ -105,8 +105,9 @@ public:
 
     // The `fugue` to ask; empty (the default) asks nothing. For tests, a stand-in script.
     void setProgram(const QString &program) { m_program = program; }
-    // The Fugue action whose places are shown (the one the chosen action runs); asked at once when it changes, and again by `refresh`.
-    void setAction(const QString &fugueAction);
+    // The Fugue action whose places are shown (the one the chosen action runs) and the values its run binds (`canvas act`'s `--set`: the Model
+    // chooser's file, "model=<name>"), so a place's models are those of the run that will go; asked at once when either changes, and again by `refresh`.
+    void setAction(const QString &fugueAction, const QStringList &sets = {});
     // The window is shown: the places are read and read again every half minute, never while a run goes.
     void setActive(bool active);
     void setBusy(bool busy) { m_busy = busy; }
@@ -127,13 +128,15 @@ public:
     QString generateText() const;
     QVariantMap question() const { return m_question; }
 
-    // Why Generate cannot go from here, in words, or empty: the place does not answer, or lacks models it cannot get.
+    // Why Generate cannot go from here, in words, or empty: the place does not answer, lacks models it cannot get, or is being asked again for
+    // another action or model.
     QString blocker() const;
     // Whether this computer's own models matter for the run: Automatic and This computer, and a place that leaves some node here.
     bool localModelsMatter() const;
-    // The flags this run adds to `canvas act` (through the companion): empty for Automatic. Reads and clears the yes that was given.
+    // The flags this run adds to `canvas act` (through the companion): no place for Automatic. A yes adds exactly what it answered, once.
     QStringList arguments();
-    // True (and the question is set) when this run must be asked about first and was not yet answered yes.
+    // True (and the question is set) when this run must be asked about first: what it needs (a service to send to, a budget to pass) is not
+    // all covered by the yes being answered now.
     bool mustAsk(const QString &actionLabel);
 
     // The list as it was last read; empty before the first answer. `problem` is why it could not be read.
@@ -147,13 +150,23 @@ signals:
 
 private:
     const photocraft::Place &chosen() const;
+    // What a run on the chosen place needs a yes for: the services it would send to that the person has not allowed, the budgets it would pass.
+    struct Consent {
+        QStringList allowRemote;
+        QStringList overBudget;
+        bool isEmpty() const { return allowRemote.isEmpty() && overBudget.isEmpty(); }
+        bool covers(const Consent &needed) const;
+    };
+    Consent needed() const;
     void request();
-    void end(int exitCode, QProcess::ExitStatus how);
+    void end(const QStringList &sets, int exitCode, QProcess::ExitStatus how);
     QString placeText(const photocraft::Place &place) const;
     QStringList sentences() const;
 
     QString m_program;
     QString m_action;
+    QStringList m_sets;     // the values the run binds now
+    QStringList m_listSets; // those `m_list` was read for
     QString m_wanted = QStringLiteral("auto");
     QString m_label;
     photocraft::PlaceList m_list;
@@ -161,7 +174,8 @@ private:
     bool m_active = false;
     bool m_busy = false;
     bool m_again = false;
-    bool m_yes = false;
+    Consent m_asked;   // what the open question asks
+    Consent m_granted; // the yes being answered now: it lives only while that answer starts the run
     QProcess *m_process = nullptr;
     QTimer m_limit;
     QTimer m_every;
