@@ -97,6 +97,22 @@ void CanvasModel::clearLinkSelection() {
     refreshLinkDrawn();
 }
 
+void CanvasModel::pruneLinkSelection() {
+    if (m_selectedLinks.isEmpty())
+        return;
+    QSet<QString> there;
+    for (const LinkRow &link : m_links)
+        there.insert(linkIdentity(link));
+    const qsizetype before = m_selectedLinks.size();
+    m_selectedLinks.erase(std::remove_if(m_selectedLinks.begin(), m_selectedLinks.end(), [&](const QString &key) { return !there.contains(key); }),
+                          m_selectedLinks.end());
+    if (m_selectedLinks.size() == before)
+        return;
+    emit linkSelectionChanged();
+    markTagsDirty();
+    refreshLinkDrawn();
+}
+
 QList<int> CanvasModel::linkSelectionRows() const {
     QList<int> rows;
     if (m_selectedLinks.isEmpty())
@@ -142,6 +158,7 @@ bool CanvasModel::setTagged(const QList<int> &rows, bool tagged) {
         if (entry.value("tag").toBool() == tagged)
             continue;
         changed = true;
+        entry.remove("tag_inside"); // a group's face link that remembered which inner links were tagged: this is the user's say now
         if (tagged)
             entry.insert("tag", true);
         else
@@ -177,6 +194,10 @@ void CanvasModel::connectTags() {
     connect(m_linkList, &QAbstractItemModel::rowsInserted, this, dirty);
     connect(m_linkList, &QAbstractItemModel::rowsRemoved, this, dirty);
     connect(m_linkList, &QAbstractItemModel::modelReset, this, dirty);
+    // A node with no link, pasted or deleted next to a tag, still takes or gives back the room its title wants.
+    connect(m_nodeList, &QAbstractItemModel::rowsInserted, this, dirty);
+    connect(m_nodeList, &QAbstractItemModel::rowsRemoved, this, dirty);
+    connect(m_nodeList, &QAbstractItemModel::modelReset, this, dirty);
     connect(this, &CanvasModel::selectionChanged, this, [this] {
         refreshLinkDrawn();
         markTagsDirty();

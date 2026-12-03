@@ -944,6 +944,8 @@ public:
     void setLinksHidden(bool hidden) {
         if (hidden != m_linksHidden) {
             m_linksHidden = hidden;
+            if (hidden)
+                clearLinkSelection(); // no wire to hold on to, and nothing to take Escape for
             emit linksHiddenChanged();
         }
     }
@@ -997,6 +999,8 @@ public:
     Q_INVOKABLE void selectLinks(const QList<int> &rows);
     // Clears the selected links only (Escape), leaving the nodes selected.
     Q_INVOKABLE void clearLinkSelection();
+    // Lets go of the selected links that have no row any more (a link cut or a node deleted): drawn again, the same link is not selected.
+    void pruneLinkSelection();
     QList<int> linkSelectionRows() const;
     // The links the Tag command acts on: the links a context menu was opened on (`target.links`), else the selected links, else the
     // links leaving the selected nodes.

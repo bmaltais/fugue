@@ -517,6 +517,7 @@ void CanvasModel::relink(const QSet<QString> &nodes) {
     }
     for (const QString &id : ends)
         refreshPorts(id);
+    pruneLinkSelection(); // a link cut and drawn again is a new one
     if (reroutes)
         emit reroutesChanged();
 }

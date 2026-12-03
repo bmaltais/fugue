@@ -449,15 +449,22 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
     instance.version = group.version;
 
     // Tags (4.5) of the links that come from outside into the selection: the outer link into the instance takes the tag, as the
-    // inner link no longer stands. A face input that merges several links is tagged when all of them are.
+    // inner link no longer stands. A face input that merges several links is tagged when all of them are; when only some are, the
+    // face link is a plain wire and remembers which inner inputs were tagged (`tag_inside`), so ungrouping gives those back.
     const QJsonObject oldLinks = document.layout.value("links").toObject();
     const auto tagged = [&oldLinks](const QString &node, const QString &input, int item) {
         return oldLinks.value(linkKeyText(node, input, item)).toObject().value("tag").toBool();
     };
-    QHash<QString, bool> faceTagged; // "<exposed input>#<item>" -> every inner link it stands for is tagged
-    const auto note = [&faceTagged](const QString &exposed, int item, bool tag) {
-        const QString key = exposed + QLatin1Char('#') + QString::number(item);
-        faceTagged.insert(key, faceTagged.value(key, true) && tag);
+    struct FaceLink {
+        bool all = true;
+        QStringList inside; // the inner "<node>.<input>" that were tagged
+    };
+    QHash<QString, FaceLink> faceTagged; // "<exposed input>#<item>" -> what the inner links it stands for were
+    const auto note = [&faceTagged](const QString &exposed, int item, const PortRef &target, bool tag) {
+        FaceLink &face = faceTagged[exposed + QLatin1Char('#') + QString::number(item)];
+        face.all = face.all && tag;
+        if (tag)
+            face.inside << target.toString();
     };
 
     // Inputs: links from outside into the selection.
@@ -484,7 +491,7 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
                 group.inputs << exposed;
                 instance.inputs.insert(exposed.name, value);
                 for (const auto &link : links)
-                    note(exposed.name, link.second, tagged(node.key(), name, link.second));
+                    note(exposed.name, link.second, target, tagged(node.key(), name, link.second));
                 node->inputs.remove(name);
                 continue;
             }
@@ -494,7 +501,7 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
             const QString key = port ? from.toString() + QLatin1Char('|') + port->toString() : QString();
             if (!key.isEmpty() && bySource.contains(key)) {
                 group.inputs[bySource.value(key)].targets << target;
-                note(group.inputs[bySource.value(key)].name, -1, tagged(node.key(), name, -1));
+                note(group.inputs[bySource.value(key)].name, -1, target, tagged(node.key(), name, -1));
             } else {
                 GroupInput exposed;
                 exposed.name = freeName(usedInputs, name);
@@ -503,7 +510,7 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
                     bySource.insert(key, int(group.inputs.size()));
                 group.inputs << exposed;
                 instance.inputs.insert(exposed.name, value);
-                note(exposed.name, -1, tagged(node.key(), name, -1));
+                note(exposed.name, -1, target, tagged(node.key(), name, -1));
             }
             node->inputs.remove(name);
         }
@@ -575,11 +582,12 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
             innerLinks.insert(key, shiftedPoints(entry, -corner));
     }
     for (auto it = faceTagged.constBegin(); it != faceTagged.constEnd(); ++it) {
-        if (!it.value())
-            continue;
         const QString exposed = it.key().section(QLatin1Char('#'), 0, -2);
         const int item = it.key().section(QLatin1Char('#'), -1).toInt();
-        links.insert(linkKeyText(instanceId, exposed, item), QJsonObject{{"tag", true}});
+        if (it->all)
+            links.insert(linkKeyText(instanceId, exposed, item), QJsonObject{{"tag", true}});
+        else if (!it->inside.isEmpty())
+            links.insert(linkKeyText(instanceId, exposed, item), QJsonObject{{"tag_inside", QJsonArray::fromStringList(it->inside)}});
     }
     setOrRemove(layout, QStringLiteral("links"), links);
     leaveFrames(layout, inside);
@@ -674,7 +682,8 @@ Result<Ungrouped> ungroup(const Document &document, const QString &instanceId) {
         }
         setOrRemove(layout, QStringLiteral("links"), links);
     }
-    // The tags (4.5) of the links into the instance go to the inner links they became; the instance's own entries go with it.
+    // The tags (4.5) of the links into the instance go to the inner links they became: a tagged face link to every inner link it stands for,
+    // a plain one to the inner inputs it remembers as tagged (`tag_inside`, made by makeGroup). The instance's own entries go with it.
     {
         QJsonObject links = layout.value("links").toObject();
         QJsonObject carried;
@@ -683,10 +692,13 @@ Result<Ungrouped> ungroup(const Document &document, const QString &instanceId) {
             if (value.isEmpty() && exposed.defaultValue)
                 value = *exposed.defaultValue;
             for (const auto &link : linksIn(value)) {
-                if (!links.value(linkKeyText(instanceId, exposed.name, link.second)).toObject().value("tag").toBool())
-                    continue;
+                const QJsonObject face = links.value(linkKeyText(instanceId, exposed.name, link.second)).toObject();
+                const bool all = face.value("tag").toBool();
+                QStringList some;
+                for (const QJsonValue &name : face.value("tag_inside").toArray())
+                    some << name.toString();
                 for (const PortRef &target : exposed.targets)
-                    if (ids.contains(target.node))
+                    if (ids.contains(target.node) && (all || some.contains(target.toString())))
                         carried.insert(linkKeyText(ids.value(target.node), target.port, link.second), true);
             }
         }

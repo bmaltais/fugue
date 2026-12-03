@@ -275,6 +275,34 @@ private slots:
         QCOMPARE(app().model.selectedIds(), QStringList{"gen"});
     }
 
+    // The links picked by a click are not Escape's alone: the same press is also what it was (Leave the group).
+    void oneEscapeLeavesAGroupAndLetsGoOfTheSelectedLinksToo() {
+        app().model.select({"gen", "refine"});
+        const QString instance = app().model.groups()->makeGroup();
+        QVERIFY2(!instance.isEmpty(), qPrintable(app().model.groups()->problem()));
+        QVERIFY(app().model.groups()->enterGroup(instance));
+        QVERIFY(app().model.inGroup());
+        app().canvas->forceActiveFocus();
+        const int inner = app().model.linkRowInto("refine", "image");
+        QVERIFY(inner >= 0);
+        app().model.selectLinks({inner});
+        QCOMPARE(app().model.linkSelectionRows().size(), 1);
+        app().key(Qt::Key_Escape);
+        QVERIFY(!app().model.inGroup());
+        QVERIFY(app().model.linkSelectionRows().isEmpty());
+    }
+
+    // With the links hidden (L) there is nothing to hold on to: the selection goes, and Escape is the window's.
+    void hidingTheLinksLetsGoOfTheSelectedLinks() {
+        app().model.selectLinks({app().model.linkRowInto("detail", "prompt")});
+        QCOMPARE(app().model.linkSelectionRows().size(), 1);
+        app().key(Qt::Key_L);
+        QVERIFY(app().model.linksHidden());
+        QVERIFY(app().model.linkSelectionRows().isEmpty());
+        app().key(Qt::Key_L);
+        QVERIFY(!app().model.linksHidden());
+    }
+
     void selectNoneAlsoLetsGoOfTheSelectedLinks() {
         app().model.selectLinks({app().model.linkRowInto("detail", "prompt")});
         QVERIFY(app().model.selectedIds().isEmpty());

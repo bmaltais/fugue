@@ -837,7 +837,9 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
     it moves, copies, pastes and is cleared with its link. An entry follows its link while the link is the same (same source, same input),
     as `points` do; a new link into the same input starts plain, and an entry the file holds for a link that is not there is no one's. A list
     input's items renumber when a copy leaves some out, and their entries with them. Making a group carries the tag of a link into the group to
-    the link into the instance, and ungrouping gives it back. Tidy keeps `tag` and drops the bend (`points`) of a link between moved
+    the link into the instance, and ungrouping gives it back. A face input that stands for several inner links is tagged when all of them are; when only
+    some are, its link is a plain wire that holds `tag_inside` (the inner `<node>.<input>` that were tagged), so ungrouping tags those again
+    (tagging or untagging the face link drops it). Tidy keeps `tag` and drops the bend (`points`) of a link between moved
     nodes. A value that is not `true` or `false` is a plain wire, ignored as a `gap` that cannot be used is: it never refuses the file.
 - `comments`: **notes** on the canvas ([4.5.1](#451-notes)): each is `id` (`c1`, `c2`...), `text` (GitHub-flavoured Markdown), `pos`
   and `size` (`[width, 0]`: the note is as tall as its text; a file written by an older Fugue with a height keeps it and the
@@ -4877,8 +4879,8 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
     short: the shared value (a prompt, a seed) is changed in one node, and each reader shows where it comes from. At rest the wire leaves the
     source's port and fades out over 40 px in the type's colour, with the source node's title in `label` on that line; every reader shows the
     same, mirrored, into its port. No count. Selecting either end node, or clicking the stub, draws the real wire in full (8.2's casing), and
-    hovering a stub lights it. A click on a wire or a stub selects that link (a selection of nodes, Select none, an undo or redo, a change of level
-    and Escape clear it; a link is the same link by its source's output and its input, so a new link into the same input is not selected). A
+    hovering a stub lights it. A click on a wire or a stub selects that link (a selection of nodes, Select none, an undo or redo, a change of level, hiding the links and Escape clear it, Escape without taking the key, so
+    the same press still leaves a group or cancels a run; a link cut and drawn again is not selected; a link is the same link by its source's output and its input, so a new link into the same input is not selected). A
     click on a plain wire did nothing before but what a click on empty canvas does (clears the nodes' selection); it still does that.
     The title is capped near 8 px on screen below 0.75 zoom, elided in the middle with the full title in the stub's tooltip, shortened to the room
     there is when it would run into a node or another title, and hidden when fewer than 5 of its own characters remain (a title of 8 or fewer is whole or

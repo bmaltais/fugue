@@ -10,6 +10,7 @@
 #include <QtTest>
 
 #include "canvas/canvas_model.h"
+#include "canvas/group_edit.h"
 #include "canvas/link_tags.h"
 #include "engine/document.h"
 #include "engine/registry.h"
@@ -555,6 +556,82 @@ private slots:
         m_canvas->select({"save"});
         m_canvas->clearLinkSelection(); // nothing to clear: the nodes stay
         QCOMPARE(m_canvas->selectedIds(), QStringList{"save"});
+    }
+
+    // --- second review: what keeps the marks and the selection true ---
+
+    QVariantMap markOf(const QString &id) const {
+        for (const QVariant &mark : m_canvas->tagMarks())
+            if (mark.toMap().value("id") == id)
+                return mark.toMap();
+        return {};
+    }
+
+    void aNodeAddedOrDeletedNextToATagMovesItsTitleWithNoLinkChange() {
+        const QVariantMap before = markOf("t:gen.prompt");
+        QVERIFY(!before.value("text").toString().isEmpty());
+        // A node with no links over the title's line: no link row changes, only a node row comes.
+        const QString lone = m_canvas->addNode("fugue/text", before.value("x").toReal() - 100, before.value("y").toReal() - 20);
+        QVERIFY(!lone.isEmpty());
+        QVERIFY(markOf("t:gen.prompt").value("text").toString().isEmpty()); // no room: the title goes, the stub stays
+        QVERIFY(!markOf("t:gen.prompt").isEmpty());
+        m_canvas->select({lone});
+        m_canvas->deleteSelection();
+        QCOMPARE(markOf("t:gen.prompt").value("text").toString(), before.value("text").toString());
+    }
+
+    void aSelectedLinkDoesNotComeBackWhenTheSameLinkIsDrawnAgain() {
+        m_canvas->selectLinks({rowInto("gen", "prompt")});
+        QCOMPARE(m_canvas->linkSelectionRows().size(), 1);
+        QSignalSpy changed(m_canvas.get(), &CanvasModel::linkSelectionChanged);
+        QVERIFY(m_canvas->disconnectInput("gen", "prompt")); // a cut: no select() on the way
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+        QVERIFY(m_canvas->connectPorts("prompt", "text", "gen", "prompt"));
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+        QVERIFY(changed.count() >= 1); // the window is told when the selection lets go
+        // A link that is still there keeps its selection through an edit that remakes its row.
+        m_canvas->selectLinks({rowInto("gen", "prompt")});
+        QVERIFY(m_canvas->disconnectInput("save", "image")); // gen's links are made again with it
+        QCOMPARE(m_canvas->linkSelectionRows(), QList<int>{rowInto("gen", "prompt")});
+    }
+
+    void hidingTheLinksWithLLetsGoOfTheSelectedLinks() {
+        m_canvas->selectLinks({rowInto("gen", "prompt")});
+        m_canvas->setLinksHidden(true);
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+    }
+
+    void aPartlyTaggedFaceInputGivesItsTagsBackToTheSameLinksOnUngroup() {
+        // gen.prompt and join.a both read prompt.text; only the first stays tagged.
+        QVERIFY(m_canvas->setTagged({rowInto("join", "a"), rowInto("join2", "a")}, false));
+        QVERIFY(m_canvas->isTagged(rowInto("gen", "prompt")));
+        m_canvas->select({"gen", "join"});
+        const QString instance = m_canvas->groups()->makeGroup();
+        QVERIFY2(!instance.isEmpty(), qPrintable(m_canvas->groups()->problem()));
+        // One face input stands for both links (the same source and type); it is tagged as a whole only when all are.
+        const GroupDefinition *group = m_canvas->document().group(m_canvas->document().graph.nodes.value(instance).type);
+        QVERIFY(group);
+        QCOMPARE(group->inputs.size(), 1);
+        QCOMPARE(group->inputs.first().targets.size(), 2);
+        QVERIFY(!m_canvas->isTagged(rowInto(instance, group->inputs.first().name)));
+        m_canvas->select({instance});
+        QVERIFY(!m_canvas->groups()->ungroupSelection().isEmpty());
+        QVERIFY(m_canvas->isTagged(rowInto("gen", "prompt")));
+        QVERIFY(!m_canvas->isTagged(rowInto("join", "a")));
+        QVERIFY(!m_canvas->isTagged(rowInto("join2", "a")));
+        QVERIFY(!linksOf(*m_canvas).contains(instance + "." + group->inputs.first().name)); // the face link's entry is gone with the instance
+        // All tagged and the user's own change of the face link after grouping win over what grouping remembered.
+        QVERIFY(m_canvas->setTagged({rowInto("join", "a")}, true));
+        m_canvas->select({"gen", "join"});
+        const QString again = m_canvas->groups()->makeGroup();
+        QVERIFY(!again.isEmpty());
+        const QString face = m_canvas->document().group(m_canvas->document().graph.nodes.value(again).type)->inputs.first().name;
+        QVERIFY(m_canvas->isTagged(rowInto(again, face))); // both tagged: the face link is
+        QVERIFY(m_canvas->setTagged({rowInto(again, face)}, false));
+        m_canvas->select({again});
+        QVERIFY(!m_canvas->groups()->ungroupSelection().isEmpty());
+        QVERIFY(!m_canvas->isTagged(rowInto("gen", "prompt")));
+        QVERIFY(!m_canvas->isTagged(rowInto("join", "a")));
     }
 
     // --- review fixes: drawn or not ---

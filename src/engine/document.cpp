@@ -517,8 +517,8 @@ public:
                           return true;
                       },
                       "a list of [x, y] points");
-                // "tag" is not checked either: a value that is not true or false is a plain wire to the canvas, and drawing is no reason to
-                // refuse a workflow.
+                // "tag" and "tag_inside" (a group instance's face link: the inner inputs that were tagged) are not checked either: a
+                // value that is not true or false is a plain wire to the canvas, and drawing is no reason to refuse a workflow.
             }
         }
         if (o.contains("comments") && list(o.value("comments"), path + ".comments")) {

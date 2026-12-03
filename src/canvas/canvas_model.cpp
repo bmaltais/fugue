@@ -2158,7 +2158,7 @@ QVariantMap CanvasModel::linkAt(qreal x, qreal y, qreal radius) const {
     refreshTags();
     const linktags::Mark *tag = nullptr;
     for (const linktags::Mark &mark : std::as_const(m_tagPlaced))
-        if (mark.hit.contains(p) && mark.end.row >= 0 && !m_links[size_t(mark.end.row)].curves.empty()
+        if (mark.hit.contains(p) && mark.end.row >= 0 && mark.end.row < int(m_links.size()) && !m_links[size_t(mark.end.row)].curves.empty()
             && (!tag || std::abs(mark.end.port.y() - y) < std::abs(tag->end.port.y() - y)))
             tag = &mark;
     if (tag) {

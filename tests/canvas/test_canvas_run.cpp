@@ -2371,6 +2371,20 @@ private slots:
         QTRY_VERIFY(!r.runs->busy());
     }
 
+    // The links picked by a click do not keep Escape from cancelling the run: one press does both.
+    void oneEscapeCancelsTheRunWithALinkSelected() {
+        RunApp r(kGraph);
+        QVERIFY(r.app.open());
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(r.state("gen"), QStringLiteral("running"));
+        QTest::mouseMove(r.app.window, r.app.screen(100, 500));
+        r.app.model.selectLinks({r.app.model.linkRowInto("show", "value")});
+        QCOMPARE(r.app.model.linkSelectionRows().size(), 1);
+        r.app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!r.runs->busy());
+        QVERIFY(r.app.model.linkSelectionRows().isEmpty());
+    }
+
     // A frozen node (10.4) shows frozen, between runs and after one.
     void aFrozenNodeShowsFrozen() {
         QFile file((fugueSourceDir() + QStringLiteral("/examples/demo.fugue")));

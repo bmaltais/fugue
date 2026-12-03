@@ -484,10 +484,15 @@ FocusScope {
         function onFitRequested() { canvas.fit() }
     }
 
-    // Esc closes the drop list or a pinned warnings card first, then clears the links picked by a click, before the window's keys
-    // (Leave group, Cancel run) see it. It does not touch the nodes' selection, as before.
-    Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
-                                                       && (dropChoice.node !== undefined || warningsNode !== "" || model.linkSelection.length > 0)
+    // Esc closes the drop list or a pinned warnings card first, before the window's keys (Leave group, Cancel run) see it. The links picked by a
+    // click let go on the same press and do not keep it: Esc is also what it was on a canvas with no link picked. A key that has a shortcut
+    // comes to ShortcutOverride first and is not sent on as a key press when it is accepted, so the links let go in both places.
+    Keys.onShortcutOverride: event => {
+        if (event.key !== Qt.Key_Escape)
+            return
+        canvas.model.clearLinkSelection()
+        event.accepted = dropChoice.node !== undefined || warningsNode !== ""
+    }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape && canvas.dropChoice.node !== undefined) {
             canvas.chooseDrop(null)
@@ -499,11 +504,8 @@ FocusScope {
             event.accepted = true
             return
         }
-        if (event.key === Qt.Key_Escape && canvas.model.linkSelection.length > 0) { // the links picked by a click: one layer per press
+        if (event.key === Qt.Key_Escape) // no shortcut took it (nothing to leave or cancel): the links still let go
             canvas.model.clearLinkSelection()
-            event.accepted = true
-            return
-        }
         if (event.key === Qt.Key_Z && !(event.modifiers & ~Qt.ShiftModifier) && canvas.model.selectedCompare() !== "") {
             // Z held peeks at 100% of the selected Compare Images node's larger picture (#420); nothing else owns Z in
             // the canvas and compare contexts (the Canvas view's Z is the zoom tool, a context of its own).
