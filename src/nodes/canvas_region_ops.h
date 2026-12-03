@@ -55,10 +55,11 @@ struct MappedPoints {
 std::optional<MappedPoints> pointsInRegion(const std::string &include, const std::string &exclude, const std::string &boxes, const CropBox &box,
                                            const CropSize &size, std::string *problem);
 
-// The padding Canvas Region really uses: `padding`, raised to `feather` + kMinBlendRoom so Canvas Write's
+// The padding Canvas Region really uses: `padding`, raised to `feather` + `blendRoom` so Canvas Write's
 // blend (which stops at the region's box) has room to fade out instead of ending in a hard edge (#242).
+// A Write that does not blend needs no room (#882).
 constexpr int kMinBlendRoom = 16; // Canvas Write's default blend
-int paddingFor(int padding, int feather);
+int paddingFor(int padding, int feather, int blendRoom = kMinBlendRoom);
 
 // The layer Canvas Write adds: RGBA, the picture's size, empty outside `box`. `redrawn` (any size)
 // is resized to the box, and its alpha is `mask` (the picture's size) feathered outward by `blend`

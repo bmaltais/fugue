@@ -233,6 +233,8 @@ private slots:
         QCOMPARE(paddingFor(64, 0), 64);
         QCOMPARE(paddingFor(20, 32), 48);
         QCOMPARE(paddingFor(100, 32), 100);
+        QCOMPARE(paddingFor(0, 0, 0), 0); // a Write that does not blend needs no room (#882)
+        QCOMPARE(paddingFor(0, 8, 32), 40);
     }
     void theRegionSizeFollowsScaleCapAndMultiple() {
         QFETCH(CropBox, box);

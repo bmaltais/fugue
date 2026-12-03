@@ -86,6 +86,39 @@ QSet<QString> readersOf(const Document &document, const QStringList &from) {
     return seen;
 }
 
+constexpr int kWriteDefaultBlend = 16; // Canvas Write's Blend when a workflow gives none (its manifest)
+
+bool linksTo(const InputValue &value, const PortRef &output) {
+    if (value.kind() == InputValue::Kind::Link)
+        return value.from() == output;
+    if (value.kind() == InputValue::Kind::List) {
+        const QList<InputValue> items = value.items();
+        return std::any_of(items.cbegin(), items.cend(), [&](const InputValue &item) { return linksTo(item, output); });
+    }
+    return false;
+}
+
+// The room the Region of an action that does not read its picture keeps for the blend (#882): the largest Blend of the Writes that take its
+// stitch (Canvas Write's default where a Write gives none), or nothing when one is linked and so not known before the run.
+std::optional<int> blendOfWrites(const Document &document, const ActionGraph &graph) {
+    const PortRef stitch{graph.region, QStringLiteral("stitch")};
+    int widest = 0;
+    for (const QString &write : graph.writes) {
+        const Node &node = document.graph.nodes[write];
+        if (!linksTo(node.inputs.value(QStringLiteral("stitch")), stitch))
+            continue;
+        const auto blend = node.inputs.constFind(QStringLiteral("blend"));
+        if (blend == node.inputs.cend()) {
+            widest = std::max(widest, kWriteDefaultBlend);
+            continue;
+        }
+        if (blend->kind() != InputValue::Kind::Literal)
+            return std::nullopt;
+        widest = std::max(widest, blend->literal().toInt());
+    }
+    return widest;
+}
+
 // The click's roles (#238): `include_points` and `include_box` together (a click gives points, a drag gives a box) of a select action that does
 // not take words, going to the `include` and the `box` of one top-level Points in Region whose stitch is the selection's Region's. Found by
 // role, never by key: a plain input that happens to be named like a role is a plain input. Sets `graph.points` when they do.
@@ -402,6 +435,15 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
     return graph;
 }
 
+bool readsTheArea(const Document &document, const QString &region) {
+    const PortRef image{region, QStringLiteral("image")};
+    for (const Node &node : document.graph.nodes)
+        for (const InputValue &value : node.inputs)
+            if (linksTo(value, image))
+                return true;
+    return false;
+}
+
 Result<Document> bindAction(const Document &document, const Action &action, const ActionGraph &graph, const ActionBinding &binding) {
     if (binding.canvas.trimmed().isEmpty() || binding.revision.trimmed().isEmpty())
         return invalid(QStringLiteral("There is no canvas to run the action on."), QStringLiteral("Open a canvas first."));
@@ -460,6 +502,11 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
             setLiteral(*regionNode, QStringLiteral("selection"), binding.selection);
         else
             regionNode->inputs.remove(QStringLiteral("selection"));
+        // A Region whose picture nothing reads (Create layer: a new picture fitted to its box) keeps room only for the blend its Writes
+        // really use (#882): with none, the box is the selection's own, as PhotoCraft hands it over, and the picture is not cut at its edges.
+        if (!readsTheArea(bound, graph.region))
+            if (const std::optional<int> blend = blendOfWrites(bound, graph))
+                setLiteral(*regionNode, QStringLiteral("blend_room"), *blend);
     }
     if (graph.takesClick()) {
         if (!binding.points)

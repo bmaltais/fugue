@@ -158,8 +158,8 @@ std::optional<MappedPoints> pointsInRegion(const std::string &include, const std
     return out;
 }
 
-int paddingFor(int padding, int feather) {
-    return std::max(padding, std::max(0, feather) + kMinBlendRoom);
+int paddingFor(int padding, int feather, int blendRoom) {
+    return std::max(padding, std::max(0, feather) + std::max(0, blendRoom));
 }
 
 CropSize regionSize(const CropBox &box, double scale, double capMegapixels, int multiple, double targetMegapixels) {

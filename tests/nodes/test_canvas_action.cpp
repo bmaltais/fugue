@@ -1217,6 +1217,7 @@ private slots:
                 QCOMPARE(region.inputs.value("x").literal().toInt(), 20);
                 QCOMPARE(region.inputs.value("width").literal().toInt(), 200);
                 QCOMPARE(region.inputs.value("padding").literal().toInt(), 0); // the box itself, not the router's room round it
+                QCOMPARE(region.inputs.value("blend_room").literal().toInt(), 0); // nor the blend's: its Write does not blend (#882)
                 QCOMPARE(region.inputs.value("canvas").literal().toString(), QStringLiteral("c1"));
             } else {
                 QVERIFY(!bound->graph.nodes.contains(QString())); // nothing was made for a Region that is not there
