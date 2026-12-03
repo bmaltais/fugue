@@ -2454,9 +2454,26 @@ void CanvasModel::moveBy(qreal dx, qreal dy) {
         m_document.layout.insert("frames", frames);
         emit framesChanged();
     }
+    if (!m_movingNotes.isEmpty()) {
+        // The notes the Frame held at the press go along by the same delta.
+        QJsonArray comments = m_document.layout.value("comments").toArray();
+        for (qsizetype i = 0; i < comments.size(); ++i) {
+            QJsonObject note = comments.at(i).toObject();
+            const qsizetype at = m_movingNotes.indexOf(note.value("id").toString());
+            if (at < 0)
+                continue;
+            const QPointF to = m_noteStart[size_t(at)] + QPointF(dx, dy);
+            note.insert("pos", QJsonArray{qRound64(to.x()), qRound64(to.y())});
+            comments.replace(i, note);
+        }
+        m_document.layout.insert("comments", comments);
+        emit framesChanged();
+    }
 }
 
 void CanvasModel::endMove() {
+    m_movingNotes.clear();
+    m_noteStart.clear();
     if (!m_movingFrames.isEmpty()) {
         // Each Frame moved holds the moved nodes that are in it now.
         QJsonArray frames = m_document.layout.value("frames").toArray();

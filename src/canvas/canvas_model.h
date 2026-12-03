@@ -488,6 +488,12 @@ public:
     // The next (by = 1) or previous (-1) note in the file's order, brought into view; the first or last when none is selected.
     Q_INVOKABLE void stepNote(int by);
     Q_INVOKABLE void moveNote(const QString &note, qreal x, qreal y);
+    // The height the window drew a note at (its text decides it): a Frame move and a resize need the note's middle. Not stored in the file;
+    // a note not reported yet counts as a short one.
+    Q_INVOKABLE void setNoteHeight(const QString &note, qreal height);
+    // The notes whose middle lies in `area` (the nodes' rule of membership, computed, never stored).
+    QStringList notesIn(const QRectF &area) const;
+    QRectF noteRect(const QString &note) const;
     Q_INVOKABLE void deleteNote(const QString &note);
     // Typing into a note's text (the text window): the first key of a visit opens an undo step, which ends with endNoteEdit, with
     // another edit of the canvas, or with typing into another note.
@@ -1479,6 +1485,9 @@ private:
     std::vector<QVariantMap> m_outerViews;
     QSortFilterProxyModel *m_lensNodes = nullptr;
     QStringList m_movingFrames; // Frames a move carries (beginFrameMove)
+    QStringList m_movingNotes;  // notes a Frame move carries: the ones whose middle lay in the Frame at the press
+    std::vector<QPointF> m_noteStart;
+    QHash<QString, qreal> m_noteHeights; // as drawn, reported by the window (setNoteHeight)
     std::vector<QRectF> m_frameStart;
 
     std::unique_ptr<QUndoStack> m_undo;

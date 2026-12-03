@@ -1020,6 +1020,9 @@ FocusScope {
                 y: modelData.y + dy
                 width: Math.max(20 * canvas.look.unit, modelData.width)
                 height: Math.max(body.height, canvas.look.textSize * 1.4) + 4
+                // The model needs the height as drawn: a Frame move carries the notes whose middle lies in it.
+                onHeightChanged: canvas.model.setNoteHeight(modelData.id, height)
+                Component.onCompleted: canvas.model.setNoteHeight(modelData.id, height)
                 Rectangle {
                     visible: note.selected
                     x: -canvas.look.unit
