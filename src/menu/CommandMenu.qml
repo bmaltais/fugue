@@ -103,26 +103,32 @@ Menu {
         }
     }
 
-    // A letter of a row's access key runs that row (opens its submenu); a letter two rows share goes to the next one after the current row.
+    // A letter of a row's access key runs that row (opens its submenu). A letter two rows share only moves to the next of them after
+    // the current row, so each press steps through them and Enter runs the one wanted (Windows' and Qt's rule).
     // Only the window bar's menus have them (their rows carry `access`).
     function reachByLetter(event) {
         if (event.text.length !== 1 || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0)
             return false
         const letter = event.text.toLowerCase()
+        const matches = []
         for (let step = 1; step <= count; ++step) {
             const i = (Math.max(currentIndex, -1) + step) % count
             const row = itemAt(i) as CommandMenuItem
-            if (!row || row.access.toLowerCase() !== letter || !row.enabled)
-                continue
-            currentIndex = i
-            if (row.subMenu)
-                row.subMenu.open()
-            else
-                row.triggered()
-            event.accepted = true
-            return true
+            if (row && row.enabled && row.access.toLowerCase() === letter)
+                matches.push(i)
         }
-        return false
+        if (matches.length === 0)
+            return false
+        currentIndex = matches[0]
+        event.accepted = true
+        if (matches.length > 1)
+            return true
+        const row = itemAt(matches[0]) as CommandMenuItem
+        if (row.subMenu)
+            row.subMenu.open()
+        else
+            row.triggered()
+        return true
     }
 
     property var made: []

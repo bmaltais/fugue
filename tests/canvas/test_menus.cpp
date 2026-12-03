@@ -596,6 +596,28 @@ private slots:
         QTRY_VERIFY(popup(app.window, "quitAsk")->property("opened").toBool());
         app.key(Qt::Key_Escape); // Keep working
         QTRY_VERIFY(!popup(app.window, "quitAsk")->property("opened").toBool());
+        // A letter two rows share (File: Canvas… and Close all workflows are C) runs neither: each press moves to the next of them.
+        QTest::keyClick(app.window, 'F', Qt::AltModifier);
+        QTRY_VERIFY(isOpen(app.window, "menuDropdown"));
+        QCOMPARE(NEED("menuItem-file.canvas-view")->property("access").toString(), QString("C"));
+        QCOMPARE(NEED("menuItem-tab.close-all")->property("access").toString(), QString("C"));
+        QVERIFY(NEED("menuItem-file.canvas-view")->isEnabled() && NEED("menuItem-tab.close-all")->isEnabled());
+        QObject *file = popup(app.window, "menuDropdown");
+        const auto current = [file] {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(file, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, file->property("currentIndex").toInt()));
+            return row ? row->objectName() : QString();
+        };
+        const int tabs = app.workflows.count();
+        for (const char *row : {"menuItem-file.canvas-view", "menuItem-tab.close-all", "menuItem-file.canvas-view"}) {
+            app.key(Qt::Key_C);
+            QTRY_COMPARE(current(), QString::fromLatin1(row));
+        }
+        QVERIFY(isOpen(app.window, "menuDropdown"));
+        QVERIFY(!app.window->findChild<QObject *>("canvasViewDialog"));
+        QCOMPARE(app.workflows.count(), tabs);
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen(app.window, "menuDropdown"));
         // Window: F is Focus mode's; B opens the Bars submenu.
         QVERIFY(!app.commands.entry("view.focus-mode").value("checked").toBool());
         QTest::keyClick(app.window, 'W', Qt::AltModifier);
