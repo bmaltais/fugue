@@ -749,6 +749,10 @@ public:
     // --- undo (12.11) ---
 
     QUndoStack *undoStack() const { return m_undo.get(); }
+    // When the step Undo would take back (Redo bring back) was made, in ms since the epoch, if it changed the node `node`; 0 when
+    // there is none or it left that node as it was. One history with a Canvas area's own revisions: canvas/undo_merge.h.
+    qint64 undoStepTime(const QString &node) const;
+    qint64 redoStepTime(const QString &node) const;
     // Hands the undo stack over (a tab keeps it while another is shown) and starts an empty one.
     std::unique_ptr<QUndoStack> takeUndoStack();
     // Uses this stack, taken earlier for the document now set, in place of the current one.
@@ -1229,6 +1233,7 @@ private:
     fugue::Document m_root;
     const fugue::Document &whole() const { return m_scope.isEmpty() ? m_document : m_root; } // its top level, without the positions of the level shown
     bool stepChangesApp(int index) const;
+    qint64 stepTime(int index, const QString &node) const;
     QStringList m_scope;
     QHash<QString, int> m_itemChoice; // scope|node -> the item of a list result the card shows (session only)
     std::vector<QVariantMap> m_outerViews;

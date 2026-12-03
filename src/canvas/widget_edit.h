@@ -353,6 +353,13 @@ public:
     Q_INVOKABLE bool setSelection(const QString &node, const QString &selection, int x, int y, int width, int height);
     // The document's undo stack: a view that shows a node's values (the Canvas view's region) re-reads on its index.
     QUndoStack *undoStack() const;
+    // The document's step Undo (Redo) would take back (bring back), when it changed `node`: when it was made, ms since the epoch; 0
+    // for none or one that left the node as it was. undoDocument and redoDocument are the Graph's own Undo and Redo. A Canvas view that
+    // follows a Region node walks both histories as one (canvas/undo_merge.h).
+    qint64 undoStepTime(const QString &node) const;
+    qint64 redoStepTime(const QString &node) const;
+    void undoDocument();
+    void redoDocument();
     int canvasesRevision() const { return m_canvases.revision(); }
     int graphRevision() const { return m_graphRevision; }
     // The list's source (tests set the store's folder).

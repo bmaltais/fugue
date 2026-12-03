@@ -11,6 +11,7 @@
 #include "engine/groups.h"
 #include "workflow/content_hash.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QScopedValueRollback>
@@ -138,6 +139,32 @@ public:
         change(m_after.document);
     }
 
+    // When the step was made (ms since the epoch, the clock a canvas revision's time is read on): one history with a Canvas
+    // area's revisions (undo_merge.h) compares it. It stays with the step through undo and redo.
+    qint64 time() const { return m_time; }
+
+    // Whether the step changed the node `id` (at the top level or in a group's definition): its type, mode, provider, frozen key or
+    // inputs, or it was made or deleted.
+    bool touches(const QString &id) const {
+        const auto same = [](const Node &a, const Node &b) {
+            return a.type == b.type && a.mode == b.mode && a.provider == b.provider && a.frozen == b.frozen && a.inputs == b.inputs;
+        };
+        const auto changed = [&](const Nodes &before, const Nodes &after) {
+            if (before.contains(id) != after.contains(id))
+                return true;
+            return before.contains(id) && !same(before.value(id), after.value(id));
+        };
+        if (changed(m_before.document.graph.nodes, m_after.document.graph.nodes))
+            return true;
+        for (auto it = m_after.document.groups.cbegin(); it != m_after.document.groups.cend(); ++it)
+            if (changed(m_before.document.groups.value(it.key()).nodes, it->nodes))
+                return true;
+        for (auto it = m_before.document.groups.cbegin(); it != m_before.document.groups.cend(); ++it)
+            if (!m_after.document.groups.contains(it.key()) && it->nodes.contains(id))
+                return true;
+        return false;
+    }
+
     // The `app` block, and nothing else of the workflow.
     bool changesAppAlone() const {
         const QLatin1String app("app");
@@ -168,6 +195,7 @@ private:
 
     CanvasModel *m_canvas;
     CanvasModel::Snapshot m_before, m_after;
+    qint64 m_time = QDateTime::currentMSecsSinceEpoch();
     bool m_pushed = true;
 };
 
@@ -713,6 +741,16 @@ bool CanvasModel::stepChangesApp(int index) const {
     const auto *step = dynamic_cast<const EditCommand *>(m_undo->command(index));
     return step && step->changesAppAlone();
 }
+
+qint64 CanvasModel::stepTime(int index, const QString &node) const {
+    if (index < 0 || index >= m_undo->count())
+        return 0;
+    const auto *step = dynamic_cast<const EditCommand *>(m_undo->command(index));
+    return step && step->touches(node) ? std::max<qint64>(1, step->time()) : 0;
+}
+
+qint64 CanvasModel::undoStepTime(const QString &node) const { return stepTime(m_undo->index() - 1, node); }
+qint64 CanvasModel::redoStepTime(const QString &node) const { return stepTime(m_undo->index(), node); }
 
 bool CanvasModel::undoChangesApp() const { return stepChangesApp(m_undo->index() - 1); }
 bool CanvasModel::redoChangesApp() const { return stepChangesApp(m_undo->index()); }

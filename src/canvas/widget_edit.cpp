@@ -264,6 +264,10 @@ bool WidgetEdit::setSelection(const QString &node, const QString &selection, int
 }
 
 QUndoStack *WidgetEdit::undoStack() const { return m_canvas->undoStack(); }
+qint64 WidgetEdit::undoStepTime(const QString &node) const { return m_canvas->undoStepTime(node); }
+qint64 WidgetEdit::redoStepTime(const QString &node) const { return m_canvas->redoStepTime(node); }
+void WidgetEdit::undoDocument() { m_canvas->undo(); }
+void WidgetEdit::redoDocument() { m_canvas->redo(); }
 
 
 QString WidgetEdit::nodeName(const QString &node) const { return m_canvas ? m_canvas->nodeName(node) : QString(); }

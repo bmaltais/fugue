@@ -9,6 +9,7 @@
 #include <QtTest>
 
 #include "canvas/canvas_view_model.h"
+#include "canvas/undo_merge.h"
 #include "canvas/widget_edit.h"
 #include "canvas_app.h"
 #include "engine/canvas_store.h"
@@ -330,6 +331,127 @@ private slots:
         // Undo puts the candidate's hash back, and the view sees it.
         app.model.undoStack()->undo();
         QTRY_COMPARE(view.region().value("reads").toString(), m_c1);
+    }
+
+    // The rule of the one history (spec 12.11): Undo the later, Redo the earlier of what was undone, a step newer than the other line's top
+    // step ending what that line had undone.
+    void theRuleTakesTheLaterUndoAndTheEarlierRedoOfTwoLines() {
+        using namespace undomerge;
+        QCOMPARE(undoSide({0, 0}, {0, 0}), Side::None);
+        QCOMPARE(undoSide({5, 0}, {3, 0}), Side::Canvas);
+        QCOMPARE(undoSide({3, 0}, {5, 0}), Side::Document);
+        QCOMPARE(undoSide({0, 0}, {5, 0}), Side::Document);
+        QCOMPARE(undoSide({5, 0}, {0, 0}), Side::Canvas);
+        QCOMPARE(undoSide({4, 0}, {4, 0}), Side::Document); // a tie is the workflow's
+        QCOMPARE(redoSide({0, 0}, {0, 0}), Side::None);
+        QCOMPARE(redoSide({0, 2}, {0, 6}), Side::Canvas);
+        QCOMPARE(redoSide({0, 6}, {0, 2}), Side::Document);
+        QCOMPARE(redoSide({0, 2}, {0, 0}), Side::Canvas);
+        QCOMPARE(redoSide({0, 0}, {0, 2}), Side::Document);
+        QCOMPARE(redoSide({0, 2}, {5, 0}), Side::None); // a newer step of the other line ended it
+        QCOMPARE(redoSide({0, 2}, {5, 8}), Side::Document);
+        QCOMPARE(redoSide({5, 8}, {0, 2}), Side::Canvas); // the document's redo (2) is older than the canvas's top (5): ended
+        QCOMPARE(redoSide({5, 8}, {6, 2}), Side::Canvas);
+    }
+
+    void aViewThatFollowsARegionWalksTheCanvasAndTheDocumentAsOneHistory() {
+        App app(load(fixture(m_canvas, R"(, "x": 100, "y": 60, "width": 160, "height": 96, "revision": "head")")));
+        app.model.widgets()->canvasChoices()->setStoreRoot(m_dir.filePath("store"));
+        QVERIFY(app.open());
+        CanvasViewModel view;
+        view.setStoreRoot(m_dir.filePath("store"));
+        view.setEdits(app.model.widgets());
+        view.setFollowNode("region");
+        QCOMPARE(view.undoTakes(), QString());
+        QSignalSpy changed(&view, &CanvasViewModel::historyChanged);
+        const auto visible = [&view] { return view.layers().at(0).toMap().value("visible").toBool(); };
+        const auto width = [&app] { return app.model.widgets()->regionState("region").value("width").toInt(); };
+        const auto step = [] { QTest::qWait(8); }; // each step is stamped by the clock, as a revision is
+        QVERIFY(view.setVisible({0}, false)); // canvas 1
+        QCOMPARE(view.undoTakes(), QString("canvas"));
+        QVERIFY(changed.count() > 0);
+        step();
+        QVERIFY(app.model.widgets()->setRegion("region", 100, 60, 200, 96)); // document 1
+        QCOMPARE(view.undoTakes(), QString("document"));
+        step();
+        QVERIFY(view.setVisible({0}, true)); // canvas 2
+        step();
+        QVERIFY(app.model.widgets()->setRegion("region", 100, 60, 240, 96)); // document 2
+        const QStringList order{"document", "canvas", "document", "canvas"};
+        // Undo walks back in the order they came, whichever line made each.
+        QCOMPARE(view.undoTakes(), order.at(0));
+        QVERIFY(view.undoLast());
+        QCOMPARE(width(), 200);
+        QVERIFY(visible());
+        QCOMPARE(view.undoTakes(), order.at(1));
+        QVERIFY(view.undoLast());
+        QVERIFY(!visible());
+        QCOMPARE(width(), 200);
+        QCOMPARE(view.undoTakes(), order.at(2));
+        QVERIFY(view.undoLast());
+        QCOMPARE(width(), 160);
+        QCOMPARE(view.undoTakes(), order.at(3));
+        QVERIFY(view.undoLast());
+        QVERIFY(visible());
+        QCOMPARE(view.undoTakes(), QString());
+        QVERIFY(!view.undoLast());
+        // Redo brings them back the other way: the earliest first.
+        for (int i = 3; i >= 0; --i) {
+            QCOMPARE(view.redoTakes(), order.at(i));
+            QVERIFY(view.redoNext());
+        }
+        QCOMPARE(width(), 240);
+        QVERIFY(visible());
+        QCOMPARE(view.redoTakes(), QString());
+        QVERIFY(!view.redoNext());
+        // A new edit ends what the other line had undone: back two steps (document 2, canvas 2), then a canvas edit.
+        QVERIFY(view.undoLast());
+        QVERIFY(view.undoLast());
+        QCOMPARE(view.redoTakes(), QString("canvas")); // canvas 2 first
+        step();
+        QVERIFY(view.setOpacity({0}, 0.5));
+        QCOMPARE(view.redoTakes(), QString()); // document 2 is older than that edit, and canvas 2 was a branch the edit left
+        QCOMPARE(view.undoTakes(), QString("canvas"));
+    }
+
+    void aViewThatFollowsNoRegionKeepsTheCanvasHistoryAlone() {
+        App app(load(fixture(m_canvas, R"(, "x": 100, "y": 60, "width": 160, "height": 96, "revision": "head")")));
+        app.model.widgets()->canvasChoices()->setStoreRoot(m_dir.filePath("store"));
+        QVERIFY(app.open());
+        CanvasViewModel view;
+        view.setStoreRoot(m_dir.filePath("store"));
+        view.setEdits(app.model.widgets());
+        view.setCanvasId(m_canvas);
+        QVERIFY(app.model.widgets()->setRegion("region", 100, 60, 200, 96)); // a step of the document that nobody here follows
+        QCOMPARE(view.undoTakes(), QString());
+        QTest::qWait(8);
+        QVERIFY(view.setVisible({0}, false));
+        QTest::qWait(8);
+        QVERIFY(app.model.widgets()->setRegion("region", 100, 60, 220, 96));
+        QCOMPARE(view.undoTakes(), QString("canvas"));
+        QVERIFY(view.undoLast());
+        QCOMPARE(app.model.widgets()->regionState("region").value("width").toInt(), 220); // the document's step stays
+        QVERIFY(view.layers().at(0).toMap().value("visible").toBool());
+        QCOMPARE(view.undoTakes(), QString());
+    }
+
+    // A step of the document that did not change the followed node is the Graph's, not this picture's.
+    void aStepOfAnotherNodeIsNotTheFollowedRegions() {
+        App app(load(fixture(m_canvas, R"(, "x": 100, "y": 60, "width": 160, "height": 96, "revision": "head")")));
+        app.model.widgets()->canvasChoices()->setStoreRoot(m_dir.filePath("store"));
+        QVERIFY(app.open());
+        CanvasViewModel view;
+        view.setStoreRoot(m_dir.filePath("store"));
+        view.setEdits(app.model.widgets());
+        view.setFollowNode("region");
+        QVERIFY(app.model.widgets()->setRegion("region", 100, 60, 200, 96));
+        QCOMPARE(view.undoTakes(), QString("document"));
+        QTest::qWait(8);
+        QVERIFY(app.model.widgets()->setRegion("other", 4, 4, 32, 32)); // the other node: the stack's top step is not the followed one's
+        QCOMPARE(view.undoTakes(), QString());
+        QVERIFY(!view.undoLast());
+        QVERIFY(view.setVisible({0}, false));
+        QCOMPARE(view.undoTakes(), QString("canvas")); // newer than the other node's step
     }
 
     void theRegionIsEditedThroughTheModelInOneUndoStepWithTheNodesOwnNumbers() {
