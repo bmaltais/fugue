@@ -291,6 +291,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: packaging/appimage # publish-update-pointer.sh only
       - uses: actions/download-artifact@v8
         with:
           name: appimage
@@ -298,7 +301,7 @@ jobs:
       - name: Wait for the release, then add the AppImage, its .zsync and their checksum files
         # package.yml makes the release for the same tag. This adds the AppImage, <image>.zsync (AppImageUpdate's delta
         # file) and a .sha256 of each (all made by build-appimage.sh) and nothing else: release-sums.yml is the one
-        # writer of SHA256SUMS (docs/release.md). Last, the .zsync is copied to the `appimage-latest` pre-release, the one
+        # writer of SHA256SUMS (docs/release.md). Last, the .zsync is committed to the `appimage-zsync` branch, the one
         # fixed address the AppImage's update information names (docs/appimage.md, "Updates").
         env:
           GH_TOKEN: ${{ github.token }}
@@ -312,13 +315,7 @@ jobs:
           image=$(ls ./*-x86_64.AppImage); image=${image#./}
           sha256sum -c "$image.sha256" "$image.zsync.sha256"
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$image" "$image.sha256" "$image.zsync" "$image.zsync.sha256"
-          if ! gh release view appimage-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create appimage-latest --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
-              --title "Fugue AppImage updates (not a download)" \
-              --notes "Holds one file, Fugue-x86_64.AppImage.zsync: a copy of the newest release's, which AppImageUpdate reads to update an installed Fugue AppImage. Download Fugue from the releases named v0.1.0-test*."
-          fi
-          cp "$image.zsync" Fugue-x86_64.AppImage.zsync
-          gh release upload appimage-latest --repo "$GITHUB_REPOSITORY" --clobber Fugue-x86_64.AppImage.zsync
+          "$GITHUB_WORKSPACE/packaging/appimage/publish-update-pointer.sh" "$image.zsync" "$GITHUB_REF_NAME"
 
   prune-caches:
     name: Drop the superseded compiler caches

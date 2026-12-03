@@ -568,6 +568,7 @@ endforeach()
 add_test(NAME packaging_pins COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pins.sh ${CMAKE_SOURCE_DIR})
 # Release and install scripts, against fake folders (no network, scratch HOME): docs/release.md, docs/helper.md.
 add_test(NAME release_sums COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_sums.sh ${CMAKE_SOURCE_DIR})
+add_test(NAME appimage_pointer COMMAND bash ${CMAKE_SOURCE_DIR}/tests/appimage_pointer.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME sign_sums COMMAND bash ${CMAKE_SOURCE_DIR}/tests/sign_sums.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME install_helper COMMAND bash ${CMAKE_SOURCE_DIR}/tests/install_helper.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME package_helper_lock COMMAND bash ${CMAKE_SOURCE_DIR}/tests/package_helper_lock.sh ${CMAKE_SOURCE_DIR})

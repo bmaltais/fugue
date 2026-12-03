@@ -206,11 +206,12 @@ grep -aq "$vips_version" "$appdir/usr/lib/libvips.so.42" || die "the AppDir's li
 desktop-file-validate "$appdir/usr/share/applications/fugue.desktop" 2>/dev/null || say "desktop-file-validate is not installed or complains: not fatal"
 
 # --- pack ------------------------------------------------------------------------------------------------------------
-# Update information (docs/appimage.md, "Updates"): AppImageUpdate reads the .zsync at this fixed address, the copy of the newest
-# release's .zsync that the release job puts on the `appimage-latest` pre-release. Not the `gh-releases-zsync` form: its
-# `latest-pre` takes the first pre-release of the list, and `helper-main` (no AppImage) sorts among them.
-update_info="zsync|https://github.com/bmaltais/fugue/releases/download/appimage-latest/Fugue-$arch.AppImage.zsync"
-# A tag's .zsync names the AppImage by its release URL, so the copy on `appimage-latest` points at the right file; a build
+# Update information (docs/appimage.md, "Updates"): AppImageUpdate reads the .zsync at this fixed address, the file
+# `Fugue-<arch>.AppImage.zsync` on the `appimage-zsync` branch, where publish-update-pointer.sh (the release job) commits the
+# newest release's .zsync. Not the `gh-releases-zsync` form: its `latest-pre` takes the first pre-release of the list, and
+# `helper-main` (no AppImage) sorts among them.
+update_info="zsync|https://raw.githubusercontent.com/bmaltais/fugue/appimage-zsync/Fugue-$arch.AppImage.zsync"
+# A tag's .zsync names the AppImage by its release URL, so the committed copy points at the right file; a build
 # that is no tag has no release, and zsyncmake's default (the file name, relative to the .zsync) stays.
 file_url=()
 [[ $release_build == ON ]] && file_url=(--file-url "https://github.com/bmaltais/fugue/releases/download/$tag/$file")
