@@ -87,7 +87,7 @@ private slots:
 
     void editHoldsPasteWithConnectionsAndNotTheCacheRow() {
         const QStringList edit = rows(menuOf(menus::tree("bar"), "&Edit"));
-        QCOMPARE(edit, (QStringList{"edit.undo", "edit.redo", "-", "edit.copy", "edit.paste", "edit.paste-connected", "-", "edit.clear", "-", "app.settings"}));
+        QCOMPARE(edit, (QStringList{"edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "edit.paste-connected", "-", "edit.clear", "-", "app.settings"}));
     }
 
     // Window: the bars are one submenu (with the way back), the panels are rows, no row twice.
@@ -166,6 +166,10 @@ private slots:
         const QStringList edit = rows(menuOf(canvas, "&Edit"));
         QVERIFY(edit.indexOf("> &Transform") > edit.indexOf("canvas-view.free-transform"));
         QCOMPARE(edit.at(edit.indexOf("canvas-view.free-transform") - 1), QString("-"));
+        // The clipboard rows are Cut, Copy, Paste (Microsoft's, Qt's order) after Undo and Redo, and the Canvas variants follow Copy.
+        QCOMPARE(edit.mid(0, 4), (QStringList{"canvas-view.undo", "canvas-view.redo", "-", "canvas-view.cut"}));
+        QCOMPARE(edit.at(4), QString("canvas-view.copy"));
+        QVERIFY(edit.indexOf("canvas-view.paste-layer") > edit.indexOf("canvas-view.copy-mask"));
         // Select is Photoshop's order, Quick Mask last.
         const QStringList select = rows(menuOf(canvas, "&Select"));
         QCOMPARE(select.mid(0, 3), (QStringList{"canvas-view.select-all", "canvas-view.deselect", "canvas-view.invert-selection"}));

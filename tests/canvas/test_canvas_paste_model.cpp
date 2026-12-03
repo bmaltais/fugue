@@ -127,6 +127,87 @@ private slots:
         QCOMPARE(revisionCount(), before);
     }
 
+    // Edit > Cut: Copy's picture on the clipboard and the same pixels cleared from the layer, as ONE revision named for the layer; Undo
+    // brings them back and Paste as new layer puts the cut piece down again.
+    void cutPutsThePixelsOnTheClipboardAndClearsThemFromTheLayerInOneStep() {
+        CanvasViewModel model;
+        open(model);
+        MaskLayer selection;
+        selection.setImageSize({200, 100});
+        selection.fillRect(20, 10, 50, 30, false);
+        const int before = revisionCount();
+        QVERIFY2(model.cutPicture(&selection, 1), qPrintable(model.error())); // Top, red
+        QCOMPARE(revisionCount(), before + 1);
+        const QString head = store().info(m_canvas)->head;
+        QCOMPARE(store().revision(m_canvas, head)->producer, QStringLiteral("canvas-view:cut"));
+        QCOMPARE(model.stepName(head), QStringLiteral("Cut: Top"));
+        const PaintDocument doc = store().load(m_canvas, head).value();
+        const MaskPaint *top = doc.pixels(doc.layer(1).id);
+        QCOMPARE(int(top->rgbaAt(30, 20).a), 0);   // inside the selection: gone
+        QCOMPARE(int(top->rgbaAt(19, 20).a), 255); // outside it: as it was
+        QCOMPARE(int(top->rgbaAt(70, 20).a), 255);
+        QCOMPARE(int(top->rgbaAt(30, 40).a), 255);
+        QCOMPARE(int(doc.pixels(doc.layer(0).id)->rgbaAt(30, 20).a), 255); // the layer under is not touched
+        const QImage board = QGuiApplication::clipboard()->image().convertToFormat(QImage::Format_RGBA8888);
+        QCOMPARE(board.size(), QSize(50, 30));
+        QCOMPARE(board.pixelColor(0, 0), QColor(200, 60, 30, 255));
+        // Paste puts the piece down as a layer; Undo takes the paste and then the cut back, one step each.
+        QVERIFY(model.pasteLayer(45, 25));
+        QCOMPARE(revisionCount(), before + 2);
+        QVERIFY(model.undo());
+        QVERIFY(model.undo());
+        const PaintDocument restored = store().load(m_canvas, model.revisionB()).value();
+        QCOMPARE(int(restored.pixels(restored.layer(1).id)->rgbaAt(30, 20).a), 255);
+        // An area that is already clear changes nothing: no revision.
+        QVERIFY(model.cutPicture(&selection, 1));
+        const int cut = revisionCount();
+        QVERIFY(!model.cutPicture(&selection, 1));
+        QCOMPARE(revisionCount(), cut);
+    }
+
+    void cutWithARectangleClearsItAndASoftEdgeFades() {
+        CanvasViewModel model;
+        open(model);
+        MaskLayer none;
+        QVERIFY2(model.cutPicture(&none, 1, 10, 5, 20, 10), qPrintable(model.error()));
+        PaintDocument doc = store().load(m_canvas, model.revisionB()).value();
+        QCOMPARE(int(doc.pixels(doc.layer(1).id)->rgbaAt(10, 5).a), 0);
+        QCOMPARE(int(doc.pixels(doc.layer(1).id)->rgbaAt(29, 14).a), 0);
+        QCOMPARE(int(doc.pixels(doc.layer(1).id)->rgbaAt(30, 14).a), 255);
+        QCOMPARE(QGuiApplication::clipboard()->image().size(), QSize(20, 10));
+        // Half selected takes half the alpha, as the Eraser does.
+        MaskLayer soft;
+        soft.setImageSize({200, 100});
+        soft.fillRect(100, 50, 10, 10, false);
+        QVERIFY(model.cutPicture(&soft, 0));
+        doc = store().load(m_canvas, model.revisionB()).value();
+        QCOMPARE(int(doc.pixels(doc.layer(0).id)->rgbaAt(105, 55).a), 0);
+        QCOMPARE(int(doc.pixels(doc.layer(0).id)->rgbaAt(99, 55).a), 255);
+    }
+
+    void cutWithNothingSelectedOrOnALockedLayerSaysWhyAndChangesNothing() {
+        CanvasViewModel model;
+        open(model);
+        QGuiApplication::clipboard()->setText("keep me");
+        MaskLayer none;
+        const int before = revisionCount();
+        QVERIFY(!model.cutPicture(&none, 1)); // no selection: not the whole layer, as Copy does
+        QVERIFY(model.error().contains("Nothing is selected"));
+        QVERIFY(!model.cutPicture(nullptr, 1));
+        QVERIFY(!model.cutPicture(&none, 1, 300, 0, 10, 10)); // a rectangle off the canvas
+        QCOMPARE(revisionCount(), before);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("keep me"));
+        QVERIFY(model.setLocked({1}, true));
+        const int locked = revisionCount();
+        MaskLayer some;
+        some.setImageSize({200, 100});
+        some.fillRect(0, 0, 10, 10, false);
+        QVERIFY(!model.cutPicture(&some, 1));
+        QVERIFY(model.error().contains("locked"));
+        QCOMPARE(revisionCount(), locked);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("keep me")); // the clipboard is as it was
+    }
+
     void copyWithNothingToCopySaysWhyAndLeavesTheClipboard() {
         CanvasViewModel model;
         open(model);

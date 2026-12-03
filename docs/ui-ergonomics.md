@@ -172,6 +172,16 @@ The ranked review, its sources (Microsoft's menu guidelines, GNOME's and KDE's H
 - Convention: Photoshop (Edit > Free Transform and Transform, Select order, Layer > New, Duplicate, Delete and Layer Mask ▸) and Krita (the Layer menu opens with creation); Microsoft: no command left to a context menu alone (Duplicate and Delete are now rows).
 - Rules met: Learned place (Photoshop's), Destructive (Delete layer is not last, in its own group with New and Duplicate before it as Photoshop's), Words.
 
+### 2026-12-02 Cut, the standard Edit set's last row (menus review finding 22, fugue #889; owner: approved 2026-12-02; details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `src/commands/default_commands.cpp` (`edit.cut`, `canvas-view.cut`), `src/canvas/canvas_commands.cpp` (the Graph's handler), `src/canvas/CanvasView.qml` (`cutPicture`, `menuState`), `src/canvas/canvas_view_model.{h,cpp}` (`cutPicture`), `src/engine/canvas_copy.{h,cpp}` (`clearedArea`), `src/menu/menus.cpp` (the window's Edit, the Canvas view's Edit, the node's right-click menu).
+- Old: no Cut anywhere; Microsoft's and Qt's standard Edit set is Undo, Redo, Cut, Copy, Paste.
+- New: **Cut** (Ctrl+X) before Copy in the window's Edit, the Canvas view's Edit and the node's right-click menu. In the Graph it is Copy and Delete of the selected nodes as one undo step. While a Canvas view is the one in use it is Copy's picture on the clipboard and the same pixels cleared from the current layer (one revision, "Cut: <layer>"), as Photoshop's Cut. The Graph's own header menus have no Edit menu (Node holds Clone and Delete, not the clipboard rows), so nothing is added there.
+- Why: the standard set; the key was free (a text field keeps its own Ctrl+X by the registry's rule).
+- Rules met: Learned place (Cut, Copy, Paste is Microsoft's, Qt's and Photoshop's order), Keys (the Canvas view's key hides the Graph's, as Ctrl+C and Ctrl+V), Destructive (reversible: one undo step, and the clipboard keeps the piece).
+- Taken without the owner (each to confirm): Canvas Cut **needs a selection**; with none the row is off and the key does nothing, where Copy takes the whole layer, because a stray Ctrl+X emptying a layer is a bigger loss than a stray copy (Photoshop cuts the whole layer; medium-high). The Canvas key does **not** fall back to the Graph's cut when it is off (Copy does), so a Ctrl+X in the picture can never delete nodes behind it (high). A feathered edge is cut by its share, as the Eraser takes pixels (high). The window's Edit > Cut is the Graph's, as its Copy and Paste are; only Undo and Redo follow the active area, and a Cut and Copy that follow it would need the area command in `src/workspace/workspace.cpp` (not done here) (medium).
+- Not checked by a person: a real Wayland clipboard between Fugue and another program.
+
 ### 2026-12-02 The Layers panel: keys that leave Deselect and the brush alone, and a row menu in the Layer menu's order (menus review findings 9, 11; owner's decision for the keys; the menu the agent's)
 
 - Control: `default_commands.cpp` (`canvas-layers.duplicate`, `.raise`, `.lower`), `src/canvas/CanvasLayersPanel.qml` (`openRowMenu`, `labelOf`).

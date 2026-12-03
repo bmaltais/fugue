@@ -442,7 +442,7 @@ the view is a row of a menu, with its key beside it; what does not apply to the 
   id; the copy is shown), **Clear canvas…** (asks; one undoable step that leaves one empty layer of the same size),
   **Delete canvas…** (asks; permanent; the next canvas is shown, or the empty state) and Close canvas (the dialog closes; an
   area shows no canvas).
-- **Edit**: Copy, Copy merged and Copy selection as mask, Paste as new layer, Paste as new canvas and Free transform (below), and Undo and Redo of the canvas's own history, as the keys do. It stays here, and not only in the window's Edit, because the canvas has its own history and the File > Canvas… dialog covers the window's bar.
+- **Edit**: Cut, Copy, Copy merged and Copy selection as mask, Paste as new layer, Paste as new canvas and Free transform (below), and Undo and Redo of the canvas's own history, as the keys do. It stays here, and not only in the window's Edit, because the canvas has its own history and the File > Canvas… dialog covers the window's bar.
 - **Select**: Select all (Ctrl+A: the whole canvas as the rectangle, or the whole Quick Mask), **Deselect** (Ctrl+D, and
   Escape when nothing is being dragged or run: it clears the free rectangle, sets the Canvas Region node's area back to 0, 0, 0, 0 = the
   whole canvas as one undo step, and clears a painted selection), Inverse (Ctrl+Shift+I, the painted selection), Quick Mask
@@ -479,6 +479,14 @@ node's painted mask (white is the part to change, the picture's size), so the no
 output the selection from one Ctrl+C and one Ctrl+V. (A rectangle or no selection adds no mask: it would be all white.) A copied mask
 alone (Copy selection as mask) pastes as a gray picture: wire its Image output to Image to Mask. Ctrl+V in the Canvas view makes the
 picture a new layer, and other programs take it as a PNG.
+
+**Cut (2026-12-02).** Edit > **Cut** (Ctrl+X while the Canvas view is the one in use; the Graph's Ctrl+X still cuts nodes) is Copy's
+picture on the clipboard and the same pixels taken out of the current layer, as ONE revision (producer `canvas-view:cut`, history "Cut:
+<layer>"); Undo brings them back, and Paste as new layer puts the piece down again. The pixels go as the Eraser takes them: the layer's own
+alpha is multiplied by what is not selected (a feathered edge fades, a rectangle clears fully; the layer's mask, opacity and blend mode are
+not touched). Unlike Copy, Cut needs a selection (a painted one or the rectangle): with none the row is off and the key does nothing,
+since a whole-layer cut by a stray key is a bigger loss than a whole-layer copy; it is off too for a locked layer, a mask or group layer, or
+an earlier revision. The window's Edit > Cut is the Graph's (as its Copy is).
 
 **Paste and place a picture (#236).** Edit > **Paste as new layer** (Ctrl+V while the Canvas view is the one in use: the pointer is
 over it or it has the focus, as for every key of the view; the Graph's Ctrl+V still pastes nodes) puts the clipboard's picture on the

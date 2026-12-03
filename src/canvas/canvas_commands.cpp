@@ -45,6 +45,13 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     CanvasModel *model = &canvas;
     commands.setHandler("edit.undo", [model] { model->undo(); });
     commands.setHandler("edit.redo", [model] { model->redo(); });
+    // Cut is Copy and Delete: the copy is put on the clipboard first, so a copy that failed deletes nothing.
+    commands.setHandler("edit.cut", [model] {
+        if (model->selectedIds().isEmpty())
+            return;
+        copyToClipboard(*model);
+        model->deleteSelection();
+    });
     commands.setHandler("edit.copy", [model] { copyToClipboard(*model); });
     commands.setHandler("edit.paste", [model] { pasteFromClipboard(*model, false); });
     commands.setHandler("edit.paste-connected", [model] { pasteFromClipboard(*model, true); });

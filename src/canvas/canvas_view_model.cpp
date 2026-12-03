@@ -264,6 +264,14 @@ QString CanvasViewModel::stepName(const QString &revisionId) {
         }
         else if (producer == QLatin1String("canvas-view:paste"))
             name = added.size() == 1 ? tr("Layer pasted: %1").arg(added.first()) : tr("Layer pasted");
+        else if (producer == QLatin1String("canvas-view:cut")) {
+            // The layer whose pixels went to the clipboard: the first one that differs.
+            QString changed;
+            for (size_t i = 0; i < now.size() && i < was.size() && changed.isEmpty(); ++i)
+                if (!(now[i] == was[i]))
+                    changed = now[i].name;
+            name = changed.isEmpty() ? tr("Cut") : tr("Cut: %1").arg(changed);
+        }
         else if (producer == QLatin1String("canvas-view:properties")) {
             // The layer the dialog changed: the first one that differs (its new name when it was renamed).
             QString changed;
@@ -520,6 +528,14 @@ bool writeThumbnail(const mask::MaskPaint &pixels, const QString &path) {
         return false;
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(png.value()) == png->size();
+}
+
+// What Copy and Cut take: a painted selection of the canvas's size when it has pixels, else the rectangle x, y, width, height (width 0:
+// none, the whole canvas). The area points into `selection`.
+canvas::CopyArea selectedArea(const mask::PaintDocument &document, MaskLayer *selection, double x, double y, double width, double height) {
+    const bool painted = selection && !selection->isEmpty() && selection->imageSize() == QSize(document.width(), document.height());
+    return {painted ? &selection->paint() : nullptr,
+            width > 0 && height > 0 ? mask::IRect{int(std::floor(x)), int(std::floor(y)), int(std::ceil(width)), int(std::ceil(height))} : mask::IRect{}};
 }
 
 QString fromText(const QString &producer) {
@@ -1137,6 +1153,47 @@ bool CanvasViewModel::pasteLayer(double cx, double cy) {
     return placePicture(picture.pixels, cx, cy, {});
 }
 
+bool CanvasViewModel::cutPicture(MaskLayer *selection, int position, double x, double y, double width, double height) {
+    if (!layersEditable())
+        return false;
+    commitMask(); // a layer-mask stroke not stored yet is part of what is cut
+    const bool painted = selection && !selection->isEmpty() && selection->imageSize() == sizeB(); // one of another size (a resized canvas) is no selection
+    if (!painted && !(width > 0 && height > 0)) {
+        fail({makeError(QStringLiteral("input_invalid"), tr("Nothing is selected."), tr("Select an area to cut."))});
+        return false;
+    }
+    if (lockedAt(position)) {
+        fail({makeError(QStringLiteral("input_invalid"), tr("The layer is locked: unlock it to cut from it."))});
+        return false;
+    }
+    // The picture first (it names its own problems: a mask layer, no layer picked), then the same pixels taken out of the layer.
+    if (!copyPicture(QStringLiteral("layer"), selection, position, x, y, width, height))
+        return false;
+    const Result<mask::PaintDocument> document = store().load(canvasId(), revisionB());
+    if (!document) {
+        fail(document.errors());
+        return false;
+    }
+    const mask::LayerInfo info = document->layer(position);
+    const mask::MaskPaint *own = info.kind == mask::LayerKind::Mask ? nullptr : document->pixels(info.id);
+    if (!own) {
+        fail({makeError(QStringLiteral("input_invalid"), tr("Pick a paint layer to cut from."))});
+        return false;
+    }
+    const Result<mask::MaskPaint> left = canvas::clearedArea(*own, selectedArea(document.value(), selection, x, y, width, height));
+    if (!left) {
+        fail(left.errors());
+        return false;
+    }
+    if (!land(store().setLayerPixels(canvasId(), revisionB(), position, left.value(), QStringLiteral("canvas-view:cut")), {position}))
+        return false;
+    if (const QClipboard *board = QGuiApplication::instance() ? QGuiApplication::clipboard() : nullptr) {
+        const QSize size = board->image().size();
+        showNotice(tr("Cut (%1 × %2)").arg(size.width()).arg(size.height()));
+    }
+    return true;
+}
+
 bool CanvasViewModel::copyPicture(const QString &what, MaskLayer *selection, int position, double x, double y, double width, double height) {
     if (revisionB().isEmpty())
         return false;
@@ -1147,10 +1204,7 @@ bool CanvasViewModel::copyPicture(const QString &what, MaskLayer *selection, int
         return false;
     }
     const bool asMask = what == QLatin1String("mask");
-    const bool painted = selection && !selection->isEmpty() && selection->imageSize() == QSize(document->width(), document->height());
-    const canvas::CopyArea area{painted ? &selection->paint() : nullptr,
-                                width > 0 && height > 0 ? mask::IRect{int(std::floor(x)), int(std::floor(y)), int(std::ceil(width)), int(std::ceil(height))}
-                                                        : mask::IRect{}};
+    const canvas::CopyArea area = selectedArea(document.value(), selection, x, y, width, height);
     QImage image;
     QString named;
     QByteArray selectionPng; // a copy with a painted selection also offers it as a mask (workflow/image_inputs.h clipboardMaskType)

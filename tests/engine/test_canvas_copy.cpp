@@ -86,6 +86,27 @@ private slots:
         QCOMPARE(areaAsMask(20, 10, {}).value().at(19, 9), uint8_t(255));
     }
 
+    // Cut's other half: the area's alpha goes (a rectangle: all of it; a painted selection: by how selected it is), nothing else changes.
+    void clearedAreaTakesTheSelectedAlphaAndNothingElse() {
+        const MaskPaint source = solid(20, 10, {9, 8, 7, 200});
+        const MaskPaint box = clearedArea(source, {nullptr, {2, 1, 3, 3}}).value();
+        QVERIFY(box.width() == source.width() && box.height() == source.height());
+        QCOMPARE(alphaAt(box, 2, 1), uint8_t(0));
+        QCOMPARE(alphaAt(box, 4, 3), uint8_t(0));
+        QCOMPARE(alphaAt(box, 5, 1), uint8_t(200));
+        QCOMPARE(alphaAt(box, 1, 1), uint8_t(200));
+        QCOMPARE(box.rgbaAt(2, 1).r, uint8_t(9)); // the color stays
+        const MaskPaint half = selected(20, 10, {0, 0, 4, 4}, 128);
+        const MaskPaint soft = clearedArea(source, {&half, {}}).value();
+        QCOMPARE(alphaAt(soft, 1, 1), uint8_t((200 * 127 + 127) / 255));
+        QCOMPARE(alphaAt(soft, 6, 6), uint8_t(200));
+        QCOMPARE(alphaAt(clearedArea(source, {}).value(), 19, 9), uint8_t(0)); // no area: the whole picture, as a copy
+        const MaskPaint empty(20, 10, 1);
+        QVERIFY(!clearedArea(source, {&empty, {}}).ok());
+        QVERIFY(!clearedArea(source, {nullptr, {300, 0, 5, 5}}).ok());
+        QVERIFY(!clearedArea(MaskPaint(4, 4, 1), {}).ok());
+    }
+
     void aLayerKeepsItsMaskButNotItsOpacity() {
         PaintDocument document(4, 4);
         const MaskPaint half = selected(4, 4, {0, 0, 4, 4}, 128);

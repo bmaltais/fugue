@@ -278,7 +278,7 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setEnabledWhen("node.item-disconnect", [model, &registry] { return model->canDisconnectItem(registry.target()); });
     registry.setEnabledWhen("edit.undo", [model] { return model->canUndo(); });
     registry.setEnabledWhen("edit.redo", [model] { return model->canRedo(); });
-    for (const char *id : {"edit.select-none", "edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute", "node.freeze",
+    for (const char *id : {"edit.select-none", "edit.cut", "edit.copy", "edit.clone", "edit.delete", "node.bypass", "node.mute", "node.freeze",
                            "node.collapse", "node.pin", "frame.make", "group.make"})
         registry.setEnabledWhen(QString::fromLatin1(id), selected);
     // Align needs two nodes to line up; distribute needs three, or there is no gap to even out (#58).

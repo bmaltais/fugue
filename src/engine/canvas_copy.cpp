@@ -86,6 +86,23 @@ Result<CopiedPicture> copyArea(const mask::MaskPaint &source, const CopyArea &ar
     return copy;
 }
 
+Result<mask::MaskPaint> clearedArea(const mask::MaskPaint &source, const CopyArea &area) {
+    if (source.channels() != 4)
+        return problem(QStringLiteral("Only a picture can be cut."));
+    const Result<mask::IRect> bounds = boundsOf(source.width(), source.height(), area);
+    if (!bounds)
+        return bounds.errors();
+    const mask::IRect b = bounds.value();
+    std::vector<uint8_t> out = source.pixels();
+    for (int y = b.y; y < b.y + b.height; ++y)
+        for (int x = b.x; x < b.x + b.width; ++x) {
+            const size_t at = size_t(y) * size_t(source.width()) + size_t(x);
+            const unsigned kept = area.selection ? 255u - area.selection->pixels()[at] : 0u;
+            out[at * 4 + 3] = uint8_t((out[at * 4 + 3] * kept + 127) / 255);
+        }
+    return mask::MaskPaint(source.width(), source.height(), out, 4);
+}
+
 Result<mask::MaskPaint> areaAsMask(int width, int height, const CopyArea &area) {
     if (area.selection) {
         if (area.selection->width() != width || area.selection->height() != height || area.selection->channels() != 1)

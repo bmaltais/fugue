@@ -10,7 +10,7 @@ namespace fugue {
 class CommandRegistry;
 }
 
-// Sets the handlers of edit.undo, edit.redo, edit.copy, edit.paste, edit.paste-connected,
+// Sets the handlers of edit.undo, edit.redo, edit.cut, edit.copy, edit.paste, edit.paste-connected,
 // edit.clone, edit.delete, edit.select-all, node.bypass, node.mute, node.collapse, view.fit,
 // view.zoom-in and view.zoom-out, and turns the canvas context on.
 void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canvas);

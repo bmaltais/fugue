@@ -511,6 +511,8 @@ Item {
         case "canvas-view.rename": case "canvas-view.share": case "canvas-view.duplicate": case "canvas-view.delete": case "canvas-view.close": return {enabled: has}
         case "canvas-view.clear": return {enabled: canvasData.layersEditable}
         case "canvas-view.paste-layer": case "canvas-view.place-picture": return {enabled: canvasData.layersEditable}
+        case "canvas-view.cut": return {enabled: shows && canvasData.layersEditable && (maskSelected || rectSelected) && layersPanel.current !== null
+                                                 && layersPanel.current.kind === "paint" && layersPanel.current.locked !== true}
         case "canvas-view.copy": return {enabled: shows && layersPanel.current !== null && layersPanel.current.kind !== "mask"}
         case "canvas-view.copy-merged": return {enabled: shows && canvasData.layers.length > 0}
         case "canvas-view.copy-mask": return {enabled: shows && (maskSelected || rectSelected)}
@@ -644,6 +646,7 @@ Item {
         case "canvas-view.turn-clockwise": if (transformable) canvasData.turnLayer(layersPanel.current.position, true); break
         case "canvas-view.turn-counterclockwise": if (transformable) canvasData.turnLayer(layersPanel.current.position, false); break
         case "canvas-view.paste-layer": pasteLayerOrNodes(); break
+        case "canvas-view.cut": cutPicture(); break
         case "canvas-view.copy": copyPicture("layer"); break
         case "canvas-view.copy-merged": copyPicture("merged"); break
         case "canvas-view.copy-mask": copyPicture("mask"); break
@@ -892,6 +895,12 @@ Item {
         const r = rectSelected && !maskSelected ? shownRegion : noRect
         const position = layersPanel.current ? layersPanel.current.position : -1
         canvasData.copyPicture(what, maskSelected ? selectionLayer : null, position, r.x, r.y, r.width, r.height)
+    }
+    // Edit > Cut: Copy's picture, and the same pixels cleared from the layer (one undo step). Only with something selected.
+    function cutPicture() {
+        const r = rectSelected && !maskSelected ? shownRegion : noRect
+        const position = layersPanel.current ? layersPanel.current.position : -1
+        canvasData.cutPicture(maskSelected ? selectionLayer : null, position, r.x, r.y, r.width, r.height)
     }
     function pasteLayer() {
         const at = visibleCenter()
