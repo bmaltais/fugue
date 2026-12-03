@@ -248,8 +248,9 @@ public:
     QString place() const { return m_place; }
     void setPlace(const QString &place);
 
-    // The panel is open: the library is read now, and again when it may have changed.
-    Q_INVOKABLE void setActive(bool active);
+    // A panel is open (`by`, the panel: the full window's and the PhotoCraft panel's Model library window show this one browser, #847): the
+    // library is read now, and again when it may have changed, while any panel is open. A panel closing leaves the browser open for the others.
+    Q_INVOKABLE void setActive(bool active, QObject *by = nullptr);
     Q_INVOKABLE void refresh();
     // The folders, the templates or the node types may have changed: read again soon when open, else as it opens.
     void changed();
@@ -341,7 +342,8 @@ private:
     BrowserRows m_rows{this};
     QString m_query;
     QSet<QString> m_closed;
-    bool m_active = false;
+    bool m_active = false; // a panel holds it: m_holders is not empty
+    QSet<const QObject *> m_holders;
     bool m_known = false;
     bool m_scanning = false;
     bool m_again = false; // changed during the scan under way

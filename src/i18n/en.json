@@ -3478,6 +3478,7 @@
   "Layer &mask": "Layer &mask",
   "Model library…": "Model library…",
   "Open Fugue's Model library": "Open Fugue's Model library",
+  "%1 is no longer in Fugue's model folders. Choose another Model.": "%1 is no longer in Fugue's model folders. Choose another Model.",
   "Select no nodes": "Select no nodes",
   "Select none": "Select none",
   "Select the nodes that are not selected, and none of those that are": "Select the nodes that are not selected, and none of those that are",

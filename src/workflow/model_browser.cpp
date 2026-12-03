@@ -600,10 +600,15 @@ void ModelBrowser::setQuery(const QString &query) {
     rebuild();
 }
 
-void ModelBrowser::setActive(bool active) {
-    m_active = active;
+void ModelBrowser::setActive(bool active, QObject *by) {
+    if (active)
+        m_holders.insert(by);
+    else
+        m_holders.remove(by);
+    m_active = !m_holders.isEmpty();
     if (!active) {
-        m_soon.stop();
+        if (!m_active)
+            m_soon.stop();
         return;
     }
     if (m_workflows && !m_workflows->templatesKnown())

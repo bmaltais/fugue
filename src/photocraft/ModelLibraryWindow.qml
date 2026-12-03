@@ -47,13 +47,17 @@ ApplicationWindow {
         onActivated: win.close()
     }
 
-    ModelLibraryPanel {
-        id: panel
+    // Made while the window shows: the panel holds the browser open (a read now, another when the folders change) only while somebody can see
+    // it, and the full window's panel keeps its own hold (ModelBrowser::setActive).
+    Loader {
         anchors.fill: parent
-        look: win.look
-        browser: App.modelBrowser
-        // Not a graph's: nothing is added or dropped here.
-        onFolderRequested: path => App.mediaLibrary.openFolder(path)
-        onCloseRequested: win.close()
+        active: win.visible
+        sourceComponent: ModelLibraryPanel {
+            look: win.look
+            browser: App.modelBrowser
+            // Not a graph's: nothing is added or dropped here.
+            onFolderRequested: path => App.mediaLibrary.openFolder(path)
+            onCloseRequested: win.close()
+        }
     }
 }

@@ -3,6 +3,8 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFile>
@@ -149,9 +151,20 @@ void PhotoCraftPanel::setHistory(std::function<QStringList(const QString &)> rea
 
 void PhotoCraftPanel::readModels() {
     const ShownAction *action = selected();
-    m_models = m_readModels && action ? m_readModels(fugueActionOf(*action), chosenModel(*action)) : ModelsReadiness();
+    const QString chosen = action ? chosenModel(*action) : QString();
+    m_models = m_readModels && action ? m_readModels(fugueActionOf(*action), chosen) : ModelsReadiness();
     // The Model chooser's list is read with the models (a folder walk and the catalog: not at each keystroke of the prompt).
     m_modelRows = action && modelInputOf(*action) && m_listModels ? m_listModels(fugueActionOf(*action)) : QVariantList();
+    // A file chosen that Fugue no longer lists (deleted, or its folder taken out of the settings) is one `canvas act --set model=` refuses:
+    // the panel says so instead of reading as ready, and the person chooses another.
+    const auto listed = [&] {
+        return std::any_of(m_modelRows.cbegin(), m_modelRows.cend(), [&](const QVariant &row) { return row.toMap().value(QStringLiteral("value")).toString() == chosen; });
+    };
+    if (!chosen.isEmpty() && m_listModels && (m_models.kind == ModelsReadiness::Kind::Ready || m_models.kind == ModelsReadiness::Kind::Missing) && !listed()) {
+        m_models = ModelsReadiness();
+        m_models.kind = ModelsReadiness::Kind::Broken;
+        m_models.reason = tr("%1 is no longer in Fugue's model folders. Choose another Model.").arg(modelDisplayName(chosen));
+    }
 }
 
 void PhotoCraftPanel::readinessChanged() {

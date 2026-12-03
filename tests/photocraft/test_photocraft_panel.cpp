@@ -1392,12 +1392,16 @@ wait
                 return out;
             },
             [&](const QString &action, const QString &model) { fetched << action + "|" + model; });
+        bool q4Gone = false; // the file deleted while the panel is open
         panel.setModelChoices([&](const QString &action) {
             listed << action;
-            return QVariantList{QVariantMap{{"value", ""}, {"title", "flux-2-klein-4b-fp8"}, {"size", 4070624520LL}, {"here", true}, {"own", true}},
-                                QVariantMap{{"value", "flux-2-klein-4b-Q4_K_M.gguf"}, {"title", "flux-2-klein-4b-Q4_K_M"}, {"size", 2500000000LL}, {"here", true}, {"own", false}},
-                                QVariantMap{{"value", "flux-2-klein-4b-Q8_0.gguf"}, {"title", "FLUX.2 Klein 4B (Q8_0)"}, {"size", 4300644928LL}, {"here", false}, {"own", false},
-                                            {"note", "Apache-2.0"}}};
+            QVariantList rows{QVariantMap{{"value", ""}, {"title", "flux-2-klein-4b-fp8"}, {"size", 4070624520LL}, {"here", true}, {"own", true}},
+                              QVariantMap{{"value", "flux-2-klein-4b-Q4_K_M.gguf"}, {"title", "flux-2-klein-4b-Q4_K_M"}, {"size", 2500000000LL}, {"here", true}, {"own", false}},
+                              QVariantMap{{"value", "flux-2-klein-4b-Q8_0.gguf"}, {"title", "FLUX.2 Klein 4B (Q8_0)"}, {"size", 4300644928LL}, {"here", false}, {"own", false},
+                                          {"note", "Apache-2.0"}}};
+            if (q4Gone)
+                rows.removeAt(1);
+            return rows;
         });
         panel.setActive(true); // the models are read when somebody looks
         panel.refresh();
@@ -1446,6 +1450,17 @@ wait
         QCOMPARE(asked.last(), QStringLiteral("remove-background-action|"));
         panel.selectAction(QStringLiteral("fill"));
         QCOMPARE(panel.modelInput().value("value").toString(), QStringLiteral("flux-2-klein-4b-Q4_K_M.gguf")); // kept while the panel is open
+        QCOMPARE(panel.modelsKind(), QStringLiteral("ready"));
+        // The file chosen is deleted: `canvas act` would refuse its name, so the panel does not read as ready; another choice runs again.
+        q4Gone = true;
+        panel.readinessChanged();
+        QCOMPARE(panel.modelsKind(), QStringLiteral("broken"));
+        QCOMPARE(panel.modelsText(), QStringLiteral("flux-2-klein-4b-Q4_K_M is no longer in Fugue's model folders. Choose another Model."));
+        QCOMPARE(panel.modelInput().value("text").toString(), QStringLiteral("flux-2-klein-4b-Q4_K_M")); // still says what was chosen
+        QVERIFY(!panel.canGenerate() && !panel.canGetReady());
+        panel.setInput(QStringLiteral("model"), QString());
+        QCOMPARE(panel.modelsKind(), QStringLiteral("ready"));
+        QVERIFY(panel.canGenerate());
     }
 
     void theMethodOfUpscaleChoosesItsScalesItsModelsAndItsRun() {
