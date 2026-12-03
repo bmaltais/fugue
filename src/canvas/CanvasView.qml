@@ -417,7 +417,6 @@ Item {
     function settleFollow() {
         if (canvasData.followNode !== followTarget)
             canvasData.followNode = followTarget
-        return true
     }
     // What Deselect can clear now: the free rectangle, the node's area (when its numbers are not linked or compared), the painted selection.
     readonly property bool deselectable: (rectSelected && (!regionValid || regionEditable)) || maskSelected
@@ -688,12 +687,20 @@ Item {
         case "canvas-view.snap-to": snapToLines = !snapToLines; break
         case "canvas-view.clear-guides": guidesData.clearGuides(); break
         case "canvas-view.undo":
-            if (selectionUndoes) selectionLayer.undo()
-            else if (settleFollow()) canvasData.undoLast() // the document's step too, whatever the window's body is: the region is on screen here
+            if (selectionUndoes) {
+                selectionLayer.undo()
+            } else {
+                settleFollow()
+                canvasData.undoLast() // the document's step too, whatever the window's body is: the region is on screen here
+            }
             break
         case "canvas-view.redo":
-            if (selectionUndoes) selectionLayer.redo()
-            else if (settleFollow()) canvasData.redoNext()
+            if (selectionUndoes) {
+                selectionLayer.redo()
+            } else {
+                settleFollow()
+                canvasData.redoNext()
+            }
             break
         }
     }

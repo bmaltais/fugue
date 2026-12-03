@@ -6,7 +6,10 @@
 #include <QTemporaryDir>
 #include <QUndoStack>
 #include <QRegularExpression>
+#include <QRandomGenerator>
 #include <QtTest>
+
+#include <vector>
 
 #include "canvas/canvas_view_model.h"
 #include "canvas/undo_merge.h"
@@ -352,6 +355,113 @@ private slots:
         QCOMPARE(redoSide({0, 2}, {5, 8}), Side::Document);
         QCOMPARE(redoSide({5, 8}, {0, 2}), Side::Canvas); // the document's redo (2) is older than the canvas's top (5): ended
         QCOMPARE(redoSide({5, 8}, {6, 2}), Side::Canvas);
+        // A tie in one millisecond: the workflow's step is the later one for Redo as for Undo, so neither is lost.
+        QCOMPARE(redoSide({0, 4}, {0, 4}), Side::Canvas);
+        QCOMPARE(redoSide({4, 0}, {0, 4}), Side::Document);
+        QCOMPARE(redoSide({0, 4}, {4, 0}), Side::None); // the workflow's step came after the canvas's was undone
+    }
+
+    // The rule against one stack: random walks of edits, undos and redos on the two lines (a workflow step in the same millisecond as
+    // the canvas's revision before it included) take back and bring back exactly what one stack of all the steps would.
+    void theTwoLinesWalkAsOneStack() {
+        using namespace undomerge;
+        struct Stack {
+            std::vector<qint64> steps;
+            size_t at = 0;
+            Line line() const { return {at > 0 ? steps[at - 1] : 0, at < steps.size() ? steps[at] : 0}; }
+            void push(qint64 time) { steps.resize(at); steps.push_back(time); ++at; }
+        };
+        for (quint32 seed = 1; seed <= 3000; ++seed) {
+            QRandomGenerator random(seed);
+            Stack canvas, document;
+            std::vector<Side> one; // the reference: one stack of every step
+            size_t at = 0;
+            Endings endings;
+            qint64 time = 0;
+            char last = 0;
+            for (int step = 0; step < 40; ++step) {
+                const char op = "cdurur"[random.bounded(6)];
+                if (op == 'c' || op == 'd') {
+                    if (!(last == 'c' && op == 'd' && random.bounded(3) == 0))
+                        ++time;
+                    (op == 'c' ? canvas : document).push(time);
+                    one.resize(at);
+                    one.push_back(op == 'c' ? Side::Canvas : Side::Document);
+                    ++at;
+                } else {
+                    const Line c = endings.liveCanvas(canvas.line()), d = endings.liveDocument(document.line());
+                    const bool undo = op == 'u';
+                    const Side side = undo ? undoSide(c, d) : redoSide(c, d);
+                    const Side expected = undo ? (at > 0 ? one[at - 1] : Side::None) : (at < one.size() ? one[at] : Side::None);
+                    QVERIFY2(side == expected, qPrintable(QString("seed %1, step %2 (%3)").arg(seed).arg(step).arg(undo ? "undo" : "redo")));
+                    if (side != Side::None) {
+                        Stack &taken = side == Side::Canvas ? canvas : document;
+                        taken.at = undo ? taken.at - 1 : taken.at + 1;
+                        at = undo ? at - 1 : at + 1;
+                    }
+                }
+                last = op;
+                endings.note(canvas.line(), document.line());
+            }
+        }
+    }
+
+    // An edit after an undo ends the other line's redo for good, as a new step of one stack does: undoing that edit gives Redo the
+    // edit back, not the step it ended.
+    void anEditAfterAnUndoEndsTheOtherLinesRedoEvenOnceItIsUndone() {
+        App app(load(fixture(m_canvas, R"(, "x": 100, "y": 60, "width": 160, "height": 96, "revision": "head")")));
+        app.model.widgets()->canvasChoices()->setStoreRoot(m_dir.filePath("store"));
+        QVERIFY(app.open());
+        CanvasViewModel view;
+        view.setStoreRoot(m_dir.filePath("store"));
+        view.setEdits(app.model.widgets());
+        view.setFollowNode("region");
+        QVERIFY(view.setVisible({0}, false));
+        QVERIFY(view.undoLast());
+        QCOMPARE(view.redoTakes(), QString("canvas"));
+        QTest::qWait(8);
+        QVERIFY(app.model.widgets()->setRegion("region", 100, 60, 200, 96));
+        QCOMPARE(view.redoTakes(), QString());
+        QCOMPARE(view.undoTakes(), QString("document"));
+        QVERIFY(view.undoLast());
+        QCOMPARE(view.redoTakes(), QString("document"));
+        QVERIFY(view.redoNext());
+        QCOMPARE(app.model.widgets()->regionState("region").value("width").toInt(), 200);
+        QVERIFY(view.layers().at(0).toMap().value("visible").toBool()); // the hidden layer stays undone
+        QCOMPARE(view.redoTakes(), QString());
+        // The same the other way: a canvas edit ends the region's redo.
+        QVERIFY(view.undoLast());
+        QCOMPARE(view.redoTakes(), QString("document"));
+        QTest::qWait(8);
+        QVERIFY(view.setOpacity({0}, 0.5));
+        QVERIFY(view.undoLast());
+        QCOMPARE(view.redoTakes(), QString("canvas"));
+        QVERIFY(view.redoNext());
+        QCOMPARE(view.redoTakes(), QString());
+        QCOMPARE(app.model.widgets()->regionState("region").value("width").toInt(), 160);
+    }
+
+    // Add a Canvas Region node (the view's button) is one step of the document that made the node: the view that then follows the
+    // node takes it back first.
+    void theRegionAddedFromTheViewIsItsLastStep() {
+        App app(load(fixture(m_canvas, R"(, "x": 100, "y": 60, "width": 160, "height": 96, "revision": "head")")));
+        app.model.widgets()->canvasChoices()->setStoreRoot(m_dir.filePath("store"));
+        QVERIFY(app.open());
+        CanvasViewModel view;
+        view.setStoreRoot(m_dir.filePath("store"));
+        view.setEdits(app.model.widgets());
+        view.setCanvasId(m_canvas);
+        QVERIFY(view.setVisible({0}, false));
+        QTest::qWait(8);
+        const int steps = app.model.undoStack()->count();
+        const QString made = app.model.widgets()->addRegionNode(m_canvas, {{"x", 10}, {"y", 10}, {"width", 64}, {"height", 64}});
+        QVERIFY(!made.isEmpty());
+        QCOMPARE(app.model.undoStack()->count(), steps + 1);
+        view.setFollowNode(made);
+        QCOMPARE(view.undoTakes(), QString("document"));
+        QVERIFY(view.undoLast());
+        QVERIFY(app.model.widgets()->regionState(made).isEmpty());
+        QVERIFY(!view.layers().at(0).toMap().value("visible").toBool());
     }
 
     void aViewThatFollowsARegionWalksTheCanvasAndTheDocumentAsOneHistory() {

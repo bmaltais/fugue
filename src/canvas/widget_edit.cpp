@@ -294,14 +294,14 @@ QString WidgetEdit::addRegionNode(const QString &canvas, const QVariantMap &rect
         return {};
     const QVariantList center = m_canvas->view().value("center").toList();
     const qreal x = center.size() == 2 ? center.at(0).toReal() : 0, y = center.size() == 2 ? center.at(1).toReal() : 0;
-    QUndoStack *stack = m_canvas->undoStack();
-    stack->beginMacro(tr("Add a Canvas Region"));
+    // One EditCommand, not a macro: the step is read back as one (a Canvas view's Undo asks it whether it made the region it follows).
+    m_canvas->beginEdit();
     const QString id = m_canvas->addNode(QStringLiteral("fugue/canvas-region"), x, y);
     if (!id.isEmpty()) {
         setText(id, QStringLiteral("canvas"), canvas);
         setRegion(id, rect.value("x").toInt(), rect.value("y").toInt(), rect.value("width").toInt(), rect.value("height").toInt());
     }
-    stack->endMacro();
+    m_canvas->endEdit(tr("Add a Canvas Region"));
     return id;
 }
 

@@ -63,6 +63,7 @@ CanvasViewModel::CanvasViewModel(QObject *parent) : CanvasHistory(parent) {
     connect(&m_maskIdle, &QTimer::timeout, this, [this] { commitMask(); });
     for (const auto signal : {&CanvasViewModel::layersChanged, &CanvasViewModel::followChanged, &CanvasViewModel::maskChanged})
         connect(this, signal, this, &CanvasViewModel::historyChanged);
+    connect(this, &CanvasViewModel::historyChanged, this, &CanvasViewModel::noteNewSteps); // first: the bindings read what it notes
     connect(this, &CanvasHistory::revisionsChanged, this, [this] { rebuild(); });
     connect(this, &CanvasHistory::compareChanged, this, [this] {
         rebuildLayers();
@@ -1614,14 +1615,34 @@ bool CanvasViewModel::clearCanvas() {
 }
 
 // One Undo for a view that follows a Region node (spec 12.11). The canvas's line: the head revision's time to take back, the time of
-// what Redo would bring back; a mask stroke not stored yet is newer than any step. The document's line, only with a node followed:
-// the steps on its stack that changed that node.
-undomerge::Side CanvasViewModel::sideToTake(bool undo) const {
-    undomerge::Line canvas{m_maskDirty ? std::numeric_limits<qint64>::max() : canUndo() ? m_undoTime : 0, canRedo() ? m_redoTime : 0};
+// what Redo would bring back. The document's line, only with a node followed: the steps on its stack that changed that node.
+std::pair<undomerge::Line, undomerge::Line> CanvasViewModel::lines() const {
+    undomerge::Line canvas{canUndo() ? m_undoTime : 0, canRedo() ? m_redoTime : 0};
     undomerge::Line document;
     if (m_edits && !m_follow.isEmpty())
         document = {m_edits->undoStepTime(m_follow), m_edits->redoStepTime(m_follow)};
+    return {canvas, document};
+}
+
+// A redo step an edit of the other line ended is none; a mask stroke not stored yet is newer than any step.
+undomerge::Side CanvasViewModel::sideToTake(bool undo) const {
+    const auto [lineOfCanvas, lineOfDocument] = lines();
+    undomerge::Line canvas = m_endings.liveCanvas(lineOfCanvas);
+    if (m_maskDirty)
+        canvas.undo = std::numeric_limits<qint64>::max();
+    const undomerge::Line document = m_endings.liveDocument(lineOfDocument);
     return undo ? undomerge::undoSide(canvas, document) : undomerge::redoSide(canvas, document);
+}
+
+void CanvasViewModel::noteNewSteps() {
+    const auto [canvas, document] = lines();
+    const QUndoStack *stack = m_edits ? m_edits->undoStack() : nullptr;
+    if (m_linesOf.canvas != canvasId() || m_linesOf.follow != m_follow || m_linesOf.stack != stack) {
+        m_linesOf = {canvasId(), m_follow, stack};
+        m_endings.restart(canvas, document);
+        return;
+    }
+    m_endings.note(canvas, document);
 }
 
 namespace {

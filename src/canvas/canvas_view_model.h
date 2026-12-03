@@ -51,6 +51,8 @@
 #include <QTimer>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <utility>
+
 #include "canvas/canvas_history.h"
 #include "canvas/edit_in_session.h"
 #include "canvas/mask_layer.h"
@@ -388,6 +390,14 @@ private:
     QTimer m_settle;
     QMetaObject::Connection m_undoLink, m_graphLink;
     undomerge::Side sideToTake(bool undo) const;
+    std::pair<undomerge::Line, undomerge::Line> lines() const; // the canvas's, the document's
+    // On every historyChanged (first, before the bindings read the sides): what an edit of one line ended of the other's redo.
+    void noteNewSteps();
+    undomerge::Endings m_endings;
+    struct {
+        QString canvas, follow;
+        const QUndoStack *stack = nullptr;
+    } m_linesOf; // what m_endings has seen the lines of
     QString m_headNotice;
     QString m_noticeHead; // the Head the notice is about
     int m_retries = 0;

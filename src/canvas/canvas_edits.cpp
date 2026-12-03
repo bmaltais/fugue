@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 
 using namespace fugue;
 using namespace canvas_detail;
@@ -143,26 +144,19 @@ public:
     // area's revisions (undo_merge.h) compares it. It stays with the step through undo and redo.
     qint64 time() const { return m_time; }
 
-    // Whether the step changed the node `id` (at the top level or in a group's definition): its type, mode, provider, frozen key or
-    // inputs, or it was made or deleted.
-    bool touches(const QString &id) const {
-        const auto same = [](const Node &a, const Node &b) {
-            return a.type == b.type && a.mode == b.mode && a.provider == b.provider && a.frozen == b.frozen && a.inputs == b.inputs;
+    // Whether the step changed the node `id` of the level `scope` (CanvasModel::levelOf): its type, mode, provider, frozen key or
+    // inputs, or it was made or deleted. Read at that level alone: a node of another level (a group's definition) may have the same id.
+    bool touches(const QString &id, const QStringList &scope) const {
+        const auto nodeAt = [&](const Document &document) -> std::optional<Node> {
+            const std::optional<Document> level = CanvasModel::levelOf(document, scope);
+            const auto it = level ? level->graph.nodes.constFind(id) : Nodes::const_iterator();
+            return level && it != level->graph.nodes.constEnd() ? std::optional<Node>(*it) : std::nullopt;
         };
-        const auto changed = [&](const Nodes &before, const Nodes &after) {
-            if (before.contains(id) != after.contains(id))
-                return true;
-            return before.contains(id) && !same(before.value(id), after.value(id));
-        };
-        if (changed(m_before.document.graph.nodes, m_after.document.graph.nodes))
+        const std::optional<Node> before = nodeAt(m_before.document), after = nodeAt(m_after.document);
+        if (before.has_value() != after.has_value())
             return true;
-        for (auto it = m_after.document.groups.cbegin(); it != m_after.document.groups.cend(); ++it)
-            if (changed(m_before.document.groups.value(it.key()).nodes, it->nodes))
-                return true;
-        for (auto it = m_before.document.groups.cbegin(); it != m_before.document.groups.cend(); ++it)
-            if (!m_after.document.groups.contains(it.key()) && it->nodes.contains(id))
-                return true;
-        return false;
+        return before && !(before->type == after->type && before->mode == after->mode && before->provider == after->provider &&
+                           before->frozen == after->frozen && before->inputs == after->inputs);
     }
 
     // The `app` block, and nothing else of the workflow.
@@ -746,7 +740,7 @@ qint64 CanvasModel::stepTime(int index, const QString &node) const {
     if (index < 0 || index >= m_undo->count())
         return 0;
     const auto *step = dynamic_cast<const EditCommand *>(m_undo->command(index));
-    return step && step->touches(node) ? std::max<qint64>(1, step->time()) : 0;
+    return step && step->touches(node, m_scope) ? std::max<qint64>(1, step->time()) : 0;
 }
 
 qint64 CanvasModel::undoStepTime(const QString &node) const { return stepTime(m_undo->index() - 1, node); }
