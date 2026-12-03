@@ -103,13 +103,17 @@ pkg-config --exists gio-2.0 || die "libglib2.0-dev (gio-2.0) is needed: libvips'
 cxxflags="-include gio/gio.h $(pkg-config --cflags gio-2.0)"
 generator=(); command -v ninja >/dev/null && generator=(-G Ninja)
 # A release only when the checkout is exactly a v* tag (spec 8.12: the RunPod default image).
-release_build=OFF
-if tag=$(git -C "$root" describe --exact-match --tags --match 'v*' 2>/dev/null); then release_build=ON; fi
-# A tag's CI run that finds no tag would ship a development build (test14: git refused the container's checkout).
-[[ ${GITHUB_REF_TYPE:-} == tag && $release_build != ON ]] &&
-  die "this is the tag ${GITHUB_REF_NAME:-}'s build, but git describe finds no v* tag at the checkout: $(git -C "$root" describe --exact-match --tags --match 'v*' 2>&1)"
+# test14 asked plain git here and got nothing in the container ("dubious ownership"), so its AppImage was a development build.
+release_build=OFF tag=
+if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then # a tag's CI run: that tag, which must be the checkout, or nothing is built
+  [[ $(gitc rev-parse "refs/tags/${GITHUB_REF_NAME:-}^{commit}" 2>&1) == "$(gitc rev-parse HEAD 2>&1)" ]] ||
+    die "this is the tag ${GITHUB_REF_NAME:-}'s build, but the tag is at $(gitc rev-parse "refs/tags/${GITHUB_REF_NAME:-}^{commit}" 2>&1) and the checkout at $(gitc rev-parse HEAD 2>&1)"
+  tag=$GITHUB_REF_NAME release_build=ON
+elif tag=$(gitc describe --exact-match --tags --match 'v*' 2>/dev/null); then
+  release_build=ON
+fi
 cmake -S "$root" -B "$work/build" "${generator[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_CXX_FLAGS="$cxxflags" \
-  -DCMAKE_INSTALL_PREFIX=/usr -DFUGUE_RELEASE_BUILD="$release_build" >/dev/null
+  -DCMAKE_INSTALL_PREFIX=/usr -DFUGUE_RELEASE_BUILD="$release_build" -DFUGUE_RELEASE_TAG="$tag" >/dev/null
 cmake --build "$work/build" --target fugue --parallel "$(nproc)"
 DESTDIR=$appdir cmake --install "$work/build" --prefix /usr
 [[ -d $appdir/usr/share/fugue/templates ]] || die "the templates are missing: run git submodule update --init"
