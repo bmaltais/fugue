@@ -891,8 +891,8 @@ private slots:
         QVERIFY(bindAction(document, action, graph, none).error().message.contains("Select an area first"));
     }
 
-    // A fallback that goes past a wrapper (Generative fill with no words, #847): the typed words go to the Text Template's `a`, and with none the
-    // whole instruction replaces what the template feeds the Text Encode, so the wrapper ("Add {a} in the middle of the area...") is left out.
+    // A fallback that goes to the wrapper's own text (Generative fill with no words, #847): the typed words go to the Text Template's `a`, and with none the
+    // whole instruction is the template, so the wrapper ("Add {a} in the middle of the area...") does not touch it and the Text Encode stays linked.
     static QJsonObject wrappedFill(const QJsonValue &fallbackTargets, const QString &fallback = "Fill in what is around.") {
         QJsonObject workflow = withNode(fillWorkflow(), "wrap", QJsonObject{{"type", "fugue/text-template"}, {"version", "1.0.0"},
                                                                           {"inputs", QJsonObject{{"template", "Add {a} in the middle."}, {"a", "a fern"}}}});
@@ -910,12 +910,12 @@ private slots:
             a.insert("inputs", inputs);
         });
     }
-    void aFallbackCanReplaceWhatAWrapperFeedsInsteadOfFillingTheWrapper() {
-        const Document document = load(wrappedFill(QJsonArray{"encode.prompt"}));
+    void aFallbackCanBeTheWrappersOwnTextInsteadOfFillingItsPlaceholder() {
+        const Document document = load(wrappedFill(QJsonArray{"wrap.template"}));
         const Action action = **actionOf(document);
         QVERIFY(!action.needsPrompt());
         QCOMPARE(action.input("prompt")->fallbackTargets.size(), 1);
-        const Result<ActionGraph> checked = checkAction(action, document, m_registry); // a linked fallback target is allowed
+        const Result<ActionGraph> checked = checkAction(action, document, m_registry);
         QVERIFY2(checked, qPrintable(firstMessage(checked.errors())));
         const ActionGraph graph = checked.value();
         const ActionBinding typed{"c1", "sha256:" + QString(64, 'a'), RouteRect{1, 2, 3, 4}, {}, {}, {}, {{"prompt", "a red umbrella"}}, {}};
@@ -925,12 +925,13 @@ private slots:
         for (const QString &empty : {QString(), QString("   ")}) {
             const ActionBinding none{"c1", "sha256:" + QString(64, 'a'), RouteRect{1, 2, 3, 4}, {}, {}, {}, {{"prompt", empty}}, {}};
             const Document without = bindAction(document, action, graph, none).value();
-            QCOMPARE(without.graph.nodes.value("encode").inputs.value("prompt").literal(), QJsonValue("Fill in what is around."));
+            QCOMPARE(without.graph.nodes.value("wrap").inputs.value("template").literal(), QJsonValue("Fill in what is around."));
             QCOMPARE(without.graph.nodes.value("wrap").inputs.value("a").literal(), QJsonValue("a fern")); // the workflow's own, unused
+            QCOMPARE(without.graph.nodes.value("encode").inputs.value("prompt").from().toString(), QStringLiteral("wrap.text")); // still linked: the layer is named as for words
         }
         // No prompt given at all (a batch, a script that sends none) is the same.
         const ActionBinding unsaid{"c1", "sha256:" + QString(64, 'a'), RouteRect{1, 2, 3, 4}, {}, {}, {}, {}, {}};
-        QCOMPARE(bindAction(document, action, graph, unsaid).value().graph.nodes.value("encode").inputs.value("prompt").literal(), QJsonValue("Fill in what is around."));
+        QCOMPARE(bindAction(document, action, graph, unsaid).value().graph.nodes.value("wrap").inputs.value("template").literal(), QJsonValue("Fill in what is around."));
     }
     void aFallbackWithoutFallbackTargetsStillGoesToTheInputsOwnTargets() {
         const Document document = load(wrappedFill(QJsonValue(QJsonValue::Undefined)));
@@ -949,12 +950,12 @@ private slots:
             QString says;
         };
         const QList<Case> cases{
-            {QJsonArray{"encode.prompt"}, QString(), "no `fallback` to put there"},
+            {QJsonArray{"wrap.template"}, QString(), "no `fallback` to put there"},
             {QJsonArray{"nobody.prompt"}, "x", "fallback goes to nobody.prompt"},
             {QJsonArray{"sample.steps"}, "x", "which takes number, not text"},
             {QJsonArray{"encode"}, "x", "fallback target that is not"},
             {QJsonArray{}, "x", "not a list"},
-            {QJsonValue("encode.prompt"), "x", "not a list"},
+            {QJsonValue("wrap.template"), "x", "not a list"},
         };
         for (const Case &c : cases) {
             const Document document = load(wrappedFill(c.targets, c.fallback));
@@ -1005,12 +1006,13 @@ private slots:
         QVERIFY(bound);
         QCOMPARE(bound->graph.nodes.value("wrap").inputs.value("a").literal(), QJsonValue("a red umbrella")); // the words go into the wrapper
         QVERIFY(!hasErrors(compile(*bound, m_registry).problems()));
-        // With no words: the fallback instruction is the Text Encode's own prompt, the wrapper is out of the way, and it still compiles.
+        // With no words: the fallback instruction is the wrapper's text, the Text Encode stays linked to it, and it still compiles.
         binding.values.remove("prompt");
         const Result<Document> filled = bindAction(*document, **action, *graph, binding);
         QVERIFY(filled);
-        QCOMPARE(filled->graph.nodes.value("encode").inputs.value("prompt").literal(),
+        QCOMPARE(filled->graph.nodes.value("wrap").inputs.value("template").literal(),
                  QJsonValue("Remove the object and fill in what is behind it, matching the surroundings."));
+        QCOMPARE(filled->graph.nodes.value("encode").inputs.value("prompt").from().toString(), QStringLiteral("wrap.text"));
         QVERIFY(!hasErrors(compile(*filled, m_registry).problems()));
     }
 

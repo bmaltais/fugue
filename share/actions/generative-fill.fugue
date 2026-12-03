@@ -17,7 +17,7 @@
         "optional": true,
         "fallback": "Remove the object and fill in what is behind it, matching the surroundings.",
         "fallback_targets": [
-          "encode.prompt"
+          "wrap.template"
         ]
       },
       {

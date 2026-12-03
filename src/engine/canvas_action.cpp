@@ -426,7 +426,7 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
         QJsonValue value = binding.values.value(input.key(), QJsonValue::Undefined);
         if (input.role == QLatin1String("prompt") && (value.isUndefined() || value.toString().trimmed().isEmpty())) {
             if (!input.fallback.trimmed().isEmpty() && !input.fallbackTargets.isEmpty()) {
-                // The whole instruction goes where the fallback says (past a wrapper of the typed words); the input's own targets keep the workflow's value.
+                // The whole instruction goes where the fallback says (a wrapper's own text, not its placeholder); the input's own targets keep the workflow's value.
                 setFallbackValue(bound, input, input.fallback);
                 continue;
             }

@@ -365,7 +365,7 @@ Errors checkInputTargets(const BindingReader &reader, const QList<InputBinding> 
             }
         }
     }
-    // Where a fallback goes instead: the same kind of input as the targets, and it may be linked (the fallback replaces what the link brings).
+    // Where a fallback goes instead: the same kind of input as the targets.
     for (const InputBinding &input : inputs) {
         if (input.fallbackTargets.isEmpty())
             continue;

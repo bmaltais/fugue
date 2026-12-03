@@ -49,8 +49,8 @@ struct InputBinding {
     // Apps (#484): the nodes bypassed when an optional picture or mask is left empty; none means the targets' own nodes.
     QStringList bypass;
     QString fallback;      // the prompt used when it is left empty (G8)
-    // Where the fallback goes instead of `targets` (a prompt only): a node input that is usually linked, so the fallback replaces what the
-    // link brings and a wrapper of the typed words (Generative fill's Text Template) is left out for it. Empty: the fallback goes to `targets`.
+    // Where the fallback goes instead of `targets` (a prompt only): Generative fill's typed words go to a Text Template's `a`, its fallback, a whole
+    // instruction, to that template's `template`. Empty: the fallback goes to `targets`.
     QList<PortRef> fallbackTargets;
 
     // How a form and a binding name it: the name when it has one, else the role.
@@ -104,7 +104,7 @@ Errors checkInputTargets(const BindingReader &reader, const QList<InputBinding> 
 // none of the choices.
 Result<QJsonValue> resolveInputValue(const BindingReader &reader, const InputBinding &input, QJsonValue given);
 
-// Puts `value` in the fallback targets of `input` (replacing a link there). A target whose node is gone is skipped.
+// Puts `value` in the fallback targets of `input`. A target whose node is gone is skipped.
 void setFallbackValue(Document &document, const InputBinding &input, const QJsonValue &value);
 
 // One input of a node given a value from outside the graph (an app form, --set, a sweep). A value that is bound to a picture (a Crop's
