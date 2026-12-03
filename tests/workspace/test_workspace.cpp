@@ -523,11 +523,19 @@ private slots:
         QCOMPARE(graphUndone, 1);
         QCOMPARE(graphRedone, 1);
         QCOMPARE(asked.count(), 0);
-        // A Canvas area is the active one: the rows ask its view, even with nothing to undo in the Graph.
+        // A Canvas area is the active one: the rows ask its view, even with nothing to undo in the Graph. Each is on as the view says: this
+        // one has a step to take back and none to bring back.
         graphCanUndo = false;
         QVERIFY(w.splitArea(1, "row") == 2);
         QCOMPARE(w.viewOf(w.active()), QString("canvas"));
+        QStringList viewTakes{"canvas-view.undo"};
+        w.setCanvasEditProbe(2, [&viewTakes](const QString &command) { return viewTakes.contains(command); });
         QVERIFY(commands.entry("edit.undo").value("enabled").toBool());
+        QVERIFY(!commands.entry("edit.redo").value("enabled").toBool());
+        QVERIFY(!commands.trigger("edit.redo"));
+        QCOMPARE(asked.count(), 0);
+        QCOMPARE(graphRedone, 1); // nor was the Graph's Redo
+        viewTakes << "canvas-view.redo";
         QVERIFY(commands.trigger("edit.undo"));
         QVERIFY(commands.trigger("edit.redo"));
         QCOMPARE(asked.count(), 2);
@@ -539,6 +547,13 @@ private slots:
         // The keys are the Graph's handler as ever: the view under the pointer owns Ctrl+Z through its own context.
         QVERIFY(commands.run("edit.undo"));
         QCOMPARE(graphUndone, 2);
+        // The view has nothing to take back: the row is dimmed, though the Graph could undo, and a click does nothing.
+        viewTakes.clear();
+        graphCanUndo = true;
+        QVERIFY(!commands.entry("edit.undo").value("enabled").toBool());
+        QVERIFY(!commands.trigger("edit.undo"));
+        QCOMPARE(asked.count(), 2);
+        graphCanUndo = false;
         // The Graph's area is active again: the rows are the Graph's.
         w.setActive(1);
         QVERIFY(!commands.entry("edit.undo").value("enabled").toBool());
@@ -567,11 +582,23 @@ private slots:
             QVERIFY(commands.trigger(id));
         QCOMPARE(graph, (QStringList{"edit.cut", "edit.copy", "edit.paste"}));
         QCOMPARE(asked.count(), 0);
-        // A Canvas area is the active one: each row asks its view for the command its own Edit menu runs.
+        // A Canvas area is the active one: each row asks its view for the command its own Edit menu runs, and is on only when the view says so
+        // (Paste: with a picture on the clipboard; the view says no, and nothing is pasted into the hidden Graph either).
         QVERIFY(w.splitArea(1, "row") == 2);
         QCOMPARE(w.viewOf(w.active()), QString("canvas"));
-        for (const char *id : {"edit.cut", "edit.copy", "edit.paste"})
+        QStringList viewTakes;
+        w.setCanvasEditProbe(2, [&viewTakes](const QString &command) { return viewTakes.contains(command); });
+        for (const char *id : {"edit.cut", "edit.copy", "edit.paste"}) {
+            QVERIFY(!commands.entry(id).value("enabled").toBool());
+            QVERIFY(!commands.trigger(id));
+        }
+        QCOMPARE(graph.size(), 3);
+        QCOMPARE(asked.count(), 0);
+        viewTakes = {"canvas-view.cut", "canvas-view.copy", "canvas-view.paste-layer"};
+        for (const char *id : {"edit.cut", "edit.copy", "edit.paste"}) {
+            QVERIFY(commands.entry(id).value("enabled").toBool());
             QVERIFY(commands.trigger(id));
+        }
         QCOMPARE(graph.size(), 3);
         QCOMPARE(asked.count(), 3);
         QCOMPARE(asked.at(0).at(1).toString(), QString("canvas-view.cut"));
