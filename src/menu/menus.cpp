@@ -153,7 +153,7 @@ QVariantList graph() {
         // View: zoom before fit (Microsoft's View menu, Photoshop's), the links, the App view last.
         submenu(QT_TRANSLATE_NOOP("Menu", "&View"),
                 {command("view.zoom-in"), command("view.zoom-out"), command("view.fit"), separator(),
-                 command("view.toggle-links"), pictureMenu(), separator(), command("view.toggle-app")}),
+                 command("view.toggle-links"), command("view.toggle-tagged"), command("link.tag"), pictureMenu(), separator(), command("view.toggle-app")}),
         // Select: all, none, invert (Blender's), and the jump along a link, which selects the node at its other end.
         submenu(QT_TRANSLATE_NOOP("Menu", "&Select"),
                 {command("edit.select-all"), command("edit.select-none"), command("edit.select-invert"), separator(),
@@ -256,7 +256,7 @@ QVariantList tab() {
 // Right-click on empty canvas: what adds to it, then the view.
 QVariantList canvas() {
     return {command("node.search"), command("note.add"), command("edit.paste"), command("edit.paste-connected"), separator(),
-            command("edit.select-all"), command("view.fit"), command("view.toggle-links"), ifOn("port.back"),
+            command("edit.select-all"), command("view.fit"), command("view.toggle-links"), command("view.toggle-tagged"), ifOn("port.back"),
             barsMenu(), separator(),
             command("frame.make"), command("group.make"), ifOn("group.leave"), ifOn("group.interface"),
             ifOn("group.save-to-library")};
@@ -289,6 +289,12 @@ QVariantList note() {
     return {command("node.edit-text"), separator(), command("edit.delete")};
 }
 
+// Right-click on a wire or a tag: the link is selected first, so Tag acts on it. The jump rows act on the end the click was at.
+QVariantList link() {
+    return {command("link.tag"), ifOn("port.go-source"), ifOn("port.go-target"), separator(), command("view.toggle-tagged"),
+            command("view.toggle-links"), separator(), command("node.search"), command("edit.paste")}; // what the canvas's menu adds, which a click on a wire used to open
+}
+
 // Right-click on a Frame (spec 5.1); its colors apply to that Frame.
 QVariantList frame() {
     return {command("frame.rename"), colors(), command("frame.delete"), separator(), command("node.search"),
@@ -298,7 +304,7 @@ QVariantList frame() {
 } // namespace
 
 QStringList names() {
-    return {QStringLiteral("bar"), QStringLiteral("graph"), QStringLiteral("canvas"), QStringLiteral("node"), QStringLiteral("frame"), QStringLiteral("note"),
+    return {QStringLiteral("bar"), QStringLiteral("graph"), QStringLiteral("canvas"), QStringLiteral("node"), QStringLiteral("frame"), QStringLiteral("note"), QStringLiteral("link"),
             QStringLiteral("tab"), QStringLiteral("colors"), QStringLiteral("run"), QStringLiteral("canvas-view"),
             QStringLiteral("app-corner"), QStringLiteral("app-corner-edit")};
 }
@@ -316,6 +322,8 @@ QVariantList tree(const QString &name) {
         return frame();
     if (name == QLatin1String("note"))
         return note();
+    if (name == QLatin1String("link"))
+        return link();
     if (name == QLatin1String("tab"))
         return tab();
     if (name == QLatin1String("canvas-view")) // the Canvas view's own menu bar (#232)

@@ -64,6 +64,7 @@
 #include "canvas/canvas_gesture.h"
 #include "canvas/group_edit.h"
 #include "canvas/link_jump.h"
+#include "canvas/link_tags.h"
 #include "apps/app_builder.h"
 #include "canvas/widget_edit.h"
 #include "engine/document.h"
@@ -201,6 +202,7 @@ public:
         Y2,
         Path,  // the wire as SVG path data, through the layout's reroute points
         Muted, // the source node is muted: its outgoing wires fade (docs/canvas-look.md 9)
+        Tagged, // layout.links[key].tag: drawn as a tag at rest (docs/canvas-look.md 8.4)
     };
 
     explicit LinkList(CanvasModel *canvas);
@@ -262,6 +264,15 @@ class CanvasModel : public QObject {
     Q_PROPERTY(QVariant pointer READ pointer WRITE setPointer)
     // `L` (view.toggle-links): the wires are hidden; the view's choice, not an edit.
     Q_PROPERTY(bool linksHidden READ linksHidden WRITE setLinksHidden NOTIFY linksHiddenChanged)
+    // Tagged links (spec 4.5, docs/canvas-look.md 8.4): `Shift+L` (view.toggle-tagged) draws every tagged link as a wire; the view's
+    // choice, not an edit. The marks are the stubs and titles that stand for the tagged links not drawn as wires, at the full tier;
+    // the font is the node rows' label size, set by the window.
+    Q_PROPERTY(bool showTagged READ showTagged WRITE setShowTagged NOTIFY showTaggedChanged)
+    Q_PROPERTY(QVariantList tagMarks READ tagMarks NOTIFY tagMarksChanged)
+    Q_PROPERTY(qreal tagFont READ tagFont WRITE setTagFont NOTIFY tagMarksChanged)
+    // The links the person selected by a click on a wire or a tag (a link has no node to select): their rows. Cleared by any selection
+    // of nodes.
+    Q_PROPERTY(QList<int> linkSelection READ linkSelectionRows NOTIFY linkSelectionChanged)
     // A list input's items each have a row, a socket and their own wire end (12.6) while this holds: the canvas binds it to the
     // full-detail tier. Off (the map and the overview), every wire into the list ends at its one port, as on a collapsed node.
     Q_PROPERTY(bool itemRows READ itemRows WRITE setItemRows NOTIFY itemRowsChanged)
@@ -481,6 +492,9 @@ public:
     // The wire within `radius` of the point, nearest first: {row, fromNode, fromPort, toNode,
     // toPort, item, midX, midY} (mid: where its cut handle goes), or empty. Only wires whose
     // bounds hold the point are measured, each in 16 straight pieces per curve.
+    // A tagged link not drawn as a wire is found by its tag (the stub and the title, at least 20 screen px tall): the same map, plus
+    // `rows` (the links the tag stands for: a source's tag all the tagged links of its output), `mark` (the tag's identity) and
+    // `stub` ({node, port, output, item}: the port the tag is at, which J acts on).
     Q_INVOKABLE QVariantMap linkAt(qreal x, qreal y, qreal radius) const;
 
     // --- links ---
@@ -854,6 +868,10 @@ public:
     void requestZoom(qreal factor) { emit zoomRequested(factor); }
     void requestFit() { emit fitRequested(); }
     bool linksHidden() const { return m_linksHidden; }
+    bool showTagged() const { return m_showTagged; }
+    qreal tagFont() const { return m_tagFont; }
+    void setTagFont(qreal px);
+    void setShowTagged(bool shown);
     void setLinksHidden(bool hidden) {
         if (hidden != m_linksHidden) {
             m_linksHidden = hidden;
@@ -903,6 +921,27 @@ public:
     Q_INVOKABLE QStringList selectedIds() const;
     // The link rows into or out of these nodes (the wires a selection highlights).
     Q_INVOKABLE QList<int> linkRows(const QStringList &nodes) const;
+
+    // --- tagged links (spec 4.5): layout.links["<node>.<input>"].tag, drawing only ---
+
+    // Selects the links of these rows (a click on a wire or a tag), no node. An empty list clears.
+    Q_INVOKABLE void selectLinks(const QList<int> &rows);
+    QList<int> linkSelectionRows() const;
+    // The links the Tag command acts on: the selected links, else the links leaving the selected nodes.
+    QList<int> tagTargets() const;
+    // Whether every link of `rows` is tagged (rows is not empty).
+    bool allTagged(const QList<int> &rows) const;
+    // Tags (or untags) the links of these rows: one undo step, "Tag links" or "Untag links". False when nothing changes.
+    Q_INVOKABLE bool setTagged(const QList<int> &rows, bool tagged);
+    // The Tag command: untags the targets when all are tagged, else tags them all.
+    bool toggleTag();
+    // The tag's place and text for each tagged link not drawn as a wire, as the window draws it: [{id, row, rows, source, x, y, dir,
+    // color, title, fontPx, lineX, labelX, labelWidth, elided, cut}] (empty off the full tier and with Show tagged on).
+    QVariantList tagMarks() const;
+    // The row of the link into `node.input` (item -1: the whole value), or -1.
+    int linkRowInto(const QString &node, const QString &input, int item = -1) const;
+    bool isTagged(int row) const;
+    int taggedCount() const;
     Q_INVOKABLE void selectAll();
     // The Graph's Select menu (2026-12-02): no node selected, and the nodes of this level that are not selected, in place of those that are.
     Q_INVOKABLE void selectNone();
@@ -951,6 +990,9 @@ signals:
     void linkDragChanged();
     void selectionChanged();
     void linksHiddenChanged();
+    void showTaggedChanged();
+    void tagMarksChanged();
+    void linkSelectionChanged();
     void itemRowsChanged();
     void itemFocusChanged();
     void pictureModeChanged();
@@ -1103,6 +1145,7 @@ private:
         QString toInput;
         int item = -1;
         QString color;
+        bool tagged = false; // layout.links[key].tag (4.5): drawn as a tag until it is selected
         QPointF a, b;
         QString path;
         std::vector<std::array<QPointF, 4>> curves; // the path's cubics
@@ -1337,6 +1380,20 @@ private:
     Snapshot m_editBefore;
     std::optional<QPointF> m_pointer;
     bool m_linksHidden = false;
+    bool m_showTagged = false;
+    qreal m_tagFont = 11;
+    QStringList m_selectedLinks; // layout.links keys of the selected links (linkKey)
+    mutable QVariantList m_tagMarks;
+    mutable QVariantList m_tagsAnnounced; // what the window last read (tagMarks()), so a change another ask already worked out is still told
+    void refreshTags() const; // works the marks out when something changed since
+    mutable QList<linktags::Mark> m_tagPlaced;
+    mutable bool m_tagsDirty = true;
+    bool m_tagsPending = false;
+    void markTagsDirty(); // the marks are worked out again at the next ask, and the window told (once per pass of the event loop)
+    void connectTags();
+    bool linkDrawnReal(const LinkRow &link) const;
+    // layout.links' key of a link (4.5): "<node>.<input>", with "#<item>" for a list item.
+    static QString linkKey(const LinkRow &link);
     bool m_itemRows = true;
     QVariantMap m_itemFocus;
     fugue::PictureMode m_pictureMode = fugue::PictureMode::Smart;

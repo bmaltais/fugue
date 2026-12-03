@@ -4,7 +4,7 @@ import Fugue
 import "../canvas"
 
 // The canvas's context menus (#50, spec 12.3: right-click opens it): on a node the "node"
-// menu, on a Frame the "frame" one, elsewhere the "canvas" one, from the command registry's
+// menu, on a wire or a tag the "link" one, on a Frame the "frame" one, elsewhere the "canvas" one, from the command registry's
 // trees (menus.h). A right-click on a node outside the selection selects it first, as in
 // ComfyUI, so every command acts on the selection; inside the selection it is kept. The
 // menu's commands see what it was opened on (CommandRegistry::target): {frame: id} on a
@@ -16,7 +16,7 @@ Item {
     objectName: "contextMenu"
 
     required property FugueCanvas canvas
-    property string kind: ""     // canvas, node or frame, the last one opened
+    property string kind: ""     // canvas, node, link or frame, the last one opened
     // Made from the file the first time it opens, so opening the window does not compile Menu's QML.
     property var menu: null
 
@@ -79,10 +79,21 @@ Item {
             kind = "node"
             target.node = hit
         } else {
-            const frame = frameAt(w.x, w.y)
+            // On a wire or a tag (not by key): the link is selected, and the jump rows act on the end the click was at (the
+            // input's for a wire, whose one source it goes to).
+            const link = byKey || canvas.tier !== 0 ? ({}) : App.canvasModel.linkAt(w.x, w.y, 6 / canvas.zoom)
+            const frame = link.row !== undefined ? "" : frameAt(w.x, w.y)
+            if (link.row !== undefined) {
+                App.canvasModel.selectLinks(link.rows)
+                const end = link.stub !== undefined ? link.stub : ({node: link.toNode, port: link.toPort, output: false, item: link.item})
+                target.node = end.node
+                target.port = end.port
+                target.output = end.output
+                target.item = end.item
+            }
             if (frame !== "")
                 target.frame = frame
-            kind = frame !== "" ? "frame" : "canvas"
+            kind = link.row !== undefined ? "link" : frame !== "" ? "frame" : "canvas"
         }
         menu.close()
         menu.target = target

@@ -413,7 +413,7 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
         refreshLinkEnds(i);
         const QModelIndex index = m_linkList->index(i, 0);
         emit m_linkList->dataChanged(index, index,
-                                     {LinkList::X1, LinkList::Y1, LinkList::X2, LinkList::Y2, LinkList::Path});
+                                     {LinkList::X1, LinkList::Y1, LinkList::X2, LinkList::Y2, LinkList::Path, LinkList::Tagged});
     }
     if (reroutesChanged)
         emit this->reroutesChanged();
@@ -1035,9 +1035,14 @@ Document CanvasModel::copyOf(const QStringList &ids) const {
         const LinkKey key = parseLinkKey(it.key());
         if (!inCopy.contains(key.node))
             continue;
-        for (const auto &[from, item] : linksInto(all, key.node, key.input))
-            if (item == key.item && inCopy.contains(from.node))
+        for (const auto &[from, item] : linksInto(all, key.node, key.input)) {
+            if (item != key.item)
+                continue;
+            if (inCopy.contains(from.node))
                 copiedLinks.insert(it.key(), it.value());
+            else if (it.value().toObject().value("tag").toBool()) // a link from outside, which Paste with connections keeps: its tag with it
+                copiedLinks.insert(it.key(), QJsonObject{{"tag", true}});
+        }
     }
     if (!copiedLinks.isEmpty())
         copy.layout.insert("links", copiedLinks);
@@ -1256,7 +1261,8 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
             for (const QJsonValue &p : entry.value("points").toArray())
                 if (const auto at = point(p))
                     points.append(QJsonArray{qRound64(at->x() + shift.x()), qRound64(at->y() + shift.y())});
-            entry.insert("points", points);
+            if (!points.isEmpty())
+                entry.insert("points", points); // an entry with only a tag (4.5) has none to move
             links.insert(key.text(), entry);
         }
         document.layout.insert("links", links);

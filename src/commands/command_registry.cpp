@@ -63,7 +63,9 @@ QString CommandRegistry::add(const CommandSpec &spec, Handler handler) {
         return QStringLiteral("%1 has no description").arg(spec.id);
     if (!kContexts.contains(spec.context))
         return QStringLiteral("%1: unknown context \"%2\"").arg(spec.id, spec.context);
-    Entry entry{spec, std::move(handler), {}, {}, {}, {}, {}, {}, {}, {}, {}};
+    Entry entry;
+    entry.spec = spec;
+    entry.handler = std::move(handler);
     entry.spec.keys.clear();
     for (const QString &key : spec.keys) {
         QString problem;
@@ -297,7 +299,7 @@ bool CommandRegistry::actsOnGraph(const QString &id) const {
         return false;
     // The panels and bars share the `canvas` context and act on the window.
     static const QStringList graphViews = {QStringLiteral("view.fit"), QStringLiteral("view.zoom-in"), QStringLiteral("view.zoom-out"),
-                                           QStringLiteral("view.toggle-links"),
+                                           QStringLiteral("view.toggle-links"), QStringLiteral("view.toggle-tagged"),
                                            QStringLiteral("view.picture-smart"), QStringLiteral("view.picture-sinks"), QStringLiteral("view.picture-all")};
     if (id.startsWith(QLatin1String("panel.")) || (id.startsWith(QLatin1String("view.")) && !graphViews.contains(id)))
         return false;

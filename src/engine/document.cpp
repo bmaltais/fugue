@@ -517,6 +517,7 @@ public:
                           return true;
                       },
                       "a list of [x, y] points");
+                field(it.value().toObject(), at, "tag", isBool, "true or false");
             }
         }
         if (o.contains("comments") && list(o.value("comments"), path + ".comments")) {

@@ -494,6 +494,7 @@ types, spec 2.3; a link into `any` takes the source's color), so wires never nee
 | Dragged, valid target | 1 | 2.5 | yes | snaps to the port's center; the port shows its target state |
 | Dragged, invalid target | 1 | 2.5 | none | dashed (6 on, 5 off) in `error`, and the reason chip |
 | Hidden (`L`) | 0 | | | |
+| Tagged, at rest (8.4) | the stub 0.85 at the port, fading to 0 over 40 px | 2 | none | at the full tier only; a tagged link selected or at the end of a selected node takes the "Attached" row's state |
 | Overview tier | 0.8 | 4 | none | about 1 screen px at zoom 0.25 |
 
 **Reason chip.** At the pointer plus (14, 14) screen px: `popup` fill, 1 px `error` edge, corner
@@ -518,6 +519,29 @@ from `CanvasModel::dragProblem` at label size in `text`, with the two type names
   dash animation, no timers at idle.
 - Hover hit-testing belongs in the model (distance to the cubic, sampled in 16 segments, only for
   wires whose bounding box holds the pointer), not in QML items per wire.
+
+### 8.4 Tagged links (spec 4.5, 12.6; 2026-12-03)
+
+A link with `layout.links[key].tag` is drawn as a **tag**: a stub, not a wire, at the full tier. The owner chose this look (B, the fading stub)
+from four prototypes (workbench `fugue/clean-templates/tags/`): a port pill (A), a badge with a count (C and D) were the others.
+
+| Part | Value |
+| --- | --- |
+| Stub | 40 px along the line out of the port (to the right at an output, to the left at an input), 2 px, in the link's type colour, 0.85 at the port to 0 at the far end; never bound to zoom (8.3) |
+| Title | the source node's title, on the stub's line (centred on it) 4 px past the stub's end, `label` colour, the node rows' label size, Left-aligned at an output and Right-aligned at an input; `PlainText` |
+| Source end | one per output with a tagged link, the output's own title (the same text a reader shows) |
+| Reader end | one per tagged link, mirrored, into its port; it shows where the value comes from |
+| Count | none |
+| Size | the label size, and on screen no less than 8 px: below 0.75 zoom the world size is `8 / zoom`, so it stays readable and does not scale with the canvas |
+| Width | at most 96 px (more at a floored size); elided in the middle (`Text.ElideMiddle`); the full title in the stub's tooltip when the title is elided or hidden |
+| Collision | the title is shortened to the room left to the nearest node or earlier title on its line (4 px margin), and hidden when under 28 px; the stub stays. The marks are placed top to bottom, then left to right, so the first keeps its room |
+| Layer | in the wire layer: above frames and their edges, under nodes; a lit wire (below) is drawn over its stub |
+| Hit area | the stub and the title, 20 screen px tall; the nearer line wins where two rows' areas overlap. A click selects the link (a source's stub: its tagged links); a hover lights the real wire (8.2 "Attached") |
+| Selected end | a node at either end selected, or the link selected: its real wire is drawn in full with the casing, and its stub and its source's stub go (a wire leaves that port) |
+| Show tagged | `Shift+L` draws every tagged link as an ordinary wire (8.2 "Rest"), and back |
+| Cost | the base wire of a tagged link is hidden (`visible`), so it is not drawn at rest; the stubs are two items per tag (a gradient rectangle and a `Text`) in one `Repeater` made from the model's marks, worked out once per pass of the event loop and told only when they differ |
+
+At 50% zoom the 1 px stub cannot carry the type by itself; the port mark does (5).
 
 ## 9. Node states (spec 10.3, 12.7)
 
@@ -725,9 +749,9 @@ the zoom; everything below binds to the tier, never to the zoom itself.
 
 | Tier | Zoom | Nodes | Wires | Frames | Shadows, grid |
 | --- | --- | --- | --- | --- | --- |
-| Full | ≥ 0.5 | everything | 2 px, states as above | title scales with zoom (constant screen size below 1) | on; all dots |
-| Map | 0.25 to 0.5 | box, header fill, port marks, thumbnails; no text, wells or glyphs | 2 px; no casing, no hover | title above nodes | off; minor dots fade out by 0.35 |
-| Overview | < 0.25 | box, header fill, thumbnails; no port marks | 4 px, rest state only | title above nodes | off; major dots only |
+| Full | ≥ 0.5 | everything | 2 px, states as above; tagged links as stubs with their titles (8.4) | title scales with zoom (constant screen size below 1) | on; all dots |
+| Map | 0.25 to 0.5 | box, header fill, port marks, thumbnails; no text, wells or glyphs | 2 px; no casing, no hover; a tagged link a real wire at 0.3 | title above nodes | off; minor dots fade out by 0.35 |
+| Overview | < 0.25 | box, header fill, thumbnails; no port marks | 4 px, rest state only; a tagged link a real wire at 0.3 | title above nodes | off; major dots only |
 
 Thumbnails stay in every tier: at a distance a graph is recognised by its images, as in Substance.
 
