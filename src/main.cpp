@@ -273,8 +273,11 @@ int main(int argc, char *argv[]) {
     fugue::PhotoCraftPanel photoCraft;
     photoCraft.setSettingCommand([] { return fugue::currentSettings().photocraftCompanion; });
     photoCraft.setChoicePath(fugue::stateDir() + QStringLiteral("/photocraft.json"));
-    photoCraft.setReadiness([&canvasActions](const QString &action) { return fugue::readinessOfAction(canvasActions, action); },
-                            [&canvasActions](const QString &action) { canvasActions.download(action); });
+    // The Model of an action (Fill, Expand, Create) is read the same way: the files of its family on this computer and the catalog's, and the models of
+    // the action as the command line will run it with the one chosen.
+    photoCraft.setReadiness([&canvasActions](const QString &action, const QString &model) { return fugue::readinessOfAction(canvasActions, action, model); },
+                            [&canvasActions](const QString &action, const QString &model) { canvasActions.downloadWithModel(action, model); });
+    photoCraft.setModelChoices([&canvasActions](const QString &action) { return canvasActions.modelChoices(action); });
     // Up and Down in its prompt walk the task bar's own prompt history, and what it runs is remembered there (one store, canvas-prompts.json).
     photoCraft.setHistory([&canvasActions](const QString &action) { return canvasActions.history(action); },
                           [&canvasActions](const QString &action, const QString &prompt) { canvasActions.remember(action, prompt); });
@@ -403,7 +406,10 @@ int main(int argc, char *argv[]) {
         auto prepare = std::make_shared<QMetaObject::Connection>();
         *prepare = QObject::connect(&workflows, &fugue::Workflows::templateCardsChanged, window, [prepare, window] {
             QObject::disconnect(*prepare);
-            QMetaObject::invokeMethod(window, "prepareTemplatesDialog");
+            // Only the full window has a Templates dialog: the PhotoCraft panel and an app's window are other roots, and invoking a method they lack
+            // wrote "No such method" to the journal at every start.
+            if (window->metaObject()->indexOfMethod("prepareTemplatesDialog()") >= 0)
+                QMetaObject::invokeMethod(window, "prepareTemplatesDialog");
         });
     }
 

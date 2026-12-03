@@ -32,6 +32,9 @@ namespace fugue::photocraft {
 //  - `numeric`, `low` and `high` (the companion's `range`): a whole number from `low` to `high` instead of a choice (Repaint margin, 0 to 50 percent);
 //    `choices` is then empty, so an older panel that does not know `range` finds an input it has no words for and leaves it out.
 //  - `advanced`: the companion says a program should show it apart from the everyday inputs (the panel's Advanced fold).
+//  - `model` (the companion's `model`): the input is a model file's name, not a choice (Fill's, Expand's and Create's Model); `choices` is then empty,
+//    its default `""` is the action's own model, and which files can be named is Fugue's to say (the panel lists them: `PhotoCraftPanel::modelChoices`).
+//    A panel that does not know `model` finds an input with no choices and leaves it out.
 //  - `onlyWhen` and `onlyWhenChoices` (the companion's `only_when`): the input matters only while another input has one of these values (Expand's side and
 //    amount while its ratio is none, its orientation for a shape with two ways round); the form shows no row for it otherwise.
 //  - `results`: how each choice answers (`layer`, `grow`, `document` or `selection`), for an input that picks the result (Create's Result as). The row's `result`
@@ -44,6 +47,7 @@ struct ActionInput {
     int low = 0;
     int high = 0;
     bool advanced = false;
+    bool model = false;
     QMap<QString, QString> fugueActions;
     QMap<QString, ResultKind> results;
     QString follows;
@@ -83,6 +87,7 @@ struct ShownInput {
     int low = 0;
     int high = 0;
     bool advanced = false;      // shown under the Advanced fold
+    bool model = false;         // a model file's name, "" (the action's own) or one Fugue lists: no choices here
     QMap<QString, QString> fugueActions;               // choice -> the Fugue action it runs (a method); empty for any other input
     QMap<QString, ResultKind> results;                 // choice -> how the run answers (Result as); empty for any other input
     QString follows;                                   // the input whose value picks the choices below; empty: always `choices`

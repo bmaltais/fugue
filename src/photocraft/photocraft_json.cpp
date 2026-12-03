@@ -301,6 +301,13 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
                 made.low = *low;
                 made.high = *high;
             }
+            // A model file's name instead of choices (`model`, Fill's Model): which files it can take is Fugue's to list.
+            const QJsonValue modelValue = input.value(QLatin1String("model"));
+            if (!modelValue.isUndefined() && !modelValue.isNull()) {
+                if (!modelValue.isBool())
+                    return bad(QStringLiteral("has an input whose model is not true or false"));
+                made.model = modelValue.toBool();
+            }
             const QJsonValue advancedValue = input.value(QLatin1String("advanced"));
             if (!advancedValue.isUndefined() && !advancedValue.isNull()) {
                 if (!advancedValue.isBool())

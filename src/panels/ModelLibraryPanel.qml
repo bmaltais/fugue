@@ -49,8 +49,8 @@ Item {
     readonly property var current: currentKey !== "" && browser.revision >= 0 ? browser.details(currentKey) : ({})
     readonly property bool hasCurrent: current.title !== undefined
 
-    Component.onCompleted: browser.setActive(true)
-    Component.onDestruction: browser.setActive(false)
+    Component.onCompleted: browser.setActive(true, root)
+    Component.onDestruction: browser.setActive(false, root)
 
     // `scroll` false for a press: nothing moves under the pointer, so a double click ends on the row it began on.
     function choose(index, scroll = true) {

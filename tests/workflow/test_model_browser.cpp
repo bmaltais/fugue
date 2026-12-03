@@ -964,6 +964,27 @@ private slots:
         QCOMPARE(f.browser->summary(), QString("2 files · 1 MB"));
     }
 
+    // Two panels show the browser (the full window's and the PhotoCraft panel's Model library window, #847): one closing leaves the other's list
+    // read again when the folders change; the last one closing stops that.
+    void aPanelClosingLeavesTheBrowserOpenForTheOther() {
+        Fixture f;
+        write(f.at("vae/ae.safetensors"));
+        QObject full, photoCraft;
+        f.browser->setActive(true, &full);
+        f.browser->setActive(true, &photoCraft);
+        QTRY_VERIFY(f.browser->known() && !f.browser->scanning());
+        f.browser->setActive(false, &full);
+        write(f.at("vae/other.safetensors"));
+        f.browser->changed();
+        QTRY_COMPARE(f.browser->files().size(), 2);
+        f.browser->setActive(false, &photoCraft);
+        write(f.at("vae/third.safetensors"));
+        f.browser->changed();
+        QTest::qWait(400); // past the 300 ms a burst of changes waits
+        QVERIFY(!f.browser->scanning());
+        QCOMPARE(f.browser->files().size(), 2);
+    }
+
     // The choice is kept for the session: the panel closed and opened again has it; a host gone from the providers takes it with it.
     void theChoiceOfPlaceIsKeptForTheSession() {
         Fixture f;

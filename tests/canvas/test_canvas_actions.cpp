@@ -1008,6 +1008,103 @@ private slots:
         QCOMPARE(readinessOfAction(*r.actions, "no-such-action").kind, ModelsReadiness::Kind::Broken);
     }
 
+    // The model-fill action with a Model input in its block, as Fill's, Expand's and Create's templates have.
+    static QByteArray modelFillWithModelInput() {
+        return QByteArray(kModelFill).replace(R"({"role": "seed", "targets": ["gen.seed"]}])",
+                                              R"({"role": "seed", "targets": ["gen.seed"]}, {"role": "model", "targets": ["models.diffusion_model"], "section": "Advanced"}])");
+    }
+    // A catalog of the person's own (dataDir()/catalog): the Klein 4B in Q8 and the 9B in Q8, neither on this computer.
+    static void writeKleinCatalog() {
+        const auto entry = [](const QString &id, const QString &title, const QString &file, char digit, const QString &license) {
+            return QStringLiteral(R"({"id": "%1", "resource": "fugue/diffusion-model", "title": "%2", "file": "%3", "url": "https:@@example.org/%3",
+                "size": 4300644928, "sha256": "%4", "license": "%5"})").arg(id, title, file, QString(64, QLatin1Char(digit)), license).replace("@@", "//");
+        };
+        QDir().mkpath(dataDir() + "/catalog");
+        writeFile(dataDir() + "/catalog/klein.json",
+                  (QStringLiteral(R"({"catalog": 1, "models": [)") + entry("klein-4b-q8", "FLUX.2 Klein 4B (Q8_0)", "flux-2-klein-4b-Q8_0.gguf", 'a', "Apache-2.0") + ","
+                   + entry("klein-9b-q8", "FLUX.2 Klein 9B (Q8_0)", "flux-2-klein-9b-Q8_0.gguf", 'b', "Other") + "]}").toUtf8());
+    }
+
+    // The PhotoCraft panel's Model chooser (#847): the action's own model, the files of its family that are here, the catalog's of that family
+    // that are not. A model of another family needs another text encoder: it is not offered, nor a base model for an action whose own model is
+    // distilled (its few steps and guidance 1 would give a base model poor results). Nothing is offered for an action with no Model.
+    void theModelChoicesAreTheFamilyOfTheActionsOwnModelHereAndInTheCatalog() {
+        const QString folder = dataDir() + "/models/";
+        writeModel(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors", 1);
+        writeModel(folder + "diffusion_models/flux-2-klein-4b-Q4_K_M.gguf", 2);
+        writeModel(folder + "diffusion_models/flux-2-klein-9b-Q8_0.gguf", 3); // another family
+        writeModel(folder + "diffusion_models/my-merge.safetensors", 4);      // no family the table names
+        writeModel(folder + "diffusion_models/flux-2-klein-base-4b-fp8.safetensors", 5); // the base of a distilled action: not offered
+        writeKleinCatalog();
+        Rig r;
+        r.addTemplate("model-fill", modelFillWithModelInput());
+        r.addTemplate("plain-fill", kModelFill);
+        const QVariantList rows = r.actions->modelChoices("model-fill");
+        QStringList values;
+        for (const QVariant &row : rows)
+            values << row.toMap().value("value").toString();
+        QCOMPARE(values, (QStringList{"", "flux-2-klein-4b-Q4_K_M.gguf", "flux-2-klein-4b-Q8_0.gguf"}));
+        const QVariantMap own = rows.at(0).toMap();
+        QVERIFY(own.value("own").toBool() && own.value("here").toBool());
+        QCOMPARE(own.value("title").toString(), QStringLiteral("flux-2-klein-4b-fp8"));
+        const QVariantMap here = rows.at(1).toMap();
+        QVERIFY(here.value("here").toBool() && !here.value("own").toBool());
+        QVERIFY(here.value("size").toLongLong() > 0);
+        const QVariantMap download = rows.at(2).toMap();
+        QVERIFY(!download.value("here").toBool());
+        QCOMPARE(download.value("title").toString(), QStringLiteral("FLUX.2 Klein 4B (Q8_0)"));
+        QCOMPARE(download.value("size").toLongLong(), Q_INT64_C(4300644928));
+        QCOMPARE(download.value("note").toString(), QStringLiteral("Apache-2.0"));
+        QCOMPARE(r.actions->modelChoices("plain-fill"), QVariantList()); // no Model in its block
+        QCOMPARE(r.actions->modelChoices("no-such-action"), QVariantList());
+    }
+
+    // What the panel says of an action with a model chosen: a file that is here needs nothing (not even the action's own model), a catalog model
+    // that is not here is the one download, with its size and licence. What the task bar's Advanced remembers is not read: a command line runs the
+    // action's own.
+    void theModelsOfAnActionAreThoseOfTheModelChosenAsACommandLineRunsIt() {
+        const QString folder = dataDir() + "/models/";
+        writeModel(folder + "text_encoders/qwen_3_4b.safetensors", 1); // the same model as the workflow's, from another source (a stand-in)
+        writeModel(folder + "diffusion_models/flux-2-klein-4b-Q4_K_M.gguf", 2);
+        writeKleinCatalog();
+        Rig r;
+        r.addTemplate("model-fill", modelFillWithModelInput());
+        // Its own model (fp8) is not here: one model missing, the download the workflow's, and the one on disk is a stand-in at most.
+        QCOMPARE(r.actions->missingWithModel("model-fill", "").value("missing").toInt(), 1);
+        QCOMPARE(readinessOfAction(*r.actions, "model-fill").kind, ModelsReadiness::Kind::Missing);
+        // A file that is here: nothing to get.
+        QCOMPARE(r.actions->missingWithModel("model-fill", "flux-2-klein-4b-Q4_K_M.gguf").value("missing").toInt(), 0);
+        QCOMPARE(readinessOfAction(*r.actions, "model-fill", "flux-2-klein-4b-Q4_K_M.gguf").kind, ModelsReadiness::Kind::Ready);
+        // One only the catalog has: that file is the download, its size is the catalog's, its licence the catalog's.
+        const ModelsReadiness catalog = readinessOfAction(*r.actions, "model-fill", "flux-2-klein-4b-Q8_0.gguf");
+        QCOMPARE(catalog.kind, ModelsReadiness::Kind::Missing);
+        QCOMPARE(catalog.missing, 1);
+        QVERIFY2(catalog.size.contains("4.3") || catalog.size.contains("4.0"), qPrintable(catalog.size));
+        QCOMPARE(catalog.license, QStringLiteral("License: Apache-2.0."));
+        QVERIFY(catalog.canFetch);
+        // A name nobody lists changes nothing: Fugue refuses it when the action runs.
+        QCOMPARE(r.actions->missingWithModel("model-fill", "nothing.gguf").value("missing").toInt(), 1);
+    }
+
+    // The command line names the file (`--set model=NAME`) and refuses one that is not there: another precision of the same model that is on disk is
+    // not a stand-in for it, so a catalog model chosen in the panel is a download while the action's own file is here (Use my file stays for the
+    // action's other models).
+    void aNamedCatalogModelIsADownloadEvenWhenAnotherPrecisionOfItIsHere() {
+        const QString folder = dataDir() + "/models/";
+        writeModel(folder + "diffusion_models/flux-2-klein-4b-fp8.safetensors", 1);
+        writeModel(folder + "text_encoders/qwen_3_4b.safetensors", 2); // a stand-in for the workflow's text encoder: the action runs with it
+        writeKleinCatalog();
+        Rig r;
+        r.addTemplate("model-fill", modelFillWithModelInput());
+        // The file the workflow names is another file of the same name (not its hash): its own model is a stand-in, as the bar says.
+        QCOMPARE(r.actions->missingWithModel("model-fill", "flux-2-klein-4b-fp8.safetensors").value("missing").toInt(), 0);
+        const QVariantMap chosen = r.actions->missingWithModel("model-fill", "flux-2-klein-4b-Q8_0.gguf");
+        QCOMPARE(chosen.value("missing").toInt(), 1);
+        QVERIFY(chosen.value("download").toString().contains("1"));
+        QVERIFY2(chosen.value("size").toString().contains("4"), qPrintable(chosen.value("size").toString()));
+        QCOMPARE(readinessOfAction(*r.actions, "model-fill", "flux-2-klein-4b-Q8_0.gguf").kind, ModelsReadiness::Kind::Missing);
+    }
+
     // Nothing is looked for in the model folders until somebody looks at the list: not when the window is made.
     void theModelFoldersAreReadWhenTheListIsFirstLookedAt() {
         const QString covering = dataDir() + "/models/diffusion_models/lazy/flux-2-klein-4b.safetensors";
