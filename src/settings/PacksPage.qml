@@ -700,6 +700,7 @@ ColumnLayout {
             visible: page.model.busy
             spacing: 2 * page.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "packsBusy"
                 text: qsTr("Working…")
                 color: page.look.label
@@ -714,6 +715,7 @@ ColumnLayout {
             }
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "packsMessage"
             visible: text !== ""
             Layout.fillWidth: true
@@ -727,6 +729,7 @@ ColumnLayout {
             visible: page.model.failure !== ""
             spacing: page.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "packsFailure"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
@@ -742,6 +745,7 @@ ColumnLayout {
             }
         }
         Text {
+            textFormat: Text.PlainText
             visible: text !== ""
             Layout.fillWidth: true
             wrapMode: Text.Wrap

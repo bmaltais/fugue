@@ -89,7 +89,7 @@ Item {
             spacing: 3 * root.u
             RowLayout {
                 spacing: 2 * root.u
-                Label { text: root.info.field }
+                Label { textFormat: Text.PlainText; text: root.info.field }
                 ThemedTextField {
                     id: amountField
                     objectName: "canvasModifyAmount"
@@ -99,9 +99,10 @@ Item {
                     selectByMouse: true
                     onAccepted: if (modifyOk.enabled) root.answerModify()
                 }
-                Label { text: qsTr("pixels") }
+                Label { textFormat: Text.PlainText; text: qsTr("pixels") }
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -134,7 +135,7 @@ Item {
                 columns: 3
                 columnSpacing: 2 * root.u
                 rowSpacing: 2 * root.u
-                Label { text: qsTr("Scale") }
+                Label { textFormat: Text.PlainText; text: qsTr("Scale") }
                 ThemedTextField {
                     id: scaleField
                     objectName: "canvasTransformScale"
@@ -150,8 +151,8 @@ Item {
                     Accessible.description: ToolTip.text
                     onAccepted: root.answerTransform() // only when every field is ready
                 }
-                Label { text: "%" }
-                Label { text: qsTr("Rotate") }
+                Label { textFormat: Text.PlainText; text: "%" }
+                Label { textFormat: Text.PlainText; text: qsTr("Rotate") }
                 ThemedTextField {
                     id: turnField
                     objectName: "canvasTransformRotate"
@@ -167,8 +168,8 @@ Item {
                     Accessible.description: ToolTip.text
                     onAccepted: root.answerTransform() // only when every field is ready
                 }
-                Label { text: qsTr("degrees") }
-                Label { text: qsTr("Move right") }
+                Label { textFormat: Text.PlainText; text: qsTr("degrees") }
+                Label { textFormat: Text.PlainText; text: qsTr("Move right") }
                 ThemedTextField {
                     id: moveXField
                     objectName: "canvasTransformMoveX"
@@ -184,8 +185,8 @@ Item {
                     Accessible.description: ToolTip.text
                     onAccepted: root.answerTransform() // only when every field is ready
                 }
-                Label { text: qsTr("pixels") }
-                Label { text: qsTr("Move down") }
+                Label { textFormat: Text.PlainText; text: qsTr("pixels") }
+                Label { textFormat: Text.PlainText; text: qsTr("Move down") }
                 ThemedTextField {
                     id: moveYField
                     objectName: "canvasTransformMoveY"
@@ -201,9 +202,10 @@ Item {
                     Accessible.description: ToolTip.text
                     onAccepted: root.answerTransform() // only when every field is ready
                 }
-                Label { text: qsTr("pixels") }
+                Label { textFormat: Text.PlainText; text: qsTr("pixels") }
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap

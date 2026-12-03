@@ -83,6 +83,7 @@ Rectangle {
         visible: !editor.visible
     }
     Text {
+        textFormat: Text.PlainText
         anchors.left: parent.left
         anchors.leftMargin: 2 * field.look.unit
         anchors.verticalCenter: parent.verticalCenter
@@ -92,6 +93,7 @@ Rectangle {
         font.pixelSize: field.look.labelSize
     }
     Text {
+        textFormat: Text.PlainText
         objectName: "dragNumberValue"
         anchors.right: parent.right
         anchors.rightMargin: 2 * field.look.unit

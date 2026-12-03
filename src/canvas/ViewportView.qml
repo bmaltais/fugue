@@ -181,6 +181,7 @@ Item {
     // ---- chrome: what it says, and the reset and photo controls while the pointer is over it -------------------
 
     Text {
+        textFormat: Text.PlainText
         objectName: "viewportStatus"
         anchors.centerIn: parent
         width: parent.width - 4 * root.look.unit

@@ -37,6 +37,7 @@ Rectangle {
         spacing: root.look.unit
 
         Text {
+            textFormat: Text.PlainText
             objectName: "paintLayersTitle"
             text: qsTr("Layers")
             color: root.look.label
@@ -101,6 +102,7 @@ Rectangle {
                     onTapped: root.painting.setLayerVisible(row.modelData.id, !row.modelData.visible)
                 }
                 Text {
+                    textFormat: Text.PlainText
                     id: kind
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: eye.right
@@ -160,6 +162,7 @@ Rectangle {
                     }
                     // The picture's slot: what stands in it.
                     Text {
+                        textFormat: Text.PlainText
                         visible: row.isPicture
                         width: parent.width
                         elide: Text.ElideRight

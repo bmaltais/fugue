@@ -23,6 +23,7 @@ Row {
             spacing: root.look.unit
             height: field.implicitHeight
             Text {
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: entry.modelData.text
                 color: root.look.label

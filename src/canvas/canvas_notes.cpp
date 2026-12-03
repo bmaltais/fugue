@@ -36,7 +36,7 @@ QString colorKey(const QColor &color) { return color.isValid() ? color.name(QCol
 QString renderKey(const QString &text, const NoteStyle &look) {
     return QStringList{QString::number(look.textPx), look.monoFamily, colorKey(look.strong), colorKey(look.link), look.baseDir,
                        QString::number(look.maxImageWidth), QString::number(look.focusedLink), colorKey(look.focusBackground),
-                       look.graphLinks ? QStringLiteral("g") : QStringLiteral("-"), text.left(noteTextLimit + 64)}
+                       look.graphLinks ? QStringLiteral("g") : QStringLiteral("-"), QString::number(look.pixelBudget), text.left(noteTextLimit + 64)}
         .join(QChar(0x1f));
 }
 
@@ -84,16 +84,31 @@ QVariantMap CanvasModel::renderNote(const QString &text, const QVariantMap &styl
     look.focusedLink = style.value("focusedLink", -1).toInt();
     look.focusBackground = QColor(style.value("focus").toString());
     look.graphLinks = style.value("graphLinks", true).toBool();
-    // The drawing is asked for again on every selection, focus change and key, and reads the picture files: asked twice, it is made once.
+    // The pixels this note's pictures may hold: its own share, less what the other notes of the workflow hold already.
+    const QString noteId = style.value("noteId").toString();
+    if (!noteId.isEmpty()) {
+        qint64 others = 0;
+        for (auto it = m_notePixels.cbegin(); it != m_notePixels.cend(); ++it)
+            if (it.key() != noteId)
+                others += it.value();
+        look.pixelBudget = std::clamp<qint64>(noteImagePixelsPerDocument - others, 0, noteImagePixelsPerNote);
+    }
+    // The drawing is asked for again on every selection, focus change and key, and reads the picture files: asked twice, it is made once, as
+    // long as the files it looked at (a picture it showed, or a name that had none) are as they were.
     const QString key = renderKey(text, look);
-    if (const QVariantMap *known = m_noteRenders.object(key))
-        return *known;
+    if (const NoteRender *known = m_noteRenders.object(key); known && pictureStatesCurrent(known->pictures)) {
+        if (!noteId.isEmpty())
+            m_notePixels.insert(noteId, known->pixels);
+        return known->drawn;
+    }
     const RenderedNote note = fugue::renderNote(text, look);
     QVariantList links;
     for (const NoteLink &link : note.links)
         links.append(linkMap(link));
     const QVariantMap drawn{{"html", note.html}, {"links", links}, {"truncated", note.truncated}};
-    m_noteRenders.insert(key, new QVariantMap(drawn));
+    m_noteRenders.insert(key, new NoteRender{drawn, note.pictures, note.imagePixels}, 1 + int(note.html.size() / 65536));
+    if (!noteId.isEmpty())
+        m_notePixels.insert(noteId, note.imagePixels);
     return drawn;
 }
 
@@ -207,6 +222,7 @@ void CanvasModel::deleteNote(const QString &id) {
     if (at < 0)
         return;
     endNoteEdit();
+    m_notePixels.remove(id);
     comments.removeAt(at);
     if (comments.isEmpty())
         document.layout.remove("comments");

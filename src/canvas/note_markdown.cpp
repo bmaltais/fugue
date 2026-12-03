@@ -2,10 +2,12 @@
 
 #include "engine/note_text.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QImageReader>
 #include <QRegularExpression>
 #include <QTextBlock>
@@ -16,6 +18,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <vector>
 
@@ -25,7 +28,10 @@ namespace {
 constexpr int maxLinkLength = 2048;
 constexpr qint64 maxImageBytes = 16 * 1024 * 1024;
 constexpr int maxImageSide = 16384;
-constexpr qint64 maxImagePixels = 64 * 1000 * 1000;
+
+// What a line break typed in a paragraph is carried as through the parser (withHardBreaks), then made a line break in the document. A private-use
+// character, not U+2028 itself: the document is cleaned of U+2028 after parsing (an entity can write one), and a break of ours must survive that.
+constexpr char16_t hardBreakMark = 0xF8FF;
 
 bool plainName(const QString &name) {
     if (name.isEmpty() || name.size() > maxLinkLength)
@@ -60,7 +66,7 @@ bool isTableDelimiter(const QString &line) {
 }
 
 // A line break typed in a note is a line break, as in a GitHub comment (Markdown alone would join the lines): inside a paragraph, each end of
-// line becomes U+2028, which the document keeps in its block and the rich text draws as a break. Fenced code and the other blocks are left as
+// line gets a mark (hardBreakMark) that becomes a U+2028 in the parsed document, which the rich text draws as a break. Fenced code and the other blocks are left as
 // typed. A table (its header, its delimiter row and every row to the next blank line, with or without the outer pipes) and a reference
 // definition are not paragraphs: a break written into one would end up in the last cell or in the address.
 QString withHardBreaks(const QString &markdown) {
@@ -86,28 +92,47 @@ QString withHardBreaks(const QString &markdown) {
             inTable = true;
         if (inTable || i + 1 >= lines.size() || startsBlock(lines.at(i)) || startsBlock(lines.at(i + 1)))
             continue;
-        lines[i] = lines.at(i).trimmed() + QChar(0x2028);
+        lines[i] = lines.at(i).trimmed() + QChar(hardBreakMark);
     }
     return lines.join(QLatin1Char('\n'));
 }
 
 // Qt's Markdown importer drops the link of a picture (`[![shot](a.png)](https://…)` is a picture with no link), so a link whose whole text is a
 // picture is put back by hand: the picture is swapped for one private-use marker character in the text handed to the parser, the link then
-// survives on that character, and the marker becomes the picture again (with the link on it) in renderNote. Lines in a fence, and a match in
-// an inline code span, are left as typed.
+// survives on that character, and the marker becomes the picture again (with the link on it) in renderNote. Code is left as typed: the lines of
+// a fence or an indented code block (CodeLines), and a match in an inline code span.
 constexpr char16_t markerBase = 0xE000;
 constexpr int maxMarkers = 64;
 
 struct LinkedPicture {
     QString alt;
     QString src;
+    QString literal; // what was typed, put back where the marker turns out to be in code
 };
 
-QString markLinkedPictures(const QString &markdown, std::vector<LinkedPicture> &out) {
-    static const QRegularExpression linkedPicture(QStringLiteral("\\[!\\[([^\\]\\n]*)\\]\\(([^)\\s]+)\\)\\]\\(([^)\\s]*)\\)"));
-    QStringList lines = markdown.split(QLatin1Char('\n'));
+int indentOf(const QString &line) {
+    int column = 0;
+    for (const QChar c : line) {
+        if (c == QLatin1Char(' '))
+            ++column;
+        else if (c == QLatin1Char('\t'))
+            column += 4 - column % 4;
+        else
+            break;
+    }
+    return column;
+}
+
+// Which lines are code, as CommonMark has it: the lines between fences, and an indented code block: four columns past where the text of the
+// block we are in starts (a list item moves it right), after a blank line or another block, since it cannot interrupt a paragraph.
+struct CodeLines {
     QString fence;
-    for (QString &line : lines) {
+    int listContent = 0;    // the column the text of the list item we are in starts at
+    bool paragraph = false; // the line before was paragraph text
+    bool blank = true;
+
+    bool isCode(const QString &line) {
+        static const QRegularExpression item(QStringLiteral("^(\\s*)([-+*]|\\d{1,9}[.)])(\\s+)\\S"));
         const QString trimmed = line.trimmed();
         if (trimmed.startsWith(QStringLiteral("```")) || trimmed.startsWith(QStringLiteral("~~~"))) {
             const QString mark = trimmed.left(3);
@@ -115,9 +140,40 @@ QString markLinkedPictures(const QString &markdown, std::vector<LinkedPicture> &
                 fence = mark;
             else if (fence == mark)
                 fence.clear();
-            continue;
+            paragraph = false;
+            blank = false;
+            return true;
         }
-        if (!fence.isEmpty() || !line.contains(QStringLiteral("](")))
+        if (!fence.isEmpty())
+            return true;
+        const bool wasBlank = blank;
+        blank = trimmed.isEmpty();
+        if (blank) {
+            paragraph = false;
+            return false;
+        }
+        const int indent = indentOf(line);
+        if (wasBlank && indent < listContent)
+            listContent = 0; // the list ended
+        if (indent - listContent >= 4 && !paragraph)
+            return true;
+        const QRegularExpressionMatch match = item.match(line);
+        if (match.hasMatch()) {
+            listContent = indentOf(match.captured(1)) + int(match.captured(2).size()) + int(std::min<qsizetype>(match.captured(3).size(), 4));
+            paragraph = true;
+        } else {
+            paragraph = !trimmed.startsWith(QLatin1Char('#'));
+        }
+        return false;
+    }
+};
+
+QString markLinkedPictures(const QString &markdown, std::vector<LinkedPicture> &out) {
+    static const QRegularExpression linkedPicture(QStringLiteral("\\[!\\[([^\\]\\n]*)\\]\\(([^)\\s]+)\\)\\]\\(([^)\\s]*)\\)"));
+    QStringList lines = markdown.split(QLatin1Char('\n'));
+    CodeLines code;
+    for (QString &line : lines) {
+        if (code.isCode(line) || !line.contains(QStringLiteral("](")))
             continue;
         QString made;
         qsizetype from = 0;
@@ -127,7 +183,7 @@ QString markLinkedPictures(const QString &markdown, std::vector<LinkedPicture> &
                 continue; // in an inline code span
             made += line.mid(from, match.capturedStart() - from);
             made += QStringLiteral("[%1](%2)").arg(QChar(char16_t(markerBase + out.size())), match.captured(3));
-            out.push_back({match.captured(1), match.captured(2)});
+            out.push_back({match.captured(1), match.captured(2), match.captured(0)});
             from = match.capturedEnd();
         }
         if (from > 0)
@@ -137,14 +193,37 @@ QString markLinkedPictures(const QString &markdown, std::vector<LinkedPicture> &
 }
 
 struct Picture {
-    QString path; // canonical
-    QSize size;
+    QString url; // a data: image, the picture at the size it is held at
+    QSizeF drawn; // the size it is drawn at
+    qint64 pixels = 0; // what the Text item holds
 };
 
+// What the pictures of one note may still cost.
+struct Budget {
+    qint64 pixels;
+    qint64 source = noteImageSourcePixelsPerNote;
+};
+
+} // namespace
+
+PictureState pictureStateOf(const QString &path) {
+    const QFileInfo info(path);
+    return info.exists() ? PictureState{path, info.size(), info.lastModified().toMSecsSinceEpoch()} : PictureState{path, -1, 0};
+}
+
+bool pictureStatesCurrent(const QList<PictureState> &states) {
+    return std::all_of(states.cbegin(), states.cend(), [](const PictureState &state) { return pictureStateOf(state.path) == state; });
+}
+
+namespace {
+
 // The picture a note may show: a plain relative path of picture-named files inside `baseDir`, the folder that belongs to this workflow alone
-// (note_markdown.h), found there with every link resolved. The size and the dimensions are read from the one handle the checks were made on,
-// so the file cannot be swapped between the check and the read. Nothing when it may not be shown.
-std::optional<Picture> localPicture(const QString &name, const QString &baseDir) {
+// (note_markdown.h), found there with every link resolved. The file is opened once and read once: the size, the format, the dimensions and the
+// pixels all come from those bytes, so it cannot be swapped between a check and the read. What comes back is a copy at the size the note draws
+// it at (at most twice its width, so a sharper screen has pixels to use; never larger than the file), held in the html itself: the Text item
+// decodes that copy, never the file, so whatever the file claims is never decoded at its own size by anything but the one decoder here, which
+// the limits of note_markdown.h bound. Nothing when it may not be shown. `states` gets the file's state for a plain name, found or not.
+std::optional<Picture> localPicture(const QString &name, const QString &baseDir, int drawWidth, Budget &budget, QList<PictureState> &states) {
     if (baseDir.isEmpty() || !plainName(name) || name.contains(QLatin1Char(':')) || name.contains(QLatin1Char('\\'))
         || name.contains(QLatin1Char('%')) || name.contains(QLatin1Char('?')) || name.contains(QLatin1Char('#')) || name.startsWith(QLatin1Char('/')))
         return std::nullopt;
@@ -155,6 +234,8 @@ std::optional<Picture> localPicture(const QString &name, const QString &baseDir)
                                         QStringLiteral("gif"), QStringLiteral("bmp")};
     if (!extensions.contains(QFileInfo(name).suffix().toLower()))
         return std::nullopt;
+    // A picture added to the folder later is a change to this rendering: the name is a dependency whether or not a file is there yet.
+    states.push_back(pictureStateOf(QDir(baseDir).filePath(name)));
     if (QFileInfo(baseDir).isSymLink()) // the folder is this workflow's own, never a way into another one
         return std::nullopt;
     const QString root = QDir(baseDir).canonicalPath();
@@ -165,12 +246,46 @@ std::optional<Picture> localPicture(const QString &name, const QString &baseDir)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > maxImageBytes)
         return std::nullopt;
-    QImageReader reader(&file);
-    const QSize size = reader.size();
-    if (!size.isValid() || size.isEmpty() || size.width() > maxImageSide || size.height() > maxImageSide
-        || qint64(size.width()) * size.height() > maxImagePixels)
+    QByteArray bytes = file.read(maxImageBytes + 1); // a file that grows is cut
+    if (bytes.size() > maxImageBytes)
         return std::nullopt;
-    return Picture{path, size};
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    static const QList<QByteArray> formats{"png", "jpeg", "webp", "gif", "bmp"};
+    if (!formats.contains(reader.format().toLower())) // what the bytes are, not what the name says
+        return std::nullopt;
+    const QSize size = reader.size();
+    if (!size.isValid() || size.isEmpty() || size.width() > maxImageSide || size.height() > maxImageSide)
+        return std::nullopt;
+    const qint64 sourcePixels = qint64(size.width()) * size.height();
+    if (sourcePixels > noteImageSourcePixels || sourcePixels > budget.source)
+        return std::nullopt;
+    // The size it is held at: twice the width it is drawn at, no more than the file has, and no more than a picture may cost.
+    const qreal toWidth = std::min<qreal>(size.width(), qreal(drawWidth) * 2);
+    QSizeF held(toWidth, toWidth * size.height() / size.width());
+    if (held.width() * held.height() > noteImagePixelsPerPicture)
+        held *= std::sqrt(qreal(noteImagePixelsPerPicture) / (held.width() * held.height()));
+    const QSize target(std::max(1, qRound(held.width())), std::max(1, qRound(held.height())));
+    const qint64 pixels = qint64(target.width()) * target.height();
+    if (pixels > budget.pixels)
+        return std::nullopt;
+    budget.source -= sourcePixels; // the decoder runs: that is the cost, whatever comes of it
+    reader.setScaledSize(target);
+    reader.setAutoTransform(false);
+    QImage image = reader.read();
+    if (image.isNull())
+        return std::nullopt;
+    if (image.size() != target) // a format whose decoder cannot scale as it reads
+        image = image.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QByteArray encoded;
+    QBuffer out(&encoded);
+    out.open(QIODevice::WriteOnly);
+    if (!image.save(&out, "PNG"))
+        return std::nullopt;
+    budget.pixels -= pixels;
+    const qreal scale = std::min<qreal>(1.0, qreal(drawWidth) / size.width());
+    return Picture{QStringLiteral("data:image/png;base64,") + QString::fromLatin1(encoded.toBase64()), QSizeF(size.width() * scale, size.height() * scale), pixels};
 }
 
 struct Piece {
@@ -179,14 +294,55 @@ struct Piece {
     QTextCharFormat format;
     int heading = 0;      // the heading level of its block, 0 for none
     int link = -1;        // the index of the link it belongs to, -1 for none
-    bool tooMany = false; // a picture past the ones a note may show
     bool marker = false;  // a picture that stood in a link (markLinkedPictures): its character is no picture yet
+    QString literal;      // a marker found outside a link (in code): the text that was typed, put back
+    std::optional<Picture> picture; // the picture to draw in place of an image, when it may be shown
 };
+
+Piece pieceOf(int position, int length, const QTextCharFormat &format, int heading) {
+    Piece piece;
+    piece.position = position;
+    piece.length = length;
+    piece.format = format;
+    piece.heading = heading;
+    return piece;
+}
 
 // What a picture says in place of itself: its alt text, else a word.
 QString pictureWords(const QTextCharFormat &format) {
-    const QString alt = format.stringProperty(QTextFormat::ImageAltText).trimmed();
+    const QString alt = stripHiddenNoteChars(format.stringProperty(QTextFormat::ImageAltText)).trimmed();
     return alt.isEmpty() ? QCoreApplication::translate("Note", "not shown") : alt;
+}
+
+// The text a parser has decoded, cleaned the way the source was (an entity such as `&#x202E;` is a character only after parsing), and the
+// breaks of withHardBreaks made real. Fragment by fragment, from the end, so the positions before it hold.
+void cleanDocument(QTextDocument &doc) {
+    struct Edit {
+        int position;
+        int length;
+        QString text;
+        QTextCharFormat format;
+    };
+    std::vector<Edit> edits;
+    for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            const QString text = fragment.text();
+            QString clean = stripHiddenNoteChars(text);
+            clean.replace(QChar(hardBreakMark), QChar(QChar::LineSeparator));
+            if (clean != text)
+                edits.push_back({fragment.position(), fragment.length(), clean, fragment.charFormat()});
+        }
+    }
+    for (auto it = edits.rbegin(); it != edits.rend(); ++it) {
+        QTextCursor cursor(&doc);
+        cursor.setPosition(it->position);
+        cursor.setPosition(it->position + it->length, QTextCursor::KeepAnchor);
+        if (it->text.isEmpty())
+            cursor.removeSelectedText();
+        else
+            cursor.insertText(it->text, it->format);
+    }
 }
 
 } // namespace
@@ -237,30 +393,54 @@ RenderedNote renderNote(const QString &markdown, const NoteStyle &style) {
     doc.setDocumentMargin(0);
     // The parser's own switch: raw HTML stays the text that was typed.
     doc.setMarkdown(withHardBreaks(text), QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub | QTextDocument::MarkdownNoHTML));
+    cleanDocument(doc);
 
+    // The pieces of the document, character by character where a marker may be: two linked pictures side by side, or a link's words before one,
+    // are one fragment of the document.
     std::vector<Piece> pieces;
     int pictures = 0;
+    Budget budget{std::min(style.pixelBudget, noteImagePixelsPerNote)};
     for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
         const int heading = block.blockFormat().headingLevel();
         for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
             const QTextFragment fragment = it.fragment();
-            Piece piece{fragment.position(), fragment.length(), fragment.charFormat(), heading};
-            if (fragment.length() == 1 && piece.format.isAnchor()) {
-                const int at = int(fragment.text().at(0).unicode()) - int(markerBase);
-                if (at >= 0 && at < int(linked.size())) {
+            const QString words = fragment.text();
+            qsizetype runStart = 0;
+            for (qsizetype i = 0; i <= words.size(); ++i) {
+                const int at = i < words.size() ? int(words.at(i).unicode()) - int(markerBase) : -1;
+                const bool isMarker = at >= 0 && at < int(linked.size());
+                if (i < words.size() && !isMarker)
+                    continue;
+                if (i > runStart)
+                    pieces.push_back(pieceOf(fragment.position() + int(runStart), int(i - runStart), fragment.charFormat(), heading));
+                runStart = i + 1;
+                if (!isMarker)
+                    continue;
+                Piece piece = pieceOf(fragment.position() + int(i), 1, fragment.charFormat(), heading);
+                const LinkedPicture &picture = linked[size_t(at)];
+                if (piece.format.isAnchor() && !piece.format.anchorHref().isEmpty()) {
                     QTextImageFormat image;
-                    image.setName(linked[size_t(at)].src);
-                    image.setProperty(QTextFormat::ImageAltText, linked[size_t(at)].alt);
+                    image.setName(picture.src);
+                    image.setProperty(QTextFormat::ImageAltText, picture.alt);
                     image.setAnchor(true);
                     image.setAnchorHref(piece.format.anchorHref());
                     piece.format = image;
                     piece.marker = true;
+                } else {
+                    piece.literal = picture.literal; // in code, or in a link with nowhere to go: what was typed
                 }
+                pieces.push_back(piece);
             }
-            piece.tooMany = piece.format.isImageFormat() && ++pictures > noteImageLimit;
-            pieces.push_back(piece);
         }
     }
+    // Pictures in reading order, so the budgets are spent in the order a person reads and a note draws the same each time.
+    for (Piece &piece : pieces)
+        if (piece.format.isImageFormat()) {
+            piece.format.setProperty(QTextFormat::ImageAltText, stripHiddenNoteChars(piece.format.stringProperty(QTextFormat::ImageAltText)));
+            if (++pictures <= noteImageLimit)
+                piece.picture = localPicture(piece.format.toImageFormat().name(), style.baseDir, style.maxImageWidth, budget, out.pictures);
+        }
+    out.imagePixels = std::min(style.pixelBudget, noteImagePixelsPerNote) - budget.pixels;
 
     // A link a note may carry: a web link, and a node or Frame link where the note's graph is the one it is drawn over.
     const auto keep = [&style](const QString &href, NoteLink &link) {
@@ -318,10 +498,16 @@ RenderedNote renderNote(const QString &markdown, const NoteStyle &style) {
         cursor.setPosition(piece.position + piece.length, QTextCursor::KeepAnchor);
         QTextCharFormat format = piece.format;
 
+        if (!piece.literal.isEmpty()) {
+            QTextCharFormat plain = format;
+            plain.setAnchor(false);
+            plain.setAnchorHref(QString());
+            cursor.insertText(piece.literal, plain);
+            continue;
+        }
         if (format.isImageFormat()) {
             QTextImageFormat image = format.toImageFormat();
-            const std::optional<Picture> picture = piece.tooMany ? std::nullopt : localPicture(image.name(), style.baseDir);
-            if (!picture) {
+            if (!piece.picture) {
                 // The words in its place, in the link when it was in one.
                 QTextCharFormat words;
                 if (format.isAnchor()) {
@@ -333,10 +519,9 @@ RenderedNote renderNote(const QString &markdown, const NoteStyle &style) {
                 cursor.insertText(QCoreApplication::translate("Note", "[picture: %1]").arg(pictureWords(format)), words);
                 ++out.droppedImages;
             } else {
-                image.setName(QUrl::fromLocalFile(picture->path).toString());
-                const qreal scale = std::min<qreal>(1.0, qreal(style.maxImageWidth) / picture->size.width());
-                image.setWidth(picture->size.width() * scale);
-                image.setHeight(picture->size.height() * scale);
+                image.setName(piece.picture->url);
+                image.setWidth(piece.picture->drawn.width());
+                image.setHeight(piece.picture->drawn.height());
                 if (image.isAnchor())
                     styleAnchor(image, piece);
                 if (piece.marker) {

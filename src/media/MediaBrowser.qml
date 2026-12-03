@@ -291,6 +291,7 @@ FocusScope {
             onPicked: picked => root.compareMode = picked
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "mediaCompareHint"
             visible: root.compareIndex >= 0 && !root.comparing
             height: 7 * root.u
@@ -300,6 +301,7 @@ FocusScope {
             font.pixelSize: root.look.labelSize
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "mediaCount"
             height: 7 * root.u
             verticalAlignment: Text.AlignVCenter
@@ -379,6 +381,7 @@ FocusScope {
         height: (confirmBar.visible ? confirmBar.y : foot.y) - y - (foot.visible || confirmBar.visible ? root.u : 0)
 
         Text {
+            textFormat: Text.PlainText
             visible: root.items.length === 0
             anchors.fill: parent
             anchors.margins: root.u

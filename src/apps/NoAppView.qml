@@ -29,6 +29,7 @@ Item {
             width: Math.min(parent.width - 8 * view.u, 54 * view.u)
             spacing: 2 * view.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "noAppTitle"
                 Layout.fillWidth: true
                 text: qsTr("No app yet")

@@ -166,6 +166,7 @@ Item {
                         HoverHandler { id: tabHover }
                         TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: { panel.page = tab.pageId; panel.error = "" } }
                         Text {
+                            textFormat: Text.PlainText
                             anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: 2 * panel.u }
                             text: tab.modelData.title
                             color: panel.look.text
@@ -199,6 +200,7 @@ Item {
                     Repeater {
                         model: panel.inSettingsFile ? panel.model.problems : []
                         delegate: Text {
+                            textFormat: Text.PlainText
                             required property string modelData
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
@@ -447,6 +449,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2 * panel.u
                             Text {
+                                textFormat: Text.PlainText
                                 objectName: "keymapPath"
                                 text: App.commands.keymapFile
                                 color: panel.look.text
@@ -466,6 +469,7 @@ Item {
                                 }
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 visible: App.commands.problems.length === 0
                                 text: qsTr("No problems.")
                                 color: panel.look.label
@@ -474,6 +478,7 @@ Item {
                             Repeater {
                                 model: App.commands.problems
                                 delegate: Text {
+                                    textFormat: Text.PlainText
                                     required property string modelData
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
@@ -612,6 +617,7 @@ Item {
                             }
                         }
                         Text {
+                            textFormat: Text.PlainText
                             width: parent.width
                             topPadding: panel.u
                             leftPadding: 2 * panel.u
@@ -626,17 +632,17 @@ Item {
                             KitRow {
                                 look: panel.look
                                 label: qsTr("Mode")
-                                Text { text: App.theme.light ? qsTr("Light") : qsTr("Dark"); color: panel.look.text; font.pixelSize: panel.look.textSize }
+                                Text { textFormat: Text.PlainText; text: App.theme.light ? qsTr("Light") : qsTr("Dark"); color: panel.look.text; font.pixelSize: panel.look.textSize }
                             }
                             KitRow {
                                 look: panel.look
                                 label: qsTr("Window rounding")
-                                Text { text: App.theme.radius; color: panel.look.text; font.pixelSize: panel.look.textSize }
+                                Text { textFormat: Text.PlainText; text: App.theme.radius; color: panel.look.text; font.pixelSize: panel.look.textSize }
                             }
                             KitRow {
                                 look: panel.look
                                 label: qsTr("Text size")
-                                Text { text: App.theme.textSize; color: panel.look.text; font.pixelSize: panel.look.textSize }
+                                Text { textFormat: Text.PlainText; text: App.theme.textSize; color: panel.look.text; font.pixelSize: panel.look.textSize }
                             }
                             KitRow {
                                 look: panel.look
@@ -679,6 +685,7 @@ Item {
             Layout.leftMargin: 6 * panel.u
             Layout.rightMargin: 6 * panel.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "settingsError"
                 Layout.fillWidth: true
                 visible: panel.error !== ""
@@ -688,6 +695,7 @@ Item {
                 font.pixelSize: panel.look.labelSize
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: panel.error === ""
                 elide: Text.ElideMiddle
@@ -698,6 +706,7 @@ Item {
                 font.pixelSize: panel.look.captionSize
             }
             Text {
+                textFormat: Text.PlainText
                 text: qsTr("Esc to close")
                 color: panel.look.label
                 font.pixelSize: panel.look.captionSize

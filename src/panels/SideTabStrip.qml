@@ -162,6 +162,7 @@ Rectangle {
         Component.onCompleted: strip.items = strip.items.concat([tab])
         Component.onDestruction: strip.items = strip.items.filter(item => item !== tab)
         Text {
+            textFormat: Text.PlainText
             id: glyph
             anchors.horizontalCenter: parent.horizontalCenter
             // The glyph sits above the middle and the word below it, half a unit apart; alone, in the middle.

@@ -37,6 +37,7 @@ Item {
             visible: step.usable && area.containsMouse
         }
         Text {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             text: step.mark
             color: area.containsMouse && step.usable ? step.host.look.text : step.host.look.label

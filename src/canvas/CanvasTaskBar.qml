@@ -554,6 +554,7 @@ Item {
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Move the task bar")
                         Text {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             text: "⋮⋮"
                             color: bar.look.label
@@ -721,6 +722,7 @@ Item {
                 visible: bar.selects && !bar.takesClick // a click's mode is the options bar's row, for the tool that makes it
                 spacing: bar.u
                 Text {
+                    textFormat: Text.PlainText
                     visible: !bar.narrow
                     height: 7 * bar.u
                     verticalAlignment: Text.AlignVCenter
@@ -764,6 +766,7 @@ Item {
                 visible: bar.boundsAction
                 spacing: bar.u
                 Text {
+                    textFormat: Text.PlainText
                     color: bar.look.label
                     font.pixelSize: bar.look.labelSize
                     text: qsTr("Grow the canvas")
@@ -897,6 +900,7 @@ Item {
             anchors.fill: parent
             spacing: 4 * bar.u
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap

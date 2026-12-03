@@ -319,6 +319,7 @@ Popup {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "textTitle"
                 anchors.left: parent.left
                 anchors.leftMargin: root.u
@@ -364,6 +365,7 @@ Popup {
                 onTapped: root.canvasModel.reveal(root.source.source)
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "textLinkNote"
                 anchors.left: parent.left
                 anchors.leftMargin: root.u
@@ -506,7 +508,7 @@ Popup {
                     look: root.look
                     pixelSize: root.textPx
                     html: root.mode === "note" && root.canvasModel
-                          ? root.canvasModel.renderNote(root.shownText, {textPx: root.textPx, mono: "monospace", strong: root.look.text,
+                          ? root.canvasModel.renderNote(root.shownText, {noteId: root.nodeId, textPx: root.textPx, mono: "monospace", strong: root.look.text,
                                                                          link: root.look.accent, imageWidth: Math.round(previewFlick.width)}).html : ""
                 }
             }
@@ -535,6 +537,7 @@ Popup {
             // What the document refused, else the first thing wrong with the syntax (its line in the words), else the node's own error.
             readonly property string problem: root.typedError !== "" ? root.typedError : highlight.problem !== "" ? highlight.problem : root.nodeError
             Text {
+                textFormat: Text.PlainText
                 id: counts
                 objectName: "textCounts"
                 anchors.left: parent.left
@@ -546,6 +549,7 @@ Popup {
                         .arg(qsTr("%n words", "", footer.words)).arg(qsTr("%n lines", "", footer.lines))
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "textProblem"
                 visible: footer.problem !== ""
                 anchors.right: grip.left

@@ -135,6 +135,7 @@ Popup {
 
                     // --- 1. the consent ---
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "modelSetupWhy"
                         visible: sheet.consent
                         width: parent.width
@@ -176,6 +177,7 @@ Popup {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         visible: sheet.consent
                         width: parent.width
                         topPadding: 2 * sheet.u
@@ -199,6 +201,7 @@ Popup {
                         width: parent.width
                         spacing: sheet.u
                         Text {
+                            textFormat: Text.PlainText
                             width: parent.width
                             wrapMode: Text.Wrap
                             color: sheet.look.text
@@ -215,6 +218,7 @@ Popup {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "modelSetupNothing"
                         visible: sheet.setup.nothing && !sheet.setup.searchCapped
                         width: parent.width
@@ -328,6 +332,7 @@ Popup {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         visible: !sheet.consent && !sheet.setup.looking && !sheet.setup.nothing
                         width: parent.width
                         topPadding: 2 * sheet.u
@@ -337,6 +342,7 @@ Popup {
                         text: qsTr("Fugue looked in the usual places. Add any folder it missed.")
                     }
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "modelSetupProblem"
                         visible: sheet.problem !== ""
                         width: parent.width
@@ -401,6 +407,7 @@ Popup {
                 Layout.topMargin: sheet.u
                 spacing: sheet.u
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "modelSetupMessage"
                     visible: sheet.setup.message !== ""
                     Layout.fillWidth: true
@@ -410,6 +417,7 @@ Popup {
                     text: sheet.setup.message
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: !sheet.consent
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap

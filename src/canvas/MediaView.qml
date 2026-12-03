@@ -165,6 +165,7 @@ Item {
             Accessible.role: Accessible.Button
             Accessible.name: tip
             Text {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 text: view.look.glyph(button.glyph)
                 font.family: view.look.iconFont
@@ -204,6 +205,7 @@ Item {
             onTapped: view.toggle()
         }
         Text {
+            textFormat: Text.PlainText
             id: time
             objectName: "mediaTime"
             anchors.left: playButton.right

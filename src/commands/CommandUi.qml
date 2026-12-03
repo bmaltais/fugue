@@ -148,6 +148,7 @@ Item {
             spacing: 4 * root.u
             KeyShortcuts { awake: quitAsk.opened; only: ["app.quit"] }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -155,6 +156,7 @@ Item {
                 color: root.look.text
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 visible: quitAsk.pod && quitAsk.stopError !== ""
@@ -327,6 +329,7 @@ Item {
                         Accessible.name: qsTr("Filter the shortcuts")
                         onTextEdited: help.filter = text
                         Text {
+                            textFormat: Text.PlainText
                             visible: filterField.text === ""
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Filter")
@@ -345,6 +348,7 @@ Item {
                     Layout.topMargin: root.u
                     spacing: root.u
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: root.look.error
@@ -392,6 +396,7 @@ Item {
                                     visible: group.rows.length > 0
                                     width: column.width
                                     Text {
+                                        textFormat: Text.PlainText
                                         width: parent.width
                                         topPadding: group.index > 0 ? 4 * root.u : 0
                                         bottomPadding: root.u
@@ -410,6 +415,7 @@ Item {
                                             height: 7 * root.u
                                             opacity: modelData.available ? 1 : 0.4 // as an off menu row
                                             Text {
+                                                textFormat: Text.PlainText
                                                 anchors.left: parent.left
                                                 anchors.right: badges.left
                                                 anchors.rightMargin: 2 * root.u
@@ -437,6 +443,7 @@ Item {
                                                     border.width: 1
                                                     border.color: root.look.hairlineStrong
                                                     Text {
+                                                        textFormat: Text.PlainText
                                                         id: badgeText
                                                         anchors.centerIn: parent
                                                         text: entry.modelData.badge
@@ -454,6 +461,7 @@ Item {
                                                     }
                                                 }
                                                 Text {
+                                                    textFormat: Text.PlainText
                                                     visible: entry.modelData.gesture
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     text: entry.modelData.key
@@ -494,18 +502,20 @@ Item {
                     wrapMode: Text.Wrap
                     color: root.look.label
                     font.pixelSize: root.look.labelSize
-                    textFormat: Text.RichText
+                    textFormat: Text.RichText // lint:markup the path is escaped, the rest is our own sentence
                     text: qsTr("Change keys in %1").arg("<tt>" + App.commands.keymapFile.replace(/&/g, "&amp;")
                                                          .replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</tt>")
                 }
                 Keycap { look: root.look; text: "?" }
                 Text {
+                    textFormat: Text.PlainText
                     text: qsTr("or")
                     color: root.look.label
                     font.pixelSize: root.look.labelSize
                 }
                 Keycap { look: root.look; text: "Esc" }
                 Text {
+                    textFormat: Text.PlainText
                     text: qsTr("to close")
                     color: root.look.label
                     font.pixelSize: root.look.labelSize

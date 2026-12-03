@@ -253,7 +253,8 @@ private slots:
         QCOMPARE(QSet<QString>(now.begin(), now.end()).size(), 5);
     }
 
-    // A note is drawn once for a text, a look and a folder: asking again (a selection, a focus) reads no file.
+    // A note is drawn once for a text, a look and a folder: asking again (a selection, a focus) is a lookup, until a picture file it looked at
+    // changes (one added later, replaced or removed), which is a new drawing.
     void aRenderIsMadeOnceForAnUnchangedNote() {
         QTemporaryDir folder;
         QImage image(10, 10, QImage::Format_RGB32);
@@ -265,11 +266,62 @@ private slots:
         const QString text = "![a](a.png)";
         const QString first = canvas.renderNote(text, style).value("html").toString();
         QVERIFY(first.contains("<img"));
+        QCOMPARE(canvas.renderNote(text, style).value("html").toString(), first);
+        QVERIFY(first.contains("data:image/png")); // the bytes that were read, not a path the Text item would read again
+        QVERIFY(!first.contains(folder.path()));
         QVERIFY(QFile::remove(folder.filePath("a.png")));
-        QCOMPARE(canvas.renderNote(text, style).value("html").toString(), first); // from the first drawing, not the folder
+        QVERIFY(!canvas.renderNote(text, style).value("html").toString().contains("<img")); // the picture is gone: drawn again
         QVERIFY(!canvas.renderNote(text, {{"folder", folder.path()}, {"textPx", 14}}).value("html").toString().contains("<img")); // another look: drawn again
-        canvas.setDocument(document(workflow)); // another document: the pictures may differ
-        QVERIFY(!canvas.renderNote(text, style).value("html").toString().contains("<img"));
+    }
+
+    // A picture added to the folder after the note was drawn shows at the next drawing (the preview while a person writes the note and copies the
+    // picture in), and one replaced by another shows the other.
+    void aPictureAddedLaterShowsInTheNote() {
+        QTemporaryDir folder;
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(workflow));
+        const QVariantMap style{{"folder", folder.path()}};
+        const QString text = "![a](a.png)";
+        const QString before = canvas.renderNote(text, style).value("html").toString();
+        QVERIFY(!before.contains("<img"));
+        QImage image(10, 10, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(folder.filePath("a.png")));
+        const QString added = canvas.renderNote(text, style).value("html").toString();
+        QVERIFY2(added.contains("<img"), qPrintable(added));
+        QImage other(30, 20, QImage::Format_RGB32);
+        other.fill(Qt::red);
+        QVERIFY(other.save(folder.filePath("a.png")));
+        const QString replaced = canvas.renderNote(text, style).value("html").toString();
+        QVERIFY(replaced.contains("<img"));
+        QVERIFY(replaced != added);
+    }
+
+    // The pictures of one workflow's notes share a budget of pixels: the notes drawn after it is used show fewer pictures, their words in place.
+    void theNotesOfAWorkflowShareAPictureBudget() {
+        QTemporaryDir folder;
+        QImage image(1000, 1000, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(folder.filePath("a.png"))); // held at 464 x 464
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(workflow));
+        QString text;
+        for (int i = 0; i < 9; ++i) // a note's own share holds nine of them
+            text += "![p](a.png) ";
+        int total = 0;
+        QList<int> counts;
+        for (int note = 0; note < 6; ++note) {
+            const int shown = canvas.renderNote(text, {{"folder", folder.path()}, {"noteId", QString("n%1").arg(note)}}).value("html").toString().count("<img");
+            counts << shown;
+            total += shown;
+        }
+        QCOMPARE(counts.first(), 9);
+        QVERIFY2(counts.last() < 9, qPrintable(QString::number(counts.last())));
+        QVERIFY2(qint64(total) * 464 * 464 <= noteImagePixelsPerDocument, qPrintable(QString::number(total)));
+        // The same note asked for again keeps its own share (it is not counted against itself).
+        QCOMPARE(canvas.renderNote(text, {{"folder", folder.path()}, {"noteId", "n0"}}).value("html").toString().count("<img"), 9);
+        // A render with no id is the note's own share only (the template details).
+        QCOMPARE(canvas.renderNote(text, {{"folder", folder.path()}}).value("html").toString().count("<img"), 9);
     }
 
     // A web address is shown as it opens: the host in ASCII (punycode), so a look-alike letter or a character that reorders text cannot pass for
@@ -342,7 +394,7 @@ private slots:
         canvas.setNoteFolder([&dir] { return dir; });
         const QString html = canvas.renderNote(text, {}).value("html").toString();
         QCOMPARE(html.count("<img"), 1);
-        QVERIFY(html.contains("file://"));
+        QVERIFY(html.contains("data:image/png"));
         QVERIFY(!html.contains("evil"));
         dir.clear(); // a workflow with no file: none
         QVERIFY(!canvas.renderNote(text, {}).value("html").toString().contains("<img"));

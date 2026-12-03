@@ -13,6 +13,7 @@ Rectangle {
     Accessible.role: Accessible.StaticText
     Accessible.name: message.text
     Text {
+        textFormat: Text.PlainText
         id: message
         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 4 * App.theme.look.unit }
         horizontalAlignment: Text.AlignHCenter

@@ -18,6 +18,7 @@ Question {
         anchors.fill: parent
         spacing: 3 * ask.look.unit
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
             objectName: "downloadAskTitle"
@@ -26,6 +27,7 @@ Question {
             wrapMode: Text.Wrap
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
             visible: ask.info.description !== ""
@@ -38,8 +40,9 @@ Question {
             columns: 2
             columnSpacing: 3 * ask.look.unit
             rowSpacing: ask.look.unit
-            Label { text: qsTr("License"); color: ask.look.label }
+            Label { textFormat: Text.PlainText; text: qsTr("License"); color: ask.look.label }
             Label {
+                textFormat: Text.PlainText
                 objectName: "downloadAskLicense"
                 horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
@@ -48,16 +51,17 @@ Question {
                 color: ask.info.commercial ? ask.look.text : ask.look.error
                 wrapMode: Text.Wrap
             }
-            Label { text: qsTr("Made by"); color: ask.look.label; visible: ask.info.author !== "" }
-            Label { text: ask.info.author; Layout.fillWidth: true; wrapMode: Text.Wrap; visible: ask.info.author !== "" ; horizontalAlignment: Text.AlignLeft }
-            Label { text: qsTr("Size"); color: ask.look.label }
-            Label { objectName: "downloadAskSize"; text: ask.info.sizeText }
-            Label { text: qsTr("From"); color: ask.look.label }
-            Label { objectName: "downloadAskHost"; text: ask.info.host; Layout.fillWidth: true; elide: Text.ElideMiddle ; horizontalAlignment: Text.AlignLeft }
-            Label { text: qsTr("Saved in"); color: ask.look.label }
-            Label { objectName: "downloadAskFolder"; text: ask.info.folder; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere ; horizontalAlignment: Text.AlignLeft }
+            Label { textFormat: Text.PlainText; text: qsTr("Made by"); color: ask.look.label; visible: ask.info.author !== "" }
+            Label { textFormat: Text.PlainText; text: ask.info.author; Layout.fillWidth: true; wrapMode: Text.Wrap; visible: ask.info.author !== "" ; horizontalAlignment: Text.AlignLeft }
+            Label { textFormat: Text.PlainText; text: qsTr("Size"); color: ask.look.label }
+            Label { textFormat: Text.PlainText; objectName: "downloadAskSize"; text: ask.info.sizeText }
+            Label { textFormat: Text.PlainText; text: qsTr("From"); color: ask.look.label }
+            Label { textFormat: Text.PlainText; objectName: "downloadAskHost"; text: ask.info.host; Layout.fillWidth: true; elide: Text.ElideMiddle ; horizontalAlignment: Text.AlignLeft }
+            Label { textFormat: Text.PlainText; text: qsTr("Saved in"); color: ask.look.label }
+            Label { textFormat: Text.PlainText; objectName: "downloadAskFolder"; text: ask.info.folder; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere ; horizontalAlignment: Text.AlignLeft }
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
             text: qsTr("The file is kept only if its SHA-256 is the one Fugue lists for it.")

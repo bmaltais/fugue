@@ -671,6 +671,7 @@ Item {
                                         border.color: node.look.accent
                                     }
                                     Text {
+                                        textFormat: Text.PlainText
                                         objectName: "itemGrip"
                                         x: 2 * face.u
                                         width: 4 * face.u
@@ -739,6 +740,7 @@ Item {
                                     border.color: node.look.hairlineStrong
                                 }
                                 Text {
+                                    textFormat: Text.PlainText
                                     x: 2 * face.u
                                     width: 4 * face.u
                                     height: parent.height
@@ -911,6 +913,7 @@ Item {
                                 }
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.Wrap
@@ -1209,6 +1212,7 @@ Item {
                         height: node.canvasModel.rowHeight
                         sourceComponent: Item {
                             Text {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - enterButton.width - face.u
                                 text: qsTr("%n nodes", "", node.groupSize)
@@ -1226,6 +1230,7 @@ Item {
                                 radius: node.look.smallCorner
                                 color: enterArea.containsMouse ? node.look.well : "transparent"
                                 Text {
+                                    textFormat: Text.PlainText
                                     id: enterText
                                     anchors.centerIn: parent
                                     text: qsTr("Enter group") + " \u203a"
@@ -1457,6 +1462,7 @@ Item {
                                     id: warningsRow
                                     spacing: face.u
                                     Text {
+                                        textFormat: Text.PlainText
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: node.warnings.length
                                         color: node.look.label
@@ -1556,6 +1562,7 @@ Item {
                     }
                     // A placeholder's note (spec 11.6).
                     Text {
+                        textFormat: Text.PlainText
                         visible: node.missing && face.full && !node.collapsed
                         x: 3 * face.u
                         y: node.height - face.bottomInset - node.canvasModel.rowHeight

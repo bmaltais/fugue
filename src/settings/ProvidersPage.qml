@@ -275,6 +275,7 @@ ColumnLayout {
         Layout.topMargin: 2 * page.u
         spacing: page.u
         Text {
+            textFormat: Text.PlainText
             id: problemText
             objectName: "providersProblem"
             Layout.fillWidth: true
@@ -865,6 +866,7 @@ ColumnLayout {
             anchors.fill: parent
             spacing: 3 * page.u
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap

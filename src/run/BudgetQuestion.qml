@@ -32,6 +32,7 @@ Question {
         LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
         Label {
+            textFormat: Text.PlainText
             objectName: "budgetTitle"
             Layout.fillWidth: true
             wrapMode: Text.Wrap
@@ -52,6 +53,7 @@ Question {
             }
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignLeft

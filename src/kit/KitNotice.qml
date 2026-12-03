@@ -253,6 +253,7 @@ Item {
                     readonly property real mineColumn: Math.min(mineWanted, Math.max(room / 2, room - theirsWanted))
                     readonly property real theirsColumn: Math.min(theirsWanted, room - mineColumn)
                     Text {
+                        textFormat: Text.PlainText
                         id: joinProbe
                         visible: false
                         text: qsTr("in place of")
@@ -299,6 +300,7 @@ Item {
                                         ToolTip.text: qsTr("Your file: %1").arg(line.modelData.minePath || line.modelData.mine)
                                     }
                                     Text {
+                                        textFormat: Text.PlainText
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: qsTr("in place of")
                                         color: notice.look.text // smaller, not paler: the label colour reads under 4.5:1 on some dark tints

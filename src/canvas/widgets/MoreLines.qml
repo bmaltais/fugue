@@ -46,6 +46,7 @@ Item {
         font.pixelSize: more.host.labelPx
     }
     Text {
+        textFormat: Text.PlainText
         objectName: "widgetMoreLines"
         anchors.left: parent.left
         anchors.leftMargin: more.host.pad

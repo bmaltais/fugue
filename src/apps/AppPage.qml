@@ -467,6 +467,7 @@ Rectangle {
                     visible: page.appView.problem !== ""
                     spacing: page.u
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "appProblem"
                         Layout.fillWidth: true
                         text: page.appView.problem
@@ -525,6 +526,7 @@ Rectangle {
                 }
                 // Repeat chosen while no seed varies: the next run would be the same picture, so it waits and says why.
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "appRepeatWaits"
                     Layout.fillWidth: true
                     Layout.leftMargin: page.look.params.panelPad * page.u
@@ -600,6 +602,7 @@ Rectangle {
                             color: page.look.accentForeground
                         }
                         Text {
+                            textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Run")
                             color: page.look.accentForeground

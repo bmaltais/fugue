@@ -46,6 +46,7 @@ Popup {
             Layout.margins: 3 * pop.u
             Layout.bottomMargin: 0
             Text {
+                textFormat: Text.PlainText
                 text: qsTr("Results and pictures")
                 color: pop.look.text
                 font.pixelSize: pop.look.overlayTitleSize
@@ -85,6 +86,7 @@ Popup {
                 width: parent.width - (libScroll.ScrollBar.vertical as FugueScrollBar).inset
                 spacing: 2 * pop.u
                 Text {
+                    textFormat: Text.PlainText
                     visible: pop.takeTiles.length > 0
                     text: qsTr("This app's results")
                     color: pop.look.label
@@ -107,6 +109,7 @@ Popup {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: pop.pictureTiles.length > 0
                     text: pop.imageKey !== "" ? qsTr("Pictures: press one to use it") : qsTr("Pictures")
                     color: pop.look.label
@@ -129,6 +132,7 @@ Popup {
                     }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: pop.takeTiles.length === 0 && pop.pictureTiles.length === 0
                     text: pop.query !== "" ? qsTr("Nothing matches “%1”").arg(pop.query) : qsTr("Nothing yet. Runs and the pictures you use appear here.")
@@ -166,6 +170,7 @@ Popup {
             sourceSize.height: 160
         }
         Text {
+            textFormat: Text.PlainText
             id: caption
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 2 }
             text: tile.name

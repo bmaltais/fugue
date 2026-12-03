@@ -33,6 +33,7 @@ Rectangle {
 
     // The field's label stays as its caption while it is typed in (#74).
     Text {
+        textFormat: Text.PlainText
         anchors.left: parent.left
         anchors.leftMargin: area.host.pad
         y: 4

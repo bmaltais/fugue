@@ -154,6 +154,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 2 * root.look.unit
                     Text {
+                        textFormat: Text.PlainText
                         text: row.modelData.kind
                         color: root.look.label
                         font.pixelSize: root.look.labelSize
@@ -166,6 +167,7 @@ Item {
                         onEditingFinished: if (text !== row.modelData.label) root.builder.editInput(row.key, {label: text})
                     }
                     Text {
+                        textFormat: Text.PlainText
                         text: qsTr("Advanced")
                         color: root.look.label
                         font.pixelSize: root.look.labelSize
@@ -212,6 +214,7 @@ Item {
                     spacing: 2 * root.look.unit
                     visible: row.modelData.ranged
                     Text {
+                        textFormat: Text.PlainText
                         text: qsTr("Range")
                         color: root.look.label
                         font.pixelSize: root.look.labelSize
@@ -430,6 +433,7 @@ Item {
                         }
                         Item { width: 1; height: root.look.unit }
                         Text {
+                            textFormat: Text.PlainText
                             visible: root.builder.inputs.length === 0
                             horizontalAlignment: Text.AlignLeft
                             width: parent.width
@@ -485,6 +489,7 @@ Item {
                     Layout.preferredWidth: 2
                     spacing: 0
                     Text {
+                        textFormat: Text.PlainText
                         text: qsTr("Preview")
                         color: root.look.text
                         font.pixelSize: root.look.resultSize
@@ -542,6 +547,7 @@ Item {
                                 }
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 visible: previewScroll.fields.length === 0
                                 horizontalAlignment: Text.AlignLeft
                                 width: parent.width
@@ -552,6 +558,7 @@ Item {
                                 text: qsTr("The form is empty.")
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 visible: root.builder.outputs.length > 0
                                 horizontalAlignment: Text.AlignLeft
                                 width: parent.width
@@ -569,6 +576,7 @@ Item {
 
             // Why Apply is off, and what the last pick said.
             Text {
+                textFormat: Text.PlainText
                 objectName: "builderProblems"
                 horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
@@ -579,6 +587,7 @@ Item {
                 text: root.builder.problems.join("  ")
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "builderNotice"
                 horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true

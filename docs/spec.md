@@ -856,12 +856,18 @@ ComfyUI's MarkdownNote is, as a canvas comment and not a node, so it has no port
      for a workflow saved as a file `<name>.fugue` the sibling folder **`<name>.assets`** (as Typora keeps the pictures of `<name>.md`). The
      folder the file sits in is shared with other files and is never read: a workflow loose in a shared folder (and a loose own template,
      `templates/<name>.fugue`, whose pictures are in `templates/<name>.assets`) shows only the alt text of a picture whose folder is not
-     there. A picture is a plain relative path (`step.png`, `shots/step.png`) of a png, jpg, jpeg, webp, gif or bmp file of at most 16 MB and 16384 px
-     a side (64 megapixels) whose real path (links resolved) is inside the folder; the folder itself must not be a link. An absolute path,
-     a `..` or `.` part, a `:` (so `file:` and every scheme), a `\`, `%`, `?` or `#`, and a link that leaves the folder are refused. The size and
-     the dimensions are read from the one open file the checks were made on, so a file swapped between the check and the read is not read as
-     the checked one. At most 16 pictures a note are drawn; the rest, and a refused picture, show `[picture: <alt text>]`, or `[picture: not
-     shown]`. A workflow saved from a template to another folder does not carry the template's pictures: copy them to `<name>.assets`.
+     there. A picture is a plain relative path (`step.png`, `shots/step.png`) of a png, jpg, jpeg, webp, gif or bmp file (judged by its bytes,
+     not its name) of at most 16 MB, 16384 px a side and 16 megapixels, whose real path (links resolved) is inside the folder; the folder
+     itself must not be a link. An absolute path, a `..` or `.` part, a `:` (so `file:` and every scheme), a `\`, `%`, `?` or `#`, and a link
+     that leaves the folder are refused. The file is opened and read once, whole: the format, the dimensions and the pixels all come from those
+     bytes, so a file swapped between the check and the read is not read as the checked one.
+     **A picture is decoded at the size it is drawn.** The render holds a copy scaled to at most twice the note's width (never up, at most 1
+     megapixel) as a `data:` image in the html, so the Text item never decodes the file and no path stays in the html. (Qt decodes an `<img>`
+     of a file at its full size whatever width the html gives: one 8000 x 8000 file cost 285 MB, four 1 GB, measured.) The pixels of those
+     copies are budgeted: 2 megapixels a note (8 MB in the Text item), 8 megapixels for all the notes of one workflow together, and the files
+     decoded for one note at most 64 megapixels (a PNG is decoded whole before it is scaled). A picture past a budget, in reading order, is
+     words. At most 16 pictures a note are drawn; the rest, and a refused picture, show `[picture: <alt text>]`, or `[picture: not shown]`. A
+     workflow saved from a template to another folder does not carry the template's pictures: copy them to `<name>.assets`.
   4. **A link is one of three kinds** and any other loses its link and stays text: `http` or `https` with a host and no user name (a web
      link), `node:<id>` and `frame:<id>`. `file:`, `javascript:`, `mailto:`, `data:` and a bare `#word` are text. A link around a picture is
      cleaned the same way and is listed with the others (its words are the picture's alt text), so the keys reach it. Where a note is drawn
@@ -872,11 +878,18 @@ ComfyUI's MarkdownNote is, as a canvas comment and not a node, so it has no port
      community lines take the same path. The address shown is the one that opens: its host in ASCII (punycode, so a look-alike letter reads
      as `xn--…`) and every other non-ASCII character, a bidi control among them, escaped (`%E2%80%AE`).
   6. **Bounded**: at most 20,000 characters of a note are drawn (cut on a grapheme boundary, then a "…"; the note's text in the file is
-     untouched and the text window edits all of it), and a drawing is kept by the text, the look and the folder, so a selection, a focus change
-     or a repaint reads no file again (the cache empties when another workflow or level opens).
+     untouched and the text window edits all of it), and a drawing is kept by the text, the look, the folder and the share of pixels left, so a
+     selection, a focus change or a repaint reads no file again. It is made again when a picture file it looked at (one it showed, or a name
+     that had no file yet) changes size or time, so a picture copied into `<name>.assets` shows at the next repaint of the note. The cache
+     empties when another workflow or level opens.
   7. **Hidden characters are not drawn** (`engine/note_text.h`, the same cleaning as the "How to use"): the bidirectional controls (U+202A to U+202E,
      U+2066 to U+2069, U+200E, U+200F, U+061C), zero-width and invisible characters (U+200B, U+2060 to U+206F, U+FEFF, the tag characters) and the
-     control characters go; the line break, the tab and the two joiners that spell words stay (U+200D in an emoji sequence, U+200C in Persian).
+     control characters go; the line break, the tab and the two joiners that spell words stay (U+200D in an emoji sequence, U+200C in Persian). The
+      cleaning is done twice: on the source, and on the parsed document, because an entity (`&#x202E;`) is a character only after parsing.
+   8. **No Text reads a stranger's string as markup**: every `Text`, `Label` and `TextEdit` in the QML names `textFormat`, and it is `PlainText` unless
+      the line says `lint:markup` and how the string is made safe (`bin/check-quick`, run by `bin/test`); a control's own label (`Button`...) needs a
+      `contentItem`; the shared tooltip is plain text; and the engine's network access manager refuses any address that is not `file:`, `data:` or
+      `qrc:` (`src/local_only_network.h`, tested), so even an `Image` source from a template names nothing that is fetched.
 - **`node:<id>` and `frame:<id>`** select that node (or the nodes of that Frame) and bring it into view; a node or Frame that is not in the
   workflow says "No node <id> here" or "No Frame <id> here" in the pill and changes nothing.
 - **Selecting and editing**: a click selects a note (the node selection clears: one kind at a time), a drag moves it (one undo step "Move
@@ -895,7 +908,7 @@ ComfyUI's MarkdownNote is, as a canvas comment and not a node, so it has no port
   grapheme boundary, cleaned as a note is). (The App view does not show it yet.) The details draw it as a note, with web links only.
 - Notes are hidden at the zoomed-out tiers, as a comment always was. Tests: `tests/canvas/test_note_markdown.cpp` (the renderer and the
   safety rules, with a hostile note), `tests/canvas/test_canvas_notes.cpp` (the model), `tests/canvas/test_canvas_notes_window.cpp`
-  (the window, with the keys), `tests/canvas/test_new_canvas_window.cpp` (which command each key runs in each context, and that no Graph key takes
+  (the window, with the keys), `tests/canvas/test_local_only_network.cpp` (nothing is fetched), `tests/canvas/test_new_canvas_window.cpp` (which command each key runs in each context, and that no Graph key takes
   a window key) and `tests/workflow/test_templates.cpp` (the "How to use" and the picture folder).
 
 ### 4.6 Serialization rules

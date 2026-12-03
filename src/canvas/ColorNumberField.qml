@@ -29,6 +29,7 @@ RowLayout {
     Component.onCompleted: sync(true)
 
     Text {
+        textFormat: Text.PlainText
         Layout.preferredWidth: 3 * root.look.unit
         text: root.name
         horizontalAlignment: Text.AlignRight
@@ -60,6 +61,7 @@ RowLayout {
         onAccepted: root.accepted()
         onActiveFocusChanged: if (!activeFocus) root.sync(true) // leaving: show the real value
         Text {
+            textFormat: Text.PlainText
             visible: root.suffix !== ""
             anchors.right: parent.right
             anchors.rightMargin: root.look.unit

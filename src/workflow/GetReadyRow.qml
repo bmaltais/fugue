@@ -116,6 +116,7 @@ Rectangle {
                 font.pixelSize: row.look.textSize
             }
             Text {
+                textFormat: Text.PlainText
                 visible: row.stateText !== ""
                 Layout.minimumWidth: 8 * row.u
                 horizontalAlignment: Text.AlignRight
@@ -124,6 +125,7 @@ Rectangle {
                 font.pixelSize: row.look.labelSize
             }
             Text {
+                textFormat: Text.PlainText
                 visible: row.trailing !== ""
                 text: row.trailing
                 color: row.look.label
@@ -242,6 +244,7 @@ Rectangle {
             text: qsTr("Download progress")
         }
         Text {
+            textFormat: Text.PlainText
             visible: row.open && row.more !== ""
             Layout.fillWidth: true
             Layout.topMargin: row.u
@@ -260,6 +263,7 @@ Rectangle {
             Layout.rightMargin: 5 * row.u
             spacing: row.u
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: row.error
                 wrapMode: Text.Wrap

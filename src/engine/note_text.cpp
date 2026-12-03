@@ -19,9 +19,8 @@ bool hidden(char32_t c) {
     return QChar::category(c) == QChar::Other_Format;
 }
 
-} // namespace
-
-QString cleanNoteText(const QString &text) {
+// `keepLines`: a CR, LF, LS or PS becomes a line break (source text); not: a CR, LS and PS are dropped (text a parser has decoded).
+QString filtered(const QString &text, bool keepLines) {
     QString out;
     out.reserve(text.size());
     for (qsizetype i = 0; i < text.size(); ++i) {
@@ -33,10 +32,12 @@ QString cleanNoteText(const QString &text) {
             continue; // a lone half of a pair is no character
         }
         if (c == '\r') {
-            if (i + 1 < text.size() && text.at(i + 1) == QLatin1Char('\n'))
+            if (!keepLines || (i + 1 < text.size() && text.at(i + 1) == QLatin1Char('\n')))
                 continue; // the LF of this CRLF follows
             c = '\n';
         } else if (c == 0x2028 || c == 0x2029) {
+            if (!keepLines)
+                continue;
             c = '\n';
         } else if (hidden(c)) {
             continue;
@@ -45,6 +46,12 @@ QString cleanNoteText(const QString &text) {
     }
     return out;
 }
+
+} // namespace
+
+QString cleanNoteText(const QString &text) { return filtered(text, true); }
+
+QString stripHiddenNoteChars(const QString &text) { return filtered(text, false); }
 
 QString cutAtGrapheme(const QString &text, qsizetype limit) {
     if (limit < 0 || text.size() <= limit)

@@ -174,6 +174,7 @@ ColumnLayout {
             }
         }
         Text {
+            textFormat: Text.PlainText
             anchors { centerIn: parent }
             width: parent.width - 4 * root.look.unit
             horizontalAlignment: Text.AlignHCenter
@@ -214,6 +215,7 @@ ColumnLayout {
         }
     }
     Text {
+        textFormat: Text.PlainText
         objectName: "appImageNotice-" + root.field.key
         Layout.fillWidth: true
         visible: root.notice !== ""

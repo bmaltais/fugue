@@ -59,7 +59,7 @@ Question {
             columns: 2
             columnSpacing: 3 * root.look.unit
             rowSpacing: 2 * root.look.unit
-            Label { text: qsTr("Name"); color: root.look.label }
+            Label { textFormat: Text.PlainText; text: qsTr("Name"); color: root.look.label }
             ThemedTextField {
                 id: nameField
                 objectName: "newCanvasName"
@@ -69,7 +69,7 @@ Question {
                 onAccepted: root.create()
             }
 
-            Label { text: qsTr("Start from"); color: root.look.label }
+            Label { textFormat: Text.PlainText; text: qsTr("Start from"); color: root.look.label }
             Flow {
                 Layout.fillWidth: true
                 spacing: root.look.unit
@@ -96,7 +96,7 @@ Question {
                 }
             }
 
-            Label { text: qsTr("Preset"); color: root.look.label; visible: backend.source === "blank" }
+            Label { textFormat: Text.PlainText; text: qsTr("Preset"); color: root.look.label; visible: backend.source === "blank" }
             Flow {
                 visible: backend.source === "blank"
                 Layout.fillWidth: true
@@ -118,7 +118,7 @@ Question {
                 }
             }
 
-            Label { text: qsTr("Size"); color: root.look.label }
+            Label { textFormat: Text.PlainText; text: qsTr("Size"); color: root.look.label }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: root.look.unit
@@ -133,7 +133,7 @@ Question {
                     onAccepted: root.create()
                     Accessible.name: qsTr("Width in pixels")
                 }
-                Label { text: "×"; color: root.look.label }
+                Label { textFormat: Text.PlainText; text: "×"; color: root.look.label }
                 ThemedTextField {
                     id: heightField
                     objectName: "newCanvasHeight"
@@ -145,8 +145,9 @@ Question {
                     onAccepted: root.create()
                     Accessible.name: qsTr("Height in pixels")
                 }
-                Label { text: qsTr("px"); color: root.look.label }
+                Label { textFormat: Text.PlainText; text: qsTr("px"); color: root.look.label }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "newCanvasSourceLine"
                     horizontalAlignment: Text.AlignLeft
                     Layout.fillWidth: true
@@ -158,7 +159,7 @@ Question {
                 }
             }
 
-            Label { text: qsTr("Background"); color: root.look.label; visible: backend.source === "blank" }
+            Label { textFormat: Text.PlainText; text: qsTr("Background"); color: root.look.label; visible: backend.source === "blank" }
             Flow {
                 visible: backend.source === "blank"
                 Layout.fillWidth: true
@@ -228,6 +229,7 @@ Question {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "newCanvasSummary"
                 horizontalAlignment: Text.AlignLeft
                 Layout.fillWidth: true
@@ -243,6 +245,7 @@ Question {
             visible: errLabel.text !== ""
             spacing: 2 * root.look.unit
             Label {
+                textFormat: Text.PlainText
                 id: errLabel
                 horizontalAlignment: Text.AlignLeft
                 objectName: "newCanvasProblem"

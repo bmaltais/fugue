@@ -142,6 +142,7 @@ Item {
                 Accessible.name: qsTr("Move the run toolbar")
                 Accessible.description: qsTr("The arrow keys move it, Shift for bigger steps")
                 Text {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     text: "⋮⋮"
                     color: grab.activeFocus && FocusInput.keyboard ? bar.look.accent : bar.look.label
@@ -163,6 +164,7 @@ Item {
                         onTapped: bar.batchRequested(bar.batch - 1)
                     }
                     Text {
+                        textFormat: Text.PlainText
                         objectName: "runBatchCount"
                         width: Math.max(5 * bar.u, implicitWidth + bar.u)
                         height: 7 * bar.u

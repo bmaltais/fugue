@@ -44,6 +44,7 @@ Rectangle {
         onAccepted: field.accepted()
         onEditingFinished: field.editingFinished()
         Text {
+            textFormat: Text.PlainText
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
             visible: input.text === "" && !input.activeFocus

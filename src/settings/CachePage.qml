@@ -27,6 +27,7 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 4 * page.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "cacheTotal"
                 text: page.cache.busy && page.cache.kinds.length === 0 ? qsTr("Measuring…") : qsTr("%1 in all").arg(page.cache.total)
                 color: page.look.label
@@ -61,6 +62,7 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 4 * page.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "cacheFrozenCount"
                 text: page.cache.frozenLeft.count === undefined ? "" : qsTr("%n frozen results · %1", "", page.cache.frozenLeft.count).arg(page.cache.frozenLeft.size)
                 color: page.look.label
@@ -97,6 +99,7 @@ ColumnLayout {
             width: ask.width - 6 * page.u
             spacing: page.u
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: page.look.text
@@ -107,6 +110,7 @@ ColumnLayout {
                           .arg(ask.q.title === undefined ? "" : ask.q.title.toLowerCase())
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "cacheQuestionDetail"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
@@ -137,6 +141,7 @@ ColumnLayout {
         }
     }
     Text {
+        textFormat: Text.PlainText
         objectName: "cacheMessage"
         visible: text !== "" && !ask.visible
         Layout.fillWidth: true

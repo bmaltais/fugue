@@ -81,6 +81,7 @@ Item {
             id: content
             spacing: 2 * summary.look.unit
             Text {
+                textFormat: Text.PlainText
                 text: qsTr("Where this workflow runs")
                 color: summary.look.text
                 font.pixelSize: summary.look.textSize
@@ -90,6 +91,7 @@ Item {
             RowLayout {
                 spacing: 2 * summary.look.unit
                 Text {
+                    textFormat: Text.PlainText
                     text: qsTr("Default for AI nodes")
                     color: summary.look.label
                     font.pixelSize: summary.look.labelSize
@@ -106,6 +108,7 @@ Item {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: summary.differing.length > 0
                 text: qsTr("Not on the default:")
                 color: summary.look.label
@@ -173,6 +176,7 @@ Item {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: summary.services.length > 0
                 text: qsTr("What each paid service would charge:")
                 color: summary.look.label
@@ -213,6 +217,7 @@ Item {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: summary.billed
                 text: qsTr("RunPod bills while its pod is up.")
                 color: summary.look.label

@@ -240,6 +240,7 @@ Rectangle {
                 Repeater {
                     model: sheet.template.packs
                     delegate: Text {
+                        textFormat: Text.PlainText
                         required property var modelData
                         objectName: "templateDetailsPack-" + modelData.id
                         Layout.fillWidth: true

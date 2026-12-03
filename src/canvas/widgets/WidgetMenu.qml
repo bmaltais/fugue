@@ -140,6 +140,7 @@ Popup {
             text: menu.query
             onTextEdited: menu.query = text
             Text {
+                textFormat: Text.PlainText
                 objectName: "widgetMenuSearchHint"
                 visible: field.text === ""
                 anchors.left: parent.left // the field's start, where its glyph and typed text are: the right right to left

@@ -19,6 +19,14 @@ set -euo pipefail
 # 4. Question text alignment: a Label, Text or DetailLabel inside a `Question { }` that wraps or fills the width names its
 #    horizontalAlignment. An implicit one follows the words' own direction, not the window's, so right to left an English line stayed at
 #    the left edge of a mirrored question (about 15 of them, #403 part 4 review). Text.AlignLeft is the start edge: a mirrored layout flips it.
+# 6. Text format: every Text, Label and TextEdit in src/**/*.qml names its textFormat, and it is PlainText. The default (AutoText) reads the
+#    string for markup, and a string from a template, a catalog, a pack, a node manifest or a workflow file (a title, a name, a tip) is
+#    a stranger's: `<img src="https://...">` in it would make the item fetch that address when it is shown. A Text that shows markup
+#    on purpose says so with `lint:markup <how the string is made safe>` on its textFormat line (escaped, or Markdown through
+#    renderNote only). A control that draws its own label (Button, ToolButton, MenuItem...) with `text:` and no contentItem has a Text Qt made
+#    itself, in the guessing format, and Qt crashes on an <img> in it (no QML context): it needs a contentItem too. The shared tooltip is
+#    PlainText (canvas/ToolTipStyle.qml). And whatever slips past, the engine's network access manager refuses what is not local
+#    (src/local_only_network.h): an Image's source or an <img> names no address that is fetched.
 # 5. Shards: a test that CMakeLists.txt shards (fugue_test_shards) uses FUGUE_TEST_MAIN (tests/test_shard.h). With QTEST_MAIN each
 #    shard ignores FUGUE_TEST_SHARD and runs the whole program: test_canvas_group_window, sharded in two, ran twice (#796).
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -104,6 +112,35 @@ if ((${#qml[@]})); then
     echo "bin/check-quick: a Label or Text of a Question that wraps or fills the width and names no horizontalAlignment (right to left it stays at the left edge):" >&2
     echo "  ${hits//$'\n'/$'\n'  }" >&2
     echo "  Add horizontalAlignment: Text.AlignLeft (the start edge: a mirrored layout flips it)." >&2
+    failed=1
+  fi
+fi
+
+if ((${#qml[@]})); then
+  hits=$(perl -0777 -ne '
+    sub close_of { my ($t, $i) = @_; my $d = 1; while ($d && $i < length $t) { my $c = substr($t, $i++, 1); $d++ if $c eq "{"; $d-- if $c eq "}"; } return $i; }
+    while (/(?<![\w.])(Text|Label|TextEdit|Button|ToolButton|CheckBox|RadioButton|TabButton|Switch|DelayButton|ItemDelegate|MenuItem|MenuBarItem)\s*\{/g) {
+      my ($kind, $start, $from) = ($1, $-[0], pos($_));
+      my $end = close_of($_, $from);
+      my ($top, $depth) = ("", 0);
+      for my $c (split //, substr($_, $from, $end - $from - 1)) {
+        if ($c eq "{") { $depth++ } elsif ($c eq "}") { $depth-- } elsif (!$depth) { $top .= $c }
+      }
+      my $line = 1 + (substr($_, 0, $start) =~ tr/\n//);
+      if ($kind !~ /^(?:Text|Label|TextEdit)$/) {
+        print "$ARGV:$line: $kind with its own text and no contentItem\n" if $top =~ /\btext\s*:/ && $top !~ /\bcontentItem\s*:/;
+      }
+      elsif ($top !~ /\btextFormat\s*:/) { print "$ARGV:$line: no textFormat\n" }
+      elsif ($top =~ /\btextFormat\s*:\s*([^\n;}\/]*)([^\n]*)/ && $1 !~ m{^(?:Text|TextEdit)\.PlainText\s*$} && $2 !~ /lint:markup/) {
+        print "$ARGV:$line: textFormat $1\n";
+      }
+      pos($_) = $from;
+    }' "${qml[@]}" || true)
+  if [[ -n $hits ]]; then
+    echo "bin/check-quick: a Text, Label or TextEdit with no textFormat or one that is not PlainText and not marked lint:markup, or a Button-like control with a text and no contentItem (a string from a template or a feed would be read as markup):" >&2
+    echo "  ${hits//$'\n'/$'\n'  }" >&2
+    echo "  Add textFormat: Text.PlainText. Markup on purpose: say how the string is made safe in a comment with lint:markup on that line." >&2
+    echo "  A control's own label is a Text Qt makes with the guessing default, and an <img> in it crashes Qt (no QML context): give it a contentItem with a PlainText Text." >&2
     failed=1
   fi
 fi

@@ -1,5 +1,6 @@
 #include "qml_app.h"
 
+#include "local_only_network.h"
 #include "modal_guard.h"
 
 #include <QClipboard>
@@ -27,6 +28,7 @@ void exposeToQml(QQmlEngine &engine, const AppObjects &given) {
     volatile auto registration = &qml_register_types_Fugue;
     Q_UNUSED(registration);
     ModalGuard::install();
+    useLocalOnlyNetwork(engine); // no address a string names is fetched by a Text (local_only_network.h)
     // The media browser's thumbnails (#133); the engine owns the provider.
     if (objects.mediaLibrary)
         engine.addImageProvider(QLatin1String(MediaLibrary::providerName), objects.mediaLibrary->makeProvider());

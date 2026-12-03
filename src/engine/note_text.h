@@ -14,6 +14,10 @@ namespace fugue {
 // selectors are not format characters and stay. The text is looked at by code point, so a surrogate pair is never split.
 QString cleanNoteText(const QString &text);
 
+// The same characters out of text a parser has already decoded (an entity such as `&#x202E;` is a character only after parsing): the hidden ones
+// are dropped, and so are CR, LS and PS, which in decoded text would be a break the parser did not make. LF and the tab stay.
+QString stripHiddenNoteChars(const QString &text);
+
 // The first `limit` UTF-16 units of `text` or fewer, cut at a grapheme boundary: never inside a surrogate pair, an emoji sequence or a letter
 // with its marks. `text` itself when it is not longer.
 QString cutAtGrapheme(const QString &text, qsizetype limit);

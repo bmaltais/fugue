@@ -69,6 +69,7 @@ ApplicationWindow {
             visible: !App.appView.isApp
             spacing: 3 * win.u
             Text {
+                textFormat: Text.PlainText
                 objectName: "appNotAnApp"
                 Layout.alignment: Qt.AlignHCenter
                 text: qsTr("This is not an app.")
@@ -76,6 +77,7 @@ ApplicationWindow {
                 font.pixelSize: win.look.overlayTitleSize
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.alignment: Qt.AlignHCenter
                 text: qsTr("It has no simple screen to show. Open it in Fugue to work on it.")
                 color: win.look.label

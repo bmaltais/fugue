@@ -1428,6 +1428,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasViewMoveHint"
             visible: root.tool === "move" && !root.freeTransform
             height: 7 * root.u
@@ -1451,6 +1452,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasViewSelectionProblem"
             visible: root.quickMask && root.selectionProblem !== ""
             height: 7 * root.u
@@ -1575,6 +1577,7 @@ Item {
                 width: parent.width
                 height: 7 * root.u
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     leftPadding: root.u
                     text: qsTr("History")
@@ -1643,6 +1646,7 @@ Item {
                         font.weight: stepRow.modelData.latest ? Font.DemiBold : Font.Normal
                     }
                     Text {
+                        textFormat: Text.PlainText
                         id: stepTime
                         anchors.right: parent.right
                         anchors.rightMargin: root.u
@@ -1823,6 +1827,7 @@ Item {
             radius: root.look.smallCorner
             color: Qt.rgba(0, 0, 0, 0.6)
             Text {
+                textFormat: Text.PlainText
                 id: contextText
                 anchors.centerIn: parent
                 text: contextLabel.text
@@ -2229,6 +2234,7 @@ Item {
         visible: !pictureView.visible
         spacing: 2 * root.u
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasViewEmptyText"
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
@@ -2268,6 +2274,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasViewMakeProblem"
             width: parent.width
             visible: root.makeProblem !== ""
@@ -2344,6 +2351,7 @@ Item {
             visible: canvasData.followNode !== "" && canvasData.region.problem !== "otherCanvas" && canvasData.region.problem !== "linked"
                      && (root.pinnedElsewhere || canvasData.region.valid !== true)
             Text {
+                textFormat: Text.PlainText
                 objectName: "canvasViewRegionNote"
                 readonly property var shown: root.previewReady ? root.preview : canvasData.region // the saved numbers until the picture is read
                 height: useButton.height
@@ -2370,6 +2378,7 @@ Item {
         // Only what a person must act on: why a drag does nothing (linked, Compare), or what to do with a drawn rectangle.
         // How to pick is the tool strip's tooltips (#234).
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasViewRegionHint"
             width: parent.width
             wrapMode: Text.Wrap
@@ -2411,6 +2420,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasViewNotice"
             width: parent.width
             wrapMode: Text.Wrap
@@ -2420,6 +2430,7 @@ Item {
             text: canvasData.notice
         }
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasViewError"
             width: parent.width
             wrapMode: Text.Wrap
@@ -2451,6 +2462,7 @@ Item {
         height: visible ? implicitHeight : 0
         spacing: 0
         Text {
+            textFormat: Text.PlainText
             objectName: "canvasViewStatusDetails"
             width: parent.width
             visible: root.advancedDetails
@@ -2470,6 +2482,7 @@ Item {
                 anchors.leftMargin: root.u
                 spacing: 3 * root.u
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "canvasViewStatusZoom"
                     color: root.look.label
                     font.pixelSize: root.look.captionSize
@@ -2477,6 +2490,7 @@ Item {
                     text: qsTr("%1 · %2 × %3").arg(pictureView.zoomText).arg(canvasData.pictureSize.width).arg(canvasData.pictureSize.height)
                 }
                 Text {
+                    textFormat: Text.PlainText
                     objectName: "canvasViewStatusSelection"
                     visible: root.selectionRect !== null && root.selectionRect.width > 0
                     color: root.look.text

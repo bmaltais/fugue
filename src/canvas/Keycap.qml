@@ -22,6 +22,7 @@ Rectangle {
         color: cap.look.body
     }
     Text {
+        textFormat: Text.PlainText
         id: label
         anchors.centerIn: parent
         anchors.verticalCenterOffset: -1

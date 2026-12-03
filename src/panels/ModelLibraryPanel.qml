@@ -407,6 +407,7 @@ Item {
                         color: root.look.label
                     }
                     Text {
+                        textFormat: Text.PlainText
                         id: mark
                         anchors { left: away.visible ? away.right : parent.left; leftMargin: away.visible ? root.u : 0 }
                         text: row.recommended ? qsTr("Recommended") : ""

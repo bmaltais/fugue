@@ -71,7 +71,7 @@ Item {
         ColumnLayout {
             anchors.fill: parent
             spacing: 3 * root.u
-            Label { text: qsTr("Name"); color: root.look.label }
+            Label { textFormat: Text.PlainText; text: qsTr("Name"); color: root.look.label }
             ThemedTextField {
                 id: propsName
                 objectName: "canvasPropertiesName"
@@ -90,7 +90,7 @@ Item {
                 parse: text => Number(String(text).replace("%", "").trim()) / 100
                 onCommitted: v => root.propsOpacity = v
             }
-            Label { text: qsTr("Blend mode"); color: root.look.label; visible: root.propsRow !== null && root.propsRow.blend !== "" }
+            Label { textFormat: Text.PlainText; text: qsTr("Blend mode"); color: root.look.label; visible: root.propsRow !== null && root.propsRow.blend !== "" }
             Flow {
                 Layout.fillWidth: true
                 spacing: root.u
@@ -108,7 +108,7 @@ Item {
                     }
                 }
             }
-            Label { text: qsTr("Layer mask"); color: root.look.label; visible: root.propsRow !== null && root.propsRow.hasMask }
+            Label { textFormat: Text.PlainText; text: qsTr("Layer mask"); color: root.look.label; visible: root.propsRow !== null && root.propsRow.hasMask }
             Row {
                 spacing: root.u
                 visible: root.propsRow !== null && root.propsRow.hasMask
@@ -151,7 +151,7 @@ Item {
         ColumnLayout {
             anchors.fill: parent
             spacing: 3 * root.u
-            Label { text: qsTr("Rename the canvas") }
+            Label { textFormat: Text.PlainText; text: qsTr("Rename the canvas") }
             ThemedTextField {
                 id: renameField
                 objectName: "canvasRenameField"
@@ -183,6 +183,7 @@ Item {
             anchors.fill: parent
             spacing: 4 * root.u
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -228,6 +229,7 @@ Item {
             anchors.fill: parent
             spacing: 4 * root.u
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -261,6 +263,7 @@ Item {
             anchors.fill: parent
             spacing: 4 * root.u
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -313,6 +316,7 @@ Item {
             anchors.fill: parent
             spacing: 3 * root.u
             Label {
+                textFormat: Text.PlainText
                 objectName: "canvasEditInMoved"
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
@@ -321,6 +325,7 @@ Item {
                 text: qsTr("The canvas changed in Fugue after it was opened in %1. Bringing this back replaces those changes; Undo gets them back.").arg(root.editIn.editor ?? "")
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
@@ -341,6 +346,7 @@ Item {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap

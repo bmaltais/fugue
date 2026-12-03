@@ -702,8 +702,8 @@ FocusScope {
         mediaDialog.openFor(node)
     }
     // What a note's rendering takes from the look: the theme's text colours and the type scale, in world units.
-    function noteStyle(focusedLink) {
-        return {textPx: look.textSize, mono: "monospace", strong: look.text, link: look.accent, focusedLink: focusedLink,
+    function noteStyle(noteId, focusedLink) {
+        return {noteId: noteId, textPx: look.textSize, mono: "monospace", strong: look.text, link: look.accent, focusedLink: focusedLink,
                 focus: Qt.alpha(look.accent, 0.3), imageWidth: Math.round(58 * look.unit)}
     }
     // The text window on a note: its Markdown, with the note itself drawn as it is typed, and a preview under the text.
@@ -976,7 +976,7 @@ FocusScope {
                 id: note
                 required property var modelData
                 readonly property bool selected: canvas.model.selectedNote === modelData.id
-                readonly property var rendered: canvas.model.renderNote(modelData.text, canvas.noteStyle(selected ? canvas.model.noteLink : -1))
+                readonly property var rendered: canvas.model.renderNote(modelData.text, canvas.noteStyle(modelData.id, selected ? canvas.model.noteLink : -1))
                 readonly property real gutter: 2 + 2.5 * canvas.look.unit
                 // The link the keys are on, when the note is selected.
                 readonly property var focused: selected && canvas.model.noteLink >= 0 ? rendered.links[canvas.model.noteLink] : undefined
@@ -1464,7 +1464,7 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, 380 - x - 2.25 * canvas.look.unit)
                 text: canvas.hoverProblem // the type names bold
-                textFormat: Text.StyledText
+                textFormat: Text.StyledText // lint:markup CanvasModel::problem escapes every name (styled)
                 wrapMode: Text.Wrap
                 color: canvas.look.text
                 font.pixelSize: canvas.look.labelSize
@@ -1600,6 +1600,7 @@ FocusScope {
                         radius: canvas.look.smallCorner
                         color: dropArea.containsMouse ? canvas.look.menuRow : "transparent"
                         Text {
+                            textFormat: Text.PlainText
                             x: 2 * canvas.look.unit
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - 4 * canvas.look.unit
@@ -1996,6 +1997,7 @@ FocusScope {
                                 }
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 // Kept up: the file and its tier beside the button, cut in the middle when long. Hovered: the whole sentence,
                                 // wrapped, because its end says how to keep the card up.
@@ -2067,6 +2069,7 @@ FocusScope {
                     readonly property bool last: index === canvas.model.breadcrumb.length
                     spacing: canvas.look.unit
                     Text {
+                        textFormat: Text.PlainText
                         visible: crumb.index > 0
                         anchors.verticalCenter: parent.verticalCenter
                         text: "\u203a"
@@ -2138,6 +2141,7 @@ FocusScope {
             border.width: 1
             border.color: canvas.look.hairline
             Text {
+                textFormat: Text.PlainText
                 id: zoomText
                 anchors.centerIn: parent
                 text: Math.round(world.scale * 100) + "%"

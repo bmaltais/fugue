@@ -7,7 +7,10 @@
 //   - no picture from the network, and no other URL a Text item would fetch: a picture is shown only when it is a plain relative
 //     path inside the folder that belongs to this workflow alone (`baseDir`: a template's own folder, or `<name>.assets` beside a
 //     workflow's file), a picture file that exists with a size and dimensions the note may show, and its real path (links resolved)
-//     is inside the folder; anything else is replaced by its alt text. At most `noteImageLimit` pictures a note;
+//     is inside the folder; anything else is replaced by its alt text. At most `noteImageLimit` pictures a note. A picture is never handed to the
+//     Text item as a file: it is read once (the bytes the checks were made on), decoded at the size it is drawn at (at most twice its width,
+//     never up) and written into the html as a `data:` image, so what the Text item decodes is bounded by the pixel budgets below, whatever
+//     size the file claims, and a file swapped afterwards changes nothing;
 //   - a link is kept only when it is `http`/`https` with a host, `node:<id>` or `frame:<id>`; any other (`file:`, `javascript:`,
 //     `mailto:`, a bare `#word`) loses its link and stays text, a link around a picture as well. The list of links is handed back so
 //     the window can show where a web link goes and so a keyboard can reach each one;
@@ -25,6 +28,14 @@ namespace fugue {
 
 constexpr qsizetype noteTextLimit = 20000; // the characters of a note that are drawn
 constexpr int noteImageLimit = 16;         // the pictures of a note that are drawn
+
+// What pictures may cost, in pixels. `Output` is what the Text item decodes and holds (the scaled copy in the html); `Source` is what the
+// decoder reads to make it (a PNG is decoded whole before it is scaled, so one picture is at most `noteImageSourcePixels`).
+constexpr qint64 noteImageSourcePixels = 16 * 1000 * 1000;       // one picture's file, as decoded
+constexpr qint64 noteImageSourcePixelsPerNote = 64 * 1000 * 1000; // all the files of one note read
+constexpr qint64 noteImagePixelsPerPicture = 1000 * 1000;        // one picture as drawn (a screenshot at twice the width is 0.3 million)
+constexpr qint64 noteImagePixelsPerNote = 2 * 1000 * 1000;       // all the pictures of one note as drawn: 8 MB in the Text item
+constexpr qint64 noteImagePixelsPerDocument = 8 * 1000 * 1000;   // all the notes of one workflow together: 32 MB
 
 // One link of a note, in reading order.
 struct NoteLink {
@@ -44,13 +55,28 @@ struct NoteStyle {
     QColor link;                            // invalid leaves the Text item's link colour
     QString baseDir;                        // the folder that belongs to this workflow alone; empty shows no picture at all
     bool graphLinks = true;                 // node and Frame links: false where the note is not drawn over its own graph (a template's details)
-    int maxImageWidth = 232;                // a picture is scaled down to this, never up
+    int maxImageWidth = 232;                // a picture is scaled down to this, never up (and decoded at twice this at most)
+    qint64 pixelBudget = noteImagePixelsPerNote; // the pictures of this note may be this many pixels as drawn: the note's own, less what the other notes of the workflow hold
     int focusedLink = -1;                   // the link the keys are on (its index in `links`), drawn on `focusBackground`
     QColor focusBackground;
 };
 
+// The state of a picture file a rendering depended on, to know when it is out of date: a name that was missing is as much a dependency as
+// one that was read (the picture may be added to the folder later). `size` is -1 for no such file.
+struct PictureState {
+    QString path;
+    qint64 size = -1;
+    qint64 modified = 0; // ms since the epoch
+    bool operator==(const PictureState &other) const { return path == other.path && size == other.size && modified == other.modified; }
+};
+
+PictureState pictureStateOf(const QString &path);
+bool pictureStatesCurrent(const QList<PictureState> &states);
+
 struct RenderedNote {
     QString html;            // for a Text item with textFormat RichText (never anything else)
+    QList<PictureState> pictures; // the files the rendering looked at
+    qint64 imagePixels = 0;  // the pixels of the pictures drawn, as the Text item holds them
     QList<NoteLink> links;   // every link kept, in reading order, each once per place it appears
     int droppedImages = 0;   // pictures replaced by their alt text
     int droppedLinks = 0;    // links that lost their link

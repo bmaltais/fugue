@@ -130,6 +130,7 @@ AreaView {
 
             // Going and waiting.
             Text {
+                textFormat: Text.PlainText
                 objectName: "runQueueHeading"
                 width: parent.width
                 height: 6 * panel.u
@@ -141,6 +142,7 @@ AreaView {
                 font.weight: Font.DemiBold
             }
             Text {
+                textFormat: Text.PlainText
                 visible: panel.entries.length === 0
                 objectName: "runQueueEmpty"
                 width: parent.width
@@ -188,6 +190,7 @@ AreaView {
                             }
                         }
                         Text {
+                            textFormat: Text.PlainText
                             visible: !entry.running
                             anchors.centerIn: parent
                             text: entry.row.position
@@ -234,6 +237,7 @@ AreaView {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         id: elapsed
                         objectName: "queueElapsed"
                         anchors.right: buttons.left
@@ -288,6 +292,7 @@ AreaView {
                 color: panel.look.hairline
             }
             Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 height: 6 * panel.u
                 leftPadding: panel.u
@@ -298,6 +303,7 @@ AreaView {
                 font.weight: Font.DemiBold
             }
             Text {
+                textFormat: Text.PlainText
                 visible: panel.history.length === 0
                 objectName: "runHistoryEmpty"
                 width: parent.width
@@ -365,6 +371,7 @@ AreaView {
                             font.weight: Font.DemiBold
                         }
                         Text {
+                            textFormat: Text.PlainText
                             objectName: "historyDetail"
                             width: parent.width
                             elide: Text.ElideRight

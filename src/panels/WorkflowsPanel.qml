@@ -249,6 +249,7 @@ Item {
                 color: row.kind === "tab" ? (root.look.tabColors[row.modelData.color] ?? root.look.accent) : "transparent"
             }
             Text {
+                textFormat: Text.PlainText
                 visible: row.kind === "heading" || row.kind === "empty"
                 x: 3 * root.u
                 width: parent.width - 6 * root.u
@@ -262,6 +263,7 @@ Item {
             // An open workflow: its name, an unsaved dot, and the close button (the row's whole
             // height and 7u wide, past the floor).
             Text {
+                textFormat: Text.PlainText
                 visible: row.kind === "tab"
                 x: 5 * root.u
                 width: unsavedDot.x - x - root.u
@@ -291,6 +293,7 @@ Item {
                 width: parent.width - 6 * root.u - row.edge
                 anchors.verticalCenter: parent.verticalCenter
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     text: row.kind === "recent" ? row.modelData.title : ""
                     elide: Text.ElideRight
@@ -298,6 +301,7 @@ Item {
                     font.pixelSize: root.look.labelSize
                 }
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     text: row.kind === "recent" ? row.modelData.folder : ""
                     elide: Text.ElideMiddle

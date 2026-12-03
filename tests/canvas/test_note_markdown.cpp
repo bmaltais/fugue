@@ -51,6 +51,12 @@ private slots:
     void theListIndentIsRewrittenOnlyInStyles();
     void hiddenCharactersAreNotDrawn();
     void aPictureNeedsAFolderOfItsOwnAndAReasonableSize();
+    void aPictureIsHeldAtTheSizeItIsDrawnAt();
+    void picturesStayWithinTheirPixelBudgets();
+    void aFileIsKnownByItsBytesNotItsName();
+    void anEntityCannotWriteAHiddenCharacter();
+    void linkedPicturesSideBySideAreEachAPicture();
+    void indentedCodeIsLeftAsTyped();
 };
 
 void NoteMarkdownTest::rendersGithubMarkdown() {
@@ -132,8 +138,9 @@ void NoteMarkdownTest::aPictureOnlyFromTheWorkflowsFolder() {
     QVERIFY(writePicture(folder.filePath(QStringLiteral("inputs/ok.png")), 400, 200));
     const RenderedNote note = renderNote(QStringLiteral("![the form](inputs/ok.png)"), plainStyle(folder.path()));
     QCOMPARE(note.droppedImages, 0);
-    const QString url = QUrl::fromLocalFile(QDir(folder.path()).canonicalPath() + QStringLiteral("/inputs/ok.png")).toString();
-    QVERIFY2(note.html.contains(QStringLiteral("<img src=\"%1\"").arg(url)), qPrintable(note.html));
+    // The picture is in the html itself (a copy at the size it is drawn at), never a path the Text item would read for itself.
+    QVERIFY2(note.html.contains(QStringLiteral("<img src=\"data:image/png;base64,")), qPrintable(note.html.left(300)));
+    QVERIFY2(!note.html.contains(QStringLiteral("file:")) && !note.html.contains(folder.path()), qPrintable(note.html.left(300)));
     // Scaled down to the note's width, never up.
     QVERIFY(note.html.contains(QStringLiteral("width=\"232\"")));
     QVERIFY(note.html.contains(QStringLiteral("height=\"116\"")));
@@ -356,6 +363,155 @@ void NoteMarkdownTest::aPictureNeedsAFolderOfItsOwnAndAReasonableSize() {
     QCOMPARE(refused.droppedImages, 1);
     QVERIFY(writePicture(parent.filePath(QStringLiteral("flow.assets/wide.png")), 17000, 2));
     QVERIFY(!renderNote(QStringLiteral("![a](wide.png)"), plainStyle(parent.filePath(QStringLiteral("flow.assets")))).html.contains(QStringLiteral("<img")));
+}
+
+// The Text item decodes what the html names at the picture's own size, so the html names a copy at the size it is drawn at (twice the width at
+// most): a big file costs the Text item no more than a small one.
+void NoteMarkdownTest::aPictureIsHeldAtTheSizeItIsDrawnAt() {
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("shot.png")), 4000, 3000)); // 12 million pixels, a few KB as a file
+    const RenderedNote note = renderNote(QStringLiteral("![shot](shot.png)"), plainStyle(folder.path()));
+    QCOMPARE(note.droppedImages, 0);
+    static const QRegularExpression source(QStringLiteral("src=\"data:image/png;base64,([^\"]+)\""));
+    const QRegularExpressionMatch match = source.match(note.html);
+    QVERIFY2(match.hasMatch(), qPrintable(note.html.left(300)));
+    const QImage held = QImage::fromData(QByteArray::fromBase64(match.captured(1).toLatin1()));
+    QCOMPARE(held.width(), 464);   // twice the 232 it is drawn at
+    QCOMPARE(held.height(), 348);
+    QCOMPARE(note.imagePixels, qint64(464) * 348);
+    QVERIFY(note.html.contains(QStringLiteral("width=\"232\"")));
+    QVERIFY(note.html.contains(QStringLiteral("height=\"174\"")));
+    QVERIFY2(note.html.size() < 200000, qPrintable(QString::number(note.html.size())));
+    // A small picture is never made larger.
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("icon.png")), 40, 20));
+    const QRegularExpressionMatch icon = source.match(renderNote(QStringLiteral("![i](icon.png)"), plainStyle(folder.path())).html);
+    QVERIFY(icon.hasMatch());
+    QCOMPARE(QImage::fromData(QByteArray::fromBase64(icon.captured(1).toLatin1())).size(), QSize(40, 20));
+    // A very tall one is held within what one picture may cost.
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("tall.png")), 1200, 3000));
+    const RenderedNote tall = renderNote(QStringLiteral("![t](tall.png)"), plainStyle(folder.path()));
+    QVERIFY(tall.imagePixels <= noteImagePixelsPerPicture);
+    QVERIFY(tall.imagePixels > 0);
+}
+
+// What a note, and a workflow's notes together, may make the Text item hold; past it a picture is its words. And a file that decodes to more
+// than a picture may be is words without being decoded.
+void NoteMarkdownTest::picturesStayWithinTheirPixelBudgets() {
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("a.png")), 1000, 1000)); // held at 464 x 464
+    QString many;
+    for (int i = 0; i < noteImageLimit; ++i)
+        many += QStringLiteral("![p%1](a.png) ").arg(i);
+    const RenderedNote note = renderNote(many, plainStyle(folder.path()));
+    const qint64 each = qint64(464) * 464;
+    QCOMPARE(int(note.html.count(QStringLiteral("<img"))), int(noteImagePixelsPerNote / each));
+    QCOMPARE(note.droppedImages, noteImageLimit - int(noteImagePixelsPerNote / each));
+    QVERIFY(note.imagePixels <= noteImagePixelsPerNote);
+    // The share of the workflow that is left: one picture, then none.
+    NoteStyle share = plainStyle(folder.path());
+    share.pixelBudget = each + 1;
+    const RenderedNote one = renderNote(many, share);
+    QCOMPARE(int(one.html.count(QStringLiteral("<img"))), 1);
+    share.pixelBudget = 0;
+    QVERIFY(!renderNote(many, share).html.contains(QStringLiteral("<img")));
+    // The first pictures in reading order are the ones drawn.
+    QVERIFY(one.html.contains(QStringLiteral("p1]")) || !one.html.contains(QStringLiteral("[picture: p0]")));
+    // One file past the decoded size a picture may have: words, though its file is a few KB.
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("huge.png")), 5000, 4000)); // 20 million pixels
+    const RenderedNote huge = renderNote(QStringLiteral("![h](huge.png)"), plainStyle(folder.path()));
+    QVERIFY(!huge.html.contains(QStringLiteral("<img")));
+    QCOMPARE(huge.droppedImages, 1);
+    // Many big files: the decoder's own work is bounded too (four of 16 million is the note's share).
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("edge.png")), 4000, 4000));
+    QString edges;
+    for (int i = 0; i < 6; ++i)
+        edges += QStringLiteral("![e%1](edge.png) ").arg(i);
+    const RenderedNote four = renderNote(edges, plainStyle(folder.path()));
+    QCOMPARE(int(four.html.count(QStringLiteral("<img"))), int(noteImageSourcePixelsPerNote / (4000 * 4000)));
+}
+
+// A file is judged by what its bytes are: a picture of another kind with a picture's name is words.
+void NoteMarkdownTest::aFileIsKnownByItsBytesNotItsName() {
+    QTemporaryDir folder;
+    QImage image(20, 20, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(folder.filePath(QStringLiteral("really-a-ppm.png")), "PPM"));
+    const RenderedNote note = renderNote(QStringLiteral("![x](really-a-ppm.png)"), plainStyle(folder.path()));
+    QVERIFY(!note.html.contains(QStringLiteral("<img")));
+    QCOMPARE(note.droppedImages, 1);
+}
+
+// An entity is text only after the parser has read it: what is cleaned must be the document, not only the source.
+void NoteMarkdownTest::anEntityCannotWriteAHiddenCharacter() {
+    const RenderedNote note = renderNote(QStringLiteral("a&#x202E;b&#8238;c&#x200B;d&#x2028;e&#xFEFF;g&#x61C;h&#x2066;i&#x7;j&#xAD;k &#x200D;l"), plainStyle());
+    const QString plain = QTextDocumentFragment::fromHtml(note.html).toPlainText();
+    for (const char16_t c : {u'\u202E', u'\u200B', u'\u2028', u'\u2029', u'\uFEFF', u'\u061C', u'\u2066', u'\u0007', u'\u00AD'})
+        QVERIFY2(!plain.contains(QChar(c)) && !note.html.contains(QChar(c)), qPrintable(QString::number(c, 16) + QLatin1Char(' ') + note.html));
+    QVERIFY2(plain.contains(QStringLiteral("abcdeghijk")), qPrintable(plain));
+    QVERIFY(plain.contains(QChar(0x200D))); // the joiner still spells words
+    // A paragraph separator an entity writes is a paragraph break at most (the document's own), never the character itself.
+    QVERIFY(!renderNote(QStringLiteral("a&#x2029;b"), plainStyle()).html.contains(QChar(0x2029)));
+    // In a link's words, a heading, code and a picture's alt text as well.
+    for (const QString &text : {QStringLiteral("[go&#x202E;x](https://example.com/)"), QStringLiteral("# head&#x200B;ing"),
+                                QStringLiteral("`co&#x202E;de` and *em&#x200B;*"), QStringLiteral("![al&#x202E;t](missing.png)")}) {
+        const RenderedNote other = renderNote(text, plainStyle());
+        QVERIFY2(!other.html.contains(QChar(0x202E)) && !other.html.contains(QChar(0x200B)), qPrintable(text + QLatin1Char('\n') + other.html));
+        for (const NoteLink &link : other.links)
+            QVERIFY(!link.text.contains(QChar(0x202E)));
+    }
+    // The line breaks a person typed are still breaks.
+    QVERIFY(renderNote(QStringLiteral("one\ntwo"), plainStyle()).html.contains(QStringLiteral("one<br")));
+}
+
+// Two linked pictures side by side, or a link before one, are one fragment of the document: each is still its own picture, and no marker
+// character is drawn.
+void NoteMarkdownTest::linkedPicturesSideBySideAreEachAPicture() {
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("a.png"))));
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("b.png"))));
+    const QStringList notes{QStringLiteral("[![a](a.png)](node:gen)[![b](b.png)](node:gen)"),
+                            QStringLiteral("[go](node:gen)[![b](b.png)](node:gen)"),
+                            QStringLiteral("[![a](a.png)](https://example.com/)[![b](missing.png)](https://example.com/)")};
+    for (const QString &text : notes) {
+        const RenderedNote note = renderNote(text, plainStyle(folder.path()));
+        const QRegularExpression privateUse(QStringLiteral("[\\x{E000}-\\x{F8FF}]"));
+        QVERIFY2(!note.html.contains(privateUse) && !QTextDocumentFragment::fromHtml(note.html).toPlainText().contains(privateUse),
+                 qPrintable(text + QLatin1Char('\n') + note.html));
+        QVERIFY2(note.html.contains(QStringLiteral("<img")), qPrintable(text + QLatin1Char('\n') + note.html));
+        QVERIFY2(!note.links.isEmpty(), qPrintable(text));
+    }
+    const RenderedNote two = renderNote(notes.at(0), plainStyle(folder.path()));
+    QCOMPARE(int(two.html.count(QStringLiteral("<img"))), 2);
+    QCOMPARE(two.droppedImages, 0);
+    const RenderedNote mixed = renderNote(notes.at(2), plainStyle(folder.path()));
+    QCOMPARE(int(mixed.html.count(QStringLiteral("<img"))), 1);
+    QCOMPARE(mixed.droppedImages, 1);
+    QVERIFY(mixed.html.contains(QStringLiteral("picture: b")));
+}
+
+// A linked picture typed in code is code: a fence, an indented block (after a blank line, where a paragraph is not running on), and a list
+// item's own indented block. No marker is drawn in its place, and what was typed stays.
+void NoteMarkdownTest::indentedCodeIsLeftAsTyped() {
+    QTemporaryDir folder;
+    QVERIFY(writePicture(folder.filePath(QStringLiteral("a.png"))));
+    const QRegularExpression privateUse(QStringLiteral("[\\x{E000}-\\x{F8FF}]"));
+    const QString typed = QStringLiteral("[![a](a.png)](node:gen)");
+    const QStringList notes{QStringLiteral("text\n\n    ") + typed, QStringLiteral("    ") + typed, QStringLiteral("text\n\n\t") + typed,
+                            QStringLiteral("- item\n\n      ") + typed, QStringLiteral("```\n") + typed + QStringLiteral("\n```"),
+                            QStringLiteral("# head\n    ") + typed};
+    for (const QString &text : notes) {
+        const RenderedNote note = renderNote(text, plainStyle(folder.path()));
+        QVERIFY2(!note.html.contains(privateUse), qPrintable(text + QLatin1Char('\n') + note.html));
+        const QString plain = QTextDocumentFragment::fromHtml(note.html).toPlainText();
+        QVERIFY2(plain.contains(typed), qPrintable(text + QLatin1Char('\n') + plain));
+        QVERIFY2(!note.html.contains(QStringLiteral("<img")), qPrintable(text));
+    }
+    // Indented four columns right after a paragraph line is the paragraph's own line, not code: the picture is a picture.
+    const RenderedNote running = renderNote(QStringLiteral("text\n    ") + typed, plainStyle(folder.path()));
+    QVERIFY2(running.html.contains(QStringLiteral("<img")), qPrintable(running.html));
+    // And one in a list item's text, not in its code, is one.
+    const RenderedNote item = renderNote(QStringLiteral("- item\n\n    ") + typed, plainStyle(folder.path()));
+    QVERIFY2(item.html.contains(QStringLiteral("<img")), qPrintable(item.html));
 }
 
 QTEST_MAIN(NoteMarkdownTest)

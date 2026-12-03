@@ -102,6 +102,7 @@ MenuItem {
                 border.color: row.look.hairlineStrong
             }
             Text {
+                textFormat: Text.PlainText
                 visible: row.checkable && row.checked
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.look.glyph("check")
@@ -117,12 +118,13 @@ MenuItem {
             anchors.rightMargin: 4 * row.u
             anchors.verticalCenter: parent.verticalCenter
             text: row.styledName
-            textFormat: row.access !== "" ? Text.StyledText : Text.PlainText
+            textFormat: row.access !== "" ? Text.StyledText : Text.PlainText // lint:markup styledName escapes the name
             elide: Text.ElideRight
             font.pixelSize: row.look.textSize
             color: !row.enabled ? row.look.label : row.entry !== undefined && row.entry.danger === true ? row.look.error : row.look.text
         }
         Text {
+            textFormat: Text.PlainText
             id: keys
             anchors.right: chevron.visible ? chevron.left : parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -134,6 +136,7 @@ MenuItem {
             color: row.look.label
         }
         Text {
+            textFormat: Text.PlainText
             id: chevron
             visible: !!row.subMenu
             anchors.right: parent.right
