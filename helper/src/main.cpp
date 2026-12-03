@@ -960,7 +960,10 @@ json runRestore(const json &request, Contexts &contexts, const Hooks &hooks) {
     }
     const std::string source = fugue_helper::restoreScript(json(model).dump(), json(vae).dump(), static_cast<int>(tile),
                                                            std::min(0.5, double(overlap) / double(tile)), seed);
-    const sd_dgl_tensor_input_t binding{"image", image.get()};
+    sd_dgl_input_t binding{};
+    binding.name = "image";
+    binding.kind = SD_DGL_INPUT_TENSOR;
+    binding.value.tensor = image.get();
     sd_dgl_result_t *raw = nullptr;
     const sd_status_t status = sd_dgl_run(dgl.get(), source.c_str(), &binding, 1, &raw);
     std::unique_ptr<sd_dgl_result_t, DglResultFree> result(raw);

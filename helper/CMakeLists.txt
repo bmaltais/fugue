@@ -26,11 +26,11 @@ if(NOT FUGUE_HELPER_BACKEND MATCHES "^(cuda|vulkan|cpu)$")
   message(FATAL_ERROR "FUGUE_HELPER_BACKEND must be cuda, vulkan or cpu, not '${FUGUE_HELPER_BACKEND}'")
 endif()
 
-# A commit on the fork's `fugue` branch (upstream b3319c0 merged in, plus Fugue's commits).
-set(sdcpp_commit bb2a4274eb53e4bfcb6a3a173b5bfdafd04a505c)
-set(sdcpp_sha256 6107d9794d00990c2cb40ad913b68dbb046ebc536e43faff068b217291f55452)
-set(ggml_commit e9e6fe2c4c460eb7e6293c512acd6df777b4a7ac)
-set(ggml_sha256 4e744805dd0616741e3a131548f8756f2dffea1ca0bf37b0be14635725f8f3e1)
+# A commit on the fork's `fugue` branch (upstream 5fdf590 merged in, plus Fugue's commits).
+set(sdcpp_commit f39304833ea707dcd7cc43a00260f2eb47d4b179)
+set(sdcpp_sha256 edabadb5b69ff4452a72a367dd85a35d9ca444a889d1f3a6b82d0ff0f8f7876a)
+set(ggml_commit a30080c041b263044264b4dac3d043b3cdf6653b)
+set(ggml_sha256 1202332d90611bad7ae695ae53dbf7b5514ee255ad39446a56f13cbdb89dc630)
 set(cutlass_commit ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e)
 set(cutlass_sha256 36429479df2ab1cd1c7981c2d34e786106326ccfefc8846f902f76151a65e112)
 
