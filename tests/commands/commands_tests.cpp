@@ -100,7 +100,7 @@ private slots:
         const QVariantList listed = registry.list();
         QCOMPARE(listed.first().toMap().value("id").toString(), QString("run.start"));
         QCOMPARE(listed.at(3).toMap().value("id").toString(), QString("run.cancel"));
-        QCOMPARE(registry.keys("app.quit"), (QStringList{"Q", "Ctrl+Q"}));
+        QCOMPARE(registry.keys("app.quit"), (QStringList{"Ctrl+Q", "Q"}));
         QCOMPARE(registry.keys("app.shortcuts"), (QStringList{"?", "F1", "Ctrl+?"}));
         QVERIFY(registry.spec("app.quit")->deviates());
         QVERIFY(!registry.spec("file.save")->deviates());
@@ -191,6 +191,119 @@ private slots:
         for (const QString &name : fugue::menus::names())
             QVERIFY2(!fugue::menus::tree(name).isEmpty(), qPrintable(name));
         QVERIFY(registry.menu("canvas").isEmpty());
+    }
+
+    // A menu row shows the first key of its command, so the first key is the standard one (Qt's keys for Quit, Redo, Zoom in and out);
+    // the others stay bound (the review of the menus, 2026-12-02).
+    void aMenuRowShowsTheStandardKeyFirstAndTheOthersStayBound() {
+        CommandRegistry registry;
+        fugue::registerDefaultCommands(registry);
+        fugue::registerMenuCommands(registry);
+        const struct { const char *id; const char *first; QStringList others; } rows[] = {
+            {"app.quit", "Ctrl+Q", {"Q"}},
+            {"edit.redo", "Ctrl+Shift+Z", {"Ctrl+Y"}},
+            {"view.zoom-in", "Ctrl+=", {"Alt+=", "+"}},
+            {"view.zoom-out", "Ctrl+-", {"Alt+-", "-"}},
+            {"view.fit", "Home", {"."}},
+        };
+        for (const auto &row : rows) {
+            const QStringList keys = registry.entry(row.id).value("keys").toStringList();
+            QCOMPARE(keys.first(), QString(row.first));
+            for (const QString &other : row.others)
+                QVERIFY2(keys.contains(other), row.id);
+        }
+        // The row of each bar menu says it: walk the resolved window bar and the Graph's header.
+        std::function<void(const QVariantList &)> walk = [&](const QVariantList &items) {
+            for (const QVariant &value : items) {
+                const QVariantMap item = value.toMap();
+                if (item.contains("items"))
+                    walk(item.value("items").toList());
+                else if (item.value("command").toString() == "app.quit")
+                    QCOMPARE(item.value("keys").toStringList().first(), QString("Ctrl+Q"));
+                else if (item.value("command").toString() == "edit.redo")
+                    QCOMPARE(item.value("keys").toStringList().first(), QString("Ctrl+Shift+Z"));
+            }
+        };
+        walk(registry.menu("bar"));
+        // Every key still has its owner: the bare Q quits, Ctrl+Y redoes.
+        QVERIFY(registry.setHandler("app.quit", [] {}));
+        QVERIFY(registry.setHandler("edit.redo", [] {}));
+        QCOMPARE(registry.ownerOf("Q"), QString("app.quit"));
+        QCOMPARE(registry.ownerOf("Ctrl+Y"), QString("edit.redo"));
+        QCOMPARE(registry.ownerOf("Ctrl+Shift+Z"), QString("edit.redo"));
+    }
+
+    // The Layers panel's keys leave Deselect (Ctrl+D) and the brush size ([ and ]) alone, as Photoshop's do: Ctrl+J, Ctrl+] and Ctrl+[.
+    void theLayersPanelKeysNoLongerClashWithDeselectAndTheBrush() {
+        CommandRegistry registry;
+        fugue::registerDefaultCommands(registry);
+        registry.setContextActive("canvas-view", true);
+        registry.setContextActive("canvas-layers", true); // the pointer is over the panel inside the view
+        QCOMPARE(registry.ownerOf("Ctrl+D"), QString("canvas-view.deselect"));
+        QCOMPARE(registry.ownerOf("["), QString("canvas-view.brush-smaller"));
+        QCOMPARE(registry.ownerOf("]"), QString("canvas-view.brush-larger"));
+        QCOMPARE(registry.ownerOf("Ctrl+J"), QString("canvas-layers.duplicate"));
+        QCOMPARE(registry.ownerOf("Ctrl+]"), QString("canvas-layers.raise"));
+        QCOMPARE(registry.ownerOf("Ctrl+["), QString("canvas-layers.lower"));
+        QCOMPARE(registry.keys("canvas-view.duplicate-layer"), QStringList{"Ctrl+J"}); // the Layer menu's row
+        // What the panel and the view still share, on purpose: the panel's own wins over it (undo, redo, the eye and the Hand, X, and Ctrl+J
+        // which both mean Duplicate).
+        QSet<QString> shared;
+        for (const QString &layers : registry.ids()) {
+            if (!layers.startsWith("canvas-layers."))
+                continue;
+            for (const QString &key : registry.keys(layers))
+                for (const QString &view : registry.ids())
+                    if (view.startsWith("canvas-view.") && registry.keys(view).contains(key))
+                        shared.insert(key);
+        }
+        QCOMPARE(shared, (QSet<QString>{"H", "X", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "Ctrl+J"}));
+    }
+
+    // Only the window bar's rows have access keys: one letter each, a letter of its name, none twice in a menu.
+    void onlyTheWindowBarsRowsHaveAccessKeys() {
+        CommandRegistry registry;
+        fugue::registerDefaultCommands(registry);
+        fugue::registerMenuCommands(registry);
+        int rows = 0, shared = 0;
+        std::function<void(const QVariantList &, bool)> walk = [&](const QVariantList &items, bool keyed) {
+            QSet<QString> used;
+            for (const QVariant &value : items) {
+                const QVariantMap item = value.toMap();
+                if (item.value("separator").toBool() || item.contains("placeholder"))
+                    continue;
+                const QString access = item.value("access").toString();
+                if (!keyed) {
+                    QVERIFY2(access.isEmpty(), qPrintable(item.value("label").toString() + item.value("title").toString()));
+                } else {
+                    const QString name = item.contains("items") ? item.value("title").toString().remove('&') : item.value("label").toString();
+                    QVERIFY2(access.size() == 1, qPrintable(name));
+                    QVERIFY2(name.contains(access, Qt::CaseInsensitive), qPrintable(name + " / " + access));
+                    if (used.contains(access))
+                        ++shared; // a name with every letter taken shares its first (the letter goes to each in turn)
+                    used.insert(access);
+                    ++rows;
+                }
+                if (item.contains("items"))
+                    walk(item.value("items").toList(), keyed);
+            }
+        };
+        for (const QVariant &menu : registry.menu("bar"))
+            walk(menu.toMap().value("items").toList(), true);
+        QVERIFY2(rows > 50, qPrintable(QString::number(rows))); // File, Edit, Run, Window and Help: every row of them
+        QVERIFY2(shared <= 3, qPrintable(QString::number(shared) + " rows share a letter")); // few: the others have a letter of their own
+        for (const char *name : {"graph", "canvas-view", "canvas", "node", "frame", "tab"})
+            walk(registry.menu(name), false);
+        // The rows read their letter from the name in the language shown: the same rule gives the letters of another language.
+        // File: "Save" is S and "Save as…" the A, "Quit" is Q (the standard places).
+        QVariantMap letters;
+        for (const QVariant &menu : registry.menu("bar"))
+            if (menu.toMap().value("title").toString() == "&File")
+                for (const QVariant &value : menu.toMap().value("items").toList())
+                    letters.insert(value.toMap().value("command").toString(), value.toMap().value("access"));
+        QCOMPARE(letters.value("file.save").toString(), QString("S"));
+        QCOMPARE(letters.value("file.save-as").toString(), QString("A"));
+        QCOMPARE(letters.value("app.quit").toString(), QString("Q"));
     }
 
     // The Canvas view's own menu bar (#232 slice B): every row is a registered command or a planned placeholder that is
@@ -339,8 +452,8 @@ private slots:
         for (const char *id : {"view.fit", "view.zoom-in", "view.zoom-out", "edit.delete", "edit.undo", "app.quit", "panel.nodes", "group.leave"})
             QVERIFY(registry.setHandler(id, [] {}));
         registry.setContextActive("canvas", true);
-        QCOMPARE(registry.keys("view.zoom-in"), (QStringList{"Alt+=", "Ctrl+=", "+"}));
-        QCOMPARE(registry.keys("view.zoom-out"), (QStringList{"Alt+-", "Ctrl+-", "-"}));
+        QCOMPARE(registry.keys("view.zoom-in"), (QStringList{"Ctrl+=", "Alt+=", "+"}));
+        QCOMPARE(registry.keys("view.zoom-out"), (QStringList{"Ctrl+-", "Alt+-", "-"}));
         QCOMPARE(registry.ownerOfPress(Qt::Key_Plus, Qt::NoModifier), QString("view.zoom-in"));
         QCOMPARE(registry.ownerOfPress(Qt::Key_Plus, Qt::ShiftModifier), QString("view.zoom-in")); // + typed as Shift+=
         QCOMPARE(registry.ownerOfPress(Qt::Key_Minus, Qt::NoModifier), QString("view.zoom-out"));
@@ -431,14 +544,14 @@ private slots:
         registry.applyKeymap(R"({"add": [{"command": "view.fit", "key": "f"}],
                                  "unset": [{"command": "app.quit", "key": "Q"}]})");
         QVERIFY2(registry.problems().isEmpty(), qPrintable(registry.problems().join('\n')));
-        QCOMPARE(registry.keys("view.fit"), (QStringList{".", "Home", "F"}));
+        QCOMPARE(registry.keys("view.fit"), (QStringList{"Home", ".", "F"}));
         QCOMPARE(registry.keys("app.quit"), QStringList{"Ctrl+Q"});
         QVERIFY(registry.activeKeys().contains("Ctrl+Q"));
         QVERIFY(!registry.activeKeys().contains("Q"));
         // Applying a new diff starts from the defaults again.
         registry.applyKeymap("{}");
-        QCOMPARE(registry.keys("app.quit"), (QStringList{"Q", "Ctrl+Q"}));
-        QCOMPARE(registry.keys("view.fit"), (QStringList{".", "Home"}));
+        QCOMPARE(registry.keys("app.quit"), (QStringList{"Ctrl+Q", "Q"}));
+        QCOMPARE(registry.keys("view.fit"), (QStringList{"Home", "."}));
     }
 
     void theUsersBindingBeatsADefaultInTheSameContext() {
@@ -471,8 +584,8 @@ private slots:
         fugue::registerDefaultCommands(registry);
         registry.applyKeymap(json);
         QVERIFY(!registry.problems().isEmpty());
-        QCOMPARE(registry.keys("view.fit"), (QStringList{".", "Home"}));
-        QCOMPARE(registry.keys("app.quit"), (QStringList{"Q", "Ctrl+Q"}));
+        QCOMPARE(registry.keys("view.fit"), (QStringList{"Home", "."}));
+        QCOMPARE(registry.keys("app.quit"), (QStringList{"Ctrl+Q", "Q"}));
     }
 
     void theKeymapFileIsRead() {
@@ -490,7 +603,7 @@ private slots:
         QVERIFY(write(dir.filePath("keybindings.json"), "garbage"));
         registry.loadKeymap(dir.filePath("keybindings.json"));
         QVERIFY(!registry.problems().isEmpty());
-        QCOMPARE(registry.keys("view.fit"), (QStringList{".", "Home"}));
+        QCOMPARE(registry.keys("view.fit"), (QStringList{"Home", "."}));
 
         // A folder, and a huge file, are not read.
         registry.loadKeymap(dir.path());

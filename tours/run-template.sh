@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034
-# Running a template: File > Browse templates, open a template whose models this machine has, show its graph and press
+# Running a template: File > Templates…, open a template whose models this machine has, show its graph and press
 # Run. The generation really finishes in the sandbox (the models are read from the real model folders). Targets are found by
 # objectName (tours/lib.sh), never by pixel. The template is the first of TOUR_TEMPLATE_CHOICES that is ready, or the one
 # in TOUR_TEMPLATE; none ready fails before anything is recorded, naming the missing models.

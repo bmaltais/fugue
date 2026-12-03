@@ -1243,15 +1243,43 @@ private slots:
         QTRY_COMPARE(model(app)->property("layers").toList().size(), 2);
         QCOMPARE(model(app)->property("layers").toList().first().toMap().value("name").toString(), QString("Pasted 1"));
         QCOMPARE(int(canvas::CanvasStore::forSession().log(m_canvas)->size()), revisions + 1);
-        // #236 slice 2: Layer > Transform acts on the pasted (current) layer: one revision each.
-        click(app, "canvasMenuTitle-Layer");
+        // #236 slice 2: Edit > Transform (with Free transform since 2026-12-02) acts on the pasted (current) layer: one revision each.
+        click(app, "canvasMenuTitle-Edit");
         click(app, "subMenu-Transform");
         click(app, "menuItem-canvas-view.turn-clockwise");
         QTRY_COMPARE(int(canvas::CanvasStore::forSession().log(m_canvas)->size()), revisions + 2);
-        click(app, "canvasMenuTitle-Layer");
+        click(app, "canvasMenuTitle-Edit");
         click(app, "subMenu-Transform");
         click(app, "menuItem-canvas-view.flip-horizontal");
         QTRY_COMPARE(int(canvas::CanvasStore::forSession().log(m_canvas)->size()), revisions + 3);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The Layer menu opens with New layer, Duplicate layer and Delete layer (2026-12-02): the layers panel's own operations, as rows,
+    // on its selection; each is one revision, and Delete layer is refused for a locked layer, as the panel's is.
+    void theLayerMenuDuplicatesAndDeletesTheSelectedLayers() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
+        QVERIFY(app.open());
+        openDialog(app);
+        QTRY_COMPARE(model(app)->property("canvasId").toString(), m_canvas);
+        QTRY_COMPARE(model(app)->property("layers").toList().size(), 1);
+        const int revisions = int(canvas::CanvasStore::forSession().log(m_canvas)->size());
+        QQuickItem *duplicate = menuRow(app, "Layer", "canvas-view.duplicate-layer");
+        QVERIFY(duplicate && duplicate->isEnabled());
+        QCOMPARE(duplicate->property("entry").toMap().value("keys").toStringList(), QStringList{"Ctrl+J"});
+        closeMenu(app);
+        viaMenu(app, "Layer", "canvas-view.duplicate-layer");
+        QTRY_COMPARE(model(app)->property("layers").toList().size(), 2);
+        QCOMPARE(int(canvas::CanvasStore::forSession().log(m_canvas)->size()), revisions + 1);
+        viaMenu(app, "Layer", "canvas-view.delete-layer");
+        QTRY_COMPARE(model(app)->property("layers").toList().size(), 1);
+        QCOMPARE(int(canvas::CanvasStore::forSession().log(m_canvas)->size()), revisions + 2);
+        // The mask rows are in a submenu of their own.
+        click(app, "canvasMenuTitle-Layer");
+        QVERIFY(!find(app.window, "menuItem-canvas-view.add-mask"));
+        click(app, "subMenu-Layer mask");
+        QTRY_VERIFY(find(app.window, "menuItem-canvas-view.add-mask"));
+        closeMenu(app);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

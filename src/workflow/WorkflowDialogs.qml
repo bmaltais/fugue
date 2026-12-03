@@ -249,7 +249,7 @@ Item {
         }
     }
 
-    // Close all tabs with some unsaved: asked once, as Quit asks (CommandUi.qml). Cancel is the safe answer, highlighted and focused (D8),
+    // Close all workflows with some unsaved: asked once, as Quit asks (CommandUi.qml). Cancel is the safe answer, highlighted and focused (D8),
     // then Discard and close all in the danger tint.
     Question {
         id: closeAllAsk
@@ -265,7 +265,7 @@ Item {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
-                text: qsTr("%n tabs have unsaved changes. Close all tabs anyway?", "", closeAllAsk.unsavedTabs)
+                text: qsTr("%n workflows have unsaved changes. Close all workflows anyway?", "", closeAllAsk.unsavedTabs)
             }
             KitDialogButtons {
                 ThemedButton {

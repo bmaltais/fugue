@@ -253,10 +253,18 @@ private slots:
         QVERIFY(app.commands.contextActive("canvas-layers"));
         QTest::keyClick(app.window, Qt::Key_H);
         QTRY_VERIFY(!layer(app, 1).value("visible").toBool());
+        // Ctrl+D is Deselect and the bare [ and ] the brush's, as in Photoshop: the panel keeps Ctrl+J, Ctrl+] and Ctrl+[ (2026-12-02).
+        const int before = layers(app).size();
         QTest::keyClick(app.window, Qt::Key_D, Qt::ControlModifier);
+        QTest::keyClick(app.window, Qt::Key_BracketRight);
+        QTest::keyClick(app.window, Qt::Key_BracketLeft);
+        QTest::qWait(100);
+        QCOMPARE(layers(app).size(), before);
+        QCOMPARE(revisions(), 2);
+        QTest::keyClick(app.window, Qt::Key_J, Qt::ControlModifier);
         QTRY_COMPARE(layers(app).size(), 4);
         QCOMPARE(layer(app, 2).value("name").toString(), QString("Fill 1 copy"));
-        QTest::keyClick(app.window, Qt::Key_BracketRight);
+        QTest::keyClick(app.window, Qt::Key_BracketRight, Qt::ControlModifier);
         QTRY_COMPARE(layer(app, 3).value("name").toString(), QString("Fill 1 copy"));
         QTest::keyClick(app.window, Qt::Key_Delete);
         QTRY_COMPARE(layers(app).size(), 3);
@@ -282,10 +290,10 @@ private slots:
                 deleteKeys = e.toMap().value("detail").toString();
         }
         QVERIFY(texts.contains("Hide"));
-        QVERIFY(texts.contains("Turn the mask off"));
+        QVERIFY(texts.contains("Turn the layer mask off"));
         QCOMPARE(deleteKeys, QString("X, Del"));
         QVERIFY(!texts.last().startsWith("Delete")); // no destructive row is the last
-        choose(app, "Turn the mask off");
+        choose(app, "Turn the layer mask off");
         QTRY_VERIFY(!layer(app, 1).value("maskEnabled").toBool());
         // Shift+click on the mask turns it on again.
         click(app, "canvasLayerMask-1", Qt::ShiftModifier);

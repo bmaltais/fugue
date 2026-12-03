@@ -736,6 +736,16 @@ void CanvasModel::selectAll() {
     select(ids, QStringLiteral("replace"));
 }
 
+void CanvasModel::selectNone() { select({}, QStringLiteral("replace")); }
+
+void CanvasModel::invertSelection() {
+    QStringList others;
+    for (const NodeRow &row : m_rows)
+        if (!m_selected.contains(row.id))
+            others << row.id;
+    select(others, QStringLiteral("replace"));
+}
+
 // A deleted node keeps the flow connected, as ComfyUI's Delete does (LGraphNode.connectInputToOutput, spec 3.5a): each output
 // of the node takes the source of the node's first linked input of a compatible type, and every input fed by that output is
 // linked to that source instead. An output with no such input is dropped; a link that does not fit its new target (the types

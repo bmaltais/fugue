@@ -1,3 +1,36 @@
 {
-  "Quit": "Afslut"
+  "Quit": "Afslut",
+  "Templates…": "Skabeloner…",
+  "Close other workflows": "Luk andre arbejdsgange",
+  "Close all workflows": "Luk alle arbejdsgange",
+  "Close every workflow (asks once if some have unsaved changes)": "Luk alle arbejdsgange (spørger én gang, hvis nogle har ugemte ændringer)",
+  "%n workflows have unsaved changes. Close all workflows anyway?": {
+    "one": "%n arbejdsgang har ugemte ændringer. Luk alle arbejdsgange alligevel?",
+    "other": "%n arbejdsgange har ugemte ændringer. Luk alle arbejdsgange alligevel?"
+  },
+  "Open image": "Åbn billede",
+  "Copy image": "Kopiér billede",
+  "Save image…": "Gem billede…",
+  "Jump back": "Spring tilbage",
+  "Make group": "Opret gruppe",
+  "Fit": "Tilpas",
+  "Node library": "Nodebibliotek",
+  "Workflows": "Arbejdsgange",
+  "Model library": "Modelbibliotek",
+  "Select none": "Fravælg alle",
+  "Select no nodes": "Fravælg alle noder",
+  "Invert": "Omvend",
+  "Select the nodes that are not selected, and none of those that are": "Vælg de noder, der ikke er valgt, og ingen af dem, der er",
+  "Duplicate layer": "Dupliker lag",
+  "Delete layer": "Slet lag",
+  "Duplicate the selected layers into copies above them": "Dupliker de valgte lag som kopier oven på dem",
+  "Delete the selected layers, as the layers panel does": "Slet de valgte lag, som lagpanelet gør",
+  "&Bars": "&Bjælker",
+  "&Group": "&Gruppe",
+  "Layer &mask": "Lag&maske",
+  "&Brush": "&Pensel",
+  "Delete layer mask": "Slet lagmaske",
+  "Turn the layer mask off": "Slå lagmasken fra",
+  "Turn the layer mask on": "Slå lagmasken til",
+  "New": "Ny"
 }

@@ -599,7 +599,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
 - **Marquee**: 1 px `accent` edge, `accent` at 10% fill.
 - **Zoom and run pills**: like the breadcrumb, bottom left (zoom percent) and top right (run
   state: spinner, "Running", node and percent, the run's clock "· 0:42", "1 of 3"; after a run its total, "Done in 1:23", until the next run). Each of these bars, and the selection
-  toolbar, can be hidden from the View menu's Bars and panels, and focus mode (H) hides them all (spec 12.15). The
+  toolbar, can be hidden from the Window menu's Bars submenu, and focus mode (H) hides them all (spec 12.15). The
   line that says how to get focus mode back is a pill like these, `popup` fill,
   7u tall, centered 4u above the window's bottom edge, for 4 s.
 - **Auto-hide menu bar** (#160, spec 12.15): not shown, the bar leaves a hot edge across the window's top, 4 px, in the
@@ -636,7 +636,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   Workflows (`boxes`, `hard-drive`, `workflow`) or, while the App page is the body, Results (`history`); Settings (`settings`) alone at the
   foot, 1u from the bottom. **This app** has a corner arrow (`sideTabCorner`): a right triangle 5.5u square in the row's outer bottom
   corner, `label`, `text` hovered, with its own target. Tooltip after 600 ms: the row's tip and its key, "Node library (N)". Hidden in
-  focus mode and by View > Bars and panels. A row is a `panel` (open: the same wash, bar and accent as a lit view), an `action` (never
+  focus mode and by Window > Bars. A row is a `panel` (open: the same wash, bar and accent as a lit view), an `action` (never
   marked) or a `view` (exactly one lit); which end and group a row is in is a field of its table row, not a place in the QML. The bar
   works in both themes through those tokens alone.
 - **Side panel** (#56, ComfyUI's sidebar): docked at the left or right edge of the canvas, which gives up its
@@ -661,7 +661,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   (under it when there is no room above), 9u tall, `popup` fill, `hairline` edge, corner
   `min(R, 10)`, no shadow (it would fall on the selection). Buttons 7u square, 14 px glyphs in
   `label`, `menu-row` and `text` under the pointer, 40% when off: Run to here (`arrow-right-to-line`) and Run from here (`arrow-right-from-line`) side by side (one node), Bypass,
-  Color (the color menu), Frame, Enter (a group), Open Image (a node with an image), Delete, and
+  Color (the color menu), Frame, Enter (a group), Open image (a node with an image), Delete, and
   "…" (the node's menu). Hidden during a gesture, a title edit, the drop list or the magnifier.
 - **Magnifier** (#74, off unless Settings > General turns it on, #123): far out, the node a short hover rests on at zoom 1 over itself, on a
   `canvas` card with a `hairline-strong` edge and a level 3 shadow, its ports live.

@@ -44,7 +44,7 @@ There were three candidates. The recommendation is the **top-level `action` bloc
 
 The block reuses the shape of a group's exposed inputs (`groups.<id>.inputs[]`, spec 4.4 and 5.4): `targets`,
 `label`, `section`, `default`, `min`, `max`, `choices`. So there is one interface vocabulary, and the editor can
-follow the group interface editor (*Node > Group inputs and outputs…*).
+follow the group interface editor (*Node > Group > Group inputs and outputs…*).
 
 A group cannot serve as the action itself: a group's sinks never write when it runs as a node (spec 5.5), and Canvas
 Write is a sink.
@@ -192,7 +192,7 @@ dialog and a Canvas area).
   4u inside the picture.
 - With no selection it sits centred at the bottom.
 - A grip pins it to a place, stored as fractions of the view like the run toolbar's `place` (#120). The ⋯ menu has
-  **Reset bar position** and **Hide bar**; View > Bars and panels shows it again. Photoshop's bar has the same three:
+  **Reset bar position** and **Hide bar**; Window > Bars shows it again. Photoshop's bar has the same three:
   drag handle, pin and hide [U].
 - During a pan or zoom it follows the selection, and it never covers the selection.
 

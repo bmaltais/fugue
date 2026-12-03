@@ -500,6 +500,53 @@ private slots:
         QVERIFY(commands.trigger("view.reset-layout"));
         QCOMPARE(root(w), root(Workspace()));
     }
+
+    // The window's Edit > Undo and Redo do what their key does over the active area: over a Canvas area the Canvas view's own
+    // step, else the Graph's (the review of the menus, 2026-12-02, finding 1). A key keeps going to the Graph's handler: Ctrl+Z over a
+    // Canvas view is the view's own `canvas-view.undo`, chosen by the pointer, not by the active area.
+    void theWindowsUndoAndRedoRowsFollowTheActiveArea() {
+        CommandRegistry commands;
+        registerDefaultCommands(commands);
+        int graphUndone = 0, graphRedone = 0;
+        bool graphCanUndo = false;
+        QVERIFY(commands.setHandler("edit.undo", [&] { ++graphUndone; }));
+        QVERIFY(commands.setHandler("edit.redo", [&] { ++graphRedone; }));
+        QVERIFY(commands.setEnabledWhen("edit.undo", [&] { return graphCanUndo; }));
+        Workspace w;
+        w.registerCommands(commands);
+        QSignalSpy asked(&w, &Workspace::canvasEditRequested);
+        // The Graph is the active area: the row is the Graph's, off with nothing to undo, as before.
+        QVERIFY(!commands.trigger("edit.undo"));
+        graphCanUndo = true;
+        QVERIFY(commands.trigger("edit.undo"));
+        QVERIFY(commands.trigger("edit.redo"));
+        QCOMPARE(graphUndone, 1);
+        QCOMPARE(graphRedone, 1);
+        QCOMPARE(asked.count(), 0);
+        // A Canvas area is the active one: the rows ask its view, even with nothing to undo in the Graph.
+        graphCanUndo = false;
+        QVERIFY(w.splitArea(1, "row") == 2);
+        QCOMPARE(w.viewOf(w.active()), QString("canvas"));
+        QVERIFY(commands.entry("edit.undo").value("enabled").toBool());
+        QVERIFY(commands.trigger("edit.undo"));
+        QVERIFY(commands.trigger("edit.redo"));
+        QCOMPARE(asked.count(), 2);
+        QCOMPARE(asked.at(0).at(0).toInt(), 2);
+        QCOMPARE(asked.at(0).at(1).toString(), QString("canvas-view.undo"));
+        QCOMPARE(asked.at(1).at(1).toString(), QString("canvas-view.redo"));
+        QCOMPARE(graphUndone, 1); // the Graph's step was not taken
+        QCOMPARE(graphRedone, 1);
+        // The keys are the Graph's handler as ever: the view under the pointer owns Ctrl+Z through its own context.
+        QVERIFY(commands.run("edit.undo"));
+        QCOMPARE(graphUndone, 2);
+        // The Graph's area is active again: the rows are the Graph's.
+        w.setActive(1);
+        QVERIFY(!commands.entry("edit.undo").value("enabled").toBool());
+        graphCanUndo = true;
+        QVERIFY(commands.trigger("edit.undo"));
+        QCOMPARE(graphUndone, 3);
+        QCOMPARE(asked.count(), 2);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestWorkspace)

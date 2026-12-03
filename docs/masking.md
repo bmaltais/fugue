@@ -43,7 +43,7 @@ picture that comes from another node, a generated one too:
 
 ## Change a region: the Inpaint template
 
-File > Browse templates > **Inpaint: change a region**.
+File > Templates… > **Inpaint: change a region**.
 
 <p align="center"><img src="images/inpaint-graph.png" alt="The Inpaint template: Load Image with its painted mask, the Inpaint (crop and stitch) group, Save Image and Preview" width="760"></p>
 

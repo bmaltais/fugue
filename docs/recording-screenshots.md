@@ -54,8 +54,8 @@ scripts/devkit/bin/tour tours/wire.sh --install  # copies it to docs/images/
 | Clip | Tour | Shows |
 | --- | --- | --- |
 | `tour-wire.avif` | `tours/wire.sh` | node search (Tab), add Number and Preview, drag a link between their ports (a crop of the canvas) |
-| `tour-run-template.avif` | `tours/run-template.sh` | File > Browse templates, a template whose models the machine has, Run: a real generation that finishes in the sandbox (the models are read in place from the settings' model folders) |
-| `tour-group.avif` | `tours/group.sh` | open a template, rubber-band a block of nodes, Node > Make a group (the sandbox's settings use the standard navigation so a left-drag selects) |
+| `tour-run-template.avif` | `tours/run-template.sh` | File > Templates…, a template whose models the machine has, Run: a real generation that finishes in the sandbox (the models are read in place from the settings' model folders) |
+| `tour-group.avif` | `tours/group.sh` | open a template, rubber-band a block of nodes, Node > Group > Make group (the sandbox's settings use the standard navigation so a left-drag selects) |
 
 ### Driving the window
 

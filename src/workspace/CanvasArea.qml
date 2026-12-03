@@ -44,6 +44,18 @@ AreaView {
         if (content.canvasId !== "")
             areaStateEdited({canvasId: content.canvasId})
     }
+    // The window's Edit > Undo and Redo while this is the active area (Workspace::canvasEditRequested): the view's own step, as
+    // its area header's Edit menu runs it.
+    Connections {
+        target: App.workspace
+        function onCanvasEditRequested(area, command) {
+            if (area !== root.areaId)
+                return
+            const state = content.menuState(command)
+            if (state === undefined || state.enabled)
+                content.runTool(command)
+        }
+    }
     Connections {
         target: content.backend
         // The workspace keeps it only when it differs from what it has.

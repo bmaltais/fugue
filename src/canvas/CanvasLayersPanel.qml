@@ -154,29 +154,34 @@ Rectangle {
         menu.picked.connect(picked)
         menu.open()
     }
-    // The right-click menu: the same operations as the keys, with the keys shown. No delete is the last row.
+    // A name the menus of the view use for the same act (the registry's label), so a row here and its row in the Layer menu read alike.
+    function labelOf(id) { return App.commands.entry(id).label }
+    // The right-click menu: the same operations as the keys, with the keys shown, in the Layer menu's order: what the layer is
+    // (properties, name, eye, lock), make one (New layer, Duplicate), order, combine, then Remove, which is never the last row
+    // (a click that slips lower than Delete lands on a harmless row). Selection and Layer mask follow when they apply.
     function openRowMenu(item, x, y, row) {
         const sel = targetsFor(row.position)
         const off = !editable
         const entries = [
+            {text: labelOf("canvas-view.layer-properties"), value: "properties", enabled: !off && sel.length === 1},
+            {text: qsTr("Rename…"), value: "rename", detail: keysOf("canvas-layers.rename"), enabled: !off && sel.length === 1},
             {text: row.visible ? qsTr("Hide") : qsTr("Show"), value: "visible", detail: keysOf("canvas-layers.visible"), enabled: !off},
             {text: model.solo === row.position ? qsTr("Show every layer") : qsTr("Show this layer alone"), value: "solo", detail: qsTr("Alt+click the eye"), enabled: row.depth === 0},
             {text: row.locked ? qsTr("Unlock") : qsTr("Lock"), value: "lock", detail: keysOf("canvas-layers.lock"), enabled: !off},
             {text: model.regionLayer === row.name && row.kind === "paint" ? qsTr("Generate reads the whole picture") : qsTr("Generate reads this layer only"), value: "region", detail: keysOf("canvas-layers.use-in-region"),
              enabled: !off && sel.length === 1 && row.kind === "paint" && row.depth === 0},
-            {text: qsTr("Rename…"), value: "rename", detail: keysOf("canvas-layers.rename"), enabled: !off && sel.length === 1},
-            {heading: true, enabled: false, text: qsTr("Remove")},
-            {text: sel.length > 1 ? qsTr("Delete %n layers", "", sel.length) : qsTr("Delete"), value: "delete", detail: keysOf("canvas-layers.delete"), enabled: !off && !lockedIn(sel)},
-            {heading: true, enabled: false, text: qsTr("Arrange")},
+            {heading: true, enabled: false, text: qsTr("New")},
+            {text: labelOf("canvas-view.new-layer"), value: "new", detail: keysOf("canvas-view.new-layer"), enabled: !off},
             {text: qsTr("Duplicate"), value: "duplicate", detail: keysOf("canvas-layers.duplicate"), enabled: !off},
+            {heading: true, enabled: false, text: qsTr("Arrange")},
             {text: qsTr("Move up"), value: "raise", detail: keysOf("canvas-layers.raise"), enabled: !off},
             {text: qsTr("Move down"), value: "lower", detail: keysOf("canvas-layers.lower"), enabled: !off},
             {heading: true, enabled: false, text: qsTr("Combine")},
-            {text: qsTr("New layer"), value: "new", detail: keysOf("canvas-view.new-layer"), enabled: !off},
-            {text: qsTr("Group layers"), value: "group", detail: keysOf("canvas-view.group"), enabled: !off && row.kind !== "picture"},
-            {text: qsTr("Ungroup layers"), value: "ungroup", detail: keysOf("canvas-view.ungroup"), enabled: !off && row.kind === "group"},
-            {text: qsTr("Merge down"), value: "merge", detail: keysOf("canvas-view.merge-down"), enabled: !off && sel.length === 1 && canMergeDown(row)},
-            {text: qsTr("Layer properties…"), value: "properties", enabled: !off && sel.length === 1}
+            {text: labelOf("canvas-view.group"), value: "group", detail: keysOf("canvas-view.group"), enabled: !off && row.kind !== "picture"},
+            {text: labelOf("canvas-view.ungroup"), value: "ungroup", detail: keysOf("canvas-view.ungroup"), enabled: !off && row.kind === "group"},
+            {text: labelOf("canvas-view.merge-down"), value: "merge", detail: keysOf("canvas-view.merge-down"), enabled: !off && sel.length === 1 && canMergeDown(row)},
+            {heading: true, enabled: false, text: qsTr("Remove")},
+            {text: sel.length > 1 ? qsTr("Delete %n layers", "", sel.length) : qsTr("Delete"), value: "delete", detail: keysOf("canvas-layers.delete"), enabled: !off && !lockedIn(sel)}
         ]
         const top = row.depth === 0 // the mask brush, selections and Generate's layer read the top level only for now
         if (row.kind === "paint" || row.hasMask)
@@ -185,12 +190,12 @@ Rectangle {
                          {text: qsTr("Selection from layer mask"), value: "select-mask", detail: qsTr("Ctrl+click the mask"), enabled: !off && top && sel.length === 1 && row.hasMask})
         if (row.hasMask)
             entries.push({heading: true, enabled: false, text: qsTr("Layer mask")},
-                         {text: qsTr("Delete the mask"), value: "mask-delete", enabled: !off && !lockedIn(sel)},
+                         {text: qsTr("Delete layer mask"), value: "mask-delete", enabled: !off && !lockedIn(sel)},
                          {text: qsTr("Paint the mask"), value: "mask-paint", detail: qsTr("Click the mask"), enabled: !off && top},
-                         {text: row.maskEnabled ? qsTr("Turn the mask off") : qsTr("Turn the mask on"), value: "mask", detail: qsTr("Shift+click the mask"), enabled: !off})
+                         {text: row.maskEnabled ? qsTr("Turn the layer mask off") : qsTr("Turn the layer mask on"), value: "mask", detail: qsTr("Shift+click the mask"), enabled: !off})
         else if (row.kind !== "mask")
             entries.push({heading: true, enabled: false, text: qsTr("Layer mask")},
-                         {text: qsTr("Add mask"), value: "mask-add", detail: keysOf("canvas-view.add-mask"), enabled: !off && top && sel.length === 1})
+                         {text: labelOf("canvas-view.add-mask"), value: "mask-add", detail: keysOf("canvas-view.add-mask"), enabled: !off && top && sel.length === 1})
         openMenu(item, x, y, entries, value => {
             switch (value) {
             case "visible": model.toggleVisible(sel); break

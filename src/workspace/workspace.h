@@ -27,6 +27,9 @@
 //
 // Commands (context `app`): area.split-row (Ctrl+\), area.split-column (Ctrl+Alt+\), area.close (Ctrl+Alt+W),
 // area.view-graph (Ctrl+Alt+G), area.view-canvas (Ctrl+Alt+C), each on the active area, and view.reset-layout.
+//
+// The window's Edit > Undo and Redo follow the active area (registerCommands): over a Canvas area they run the Canvas view's own
+// undo (canvasEditRequested), else the Graph's. The keys stay as they were (the view under the pointer).
 
 #include <QJsonObject>
 #include <QObject>
@@ -148,6 +151,10 @@ signals:
     void queueOpened(int area, bool focus);
     // A line for the window's notice line (a layout that could not be read).
     void message(const QString &text);
+    // The window's Edit > Undo or Redo was chosen while the active area `area` shows a Canvas: the area's view runs `command`
+    // (canvas-view.undo or canvas-view.redo), as its own Edit menu does. The keys are not routed here: Ctrl+Z goes to the
+    // view the pointer is over.
+    void canvasEditRequested(int area, const QString &command);
 
 private:
     AreaTree::MinimumSize minimum() const;

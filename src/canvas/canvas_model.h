@@ -842,6 +842,9 @@ public:
     // The link rows into or out of these nodes (the wires a selection highlights).
     Q_INVOKABLE QList<int> linkRows(const QStringList &nodes) const;
     Q_INVOKABLE void selectAll();
+    // The Graph's Select menu (2026-12-02): no node selected, and the nodes of this level that are not selected, in place of those that are.
+    Q_INVOKABLE void selectNone();
+    Q_INVOKABLE void invertSelection();
 
     // A port type's color and shape (12.6). The color is a key for the theme's portColor()
     // (a built-in type's id, or "declared"), or "any" or "unknown" (a placeholder's port);
