@@ -234,6 +234,32 @@ void CanvasModel::moveNote(const QString &id, qreal x, qreal y) {
     commit(document, tr("Move note"));
 }
 
+void CanvasModel::setNoteHeight(const QString &id, qreal height) {
+    if (height > 0)
+        m_noteHeights.insert(id, height);
+}
+
+QRectF CanvasModel::noteRect(const QString &id) const {
+    const QJsonArray comments = m_document.layout.value("comments").toArray();
+    const qsizetype at = indexOfNote(comments, id);
+    if (at < 0)
+        return {};
+    const QJsonObject note = comments.at(at).toObject();
+    const auto pos = canvas_detail::point(note.value("pos"));
+    if (!pos)
+        return {};
+    const qreal width = note.value("size").toArray().at(0).toDouble();
+    return QRectF(*pos, QSizeF(std::max(20 * unit(), width > 0 ? width : 58 * unit()), m_noteHeights.value(id, 6 * unit())));
+}
+
+QStringList CanvasModel::notesIn(const QRectF &area) const {
+    QStringList ids;
+    for (const QString &id : noteIds())
+        if (const QRectF rect = noteRect(id); rect.isValid() && area.contains(rect.center()))
+            ids << id;
+    return ids;
+}
+
 void CanvasModel::deleteNote(const QString &id) {
     Document document = scopeDocument();
     QJsonArray comments = document.layout.value("comments").toArray();

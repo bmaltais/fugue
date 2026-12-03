@@ -613,6 +613,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   before the press (the vertical or horizontal resize cursor on a side, the diagonal one on a corner). A node or a port under the pointer wins the press; the band is the same at any zoom (8 screen px). While the pointer is down the resize cursor stays. The edge stops where a member's reserved
   bounds (above) or an inner Frame, with the room (8u left, right and below, a title bar above), would stick out, and at the Frame's least size (20u wide,
   a title bar and 4u high); nothing else on the canvas moves, and the drag is one undo step.
+- **Notes in a Frame** (spec 5.1): a note whose middle is inside a Frame when its title is pressed moves with it, in the same undo step; a resize's shrink stops where such a note would stick out (with the same room as a node) and never moves it.
 - **Frame titles when zoomed out** (#72): the title zooms with the canvas, as ComfyUI's group
   titles do, down to 10 px on screen, where it stops so it still reads: its size in world units is
   `max(round(t × 4/3), 10 / zoom)`. It never runs past the frame's width (elided). In the map and

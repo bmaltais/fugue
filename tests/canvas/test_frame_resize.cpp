@@ -177,6 +177,41 @@ private slots:
         QCOMPARE(f.canvas.layoutProblems().size(), 0);
     }
 
+    void aFrameMoveCarriesTheNotesInItAndOneUndoRestoresThem() {
+        Fixture f;
+        Document doc = f.canvas.document();
+        doc.layout.insert("comments", QJsonArray{
+            QJsonObject{{"id", "c1"}, {"text", "in"}, {"pos", QJsonArray{300, 60}}, {"size", QJsonArray{200, 0}}},
+            QJsonObject{{"id", "c2"}, {"text", "out"}, {"pos", QJsonArray{900, 60}}, {"size", QJsonArray{200, 0}}}});
+        f.canvas.setDocument(doc);
+        const auto notePos = [&](const QString &id) { return f.canvas.noteRect(id).topLeft(); };
+        const int before = f.canvas.undoStack()->count();
+        f.canvas.beginFrameMove("f1");
+        f.canvas.moveBy(10, 5);
+        f.canvas.moveBy(40, 25);
+        f.canvas.endMove();
+        QCOMPARE(f.canvas.undoStack()->count(), before + 1);
+        QCOMPARE(notePos("c1"), QPointF(340, 85));
+        QCOMPARE(notePos("c2"), QPointF(900, 60));
+        QCOMPARE(frameRect(f.canvas, "f1").topLeft(), QPointF(140, 65));
+        QCOMPARE(f.canvas.selectedNote(), QString());
+        f.canvas.undo();
+        QCOMPARE(notePos("c1"), QPointF(300, 60));
+        QCOMPARE(notePos("c2"), QPointF(900, 60));
+    }
+
+    void aShrinkStopsAtANoteAndMovesNone() {
+        Fixture f;
+        Document doc = f.canvas.document();
+        doc.layout.insert("comments", QJsonArray{
+            QJsonObject{{"id", "c1"}, {"text", "in"}, {"pos", QJsonArray{150, 560}}, {"size", QJsonArray{200, 0}}}});
+        f.canvas.setDocument(doc);
+        f.resize("f1", "s", 0, -5000);
+        const QRectF note = f.canvas.noteRect("c1");
+        QCOMPARE(note.topLeft(), QPointF(150, 560));
+        QVERIFY(frameRect(f.canvas, "f1").bottom() >= note.bottom() + tidy::kMinPad);
+    }
+
     void aFrameWithNothingInItStopsAtItsLeastSize() {
         Fixture f;
         f.resize("f2", "se", -5000, -5000);

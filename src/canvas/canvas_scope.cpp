@@ -310,9 +310,13 @@ void CanvasModel::beginFrameMove(const QString &frameId) {
     for (const NodeRow &row : m_rows)
         if (area->contains(QRectF(row.pos, QSizeF(row.shownWidth(), row.height)).center()))
             members << row.id;
-    select(members, QStringLiteral("replace"));
+    select(members, QStringLiteral("replace")); // notes are carried but not selected: a note is selected alone
     beginEdit();
     m_moveOpen = true;
+    m_movingNotes = notesIn(*area);
+    m_noteStart.clear();
+    for (const QString &note : m_movingNotes)
+        m_noteStart.push_back(noteRect(note).topLeft());
     m_moving.clear();
     m_moveStart.clear();
     m_pinnedMembers = startMoving(members);
@@ -383,6 +387,8 @@ void CanvasModel::beginFrameResize(const QString &frameId, const QString &edge) 
         if (inner && value.toObject().value("id").toString() != frameId && area->contains(*inner))
             held = held.united(*inner);
     }
+    for (const QString &note : notesIn(*area))
+        held = held.united(noteRect(note));
     m_resizeLeast = held.isValid() ? held.adjusted(-tidy::kMinPad, -m_headerHeight, tidy::kMinPad, tidy::kMinPad) : QRectF();
 }
 

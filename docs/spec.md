@@ -1098,7 +1098,7 @@ A purely visual box with a color and a title. It moves and copies as one. It liv
 `layout` and has no effect on a run. Made with Ctrl+G around the selection.
 
 - Dragging its title band moves it with what lies in it: the nodes whose middle is inside it and
-  the Frames inside it. Its `nodes` list is rewritten to those nodes after the move.
+  the Frames inside it. Its `nodes` list is rewritten to those nodes after the move. The notes ([4.5.1](#451-notes)) whose middle is inside it at the press move with it by the same delta, in the same undo step (computed, not stored; the nodes' rule, and selecting nothing); a resize keeps them inside as it keeps the nodes, and moves none.
 - Dragging any edge or corner resizes it (docs/canvas-look.md 10): the dragged edges move and the others stay, nothing inside it moves,
   and the drag is one undo step (Resize Frame). An edge stops where the Frame would hold less than it holds at the press: the reserved
   bounds ([4.5](#45-layout)) of the nodes whose middle is inside it, and the Frames inside it, with 8 units of room left, right and below and
