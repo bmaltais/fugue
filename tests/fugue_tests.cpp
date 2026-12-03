@@ -11,6 +11,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStyleHints>
 #include "test_home_sweep.h"
 #include <QTemporaryDir>
 #include <QTimer>
@@ -313,13 +314,102 @@ private slots:
         QCOMPARE(window->property("got").toUrl(), QUrl::fromLocalFile("/tmp/x.fugue"));
     }
 
-    void themeFallsBack() {
+    // With no Omarchy theme the palette follows the system's color scheme: dark only when the system says dark (the AppImage
+    // catalog's review of test13: a window with no desktop, scheme Unknown, must not start dark). The offscreen platform cannot
+    // be told a scheme, so these tests tell the Theme (setSystemScheme), and one fires the signal Theme listens to.
+    void themeFallsBackToDarkWhenTheSystemIsDark() {
         QTemporaryDir dir;
         Theme theme(dir.path());
+        theme.setSystemScheme(Qt::ColorScheme::Dark);
         QCOMPARE(theme.accent(), QColor("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QColor("black"));
+        QCOMPARE(theme.background(), QColor("#0e0e10"));
         QVERIFY(!theme.light());
+        QVERIFY(!theme.look()->property("light").toBool());
         QCOMPARE(theme.radius(), 0);
+    }
+
+    void themeFallsBackToLightWhenTheSystemIsLightOrSaysNothing_data() {
+        QTest::addColumn<int>("scheme");
+        QTest::newRow("light") << int(Qt::ColorScheme::Light);
+        QTest::newRow("unknown") << int(Qt::ColorScheme::Unknown);
+    }
+
+    void themeFallsBackToLightWhenTheSystemIsLightOrSaysNothing() {
+        QFETCH(int, scheme);
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        theme.setSystemScheme(Qt::ColorScheme::Dark); // not the platform's value
+        theme.setSystemScheme(Qt::ColorScheme(scheme));
+        QVERIFY(theme.light());
+        QVERIFY(theme.look()->property("light").toBool());
+        QCOMPARE(theme.background(), QColor("#eff1f5"));
+        QCOMPARE(theme.foreground(), QColor("#4c4f69"));
+        QCOMPARE(theme.accent(), QColor("#1e66f5"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#d20f39"));
+        QCOMPARE(theme.radius(), 0);
+    }
+
+    void themeFallbackSwitchesLiveWithTheSystemScheme() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        theme.setSystemScheme(Qt::ColorScheme::Light);
+        QVERIFY(theme.light());
+        QSignalSpy changed(&theme, &Theme::changed);
+        // The platform's own signal, as a desktop's change of scheme sends it.
+        QVERIFY(QMetaObject::invokeMethod(QGuiApplication::styleHints(), "colorSchemeChanged", Qt::DirectConnection,
+                                          Q_ARG(Qt::ColorScheme, Qt::ColorScheme::Dark)));
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.background(), QColor("#0e0e10"));
+        QVERIFY(!theme.look()->property("light").toBool());
+        theme.setSystemScheme(Qt::ColorScheme::Light);
+        QCOMPARE(changed.count(), 2);
+        QVERIFY(theme.light());
+        QCOMPARE(theme.background(), QColor("#eff1f5"));
+        // The same scheme again changes nothing.
+        theme.setSystemScheme(Qt::ColorScheme::Light);
+        QCOMPARE(changed.count(), 2);
+    }
+
+    void anOmarchyThemeIgnoresTheSystemScheme() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"dark\"\n"
+                                                         "accent = \"#112233\"\n"
+                                                         "background = \"#101010\"\n"
+                                                         "foreground = \"#f0f0f0\"\n"));
+        Theme theme(dir.path());
+        theme.setSystemScheme(Qt::ColorScheme::Light);
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.background(), QColor("#101010"));
+        QSignalSpy changed(&theme, &Theme::changed);
+        theme.setSystemScheme(Qt::ColorScheme::Dark);
+        theme.setSystemScheme(Qt::ColorScheme::Light);
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.background(), QColor("#101010"));
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(changed.count(), 0);
+        // A light Omarchy theme stays light while the system is dark.
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\nbackground = \"#fafafa\"\n"));
+        theme.setSystemScheme(Qt::ColorScheme::Dark);
+        QTRY_VERIFY(theme.light());
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+    }
+
+    void themeFollowsAnOmarchyThemeThatAppearsAndGoesWhileTheSchemeStays() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        theme.setSystemScheme(Qt::ColorScheme::Dark);
+        QVERIFY(!theme.light());
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\nbackground = \"#fafafa\"\nforeground = \"#202020\"\n"));
+        QTRY_VERIFY(theme.light());
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+        QVERIFY(QFile::remove(dir.path() + "/theme/colors.toml"));
+        QTRY_VERIFY(!theme.light());
+        QCOMPARE(theme.background(), QColor("#0e0e10"));
     }
 
     void themeReadsThePalette() {
@@ -485,6 +575,7 @@ private slots:
     void themeHasSemanticTokens() {
         QTemporaryDir dir;
         Theme dark(dir.path());
+        dark.setSystemScheme(Qt::ColorScheme::Dark);
         QCOMPARE(dark.portColor("some-declared-type"), dark.portColor("declared"));
         for (const QString &type : QStringList{"text", "number", "boolean", "image", "video", "audio", "declared"})
             QVERIFY2(dark.portColor(type).isValid(), qPrintable(type));

@@ -254,13 +254,17 @@ private slots:
                 QTest::newRow(qPrintable(name)) << themes.filePath(name + "/colors.toml");
         if (themes.isEmpty() || !themes.exists())
             QTest::newRow("none") << QString();
+        // Theme's own palettes, for a window with no Omarchy theme: held to the same checks as a theme.
+        QTest::newRow("fallback, light") << QStringLiteral("fallback:light");
+        QTest::newRow("fallback, dark") << QStringLiteral("fallback:dark");
     }
 
     void everyShippedThemeReads() {
         QFETCH(QString, path);
         if (path.isEmpty())
             QSKIP("Omarchy's themes are not installed here");
-        const Theme::Palette read = Theme::readThemeColors(path);
+        const Theme::Palette read = path.startsWith("fallback:") ? Theme::fallbackPalette(path.endsWith("light"))
+                                                                  : Theme::readThemeColors(path);
         QHash<QString, QColor> colors = palette({});
         for (auto it = read.colors.begin(); it != read.colors.end(); ++it)
             colors.insert(it.key(), it.value());

@@ -13,7 +13,8 @@
 #include "look.h"
 
 // Follows the Omarchy theme live: its whole palette, whether it is light or
-// dark, Hyprland's window rounding as radius, and the desktop text size.
+// dark, Hyprland's window rounding as radius, and the desktop text size. With no Omarchy theme the palette is Theme's
+// own, light unless the system's color scheme says dark, and follows that scheme live.
 //
 // QML reads it as App.theme (qml_app.h). For all QML (the canvas
 // included), use only these names and never a literal color or size:
@@ -99,6 +100,11 @@ public:
         bool light = false;
     };
     static Palette readThemeColors(const QString &path);
+    // The system's color scheme, as QStyleHints reports it (Theme listens to it itself). Only the fallback palette follows
+    // it; a platform that cannot be told a scheme (offscreen) lets tests set it here.
+    void setSystemScheme(Qt::ColorScheme scheme);
+    // The palette used with no Omarchy theme: light when the system says light or says nothing, else dark.
+    static Palette fallbackPalette(bool light);
     // `[font] base-size` of a shell.toml in px, or 0 when absent or not sane.
     static int readTextSize(const QString &path);
 
@@ -117,6 +123,8 @@ private:
     int m_textSize = 12;
     QHash<QString, QColor> m_colors;
     bool m_light = false;
+    Qt::ColorScheme m_scheme = Qt::ColorScheme::Unknown;
+    bool m_fallbackLight = false; // the fallback palette in use is the light one (no Omarchy theme, the system not dark)
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
     QString m_hyprctl;

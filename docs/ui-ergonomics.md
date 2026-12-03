@@ -2650,3 +2650,14 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Predictable undo (a paste or cut is one canvas step, taken back by the same Undo), Keyboard (keys unchanged).
 - Tests: `tests/workspace/test_workspace.cpp` (`theWindowsCutCopyAndPasteRowsFollowTheActiveArea`), `tests/workspace/test_area_split_window.cpp` (`theWindowsEditCutCopyAndPasteActOnTheActiveCanvasAreaNotTheHiddenGraph`).
 - Not checked by a person: a real clipboard on Wayland (the test's is the offscreen one).
+
+### 2026-12-02 With no Omarchy theme the window follows the system's light or dark (AppImage catalog, test13; owner approved the suggestion; palette and Unknown decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/theme.{h,cpp}` (`fallbackColors(light)`, `Theme::setSystemScheme`, `Theme::fallbackPalette`; reads `QStyleHints::colorScheme` and `colorSchemeChanged`).
+- Old: without an Omarchy theme the window was always dark (near-black surface, yellow accent), so a catalog tester on a plain desktop saw "a dark theme although the system is not set to dark".
+- New: with no `colors.toml` the palette is the dark one only when the system says dark; light, and no answer (`Unknown`, which is all a bare window manager or Xvfb gives), take the light one. It switches live when the system's scheme does. An Omarchy theme always wins and ignores the scheme (its own `mode` or background says light or dark); a partial theme keeps the dark fallback under its own colors, as before.
+- Why: recognition and the user's own setting (Material's `Light`/`Dark` already follow `App.theme.light`, so every control, the menus and the canvas follow in one step). `Unknown` is light because the catalog's reviewer expects it and GNOME and KDE give `Light` for an unset system.
+- The light palette is Omarchy's own catppuccin-latte (accent blue `#1e66f5`, not the dark fallback's yellow, which does not read on a light surface); it passes the same look checks as every shipped theme (`everyShippedThemeReads`, rows "fallback, light" and "fallback, dark").
+- Rules met: Tokens (every color comes from Theme, no literal), Floor (the look's 4.5:1 and 3:1 checks).
+- Tests: `tests/fugue_tests.cpp` (`themeFallsBackToDarkWhenTheSystemIsDark`, `themeFallsBackToLightWhenTheSystemIsLightOrSaysNothing`, `themeFallbackSwitchesLiveWithTheSystemScheme`, `anOmarchyThemeIgnoresTheSystemScheme`, `themeFollowsAnOmarchyThemeThatAppearsAndGoesWhileTheSchemeStays`), `tests/canvas/test_look_tokens.cpp` (`everyShippedThemeReads`).
+- Not checked by a person: a real GNOME or KDE desktop. Qt reports the scheme only through a platform theme: under GNOME (portal) it says `Dark`; a window manager with no theme plugin (Hyprland without Omarchy, sway) says `Unknown` even when the portal says dark, so it stays light there (Fugue does not read the portal itself).
