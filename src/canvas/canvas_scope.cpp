@@ -3,6 +3,7 @@
 
 #include "canvas/canvas_model.h"
 #include "canvas/input_links.h"
+#include "canvas/tidy.h"
 
 #include "engine/groups.h"
 #include "engine/registry.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace fugue;
 using namespace canvas_detail;
@@ -324,6 +326,121 @@ void CanvasModel::beginFrameMove(const QString &frameId) {
             m_frameStart.push_back(*rect);
         }
     }
+}
+
+QVariantMap CanvasModel::frameEdgeAt(qreal x, qreal y, qreal band) const {
+    const qreal half = band / 2;
+    const QJsonArray frames = m_document.layout.value("frames").toArray();
+    for (qsizetype i = frames.size() - 1; i >= 0; --i) {
+        const QJsonObject frame = frames.at(i).toObject();
+        const std::optional<QRectF> rect = rectOf(frame);
+        if (!rect || !rect->adjusted(-half, -half, half, half).contains(QPointF(x, y)))
+            continue;
+        const qreal reach = std::min({1.5 * band, rect->width() / 3, rect->height() / 3});
+        const qreal fromLeft = std::abs(x - rect->left()), fromRight = std::abs(x - rect->right());
+        const qreal fromTop = std::abs(y - rect->top()), fromBottom = std::abs(y - rect->bottom());
+        const bool west = fromLeft <= reach && fromLeft <= fromRight, east = fromRight <= reach && fromRight < fromLeft;
+        const bool north = fromTop <= reach && fromTop <= fromBottom, south = fromBottom <= reach && fromBottom < fromTop;
+        QString edge;
+        if ((west || east) && (north || south))
+            edge = QString(north ? "n" : "s") + (west ? "w" : "e"); // a corner
+        else if (std::min(fromLeft, fromRight) <= half)
+            edge = fromLeft <= fromRight ? QStringLiteral("w") : QStringLiteral("e");
+        else if (std::min(fromTop, fromBottom) <= half)
+            edge = fromTop <= fromBottom ? QStringLiteral("n") : QStringLiteral("s");
+        if (!edge.isEmpty())
+            return {{"frame", frame.value("id").toString()}, {"edge", edge}};
+    }
+    return {};
+}
+
+void CanvasModel::beginFrameResize(const QString &frameId, const QString &edge) {
+    if (m_resizeOpen)
+        endResize();
+    std::optional<QRectF> area;
+    for (const QJsonValue &value : m_document.layout.value("frames").toArray())
+        if (value.toObject().value("id").toString() == frameId)
+            area = rectOf(value.toObject());
+    if (!area)
+        return;
+    beginEdit();
+    m_resizeOpen = true;
+    m_resizeNode.clear();
+    m_resizeFrame = frameId;
+    m_resizeStart = *area;
+    m_resizeWest = edge.contains('w');
+    m_resizeEast = edge.contains('e');
+    m_resizeNorth = edge.contains('n');
+    m_resizeSouth = edge.contains('s');
+    // What it holds stays inside (4.5): the reserved bounds of the nodes whose middle lies in it, and the Frames inside it (as a move
+    // carries them), with the room the layout check wants right and below, and under the title above.
+    QRectF held;
+    for (const NodeRow &row : m_rows)
+        if (area->contains(QRectF(row.pos, QSizeF(row.shownWidth(), row.height)).center()))
+            held = held.united(reservedRect(row.id));
+    for (const QJsonValue &value : m_document.layout.value("frames").toArray()) {
+        const std::optional<QRectF> inner = rectOf(value.toObject());
+        if (inner && value.toObject().value("id").toString() != frameId && area->contains(*inner))
+            held = held.united(*inner);
+    }
+    m_resizeLeast = held.isValid() ? held.adjusted(-tidy::kMinPad, -m_headerHeight, tidy::kMinPad, tidy::kMinPad) : QRectF();
+}
+
+void CanvasModel::resizeFrameBy(qreal dx, qreal dy) {
+    QJsonArray frames = m_document.layout.value("frames").toArray();
+    qsizetype at = -1;
+    for (qsizetype i = 0; i < frames.size(); ++i)
+        if (frames.at(i).toObject().value("id").toString() == m_resizeFrame)
+            at = i;
+    if (at < 0)
+        return;
+    // An edge never goes where the Frame would hold less than it holds, nor makes it smaller than its least size; one that starts past
+    // a limit (a Frame already tight, or small) may go out but not further in.
+    const QRectF &start = m_resizeStart;
+    const bool held = m_resizeLeast.isValid();
+    constexpr qreal unbounded = std::numeric_limits<qreal>::infinity();
+    const qreal leastWidth = std::min(20 * unit(), start.width()), leastHeight = std::min(m_headerHeight + 4 * unit(), start.height());
+    const qreal leftMost = held ? std::floor(std::max(m_resizeLeast.left(), start.left())) : unbounded;
+    const qreal topMost = held ? std::floor(std::max(m_resizeLeast.top(), start.top())) : unbounded;
+    const qreal rightLeast = held ? std::ceil(std::min(m_resizeLeast.right(), start.right())) : -unbounded;
+    const qreal bottomLeast = held ? std::ceil(std::min(m_resizeLeast.bottom(), start.bottom())) : -unbounded;
+    qreal left = start.left(), right = start.right(), top = start.top(), bottom = start.bottom();
+    if (m_resizeWest)
+        left = std::min({std::round(start.left() + dx), start.right() - leastWidth, leftMost});
+    if (m_resizeEast)
+        right = std::max({std::round(start.right() + dx), start.left() + leastWidth, rightLeast});
+    if (m_resizeNorth)
+        top = std::min({std::round(start.top() + dy), start.bottom() - leastHeight, topMost});
+    if (m_resizeSouth)
+        bottom = std::max({std::round(start.bottom() + dy), start.top() + leastHeight, bottomLeast});
+    QJsonObject frame = frames.at(at).toObject();
+    frame.insert("rect", rectJson(QRectF(QPointF(left, top), QPointF(right, bottom))));
+    frames.replace(at, frame);
+    m_document.layout.insert("frames", frames);
+    emit framesChanged();
+}
+
+void CanvasModel::endFrameResize() {
+    m_resizeOpen = false;
+    const QString frameId = std::exchange(m_resizeFrame, QString());
+    const QRectF start = m_resizeStart;
+    m_resizeLeast = {};
+    QJsonArray frames = m_document.layout.value("frames").toArray();
+    for (qsizetype i = 0; i < frames.size(); ++i) {
+        QJsonObject frame = frames.at(i).toObject();
+        const std::optional<QRectF> rect = rectOf(frame);
+        if (frame.value("id").toString() != frameId || !rect || *rect == start)
+            continue;
+        // As after a move, what it holds is what lies in it now: a node it grew over joins it.
+        QJsonArray members;
+        for (const NodeRow &row : m_rows)
+            if (rect->contains(QRectF(row.pos, QSizeF(row.shownWidth(), row.height)).center()))
+                members.append(row.id);
+        frame.insert("nodes", members);
+        frames.replace(i, frame);
+    }
+    m_document.layout.insert("frames", frames);
+    endEdit(tr("Resize Frame"));
 }
 
 void CanvasModel::renameFrame(const QString &frameId, const QString &title) {

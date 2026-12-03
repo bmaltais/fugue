@@ -97,6 +97,13 @@ QVariantMap CanvasGesture::cornerAt(const QPointF &world) const {
     return m_canvas->resizeCornerAt(world.x(), world.y(), qMax(4 * m_canvas->unit(), 12 / m_zoom));
 }
 
+// A Frame's edge or corner (5.1), at any zoom (a Frame is moved at any): the hit band is 8 screen px wide, and at least 2u.
+QVariantMap CanvasGesture::frameEdgeAt(const QPointF &world) const {
+    if (m_zoom <= 0)
+        return {};
+    return m_canvas->frameEdgeAt(world.x(), world.y(), qMax(2 * m_canvas->unit(), 8 / m_zoom));
+}
+
 void CanvasGesture::startPan() {
     setCurrent(QStringLiteral("pan"));
     emit panStarted();
@@ -214,6 +221,17 @@ void CanvasGesture::press(const QPointF &screen, const QPointF &world, int butto
             m_canvas->select({hit}, QStringLiteral("replace"));
         setCurrent(QStringLiteral("move"));
         m_canvas->beginMove(hit);
+        return;
+    }
+    // A Frame's edge or corner resizes it (5.1); a node or a port over it won above.
+    const QVariantMap edge = button == Qt::LeftButton ? frameEdgeAt(world) : QVariantMap();
+    if (edge.contains(QStringLiteral("frame"))) {
+        m_pressedNode.clear();
+        emit pressedNodeChanged();
+        setCurrent(QStringLiteral("resize"));
+        m_resizeCorner = edge.value(QStringLiteral("edge")).toString();
+        emit resizeCornerChanged();
+        m_canvas->beginFrameResize(edge.value(QStringLiteral("frame")).toString(), m_resizeCorner);
         return;
     }
     // A Frame's title band moves it with what it holds (5.1).

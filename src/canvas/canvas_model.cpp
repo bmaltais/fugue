@@ -275,7 +275,8 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_dragUnreachable.clear();
     m_moving.clear();
     m_moveStart.clear();
-    m_moveOpen = m_cloneOpen = m_dragOpen = false;
+    m_moveOpen = m_cloneOpen = m_dragOpen = m_resizeOpen = false;
+    m_resizeFrame.clear();
     m_movingFrames.clear();
     m_frameStart.clear();
     m_editDepth = 0;
@@ -2326,6 +2327,7 @@ void CanvasModel::beginResize(const QString &node, const QString &corner) {
         return;
     beginEdit();
     m_resizeOpen = true;
+    m_resizeFrame.clear();
     const NodeRow &row = m_rows[size_t(r)];
     m_resizeNode = node;
     m_resizeWest = corner.endsWith('w');
@@ -2337,6 +2339,10 @@ void CanvasModel::beginResize(const QString &node, const QString &corner) {
 }
 
 void CanvasModel::resizeBy(qreal dx, qreal dy) {
+    if (!m_resizeFrame.isEmpty()) {
+        resizeFrameBy(dx, dy);
+        return;
+    }
     const int r = rowOf(m_resizeNode);
     if (!m_resizeOpen || r < 0)
         return;
@@ -2367,6 +2373,10 @@ void CanvasModel::resizeBy(qreal dx, qreal dy) {
 void CanvasModel::endResize() {
     if (!m_resizeOpen)
         return;
+    if (!m_resizeFrame.isEmpty()) {
+        endFrameResize();
+        return;
+    }
     m_resizeOpen = false;
     endEdit(tr("Resize"));
 }

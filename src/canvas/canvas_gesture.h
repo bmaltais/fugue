@@ -25,7 +25,8 @@
 // `contextMenuRequested` and `viewerRequested`. Everything else is a call on the model.
 //
 // The state is read-only: `current` is "" with no gesture, else "pan", "move", "link",
-// "marquee", "resize", "reorder" (a list item dragged by its grip, 12.6) or "alt" (a press with Alt on a node, not yet a drag).
+// "marquee", "resize" (a node's corner, or a Frame's edge or corner: `resizeCorner` says which), "reorder" (a list item dragged by
+// its grip, 12.6) or "alt" (a press with Alt on a node, not yet a drag).
 // `insertAt` is where a link dragged over a list input's item rows, or an item dragged by its grip, would go (CanvasModel::listDropAt
 // and listMoveAt): the window draws the insertion line and its hint from it.
 
@@ -137,6 +138,7 @@ private:
     void begin(const QString &gesture);
     QVariantMap portAt(const QPointF &world, qreal tolerance) const;
     QVariantMap cornerAt(const QPointF &world) const;
+    QVariantMap frameEdgeAt(const QPointF &world) const;
     QPointF toWorld(const QPointF &screen) const;
     void setCurrent(const QString &current);
     void setTravelled(bool travelled);
