@@ -54,6 +54,16 @@ const char *kSwitchFill = R"({"fugue": 1,
    "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
    "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Fill"}}}}})";
 
+// The same with a stage that holds a model this machine does not have: the upscale is a stage, and off nothing asks for its model.
+const char *kSwitchModel = R"({"fugue": 1,
+ "action": {"format": 3, "name": "Stand-in upscale with a switch", "selection": "required", "region": "region",
+            "inputs": [{"name": "model_it", "label": "Upscale", "section": "Upscale", "bypass": ["um", "up"]}]},
+ "graph": {"nodes": {
+   "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 16, "height": 16, "padding": 0, "scale": 1, "multiple": 1}},
+   "um": {"type": "fugue/load-upscale-model", "version": "1.0.0", "inputs": {"model": {"resource": "fugue/upscale-model", "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "not-here.pth"}}},
+   "up": {"type": "fugue/upscale-with-model", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}, "model": {"from": "um.model"}}},
+   "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "up.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Fill"}}}}})";
+
 // Create (#847), a new canvas from words: no Region (it reads nothing of the canvas), a picture of the chosen side, a Canvas New. The words go to a
 // node nothing reads, as the fill's do. A seed role, so a Count makes one canvas for each.
 const char *kCreate = R"({"fugue": 1,
@@ -388,6 +398,17 @@ private slots:
         QCOMPARE(run({"--set", "flip_it=true"}), 0);
         const Outcome wrong = fugue({"canvas", "act", canvas(32), file, "--rect", "0,0,16,16", "--set", "flip_it=maybe", "--json"});
         QCOMPARE(wrong.errorCode(), QString("usage"));
+    }
+
+    // A stage that is off needs none of its models: `--set model_it=off` runs on a machine that lacks the stage's model, which on (the default) is refused
+    // with model_missing before anything is changed.
+    void aSwitchedOffStageNeedsNoModel() {
+        const QString file = write("switch-model.fugue", kSwitchModel);
+        const QString id = canvas(32);
+        const Outcome on = fugue({"canvas", "act", id, file, "--rect", "0,0,16,16", "--wait", "--json"});
+        QCOMPARE(on.errorCode(), QString("model_missing"));
+        const Outcome off = fugue({"canvas", "act", id, file, "--rect", "0,0,16,16", "--set", "model_it=off", "--wait", "--json"});
+        QVERIFY2(off.exitCode == 0, off.out + off.err);
     }
 
     // The same run without --wait queues and returns at once; the layer arrives when the worker is done.

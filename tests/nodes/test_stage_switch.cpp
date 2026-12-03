@@ -10,9 +10,11 @@
 
 #include "../test_paths.h"
 #include "engine/app_binding.h"
+#include "engine/canvas_act.h"
 #include "engine/canvas_action.h"
 #include "engine/compiler.h"
 #include "engine/document.h"
+#include "engine/lazy_reach.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
 
@@ -271,6 +273,41 @@ private slots:
         QCOMPARE(modeOf(*canvas::bindAction(document, action, *graph, binding), "up"), NodeMode::Normal);
     }
 
+    // A stage that is off needs none of its models: a run's copy has the stage bypassed, a bypassed node never runs, so the models a run needs (what
+    // readiness, `app run`, `canvas act` and `canvas places` ask for) leave out what it holds. The file's own list (Document::models) is unchanged.
+    void aStageThatIsOffNeedsNoModels() {
+        const QJsonObject handle{{"resource", "fugue/upscale-model"}, {"hash", "sha256:" + QString(64, QLatin1Char('c'))}, {"name", "x.pth"}};
+        QJsonObject nodes = pictureStage();
+        nodes.insert("um", node("fugue/load-upscale-model", {{"model", handle}}));
+        nodes.insert("up", node("fugue/upscale-with-model", {{"image", from("load.image")}, {"model", from("um.model")}}));
+        const Document document = load(workflow(appBlock({sw("scale", {"um", "up"})}), nodes));
+        const App app = appOfDocument(document);
+        QCOMPARE(modelsThatRun(*bindApp(document, app, {{"scale", true}})).size(), 1);
+        QCOMPARE(modelsThatRun(*bindApp(document, app, {{"scale", false}})).size(), 0);
+        QCOMPARE(document.models().size(), 1); // the file's own list: the requirements and a share package keep the model
+
+        // An action: `canvas act --set scale=off` and `canvas places` read the copy withValues gives.
+        QJsonObject actionNodes = nodes;
+        actionNodes.remove("load");
+        actionNodes.remove("save");
+        actionNodes.insert("region", node("fugue/canvas-region", {}));
+        actionNodes.insert("up", node("fugue/upscale-with-model", {{"image", from("region.image")}, {"model", from("um.model")}}));
+        actionNodes.insert("write", node("fugue/canvas-write", {{"image", from("up.image")}, {"canvas", from("region.canvas")}}));
+        const Document actionDocument = load(QJsonObject{{"fugue", 1},
+                                                         {"action", QJsonObject{{"format", 3}, {"name", "Scale"}, {"selection", "none"}, {"inputs", QJsonArray{sw("scale", {"um", "up"})}}}},
+                                                         {"graph", QJsonObject{{"nodes", actionNodes}}}});
+        const Result<std::optional<canvas::Action>> parsed = canvas::actionOf(actionDocument);
+        QVERIFY2(parsed, parsed ? "" : qPrintable(parsed.error().message));
+        canvas::ActionEntry entry;
+        entry.document = actionDocument;
+        entry.action = **parsed;
+        QCOMPARE(modelsThatRun(canvas::withValues(entry, {{"scale", true}})).size(), 1);
+        const Document off = canvas::withValues(entry, {{"scale", false}});
+        QCOMPARE(modelsThatRun(off).size(), 0);
+        QCOMPARE(modeOf(off, "up"), NodeMode::Bypass); // what `canvas places` skips when it counts the services the nodes ask for
+        QCOMPARE(modelsThatRun(canvas::withValues(entry, {})).size(), 1); // no value, no default: the stage is on
+    }
+
     // Review fixes (the stage switch's merge gate). A Switch whose condition is linked to another node cannot be judged, so either side counts as asked.
     void aSwitchWhoseConditionIsLinkedIsNotPassedUnchecked() {
         QJsonObject nodes = latentStage(true);
@@ -299,6 +336,41 @@ private slots:
         const Errors both = check({a, b});
         QCOMPARE(both.size(), 1);
         QVERIFY2(both.first().message.startsWith("The input \"a\" and the input \"b\" cannot be turned off together: If/Else Switch (pick) would ask for its input \"on_false\""), qPrintable(messages(both)));
+    }
+
+    // The filled state is checked too: an optional picture the file saved as bypassed is Normal when a run fills it (bindApp), so the reference is
+    // that copy, and only the emptied scenario finds the Switch asking for the side its empty picture does not feed.
+    void anOptionalPictureSavedBypassedIsCheckedFilled() {
+        QJsonObject nodes = latentStage(true);
+        nodes.insert("other", node("fugue/load-image", {{"file", "b.png"}}, "bypass"));
+        nodes.insert("pick", node("fugue/switch", {{"condition", true}, {"on_true", from("dec.image")}, {"on_false", from("other.image")}}));
+        const QJsonObject picture{{"role", "image"}, {"name", "other"}, {"targets", QJsonArray{"other.file"}}, {"optional", true}, {"bypass", QJsonArray{"other"}}, {"label", "Other"}};
+        const QJsonObject detail = sw("detail", {"enc", "dec"}, {{"targets", QJsonArray{"pick.condition"}}});
+        const Document document = load(workflow(appBlock({picture, detail}), nodes));
+        const Errors errors = checkApp(appOfDocument(document), document, m_registry);
+        QCOMPARE(errors.size(), 1);
+        QVERIFY2(errors.first().message.startsWith("The input \"detail\" cannot be turned off while the optional pictures are left empty:"), qPrintable(messages(errors)));
+    }
+
+    // Optional pictures meet as they always did: a node two of them list takes the mode of the later one in the list. Only a switch is "off wins".
+    void aNodeTwoOptionalPicturesListTakesTheLaterOnesMode() {
+        QJsonObject nodes = pictureStage();
+        nodes.insert("load2", node("fugue/load-image", {{"file", "b.png"}}));
+        const auto picture = [](const char *name, const char *target) {
+            return QJsonObject{{"role", "image"}, {"name", name}, {"targets", QJsonArray{target}}, {"optional", true}, {"bypass", QJsonArray{"up"}}, {"label", name}};
+        };
+        const Document document = load(workflow(appBlock({picture("first", "load.file"), picture("second", "load2.file")}), nodes));
+        const App app = appOfDocument(document);
+        QCOMPARE(modeOf(*bindApp(document, app, {{"first", "a.png"}, {"second", ""}}), "up"), NodeMode::Bypass);
+        QCOMPARE(modeOf(*bindApp(document, app, {{"first", ""}, {"second", "b.png"}}), "up"), NodeMode::Normal); // not bypassed by the earlier, empty one
+        QCOMPARE(modeOf(*bindApp(document, app, {{"first", ""}, {"second", ""}}), "up"), NodeMode::Bypass);
+        // A switch is the exception: off wins over a picture that is filled, and over a switch that is on with the picture empty.
+        const QJsonObject both = sw("scale", {"up"});
+        const Document withSwitch = load(workflow(appBlock({picture("first", "load.file"), both}), nodes));
+        const App app2 = appOfDocument(withSwitch);
+        QCOMPARE(modeOf(*bindApp(withSwitch, app2, {{"first", "a.png"}, {"scale", false}}), "up"), NodeMode::Bypass);
+        QCOMPARE(modeOf(*bindApp(withSwitch, app2, {{"first", ""}, {"scale", true}}), "up"), NodeMode::Bypass);
+        QCOMPARE(modeOf(*bindApp(withSwitch, app2, {{"first", "a.png"}, {"scale", true}}), "up"), NodeMode::Normal);
     }
 
     // A switch off with an optional picture left empty: the Switch takes the picture's side when the stage is off, and the empty picture feeds nothing.
@@ -332,6 +404,28 @@ private slots:
         kept.insert("overlay", node("fugue/overlay-mask", {{"image", from("load.image")}, {"mask", from("i2m2.mask")}}));
         const Document fine = load(workflow(appBlock({sw("invert", {"i2m2"})}), kept));
         QVERIFY2(checkApp(appOfDocument(fine), fine, m_registry).isEmpty(), qPrintable(messages(checkApp(appOfDocument(fine), fine, m_registry))));
+    }
+
+    // A pack node's output of the type image declares no `role` whether it is a picture or a mask (a pack need not say): when the stage's removal
+    // feeds a mask input from one, the check cannot tell, so it warns and does not refuse (a core node's picture is known, and refused above).
+    void aPackOutputWithNoRoleOnlyWarnsForTheMaskGuard() {
+        Registry registry;
+        nodes::addBuiltinNodeTypes(registry);
+        const Result<NodeType> packSource = NodeType::fromJson(QJsonObject{
+            {"manifest", 1}, {"id", "io.example.test/pack-source"}, {"version", "1.0.0"}, {"name", "Pack Source"}, {"runtime", QJsonObject{{"kind", "builtin"}}}, {"inputs", QJsonArray{}},
+            {"outputs", QJsonArray{QJsonObject{{"name", "out"}, {"type", "image"}}}}}); // no role, as a pack may leave it
+        QVERIFY2(packSource.ok(), packSource.ok() ? "" : qPrintable(packSource.error().message));
+        QVERIFY(registry.add(packSource.value()).isEmpty());
+        const QJsonObject nodes{{"src", node("io.example.test/pack-source", {})},
+                                {"i2m", node("fugue/image-to-mask", {{"image", from("src.out")}})},
+                                {"overlay", node("fugue/overlay-mask", {{"image", from("src.out")}, {"mask", from("i2m.mask")}})},
+                                {"save", node("fugue/save-image", {{"image", from("overlay.image")}, {"name", "out"}})}};
+        const Document document = load(workflow(appBlock({sw("outline", {"i2m"})}), nodes));
+        const Errors errors = checkApp(appOfDocument(document), document, registry);
+        QVERIFY2(!hasErrors(errors), qPrintable(messages(errors)));
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(errors.first().severity, Error::Severity::Warning);
+        QVERIFY2(errors.first().message.contains("does not say whether it is a mask"), qPrintable(messages(errors)));
     }
 
     // A workflow that does not compile with the switches on (here a node of a pack that is not installed) is not checked, and says so: a warning, not a pass.
@@ -383,6 +477,22 @@ private slots:
         QVERIFY2(graph, graph ? "" : qPrintable(graph.errors().first().message));
         QCOMPARE(graph.warnings().size(), 1);
         QVERIFY2(graph.warnings().first().message.contains("ignores: a switch needs format 3"), qPrintable(messages(graph.warnings())));
+    }
+
+    // An `off` key on a plain input of an old block was never read: the file still loads, the key is ignored, and checking says so. In a block that
+    // holds switches it is refused.
+    void anOffKeyOnAPlainInputOfAnOldBlockIsIgnoredWithAWarning() {
+        const QJsonObject plain{{"name", "scale"}, {"label", "Size"}, {"targets", QJsonArray{"up.megapixels"}}, {"off", "unscaled"}};
+        const Document document = load(workflow(appBlock({plain}, 1), pictureStage()));
+        const App app = appOfDocument(document);
+        QVERIFY(app.inputs.first().off.isEmpty());
+        const Errors errors = checkApp(app, document, m_registry);
+        QVERIFY2(!hasErrors(errors), qPrintable(messages(errors)));
+        QCOMPARE(errors.size(), 1);
+        QVERIFY2(errors.first().message.contains("`off` key, which only a switch takes"), qPrintable(messages(errors)));
+        const Result<App> now = parseApp(appBlock({plain}, 2));
+        QVERIFY(!now);
+        QVERIFY2(now.error().message.contains("has `off`, which only a switch"), qPrintable(now.error().message));
     }
 
     // An action's own nodes (Region, Write, New, Select, Points in Region) are not a stage's to list, and a stage may not leave one without an input it had.

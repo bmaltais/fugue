@@ -487,15 +487,8 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
                 graph.words << target.node;
         graph.afterWords = readersOf(document, graph.words);
     }
-    // A `bypass` list of a block too old to hold a switch is ignored, as it was before switches: said, with the format that would make it one.
-    Errors warnings;
-    for (const ActionInput &input : action.inputs)
-        if (input.switchIgnored) {
-            Error warning = invalid(QStringLiteral("The %1 has a `bypass` list, which a block of format %2 ignores: a switch needs format %3.").arg(describe(input)).arg(action.format).arg(reader().switchFormat),
-                                    QStringLiteral("Write \"format\": %1 in the action's block to make it a switch.").arg(reader().switchFormat));
-            warning.severity = Error::Severity::Warning;
-            warnings << warning;
-        }
+    // What a block too old to hold a switch ignores (a `bypass` list, an `off` key) is said, with the format that would make it one.
+    Errors warnings = ignoredWarnings(reader(), action.inputs, action.format);
     // What turning a switch off does to the rest of the graph (engine/stage_check.h): only for a block whose nodes and targets all exist.
     if (!hasErrors(errors)) {
         const QList<SwitchReport> reports = switchReports(action, document, registry);
@@ -544,9 +537,7 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
             setLiteral(*regionNode, QStringLiteral("scale"), *binding.scale);
     }
     // The stages the bar switched off are bypassed in the copy and the others put back, as an app's form does (engine/input_binding.h).
-    BypassModes modes;
-    addSwitches(modes, action.inputs, document, binding.values);
-    setBypass(bound, modes);
+    bindModes(bound, action.inputs, binding.values);
     for (const ActionInput &input : action.inputs) {
         if (isClickRole(input.role))
             continue; // the click's, put in last

@@ -55,6 +55,9 @@ struct InputBinding {
     // Set by the reader on an input that has a `bypass` list and no role in a block too old to hold a switch (an app of format 1, an action of
     // format 1 or 2): the list is ignored, as that Fugue's own older reading did, and checking says so. Never a switch (isSwitch).
     bool switchIgnored = false;
+    // Set by the reader on a plain input (no `bypass` list, no role) that has an `off` key in a block too old to hold a switch: the key is ignored, as that
+    // Fugue's own older reading did, and checking says so. A block that holds switches refuses the key on a plain input.
+    bool offIgnored = false;
     QString fallback;      // the prompt used when it is left empty (G8): `fallback`, or `fallback_text` beside `fallback_targets`
     // Where the fallback goes instead of `targets` (a prompt only): Generative fill's typed words go to a Text Template's `a`, its fallback, a whole
     // instruction, to that template's `template`. Empty: the fallback goes to `targets`.
@@ -87,6 +90,14 @@ struct BypassModes {
 void addSwitches(BypassModes &modes, const QList<InputBinding> &inputs, const Document &document, const QMap<QString, QJsonValue> &values);
 // Bypasses `modes.off` and puts `modes.on` back to normal in the run's copy; a node in both stays bypassed. A node the document lacks is skipped.
 void setBypass(Document &document, const BypassModes &modes);
+// The modes of every node a block's inputs decide, set in the run's copy `document` from `values` (by key; the block's default for a key not in
+// it): the one function bindApp, bindAction and the stage check (engine/stage_check.h) share, so the check sees the copy a run gets.
+//   - An optional picture or mask (`isOptionalPicture`) left empty (blank given or default) bypasses its nodes, filled puts them back to Normal,
+//     in the list's order: a node two of them list takes the mode of the later one, as it always did (#484).
+//   - A switch off bypasses its nodes, on puts them back to Normal whatever the file says, after the pictures. Where a switch is involved off
+//     wins: a node a switch bypasses stays bypassed whatever a picture says, and a node a picture left empty stays bypassed with its switch on.
+// A node the document lacks is skipped. `values` is read as a run reads it: a switch's bool or word, a picture's file (blank is empty).
+void bindModes(Document &document, const QList<InputBinding> &inputs, const QMap<QString, QJsonValue> &values);
 
 // The roles both blocks know: prompt, negative_prompt, strength, seed, model, layer. An app adds image and mask (a file
 // input and a paint-mask input of a Load Image) with appRoles().
@@ -108,6 +119,10 @@ struct BindingReader {
     // The `inputs` value of a block of `format`: nothing is an empty list; errors for what is not well formed (twice-named keys included).
     QList<InputBinding> inputs(const QJsonValue &json, Errors &errors, int format) const;
 };
+
+// The warnings for what a block of `format` too old to hold a switch ignores, as that Fugue's own older reading did: a `bypass` list on a plain input and an
+// `off` key on one (InputBinding::switchIgnored, offIgnored). Said with the format that would make a switch of it; an `off` alone has no such fix.
+Errors ignoredWarnings(const BindingReader &reader, const QList<InputBinding> &inputs, int format);
 
 // The input as the block writes it: only the fields that are set, in the order the schema lists them.
 QJsonObject toJson(const InputBinding &input);

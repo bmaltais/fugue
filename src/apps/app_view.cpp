@@ -401,6 +401,19 @@ void AppView::setValue(const QString &key, const QVariant &value) {
 
 QMap<QString, QJsonValue> AppView::values() const { return m_state.value(m_tab).values; }
 
+Document AppView::withModes(const Document &document, const QString &tab) const {
+    if (!m_app || tab != m_tab)
+        return document;
+    Document staged = document;
+    bindModes(staged, m_app->inputs, m_state.value(tab).values);
+    return staged;
+}
+
+bool AppView::decidesModes(const QString &key) const {
+    const InputBinding *input = inputOf(key);
+    return input && (isSwitch(*input) || isOptionalPicture(*input));
+}
+
 QVariant AppView::valueOf(const QString &key) const {
     const TabState state = m_state.value(m_tab);
     if (state.values.contains(key))

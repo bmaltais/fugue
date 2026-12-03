@@ -8,6 +8,7 @@
 
 #include <algorithm>
 
+#include "engine/app_input.h"
 #include "engine/node_type.h"
 #include "engine/registry.h"
 
@@ -177,6 +178,44 @@ void setBypass(Document &document, const BypassModes &modes) {
             node->mode = NodeMode::Bypass;
 }
 
+Errors ignoredWarnings(const BindingReader &reader, const QList<InputBinding> &inputs, int format) {
+    Errors warnings;
+    for (const InputBinding &input : inputs) {
+        if (!input.switchIgnored && !input.offIgnored)
+            continue;
+        Error warning = input.switchIgnored
+                            ? reader.invalid(QStringLiteral("The %1 has a `bypass` list, which a block of format %2 ignores: a switch needs format %3.").arg(describe(input)).arg(format).arg(reader.switchFormat),
+                                             QStringLiteral("Write \"format\": %1 in the %2's block to make it a switch.").arg(reader.switchFormat).arg(reader.noun))
+                            : reader.invalid(QStringLiteral("The %1 has an `off` key, which only a switch takes and a block of format %2 ignores.").arg(describe(input)).arg(format),
+                                             QStringLiteral("Take the `off` key out, or make the input a switch (no role, a `bypass` list) in a block of format %1.").arg(reader.switchFormat));
+        warning.severity = Error::Severity::Warning;
+        warnings << warning;
+    }
+    return warnings;
+}
+
+void bindModes(Document &document, const QList<InputBinding> &inputs, const QMap<QString, QJsonValue> &values) {
+    QSet<QString> leftOut; // the nodes the pictures, in the end, left bypassed
+    for (const InputBinding &input : inputs) {
+        if (!isOptionalPicture(input))
+            continue;
+        const QJsonValue given = values.contains(input.key()) ? values.value(input.key()) : input.defaultValue;
+        const bool empty = app::isBlank(given);
+        for (const QString &id : switchedNodes(input)) {
+            if (const auto node = document.graph.nodes.find(id); node != document.graph.nodes.end())
+                node->mode = empty ? NodeMode::Bypass : NodeMode::Normal;
+            if (empty)
+                leftOut.insert(id);
+            else
+                leftOut.remove(id);
+        }
+    }
+    BypassModes modes;
+    addSwitches(modes, inputs, document, values);
+    modes.on.removeIf([&](const QString &id) { return leftOut.contains(id); });
+    setBypass(document, modes);
+}
+
 Error BindingReader::invalid(const QString &message, const QString &hint) const {
     return makeError(code, message, hint.isEmpty() ? fix : hint);
 }
@@ -300,8 +339,14 @@ QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors
                 errors << invalid(what + QStringLiteral(" has a `bypass` that is not a list of node ids."));
         }
         input.off = text(object, "off", errors, what);
-        if (!input.off.isEmpty() && !isSwitch(input) && !ignored)
-            errors << invalid(what + QStringLiteral(" has `off`, which only a switch (no role, a `bypass` list) takes."));
+        if (!input.off.isEmpty() && !isSwitch(input) && !ignored) {
+            if (format < switchFormat) {
+                input.off.clear(); // an older Fugue never read this key: the file stays valid, and checking says it is ignored
+                input.offIgnored = true;
+            } else {
+                errors << invalid(what + QStringLiteral(" has `off`, which only a switch (no role, a `bypass` list) takes."));
+            }
+        }
         if (isSwitch(input)) {
             if (!input.defaultValue.isUndefined() && !input.defaultValue.isBool())
                 errors << invalid(what + QStringLiteral(" is a switch, so its `default` is true (on) or false (off)."));

@@ -58,6 +58,17 @@ const char *kSwitch = R"({"fugue": 1,
    "invert": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}}},
    "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "invert.image"}, "name": "app"}}}}})";
 
+// A stage that holds a model this machine does not have: off, the run needs none of it.
+const char *kSwitchModel = R"({"fugue": 1,
+ "app": {"format": 2, "title": "Upscale on request", "inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"},
+                                                              {"name": "upscale_it", "label": "Upscale", "bypass": ["um", "up"]}],
+         "outputs": [{"node": "save", "label": "Result"}]},
+ "graph": {"nodes": {
+   "load": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": ""}},
+   "um": {"type": "fugue/load-upscale-model", "version": "1.0.0", "inputs": {"model": {"resource": "fugue/upscale-model", "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "not-here.pth"}}},
+   "up": {"type": "fugue/upscale-with-model", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}, "model": {"from": "um.model"}}},
+   "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "up.image"}, "name": "app"}}}}})";
+
 // A switch that cannot be turned off: the logo is a Load Image, which has no picture to pass on, and Blend needs it.
 const char *kSwitchRefused = R"({"fugue": 1,
  "app": {"format": 2, "title": "Logo", "inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"},
@@ -263,6 +274,7 @@ private slots:
         write(path("work/optional.fugue"), kOptionalMask);
         write(path("work/switch.fugue"), kSwitch);
         write(path("work/switch-refused.fugue"), kSwitchRefused);
+        write(path("work/switch-model.fugue"), kSwitchModel);
         write(path("work/shade.fugue"), kShade);
         write(path("work/shade-stale.fugue"), kShadeStale);
     }
@@ -795,6 +807,17 @@ private slots:
         QCOMPARE(validated.code(), QString("app_invalid"));
         QVERIFY(validated.error().value("message").toString().contains("Blend (mix) would get nothing on its input \"top\""));
         QCOMPARE(fugue({"validate", path("work/switch.fugue"), "--json"}).exitCode, 0);
+    }
+
+    // A stage that is off needs none of its models (the copy a run gets has it bypassed): `app run --input upscale_it=off` is ready on a machine that
+    // lacks the stage's model, which a run with the switch on refuses.
+    void aSwitchedOffStageNeedsNoModel() {
+        const QString file = path("work/switch-model.fugue");
+        const Outcome on = fugue({"app", "run", file, "--input", "image=" + picture(), "--json"});
+        QVERIFY2(on.exitCode != 0, on.out + on.err);
+        QVERIFY2(on.error().value("message").toString().contains("not-here.pth"), on.out + on.err);
+        const Outcome off = fugue({"app", "run", file, "--input", "image=" + picture(), "--input", "upscale_it=off", "--out", path("work/switch-model-results"), "--json"});
+        QVERIFY2(off.exitCode == 0, off.out + off.err);
     }
 
     void runPrintsTheFilesTheOutputNodeWroteInOut() {

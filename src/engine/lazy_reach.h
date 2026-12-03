@@ -27,6 +27,12 @@ void collectHashes(const QJsonValue &value, QSet<QString> &hashes);
 // holds, or one no compiled node holds, is not in it.
 QSet<QString> conditionalModelHashes(const Document &document, const Registry &registry);
 
+// Document::models() of the nodes a run would run: a node in Bypass mode (spec 3.5) never runs, and a group whose every instance is bypassed never
+// runs its inner nodes, so what they hold is not needed. A run's copy has the bypasses its inputs decide (an app's switches and empty optional
+// pictures, engine/input_binding.h bindModes), so this is the list of what a run needs, not of what the file holds. Document::models() itself
+// stays the file's list (the requirements it records, what a share package carries).
+QJsonArray modelsThatRun(const Document &document);
+
 // Document::models() without those: the models a run is refused on, which Get ready fetches and the Needs panel and `app run` ask for.
 QJsonArray modelsToHave(const Document &document, const Registry &registry);
 

@@ -209,14 +209,8 @@ AppCheck checkAppIn(const App &app, const Document &document, const Registry &re
                 errors << reader().invalid(QStringLiteral("The %1 bypasses %2, which is an output of the app: with the switch off nothing would be shown.").arg(describe(input), output.node),
                                            QStringLiteral("List only the nodes of the stage, not the Save or Preview that shows its result."));
     }
-    // A `bypass` list of a block too old to hold a switch is ignored, as it was before switches: said, with the format that would make it one.
-    for (const InputBinding &input : app.inputs)
-        if (input.switchIgnored) {
-            Error warning = reader().invalid(QStringLiteral("The %1 has a `bypass` list, which a block of format %2 ignores: a switch needs format %3.").arg(describe(input)).arg(app.format).arg(reader().switchFormat),
-                                             QStringLiteral("Write \"format\": %1 in the app's block to make it a switch.").arg(reader().switchFormat));
-            warning.severity = Error::Severity::Warning;
-            errors << warning;
-        }
+    // What a block too old to hold a switch ignores (a `bypass` list, an `off` key) is said, with the format that would make it one.
+    errors << ignoredWarnings(reader(), app.inputs, app.format);
     // What turning a switch off does to the rest of the graph (engine/stage_check.h): only for a block whose targets and nodes all exist.
     if (!hasErrors(errors)) {
         const QList<SwitchReport> reports = checkSwitches(reader(), app.inputs, document, registry);
@@ -236,19 +230,13 @@ QList<SwitchReport> switchReports(const App &app, const Document &document, cons
 
 Result<Document> bindApp(const Document &document, const App &app, const QMap<QString, QJsonValue> &values) {
     Document bound = document;
-    // The nodes the run takes out and puts back: an optional picture's branch and the stages the form switched. Set once, the same way.
-    BypassModes modes;
-    addSwitches(modes, app.inputs, document, values);
+    // The nodes the run takes out and puts back: an optional picture's branch (left empty it is out, filled it is back in, whatever the file
+    // held, #484) and the stages the form switched. Set once, by the one function the stage check uses too.
+    bindModes(bound, app.inputs, values);
     for (const InputBinding &input : app.inputs) {
-        if (input.optional && isPictureRole(input)) {
-            // An optional picture left empty (nothing given and no default, or an empty one given) takes its branch out of the run;
-            // filled, it puts the branch back in, whatever the file held (#484).
-            const QJsonValue given = values.contains(input.key()) ? values.value(input.key()) : input.defaultValue;
-            const bool empty = isBlank(given);
-            (empty ? modes.off : modes.on) << switchedNodes(input);
-            if (empty)
-                continue;
-        }
+        // An optional picture left empty (nothing given and no default, or an empty one given) has no value to put in its targets.
+        if (isOptionalPicture(input) && isBlank(values.contains(input.key()) ? values.value(input.key()) : input.defaultValue))
+            continue;
         QJsonValue given = values.value(input.key(), QJsonValue::Undefined);
         // A switch's value is on or off, whichever words gave it, and its targets (a Switch's condition) take the same.
         if (isSwitch(input))
@@ -263,7 +251,6 @@ Result<Document> bindApp(const Document &document, const App &app, const QMap<QS
                 node != bound.graph.nodes.end() && pictureBoundInputs(node->type).contains(target.port))
                 node->inputs.remove(QStringLiteral("source"));
     }
-    setBypass(bound, modes);
     return bound;
 }
 

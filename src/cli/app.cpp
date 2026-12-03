@@ -386,7 +386,9 @@ Reply appInfo(const Command &command, Context &context) {
     const Result<Loaded> loaded = loadApp(command.positionals.at(0), context);
     if (!loaded)
         return Reply::failure(loaded.errors());
-    const ReadinessPlan plan = planFor(*loaded, loaded->document, context);
+    Document staged = loaded->document;
+    bindModes(staged, loaded->app.inputs, {}); // the app as it starts: its switches at their defaults, its optional pictures empty
+    const ReadinessPlan plan = planFor(*loaded, staged, context);
     const bool ready = isReady(plan);
     // A missing pack leaves its nodes unknown, so the block cannot be checked against them: say what is missing first.
     Errors warned; // the check's warnings (a switch not checked, a `bypass` list a format ignores)
@@ -440,7 +442,7 @@ Reply appInfo(const Command &command, Context &context) {
                      {"ready", ready}};
     PairedVerdict placement;
     if (!ready)
-        placement = pairedVerdict(plan, loaded->document, context, livePairedProbe());
+        placement = pairedVerdict(plan, staged, context, livePairedProbe());
     if (placement.runsOn()) {
         // Not here, but the paired helpers take it: Run goes there and the host checks the files (#395).
         const QString hosts = placement.hosts().join(QStringLiteral(", "));
@@ -532,11 +534,14 @@ Reply appRun(const Command &command, Context &context) {
     if (!values)
         return Reply::failure(values.errors());
 
-    // Ready before the block is checked: a missing pack leaves nodes the block names unknown.
-    const ReadinessPlan plan = planFor(*loaded, loaded->document, context);
+    // Ready before the block is checked: a missing pack leaves nodes the block names unknown. The copy the run will have, as far as its modes go (a
+    // stage the form switched off, a picture left empty): what a bypassed node holds is not needed.
+    Document staged = loaded->document;
+    bindModes(staged, loaded->app.inputs, *values);
+    const ReadinessPlan plan = planFor(*loaded, staged, context);
     const PairedProbe probe = keptPairedProbe(livePairedProbe(), std::chrono::minutes(1)); // one question to the hosts per command
     if (!isReady(plan))
-        if (const PairedVerdict placement = pairedVerdict(plan, loaded->document, context, probe); !placement.allowsRun())
+        if (const PairedVerdict placement = pairedVerdict(plan, staged, context, probe); !placement.allowsRun())
             return failure(refused(*loaded, plan, placement));
     if (const Errors invalid = app::checkApp(loaded->app, loaded->document, context.registry); hasErrors(invalid))
         return Reply::failure(invalid);

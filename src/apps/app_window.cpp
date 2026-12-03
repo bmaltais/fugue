@@ -118,6 +118,22 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
                 needs->refreshSoon(); // the answer may be "not there" or "not answering", which changes nothing the view signals
         });
     };
+    // The form decides which stages run, so what the app needs follows it: the plan, the banner and the Needs panel judge the shown app's copy with its
+    // switches and empty optional pictures applied (bindModes), and look again when one of them changes or another app's tab is shown.
+    workflows.setRunView([&view](const Document &document, const QString &tab) { return view.withModes(document, tab); });
+    const auto modesChanged = [&view, &workflows](const QString &key) {
+        if (view.decidesModes(key))
+            workflows.usesChanged(); // forgets the on-disk offers and reads what is missing again; the Needs panel follows the notice
+    };
+    QObject::connect(&view, &AppView::valueTyped, &workflows, modesChanged);
+    QObject::connect(&view, &AppView::valueChanged, &workflows, modesChanged);
+    const auto lastTab = std::make_shared<QString>();
+    QObject::connect(&view, &AppView::appChanged, &workflows, [&view, &workflows, lastTab] {
+        if (*lastTab != view.tab()) {
+            *lastTab = view.tab();
+            workflows.usesChanged();
+        }
+    });
     needs->setPlanSource([&view, &workflows, placement, decide] {
         if (!view.isApp() || !workflows.missingSomething()) {
             placement->key.clear();
@@ -144,7 +160,10 @@ void bindAppView(WindowView &window, AppView &view, Workflows &workflows, Canvas
     // The App view is the second destination of a choice (workflow/model_choice.h); it lives as long as the view does, and Workflows
     // forgets it as the view goes (at quit the view is destroyed first: nothing may reach it through the choice after that).
     const auto destination = std::make_shared<AppViewDestination>(view);
-    QObject::connect(&view, &QObject::destroyed, &workflows, [&workflows, destination] { workflows.setAppDestination(nullptr); });
+    QObject::connect(&view, &QObject::destroyed, &workflows, [&workflows, destination] {
+        workflows.setAppDestination(nullptr);
+        workflows.setRunView({}); // it reads the view
+    });
     workflows.setAppDestination(destination.get());
     QObject::connect(&view, &AppView::usesChanged, &workflows, &Workflows::usesChanged);
     QObject::connect(&workflows, &Workflows::usesApplied, needs, &NeedsModel::refreshSoon);

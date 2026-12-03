@@ -187,6 +187,11 @@ public:
     bool liveArmed() const { return m_liveTimer.isActive(); }
 
     bool isApp() const { return m_app.has_value(); }
+    // `document` (the tab's workflow) with the nodes the form decides taken out as a run would (bindModes): a stage whose switch is off, an optional picture left
+    // empty. What the plan, the banner and the Needs panel judge the models of. A tab that is not the shown app's, or no app: `document` as it is.
+    Document withModes(const Document &document, const QString &tab) const;
+    // Whether the key's value decides which nodes run (a switch, an optional picture): what the models the app needs follow.
+    bool decidesModes(const QString &key) const;
     // "No app yet" is shown: the tab is a plain graph and This app was pressed in the left bar (showNoApp), until the person goes to another
     // view of the tab; in a split, the active area is the App's and the workflow has none. Nothing opens by itself.
     bool noApp() const { return !m_app && (m_split ? m_areaApp : m_noAppTabs.contains(m_tab)); }

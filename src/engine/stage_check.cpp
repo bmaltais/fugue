@@ -15,25 +15,23 @@ namespace fugue {
 
 namespace {
 
-// The workflow as a run would have it with the switches named in `offKeys` off and the others on (their targets take true or false), and,
-// when `emptied`, every optional picture left empty (its branch bypassed, as bindApp does).
+// The workflow as a run would have it with the switches named in `offKeys` off and the others on (their targets take true or false), and every
+// optional picture filled (a stand-in file) or, when `emptied`, left empty. The modes come from bindModes, the function bindApp and bindAction
+// set theirs with, so what is checked is the copy a run gets: a picture the file saved as bypassed is Normal when it is filled.
 Document withScenario(const Document &document, const QList<InputBinding> &inputs, const QSet<QString> &offKeys, bool emptied) {
     Document copy = document;
     QMap<QString, QJsonValue> values;
-    for (const InputBinding &input : inputs)
+    for (const InputBinding &input : inputs) {
         if (isSwitch(input)) {
             const bool on = !offKeys.contains(input.key());
             values.insert(input.key(), on);
             if (!input.targets.isEmpty())
                 setInputValue(copy, input, on);
+        } else if (isOptionalPicture(input)) {
+            values.insert(input.key(), emptied ? QJsonValue(QString()) : QJsonValue(QStringLiteral("picture.png")));
         }
-    BypassModes modes;
-    addSwitches(modes, inputs, document, values);
-    if (emptied)
-        for (const InputBinding &input : inputs)
-            if (isOptionalPicture(input))
-                modes.off << switchedNodes(input);
-    setBypass(copy, modes);
+    }
+    bindModes(copy, inputs, values);
     return copy;
 }
 
@@ -65,10 +63,15 @@ struct Stage {
     bool contains(const QString &path) const { return listed.contains(path.section(QLatin1Char('/'), 0, 0)); }
 };
 
-// Whether a lazy input the stage's removal emptied is one its node asks for: a Switch asks for the side its condition chooses, any other
-// node for every lazy input (the default of NodeKernel::lazyInputs). A condition that is not a literal in the compiled node (it is linked to
-// another node) is not known, so either side may be asked: the check does not pass what it cannot judge.
+// Whether a lazy input the stage's removal emptied is one its node asks for, from the node's own lazy logic (NodeKernel::lazyInputs):
+//   - fugue/switch asks for the side its condition chooses; a condition that is not a literal in the compiled node (it is linked to another node)
+//     is not known, so either side may be asked: the check does not pass what it cannot judge;
+//   - fugue/route asks for its `value` always (it is lazy only so that it is never mapped over a list of conditions, 2.7);
+//   - these two are the lazy nodes the core has. Any other node with a lazy input (a pack's, which has no kernel to ask here) cannot be modelled,
+//     so it is taken to ask for every one of them: the check errs towards refusing, never towards a stage that starves a reader.
 bool asks(const CompiledNode &node, const QString &input) {
+    if (node.type == QLatin1String("fugue/route"))
+        return input == QLatin1String("value");
     if (node.type != QLatin1String("fugue/switch"))
         return true;
     const InputValue condition = node.inputs.value(QStringLiteral("condition"));
@@ -105,6 +108,7 @@ struct Problem {
     QString key;
     QString message;
     QString hint;
+    bool warning = false; // said, but it does not refuse the switch: what the check cannot judge
 };
 
 // What `now` (the workflow with some switches off) breaks that `reference` (the same with them on) does not. `head` opens each sentence:
@@ -177,10 +181,17 @@ QList<Problem> problemsOf(const Document &document, const Registry &registry, co
             const OutputSpec *output = sourceType ? sourceType->output(link.from.port) : nullptr;
             if (!output || output->role == QLatin1String("mask"))
                 continue;
+            // The role of a core node's (fugue/...) picture output is known (it has none); a pack node's output of the type image that declares none may be a mask
+            // all the same (a pack need not say), so there the check cannot tell and only warns.
+            const bool known = sourceType->id.startsWith(QLatin1String("fugue/"));
             problems << Problem{QStringLiteral("mask|%1|%2").arg(node.key(), link.input),
-                                QStringLiteral("%1: %2 would take its mask input \"%3\" from %4, which is a picture, not a mask, because the bypassed stage passes a picture on.")
-                                    .arg(head, named(document, registry, node.key()), link.input, named(document, registry, link.from.node)),
-                                QStringLiteral("List the nodes that make that mask too, or end the stage in a Switch chosen by the same switch.")};
+                                known ? QStringLiteral("%1: %2 would take its mask input \"%3\" from %4, which is a picture, not a mask, because the bypassed stage passes a picture on.")
+                                            .arg(head, named(document, registry, node.key()), link.input, named(document, registry, link.from.node))
+                                      : QStringLiteral("%1: %2 would take its mask input \"%3\" from %4, whose output does not say whether it is a mask (a pack node declares no `role`). This was not checked.")
+                                            .arg(head, named(document, registry, node.key()), link.input, named(document, registry, link.from.node)),
+                                known ? QStringLiteral("List the nodes that make that mask too, or end the stage in a Switch chosen by the same switch.")
+                                      : QStringLiteral("Have the pack declare `\"role\": \"mask\"` on its mask output, or check by hand that the stage leaves a mask there."),
+                                !known};
         }
     }
     // The run's own nodes: a link they had that is gone (the stage fed it, and an optional input does not make the node skip) leaves them with less.
@@ -311,6 +322,8 @@ QList<SwitchReport> checkSwitches(const BindingReader &reader, const QList<Input
                 continue;
             found << qMakePair(problem.key, scenario);
             Error error = reader.invalid(problem.message, problem.hint);
+            if (problem.warning)
+                error.severity = Error::Severity::Warning;
             reports[scenario.off.first()].errors << error;
         }
         if (scenario.off.size() == 1 && !scenario.emptied && problems.isEmpty() && now.ok())

@@ -132,9 +132,16 @@ Document withValues(const ActionEntry &entry, const QJsonObject &values) {
     Document document = entry.document;
     if (!entry.action)
         return document;
+    // The stages the values switch off are bypassed, as bindAction does: a stage that is off needs none of its models.
+    QMap<QString, QJsonValue> byKey;
+    for (auto it = values.begin(); it != values.end(); ++it)
+        byKey.insert(it.key(), it.value());
+    bindModes(document, entry.action->inputs, byKey);
     for (const ActionInput &input : entry.action->inputs) {
         // What a run would use: the given value, else the block's default (else the file's own, which stays).
-        const QJsonValue value = values.contains(input.key()) ? values.value(input.key()) : input.defaultValue;
+        QJsonValue value = values.contains(input.key()) ? values.value(input.key()) : input.defaultValue;
+        if (isSwitch(input))
+            value = switchIsOn(input, entry.document, value); // on or off, whichever words gave it, as bindAction puts it in the targets
         if (input.choiceValues || !inPopover(input) || value.isUndefined())
             continue;
         for (const PortRef &target : input.targets)
