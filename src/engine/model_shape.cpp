@@ -534,6 +534,9 @@ ModelShape shapeOf(const Header &header) {
         if (ling) {
             shape.textKind = TextKind::Llm;
             shape.llmFamily = QStringLiteral("ling");
+            // The two tensors the engine itself looks for (conditioner, MingImageTE's has_vision).
+            shape.visionTower = hasTensor(shapes, QStringLiteral("vision.patch_embed.proj.weight")) &&
+                                hasTensor(shapes, QStringLiteral("linear_proj.0.weight"));
             if (const std::optional<QList<qint64>> out = tensor(shapes, {QStringLiteral("proj_out.weight")}); out && out->size() == 2 && out->at(0) > 0)
                 shape.hiddenSize = int(out->at(0));
         } else if (arch.startsWith("t5") || hasTensor(shapes, QStringLiteral("encoder.block.")))

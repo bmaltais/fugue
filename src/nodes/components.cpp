@@ -1101,10 +1101,17 @@ class TextEncodeKernel : public StageKernel {
 public:
     TextEncodeKernel() : StageKernel(QStringLiteral("text.encode")) {}
 
-    // Under validate: a prompt naming a reference that is not linked ("Picture 3" with two linked) is a warning before the run, on
-    // References. Only when the prompt is written here and the number of references is known (a list output upstream gives a count
-    // the check cannot tell).
+    // Under validate: what Ming-Image cannot do with the references (checkMingReferences), and a prompt naming a reference that is
+    // not linked ("Picture 3" with two linked), a warning on References. The latter only when the prompt is written here and the
+    // number of references is known (a list output upstream gives a count the check cannot tell).
     Errors check(const NodeContext &context) const override {
+        Errors found = checkMingReferences(context);
+        found.append(checkPictureNames(context));
+        return found;
+    }
+
+private:
+    static Errors checkPictureNames(const NodeContext &context) {
         const QString references = QStringLiteral("references");
         const InputSpec *spec = context.type ? context.type->input(references) : nullptr;
         const Value prompt = context.input(QStringLiteral("prompt"));
@@ -1130,6 +1137,54 @@ public:
         warning.hint = QStringLiteral("Link a picture for each one the prompt names into References, in its order.");
         return {warning};
     }
+
+    // Ming-Image reads a reference twice: its text encoder's vision tower sees it, and the diffusion model gets it as a latent of
+    // the output's size. An encoder file without the tower is an error; the inputs that size or lay out a reference for other
+    // models are a warning, never silently dropped. Nothing when a file is not on this machine (the engine then says it).
+    static Errors checkMingReferences(const NodeContext &context) {
+        const QString references = QStringLiteral("references");
+        if (!context.linkedInputs.contains(references) && context.input(references).items().isEmpty())
+            return {};
+        const QJsonObject derived = derivedOf(context.input(QStringLiteral("model")).json().toObject());
+        if (!derived.contains(QStringLiteral("base")) || !derived.contains(QStringLiteral("text_encoder")))
+            return {};
+        std::optional<ModelLibrary> own;
+        const ModelLibrary &library = context.library ? *context.library : own.emplace(ModelLibrary::current(context.registry));
+        const auto shapeOfPart = [&](const QString &part) {
+            const Result<QString> found =
+                library.resolve(derived.value(part).toObject(), *context.hashes, ModelLibrary::Hashing::RememberedOnly);
+            return found ? ModelShapes::shared().of(found.value()) : std::nullopt;
+        };
+        const std::optional<ModelShape> diffusion = shapeOfPart(QStringLiteral("base"));
+        if (!diffusion || diffusion->llmFamily != QLatin1String("ling"))
+            return {};
+        Errors found;
+        if (const std::optional<ModelShape> encoder = shapeOfPart(QStringLiteral("text_encoder"));
+            encoder && encoder->llmFamily == QLatin1String("ling") && !encoder->visionTower)
+            found.append(makeInputError(
+                QStringLiteral("model_mismatch"), references,
+                QStringLiteral("Ming-Image looks at reference pictures with its text encoder's vision tower, and %1 has none.")
+                    .arg(derived.value(QStringLiteral("text_encoder")).toObject().value(QStringLiteral("name")).toString()),
+                QStringLiteral("Pick a Ming-Image text encoder file that holds the vision tower in Load Models, or unlink References.")));
+        const auto unused = [&](const QString &input, const QString &plain, const QString &message) {
+            const Value value = context.input(input);
+            if (value.isEmpty() || value.text() == plain)
+                return;
+            Error warning;
+            warning.code = QStringLiteral("input_ignored");
+            warning.severity = Error::Severity::Warning;
+            warning.input = input;
+            warning.message = message;
+            warning.hint = QStringLiteral("Set it back to %1.").arg(plain);
+            found.append(warning);
+        };
+        unused(QStringLiteral("reference_size"), QStringLiteral("auto"),
+               QStringLiteral("Ming-Image does not use Reference size: each reference is fitted to the output's size."));
+        unused(QStringLiteral("edit_format"), QStringLiteral("default"), QStringLiteral("Ming-Image does not use Edit format."));
+        return found;
+    }
+
+public:
     // One job, whose stage file is the node's output as the helper wrote it: it may stay on the host (#735).
     bool keepsOnHost() const override { return true; }
     bool linkable() const override { return true; } // sent before the jobs it reads have ended (#735 step 3)
@@ -1138,6 +1193,9 @@ public:
         const Result<ModelFiles> files = modelInput(context, selection);
         if (!files)
             return files.errors();
+        for (const Error &error : checkMingReferences(context))
+            if (error.severity == Error::Severity::Error)
+                return Errors{error};
         QJsonObject params{{"prompt", context.input(QStringLiteral("prompt")).text()},
                            {"negative_prompt", context.input(QStringLiteral("negative_prompt")).text()},
                            {"sample.guidance.txt_cfg", kGuidanceThatMakesTheNegativeSet}};

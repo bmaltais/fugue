@@ -58,8 +58,8 @@ checkdepends=(
   'jq'
   'noto-fonts'
 )
-# Fugue's fork, a commit on its `fugue` branch: upstream 5fdf590 merged in, plus Fugue's engine commits.
-_sdcpp=f39304833ea707dcd7cc43a00260f2eb47d4b179
+# Fugue's fork, a commit on its `ming-refs` branch: upstream 5fdf590 merged in, Fugue's engine commits, Ming-Image references.
+_sdcpp=7b9e178a2b7722772180c54db9d4d8e983704f6c
 _ggml=a30080c041b263044264b4dac3d043b3cdf6653b
 _cutlass=ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e
 _src=${FUGUE_SRC:+file://$FUGUE_SRC}
@@ -73,7 +73,7 @@ source=("$pkgbase::git+$_src${FUGUE_REF:+#$FUGUE_REF}"
 sha256sums=('SKIP'
             'SKIP'
             'SKIP'
-            'edabadb5b69ff4452a72a367dd85a35d9ca444a889d1f3a6b82d0ff0f8f7876a'
+            '8af31e8acbb0030af3b0bb10bdf17fb7eb50cb117b7d6a8f93eb4ca032b57ac9'
             '1202332d90611bad7ae695ae53dbf7b5514ee255ad39446a56f13cbdb89dc630'
             '36429479df2ab1cd1c7981c2d34e786106326ccfefc8846f902f76151a65e112')
 
