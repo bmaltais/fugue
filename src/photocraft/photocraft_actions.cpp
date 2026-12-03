@@ -74,8 +74,6 @@ constexpr ChoiceWords kChoices[] = {
     {"scale", "4x", QT_TRANSLATE_NOOP("PhotoCraft", "4×"), QT_TRANSLATE_NOOP("PhotoCraft", "4×")},
     {"method", "fast", QT_TRANSLATE_NOOP("PhotoCraft", "Fast"), QT_TRANSLATE_NOOP("PhotoCraft", "fast")},
     {"method", "best", QT_TRANSLATE_NOOP("PhotoCraft", "Best detail"), QT_TRANSLATE_NOOP("PhotoCraft", "best detail")},
-    {"method", "klein", QT_TRANSLATE_NOOP("PhotoCraft", "Klein"), QT_TRANSLATE_NOOP("PhotoCraft", "Klein")}, // Remove's: the edit model alone
-    {"method", "lama", QT_TRANSLATE_NOOP("PhotoCraft", "LaMa"), QT_TRANSLATE_NOOP("PhotoCraft", "LaMa")},  // and LaMa first, then the edit model: hard removals
     {"size", "square", QT_TRANSLATE_NOOP("PhotoCraft", "Square"), QT_TRANSLATE_NOOP("PhotoCraft", "square")},
     {"size", "landscape", QT_TRANSLATE_NOOP("PhotoCraft", "Landscape"), QT_TRANSLATE_NOOP("PhotoCraft", "landscape")},
     {"size", "portrait", QT_TRANSLATE_NOOP("PhotoCraft", "Portrait"), QT_TRANSLATE_NOOP("PhotoCraft", "portrait")},

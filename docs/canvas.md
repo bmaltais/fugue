@@ -595,10 +595,8 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   0.9 restyles). The prompt is optional: left empty it asks to refine the details. The strength is the action's Advanced
   input, offered as **Light** (0.55), **Default** (0.7) or **Restyle** (0.9).
 - **Remove** takes out what is selected and fills it from its surroundings: no prompt, a fixed instruction, the selection
-  blurred into the surroundings first and at least 128 px of them in view. **Remove with LaMa** (template `remove-lama`, the
-  action menu lists it beside Remove) is for hard removals: a LaMa pack ([Remove Object](../examples/packs/io.github.bmaltais.fugue-remove-object),
-  big-lama: code and weights Apache-2.0) does that first fill and the same Klein pass polishes it. It needs the pack (the bar offers to install it
-  and asks first) and a 208 MB LaMa model, which the bar offers to download. It has Remove's inputs. The PhotoCraft panel offers the two as Remove's **Method**, Klein or LaMa.
+  blurred into the surroundings first and at least 128 px of them in view. For hard removals a LaMa pack
+  ([Remove Object](../examples/packs/io.github.bmaltais.fugue-remove-object)) can do that first fill.
 - **Generative fill with no prompt** fills the selection from its surroundings: its fallback instruction (Remove's) is the wrapper's text in place of the wrapper that fits an object inside the selection around your words. The router gives it Remove's room (at least 128 px of surroundings in view), and `fugue canvas act generative-fill` does the same with no `--prompt`. Its Advanced **Strength** (0.05 to 1, the sampler's noise level; 1, the default, redraws the area in full, lower keeps more of what is under it) works as before, with or without words.
 - **Expand** grows the canvas, then continues the picture into the new border. It needs no selection: the bar shows a
   **Grow the canvas** row: how the canvas grows, **One side** (Left, Right, Top or Bottom, and how much, 25% or 50% of the

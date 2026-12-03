@@ -106,11 +106,10 @@ private slots:
         QTRY_COMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
         QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate")); // the task bar's word, whichever the action
         form(true, true, {});
-        // Remove: no prompt, the seed and its method (Klein or LaMa); it needs a selection too.
+        // Remove: no prompt and the seed; it needs a selection too.
         pick("remove");
         QTRY_VERIFY(find(window, "photoCraftAction-remove") && panel.action() == QStringLiteral("remove"));
-        form(false, true, {"method"});
-        QVERIFY(find(window, "photoCraftInput-method-klein") && find(window, "photoCraftInput-method-lama"));
+        form(false, true, {});
         QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
         // Expand: no prompt, the seed, a side and an amount; no selection needed, so Generate is ready with none.
         pick("expand");

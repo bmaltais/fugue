@@ -1490,6 +1490,14 @@ wait
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run expand --input ratio=none --input side=right --input amount=25% --json ")), qPrintable(m_scene->started("run").last()));
+        // Its prompt is optional: the field says so, nothing blocks without words, and words given are sent.
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QCOMPARE(panel.promptLabel(), QStringLiteral("Describe it (optional)"));
+        QVERIFY(panel.blocker().isEmpty());
+        panel.setPrompt(QStringLiteral("a sandy beach"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run expand --prompt a sandy beach --input ratio=none")), qPrintable(m_scene->started("run").last()));
     }
 
     void createRunsWithNoSelectionAsANewImageOrALayerAndSaysWhichInItsResult() {
@@ -1775,10 +1783,9 @@ wait
         QCOMPARE(panel.variationsMax(), 4);
         QVERIFY(panel.blocker().isEmpty()); // nothing needs words
         QCOMPARE(panel.promptLabel(), QStringLiteral("What to put in the selection, or leave empty"));
-        panel.selectAction(QStringLiteral("remove")); // no prompt, a seed, its method and the margin
+        panel.selectAction(QStringLiteral("remove")); // no prompt, a seed and the margin
         QVERIFY(!panel.showsPrompt() && panel.showsSeed());
-        QCOMPARE(inputNames(), (QStringList{"method", "repaint_margin"}));
-        QVERIFY(!panel.inputs().at(0).toMap().value("numeric").toBool() && !panel.inputs().at(0).toMap().value("advanced").toBool()); // the method is an everyday choice
+        QCOMPARE(inputNames(), (QStringList{"repaint_margin"}));
         QVERIFY(!panel.showsVariations()); // Remove's row has no count
         QVERIFY(panel.canGenerate());
         panel.selectAction(QStringLiteral("expand"));
@@ -1820,13 +1827,13 @@ wait
         const auto done = [](const QString &extra) { return QStringLiteral(R"({"event": "done", %1 "seconds": {"out": 1, "fugue": 2, "back": 0.5}})").arg(extra) + "\n"; };
         // Remove: no prompt of its own, and a fixed seed.
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
-        QVERIFY2(line.startsWith(QStringLiteral("run remove --input method=klein --json ")), qPrintable(line)); // no prompt: none is sent
+        QVERIFY2(line.startsWith(QStringLiteral("run remove --json ")), qPrintable(line)); // no prompt: none is sent
         QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.5 s").arg(isolated(QStringLiteral("Removed"))));
         panel.setPrompt(QStringLiteral("a clean wall"));
         panel.setSeedMode(QStringLiteral("fixed"));
         panel.setSeedText(QStringLiteral("77"));
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
-        QVERIFY2(line.startsWith(QStringLiteral("run remove --seed 77 --input method=klein --json ")), qPrintable(line)); // no prompt although one was typed
+        QVERIFY2(line.startsWith(QStringLiteral("run remove --seed 77 --json ")), qPrintable(line)); // no prompt although one was typed
         // Expand: no prompt, the seed it takes, one --input for each choice, and its result in words of what was asked.
         runOnce(QStringLiteral("expand"), done(R"("layer": null, "document": null,)"));
         QVERIFY2(line.startsWith(QStringLiteral("run expand --seed 77 --input side=right --input amount=25% --json ")), qPrintable(line)); // no prompt although one was typed
@@ -1920,48 +1927,6 @@ wait
         QCOMPARE(panel.modelsText(), models.reason);
         QCOMPARE(panel.blocker(), QStringLiteral("Remove background cannot run.")); // not the same words twice: the models line says why
         QVERIFY(!panel.canGenerate());
-    }
-
-    // Remove's method (#847, OpenFill's removal model): Klein, the edit model alone, or LaMa (fills first, then Klein polishes); LaMa is a pack, so a pack
-    // that is missing is said in words and keeps Generate off, and the run says which method it asked for.
-    void theMethodOfRemoveChoosesItsFugueActionItsModelsAndItsPackWords() {
-        PhotoCraftPanel panel;
-        tune(panel);
-        QStringList asked;
-        ModelsReadiness models;
-        models.kind = ModelsReadiness::Kind::Ready;
-        panel.setReadiness([&](const QString &action) { asked << action; return models; }, [](const QString &) {});
-        panel.refresh();
-        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
-        panel.selectAction(QStringLiteral("remove"));
-        QCOMPARE(asked.last(), QStringLiteral("remove")); // Klein is the default
-        const QVariantMap method = panel.inputs().at(0).toMap();
-        QCOMPARE(method.value("label").toString(), QStringLiteral("Method"));
-        QCOMPARE(method.value("current").toString(), QStringLiteral("klein"));
-        QCOMPARE(method.value("options").toList().at(0).toMap().value("text").toString(), QStringLiteral("Klein"));
-        QCOMPARE(method.value("options").toList().at(1).toMap().value("text").toString(), QStringLiteral("LaMa"));
-        QCOMPARE(panel.inputs().at(1).toMap().value("name").toString(), QStringLiteral("repaint_margin")); // still there beside the method
-        models.kind = ModelsReadiness::Kind::Broken;
-        models.reason = QStringLiteral("Needs the Remove Object pack. Install it in Settings > Packs.");
-        panel.setInput(QStringLiteral("method"), QStringLiteral("lama"));
-        QCOMPARE(asked.last(), QStringLiteral("remove-lama")); // the LaMa action's pack and models are the ones to have
-        QCOMPARE(panel.modelsKind(), QStringLiteral("broken"));
-        QCOMPARE(panel.modelsText(), models.reason);
-        QVERIFY(!panel.canGenerate());
-        QCOMPARE(panel.blocker(), QStringLiteral("Remove cannot run.")); // the models line says why
-        models.kind = ModelsReadiness::Kind::Ready;
-        panel.readinessChanged();
-        QVERIFY(panel.canGenerate());
-        m_scene->write(QStringLiteral("remove.script"), QStringLiteral(R"({"event": "done", "layer": "Remove", "seconds": {"out": 1, "fugue": 2, "back": 0.5}})") + "\n");
-        QVERIFY(panel.generate());
-        SOON_VERIFY(!panel.resultKind().isEmpty());
-        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run remove --input method=lama --json ")), qPrintable(m_scene->started("run").last()));
-        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
-        panel.setInput(QStringLiteral("method"), QStringLiteral("klein")); // back: Klein's own models
-        QCOMPARE(asked.last(), QStringLiteral("remove"));
-        QVERIFY(panel.generate());
-        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
-        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run remove --input method=klein --json ")), qPrintable(m_scene->started("run").last()));
     }
 
     // Fill with no words (#847, OpenFill's empty prompt): allowed, nothing is sent as a prompt (Fugue then fills from the surroundings), the field says so.
