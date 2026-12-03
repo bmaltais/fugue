@@ -344,7 +344,7 @@ ColumnLayout {
                 required property var modelData
                 required property int index
                 readonly property bool cloud: modelData.cloud === true
-                readonly property string keyUrl: modelData.keyUrl ?? ""
+                readonly property string keyUrl: WebLink.address(modelData.keyUrl ?? "") // only a plain web address, in its encoded form; else empty, and no "Get a key"
                 readonly property bool advancedShown: page.advancedOpen[modelData.name] === true
                 readonly property bool runpod: modelData.runpod === true // RunPodRows lays out all of its settings, ending in Start
                 readonly property bool ssh: modelData.ssh === true // an ssh host: a destination instead of an address, no key, and a Test
@@ -567,7 +567,7 @@ ColumnLayout {
                         visible: row.keyUrl !== ""
                         text: qsTr("Get a key")
                         tip: row.keyUrl
-                        onTapped: Qt.openUrlExternally(row.keyUrl)
+                        onTapped: WebLink.open(row.keyUrl)
                     }
                 }
                 // RunPod: GPUs, volume, limits, Advanced, then Start and the pod as it runs (RunPodRows.qml).

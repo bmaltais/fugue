@@ -1618,6 +1618,8 @@ private slots:
         QCOMPARE(canvas_test::item(app.window->contentItem(), "downloadAskLicense")->property("text").toString(),
                  QString("CC-BY-NC-SA-4.0, not for commercial use"));
         QCOMPARE(canvas_test::item(app.window->contentItem(), "downloadAskHost")->property("text").toString(), QString("127.0.0.1"));
+        // No license address in the catalog entry: no "Read the license" button (an address that is not a plain web address is never offered).
+        QVERIFY(!canvas_test::item(app.window->contentItem(), "downloadAskLicenseLink")->isVisible());
         QCOMPARE(requests, 0);
         QMetaObject::invokeMethod(canvas_test::item(app.window->contentItem(), "downloadAskCancel"), "clicked");
         QTRY_VERIFY(!app.popup("downloadAsk"));

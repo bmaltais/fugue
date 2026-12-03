@@ -232,7 +232,7 @@ Item {
                     ]
                     onPicked: v => {
                         if (v === "large") stage.openLarge()
-                        else if (v === "folder") Qt.openUrlExternally(String(stage.pick.full).replace(/\/[^/]*$/, "/"))
+                        else if (v === "folder") Qt.openUrlExternally(String(stage.pick.full).replace(/\/[^/]*$/, "/")) // lint:local-path
                         else if (v === "input") stage.notice = stage.appView.useResultAsInput(stage.appView.imageKey(), stage.pick.full)
                         else if (v === "compare") stage.toggleCompare()
                     }

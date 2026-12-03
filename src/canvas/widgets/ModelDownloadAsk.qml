@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Fugue
 import ".."
 import "../../kit"
 
@@ -69,9 +70,13 @@ Question {
                 objectName: "downloadAskLicenseLink"
                 dialogRole: "extra"
                 flat: true
-                visible: ask.info.licenseUrl !== ""
+                // The catalog is community-contributed: only a plain web address is offered, and the tip shows what opens.
+                visible: WebLink.isWeb(ask.info.licenseUrl)
                 text: qsTr("Read the license")
-                onClicked: Qt.openUrlExternally(ask.info.licenseUrl)
+                ToolTip.visible: hovered
+                ToolTip.delay: ask.look.tooltipDelay
+                ToolTip.text: qsTr("Open %1 in the browser").arg(WebLink.address(ask.info.licenseUrl))
+                onClicked: WebLink.open(ask.info.licenseUrl)
             }
             ThemedButton { objectName: "downloadAskCancel"; dialogRole: "cancel"; text: qsTr("Cancel"); onClicked: ask.close() }
             ThemedButton {
