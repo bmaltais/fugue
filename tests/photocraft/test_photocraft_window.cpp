@@ -179,6 +179,66 @@ private slots:
         QCOMPARE(textOf(window, "photoCraftInputMenuButton-ratio"), QStringLiteral("16:9"));
     }
 
+    // The Model of Fill sits under the Advanced fold: a button with what is chosen that opens Fugue's list (the action's own, the files here, the
+    // catalog's not yet here), a choice in it is the panel's, and Model library… opens Fugue's own library in a window of its own.
+    void theModelIsChosenUnderAdvancedAndTheModelLibraryOpens() {
+        QTemporaryDir scene;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        write(scene.filePath("actions.json"), R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "result": "layer",
+             "inputs": [{"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]},
+            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}])");
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setBundledFolder({});
+        int listed = 0;
+        panel.setModelChoices([&listed](const QString &) {
+            ++listed;
+            return QVariantList{QVariantMap{{"value", ""}, {"title", "flux-2-klein-4b-fp8"}, {"size", 4070624520LL}, {"here", true}, {"own", true}},
+                                QVariantMap{{"value", "flux-2-klein-4b-Q4_K_M.gguf"}, {"title", "flux-2-klein-4b-Q4_K_M"}, {"size", 2500000000LL}, {"here", true}, {"own", false}},
+                                QVariantMap{{"value", "flux-2-klein-4b-Q8_0.gguf"}, {"title", "FLUX.2 Klein 4B (Q8_0)"}, {"size", 4300644928LL}, {"here", false}, {"own", false}}};
+        });
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QTRY_VERIFY(find(window, "photoCraftAdvanced")); // the Model alone is enough for the fold
+        QVERIFY(!find(window, "photoCraftModelButton") && !find(window, "photoCraftModelLibrary"));
+        tap(window, find(window, "photoCraftAdvanced"));
+        QTRY_VERIFY(find(window, "photoCraftModelButton"));
+        QCOMPARE(textOf(window, "photoCraftModelButton"), QStringLiteral("flux-2-klein-4b-fp8 (default)"));
+        QVERIFY(find(window, "photoCraftModelLibrary"));
+        // Its list: the own model, the file that is here, then what is not on this computer under its heading.
+        tap(window, find(window, "photoCraftModelButton"));
+        QObject *menu = nullptr;
+        QTRY_VERIFY((menu = window->findChild<QObject *>("photoCraftModelMenu")) && menu->property("opened").toBool());
+        const QVariantList entries = menu->property("entries").toList();
+        QStringList texts;
+        for (const QVariant &entry : entries)
+            texts << entry.toMap().value("text").toString();
+        QCOMPARE(texts, (QStringList{"flux-2-klein-4b-fp8 (default)", "flux-2-klein-4b-Q4_K_M", "Not on this computer", "FLUX.2 Klein 4B (Q8_0)"}));
+        QCOMPARE(entries.at(3).toMap().value("detail").toString(), QStringLiteral("Download, 4.3 GB"));
+        QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, 1));
+        QTRY_COMPARE(panel.modelInput().value("value").toString(), QStringLiteral("flux-2-klein-4b-Q4_K_M.gguf"));
+        QTRY_COMPARE(textOf(window, "photoCraftModelButton"), QStringLiteral("flux-2-klein-4b-Q4_K_M"));
+        // Model library… is Fugue's own, in a window of its own that the panel keeps and raises.
+        QVERIFY(!window->findChild<QObject *>("photoCraftModelLibraryWindow"));
+        tap(window, find(window, "photoCraftModelLibrary"));
+        QObject *library = nullptr;
+        QTRY_VERIFY((library = window->findChild<QObject *>("photoCraftModelLibraryWindow")) && library->property("visible").toBool());
+        QCOMPARE(library->property("title").toString(), QStringLiteral("Fugue Model library"));
+        QVERIFY(library->findChild<QObject *>("modelLibrarySearch"));
+        // An action with no Model has neither the row nor the button (and no fold of its own).
+        tap(window, find(window, "photoCraftAction-cutout"));
+        QTRY_VERIFY(!find(window, "photoCraftModelButton") && !find(window, "photoCraftModelLibrary"));
+        QVERIFY(!find(window, "photoCraftAdvanced"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void variationsAreChosenInTheWindow() {
         QTemporaryDir scene;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
@@ -344,7 +404,7 @@ private slots:
         ModelsReadiness models;
         models.kind = ModelsReadiness::Kind::Ready;
         int fetched = 0;
-        panel.setReadiness([&models](const QString &) { return models; }, [&fetched](const QString &) { ++fetched; });
+        panel.setReadiness([&models](const QString &, const QString &) { return models; }, [&fetched](const QString &, const QString &) { ++fetched; });
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
         app.photoCraft = &panel;
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");

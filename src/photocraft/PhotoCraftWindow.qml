@@ -86,6 +86,48 @@ ApplicationWindow {
             onClosed: destroy()
         }
     }
+    // The Model of the chosen action (Fill, Expand, Create), under the Advanced fold: what the panel says of it, and the list it opens (Fugue's).
+    readonly property var modelInput: win.panel ? win.panel.modelInput : ({})
+    readonly property bool hasModel: win.modelInput.name !== undefined
+    function sizeText(bytes) {
+        const gb = bytes / 1e9
+        return gb >= 1 ? qsTr("%1 GB").arg(gb.toFixed(1)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
+    }
+    // The Model's list: the action's own and the files that are here, then what Fugue's catalog has of the same family that is not here yet (choosing
+    // one is the choice, and the models line above says what it needs, with Get ready: nothing is fetched until then). The folders are read again first.
+    function openModelMenu(button) {
+        win.panel.readinessChanged()
+        const rows = win.panel.modelChoices()
+        const entries = []
+        for (const row of rows.filter(r => r.here || r.own))
+            entries.push({text: row.own ? qsTr("%1 (default)").arg(row.title) : row.title, detail: row.detail, value: row.value, checked: row.checked})
+        const more = rows.filter(r => !r.here && !r.own)
+        if (more.length > 0)
+            entries.push({text: qsTr("Not on this computer"), heading: true, enabled: false})
+        for (const row of more)
+            entries.push({text: row.title, detail: row.detail, note: row.note, value: row.value, checked: row.checked})
+        const at = button.mapToItem(Overlay.overlay, 0, button.height)
+        const menu = listComponent.createObject(win, {wantX: at.x, wantY: at.y, anchorWidth: button.width, anchorHeight: button.height, entries: entries,
+                                                      searchable: entries.length >= 10}) as WidgetMenu
+        menu.objectName = "photoCraftModelMenu"
+        menu.picked.connect(value => win.panel.setInput(win.modelInput.name, value))
+        menu.open()
+    }
+    // Fugue's own Model library, in a window of its own (made the first time, then raised).
+    property Window modelLibraryWindow: null
+    function openModelLibrary() {
+        if (!win.modelLibraryWindow) {
+            const made = modelLibraryComponent.createObject(win) as Window
+            made.transientParent = win
+            win.modelLibraryWindow = made
+        }
+        win.modelLibraryWindow.show()
+        win.modelLibraryWindow.requestActivate() // a window already shown comes forward; raise() is not offered everywhere (Wayland)
+    }
+    Component {
+        id: modelLibraryComponent
+        ModelLibraryWindow {}
+    }
     property bool advancedOpen: false // closed at first, and again each time the window opens
     // The strip of the variations that wait for a choice: rebuilt when what it lists changes (a pick moves the mark).
     readonly property string variationRowsKey: win.panel ? JSON.stringify(win.panel.variationRows) : "[]"
@@ -395,7 +437,7 @@ ApplicationWindow {
                 ViewButton {
                     objectName: "photoCraftAdvanced"
                     look: win.look
-                    visible: win.advancedRows.length > 0
+                    visible: win.advancedRows.length > 0 || win.hasModel
                     flat: true
                     compact: true
                     Layout.alignment: Qt.AlignLeft
@@ -441,6 +483,44 @@ ApplicationWindow {
                             onMoved: v => win.panel.setInput(advanced.modelData.name, String(Math.round(v)))
                         }
                     }
+                }
+                // The Model of an action that runs a diffusion model (Fill, Expand, Create): a list from Fugue, which files fit it and which it can download.
+                RowLayout {
+                    objectName: "photoCraftModelRow"
+                    Layout.fillWidth: true
+                    visible: win.advancedOpen && win.hasModel
+                    spacing: 2 * win.u
+                    Text {
+                        horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                        Layout.preferredWidth: win.labelWidth
+                        text: win.modelInput.label ?? ""
+                        color: win.look.label
+                        font.pixelSize: win.look.labelSize
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    ViewButton {
+                        objectName: "photoCraftModelButton"
+                        Layout.fillWidth: true
+                        look: win.look
+                        text: win.modelInput.text ?? ""
+                        trailingGlyph: "chevron-down"
+                        enabled: !win.busy
+                        tip: qsTr("Choose the model this action runs")
+                        onTapped: win.openModelMenu(this)
+                    }
+                }
+                ViewButton {
+                    objectName: "photoCraftModelLibrary"
+                    look: win.look
+                    visible: win.advancedOpen && win.hasModel
+                    flat: true
+                    compact: true
+                    Layout.alignment: Qt.AlignLeft
+                    glyph: "folder"
+                    text: qsTr("Model library…")
+                    tip: qsTr("Open Fugue's Model library")
+                    onTapped: win.openModelLibrary()
                 }
             }
 

@@ -61,8 +61,10 @@ struct ModelsReadiness {
     bool canFetch = false; // there is something Get ready can download
 };
 
-// The models of the Fugue action `action` as the Canvas task bar asks for them (CanvasActions::actions(), downloading(), downloadLicense()).
-ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action);
+// The models of the Fugue action `action` as the Canvas task bar asks for them (CanvasActions::actions(), downloading(), downloadLicense()). With
+// `model` (a file's name from CanvasActions::modelChoices) the action as it runs with that file for its own model: a file that is here needs
+// nothing, one only the catalog has is the download, with its size and licence.
+ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action, const QString &model = {});
 
 class PhotoCraftPanel : public QObject {
     Q_OBJECT
@@ -84,6 +86,9 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(bool showsSeed READ showsSeed NOTIFY changed)
     Q_PROPERTY(QString scopeHint READ scopeHint NOTIFY changed) // where an action that makes a selection looks; empty for any other
     Q_PROPERTY(QVariantList inputs READ inputs NOTIFY changed)
+    // The Model of the chosen action, when its row has a model input (Fill, Expand, Create): {name, label, value (the file's name, "" the action's own),
+    // text (what the chooser says), own}. Empty for any other action. `modelChoices()` lists what it can be.
+    Q_PROPERTY(QVariantMap modelInput READ modelInput NOTIFY changed)
     // How many variations one Generate makes: only for an action whose row takes a count (`showsVariations`), 1 to `variationsMax`, 1 at first.
     Q_PROPERTY(bool showsVariations READ showsVariations NOTIFY changed)
     Q_PROPERTY(int variationsMax READ variationsMax NOTIFY changed)
@@ -154,7 +159,11 @@ public:
     void setOpener(std::function<void(const QUrl &)> opener) { m_opener = std::move(opener); }
     // The models of an action (a Fugue action's id): `read` says whether they are here, `fetch` downloads what is missing. Without them nothing
     // blocks. They are first read when the panel becomes active.
-    void setReadiness(std::function<ModelsReadiness(const QString &)> read, std::function<void(const QString &)> fetch);
+    // The second argument is the file chosen for the action's Model, "" for its own.
+    void setReadiness(std::function<ModelsReadiness(const QString &, const QString &)> read, std::function<void(const QString &, const QString &)> fetch);
+    // The models the Model chooser offers for a Fugue action (CanvasActions::modelChoices): [{value, title, size, here, own, note, id}]. Without it no
+    // chooser lists anything.
+    void setModelChoices(std::function<QVariantList(const QString &)> list) { m_listModels = std::move(list); }
     // The prompt history is the Canvas task bar's own (CanvasActions::history and remember: per Fugue action, newest first, 200 of them, in canvas-prompts.json), so
     // what is typed here is there too and the other way round. Without it Up and Down do nothing.
     void setHistory(std::function<QStringList(const QString &)> read, std::function<void(const QString &, const QString &)> remember);
@@ -181,6 +190,10 @@ public:
     bool showsSeed() const;
     QString scopeHint() const;
     QVariantList inputs() const;
+    QVariantMap modelInput() const;
+    // What the Model chooser lists, from Fugue (`setModelChoices`): {value, title, detail (size, and that it is not here), note (the licence of one to
+    // download), here, own, checked}, the action's own first, the files that are here, then the ones to download. Empty without a model input.
+    Q_INVOKABLE QVariantList modelChoices() const;
     bool showsVariations() const;
     int variationsMax() const;
     int variationCount() const;
@@ -222,7 +235,8 @@ public:
     Q_INVOKABLE void cancel();
     // Another action, by the companion's name (not while a run goes, and only one the list shows); kept for the next time the panel opens.
     Q_INVOKABLE void selectAction(const QString &name);
-    // A choice of one input of the chosen action (a value it lists, or a whole number in range for a numeric input); kept while the panel is open.
+    // A choice of one input of the chosen action (a value it lists, a whole number in range for a numeric input, or for the Model a file's name from
+    // `modelChoices()`, "" the action's own); kept while the panel is open.
     Q_INVOKABLE void setInput(const QString &name, const QString &value);
     // How many variations the next Generate makes (kept while the panel is open; clamped to the chosen row's most).
     Q_INVOKABLE void setVariationCount(int count);
@@ -273,6 +287,9 @@ private:
     // The Fugue action that runs now: the chosen method's (an input with `fugueActions`), else the row's. Its models are the ones to have.
     QString fugueActionOf(const photocraft::ShownAction &action) const;
     void readModels();
+    // The model input of the action, if it has one, and the file chosen for it ("" the action's own).
+    const photocraft::ShownInput *modelInputOf(const photocraft::ShownAction &action) const;
+    QString chosenModel(const photocraft::ShownAction &action) const;
     void saveChoice() const;
     QString resultWords() const;
     void abortStatus();
@@ -306,12 +323,14 @@ private:
     std::optional<QString> m_bundledFolder; // unset: the one beside this program
     QString m_fugueBin;
     std::function<void(const QUrl &)> m_opener;
-    std::function<ModelsReadiness(const QString &)> m_readModels;
-    std::function<void(const QString &)> m_fetchModels;
+    std::function<ModelsReadiness(const QString &, const QString &)> m_readModels;
+    std::function<void(const QString &, const QString &)> m_fetchModels;
+    std::function<QVariantList(const QString &)> m_listModels;
     std::function<QStringList(const QString &)> m_readHistory;
     std::function<void(const QString &, const QString &)> m_remember;
     int m_historyStep = -1; // the earlier prompt the field shows (0: the newest); -1: none
     ModelsReadiness m_models;
+    QVariantList m_modelRows; // the Model chooser's list for the chosen action (m_listModels), read with the models
 
     // The actions: the table the form is built from, read by `actions --json` from the companion in `m_actionsFrom` (one command line; a
     // change of it reads them again). `m_wanted` is the chosen one's name (kept in `m_choicePath`), `m_choices` the choice of each input, by

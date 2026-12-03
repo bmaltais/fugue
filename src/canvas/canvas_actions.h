@@ -203,6 +203,16 @@ public:
     Q_INVOKABLE QVariantMap selectionBounds(fugue::MaskLayer *selection) const;
     // Fetches the action's missing models through the window's download line (a template's Download).
     Q_INVOKABLE void download(const QString &action);
+    // The panel beside PhotoCraft (#847) chooses the model of an action's `model` input without the Advanced popover or a node: the models that can
+    // stand for the action's own (canvas/action_models.h: the files of its family on this computer, then the catalog's not yet here), each
+    // {value, title, size, here, own, note, id}; empty when the action has no such input, or its model has no family. Read each time.
+    Q_INVOKABLE QVariantList modelChoices(const QString &action) const;
+    // What the panel asks of an action as `canvas act` would run it: its own model, or the file `model` names in its place (what the task bar's
+    // Advanced popover remembers is not what a command line runs, so it is not read here). missingWithModel() is {missing, total, download, size,
+    // onDisk}, the keys of actions(): a file that is here needs nothing, a catalog model that is not is the one download.
+    Q_INVOKABLE QVariantMap missingWithModel(const QString &action, const QString &model) const;
+    Q_INVOKABLE QString licenseWithModel(const QString &action, const QString &model) const;
+    Q_INVOKABLE void downloadWithModel(const QString &action, const QString &model);
     // The licences of what download() would fetch, as the model catalogs state them ("Apache-2.0, credit the author"); "" when none does.
     Q_INVOKABLE QString downloadLicense(const QString &action) const;
     // Why the Select menu cannot run the action `id` (Select subject…, Select by words… with `words`), in words; "" when it may. The action
@@ -287,6 +297,10 @@ private:
     QString resolved(const QString &id) const; // "auto" and "" as the action Auto falls back to
     // The action's workflow with the remembered values put in (a choice input's word stays a word).
     Document withRemembered(const Entry &entry, const QJsonObject &values) const;
+    // The models the action has to have as a command line runs it, with `model` (a file's name; empty: its own) for the model of its `model` input.
+    QJsonArray modelsOf(const Entry &entry, const QString &model) const;
+    // "License: Apache-2.0." for what fetching `models` would bring, "License not stated.", or "" when nothing would be fetched.
+    QString licenseSentence(const QJsonArray &models) const;
     void syncForm();
     // The inputs of the block the popover lists.
     static bool inPopover(const canvas::ActionInput &input);

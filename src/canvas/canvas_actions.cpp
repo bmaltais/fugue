@@ -22,6 +22,7 @@
 #include "canvas/widget_edit.h"
 #include "engine/run_folder.h"
 #include "run/run_service.h"
+#include "canvas/action_models.h"
 #include "workflow/model_downloads.h"
 #include "workflow/stand_in_reads.h"
 #include "workflow/workflows.h"
@@ -893,11 +894,50 @@ QString CanvasActions::whyNotSelect(const QString &id, bool words) const {
     return {};
 }
 
-QString CanvasActions::downloadLicense(const QString &action) const {
+QJsonArray CanvasActions::modelsOf(const Entry &entry, const QString &model) const {
+    const QJsonArray models = withRemembered(entry, {}).models();
+    if (model.isEmpty() || !entry.action)
+        return models;
+    const std::optional<canvas::ModelInput> input = canvas::modelInputOf(*entry.action, entry.document);
+    if (!input)
+        return models;
+    return canvas::modelsWith(models, *input, model, ModelLibrary::current(m_registry), ModelCatalog::load());
+}
+
+QVariantList CanvasActions::modelChoices(const QString &action) const {
+    const Entry *chosen = entry(action);
+    if (!chosen || !chosen->action || !chosen->broken.isEmpty())
+        return {};
+    const std::optional<canvas::ModelInput> input = canvas::modelInputOf(*chosen->action, chosen->document);
+    if (!input)
+        return {};
+    FileHashes hashes(FileHashes::defaultPath());
+    return canvas::modelChoices(*input, ModelLibrary::current(m_registry), hashes, ModelCatalog::load());
+}
+
+QVariantMap CanvasActions::missingWithModel(const QString &action, const QString &model) const {
     const Entry *chosen = entry(action);
     if (!chosen || !m_workflows)
         return {};
-    const QString lines = m_workflows->licensesToDownload(withRemembered(*chosen, settingsOf(action).value("values").toObject()).models());
+    const QVariantMap missing = m_workflows->missingModels(modelsOf(*chosen, model));
+    return {{"missing", missing.value("count")}, {"total", missing.value("total")}, {"download", missing.value("download")}, {"size", missing.value("size")},
+            {"onDisk", missing.value("onDisk")}};
+}
+
+QString CanvasActions::licenseWithModel(const QString &action, const QString &model) const {
+    const Entry *chosen = entry(action);
+    return chosen ? licenseSentence(modelsOf(*chosen, model)) : QString();
+}
+
+QString CanvasActions::downloadLicense(const QString &action) const {
+    const Entry *chosen = entry(action);
+    return chosen ? licenseSentence(withRemembered(*chosen, settingsOf(action).value("values").toObject()).models()) : QString();
+}
+
+QString CanvasActions::licenseSentence(const QJsonArray &models) const {
+    if (!m_workflows)
+        return {};
+    const QString lines = m_workflows->licensesToDownload(models);
     if (lines.isEmpty())
         return {};
     // A sentence, so a reader never puts "License:" before words that already say it ("license not stated").
@@ -909,6 +949,14 @@ void CanvasActions::download(const QString &action) {
     if (!chosen || !m_workflows)
         return;
     m_workflows->downloadModels(withRemembered(*chosen, settingsOf(action).value("values").toObject()).models(), QStringLiteral("action:") + action);
+    emit downloadsChanged();
+}
+
+void CanvasActions::downloadWithModel(const QString &action, const QString &model) {
+    const Entry *chosen = entry(action);
+    if (!chosen || !m_workflows)
+        return;
+    m_workflows->downloadModels(modelsOf(*chosen, model), QStringLiteral("action:") + action);
     emit downloadsChanged();
 }
 

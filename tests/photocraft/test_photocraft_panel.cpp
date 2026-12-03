@@ -1350,6 +1350,104 @@ wait
         QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(m_scene->dir.path())});
     }
 
+    // The Model (#847): an input that is a model file's name, not a choice; the panel does not list the files, Fugue does.
+    void aModelInputIsAFileNameWithNoChoicesAndOnlyAKnownKindOfInputIsRead() {
+        QString why;
+        const QByteArray fill = R"([{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "result": "layer",
+            "inputs": [{"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]}])";
+        const auto rows = parseActions(fill, &why);
+        QVERIFY2(rows, qPrintable(why));
+        QVERIFY(rows->at(0).inputs.at(0).model && rows->at(0).inputs.at(0).advanced && rows->at(0).inputs.at(0).choices.isEmpty());
+        const QList<ShownAction> shown = shownActions(*rows);
+        QCOMPARE(shown.at(0).inputs.size(), 1); // not dropped for having no choices
+        QCOMPARE(shown.at(0).inputs.at(0).label, QStringLiteral("Model"));
+        QVERIFY(shown.at(0).inputs.at(0).model && shown.at(0).inputs.at(0).choices.isEmpty() && !shown.at(0).inputs.at(0).numeric);
+        QVERIFY(!parseActions(QByteArray(fill).replace(R"("model": true)", R"("model": "yes")"), &why));
+        // Without the key (an older companion) an input with no choices has no words and is left out.
+        const auto older = parseActions(QByteArray(fill).replace(R"("model": true, )", ""), &why);
+        QVERIFY2(older, qPrintable(why));
+        QVERIFY(shownActions(*older).at(0).inputs.isEmpty());
+    }
+
+    void theModelOfAnActionIsChosenFromFuguesListAndReachesTheRunAndTheModelsQuestion() {
+        m_scene->write("actions.json", R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "required", "seed": true, "result": "layer",
+             "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                        {"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]},
+            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}])");
+        m_scene->write("fill.script", R"({"event": "done", "layer": "Fill", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        PhotoCraftPanel panel;
+        tune(panel);
+        QStringList asked, fetched, listed;
+        panel.setReadiness(
+            [&](const QString &action, const QString &model) {
+                asked << action + "|" + model;
+                ModelsReadiness out;
+                out.kind = model == QLatin1String("flux-2-klein-4b-Q8_0.gguf") ? ModelsReadiness::Kind::Missing : ModelsReadiness::Kind::Ready;
+                out.missing = 1;
+                out.size = QStringLiteral("4.3 GB");
+                out.license = QStringLiteral("License: Apache-2.0.");
+                out.canFetch = true;
+                return out;
+            },
+            [&](const QString &action, const QString &model) { fetched << action + "|" + model; });
+        panel.setModelChoices([&](const QString &action) {
+            listed << action;
+            return QVariantList{QVariantMap{{"value", ""}, {"title", "flux-2-klein-4b-fp8"}, {"size", 4070624520LL}, {"here", true}, {"own", true}},
+                                QVariantMap{{"value", "flux-2-klein-4b-Q4_K_M.gguf"}, {"title", "flux-2-klein-4b-Q4_K_M"}, {"size", 2500000000LL}, {"here", true}, {"own", false}},
+                                QVariantMap{{"value", "flux-2-klein-4b-Q8_0.gguf"}, {"title", "FLUX.2 Klein 4B (Q8_0)"}, {"size", 4300644928LL}, {"here", false}, {"own", false},
+                                            {"note", "Apache-2.0"}}};
+        });
+        panel.setActive(true); // the models are read when somebody looks
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setPrompt(QStringLiteral("a fern"));
+        // The Model is not one of the choosers: `inputs` has the margin only, and `modelInput` says what is chosen (the action's own).
+        QCOMPARE(panel.inputs().size(), 1);
+        QCOMPARE(panel.inputs().at(0).toMap().value("name").toString(), QStringLiteral("repaint_margin"));
+        QCOMPARE(panel.modelInput().value("label").toString(), QStringLiteral("Model"));
+        QCOMPARE(panel.modelInput().value("value").toString(), QString());
+        QCOMPARE(panel.modelInput().value("text").toString(), QStringLiteral("flux-2-klein-4b-fp8 (default)"));
+        QCOMPARE(listed.last(), QStringLiteral("generative-fill"));
+        QVariantList rows = panel.modelChoices();
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows.at(0).toMap().value("detail").toString(), QStringLiteral("4.1 GB"));
+        QVERIFY(rows.at(0).toMap().value("checked").toBool() && !rows.at(1).toMap().value("checked").toBool());
+        QCOMPARE(rows.at(2).toMap().value("detail").toString(), QStringLiteral("Download, 4.3 GB")); // not here: said, with its size
+        QCOMPARE(rows.at(2).toMap().value("note").toString(), QStringLiteral("Apache-2.0"));
+        // The default sends nothing; a file that is here is sent by name and the models are asked of it.
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(!m_scene->started("run").last().contains(QStringLiteral("model")), qPrintable(m_scene->started("run").last()));
+        panel.setInput(QStringLiteral("model"), QStringLiteral("not-listed.gguf")); // only what Fugue lists is a choice
+        QCOMPARE(panel.modelInput().value("value").toString(), QString());
+        panel.setInput(QStringLiteral("model"), QStringLiteral("flux-2-klein-4b-Q4_K_M.gguf"));
+        QCOMPARE(panel.modelInput().value("text").toString(), QStringLiteral("flux-2-klein-4b-Q4_K_M"));
+        QCOMPARE(asked.last(), QStringLiteral("generative-fill|flux-2-klein-4b-Q4_K_M.gguf"));
+        QVERIFY(panel.modelChoices().at(1).toMap().value("checked").toBool());
+        QCOMPARE(panel.modelsKind(), QStringLiteral("ready"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run fill --prompt a fern --input model=flux-2-klein-4b-Q4_K_M.gguf --json ")), qPrintable(m_scene->started("run").last()));
+        // One that is only in the catalog: Generate waits for the models, which are that one; Get ready fetches it, by name.
+        panel.setInput(QStringLiteral("model"), QStringLiteral("flux-2-klein-4b-Q8_0.gguf"));
+        QCOMPARE(panel.modelsKind(), QStringLiteral("missing"));
+        QCOMPARE(panel.modelsText(), QStringLiteral("Generative fill needs 1 models, 4.3 GB. License: Apache-2.0."));
+        QVERIFY(!panel.canGenerate() && panel.canGetReady());
+        panel.getReady();
+        QCOMPARE(fetched, QStringList{QStringLiteral("generative-fill|flux-2-klein-4b-Q8_0.gguf")});
+        // Back to the action's own; and the choice is the action's: another action has no Model and asks as it did.
+        panel.setInput(QStringLiteral("model"), QString());
+        QCOMPARE(asked.last(), QStringLiteral("generative-fill|"));
+        panel.setInput(QStringLiteral("model"), QStringLiteral("flux-2-klein-4b-Q4_K_M.gguf"));
+        panel.selectAction(QStringLiteral("cutout"));
+        QVERIFY(panel.modelInput().isEmpty() && panel.modelChoices().isEmpty());
+        QCOMPARE(asked.last(), QStringLiteral("remove-background-action|"));
+        panel.selectAction(QStringLiteral("fill"));
+        QCOMPARE(panel.modelInput().value("value").toString(), QStringLiteral("flux-2-klein-4b-Q4_K_M.gguf")); // kept while the panel is open
+    }
+
     void theMethodOfUpscaleChoosesItsScalesItsModelsAndItsRun() {
         PhotoCraftPanel panel;
         tune(panel);
@@ -1359,7 +1457,7 @@ wait
         models.size = QStringLiteral("8.8 GB");
         models.canFetch = true;
         QStringList asked, fetched;
-        panel.setReadiness([&](const QString &action) { asked << action; return models; }, [&](const QString &action) { fetched << action; });
+        panel.setReadiness([&](const QString &action, const QString &) { asked << action; return models; }, [&](const QString &action, const QString &) { fetched << action; });
         panel.refresh();
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.selectAction(QStringLiteral("upscale"));
@@ -1626,7 +1724,7 @@ wait
         models.canFetch = true;
         int fetched = 0;
         QStringList asked;
-        panel.setReadiness([&models, &asked](const QString &action) { asked << action; return models; }, [&fetched](const QString &) { ++fetched; });
+        panel.setReadiness([&models, &asked](const QString &action, const QString &) { asked << action; return models; }, [&fetched](const QString &, const QString &) { ++fetched; });
         panel.refresh();
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setPrompt(QStringLiteral("a fern"));
@@ -1914,7 +2012,7 @@ wait
         QStringList asked;
         ModelsReadiness models;
         models.kind = ModelsReadiness::Kind::Ready;
-        panel.setReadiness([&](const QString &action) { asked << action; return models; }, [](const QString &) {});
+        panel.setReadiness([&](const QString &action, const QString &) { asked << action; return models; }, [](const QString &, const QString &) {});
         panel.setActive(true);
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(asked.last(), QStringLiteral("generative-fill"));

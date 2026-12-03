@@ -15,7 +15,9 @@
 #include "canvas/canvas_actions.h"
 #include "engine/json.h"
 #include "engine/list_map.h"
+#include "engine/model_name.h"
 #include "photocraft/photocraft_json.h"
+#include "workflow/model_downloads.h"
 
 namespace fugue {
 
@@ -42,7 +44,7 @@ QString oneLineOf(const QByteArray &text) {
 
 } // namespace
 
-ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action) {
+ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action, const QString &model) {
     ModelsReadiness out;
     for (const QVariant &row : actions.actions()) {
         const QVariantMap map = row.toMap();
@@ -60,12 +62,13 @@ ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action)
             out.kind = ModelsReadiness::Kind::Broken;
             // In words, and where to go: the Packs page of Settings is where the task bar's Install… leads.
             out.reason = QObject::tr("%1. Install it in Settings > Packs.").arg(map.value(QStringLiteral("packText")).toString());
-        } else if (map.value(QStringLiteral("missing")).toInt() > 0) {
+        } else if (const QVariantMap with = actions.missingWithModel(action, model); with.value(QStringLiteral("missing")).toInt() > 0) {
+            // As a command line runs the action: the file chosen, or its own model, and not what the task bar's Advanced popover remembers.
             out.kind = ModelsReadiness::Kind::Missing;
-            out.missing = map.value(QStringLiteral("missing")).toInt();
-            out.size = map.value(QStringLiteral("size")).toString();
-            out.license = actions.downloadLicense(action);
-            out.canFetch = !map.value(QStringLiteral("download")).toString().isEmpty();
+            out.missing = with.value(QStringLiteral("missing")).toInt();
+            out.size = with.value(QStringLiteral("size")).toString();
+            out.license = actions.licenseWithModel(action, model);
+            out.canFetch = !with.value(QStringLiteral("download")).toString().isEmpty();
         } else {
             out.kind = ModelsReadiness::Kind::Ready;
         }
@@ -132,7 +135,8 @@ PhotoCraftPanel::~PhotoCraftPanel() {
 
 void PhotoCraftPanel::setPollInterval(int ms) { m_poll.setInterval(qMax(10, ms)); }
 
-void PhotoCraftPanel::setReadiness(std::function<ModelsReadiness(const QString &)> read, std::function<void(const QString &)> fetch) {
+void PhotoCraftPanel::setReadiness(std::function<ModelsReadiness(const QString &, const QString &)> read,
+                                   std::function<void(const QString &, const QString &)> fetch) {
     // Not read here: the models of every action are looked for on disk when somebody first looks, and the window may never be shown.
     m_readModels = std::move(read);
     m_fetchModels = std::move(fetch);
@@ -145,7 +149,9 @@ void PhotoCraftPanel::setHistory(std::function<QStringList(const QString &)> rea
 
 void PhotoCraftPanel::readModels() {
     const ShownAction *action = selected();
-    m_models = m_readModels && action ? m_readModels(fugueActionOf(*action)) : ModelsReadiness();
+    m_models = m_readModels && action ? m_readModels(fugueActionOf(*action), chosenModel(*action)) : ModelsReadiness();
+    // The Model chooser's list is read with the models (a folder walk and the catalog: not at each keystroke of the prompt).
+    m_modelRows = action && modelInputOf(*action) && m_listModels ? m_listModels(fugueActionOf(*action)) : QVariantList();
 }
 
 void PhotoCraftPanel::readinessChanged() {
@@ -702,7 +708,7 @@ bool PhotoCraftPanel::generate() {
         if (!appliesNow(action, input))
             continue; // the companion sends nothing for it either
         const QString value = choiceOf(action, input);
-        if (input.numeric && value == input.def)
+        if ((input.numeric && value == input.def) || (input.model && value.isEmpty()))
             continue; // the companion's own default: nothing is said, as when the row has no such input
         arguments << QStringLiteral("--input") << input.name + QLatin1Char('=') + value;
         request.inputs.append({input.name, value});
@@ -856,7 +862,7 @@ void PhotoCraftPanel::cancel() {
 
 void PhotoCraftPanel::getReady() {
     if (canGetReady())
-        m_fetchModels(fugueActionOf(*selected()));
+        m_fetchModels(fugueActionOf(*selected()), chosenModel(*selected()));
 }
 
 void PhotoCraftPanel::showSavedFile() {
@@ -1022,6 +1028,8 @@ QString PhotoCraftPanel::generateTip() const {
 
 QString PhotoCraftPanel::choiceOf(const ShownAction &action, const ShownInput &input) const {
     const QString chosen = m_choices.value(action.row.name + QLatin1Char('/') + input.name);
+    if (input.model)
+        return chosen; // a file's name, or "": the action's own
     if (input.numeric) {
         bool ok = false;
         const int number = chosen.toInt(&ok);
@@ -1078,13 +1086,64 @@ QVariantList PhotoCraftPanel::inputs() const {
     if (!action)
         return out;
     for (const ShownInput &input : action->inputs) {
-        if (!appliesNow(*action, input))
+        if (!appliesNow(*action, input) || input.model) // the Model is not a chooser of words: `modelInput` and `modelChoices`
             continue;
         QVariantList options;
         for (const ShownChoice &choice : choicesOf(*action, input))
             options.append(QVariantMap{{"value", choice.value}, {"text", choice.text}});
         out.append(QVariantMap{{"name", input.name}, {"label", input.label}, {"options", options}, {"current", choiceOf(*action, input)},
                                {"numeric", input.numeric}, {"low", input.low}, {"high", input.high}, {"advanced", input.advanced}});
+    }
+    return out;
+}
+
+const ShownInput *PhotoCraftPanel::modelInputOf(const ShownAction &action) const {
+    for (const ShownInput &input : action.inputs)
+        if (input.model && appliesNow(action, input))
+            return &input;
+    return nullptr;
+}
+
+QString PhotoCraftPanel::chosenModel(const ShownAction &action) const {
+    const ShownInput *input = modelInputOf(action);
+    return input ? choiceOf(action, *input) : QString();
+}
+
+// The chooser's closed state: the file chosen, or the action's own model when none is. A file Fugue no longer lists (deleted since) still says its name.
+QVariantMap PhotoCraftPanel::modelInput() const {
+    const ShownAction *action = selected();
+    const ShownInput *input = action ? modelInputOf(*action) : nullptr;
+    if (!input)
+        return {};
+    const QString value = choiceOf(*action, *input);
+    QString text = tr("Default");
+    for (const QVariant &row : modelChoices()) {
+        const QVariantMap map = row.toMap();
+        if (map.value(QStringLiteral("own")).toBool() && value.isEmpty())
+            text = tr("%1 (default)").arg(map.value(QStringLiteral("title")).toString());
+        if (!value.isEmpty() && map.value(QStringLiteral("value")).toString() == value)
+            text = map.value(QStringLiteral("title")).toString();
+    }
+    if (!value.isEmpty() && text == tr("Default"))
+        text = modelDisplayName(value);
+    return QVariantMap{{"name", input->name}, {"label", input->label}, {"value", value}, {"text", text}, {"own", value.isEmpty()}};
+}
+
+QVariantList PhotoCraftPanel::modelChoices() const {
+    const ShownAction *action = selected();
+    if (!action || !modelInputOf(*action))
+        return {};
+    const QString value = chosenModel(*action);
+    QVariantList out;
+    for (const QVariant &row : m_modelRows) {
+        QVariantMap map = row.toMap();
+        const bool here = map.value(QStringLiteral("here")).toBool();
+        const qint64 size = map.value(QStringLiteral("size")).toLongLong();
+        const QString sizeText = size > 0 ? ModelDownloads::sizeText(size) : QString();
+        // "4.1 GB" for a file that is here; "Download, 4.3 GB" for one that is not (nothing is fetched until Get ready).
+        map.insert(QStringLiteral("detail"), here ? sizeText : sizeText.isEmpty() ? tr("Download") : tr("Download, %1").arg(sizeText));
+        map.insert(QStringLiteral("checked"), map.value(QStringLiteral("value")).toString() == value);
+        out.append(map);
     }
     return out;
 }
@@ -1165,6 +1224,18 @@ void PhotoCraftPanel::setInput(const QString &name, const QString &value) {
     for (const ShownInput &input : action->inputs) {
         if (input.name != name)
             continue;
+        if (input.model) {
+            // A file Fugue lists for this action, or "" for its own: nothing else is a choice.
+            bool listed = value.isEmpty();
+            for (const QVariant &row : modelChoices())
+                listed = listed || row.toMap().value(QStringLiteral("value")).toString() == value;
+            if (!listed)
+                return;
+            m_choices.insert(action->row.name + QLatin1Char('/') + name, value);
+            readModels(); // another model is another set of files to have
+            emit changed();
+            return;
+        }
         if (input.numeric) {
             bool ok = false;
             const int number = value.trimmed().toInt(&ok);

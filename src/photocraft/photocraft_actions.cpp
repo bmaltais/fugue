@@ -42,6 +42,7 @@ constexpr InputWords kInputs[] = {
     {"scale", QT_TRANSLATE_NOOP("PhotoCraft", "Scale")},
     {"method", QT_TRANSLATE_NOOP("PhotoCraft", "Method")},
     {"strength", QT_TRANSLATE_NOOP("PhotoCraft", "Strength")}, // Fugue's own name for it: the Canvas task bar's Advanced popover says it too
+    {"model", QT_TRANSLATE_NOOP("PhotoCraft", "Model")}, // the task bar's Advanced popover says it too
     {"repaint_margin", QT_TRANSLATE_NOOP("PhotoCraft", "Repaint margin")}, // the name of Fugue's own input: the Canvas task bar's Advanced popover says it too
     {"size", QT_TRANSLATE_NOOP("PhotoCraft", "Size")},
     {"result_as", QT_TRANSLATE_NOOP("PhotoCraft", "Result as")},
@@ -125,6 +126,11 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
             made.name = input.name;
             made.label = said(label->label);
             made.advanced = input.advanced;
+            if (input.model) {
+                made.model = true; // a name, "" its default: nothing to word, so the choices stay empty
+                shown.inputs.append(made);
+                continue;
+            }
             if (input.numeric) {
                 made.numeric = true;
                 made.low = input.low;
