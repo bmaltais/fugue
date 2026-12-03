@@ -72,6 +72,9 @@ private slots:
         qputenv("XDG_CACHE_HOME", m_dir.filePath("cache").toLocal8Bit());
         QDir().mkpath(m_dir.filePath("run"));
         qputenv("XDG_RUNTIME_DIR", m_dir.filePath("run").toLocal8Bit());
+        // The bundled templates are the submodule's: its curated model catalog (templates/models) is not what these tests state a rule about.
+        QDir().mkpath(m_dir.filePath("templates"));
+        qputenv("FUGUE_TEMPLATES", m_dir.filePath("templates").toLocal8Bit());
     }
 
     void init() {
