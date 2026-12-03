@@ -1099,6 +1099,13 @@ A purely visual box with a color and a title. It moves and copies as one. It liv
 
 - Dragging its title band moves it with what lies in it: the nodes whose middle is inside it and
   the Frames inside it. Its `nodes` list is rewritten to those nodes after the move.
+- Dragging any edge or corner resizes it (docs/canvas-look.md 10): the dragged edges move and the others stay, nothing inside it moves,
+  and the drag is one undo step (Resize Frame). An edge stops where the Frame would hold less than it holds at the press: the reserved
+  bounds ([4.5](#45-layout)) of the nodes whose middle is inside it, and the Frames inside it, with 8 units of room left, right and below and
+  the height of a node's title bar above; or would be smaller than its least size (20u wide, a title bar and 4u high). A Frame already tighter
+  than that may grow but not shrink further, and never jumps. The nodes it holds afterwards are the ones whose middle lies in it, as after a
+  move: its `nodes` list is rewritten to them when the drag ends, so a node it grew over joins it. At any zoom, as a move is; a node or a port under the
+  pointer wins. A Frame has no resize key: no key moves a Frame either (it is not selectable).
 - Its context menu renames it, colors it and deletes it (the nodes stay); a double-click on the
   title renames it too.
 

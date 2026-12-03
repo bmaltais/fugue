@@ -37,6 +37,23 @@ const char *sinks = R"({
              "view": {"center": [300, 200], "zoom": 1}}
 })";
 
+// A Frame around gen (and not save), to be resized by its edges.
+const char *framed = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {}},
+    "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "gen.image"}}}
+  }},
+  "layout": {"nodes": {"gen": {"pos": [200, 160]}, "save": {"pos": [800, 160]}},
+             "frames": [{"id": "f1", "title": "Generate", "rect": [140, 100, 480, 560], "nodes": ["gen"]}],
+             "view": {"center": [400, 380], "zoom": 1}}
+})";
+
+QRectF frameBox(App &app) {
+    const QVariantMap frame = app.model.frames().value(0).toMap();
+    return {frame.value("x").toReal(), frame.value("y").toReal(), frame.value("width").toReal(), frame.value("height").toReal()};
+}
+
 QQuickItem *nodeItem(App &app, const QString &id) { return item(app.window->contentItem(), "node-" + id); }
 
 // The node's bottom right corner, a little inside, in window coordinates.
@@ -148,6 +165,35 @@ private slots:
             QTest::mouseMove(app.window, app.screen(at.x(), at.y()));
             QTRY_COMPARE(input->cursor().shape(), shape);
         }
+    }
+
+    // A Frame's edges and corners show their resize cursor before the press, a drag resizes it in the window as one undo step,
+    // and the middle of the Frame, over no node, is the canvas as before.
+    void aFrameShowsItsEdgeCursorsAndADragResizesIt() {
+        App app(load(framed));
+        QVERIFY(app.open());
+        QQuickItem *input = item(app.window->contentItem(), "canvasInput");
+        QVERIFY(input);
+        const QRectF box = frameBox(app);
+        const QList<std::pair<QPointF, Qt::CursorShape>> spots{
+            {{box.right(), box.center().y()}, Qt::SizeHorCursor},
+            {{box.left() + 1, box.center().y()}, Qt::SizeHorCursor},
+            {{box.center().x(), box.bottom() - 1}, Qt::SizeVerCursor},
+            {box.bottomRight() - QPointF(3, 3), Qt::SizeFDiagCursor},
+            {box.topRight() + QPointF(-3, 3), Qt::SizeBDiagCursor},
+            {{box.right() - 60, box.bottom() - 60}, Qt::ArrowCursor}};
+        for (const auto &[at, shape] : spots) {
+            QTest::mouseMove(app.window, app.screen(at.x(), at.y()));
+            QTRY_VERIFY2(input->cursor().shape() == shape, qPrintable(QStringLiteral("%1,%2: %3").arg(at.x()).arg(at.y()).arg(int(input->cursor().shape()))));
+        }
+        const int steps = app.model.undoStack()->count();
+        const QPoint from = app.screen(box.right() - 3, box.bottom() - 3);
+        app.drag(Qt::LeftButton, from, from + QPoint(50, 30));
+        QCOMPARE(frameBox(app), QRectF(box.x(), box.y(), box.width() + 50, box.height() + 30));
+        QCOMPARE(app.model.undoStack()->count(), steps + 1);
+        app.model.undo();
+        QCOMPARE(frameBox(app), box);
+        QVERIFY(app.warnings.isEmpty());
     }
 
     // A fixture image stands in for a result: its aspect gives the preview's height, and the

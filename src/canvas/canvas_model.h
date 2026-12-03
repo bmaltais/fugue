@@ -448,6 +448,14 @@ public:
     Q_INVOKABLE void beginFrameMove(const QString &frame);
     // The topmost Frame whose title bar (its top `band` world units) holds the point.
     Q_INVOKABLE QString frameAt(qreal x, qreal y, qreal band) const;
+    // Resizing a Frame (spec 5.1): any edge or corner. frameEdgeAt finds the topmost Frame whose edge or corner holds the point, as
+    // {frame, edge}, `edge` being "n", "s", "e", "w", "nw", "ne", "sw" or "se" (empty when none). `band` is the width of the hit band
+    // along an edge, half on each side of it (the window passes the larger of 2u and 8 screen px); a corner is a square 1.5 bands each way.
+    // The caller leaves out a point over a node or a port. beginFrameResize, then resizeBy and endResize as for a node: one undo step
+    // ("Resize Frame"). A dragged edge stops where the Frame would no longer hold what it holds (its nodes' reserved bounds, the Frames in
+    // it, and the room around them) or would fall under its least size; at the end it holds the nodes whose middle lies in it (4.5).
+    Q_INVOKABLE QVariantMap frameEdgeAt(qreal x, qreal y, qreal band) const;
+    Q_INVOKABLE void beginFrameResize(const QString &frame, const QString &edge);
     Q_INVOKABLE void renameFrame(const QString &frame, const QString &title);
     Q_INVOKABLE void deleteFrame(const QString &frame);
 
@@ -1445,6 +1453,13 @@ private:
     QString m_resizeNode;
     bool m_resizeWest = false, m_resizeNorth = false; // the corner dragged
     QRectF m_resizeStart;     // its box when the resize began
+    // A Frame's resize is a resize with no node: m_resizeFrame names the Frame, m_resizeStart is its rectangle at the start,
+    // the four flags are the edges that move, and m_resizeLeast is the rectangle that every edge leaves inside it.
+    QString m_resizeFrame;
+    bool m_resizeEast = false, m_resizeSouth = false;
+    QRectF m_resizeLeast;
+    void resizeFrameBy(qreal dx, qreal dy);
+    void endFrameResize();
     bool m_resizeWasSized = false;
     qreal m_resizeWasWidth = 0, m_resizeWasHeight = 0;
 

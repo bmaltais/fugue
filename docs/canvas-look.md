@@ -608,6 +608,11 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   result came). It holds each member's **reserved bounds**: the card, the footer band (3u, which a run gives every node) and the largest picture the node can show, a square the width of the card
   (in the card under the rows, or under it a gap clear for a live preview whose picture is hidden), 8 units clear below and right. So a node that
   can show a picture leaves its Frame room for it at rest, and Tidy leaves that room. `fugue layout check` finds a layout that does not.
+- **Resizing a Frame** (spec 5.1): any of its four edges or corners. The hit band is 8 screen px wide (at least 2u), half on each side of the edge,
+  and a corner is a square 12 screen px each way (1.5 bands, at most a third of the Frame) around the corner, so a corner wins over its two edges; the cursor shows it
+  before the press (the vertical or horizontal resize cursor on a side, the diagonal one on a corner). A node or a port under the pointer wins the press; the band is the same at any zoom (8 screen px). While the pointer is down the resize cursor stays. The edge stops where a member's reserved
+  bounds (above) or an inner Frame, with the room (8u left, right and below, a title bar above), would stick out, and at the Frame's least size (20u wide,
+  a title bar and 4u high); nothing else on the canvas moves, and the drag is one undo step.
 - **Frame titles when zoomed out** (#72): the title zooms with the canvas, as ComfyUI's group
   titles do, down to 10 px on screen, where it stops so it still reads: its size in world units is
   `max(round(t × 4/3), 10 / zoom)`. It never runs past the frame's width (elided). In the map and

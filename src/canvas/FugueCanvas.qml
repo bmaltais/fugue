@@ -108,8 +108,20 @@ FocusScope {
             return ({})
         return model.resizeCornerAt(w.x, w.y, Math.max(4 * model.unit, 12 / world.scale))
     }
-    // The resize cursor of a corner: diagonal one way for nw and se, the other for ne and sw.
+    // The Frame edge or corner the pointer is on, {frame, edge} (5.1): a band 8 screen px wide (at least 2u) along each edge, a
+    // corner a square 1.5 bands each way; where no node or port is, at any zoom, as the gesture module takes a press.
+    property var hoverFrameEdge: ({})
+    function frameEdgeAt(w, overNode, overPort) {
+        if (overNode || overPort)
+            return ({})
+        return model.frameEdgeAt(w.x, w.y, Math.max(2 * model.unit, 8 / world.scale))
+    }
+    // The resize cursor of a corner or an edge: diagonal one way for nw and se, the other for ne and sw, across for a side.
     function cornerCursor(corner) {
+        if (corner === "n" || corner === "s")
+            return Qt.SizeVerCursor
+        if (corner === "e" || corner === "w")
+            return Qt.SizeHorCursor
         return corner === "nw" || corner === "se" ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
     }
     // `wiresChanged`: the wires changed under a still pointer, so the hovered one is looked up
@@ -128,6 +140,9 @@ FocusScope {
         // The item too: the sockets of a list input's rows (a wire ends on each) are ports of their own.
         if (p.node !== hoverPort.node || p.port !== hoverPort.port || p.output !== hoverPort.output || p.item !== hoverPort.item)
             hoverPort = p
+        const fe = gesture === "" ? frameEdgeAt(w, n !== "", p.node !== undefined) : ({})
+        if (fe.frame !== hoverFrameEdge.frame || fe.edge !== hoverFrameEdge.edge)
+            hoverFrameEdge = fe
         const it = tier === 0 && gesture === "" && n !== "" ? model.listItemAt(w.x, w.y) : ({})
         const onItem = it.item !== undefined && it.item >= 0 && it.item < it.count
         if (onItem !== (hoverItem.node !== undefined) || (onItem && (it.node !== hoverItem.node || it.port !== hoverItem.port
@@ -147,6 +162,7 @@ FocusScope {
     function clearHover() {
         hoveredNode = ""
         hoverCorner = ({})
+        hoverFrameEdge = ({})
         hoverPort = ({})
         if (hoverItem.node !== undefined) {
             hoverItem = ({})
@@ -566,6 +582,8 @@ FocusScope {
         cursorShape: canvas.gesture === "resize" ? canvas.cornerCursor(canvas.resizeCorner)
                    : canvas.gesture === "" && canvas.hoverCorner.corner !== undefined
                      ? canvas.cornerCursor(canvas.hoverCorner.corner)
+                   : canvas.gesture === "" && canvas.hoverFrameEdge.edge !== undefined
+                     ? canvas.cornerCursor(canvas.hoverFrameEdge.edge)
                    : canvas.gesture === "pan" ? Qt.ClosedHandCursor
                    : canvas.spaceHeld ? Qt.OpenHandCursor : Qt.ArrowCursor
 
