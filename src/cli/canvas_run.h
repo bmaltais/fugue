@@ -25,9 +25,16 @@ bool stopRequested();
 // A service whose monthly budget the run would pass is refused with budget_exceeded (budget_unpriced when a node cannot be priced) unless it
 // is in `overBudget` (`--over-budget`, #403 part 4); a warning for one it takes near its budget goes to the log. `way` is how the refusal says to
 // go past it: the flag (`BudgetWay::Flag`, the commands that take it: `app run`, a sweep) or Settings alone (`canvas act`, `canvas batch`).
+// `host` is download on run for a run placed on a paired host (`canvas act --fetch-missing`, spec 8.3): nothing is fetched unless it says so.
+struct HostOptions {
+    bool fetchMissing = false;  // --fetch-missing: the host fetches the models it lacks, from their sources
+    bool uploadMissing = false; // --upload-missing: this computer sends the files no source is known for
+    bool useHostFiles = false;  // --use-host-files: a host's own file of the model's name and another size is used
+    bool offered() const { return fetchMissing || uploadMissing || useHostFiles; }
+};
 Result<RunFolder> startBoundRun(const Document &bound, const QString &workflow, Context &context, const QJsonObject &allowRemote = {},
                                 const CompileSettings &settings = {}, const QStringList &alsoRead = {}, const QStringList &overBudget = {},
-                                BudgetWay way = BudgetWay::Settings);
+                                BudgetWay way = BudgetWay::Settings, const HostOptions &host = {});
 
 // Waits until the run ends: ok, failed (the first error's code and message) or cancelled. A stop request cancels it. `onEvent`, when
 // given, gets each event of the run as it is written (node.running, node.progress, node.done, ...).

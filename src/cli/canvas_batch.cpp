@@ -81,19 +81,43 @@ void installStopHandlers() {
 bool stopRequested() { return g_stop.load(); }
 
 Result<RunFolder> startBoundRun(const Document &bound, const QString &workflow, Context &context, const QJsonObject &allowRemote,
-                                const CompileSettings &settings, const QStringList &alsoRead, const QStringList &overBudget, BudgetWay way) {
-    const Compilation compilation = compileDocument(bound, context.registry, settings);
+                                const CompileSettings &settings, const QStringList &alsoRead, const QStringList &overBudget, BudgetWay way,
+                                const HostOptions &host) {
+    Compilation compilation = compileDocument(bound, context.registry, settings);
     if (!compilation.ok())
         return compilation.errors();
     FetchMissing fetchMissing;
     BudgetCheck budget{BudgetLeave::both(overBudget), way, {}};
     if (anyBudget(registeredInstances(context.registry)))
         fetchMissing.budget = &budget; // a monthly budget is decided first, with the estimate (#403 part 4)
+    // Download on run (spec 8.3), as `fugue run` does it: the refusal for a host that lacks models names the flags, and with one the host fetches.
+    Errors hostNotes;
+    Uses replacements;
+    if (host.offered()) {
+        fetchMissing.offered = true;
+        fetchMissing.allowed = host.fetchMissing;
+        fetchMissing.uploadAllowed = host.uploadMissing;
+        fetchMissing.useHostFiles = host.useHostFiles;
+        fetchMissing.notes = &hostNotes;
+        fetchMissing.replacements = &replacements;
+        fetchMissing.documentModels = bound.recordedModels();
+    }
     if (const Errors refused = remoteConsentProblems(*compilation, context, workflow, allowRemote, fetchMissing); !refused.isEmpty())
         return refused;
     for (const Error &warning : budget.verdict.warnings)
         context.log(warning.message);
-    return startCompiledRun(compilation, bound.toJson(), workflow, false, context, allowRemote, alsoRead, {}, false, overBudget);
+    for (const Error &note : hostNotes)
+        context.log(note.message + QLatin1Char(' ') + note.hint);
+    QJsonObject ranDocument = bound.toJson();
+    if (!replacements.isEmpty()) {
+        // A host gets the workflow's own file where this computer uses the person's: the run reads the workflow's.
+        const Document changed = withUses(bound, replacements);
+        compilation = compileDocument(changed, context.registry, settings);
+        if (!compilation.ok())
+            return compilation.errors();
+        ranDocument = changed.toJson();
+    }
+    return startCompiledRun(compilation, ranDocument, workflow, false, context, allowRemote, alsoRead, hostNotes, false, overBudget);
 }
 
 canvas::BatchRunResult waitForRun(const RunFolder &folder, Context &context, const std::function<void(const QJsonObject &)> &onEvent) {

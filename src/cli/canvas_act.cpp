@@ -5,16 +5,19 @@
 // which layers (or which new canvas) came of it.
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QTimer>
 
 #include <algorithm>
 
 #include "cli/canvas_run.h"
 #include "cli/commands.h"
+#include "cli/process.h"
 #include "cli/runs.h"
 #include "cli/use_on_disk.h"
 #include "engine/atomic_file.h"
@@ -22,6 +25,7 @@
 #include "engine/canvas_act_outcome.h"
 #include "engine/canvas_store.h"
 #include "engine/file_hashes.h"
+#include "engine/host_models.h"
 #include "engine/hash.h"
 #include "engine/lazy_reach.h"
 #include "engine/mask_paint.h"
@@ -29,6 +33,8 @@
 #include "engine/model_offers.h"
 #include "engine/model_use.h"
 #include "engine/queue.h"
+#include "engine/remote_consent.h"
+#include "engine/run_targets.h"
 #include "engine/registry.h"
 #include "engine/templates.h"
 
@@ -489,9 +495,30 @@ Reply canvasAct(const Command &command, Context &context) {
         }
     }
 
-    // The models it would run with must be here before anything is changed (Expand grows the canvas first).
+    // Where it runs and what the person said yes to (spec 8.3, 8.10), as `fugue run` takes them: --on <name|local|auto> and --provider <name>
+    // choose the place, --allow-remote and --over-budget answer the consent and the monthly-budget questions for this run alone, and
+    // --fetch-missing (--upload-missing, --use-host-files) is download on run for a host.
+    registerProviders(context.registry); // the names --allow-remote and --over-budget take are the configured instances (the compile reports a bad file)
+    CompileSettings placement;
+    placement.runOn = command.value("on");
+    placement.provider = command.value("provider");
+    const Result<QJsonObject> allowRemote = allowRemoteFingerprints(command.options.value("allow-remote"), context);
+    if (!allowRemote)
+        return Reply::failure(allowRemote.errors());
+    const Result<QStringList> overBudget = overBudgetNames(command.options.value("over-budget"), context);
+    if (!overBudget)
+        return Reply::failure(overBudget.errors());
+    HostOptions hostOptions;
+    hostOptions.fetchMissing = command.has("fetch-missing");
+    hostOptions.uploadMissing = command.has("upload-missing");
+    hostOptions.useHostFiles = command.has("use-host-files");
+    // The models it would run with must be here before anything is changed (Expand grows the canvas first): the ones this computer reads.
+    // Placed on a host, the host's list is the question (the run's own check, which `--fetch-missing` answers), not the files here.
+    const bool onAHost = !placement.runOn.isEmpty() && placement.runOn != QLatin1String("auto") && placement.runOn != QLatin1String("local");
     QList<OnDiskUse> used;
     request.models = [&]() -> Result<Uses> {
+        if (onAHost)
+            return Uses();
         const Document document = canvas::withValues(*chosen, request.values);
         const bool uses = usesOnDisk(command);
         QList<MissingModel> absent;
@@ -535,7 +562,7 @@ Reply canvasAct(const Command &command, Context &context) {
         // Queue every run (they wait for the one GPU in order).
         QList<RunFolder> runs;
         for (const Document &bound : plan.runs) {
-            const Result<RunFolder> folder = startBoundRun(bound, chosen->file, context);
+            const Result<RunFolder> folder = startBoundRun(bound, chosen->file, context, *allowRemote, placement, {}, *overBudget, BudgetWay::Flag, hostOptions);
             if (!folder) {
                 for (const RunFolder &queued : std::as_const(runs))
                     cancelBound(queued, context);
@@ -693,6 +720,174 @@ Reply canvasAct(const Command &command, Context &context) {
     if (!notice.isEmpty())
         text += QLatin1Char(' ') + notice;
     return Reply::success(data, text);
+}
+
+// `fugue canvas places <action>` (#847 slice 6): where the action can run, and what each place says of it. The places are the window's Run on
+// (engine/run_targets.h workflowTargets: Automatic, This computer, each paired or SSH host, each RunPod instance, in the person's order) and a cloud
+// service that can run every provider node of the action (`--provider`). For each: whether it answers, and for a host or a pod the models of the action
+// it lacks (the readiness plan with that Run on: what the host gets by itself from the source is `fetchable`) and what it would cost on the paid
+// services, from the same estimate and monthly budget `fugue run` checks (`cost`, `budget`). Nothing is started, fetched or changed.
+namespace {
+
+// What the instances say of themselves, within `limitMs`: one that has not answered by then is `provider_unreachable`.
+QList<Candidate> describedWithin(const QList<ProviderInstance> &instances, int limitMs) {
+    QList<Candidate> found;
+    bool done = false;
+    QEventLoop loop;
+    describeCandidates(instances, [&](QList<Candidate> candidates) {
+        found = std::move(candidates);
+        done = true;
+        loop.quit();
+    });
+    QTimer limit;
+    limit.setSingleShot(true);
+    QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+    limit.start(limitMs);
+    if (!done)
+        loop.exec();
+    if (done)
+        return found;
+    for (const ProviderInstance &instance : instances) {
+        Candidate candidate;
+        candidate.instance = instance;
+        candidate.description = Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1 did not answer in %2 seconds.").arg(instance.name).arg(limitMs / 1000)));
+        found.append(candidate);
+    }
+    return found;
+}
+
+// The paired hosts' model lists, asked again now (the kept list of a host that is stale tells what it had). A host that does not answer keeps its old one.
+void refreshHostLists(const QList<ProviderInstance> &instances, const QStringList &names, int limitMs) {
+    int left = 0;
+    QEventLoop loop;
+    for (const ProviderInstance &instance : instances)
+        if (names.contains(instance.name) && instance.enabled && isPairedHelper(instance)) {
+            ++left;
+            HostModelCache::shared().refresh(instance, false, {}, [&](const HostModelList &) {
+                if (--left == 0)
+                    loop.quit();
+            });
+        }
+    if (left == 0)
+        return;
+    QTimer limit;
+    limit.setSingleShot(true);
+    QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+    limit.start(limitMs);
+    loop.exec();
+}
+
+QJsonObject modelsAt(const ActionEntry &e, const QString &place, Context &context) {
+    ReadinessRequest request = requestFor(e.document, context.registry, e.carried, QFileInfo(e.file).absolutePath());
+    request.runOn = place;
+    const ReadinessPlan plan = readinessPlanFor(request, context);
+    int onHost = 0, here = 0, fetchable = 0;
+    qint64 hostBytes = 0;
+    int unknownSizes = 0;
+    QStringList licenses;
+    for (const ReadinessModel &model : plan.models) {
+        if (!model.hostOnly) {
+            ++here;
+            continue;
+        }
+        ++onHost;
+        fetchable += !model.fetchOffers.isEmpty();
+        if (model.size >= 0)
+            hostBytes += model.size;
+        else
+            ++unknownSizes;
+        if (!model.license.isEmpty() && !licenses.contains(model.license))
+            licenses << model.license;
+    }
+    QJsonArray problems;
+    for (const Error &problem : plan.problems)
+        problems.append(problem.message);
+    return QJsonObject{{"total", int(e.document.models().size())}, {"missing", onHost}, {"missing_here", here}, {"fetchable", fetchable},
+                       {"size_bytes", double(hostBytes)}, {"unknown_sizes", unknownSizes}, {"licenses", QJsonArray::fromStringList(licenses)},
+                       {"problems", problems}};
+}
+
+} // namespace
+
+Reply canvasPlaces(const Command &command, Context &context) {
+    const QString actionId = command.positionals.at(0);
+    const QList<ActionEntry> entries = allActions(context, QFileInfo(actionId).isFile() ? actionId : QString());
+    const ActionEntry *chosen = find(entries, QFileInfo(actionId).isFile() ? QFileInfo(actionId).completeBaseName() : actionId);
+    if (!chosen) {
+        Error error = makeError(QStringLiteral("file_not_found"), QStringLiteral("There is no action %1.").arg(actionId),
+                                QStringLiteral("`fugue canvas actions` lists the actions; give one's id."));
+        for (const ActionEntry &e : entries)
+            error.valid.append(e.id);
+        return Reply::failure(error);
+    }
+    if (const Errors problems = registerProviders(context.registry); hasErrors(problems))
+        return Reply::failure(problems);
+    const QList<ProviderInstance> instances = registeredInstances(context.registry);
+    const QList<Candidate> candidates = describedWithin(instances, 8000);
+    // What each provider node of the action asks for: a cloud service is a place only when it can serve all of them.
+    QList<QStringList> needs;
+    for (auto node = chosen->document.graph.nodes.cbegin(); node != chosen->document.graph.nodes.cend(); ++node) {
+        const NodeType *type = context.registry.nodeType(node->type);
+        if (!type || type->capabilities.isUndefined())
+            continue;
+        QStringList anyOf;
+        const QJsonValue raw = type->capabilities;
+        for (const QJsonValue &item : raw.isArray() ? raw.toArray() : QJsonArray{raw})
+            if (item.isString())
+                anyOf << item.toString();
+        if (!anyOf.isEmpty())
+            needs << anyOf;
+    }
+    QList<RunTarget> targets = workflowTargets(candidates);
+    for (const Candidate &candidate : candidates)
+        if (candidate.instance.enabled && targetKind(candidate.instance) == QLatin1String("cloud") && canRunAll(candidate, needs))
+            targets.append({candidate.instance.name, QStringLiteral("cloud"), targetState(candidate), candidate.instance.name});
+    QStringList hosts;
+    for (const RunTarget &target : std::as_const(targets))
+        if (target.kind == QLatin1String("host"))
+            hosts << target.name;
+    refreshHostLists(instances, hosts, 8000);
+
+    QJsonArray places;
+    QStringList lines;
+    for (const RunTarget &target : std::as_const(targets)) {
+        QJsonObject place{{"name", target.name}, {"kind", target.kind}, {"state", target.state}, {"billed", target.kind == QLatin1String("runpod")}};
+        const Candidate *candidate = nullptr;
+        for (const Candidate &each : candidates)
+            if (each.instance.name == target.name)
+                candidate = &each;
+        if (candidate && target.state != QLatin1String("ready")) {
+            place.insert("reason", target.state == QLatin1String("not_running")
+                                       ? QStringLiteral("%1 has no pod up. Start it first (`fugue runpod start`); it bills while it is up.").arg(target.name)
+                                       : candidate->description.ok() ? QString() : candidate->description.error().message);
+        }
+        if (candidate && target.kind == QLatin1String("cloud")) {
+            // A service off this computer: the pictures and words go there, and the person's kept yes (remote-consent.json) is what lets them.
+            place.insert("off_machine", true);
+            place.insert("allowed", RemoteConsent().isAllowed(candidate->instance));
+        }
+        const bool away = target.kind == QLatin1String("host") || target.kind == QLatin1String("runpod");
+        if (away && target.state == QLatin1String("ready"))
+            place.insert("models", modelsAt(*chosen, target.name, context));
+        // What it would cost there: the action's own workflow placed as the run would be, checked and priced as `fugue validate` does.
+        Document placed = chosen->document;
+        if (target.kind == QLatin1String("cloud"))
+            placed.graph.provider = target.name;
+        else if (!target.name.isEmpty())
+            placed.graph.runOn = target.name;
+        if (target.state == QLatin1String("ready") || target.kind == QLatin1String("auto") || target.kind == QLatin1String("local")) {
+            const Validation validation = validateDocument(placed, context, chosen->file);
+            if (validation.cost.hasEstimate()) {
+                place.insert("cost", validation.cost.toJson());
+                const BudgetVerdict verdict = budgetVerdict(validation.cost, context, {}, BudgetWay::Settings);
+                if (!verdict.figures.isEmpty())
+                    place.insert("budget", verdict.toJson());
+            }
+        }
+        places.append(place);
+        lines << QStringLiteral("%1  %2  %3").arg(target.name.isEmpty() ? QStringLiteral("(automatic)") : target.name, target.kind, target.state);
+    }
+    return Reply::success(QJsonObject{{"action", chosen->id}, {"places", places}}, lines.join('\n'));
 }
 
 } // namespace fugue::cli

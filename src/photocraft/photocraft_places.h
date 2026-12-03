@@ -1,0 +1,171 @@
+#pragma once
+
+// Where the PhotoCraft panel's action runs (#847 slice 6, docs/photocraft-panel.md "Run on"): the window's Run on, for an action sent from PhotoCraft.
+//
+// Fugue decides everything about a place and says it in `fugue canvas places <action> --json` (cli/canvas_act.cpp): the places (Automatic, This computer, each
+// paired or SSH host and RunPod instance, a cloud service that can run the whole action), whether each answers, the models of the action it lacks and can get
+// by itself, what the run would cost there and the month's budget against it. This class asks it, keeps the answer, and says it in words; the person's choice
+// is one more flag of the run (`--on`, `--provider`, `--fetch-missing`, and the yes to a consent or a budget, `--allow-remote` and `--over-budget`) that the
+// companion passes to `canvas act` as it is. The panel holds no placement rule of its own, so the window, the command line and the panel cannot disagree.
+//
+// Nothing is asked until `setProgram` names the `fugue` to ask (a test, or main()): a panel with no program shows no Run on and sends no flag.
+
+#include <functional>
+#include <optional>
+#include <QJsonObject>
+#include <QList>
+#include <QObject>
+#include <QProcess>
+#include <QString>
+#include <QStringList>
+#include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QtQmlIntegration/qqmlintegration.h>
+
+namespace fugue::photocraft {
+
+// The models of the action that a place lacks (a host or a pod; the others have none to say).
+struct PlaceModels {
+    int total = 0;
+    int missing = 0;     // the place lacks them
+    int missingHere = 0; // read on this computer by nodes that stay here, and not here
+    int fetchable = 0;   // of `missing`, the ones the place can get itself from the source
+    double sizeBytes = 0;
+    int unknownSizes = 0;
+    QStringList licenses;
+    QStringList problems;
+};
+
+// A monthly budget against this run: Fugue's figure (engine/budget_check.h BudgetFigure::toJson).
+struct PlaceBudget {
+    QString instance;
+    QString state; // ok, near, unpriced or over
+    double budgetUsd = 0;
+    double spentUsd = 0;    // spent this month and held by runs going
+    double estimateUsd = 0; // this run
+    double remainingUsd = 0;
+    bool atLeast = false;
+    int percent = 0; // of the budget, after this run
+};
+
+struct Place {
+    QString name;  // "" Automatic, "local" This computer, else an instance's name
+    QString kind;  // auto, local, host, runpod or cloud
+    QString state; // unknown (Automatic), ready, not_running (a pod that is not up) or not_answering
+    QString reason;
+    bool billed = false;      // a RunPod pod bills while it is up
+    bool offMachine = false;  // a cloud service: pictures and words leave this computer
+    bool allowed = true;      // the person has said yes to that already (kept for the service)
+    std::optional<PlaceModels> models;
+    QString costKind;   // none, unknown, at_least, about or exact; empty: no estimate
+    QString costAmount; // "$0.042"
+    QList<PlaceBudget> budget;
+
+    QString value() const { return name.isEmpty() ? QStringLiteral("auto") : name; } // what the chooser and the choice file say
+    bool away() const { return kind == QLatin1String("host") || kind == QLatin1String("runpod"); }
+};
+
+struct PlaceList {
+    QString action;
+    QList<Place> places;
+};
+
+// `canvas places <action> --json`'s whole output. A wrong type, a missing key or output that is no JSON is `why`, never a guess.
+std::optional<PlaceList> parsePlaces(const QByteArray &output, QString *why);
+
+} // namespace fugue::photocraft
+
+namespace fugue {
+
+class PhotoCraftPlaces : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("made by the panel")
+    // The chooser shows only when there is a choice to make: a place besides Automatic and This computer.
+    Q_PROPERTY(bool shown READ shown NOTIFY changed)
+    // [{value, text}] for the chooser, `current` the chosen one's value ("auto" is Automatic).
+    Q_PROPERTY(QVariantList options READ options NOTIFY changed)
+    Q_PROPERTY(QString current READ current NOTIFY changed)
+    Q_PROPERTY(QString kind READ kind NOTIFY changed) // of the chosen one: auto, local, host, runpod or cloud
+    // What Fugue says of the chosen place, in words (empty when there is nothing to say), and how it should look: "", "warn" or "error".
+    Q_PROPERTY(QString line READ line NOTIFY changed)
+    Q_PROPERTY(QString tone READ tone NOTIFY changed)
+    // Generate's word: "Download and run" when the place gets models first.
+    Q_PROPERTY(QString generateText READ generateText NOTIFY changed)
+    // The question a run waits on (a monthly budget, or sending the picture to a service): {title, lines: [text], advice, yes}; empty when none is asked.
+    Q_PROPERTY(QVariantMap question READ question NOTIFY changed)
+
+public:
+    explicit PhotoCraftPlaces(QObject *parent = nullptr);
+    ~PhotoCraftPlaces() override;
+
+    static constexpr int kLimitMs = 20000;
+    static constexpr int kEveryMs = 30000;
+
+    // The `fugue` to ask; empty (the default) asks nothing. For tests, a stand-in script.
+    void setProgram(const QString &program) { m_program = program; }
+    // The Fugue action whose places are shown (the one the chosen action runs); asked at once when it changes, and again by `refresh`.
+    void setAction(const QString &fugueAction);
+    // The window is shown: the places are read and read again every half minute, never while a run goes.
+    void setActive(bool active);
+    void setBusy(bool busy) { m_busy = busy; }
+    // The chosen action's name, as the panel says it ("Generative fill"), for the sentences.
+    void setLabel(const QString &label) { m_label = label; }
+    // The chosen place's value ("auto", "local" or a name); one the list does not have is Automatic.
+    Q_INVOKABLE void select(const QString &value);
+    Q_INVOKABLE void refresh();
+    // The person's answer to `question`: yes lets this run go (its flags carry it), no drops it.
+    Q_INVOKABLE void answer(bool yes);
+
+    bool shown() const;
+    QVariantList options() const;
+    QString current() const { return chosen().value(); }
+    QString kind() const { return chosen().kind; }
+    QString line() const;
+    QString tone() const;
+    QString generateText() const;
+    QVariantMap question() const { return m_question; }
+
+    // Why Generate cannot go from here, in words, or empty: the place does not answer, or lacks models it cannot get.
+    QString blocker() const;
+    // Whether this computer's own models matter for the run: Automatic and This computer, and a place that leaves some node here.
+    bool localModelsMatter() const;
+    // The flags this run adds to `canvas act` (through the companion): empty for Automatic. Reads and clears the yes that was given.
+    QStringList arguments();
+    // True (and the question is set) when this run must be asked about first and was not yet answered yes.
+    bool mustAsk(const QString &actionLabel);
+
+    // The list as it was last read; empty before the first answer. `problem` is why it could not be read.
+    const photocraft::PlaceList &list() const { return m_list; }
+    QString problem() const { return m_problem; }
+
+signals:
+    void changed();
+    // The person's answer to the question; the panel starts the run again on a yes.
+    void answered(bool yes);
+
+private:
+    const photocraft::Place &chosen() const;
+    void request();
+    void end(int exitCode, QProcess::ExitStatus how);
+    QString placeText(const photocraft::Place &place) const;
+    QStringList sentences() const;
+
+    QString m_program;
+    QString m_action;
+    QString m_wanted = QStringLiteral("auto");
+    QString m_label;
+    photocraft::PlaceList m_list;
+    QString m_problem;
+    bool m_active = false;
+    bool m_busy = false;
+    bool m_again = false;
+    bool m_yes = false;
+    QProcess *m_process = nullptr;
+    QTimer m_limit;
+    QTimer m_every;
+    QVariantMap m_question;
+};
+
+} // namespace fugue

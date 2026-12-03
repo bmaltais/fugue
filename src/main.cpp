@@ -281,6 +281,7 @@ int main(int argc, char *argv[]) {
     // Up and Down in its prompt walk the task bar's own prompt history, and what it runs is remembered there (one store, canvas-prompts.json).
     photoCraft.setHistory([&canvasActions](const QString &action) { return canvasActions.history(action); },
                           [&canvasActions](const QString &action, const QString &prompt) { canvasActions.remember(action, prompt); });
+    photoCraft.setPlacesProgram(QCoreApplication::applicationFilePath()); // where its action can run (Run on) is `fugue canvas places`
     const auto readModels = [&photoCraft] {
         if (photoCraft.active())
             photoCraft.readinessChanged();

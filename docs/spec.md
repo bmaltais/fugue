@@ -1965,7 +1965,10 @@ A provider instance is a configured use of a provider module, stored in
   files are on this machine, and a host that is down refuses the run with the reason
   (`provider_unreachable`: "<host> is not answering, and this workflow runs on it", or "Start the
   RunPod pod first"): there is no fallback to this machine. `local` never uses a paired host or a
-  pod. `fugue run <file> --on <name|local|auto>` replaces it for one run. Readiness follows it
+  pod. `fugue run <file> --on <name|local|auto>` replaces it for one run, and so does `fugue canvas act <canvas> <action> --on <name|local|auto>`
+  (#847: the PhotoCraft panel's Run on; with `--provider`, `--fetch-missing`, `--allow-remote` and `--over-budget` as `run` takes them; placed on a host the models it
+  reads are the host's, not this computer's files). `fugue canvas places <action>` lists where an action can run: the same targets as the window's Run on, whether each
+  answers, the models it lacks and can get itself, and what it would cost there with the month's budget. Readiness follows it
   ([6.6](#66-installing)). Only the nodes the target can run follow it (the target is a configured,
   enabled instance that is not known to lack the node's capability): the others stay on Automatic.
 - **Download on run (owner request, 2026-11-28).** A run placed on a host (Run on, or a node's pin) that lacks models it reads is not refused when
@@ -3308,8 +3311,8 @@ it as a module folder and run it with no code of its own in Fugue.
   `fugue app run` and a sweep; the window's "Run anyway") **lets that run go past the budget and send what it cannot price, for that run alone**
   (`RunOptions::overBudget` and `unpricedBudget`; the run folder keeps the names in `over-budget.json` for the worker). **They are two answers**: the
   flag says both, and the window's question says only the kinds it asked (a yes to "this job has no price" does not pass the budget too). A job sent that way holds nothing (it has no
-  figure) and its record says unknown, so the month counts a job of unknown cost. `fugue canvas act` and `canvas batch` take no flag: their node's
-  refusal names Settings > Providers. **Before the run** `fugue run`, `fugue app run`, a sweep's cells and the window check the figures of
+  figure) and its record says unknown, so the month counts a job of unknown cost. `fugue canvas batch` takes no flag (its node's
+  refusal names Settings > Providers); `fugue canvas act` takes `--over-budget` and `--allow-remote` as `run` does (#847). **Before the run** `fugue run`, `fugue app run`, a sweep's cells and the window check the figures of
   the estimate (`ofService`) of each service the run uses that has a budget against the ledger, which includes what other runs hold (`budgetFigures`,
   `engine/budget_check.h`), and say one of four things: **ok**; **near**, when the month would be at 80% (`kBudgetWarnPercent`) of the budget or more
   after this run: a warning, never a stop (`fugue run` carries a `budget_near` warning, the window colours the toolbar's figure and its tip says
@@ -3320,7 +3323,7 @@ it as a module folder and run it with no code of its own in Fugue.
   refuses first). `fugue run --json` has `budget` beside `cost`: for each such service `{instance, month,
   budget_usd, spent_usd, reserved_usd, remaining_usd, unknown_jobs, estimate_usd, at_least, approximate, unpriced, nodes, runs, state, percent}`.
   **A refusal names the way past only where there is one**: `fugue run`, `app run` and a sweep say `--over-budget <instance>`; the window and
-  `canvas act` and `canvas batch` say Settings > Providers alone (`canvas` has no flag; the window asks). The check
+  `canvas batch` says Settings > Providers alone (it has no flag; the window asks); `canvas act` says `--over-budget`. The check
   before a run cannot see what the runs queued ahead of it will spend (they have not reached their nodes), which is why the hold at the node is the
   last line, and the one that counts. `fugue provider list` shows each billing instance's budget and the month's spend. **A `monthly_budget_usd` that is set and cannot be a budget**
   ("five", a negative number, over a billion dollars) **is no budget, and is said, not guessed**: a warning (`invalid_document`) when the providers are

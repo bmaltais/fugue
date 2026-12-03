@@ -90,6 +90,8 @@ const char *helpText =
     "  canvas actions | canvas act --list   (the task bar's actions and what each needs)\n"
     "  canvas act <id[@rev]> <action> [--prompt <text>] [--seed <n>] [--count 1-4] [--layer <name|position>] [--rect x,y,w,h | --selection <mask.png>] [--selection-out <mask.png>]\n"
     "      [--point x,y]... [--box x1,y1,x2,y2] [--expand left|right|top|bottom --percent 25|50 | --pixels <n> | --ratio original|1:1|5:4|4:3|3:2|16:9 [--orientation landscape|portrait] | --margins <l,t,r,b>] [--set <input>=<value> | <node>.<input>=<value>]... [--use-on-disk | --no-use-on-disk] [--wait]   (run a canvas action as the bar's Generate does)\n"
+    "      [--on <name|local|auto>] [--provider <name>] [--fetch-missing] [--upload-missing] [--use-host-files] [--allow-remote <provider>]... [--over-budget <provider>]...   (where it runs, and the yes to what that asks)\n"
+    "  canvas places <action>   (where that action can run: this computer, each paired or SSH host and RunPod instance, a cloud service that can run all of it; whether each answers, has the models, what it would cost)\n"
     "  canvas log <id[@rev]> [--limit <n>] | canvas show <id[@rev]>   (the canvas revision store, spec 14.5)\n"
     "  canvas list | canvas candidates <id> [--all] | canvas accept|drop <id[@rev]> | canvas diff <id@rev> [<id@rev>]\n"
     "  canvas layer list <id[@rev]> | canvas layer set <id> <layer>... [--visible true|false] [--opacity 0-1] [--blend <mode>]\n"

@@ -81,7 +81,13 @@ ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action,
     return out;
 }
 
-PhotoCraftPanel::PhotoCraftPanel(QObject *parent) : QObject(parent) {
+PhotoCraftPanel::PhotoCraftPanel(QObject *parent) : QObject(parent), m_places(new PhotoCraftPlaces(this)) {
+    connect(m_places, &PhotoCraftPlaces::changed, this, &PhotoCraftPanel::changed);
+    connect(m_places, &PhotoCraftPlaces::answered, this, [this](bool yes) {
+        if (yes)
+            generate(); // the yes is in the run's flags
+    });
+    connect(this, &PhotoCraftPanel::finished, m_places, &PhotoCraftPlaces::refresh);
     m_poll.setInterval(1000);
     connect(&m_poll, &QTimer::timeout, this, &PhotoCraftPanel::refresh);
     m_statusLimit.setSingleShot(true);
@@ -165,6 +171,8 @@ void PhotoCraftPanel::readModels() {
         m_models.kind = ModelsReadiness::Kind::Broken;
         m_models.reason = tr("%1 is no longer in Fugue's model folders. Choose another Model.").arg(modelDisplayName(chosen));
     }
+    m_places->setLabel(action ? action->label : QString());
+    m_places->setAction(action ? fugueActionOf(*action) : QString()); // where it can run follows what runs
 }
 
 void PhotoCraftPanel::readinessChanged() {
@@ -325,7 +333,9 @@ QString PhotoCraftPanel::blocker() const {
     }
     if (m_fillProcess)
         return tr("The last run is still finishing.");
-    switch (m_models.kind) {
+    if (const QString why = m_places->blocker(); !why.isEmpty())
+        return why; // the place it runs on does not answer, or lacks models it cannot get
+    switch (m_places->localModelsMatter() ? m_models.kind : ModelsReadiness::Kind::Unknown) {
     case ModelsReadiness::Kind::Missing: return tr("Get the models first.");
     case ModelsReadiness::Kind::Downloading: return tr("The models are downloading.");
     case ModelsReadiness::Kind::Broken: return tr("%1 cannot run.").arg(action->label); // the models line above says why
@@ -474,6 +484,8 @@ QString PhotoCraftPanel::resultWords() const {
 }
 
 QString PhotoCraftPanel::modelsKind() const {
+    if (!m_places->localModelsMatter())
+        return QStringLiteral("unknown"); // the place says it (Run on), not this computer's files
     switch (m_models.kind) {
     case ModelsReadiness::Kind::Unknown: return QStringLiteral("unknown");
     case ModelsReadiness::Kind::Ready: return QStringLiteral("ready");
@@ -485,6 +497,8 @@ QString PhotoCraftPanel::modelsKind() const {
 }
 
 QString PhotoCraftPanel::modelsText() const {
+    if (!m_places->localModelsMatter())
+        return {};
     switch (m_models.kind) {
     case ModelsReadiness::Kind::Unknown:
         return {};
@@ -506,7 +520,7 @@ QString PhotoCraftPanel::modelsText() const {
 }
 
 bool PhotoCraftPanel::canGetReady() const {
-    return m_models.kind == ModelsReadiness::Kind::Missing && m_models.canFetch && static_cast<bool>(m_fetchModels) && selected();
+    return m_places->localModelsMatter() && m_models.kind == ModelsReadiness::Kind::Missing && m_models.canFetch && static_cast<bool>(m_fetchModels) && selected();
 }
 
 // --- the state ----------------------------------------------------------------------------------------------------
@@ -517,6 +531,7 @@ void PhotoCraftPanel::dispatch(const Event &event) {
     if (sameState(before, next))
         return;
     m_state = next;
+    m_places->setBusy(running() || deciding()); // where it can run is not asked while a run goes
     emit changed();
     if (before.phase == Phase::Running && (next.phase == Phase::Finished || next.phase == Phase::Choosing)) {
         emit finished(next.phase == Phase::Choosing ? QStringLiteral("done") : resultKind());
@@ -537,6 +552,7 @@ void PhotoCraftPanel::setActive(bool active) {
     if (active == m_active)
         return;
     m_active = active;
+    m_places->setActive(active);
     if (active) {
         m_poll.start();
         QTimer::singleShot(0, this, &PhotoCraftPanel::refresh);
@@ -701,6 +717,8 @@ bool PhotoCraftPanel::generate() {
     if (!askFor())
         return false;
     const ShownAction &action = *selected();
+    if (m_places->mustAsk(action.label))
+        return false; // a monthly budget or sending the picture off this computer: the window asks, and a yes comes back here
     if (m_remember && action.row.prompt != Need::None && !m_prompt.trimmed().isEmpty())
         m_remember(fugueActionOf(action), m_prompt.trimmed());
     m_historyStep = -1;
@@ -726,6 +744,7 @@ bool PhotoCraftPanel::generate() {
         arguments << QStringLiteral("--input") << input.name + QLatin1Char('=') + value;
         request.inputs.append({input.name, value});
     }
+    arguments << m_places->arguments(); // where it runs, and the yes to what that asked (Fugue's own flags)
     arguments << QStringLiteral("--json");
     m_fillBuffer.clear();
     m_fillErr.clear();
