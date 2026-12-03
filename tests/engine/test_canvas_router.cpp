@@ -212,16 +212,33 @@ private slots:
         QCOMPARE(route.strength, 1.0);
     }
 
-    void expandUpKeepsAContextBandOfTheOldPicture() {
+    // #847: with only a band of the old picture beside it, one side came back as the stretched pre-fill, smeared. The model sees the
+    // whole picture, as the ring of several sides does: the Region grows the fill by the padding on every side, kept on the canvas.
+    void expandOneSideSeesTheWholePicture() {
         RouteInput in = onCanvas(768, 720);
         in.resize = RouteRect{0, -304, 768, 1024};
         in.hasPrompt = true;
-        const Route route = routeAction(in);
+        Route route = routeAction(in);
         QCOMPARE(route.action, RouteAction::Expand);
         QCOMPARE(route.fill, (RouteRect{0, 0, 768, 336}));     // 304 new rows and 32 of overlap
-        QCOMPARE(route.padding, 256);                          // the context margin
-        QCOMPARE(route.region, (RouteRect{0, 0, 768, 592}));   // the fill and 256 rows of the old picture
-        QVERIFY(qAbs(route.scale - std::sqrt(1e6 / (768.0 * 592.0))) < 1e-9);
+        QCOMPARE(route.region, (RouteRect{0, 0, 768, 1024}));  // the whole grown canvas
+        QVERIFY(route.fill.height + 2 * route.padding >= 1024); // what Canvas Region takes in with that padding
+        QVERIFY(qAbs(route.scale - std::sqrt(1e6 / (768.0 * 1024.0))) < 1e-9);
+
+        in = onCanvas(832, 1216); // the bar's One side, Right 25%
+        in.resize = RouteRect{0, 0, 1040, 1216};
+        route = routeAction(in);
+        QCOMPARE(route.fill, (RouteRect{800, 0, 240, 1216}));
+        QCOMPARE(route.region, (RouteRect{0, 0, 1040, 1216}));
+        QVERIFY(route.fill.width + 2 * route.padding >= 1040);
+    }
+
+    void aHugeExpandKeepsToTheRegionsLargestPadding() {
+        RouteInput in = onCanvas(12000, 1000);
+        in.resize = RouteRect{-3000, 0, 15000, 1000};
+        const Route route = routeAction(in);
+        QCOMPARE(route.padding, 4096);
+        QCOMPARE(route.region, (RouteRect{0, 0, 3032 + 2 * 4096, 1000}));
     }
 
     void aSelectionPastTheEdgeGrowsTheCanvasToHoldIt() {
@@ -231,7 +248,7 @@ private slots:
         const Route route = routeAction(in);
         QCOMPARE(route.canvasAfter, (RouteRect{-200, 0, 1224, 1024}));
         QCOMPARE(route.fill, (RouteRect{0, 0, 232, 1024})); // the whole new strip, or it would stay empty
-        QCOMPARE(route.region, (RouteRect{0, 0, 488, 1024}));
+        QCOMPARE(route.region, (RouteRect{0, 0, 1224, 1024}));
         QVERIFY(mentions(route, "past"));
     }
 

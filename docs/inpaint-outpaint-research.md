@@ -361,8 +361,8 @@ The prompt, with context 256 or 512 on expand-up:
 Sheets: `expand__expand-lr.png`, `expand__expand-up.png`, `expandprompt__expand-up.png`.
 
 - **Context is the one factor that matters for outpainting.** Outpaint duplicated the subject at 64 px of context
-  in every pre-fill and prompt variant, and never at 256 or 512. The router keeps 256 px of the old picture in the
-  region (6).
+  in every pre-fill and prompt variant, and never at 256 or 512. The router now shows the whole canvas (6): on wider
+  strips (#847) 256 px was not enough and the model gave the pre-fill back.
 - **Pre-fill the new area from its edge, blurred**, not gray and not transparent: the Expand action needs that fill
   when the canvas grows (gaps G1, G4).
 - **Keep the reference.** Without it the sides get a light band at the seam.
@@ -623,7 +623,7 @@ touches or passes the edge is worked out from the bounds, so it can never disagr
 | `strength` | 1 for Fill, Remove, Expand; 0.7 for Refine unless set | 4.7 (re-measured after #244): 0.55 polishes, 0.7 refines, 0.9 restyles; below about 0.3 nothing beyond the VAE round trip |
 | `edgeContact` | the bounds touch the canvas's edge | the region is moved inside; a reason says so |
 | Expand `fill` | each grown strip plus 32 px of overlap into the old picture, their bounds | overlap 32 is between 0 and 64 on both cases (4.6) |
-| Expand `region`, `padding` | the fill plus 256 px of the old picture beside it, cut at the canvas | 64 px of context duplicated the subject, 256 and 512 never did (4.6) |
+| Expand `region`, `padding` | the whole new canvas (padding: half of what the fill misses of it, 64 to 4096) | 64 px of context duplicated the subject, 256 and 512 never did (4.6); on one side grown by 25% or 50% of an 832 x 1216 picture, 256 px (the Region's box, kept its size, held about 512) gave the edge-blur pre-fill back smeared in 6 of 8 cases and the whole canvas in none (#847, 2026-12-02) |
 | Expand `passes` | a side grown by more than half the old side is split, each pass continuing the last | [U]: Fooocus users' advice (one side, about a megapixel at a time); not measured here |
 
 Two rules of the actions follow from the benchmark rather than from the router: the Remove workflow's hidden
