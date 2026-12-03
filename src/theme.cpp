@@ -71,6 +71,9 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
         m_scheme = QGuiApplication::styleHints()->colorScheme();
         connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Theme::setSystemScheme);
     }
+    // The real session's portal only for the real theme: a test passes a directory and decides what the portal says.
+    if (directory.isEmpty())
+        followPortal(QDBusConnection::sessionBus());
 
     // Corners follow Hyprland's effective rounding, which themes and personal
     // overrides can both set, so ask hyprctl rather than reading its config.
@@ -209,6 +212,19 @@ void Theme::setSystemScheme(Qt::ColorScheme scheme) {
     reload();
 }
 
+void Theme::setPortalScheme(Qt::ColorScheme scheme) {
+    if (scheme == m_portalScheme)
+        return;
+    m_portalScheme = scheme;
+    reload();
+}
+
+void Theme::followPortal(const QDBusConnection &bus) {
+    delete m_portal;
+    m_portal = new fugue::PortalColorScheme(bus, this);
+    connect(m_portal, &fugue::PortalColorScheme::schemeChanged, this, &Theme::setPortalScheme);
+}
+
 Theme::Palette Theme::fallbackPalette(bool light) { return {fallbackColors(light), light}; }
 
 int Theme::readTextSize(const QString &path) {
@@ -288,8 +304,10 @@ void Theme::reload() {
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
     // With no Omarchy theme the system's scheme picks the fallback; a theme, however partial, keeps the dark fallback
     // under its own colors and says itself whether it is light.
-    // Dark only when the system says dark: no desktop (Unknown) reads as light, as the catalog's test system expects.
-    const bool fallbackLight = palette.colors.isEmpty() && m_scheme != Qt::ColorScheme::Dark;
+    // Dark only when the system says dark: Qt's own answer first, the portal's when Qt has none. No answer at all (no
+    // desktop, no portal, "no preference") reads as light, as the catalog's test system expects.
+    const Qt::ColorScheme scheme = m_scheme != Qt::ColorScheme::Unknown ? m_scheme : m_portalScheme;
+    const bool fallbackLight = palette.colors.isEmpty() && scheme != Qt::ColorScheme::Dark;
     const bool light = palette.colors.isEmpty() ? fallbackLight : palette.light;
     const bool first = m_look->tokens().canvas == QColor();
     if (palette.colors != m_colors || light != m_light || fallbackLight != m_fallbackLight || sizeChanged || first) {

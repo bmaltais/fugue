@@ -11,6 +11,7 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include "look.h"
+#include "portal_color_scheme.h"
 
 // Follows the Omarchy theme live: its whole palette, whether it is light or
 // dark, Hyprland's window rounding as radius, and the desktop text size. With no Omarchy theme the palette is Theme's
@@ -103,6 +104,11 @@ public:
     // The system's color scheme, as QStyleHints reports it (Theme listens to it itself). Only the fallback palette follows
     // it; a platform that cannot be told a scheme (offscreen) lets tests set it here.
     void setSystemScheme(Qt::ColorScheme scheme);
+    // The portal's answer, which counts only while the system's scheme is Unknown (a bare Wayland compositor: Qt has no
+    // platform theme to ask). Theme asks the portal itself, over D-Bus, without waiting (followPortal); a test that
+    // wants no bus sets the answer here.
+    void setPortalScheme(Qt::ColorScheme scheme);
+    void followPortal(const QDBusConnection &bus);
     // The palette used with no Omarchy theme: light when the system says light or says nothing, else dark.
     static Palette fallbackPalette(bool light);
     // `[font] base-size` of a shell.toml in px, or 0 when absent or not sane.
@@ -123,7 +129,9 @@ private:
     int m_textSize = 12;
     QHash<QString, QColor> m_colors;
     bool m_light = false;
-    Qt::ColorScheme m_scheme = Qt::ColorScheme::Unknown;
+    Qt::ColorScheme m_scheme = Qt::ColorScheme::Unknown;       // QStyleHints', which wins when it says light or dark
+    Qt::ColorScheme m_portalScheme = Qt::ColorScheme::Unknown; // the portal's, used only while m_scheme is Unknown
+    fugue::PortalColorScheme *m_portal = nullptr;
     bool m_fallbackLight = false; // the fallback palette in use is the light one (no Omarchy theme, the system not dark)
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
