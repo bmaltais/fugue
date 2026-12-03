@@ -385,6 +385,46 @@ private slots:
         QVERIFY(registry.target().isEmpty()); // only while it runs
     }
 
+    // A menu route (setMenuRoute) replaces the row's handler and its enabled state alike: while it applies, the row is on only when the route's own check
+    // says so (the window's Edit > Undo over a Canvas area that has nothing to undo is dimmed, whatever the Graph's own check says); a key keeps
+    // the command's own handler and check.
+    void aMenuRouteDecidesTheRowsEnabledStateWhileItApplies() {
+        CommandRegistry registry;
+        QVERIFY(registry.add(spec("edit.paste", {"Ctrl+V"})).isEmpty());
+        int own = 0, routed = 0;
+        bool applies = false, routeOn = false, ownOn = true;
+        QVERIFY(registry.setHandler("edit.paste", [&] { ++own; }));
+        QVERIFY(registry.setEnabledWhen("edit.paste", [&] { return ownOn; }));
+        QVERIFY(registry.setMenuRoute("edit.paste", [&] { return applies; }, [&] { ++routed; }, [&] { return routeOn; }));
+        // The route does not apply: the command's own check and handler.
+        QVERIFY(registry.entry("edit.paste").value("enabled").toBool());
+        QVERIFY(registry.trigger("edit.paste"));
+        QCOMPARE(own, 1);
+        ownOn = false;
+        QVERIFY(!registry.isEnabled("edit.paste"));
+        QVERIFY(!registry.trigger("edit.paste"));
+        // It applies and says no: the row is off and does nothing, though the command's own check says yes.
+        applies = true;
+        ownOn = true;
+        QVERIFY(!registry.isEnabled("edit.paste"));
+        QVERIFY(!registry.entry("edit.paste").value("enabled").toBool());
+        QVERIFY(!registry.trigger("edit.paste"));
+        QCOMPARE(routed, 0);
+        // It says yes: the row is on and runs the route, though the command's own check says no.
+        routeOn = true;
+        ownOn = false;
+        QVERIFY(registry.isEnabled("edit.paste"));
+        QVERIFY(registry.trigger("edit.paste"));
+        QCOMPARE(routed, 1);
+        QCOMPARE(own, 1);
+        // A key is the command's own, whatever the route.
+        QVERIFY(!registry.triggerOwn("edit.paste"));
+        ownOn = true;
+        QVERIFY(registry.triggerOwn("edit.paste"));
+        QCOMPARE(own, 2);
+        QCOMPARE(routed, 1);
+    }
+
     void menuMnemonicsDoNotClashWithTheKeymap() {
         // Alt+letter opens a top menu only where 12.4 binds nothing to it (Alt+C collapses).
         CommandRegistry registry;

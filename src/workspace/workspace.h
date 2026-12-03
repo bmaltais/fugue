@@ -29,8 +29,13 @@
 // area.view-graph (Ctrl+Alt+G), area.view-canvas (Ctrl+Alt+C), each on the active area, and view.reset-layout.
 //
 // The window's Edit > Undo, Redo, Cut, Copy and Paste follow the active area (registerCommands): over a Canvas area they run the Canvas
-// view's own command (canvasEditRequested), else the Graph's. The keys stay as they were (the view under the pointer).
+// view's own command (canvasEditRequested), on when that Canvas area's view says so (setCanvasEditProbe), else the Graph's. The keys stay as
+// they were (the view under the pointer).
 
+#include <functional>
+
+#include <QHash>
+#include <QJSValue>
 #include <QJsonObject>
 #include <QObject>
 #include <QSizeF>
@@ -142,6 +147,13 @@ public:
     // The commands' specs (addAreaCommands) and their handlers, each on the active area.
     void registerCommands(CommandRegistry &commands);
 
+    // What a Canvas area says about the window's Edit rows that follow it: `enabled(command)` is whether the view's own `command`
+    // (canvas-view.undo, redo, cut, copy or paste-layer) can run now, asked each time a row is shown or chosen. A Canvas area without
+    // one has said nothing, and its rows are off. The area's view sets it when it is made and clears it (an empty value) when it goes.
+    using CanvasEditProbe = std::function<bool(const QString &command)>;
+    void setCanvasEditProbe(int area, CanvasEditProbe enabled);
+    Q_INVOKABLE void setCanvasEditProbe(int area, const QJSValue &enabled);
+
 signals:
     void changed();
     void activeChanged();
@@ -157,6 +169,7 @@ signals:
     void canvasEditRequested(int area, const QString &command);
 
 private:
+    bool canvasEditEnabled(int area, const QString &command) const;
     AreaTree::MinimumSize minimum() const;
     QString newViewFor(int id) const;
     void commit(const AreaTree &next);
@@ -172,6 +185,7 @@ private:
     AreaTree m_tree;
     int m_active = 1;
     QSizeF m_bodySize;
+    QHash<int, CanvasEditProbe> m_canvasEditProbes;
     QTimer m_saveTimer;
     // Where the Queue was when panel.queue last closed it (queuePlace in the layout file, spec 12.16): {axis, end, share, from}, or empty.
     QJsonObject m_queuePlace;

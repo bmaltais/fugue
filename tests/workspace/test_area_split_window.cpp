@@ -19,6 +19,7 @@
 
 #include "../test_paths.h"
 #include "../canvas/canvas_app.h"
+#include "canvas/canvas_commands.h"
 #include "engine/canvas_store.h"
 #include "engine/queue.h"
 #include "engine/run_folder.h"
@@ -445,11 +446,19 @@ private slots:
         QTRY_VERIFY(find(app.window, "canvasHeaderMenuBar"));
         const int canvasArea = app.workspace.canvasArea();
         QCOMPARE(app.workspace.active(), canvasArea);
+        // The canvas has a step to take back (a layer hidden), so the row is on; it is the view's own, so the Graph's (empty) one does not matter.
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
+        QObject *backend = area->property("view").value<QObject *>()->property("backend").value<QObject *>();
+        QTRY_COMPARE(backend->property("canvasId").toString(), m_canvas);
+        QVERIFY(QMetaObject::invokeMethod(backend, "setVisible", Q_ARG(QVariantList, QVariantList{0}), Q_ARG(bool, false)));
+        QTRY_VERIFY(!backend->property("layers").toList().at(0).toMap().value("visible").toBool());
         QTest::keyClick(app.window, 'E', Qt::AltModifier);
         QTRY_VERIFY(find(app.window, "menuItem-edit.undo"));
         QVERIFY(find(app.window, "menuItem-edit.undo")->isEnabled());
         QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "menuItem-edit.undo")));
         QTRY_COMPARE(asked.count(), 1);
+        QTRY_VERIFY(backend->property("layers").toList().at(0).toMap().value("visible").toBool()); // and the shared canvas is as it was
         QCOMPARE(asked.first().at(0).toInt(), canvasArea);
         QCOMPARE(asked.first().at(1).toString(), QString("canvas-view.undo"));
         // The key keeps its own owner: with the pointer nowhere over a Canvas view it is the Graph's handler.
@@ -544,6 +553,79 @@ private slots:
         choose("menuItem-edit.undo");
         QTRY_COMPARE(head(), before);
         QCOMPARE(layers(), 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // A routed row is on only when the active Canvas area's own command is (the review of #893, 2026-12-02): over a free Canvas area with
+    // nothing to take back Undo and Redo are dimmed, though the Graph under it has a step, and with only nodes on the clipboard (no picture)
+    // Paste is dimmed and a press on it changes neither the Graph nor the canvas (the hidden Graph takes no node).
+    void theWindowsEditRowsOverACanvasAreaAreOnOnlyWhenItsOwnCommandIs() {
+        // A canvas of its own (the newest, so the new area opens on it): the shared one has the earlier tests' steps.
+        canvas::CanvasStore store = canvas::CanvasStore::forSession();
+        PaintDocument base(64, 64);
+        base.addLayer(LayerKind::Paint, "Base");
+        const auto made = store.create("Fresh", base, "new");
+        QVERIFY(made);
+        const QString fresh = made->id;
+        const auto removeIt = qScopeGuard([&store, fresh] { store.remove(fresh); });
+        App app(load(blank));
+        QVERIFY(app.open());
+        const QString text = app.model.addNode("fugue/text", 0, 0); // a step the hidden Graph could take back
+        QVERIFY(!text.isEmpty());
+        app.model.select({text});
+        QVERIFY(app.commands.trigger("area.split-column"));
+        QQuickItem *area = nullptr;
+        QTRY_VERIFY((area = find(app.window, "canvasArea")) != nullptr);
+        QObject *backend = area->property("view").value<QObject *>()->property("backend").value<QObject *>();
+        QTRY_COMPARE(backend->property("canvasId").toString(), fresh);
+        QCOMPARE(app.workspace.active(), app.workspace.canvasArea());
+        QTRY_COMPARE(backend->property("layers").toList().size(), 1);
+        QCOMPARE(backend->property("undoTakes").toString(), QString()); // nothing of this canvas to take back
+        QCOMPARE(backend->property("redoTakes").toString(), QString());
+        const auto openEdit = [&app](const char *id) {
+            QTest::keyClick(app.window, 'E', Qt::AltModifier);
+            QTRY_VERIFY(find(app.window, id));
+        };
+        const auto row = [&app](const char *id) { return find(app.window, id); };
+        const auto closeMenu = [&app] {
+            QTest::keyClick(app.window, Qt::Key_Escape);
+            QTRY_VERIFY(!find(app.window, "menuItem-edit.undo"));
+        };
+        QVERIFY(app.model.canUndo()); // the Graph has a step; the canvas has none, and the row is the canvas's
+        openEdit("menuItem-edit.undo");
+        QVERIFY(!row("menuItem-edit.undo")->isEnabled());
+        QVERIFY(!find(app.window, "menuItem-edit.redo")->isEnabled());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "menuItem-edit.undo")));
+        QCOMPARE(app.model.nodes()->rowCount(), 1); // the hidden Graph's step was not taken
+        closeMenu();
+        // Only nodes on the clipboard: Paste is dimmed, and a press changes neither the Graph nor the canvas.
+        QGuiApplication::clipboard()->clear();
+        QVERIFY(app.commands.triggerOwn("edit.copy")); // the Graph's own copy of the selected node
+        QVERIFY(QGuiApplication::clipboard()->mimeData()->hasFormat(QString::fromLatin1(canvasClipboardType)));
+        QVERIFY(!QGuiApplication::clipboard()->mimeData()->hasImage());
+        const QString head = backend->property("head").toString();
+        openEdit("menuItem-edit.paste");
+        QVERIFY(!row("menuItem-edit.paste")->isEnabled());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "menuItem-edit.paste")));
+        QTest::qWait(150);
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        QCOMPARE(backend->property("head").toString(), head);
+        QCOMPARE(backend->property("layers").toList().size(), 1);
+        closeMenu();
+        // A picture on the clipboard turns it on: the canvas takes it as a layer, the Graph nothing.
+        QImage picture(16, 16, QImage::Format_ARGB32);
+        picture.fill(Qt::red);
+        QGuiApplication::clipboard()->setImage(picture);
+        openEdit("menuItem-edit.paste");
+        QVERIFY(row("menuItem-edit.paste")->isEnabled());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "menuItem-edit.paste")));
+        QTRY_COMPARE(backend->property("layers").toList().size(), 2);
+        QCOMPARE(app.model.nodes()->rowCount(), 1);
+        // Undo is now on (the canvas has a step); take it back so the shared canvas is as the other tests found it.
+        openEdit("menuItem-edit.undo");
+        QVERIFY(row("menuItem-edit.undo")->isEnabled());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(find(app.window, "menuItem-edit.undo")));
+        QTRY_COMPARE(backend->property("layers").toList().size(), 1);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

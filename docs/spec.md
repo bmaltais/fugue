@@ -4687,7 +4687,10 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
   and Node library are also in a header beside the window's, as a view's own way to the same act). **Edit > Undo, Redo, Cut, Copy and Paste of the window
   follow the active area** (2026-12-02): over a Canvas area they run the Canvas view's own command (`canvas-view.undo`, `redo`, `cut`, `copy`
   and `paste-layer`, what its own Edit menu runs; Undo with a Region node followed is whichever came last of the canvas's revision and
-  the region's step in the document, 12.11), never the hidden Graph's, else the Graph's; a key still goes to the view under the pointer. With the Graph hidden, its steps are taken back only while a Canvas area
+  the region's step in the document, 12.11), never the hidden Graph's, else the Graph's; **each such row is on only when that view's own command can run**
+  (Undo and Redo with a step to take, Cut with a selection, Copy with a layer, Paste with a picture on the clipboard: with only nodes on the clipboard Paste is dimmed and does
+  nothing, it never pastes them into the hidden Graph; the view's own Edit row and Ctrl+V keep handing nodes to the Graph);
+  a key still goes to the view under the pointer. With the Graph hidden, its steps are taken back only while a Canvas area
   follows a Region node (the region is the document's): over a free Canvas area Ctrl+Z away from the picture takes back nothing. An area made active by a command (a split, a view switched) also takes
   the keys from the area that had them, as a press does, so a menu closing does not hand the active area back to the Graph. A menu row shows the **first key** of its command, the standard one
   (Ctrl+Q, Ctrl+Shift+Z, Ctrl+= and Ctrl+-); the others stay bound. The Graph's header is also above the graph while the window has

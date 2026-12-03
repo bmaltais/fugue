@@ -452,6 +452,28 @@ void addAreaCommands(CommandRegistry &commands) {
     }
 }
 
+void Workspace::setCanvasEditProbe(int area, CanvasEditProbe enabled) {
+    if (enabled)
+        m_canvasEditProbes.insert(area, std::move(enabled));
+    else
+        m_canvasEditProbes.remove(area);
+}
+
+void Workspace::setCanvasEditProbe(int area, const QJSValue &enabled) {
+    if (!enabled.isCallable()) {
+        setCanvasEditProbe(area, CanvasEditProbe());
+        return;
+    }
+    setCanvasEditProbe(area, CanvasEditProbe([enabled](const QString &command) mutable {
+        return enabled.call({QJSValue(command)}).toBool();
+    }));
+}
+
+bool Workspace::canvasEditEnabled(int area, const QString &command) const {
+    const auto probe = m_canvasEditProbes.constFind(area);
+    return probe != m_canvasEditProbes.constEnd() && (*probe)(command);
+}
+
 void Workspace::registerCommands(CommandRegistry &commands) {
     addAreaCommands(commands);
     // Each acts on the active area, or the Graph's (else the first) when none is (the window has not said yet).
@@ -471,14 +493,16 @@ void Workspace::registerCommands(CommandRegistry &commands) {
     }
     // The window's Edit > Undo, Redo, Cut, Copy and Paste act on the active area, so the row does what its key does over that area: the
     // Canvas view's own command (what its own Edit menu runs: a mask stroke, the selection, the layer's pixels) when a Canvas is the active
-    // area, else the Graph's. The keys keep their handler.
+    // area, else the Graph's. The row is on when that view says its command can run (a per-area probe, asked as the row is shown, so the
+    // view's state is never copied here). The keys keep their handler.
     struct Route { const char *id, *view; };
     for (const Route &route : {Route{"edit.undo", "canvas-view.undo"}, Route{"edit.redo", "canvas-view.redo"}, Route{"edit.cut", "canvas-view.cut"},
                                Route{"edit.copy", "canvas-view.copy"}, Route{"edit.paste", "canvas-view.paste-layer"}}) {
         const QString command = QString::fromLatin1(route.view);
         commands.setMenuRoute(
             QString::fromLatin1(route.id), [this, target] { return viewOf(target()) == ViewRegistry::kCanvas; },
-            [this, target, command] { emit canvasEditRequested(target(), command); });
+            [this, target, command] { emit canvasEditRequested(target(), command); },
+            [this, target, command] { return canvasEditEnabled(target(), command); });
     }
     // panel.queue's spec is the defaults' (commands/default_commands.cpp): its menu row is in Bars and panels.
     commands.setHandler("panel.queue", [this] { toggleQueue(); });
