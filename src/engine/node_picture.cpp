@@ -2,6 +2,8 @@
 
 #include "engine/node_type.h"
 
+#include <algorithm>
+
 namespace fugue {
 
 QString pictureModeName(PictureMode mode) {
@@ -95,6 +97,15 @@ bool hasPictureSlot(const NodeType &type) {
             return true;
     }
     return false;
+}
+
+bool canPreview(const NodeType &type) {
+    if (hasPictureSlot(type))
+        return true;
+    const auto isLatent = [](const PortSpec &port) { return port.type.id == QLatin1String("fugue/latent"); };
+    const bool in = std::any_of(type.inputs.begin(), type.inputs.end(), [&](const InputSpec &input) { return isLatent(input.type); });
+    const bool out = std::any_of(type.outputs.begin(), type.outputs.end(), [&](const OutputSpec &output) { return isLatent(output.type); });
+    return in && out;
 }
 
 bool showsPicture(PictureMode mode, PictureRole role, bool inputNode, PictureOverride override) {

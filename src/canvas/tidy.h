@@ -30,14 +30,19 @@
 
 namespace fugue::tidy {
 
+// The room a Frame keeps around its nodes at least; CanvasModel's layout check wants the same.
+constexpr qreal kMinPad = 8;
+
 // The room between two columns at least, whatever the gap: wires need it to be read.
 constexpr qreal kColumnGap = 96;
 
 struct Node {
     QString id;
-    QRectF rect;         // as drawn, in world units: its real size at the system font
+    QRectF rect;         // as drawn, in world units: its real size at the system font; which Frame holds it follows its middle
     bool pinned = false; // never moved
     bool selected = true; // an unselected node is never moved either; it is in the way
+    QRectF reserved = {}; // the room it may need: its largest picture or live preview too (CanvasModel::reservedRect); null: rect.
+                         // Spacing, Frame fit and the wires' room use this, so a result never covers a neighbour or leaves its Frame
 };
 
 // A wire from node `from` to node `to`. The offsets are the port rows' heights below each node's top;

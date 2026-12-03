@@ -979,6 +979,18 @@ public:
     Q_INVOKABLE QPointF position(const QString &node) const;
     // The node's box in the world, as drawn (a collapsed one is its header); empty for none.
     Q_INVOKABLE QRectF nodeRect(const QString &node) const;
+    // The room the node may need: nodeRect, plus the footer band a run gives it and the largest picture a run can put on it (a result or a
+    // live preview, a square at the card's width, docs/canvas-look.md 10), whether it shows them now or not. Tidy fits its Frames to this, and
+    // layoutProblems checks a layout against it, so a Frame never changes size while a run goes on.
+    QRectF reservedRect(const QString &node) const;
+    // What is wrong with the layout (spec 4.5): a Frame whose stored rectangle does not hold, with the room tidy keeps, the reserved
+    // bounds of a node whose middle lies in it (`frame_too_small`, `need` is the rectangle that would), and two nodes whose reserved
+    // bounds overlap (`nodes_overlap`). Empty when the layout is as Tidy would leave it.
+    struct LayoutProblem {
+        QString code, frame, frameTitle, node, other; // `frame` and `other` only where the code says
+        QRectF need;
+    };
+    QList<LayoutProblem> layoutProblems() const;
     // The value input whose row the world point is on, as {node, input}, or empty: what the app builder's click-to-expose
     // mode reads (a linked input, a folded Advanced one and a collapsed node have none).
     Q_INVOKABLE QVariantMap inputRowAt(qreal x, qreal y) const;
@@ -1304,7 +1316,7 @@ private:
     // inside a group such an input takes what the instance gives it, so a repeating input's row whose key is one of them is
     // there though the inner node holds nothing for it. Empty at the top.
     QSet<QString> exposedOn(const fugue::Document &level, const QString &node) const;
-    void layOut(NodeRow &row) const;
+    void layOut(NodeRow &row, const RunInfo *assumed = nullptr) const;
     // A node's footer: a bypassed or muted node's word, else what the run and the check said ({parts, tip}); no parts, no footer.
     QPair<QStringList, QString> footerOf(const QString &node) const;
     // What the footer adds to the node's height: 3u while it has one (the band takes the bottom padding too), else 0.

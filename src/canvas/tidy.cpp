@@ -13,7 +13,6 @@ namespace fugue::tidy {
 namespace {
 
 constexpr qreal kInf = std::numeric_limits<qreal>::infinity();
-constexpr qreal kMinPad = 8;  // the room a Frame keeps around its nodes at least
 constexpr qreal kClear = 8;   // the room beside an obstacle at least; above and below it is the gap
 constexpr int kSweeps = 8;    // down and up passes that order the columns
 constexpr int kAttempts = 6;  // times a connected set is moved down past the ones before it
@@ -860,7 +859,8 @@ private:
             Item item;
             item.id = id;
             item.real = flipped(node->rect);
-            item.box = flipped(QRectF(node->rect.topLeft(), QSizeF(std::ceil(node->rect.width()), std::ceil(node->rect.height()))));
+            const QRectF &room = node->reserved.isNull() ? node->rect : node->reserved;
+            item.box = flipped(QRectF(room.topLeft(), QSizeF(std::ceil(room.width()), std::ceil(room.height()))));
             item.selected = node->selected;
             item.fixed = node->pinned || !node->selected;
             item.now = item.box;
