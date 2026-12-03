@@ -74,7 +74,7 @@ the window, see below):
   change, and a stitch. Scale and Cap set the size it is redrawn at (a small region is drawn larger,
   up to the megapixel cap); Target size (megapixels, 0 off) instead redraws it at about that size, up or down, as
   Crop to Mask does, so a small selection reaches the model's size (the Cap still brings it down). Padding is held at
-  Feather + 16 or more (the node warns `padding_raised`) because Canvas Write's blend stops at the region's box; Feather softens the mask's edge outward. Its Revision is `head` unless you
+  Feather + Blend room (16 by default) or more (the node warns `padding_raised`) because Canvas Write's blend stops at the region's box; Feather softens the mask's edge outward. Its Revision is `head` unless you
   give a hash.
 - **Canvas New** (`fugue/canvas-new`) makes a new canvas from a picture: one layer at the picture's own size, named
   by **Canvas name** (a taken name gets a number; the layer keeps the plain name, `Upscaled`, and is `Layer 1` only when the name is empty). Every run makes another canvas (the node is not cached: it is a sink that
@@ -634,8 +634,8 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   action of nothing but new canvases that takes no selection reads nothing of the shown canvas, so it has none (the check lets
   that one case go). **Create layer** adds the picture as a layer: in the selection's box when there is one (the selection's shape is the layer's mask, no blend),
   else over the whole picture. The picture is made at Size and fitted to **cover** the area, what overflows cut from the middle,
-  so the area is always filled and never has empty bands; the box carries the room of 16 px Canvas Region always leaves round
-  a selection, which the mask cuts away, so an edge of the picture is not shown. Count (1 to 4) makes variations, as for a fill. Create layer never reads the picture under the
+  so the area is always filled and never has empty bands. The box is the selection's own, centred on it as through PhotoCraft: its
+  Write does not blend, so its Region keeps no room for a blend (Blend room 0, #882), and no edge of the picture is cut. Count (1 to 4) makes variations, as for a fill. Create layer never reads the picture under the
   selection, so the router decides nothing for it (its room and scale are for a redraw of what is there, as Harmonize's): its
   Region keeps the workflow's own padding and scale, as a select action's does.
 

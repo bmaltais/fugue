@@ -644,15 +644,18 @@ private slots:
             }
             return QJsonObject{{"failed", QString("no region")}};
         };
-        // The box and the room Region always leaves for the blend (16 a side): 16 + 2 x 16. The router's own padding (64) would have taken all of the canvas.
-        QCOMPARE(region({"--rect", "20,20,16,12"}).value("width").toInt(), 48);
-        QCOMPARE(region({"--rect", "20,20,16,12"}).value("height").toInt(), 44);
+        // The box itself: its Write does not blend, so the Region keeps no room for it (#882). The router's own padding (64) would have taken all of the canvas.
+        QCOMPARE(region({"--rect", "20,20,16,12"}).value("width").toInt(), 16);
+        QCOMPARE(region({"--rect", "20,20,16,12"}).value("height").toInt(), 12);
+        // A --set of the Write's Blend moves the room with it; a --set of the room itself wins (#882).
+        QCOMPARE(region({"--rect", "20,20,16,12", "--set", "write.blend=8"}).value("width").toInt(), 32);
+        QCOMPARE(region({"--rect", "20,20,16,12", "--set", "write.blend=8", "--set", "region.blend_room=2"}).value("width").toInt(), 20);
         QCOMPARE(region({}).value("width").toInt(), 64); // no selection: the whole picture
         QCOMPARE(region({"--rect", "20,20,16,12"}, kRedrawOptional).value("width").toInt(), 256); // the router's room (all of the canvas) and its scale (4)
         fugue::mask::MaskPaint square(64, 64);
         square.fillRect(8, 8, 20, 10);
         write("square.png", square.toPng().value());
-        QCOMPARE(region({"--selection", path("work/square.png")}).value("width").toInt(), 52); // a painted selection is its bounds, with the room, slid inside the canvas
+        QCOMPARE(region({"--selection", path("work/square.png")}).value("width").toInt(), 20); // a painted selection is its bounds
         const Outcome counted = fugue({"canvas", "act", canvas(), path("work/layer.fugue"), "--prompt", "a barn", "--rect", "20,20,16,12", "--count", "2", "--wait", "--json"});
         QVERIFY2(counted.exitCode == 0, counted.out + counted.err);
         const QJsonArray landed = counted.data().value("layers").toArray();

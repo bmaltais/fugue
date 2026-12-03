@@ -31,28 +31,6 @@ RouteRect clamped(const RouteRect &r, int width, int height) {
     return {left, top, right - left, bottom - top};
 }
 
-bool linksTo(const InputValue &value, const PortRef &output) {
-    if (value.kind() == InputValue::Kind::Link)
-        return value.from() == output;
-    if (value.kind() == InputValue::Kind::List) {
-        const QList<InputValue> items = value.items();
-        return std::any_of(items.cbegin(), items.cend(), [&](const InputValue &item) { return linksTo(item, output); });
-    }
-    return false;
-}
-
-// Whether a node reads the picture of the Region that takes the selection. The router's room round the selection and its scale are for an
-// action that redraws what is there (Generative fill, Harmonize); one that only takes the box (Create layer: a new picture fitted to it) keeps
-// the Region's own padding and scale.
-bool readsTheArea(const Document &document, const QString &region) {
-    const PortRef image{region, QStringLiteral("image")};
-    for (const Node &node : document.graph.nodes)
-        for (const InputValue &value : node.inputs)
-            if (linksTo(value, image))
-                return true;
-    return false;
-}
-
 } // namespace
 
 QVariantList packNeeds(const Document &document, const QList<CarriedPack> &carried, const Registry &registry) {
@@ -480,6 +458,10 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         *bound = withUses(*bound, uses); // after the binding, which writes a block's default over the node
         for (const NodeSet &set : request.nodeSets)
             bound->graph.nodes[set.node].inputs.insert(set.input, InputValue::fromJson(set.value));
+        // A --set of a Write's Blend moves the Region's room with it (#882), unless a --set names the room itself.
+        if (std::none_of(request.nodeSets.cbegin(), request.nodeSets.cend(),
+                         [&](const NodeSet &set) { return set.node == entry.graph.region && set.input == QLatin1String("blend_room"); }))
+            fitRegionRoom(*bound, entry.graph);
         plan.runs << bound.value();
     }
     if (const ActionInput *words = action.input(QStringLiteral("prompt")); words && entry.graph.makesSelection() && !words->targets.isEmpty()) {

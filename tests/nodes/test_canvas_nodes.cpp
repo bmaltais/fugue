@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <vector>
 
+#include "../test_paths.h"
+#include "engine/canvas_action.h"
 #include "engine/canvas_handle.h"
 #include "engine/canvas_layer_ops.h"
 #include "engine/canvas_store.h"
@@ -231,6 +233,8 @@ private slots:
         QCOMPARE(paddingFor(64, 0), 64);
         QCOMPARE(paddingFor(20, 32), 48);
         QCOMPARE(paddingFor(100, 32), 100);
+        QCOMPARE(paddingFor(0, 0, 0), 0); // a Write that does not blend needs no room (#882)
+        QCOMPARE(paddingFor(0, 8, 32), 40);
     }
     void theRegionSizeFollowsScaleCapAndMultiple() {
         QFETCH(CropBox, box);
@@ -504,6 +508,44 @@ private slots:
         capped.insert("max_megapixels", Value(0.05));
         const Result<Values> small = bench.region(id, capped);
         QVERIFY(small->value("width").number() * small->value("height").number() <= 50000.0);
+    }
+
+    // Create layer in the window (#882): a new picture is cover-fitted to the Region's box and the selection cuts it, so the Region is the
+    // selection's box itself, as through PhotoCraft (a canvas the selection's size). Room round the box would crop the picture's edges,
+    // and at a canvas edge, where the room slides inward, crop it off-centre.
+    void createLayersRegionIsTheSelectionsBoxItself_data() {
+        QTest::addColumn<CropBox>("selection");
+        QTest::newRow("inside the canvas") << CropBox{100, 100, 40, 30};
+        QTest::newRow("in the top left corner") << CropBox{0, 0, 40, 30};
+        QTest::newRow("at the right edge") << CropBox{kW - 40, 150, 40, 30};
+    }
+    void createLayersRegionIsTheSelectionsBoxItself() {
+        QFETCH(CropBox, selection);
+        Bench bench;
+        const QString id = makeCanvas();
+        const Result<Document> document = Document::loadFile(fugueSourceDir() + QStringLiteral("/templates/create-layer/workflow.fugue"));
+        QVERIFY(document.ok());
+        const Result<std::optional<canvas::Action>> action = canvas::actionOf(*document);
+        QVERIFY(action.ok() && action->has_value());
+        const Result<canvas::ActionGraph> graph = canvas::checkAction(**action, *document, bench.registry);
+        QVERIFY(graph.ok());
+        canvas::ActionBinding binding;
+        binding.canvas = id;
+        binding.revision = headOf(id);
+        binding.rect = canvas::RouteRect{selection.x, selection.y, selection.width, selection.height};
+        binding.values = {{"prompt", "a lighthouse"}};
+        const Result<Document> bound = canvas::bindAction(*document, **action, *graph, binding);
+        QVERIFY(bound.ok());
+        Values inputs;
+        const Node &region = bound->graph.nodes.value(graph->region);
+        for (auto it = region.inputs.cbegin(); it != region.inputs.cend(); ++it)
+            inputs.insert(it.key(), Value(it.value().literal()));
+        const Result<Values> r = bench.region(id, inputs);
+        const Grown got = grownRegion(bench, r);
+        QCOMPARE(got.stitch.box, selection);
+        QCOMPARE(r->value("width").number(), double(selection.width)); // what the new picture is fitted to
+        QCOMPARE(r->value("height").number(), double(selection.height));
+        QVERIFY(r.warnings().isEmpty());
     }
 
     void aRegionRedrawnAtATargetSizeAndPaddingRaisedForTheBlend() {

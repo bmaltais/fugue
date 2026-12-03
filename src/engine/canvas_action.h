@@ -174,6 +174,16 @@ struct ActionBinding {
     std::optional<PointPrompt> points = std::nullopt;
 };
 
+// Whether a node reads the picture (`image`) of `region`. The router's room round the selection and its scale are for an action that
+// redraws what is there (Generative fill, Harmonize); one that only takes the box (Create layer: a new picture fitted to it) keeps the
+// Region's own padding and scale, and bindAction gives its Region room only for the blend its Writes use (#882).
+bool readsTheArea(const Document &document, const QString &region);
+
+// A Region whose picture nothing reads (Create layer: a new picture fitted to its box) keeps room only for the Blend its Writes really
+// use (#882): with none, the box is the selection's own, as PhotoCraft hands it over, and the picture is not cut at its edges. bindAction
+// calls it; call it again after changing a Write's Blend in the bound copy.
+void fitRegionRoom(Document &document, const ActionGraph &graph);
+
 // The run's copy of the workflow: `document` with the binding put in. An input with no value keeps its block default,
 // else the workflow's own value. An empty prompt takes its fallback.
 Result<Document> bindAction(const Document &document, const Action &action, const ActionGraph &graph, const ActionBinding &binding);

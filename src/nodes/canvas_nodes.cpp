@@ -189,11 +189,13 @@ public:
         const Result<int> multiple = intInput(context, "multiple", 1, 256);
         // Region 1.5 (OpenFill's Repaint margin): an older workflow has no such input, which reads as 0 (off).
         const Result<int> grow = intInput(context, "grow", 0, kMaxGrow);
+        // Region 1.6 (#882): an older workflow has no such input, which reads as the room for Canvas Write's default blend.
+        const Result<int> blendRoom = context.inputs.contains(QStringLiteral("blend_room")) ? intInput(context, "blend_room", 0, kMaxBlend) : Result<int>(kMinBlendRoom);
         const double scale = context.input(QStringLiteral("scale")).number();
         const double cap = context.input(QStringLiteral("max_megapixels")).number();
         // Region 1.3 (#242): an older workflow has no such input, which reads as 0 (off).
         const double target = context.input(QStringLiteral("target_megapixels")).number();
-        for (const Result<int> *checked : {&padding, &feather, &multiple, &grow})
+        for (const Result<int> *checked : {&padding, &feather, &multiple, &grow, &blendRoom})
             if (!checked->ok())
                 return Result<Values>(checked->errors());
         if (!(scale >= 0.25 && scale <= 4))
@@ -288,13 +290,13 @@ public:
                 bounds = grown;
         }
 
-        // Write's blend stops at this box: room for the feather and a default blend, or the seam is a hard edge (#242).
-        const int room = paddingFor(padding.value(), feather.value());
+        // Write's blend stops at this box: room for the feather and the blend, or the seam is a hard edge (#242).
+        const int room = paddingFor(padding.value(), feather.value(), blendRoom.value());
         if (room > padding.value())
             warnings << warning(makeInputError(QStringLiteral("padding_raised"), QStringLiteral("padding"),
                                                QStringLiteral("Padding %1 leaves no room for the blend: it was raised to %2 (Feather %3 + %4).")
-                                                   .arg(padding.value()).arg(room).arg(feather.value()).arg(kMinBlendRoom),
-                                               QStringLiteral("Set Padding to at least Feather + %1 to silence this.").arg(kMinBlendRoom)));
+                                                   .arg(padding.value()).arg(room).arg(feather.value()).arg(blendRoom.value()),
+                                               QStringLiteral("Set Padding to at least Feather + %1 to silence this.").arg(blendRoom.value())));
         const CropBox box = paddedBox(*bounds, room, composite.width, composite.height);
         const CropSize size = regionSize(box, scale, cap, multiple.value(), target);
         Cropped crop = cropAt(composite, mask, box, size);
