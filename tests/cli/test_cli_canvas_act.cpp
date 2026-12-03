@@ -647,6 +647,9 @@ private slots:
         // The box itself: its Write does not blend, so the Region keeps no room for it (#882). The router's own padding (64) would have taken all of the canvas.
         QCOMPARE(region({"--rect", "20,20,16,12"}).value("width").toInt(), 16);
         QCOMPARE(region({"--rect", "20,20,16,12"}).value("height").toInt(), 12);
+        // A --set of the Write's Blend moves the room with it; a --set of the room itself wins (#882).
+        QCOMPARE(region({"--rect", "20,20,16,12", "--set", "write.blend=8"}).value("width").toInt(), 32);
+        QCOMPARE(region({"--rect", "20,20,16,12", "--set", "write.blend=8", "--set", "region.blend_room=2"}).value("width").toInt(), 20);
         QCOMPARE(region({}).value("width").toInt(), 64); // no selection: the whole picture
         QCOMPARE(region({"--rect", "20,20,16,12"}, kRedrawOptional).value("width").toInt(), 256); // the router's room (all of the canvas) and its scale (4)
         fugue::mask::MaskPaint square(64, 64);

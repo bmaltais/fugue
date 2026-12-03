@@ -446,6 +446,13 @@ bool readsTheArea(const Document &document, const QString &region) {
     return false;
 }
 
+void fitRegionRoom(Document &document, const ActionGraph &graph) {
+    if (graph.region.isEmpty() || !document.graph.nodes.contains(graph.region) || readsTheArea(document, graph.region))
+        return;
+    if (const std::optional<int> blend = blendOfWrites(document, graph))
+        setLiteral(document.graph.nodes[graph.region], QStringLiteral("blend_room"), *blend);
+}
+
 Result<Document> bindAction(const Document &document, const Action &action, const ActionGraph &graph, const ActionBinding &binding) {
     if (binding.canvas.trimmed().isEmpty() || binding.revision.trimmed().isEmpty())
         return invalid(QStringLiteral("There is no canvas to run the action on."), QStringLiteral("Open a canvas first."));
@@ -504,11 +511,7 @@ Result<Document> bindAction(const Document &document, const Action &action, cons
             setLiteral(*regionNode, QStringLiteral("selection"), binding.selection);
         else
             regionNode->inputs.remove(QStringLiteral("selection"));
-        // A Region whose picture nothing reads (Create layer: a new picture fitted to its box) keeps room only for the blend its Writes
-        // really use (#882): with none, the box is the selection's own, as PhotoCraft hands it over, and the picture is not cut at its edges.
-        if (!readsTheArea(bound, graph.region))
-            if (const std::optional<int> blend = blendOfWrites(bound, graph))
-                setLiteral(*regionNode, QStringLiteral("blend_room"), *blend);
+        fitRegionRoom(bound, graph);
     }
     if (graph.takesClick()) {
         if (!binding.points)

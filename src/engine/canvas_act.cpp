@@ -458,6 +458,10 @@ Result<ActPlan> planAct(const ActionEntry &entry, const ActRequest &request) {
         *bound = withUses(*bound, uses); // after the binding, which writes a block's default over the node
         for (const NodeSet &set : request.nodeSets)
             bound->graph.nodes[set.node].inputs.insert(set.input, InputValue::fromJson(set.value));
+        // A --set of a Write's Blend moves the Region's room with it (#882), unless a --set names the room itself.
+        if (std::none_of(request.nodeSets.cbegin(), request.nodeSets.cend(),
+                         [&](const NodeSet &set) { return set.node == entry.graph.region && set.input == QLatin1String("blend_room"); }))
+            fitRegionRoom(*bound, entry.graph);
         plan.runs << bound.value();
     }
     if (const ActionInput *words = action.input(QStringLiteral("prompt")); words && entry.graph.makesSelection() && !words->targets.isEmpty()) {
