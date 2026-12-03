@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QtTest>
 
 #include "canvas/canvas_model.h"
@@ -35,6 +36,20 @@ const char *chain = R"({
              "links": {"gen.prompt": {"tag": true}, "join.a": {"tag": true}, "join2.a": {"tag": true, "points": [[200, 300]]}}}
 })";
 
+// Three pictures feed Text Encode's list of references; the middle one's link is tagged. A second Text Encode holds nothing yet.
+const char *listed = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "a": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "/pics/cat.png"}},
+    "b": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "/pics/hat.png"}},
+    "c": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "/pics/dog.png"}},
+    "enc": {"type": "fugue/text-encode", "version": "1.3.0",
+            "inputs": {"prompt": "Put the hat on the cat", "references": [{"from": "a.image"}, {"from": "b.image"}, {"from": "c.image"}]}}
+  }},
+  "layout": {"nodes": {"a": {"pos": [0, 0]}, "b": {"pos": [0, 300]}, "c": {"pos": [0, 600]}, "enc": {"pos": [500, 0]}},
+             "links": {"enc.references#1": {"tag": true}}}
+})";
+
 Document document(const char *json) {
     const Result<Document> loaded = Document::load(QByteArray(json));
     if (!loaded.ok())
@@ -42,8 +57,17 @@ Document document(const char *json) {
     return loaded.value();
 }
 
-// A fixed width: 6 world units per character at 11, scaled with the size.
-const std::function<qreal(const QString &, qreal)> sixPerChar = [](const QString &text, qreal px) { return text.size() * 6 * px / 11; };
+// A fixed width: 6 world units per character at 11, scaled with the size; an elision keeps the characters that fit, less one for the ellipsis,
+// half of them at each end.
+const linktags::Text sixPerChar{
+    [](const QString &text, qreal px) -> qreal { return text.size() * 6 * px / 11; },
+    [](const QString &text, qreal px, qreal room) -> QString {
+        const int chars = int(room / (6 * px / 11));
+        if (chars >= text.size())
+            return text;
+        const int kept = std::max(0, chars - 1);
+        return text.left((kept + 1) / 2) + QChar(0x2026) + text.right(kept / 2);
+    }};
 
 End endAt(bool source, qreal x, qreal y, const QString &title) {
     End end;
@@ -103,23 +127,50 @@ private slots:
     }
 
     void aTitleThatWouldRunIntoANodeIsShortenedThenHidden() {
-        const End end = endAt(true, 0, 50, "Generate Image"); // 84 wide
-        // A node 100 along the line: the title gets what is left of it, less the margin.
+        const End end = endAt(true, 0, 50, "Generate Image"); // 14 characters, 84 wide
+        // A node 100 along the line: the title gets what is left of it, less the margin, and is elided in the middle.
         QList<Mark> marks = linktags::place({end}, {QRectF(100, 0, 200, 200)}, 11, 1, sixPerChar);
-        QCOMPARE(marks[0].labelWidth, 100 - linktags::labelMargin - (linktags::stubLength + linktags::labelGap));
+        QCOMPARE(marks[0].text, QStringLiteral("Gene\u2026age"));
+        QCOMPARE(marks[0].labelWidth, 8 * 6 + 1.0);
+        QVERIFY(marks[0].labelWidth <= 100 - linktags::labelMargin - (linktags::stubLength + linktags::labelGap));
         QVERIFY(marks[0].elided);
-        // A node too close to leave `labelMin`: the stub stays, the title goes.
+        // A node too close to leave five of its characters: the stub stays, the title goes.
         marks = linktags::place({end}, {QRectF(60, 0, 200, 200)}, 11, 1, sixPerChar);
         QCOMPARE(marks[0].labelWidth, 0.0);
+        QVERIFY(marks[0].text.isEmpty());
         QVERIFY(marks[0].elided);
         QVERIFY(marks[0].hit.width() >= linktags::stubLength); // still a tag to point at
         // A node off the line's band changes nothing.
         marks = linktags::place({end}, {QRectF(100, 200, 200, 200)}, 11, 1, sixPerChar);
         QCOMPARE(marks[0].labelWidth, 84 + 1.0);
+        QCOMPARE(marks[0].text, QStringLiteral("Generate Image"));
         QVERIFY(!marks[0].elided);
         // A node behind the start (the port's own) is not in the way.
         marks = linktags::place({end}, {QRectF(-300, 0, 300, 200)}, 11, 1, sixPerChar);
         QVERIFY(!marks[0].elided);
+    }
+
+    // "P...t" says nothing (the dark picture at 100% showed it): a title shows at least five of its own characters, and a short one (eight or
+    // fewer) is whole or not at all.
+    void aShortenedTitleKeepsFiveCharactersAndAShortTitleIsWholeOrNothing() {
+        const End longer = endAt(true, 0, 50, "Positive prompt"); // 15 characters
+        // Room for six characters (36): five of the title and the ellipsis.
+        QList<Mark> marks = linktags::place({longer}, {QRectF(44 + 36 + linktags::labelMargin, 0, 200, 200)}, 11, 1, sixPerChar);
+        QCOMPARE(marks[0].text, QStringLiteral("Pos\u2026pt"));
+        // Room for five: four characters and the ellipsis is too little.
+        marks = linktags::place({longer}, {QRectF(44 + 30 + linktags::labelMargin, 0, 200, 200)}, 11, 1, sixPerChar);
+        QVERIFY(marks[0].text.isEmpty());
+        QVERIFY(marks[0].elided);
+        // Eight characters: whole where it fits, never "Pr...pt".
+        const End eight = endAt(true, 0, 50, "Negative"); // 48 wide
+        marks = linktags::place({eight}, {QRectF(44 + 49 + linktags::labelMargin, 0, 200, 200)}, 11, 1, sixPerChar);
+        QCOMPARE(marks[0].text, QStringLiteral("Negative"));
+        marks = linktags::place({eight}, {QRectF(44 + 40 + linktags::labelMargin, 0, 200, 200)}, 11, 1, sixPerChar);
+        QVERIFY(marks[0].text.isEmpty());
+        QVERIFY(marks[0].elided);
+        QVERIFY(linktags::legible("Seed", "Seed"));
+        QVERIFY(!linktags::legible("Seed", "S\u2026d"));
+        QVERIFY(!linktags::legible("Prompt text", "Pro\u2026"));
     }
 
     void aTitleThatWouldRunIntoAnEarlierTitleGivesWay() {
@@ -178,11 +229,16 @@ private slots:
         QVERIFY(!m_canvas->document().layout.contains("links")); // loading writes nothing
     }
 
-    void aTagThatIsNotABooleanIsRefused() {
-        const QByteArray bad = QByteArray(chain).replace(R"("gen.prompt": {"tag": true})", R"("gen.prompt": {"tag": "yes"})");
-        const Result<Document> loaded = Document::load(bad);
-        QVERIFY(!loaded.ok());
-        QVERIFY2(loaded.error().message.contains("layout.links.gen.prompt.tag"), qPrintable(loaded.error().message));
+    // Drawing is no reason to refuse a workflow (as for `gap`): a `tag` that is not true or false, null included, is a plain wire.
+    void aTagThatIsNotABooleanIsAPlainWireAndTheFileLoads() {
+        for (const char *bad : {"\"yes\"", "null", "1", "[]"}) {
+            const QByteArray text = QByteArray(chain).replace(R"("gen.prompt": {"tag": true})", QByteArray(R"("gen.prompt": {"tag": )") + bad + "}");
+            const Result<Document> loaded = Document::load(text);
+            QVERIFY2(loaded.ok(), bad);
+            m_canvas->setDocument(loaded.value());
+            QVERIFY2(!m_canvas->isTagged(rowInto("gen", "prompt")), bad);
+            QVERIFY2(m_canvas->isTagged(rowInto("join", "a")), bad); // the others are as they were
+        }
     }
 
     void taggingAndUntaggingIsOneUndoStepEach() {
@@ -371,6 +427,315 @@ private slots:
         const QVariantMap hit = m_canvas->linkAt(source.value("x").toReal() + 20, source.value("y").toReal(), 6);
         QCOMPARE(hit.value("rows").toList().size(), 3);
         QVERIFY(hit.value("stub").toMap().value("output").toBool());
+    }
+
+    // --- review fixes: what an edit does to the entries of layout.links ---
+
+    // A copy leaves a list's linked items from outside out and the items that stay are renumbered: the entry of the middle item followed its
+    // item (it was a tag on the wrong link, or none).
+    void aTagFollowsItsListItemWhenItemsBeforeItAreLeftOut() {
+        m_canvas->setDocument(document(listed));
+        const int before = m_canvas->linkRowInto("enc", "references", 1);
+        QVERIFY(m_canvas->isTagged(before));
+        QVERIFY(!m_canvas->isTagged(m_canvas->linkRowInto("enc", "references", 0)));
+        QVERIFY(!m_canvas->isTagged(m_canvas->linkRowInto("enc", "references", 2)));
+        // Copy Text Encode with b and c: the link from a is outside the copy, so item 0 goes and b, c are items 0 and 1.
+        m_canvas->select({"enc", "b", "c"});
+        for (const bool clone : {false, true}) {
+            const QStringList added = clone ? m_canvas->cloneSelection() : m_canvas->paste(m_canvas->copySelection());
+            QCOMPARE(added.size(), 3);
+            QString copy;
+            for (const QString &id : added)
+                if (m_canvas->document().graph.nodes.value(id).type == QLatin1String("fugue/text-encode"))
+                    copy = id;
+            QVERIFY(!copy.isEmpty());
+            const int first = m_canvas->linkRowInto(copy, "references", 0), second = m_canvas->linkRowInto(copy, "references", 1);
+            QVERIFY(first >= 0 && second >= 0);
+            QCOMPARE(m_canvas->linkRowInto(copy, "references", 2), -1);
+            QVERIFY2(m_canvas->isTagged(first), clone ? "clone" : "paste"); // b's link kept its tag, at its new number
+            QVERIFY2(!m_canvas->isTagged(second), clone ? "clone" : "paste"); // and c's did not take one
+            const QJsonObject links = linksOf(*m_canvas);
+            QVERIFY(!links.contains(copy + ".references#2"));
+            QVERIFY(links.contains(copy + ".references#0"));
+            m_canvas->undo();
+            m_canvas->select({"enc", "b", "c"});
+        }
+        // The original is as it was.
+        QVERIFY(m_canvas->isTagged(m_canvas->linkRowInto("enc", "references", 1)));
+    }
+
+    // An entry the file holds for a link that is not there belongs to no one: a link made into that input later does not take it.
+    void anEntryOfAnotherLinkIsNotTakenByANewLinkIntoTheSameInput() {
+        QByteArray text(chain);
+        text.replace(R"("join2": {"type")", R"("lone": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"steps": 8}},
+    "join2": {"type")");
+        text.replace(R"("join2.a": {"tag": true, "points": [[200, 300]]})", R"("join2.a": {"tag": true, "points": [[200, 300]]}, "lone.prompt": {"tag": true, "points": [[10, 10]]})");
+        const Result<Document> loaded = Document::load(text);
+        QVERIFY2(loaded.ok(), qPrintable(loaded.error().message));
+        m_canvas->setDocument(loaded.value());
+        QVERIFY(m_canvas->connectPorts("prompt", "text", "lone", "prompt"));
+        const int row = rowInto("lone", "prompt");
+        QVERIFY(row >= 0);
+        QVERIFY(!m_canvas->isTagged(row));
+        QVERIFY(!linksOf(*m_canvas).contains("lone.prompt"));
+        QVERIFY(m_canvas->isTagged(rowInto("gen", "prompt"))); // the others are as they were
+    }
+
+    void makingAGroupCarriesTheTagOfALinkIntoItToTheOuterLink() {
+        m_canvas->select({"gen"}); // prompt feeds it from outside, tagged; the link is the group's input now
+        const QString instance = m_canvas->groups()->makeGroup();
+        QVERIFY2(!instance.isEmpty(), qPrintable(m_canvas->groups()->problem()));
+        const int into = rowInto(instance, "prompt");
+        QVERIFY(into >= 0);
+        QVERIFY(m_canvas->isTagged(into));
+        QVERIFY(!linksOf(*m_canvas).value(instance + ".prompt").toObject().contains("points")); // a tag alone writes no empty list
+        // Ungrouping gives it back to the inner link.
+        m_canvas->select({instance});
+        QVERIFY(!m_canvas->groups()->ungroupSelection().isEmpty());
+        QVERIFY(m_canvas->isTagged(rowInto("gen", "prompt")));
+        QVERIFY(!linksOf(*m_canvas).contains(instance + ".prompt"));
+        // Both ends in the group: the tag stays with the inner link, and no empty `points` is written for it.
+        m_canvas->select({"prompt", "gen"});
+        const QString both = m_canvas->groups()->makeGroup();
+        QVERIFY(!both.isEmpty());
+        const QString type = m_canvas->document().graph.nodes.value(both).type;
+        const QJsonObject inner = m_canvas->document().layout.value("groups").toObject().value(type).toObject().value("links").toObject();
+        QCOMPARE(inner.value("gen.prompt").toObject(), (QJsonObject{{"tag", true}}));
+        m_canvas->select({both});
+        QVERIFY(!m_canvas->groups()->ungroupSelection().isEmpty());
+        QCOMPARE(linksOf(*m_canvas).value("gen.prompt").toObject(), (QJsonObject{{"tag", true}}));
+    }
+
+    // --- review fixes: the link selection ---
+
+    void aLinkIsSelectedByItsIdentityNotByTheInputItFillsAndUndoLetsGo() {
+        const int row = rowInto("gen", "prompt");
+        m_canvas->selectLinks({row});
+        QCOMPARE(m_canvas->linkSelectionRows(), QList<int>{row});
+        // Another source into the same input is another link: it comes up unselected.
+        QVERIFY(m_canvas->connectPorts("join", "text", "gen", "prompt"));
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+        // The old link back (an undo of the above is not it: that clears too) is not selected by what is left of the first selection.
+        m_canvas->undo();
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+        // Selecting a link, tagging it (one step) keeps it; undoing that step lets go.
+        m_canvas->selectLinks({rowInto("save", "image")});
+        QVERIFY(m_canvas->setTagged(m_canvas->linkSelectionRows(), true));
+        QCOMPARE(m_canvas->linkSelectionRows().size(), 1);
+        QSignalSpy changed(m_canvas.get(), &CanvasModel::linkSelectionChanged);
+        m_canvas->undo();
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+        QCOMPARE(changed.count(), 1);
+        m_canvas->selectLinks({rowInto("save", "image")});
+        m_canvas->redo();
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+    }
+
+    void aChangeOfLevelOrDocumentLetsGoOfTheSelectedLinksAndSaysSo() {
+        m_canvas->selectLinks({rowInto("gen", "prompt")});
+        QSignalSpy changed(m_canvas.get(), &CanvasModel::linkSelectionChanged);
+        m_canvas->setDocument(document(chain)); // a document, or a level: the rows are others
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+        // A level entered.
+        m_canvas->select({"gen"});
+        const QString instance = m_canvas->groups()->makeGroup();
+        QVERIFY(!instance.isEmpty());
+        m_canvas->selectLinks({rowInto("save", "image")});
+        changed.clear();
+        QVERIFY(m_canvas->groups()->enterGroup(instance));
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+    }
+
+    void clearLinkSelectionLeavesTheNodesAlone() {
+        m_canvas->selectLinks({rowInto("gen", "prompt")});
+        m_canvas->clearLinkSelection();
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+        m_canvas->select({"save"});
+        m_canvas->clearLinkSelection(); // nothing to clear: the nodes stay
+        QCOMPARE(m_canvas->selectedIds(), QStringList{"save"});
+    }
+
+    // --- review fixes: drawn or not ---
+
+    void aWireHiddenByLIsNotThereToHoverClickOrOpenAMenuOn() {
+        const QVariantMap reader = [&] {
+            for (const QVariant &value : m_canvas->tagMarks())
+                if (value.toMap().value("id") == "t:gen.prompt")
+                    return value.toMap();
+            return QVariantMap();
+        }();
+        const qreal x = reader.value("x").toReal() - 20, y = reader.value("y").toReal() + 6;
+        QVERIFY(!m_canvas->linkAt(x, y, 6).isEmpty());
+        // A plain wire: half way along save's link.
+        const QPointF a = m_canvas->position("gen") + QPointF(180, 30), b = m_canvas->position("save") + QPointF(0, 30);
+        m_canvas->setLinksHidden(true);
+        QVERIFY(m_canvas->linkAt(x, y, 6).isEmpty()); // no tag
+        for (qreal t = 0; t <= 1; t += 0.05)
+            QVERIFY(m_canvas->linkAt(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t, 40).isEmpty()); // no wire either
+        // The press that would select it selects nothing.
+        auto *gesture = m_canvas->gesture();
+        gesture->setZoom(1);
+        gesture->setTier(0);
+        gesture->press({x, y}, {x, y}, Qt::LeftButton, 0, 8, false);
+        gesture->release({x, y}, {x, y}, Qt::LeftButton, 0, 8);
+        QVERIFY(m_canvas->linkSelectionRows().isEmpty());
+        m_canvas->setLinksHidden(false);
+        gesture->press({x, y}, {x, y}, Qt::LeftButton, 0, 8, false);
+        gesture->release({x, y}, {x, y}, Qt::LeftButton, 0, 8);
+        QCOMPARE(m_canvas->linkSelectionRows().size(), 1);
+    }
+
+    void theRerouteDotsOfATaggedLinkFollowItsWire() {
+        // join2.a is tagged and has a reroute point: no dot at rest, and its dot when the wire is drawn.
+        QVERIFY(m_canvas->reroutes().isEmpty());
+        m_canvas->select({"join2"});
+        QCOMPARE(m_canvas->reroutes().size(), 1);
+        m_canvas->select({});
+        QVERIFY(m_canvas->reroutes().isEmpty());
+        m_canvas->selectLinks({rowInto("join2", "a")});
+        QCOMPARE(m_canvas->reroutes().size(), 1);
+        m_canvas->setTagged({rowInto("join2", "a")}, false);
+        QCOMPARE(m_canvas->reroutes().size(), 1); // a plain wire has its dot
+    }
+
+    void theWireIsDrawnWhateverTheNumberOfSelectedLinks() {
+        // `drawn` is what the window shows a wire by: true for a link a node at an end selects (the casing layer draws no more than 64).
+        QSignalSpy changed(m_canvas->links(), &QAbstractItemModel::dataChanged);
+        QCOMPARE(m_canvas->links()->data(m_canvas->links()->index(rowInto("gen", "prompt")), LinkList::Drawn).toBool(), false);
+        m_canvas->select({"gen"});
+        QCOMPARE(m_canvas->links()->data(m_canvas->links()->index(rowInto("gen", "prompt")), LinkList::Drawn).toBool(), true);
+        QVERIFY(changed.count() >= 1);
+        QCOMPARE(m_canvas->links()->data(m_canvas->links()->index(rowInto("join", "a")), LinkList::Drawn).toBool(), false); // another still a stub
+        m_canvas->selectAll();
+        for (const int row : {rowInto("gen", "prompt"), rowInto("join", "a"), rowInto("join2", "a")})
+            QVERIFY(m_canvas->links()->data(m_canvas->links()->index(row), LinkList::Drawn).toBool());
+        QCOMPARE(m_canvas->links()->data(m_canvas->links()->index(rowInto("save", "image")), LinkList::Drawn).toBool(), true); // a plain wire always
+    }
+
+    // --- review fixes: the marks ---
+
+    void aMarkNamesTheLinkToAssistiveTools() {
+        QStringList names;
+        for (const QVariant &mark : m_canvas->tagMarks())
+            names << mark.toMap().value("name").toString();
+        names.sort();
+        QVERIFY2(names.contains("Tagged link from Prompt to Generate Image, Prompt"), qPrintable(names.join(" | ")));
+        QVERIFY2(names.contains("Tagged links from Prompt, 3 links"), qPrintable(names.join(" | ")));
+        // A list item: its row's label.
+        m_canvas->setDocument(document(listed));
+        m_canvas->renameNode("b", "Hat");
+        QStringList listNames;
+        for (const QVariant &mark : m_canvas->tagMarks())
+            listNames << mark.toMap().value("name").toString();
+        QCOMPARE(listNames.size(), 2); // the reader's mark and the source's, one link each
+        QCOMPARE(listNames.first(), QString("Tagged link from Hat to Text Encode, ") + m_canvas->itemLabel("enc", "references", 1));
+        QCOMPARE(listNames.first(), QStringLiteral("Tagged link from Hat to Text Encode, Picture 2"));
+    }
+
+    // J on a selected node, with no port under the pointer, offers every link of the node in one list: the tagged ones are among them.
+    void theTaggedLinksOfASelectedNodeAreReachedWithTheJumpKey() {
+        QVariantList offered;
+        QObject::connect(m_canvas->jumps(), &LinkJump::choiceAsked, m_canvas.get(), [&](const QVariantList &found) { offered = found; });
+        m_canvas->select({"prompt"}); // its three links are tagged
+        QVERIFY(m_canvas->jumps()->canJump({}));
+        QVERIFY(m_canvas->jumps()->jump({}));
+        QStringList nodes;
+        for (const QVariant &destination : offered)
+            nodes << destination.toMap().value("node").toString();
+        nodes.sort();
+        QCOMPARE(nodes, (QStringList{"gen", "join", "join2"}));
+    }
+
+    // The window's list follows the marks in place: a mark that stays is changed, not made again; only the marks that go or come are.
+    void theListOfMarksChangesInPlaceWhenANodeMoves() {
+        QCoreApplication::processEvents();
+        TagList *list = m_canvas->tagList();
+        QCOMPARE(list->rowCount(), 4);
+        QSignalSpy inserted(list, &QAbstractItemModel::rowsInserted), removed(list, &QAbstractItemModel::rowsRemoved),
+            reset(list, &QAbstractItemModel::modelReset), changed(list, &QAbstractItemModel::dataChanged);
+        m_canvas->beginMove("gen");
+        m_canvas->moveBy(0, 40);
+        m_canvas->endMove();
+        QTRY_VERIFY(changed.count() >= 1);
+        QCOMPARE(inserted.count() + removed.count() + reset.count(), 0);
+        QCOMPARE(list->rowCount(), 4);
+        // A node selected takes its marks away (rows removed), and putting it back brings them (rows inserted).
+        m_canvas->select({"gen"});
+        QTRY_COMPARE(list->rowCount(), 2);
+        QVERIFY(removed.count() >= 1);
+        m_canvas->select({});
+        QTRY_COMPARE(list->rowCount(), 4);
+        QVERIFY(inserted.count() >= 1);
+    }
+
+    // A pan moves every mark with the world and changes none: nothing is worked out again for it.
+    void aPanDoesNotWorkTheMarksOutAgain() {
+        QCOMPARE(m_canvas->tagRows().size(), 4);
+        const QList<TagRow> before = m_canvas->tagRows();
+        QSignalSpy changed(m_canvas->links(), &QAbstractItemModel::dataChanged);
+        m_canvas->gesture()->setPanX(120);
+        m_canvas->gesture()->setPanY(-30);
+        QCoreApplication::processEvents();
+        QVERIFY(m_canvas->tagRows() == before);
+        // A zoom does (the font and the room change).
+        m_canvas->gesture()->setZoom(0.5);
+        QCOMPARE(m_canvas->tagRows().first().fontPx, 16.0);
+        m_canvas->gesture()->setZoom(1);
+    }
+
+    // FUGUE_TAG_BENCH=1: the time of one recompute of the marks while a node is dragged, in a graph of 200 nodes with 50 tagged links
+    // (100 Text nodes each feeding a Generate Image; every second link tagged). It prints the numbers; nothing is asserted.
+    void benchmark_marksWhileDragging() {
+        if (qEnvironmentVariableIsEmpty("FUGUE_TAG_BENCH"))
+            QSKIP("FUGUE_TAG_BENCH is not set");
+        QJsonObject nodes, layoutNodes, links;
+        for (int i = 0; i < 100; ++i) {
+            const QString text = QStringLiteral("t%1").arg(i), gen = QStringLiteral("g%1").arg(i);
+            nodes.insert(text, QJsonObject{{"type", "fugue/text"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"text", "a fox"}}}});
+            nodes.insert(gen, QJsonObject{{"type", "fugue/generate-image"}, {"version", "1.0.0"},
+                                          {"inputs", QJsonObject{{"prompt", QJsonObject{{"from", text + ".text"}}}}}});
+            layoutNodes.insert(text, QJsonObject{{"pos", QJsonArray{(i % 5) * 700, (i / 5) * 420}}, {"title", QStringLiteral("Prompt number %1").arg(i)}});
+            layoutNodes.insert(gen, QJsonObject{{"pos", QJsonArray{(i % 5) * 700 + 330, (i / 5) * 420 + 60}}});
+            if (i % 2 == 0)
+                links.insert(gen + ".prompt", QJsonObject{{"tag", true}});
+        }
+        const QJsonObject file{{"fugue", 1},
+                               {"graph", QJsonObject{{"nodes", nodes}}},
+                               {"layout", QJsonObject{{"nodes", layoutNodes}, {"links", links}}}};
+        const Result<Document> loaded = Document::load(QJsonDocument(file).toJson());
+        QVERIFY2(loaded.ok(), qPrintable(loaded.error().message));
+        m_canvas->setDocument(loaded.value());
+        QCOMPARE(m_canvas->taggedCount(), 50);
+        qint64 total = 0;
+        int runs = 0;
+        QVERIFY(!m_canvas->tagRows().isEmpty());
+        m_canvas->beginMove("g50");
+        for (int step = 1; step <= 100; ++step) {
+            m_canvas->moveBy(step * 2, step);
+            QElapsedTimer timer;
+            timer.start();
+            const int marks = int(m_canvas->tagRows().size()); // the node moved, so the marks are worked out again here
+            total += timer.nsecsElapsed();
+            ++runs;
+            QVERIFY(marks > 0);
+        }
+        m_canvas->endMove();
+        qInfo().noquote() << QStringLiteral("TAG-BENCH recompute while dragging: %1 us per run over %2 runs, %3 marks")
+                                 .arg(double(total) / runs / 1000.0, 0, 'f', 1).arg(runs).arg(m_canvas->tagMarks().size());
+        // And a pan: the marks do not depend on it.
+        total = 0;
+        for (int step = 1; step <= 100; ++step) {
+            m_canvas->gesture()->setPanX(step * 3);
+            QElapsedTimer timer;
+            timer.start();
+            const int marks = int(m_canvas->tagRows().size());
+            total += timer.nsecsElapsed();
+            QVERIFY(marks > 0);
+        }
+        qInfo().noquote() << QStringLiteral("TAG-BENCH recompute while panning: %1 us per run over 100 runs")
+                                 .arg(double(total) / 100 / 1000.0, 0, 'f', 1);
     }
 };
 

@@ -517,7 +517,8 @@ public:
                           return true;
                       },
                       "a list of [x, y] points");
-                field(it.value().toObject(), at, "tag", isBool, "true or false");
+                // "tag" is not checked either: a value that is not true or false is a plain wire to the canvas, and drawing is no reason to
+                // refuse a workflow.
             }
         }
         if (o.contains("comments") && list(o.value("comments"), path + ".comments")) {

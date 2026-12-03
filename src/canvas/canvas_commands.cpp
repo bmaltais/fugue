@@ -79,7 +79,7 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("view.zoom-in", [model] { model->requestZoom(zoomStep); });
     commands.setHandler("view.zoom-out", [model] { model->requestZoom(1 / zoomStep); });
     commands.setHandler("view.toggle-links", [model] { model->setLinksHidden(!model->linksHidden()); });
-    commands.setHandler("link.tag", [model] { model->toggleTag(); });
+    commands.setHandler("link.tag", [model, &commands] { model->toggleTag(commands.target()); }); // a context menu on a link names it
     commands.setHandler("view.toggle-tagged", [model] { model->setShowTagged(!model->showTagged()); });
     commands.setHandler("frame.make", [model] { model->frameSelection(); });
     commands.setHandler("frame.rename", [model, &commands] {

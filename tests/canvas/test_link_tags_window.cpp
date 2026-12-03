@@ -5,6 +5,10 @@
 // FUGUE_SHOT_DIR=<dir> also writes the pictures (skipped otherwise): the scene as plain wires and as tags, in a dark and a light theme, at 100%
 // and 50%, with the source selected, and right to left.
 
+#include <QAccessible>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQuickStyle>
 #include <QtTest>
 
@@ -37,6 +41,24 @@ const char *kTags = R"({"gen.prompt": {"tag": true}, "gen.seed": {"tag": true}, 
                        "detail.prompt": {"tag": true}, "detail.seed": {"tag": true}})";
 
 QByteArray scene(bool tagged) { return QByteArray(kScene).replace("%LINKS%", tagged ? kTags : "{}"); }
+
+// `pairs` Text nodes each feeding a Generate Image, every link tagged: more links than the casing layer draws (64) in a Select all.
+QByteArray manyTagged(int pairs) {
+    QJsonObject nodes, layoutNodes, links;
+    for (int i = 0; i < pairs; ++i) {
+        const QString text = QStringLiteral("t%1").arg(i), gen = QStringLiteral("g%1").arg(i);
+        nodes.insert(text, QJsonObject{{"type", "fugue/text"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"text", "a fox"}}}});
+        nodes.insert(gen, QJsonObject{{"type", "fugue/generate-image"}, {"version", "1.0.0"},
+                                      {"inputs", QJsonObject{{"prompt", QJsonObject{{"from", text + ".text"}}}}}});
+        layoutNodes.insert(text, QJsonObject{{"pos", QJsonArray{(i % 8) * 760, (i / 8) * 440}}, {"title", QStringLiteral("Prompt %1").arg(i)}});
+        layoutNodes.insert(gen, QJsonObject{{"pos", QJsonArray{(i % 8) * 760 + 330, (i / 8) * 440 + 40}}});
+        links.insert(gen + ".prompt", QJsonObject{{"tag", true}});
+    }
+    return QJsonDocument(QJsonObject{{"fugue", 1},
+                                     {"graph", QJsonObject{{"nodes", nodes}}},
+                                     {"layout", QJsonObject{{"nodes", layoutNodes}, {"links", links}, {"view", QJsonObject{{"center", QJsonArray{3000, 1800}}, {"zoom", 0.4}}}}}})
+        .toJson();
+}
 
 } // namespace
 
@@ -93,17 +115,29 @@ private slots:
 
     void aTaggedLinkDrawsNoLongWireAtRestOnlyStubsAndTitles() {
         QCOMPARE(visibleWires(), 1); // six tagged links draw no long path: only the plain wire into Refine
-        // One stub per reader, one for each of the two sources, and each with the source's title.
+        // One stub per reader, one for each of the two sources, and each with the source's title: whole, or not at all (a six-character
+        // title is never "P...t"; a mark with no room shows its stub and says the title in its tooltip).
         QTRY_COMPARE(count(marks()), 8);
         QStringList titles;
         for (int i = 0; i < count(marks()); ++i) {
             const QList<QQuickItem *> parts = at(marks(), i)->childItems();
             for (QQuickItem *part : parts)
-                if (part->property("text").isValid())
+                if (part->property("text").isValid() && part->isVisible())
                     titles << part->property("text").toString();
         }
-        titles.sort();
-        QCOMPARE(titles, (QStringList{"Prompt", "Prompt", "Prompt", "Prompt", "Seed", "Seed", "Seed", "Seed"}));
+        int shown = 0, hidden = 0;
+        for (const QVariant &value : app().model.tagMarks()) {
+            const QVariantMap mark = value.toMap();
+            const QString text = mark.value("text").toString();
+            QVERIFY2(text.isEmpty() || text == mark.value("title").toString(), qPrintable(text)); // whole or nothing
+            QCOMPARE(mark.value("elided").toBool(), text.isEmpty());
+            (text.isEmpty() ? hidden : shown)++;
+        }
+        QVERIFY(shown >= 4);
+        QCOMPARE(titles.size(), shown); // the window draws what the model says, and no hidden title
+        for (const QString &title : titles)
+            QVERIFY(title == "Prompt" || title == "Seed");
+        QCOMPARE(shown + hidden, 8);
         // The same scene with no tags draws all seven wires.
         settle(false);
         QTRY_COMPARE(visibleWires(), 7);
@@ -159,6 +193,8 @@ private slots:
         QCOMPARE(count(marks()), 0);
         app().key(Qt::Key_L, Qt::ShiftModifier);
         QVERIFY(!app().model.showTagged());
+        QTRY_COMPARE(visibleWires(), 4); // Prompt is still selected: its three links are wires, and the plain one
+        app().model.select({});
         QTRY_COMPARE(visibleWires(), 1);
     }
 
@@ -173,6 +209,115 @@ private slots:
                 QCOMPARE(at(wires(), i)->opacity(), 0.3);
             else
                 QCOMPARE(at(wires(), i)->opacity(), 0.8);
+    }
+
+
+    // After Select all, a tagged link must still be drawn: the casing layer lights no more than 64 wires, and it was the only thing that
+    // drew a tagged link's wire.
+    void aSelectAllOfMoreThanSixtyFourTaggedLinksDrawsEveryWire() {
+        app().model.setDocument(load(manyTagged(72)));
+        app().model.setView(3000, 1800, 1);
+        QMetaObject::invokeMethod(app().canvas, "applyView");
+        QTRY_COMPARE(count(wires()), 72);
+        QCOMPARE(visibleWires(), 0); // at rest: stubs only
+        app().model.selectAll();
+        QTRY_COMPARE(visibleWires(), 72);
+        QVERIFY(app().canvas->property("highlightRows").toList().isEmpty()); // too many to light: the wires themselves are drawn
+        QTRY_COMPARE(count(marks()), 0); // and no stub is left beside a wire
+        app().model.select({});
+        QTRY_COMPARE(visibleWires(), 0);
+        QTRY_VERIFY(count(marks()) > 0);
+    }
+
+    // A short tagged link: the middle of its (hidden) wire is inside both stubs. Hovering the tag shows no cut handle, and a click on it
+    // selects the link instead of removing it.
+    void aClickOnATagOfAShortLinkNeverCutsIt() {
+        const char *pair = R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "x"}},
+            "b": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": {"from": "a.text"}}}}},
+            "layout": {"nodes": {"a": {"pos": [100, 100], "title": "Prompt"}, "b": {"pos": [600, 100]}}, "links": {"b.prompt": {"tag": true}}}})";
+        app().model.setDocument(load(pair));
+        app().model.setView(480, 330, 1);
+        QMetaObject::invokeMethod(app().canvas, "applyView");
+        QTRY_COMPARE(count(marks()), 2);
+        // Put b's input level with a's output and 70 along from it: the middle of the wire is then in the stubs of both ends.
+        const QRectF a = app().model.nodeRect("a");
+        QVariantMap out = mark("s:a.text"), in = mark("t:b.prompt");
+        app().model.beginMove("b");
+        app().model.moveBy(a.right() + 70 - app().model.nodeRect("b").left(), out.value("y").toReal() - in.value("y").toReal());
+        app().model.endMove();
+        QTRY_COMPARE(count(marks()), 2);
+        out = mark("s:a.text");
+        in = mark("t:b.prompt");
+        const QPointF middle((out.value("x").toReal() + in.value("x").toReal()) / 2, out.value("y").toReal());
+        QVERIFY(mark("s:a.text").value("hit").toRectF().contains(middle) && mark("t:b.prompt").value("hit").toRectF().contains(middle));
+        QTest::mouseMove(app().window, app().screen(middle.x() - 10, middle.y() - 30));
+        QTest::mouseMove(app().window, app().screen(middle.x(), middle.y()));
+        QTRY_VERIFY(!app().canvas->property("hoverLink").toMap().value("mark").toString().isEmpty());
+        QQuickItem *handle = item(app().window->contentItem(), "cutHandle");
+        QVERIFY(handle);
+        QVERIFY(!handle->isVisible());
+        QTest::mouseClick(app().window, Qt::LeftButton, {}, app().screen(middle.x(), middle.y()));
+        QVERIFY(app().model.linkRowInto("b", "prompt") >= 0); // the link is still there
+        QCOMPARE(app().model.linkSelectionRows().size(), 1); // selected, as a click on a tag does
+        // A source's tag stands for several links: no handle there either (the handle would cut one of them).
+        QVERIFY(!handle->isVisible());
+    }
+
+    void escapeLetsGoOfTheSelectedLinksAndLeavesTheNodesAlone() {
+        app().model.selectLinks({app().model.linkRowInto("detail", "prompt")});
+        QCOMPARE(app().model.linkSelectionRows().size(), 1);
+        app().key(Qt::Key_Escape);
+        QVERIFY(app().model.linkSelectionRows().isEmpty());
+        // With nodes selected and no link, Escape does what it did: it leaves the selection.
+        app().model.select({"gen"});
+        app().key(Qt::Key_Escape);
+        QCOMPARE(app().model.selectedIds(), QStringList{"gen"});
+    }
+
+    void selectNoneAlsoLetsGoOfTheSelectedLinks() {
+        app().model.selectLinks({app().model.linkRowInto("detail", "prompt")});
+        QVERIFY(app().model.selectedIds().isEmpty());
+        QVERIFY(app().commands.isEnabled("edit.select-none")); // with only a link selected
+        app().key(Qt::Key_A, Qt::AltModifier);
+        QVERIFY(app().model.linkSelectionRows().isEmpty());
+    }
+
+    void eachTagIsNamedForAssistiveToolsAndPressedToSelectItsLink() {
+        QTRY_COMPARE(count(marks()), 8);
+        QStringList names;
+        for (int i = 0; i < count(marks()); ++i) {
+            QAccessibleInterface *face = QAccessible::queryAccessibleInterface(at(marks(), i));
+            QVERIFY(face);
+            QCOMPARE(face->role(), QAccessible::Button);
+            names << face->text(QAccessible::Name);
+        }
+        QVERIFY2(names.contains("Tagged link from Seed to Generate Image, Seed"), qPrintable(names.join(" | ")));
+        QVERIFY2(names.contains("Tagged links from Seed, 3 links"), qPrintable(names.join(" | ")));
+        for (int i = 0; i < count(marks()); ++i) {
+            QAccessibleInterface *face = QAccessible::queryAccessibleInterface(at(marks(), i));
+            if (face->text(QAccessible::Name) != "Tagged link from Seed to Generate Image, Seed")
+                continue;
+            QVERIFY(face->actionInterface());
+            face->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+        }
+        QCOMPARE(app().model.linkSelectionRows().size(), 1);
+    }
+
+    // Dragging a node changes the marks near it in place: the item of a mark that stays is the same item.
+    void aMarkThatStaysKeepsItsItemWhenANodeMoves() {
+        QTRY_COMPARE(count(marks()), 8);
+        QList<QQuickItem *> before;
+        for (int i = 0; i < count(marks()); ++i)
+            before << at(marks(), i);
+        app().model.beginMove("detail");
+        for (int step = 1; step <= 5; ++step)
+            app().model.moveBy(0, step * 4);
+        app().model.endMove();
+        QTest::qWait(100);
+        QCOMPARE(count(marks()), 8);
+        for (int i = 0; i < count(marks()); ++i)
+            QVERIFY(before.contains(at(marks(), i)));
     }
 
     // FUGUE_SHOT_DIR=<dir>: the pictures. The same scene, plain and tagged, dark and light, 100% and 50%, the source selected, right to left.
@@ -214,6 +359,21 @@ private slots:
             QTest::qWait(400);
             QVERIFY(test_support::grab(picture.window).save(out + "/" + shot.name + ".png"));
             QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+        }
+        // A Select all of more tagged links than the casing layer lights (64): every wire is drawn, and none is left as a stub.
+        for (const QString &theme : {QStringLiteral("ethereal"), QStringLiteral("flexoki-light")}) {
+            Look look;
+            look.theme = theme;
+            App picture(load(manyTagged(72)), {}, look);
+            QVERIFY(picture.open());
+            picture.model.setView(1500, 800, 0.5);
+            QMetaObject::invokeMethod(picture.canvas, "applyView");
+            QTest::mouseMove(picture.window, picture.screen(-400, -400));
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(picture.window).save(out + "/" + (theme == "ethereal" ? "dark" : "light") + "_72_rest.png"));
+            picture.model.selectAll();
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(picture.window).save(out + "/" + (theme == "ethereal" ? "dark" : "light") + "_72_select_all.png"));
         }
     }
 };

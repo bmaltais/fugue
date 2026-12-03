@@ -253,11 +253,18 @@ private slots:
     // A window key is the window's wherever the person is: no command of the contexts that are on with the Graph (canvas, a selected note) takes
     // it over. A new key that did (the notes' Ctrl+Alt+N once shadowed File > New canvas… on the canvas) fails here, and the owner of each key
     // is asked in each context the way a key press is.
+    //
+    // A Compare Images node selected turns the `compare` context on, which is specialised on purpose: M steps the compare view (the Canvas view's
+    // compare has the same M, so one key does one thing in every compare, #228) and takes the bare M of the model library (`panel.models`)
+    // from the window while the node is selected; the library stays on its menu rows and its button. That one shadow is known and listed
+    // below with its reason. Another key the compare context takes from the window fails here, and so does the shadow going away unnoticed
+    // (a listed one that no longer clashes).
     void noGraphKeyTakesAWindowKey() {
         App app(load(R"({"fugue": 1, "graph": {"nodes": {}}})"));
-        // The contexts that are on whenever the Graph is: the others (a Group, a compare, a run, the Canvas view) are specialised on purpose and
-        // take a bare letter or Escape from the window where they are on (the compare view's M).
-        const QStringList graph{"canvas", "note", "note-links"};
+        // The contexts that are on whenever the Graph is, and the compare context, on while a Compare Images node is selected.
+        const QStringList graph{"canvas", "note", "note-links", "compare"};
+        // "<window command> is taken by <command> in <context>": the shadows that are by design.
+        const QStringList known{"M (panel.models) is taken by compare.next-mode (compare)"};
         QStringList clashes;
         for (const QString &id : app.commands.ids()) {
             const QString context = app.commands.spec(id)->context;
@@ -268,7 +275,20 @@ private slots:
                     if (other != id && graph.contains(app.commands.spec(other)->context) && app.commands.keys(other).contains(key))
                         clashes << QString("%1 (%2) is taken by %3 (%4)").arg(key, id, other, app.commands.spec(other)->context);
         }
-        QVERIFY2(clashes.isEmpty(), qPrintable(clashes.join('\n')));
+        clashes.sort();
+        QStringList unknown, gone = known;
+        for (const QString &clash : std::as_const(clashes))
+            if (known.contains(clash))
+                gone.removeAll(clash);
+            else
+                unknown << clash;
+        QVERIFY2(unknown.isEmpty(), qPrintable("a window key is taken by a command of a Graph context (add it to `known` only with its reason):\n" + unknown.join('\n')));
+        QVERIFY2(gone.isEmpty(), qPrintable("a known shadow is gone, drop it from `known`: " + gone.join('\n')));
+        // The shadow is what the person gets: with a Compare Images node selected, M is the compare's; with none, the model library's.
+        app.commands.setContextActive("canvas", true);
+        QCOMPARE(app.commands.ownerOf("M"), QString("panel.models"));
+        app.commands.setContextActive("compare", true);
+        QCOMPARE(app.commands.ownerOf("M"), QString("compare.next-mode"));
     }
 
     // Which command a key runs, with each context on: New canvas… is Ctrl+Alt+N on the canvas and with a note selected, the notes step by their

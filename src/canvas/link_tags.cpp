@@ -9,8 +9,16 @@ qreal fontSize(qreal base, qreal zoom) {
     return zoom > 0 ? std::round(std::max(base, floorScreen / zoom)) : base; // whole pixels: a Text takes no other
 }
 
-QList<Mark> place(const QList<End> &ends, const QList<QRectF> &nodes, qreal baseFont, qreal zoom,
-                  const std::function<qreal(const QString &, qreal)> &measure) {
+bool legible(const QString &title, const QString &shown) {
+    if (shown == title)
+        return !shown.isEmpty();
+    if (title.size() <= shortTitle) // a short title is whole or nothing
+        return false;
+    const int kept = shown.size() - (shown.contains(QChar(0x2026)) ? 1 : 0); // its own characters, not the ellipsis
+    return kept >= labelMinChars;
+}
+
+QList<Mark> place(const QList<End> &ends, const QList<QRectF> &nodes, qreal baseFont, qreal zoom, const Text &text) {
     const qreal font = fontSize(baseFont, zoom);
     const qreal scale = font / baseFont; // the title's room grows with its size
     const qreal hitHalf = zoom > 0 ? hitHalfScreen / zoom : hitHalfScreen;
@@ -28,14 +36,14 @@ QList<Mark> place(const QList<End> &ends, const QList<QRectF> &nodes, qreal base
         mark.fontPx = font;
         const qreal start = end.port.x() + mark.dir * (stubLength + labelGap);
         mark.labelX = start;
-        const qreal natural = measure(end.title, font) + 1;
+        const qreal natural = text.width(end.title, font) + 1;
         qreal room = std::min(natural, labelMax * scale);
         // The title's band across the line, and the nearest thing in its way along the line.
         const QRectF band(QPointF(std::min(start, start + mark.dir * 4096), end.port.y() - font * 0.65),
                           QSizeF(4096, font * 1.3));
         qreal free = room;
         auto block = [&](const QRectF &r) {
-            if (!r.intersects(band))
+            if (r.bottom() < band.top() || r.top() > band.bottom() || !r.intersects(band)) // most nodes are off the band's rows
                 return;
             const qreal edge = mark.dir > 0 ? r.left() - labelMargin : r.right() + labelMargin;
             const qreal behind = mark.dir > 0 ? r.right() : r.left();
@@ -48,14 +56,16 @@ QList<Mark> place(const QList<End> &ends, const QList<QRectF> &nodes, qreal base
         for (const QRectF &other : std::as_const(taken))
             block(other);
         room = free;
-        mark.elided = room < natural;
-        if (room >= std::min(labelMin * scale, natural)) {
-            mark.labelWidth = room;
-            const qreal from = mark.dir > 0 ? start : start - room;
-            taken.append(QRectF(from, end.port.y() - font * 0.65, room, font * 1.3));
-        } else {
-            mark.labelWidth = 0;
-            mark.elided = true;
+        // The whole title where it fits; else its elision in the middle, if enough of it is left to read.
+        QString shown = room >= natural ? end.title : text.elide(end.title, font, room);
+        if (!legible(end.title, shown))
+            shown.clear();
+        mark.elided = shown != end.title;
+        mark.text = shown;
+        if (!shown.isEmpty()) {
+            mark.labelWidth = std::min(room, text.width(shown, font) + 1);
+            const qreal from = mark.dir > 0 ? start : start - mark.labelWidth;
+            taken.append(QRectF(from, end.port.y() - font * 0.65, mark.labelWidth, font * 1.3));
         }
         const qreal reach = stubLength + (mark.labelWidth > 0 ? labelGap + mark.labelWidth : 0);
         const qreal left = mark.dir > 0 ? end.port.x() : end.port.x() - reach;

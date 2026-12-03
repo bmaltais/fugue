@@ -183,6 +183,7 @@ QVariant LinkList::data(const QModelIndex &index, int role) const {
     case Y2: return link.b.y();
     case Path: return link.path;
     case Tagged: return link.tagged;
+    case Drawn: return link.drawn;
     case Muted: {
         const auto from = m_canvas->m_document.graph.nodes.constFind(link.from.node);
         return from != m_canvas->m_document.graph.nodes.constEnd() && from->mode == NodeMode::Mute;
@@ -195,7 +196,7 @@ QHash<int, QByteArray> LinkList::roleNames() const {
     return {{FromNode, "fromNode"}, {FromPort, "fromPort"}, {ToNode, "toNode"}, {ToPort, "toPort"},
             {Item, "item"},         {Color, "color"},       {X1, "x1"},         {Y1, "y1"},
             {X2, "x2"},             {Y2, "y2"},             {Path, "path"},     {Muted, "muted"},
-            {Tagged, "tagged"}};
+            {Tagged, "tagged"},     {Drawn, "drawn"}};
 }
 
 // --- the canvas model --------------------------------------------------------
@@ -306,7 +307,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     rebuildLinks();
     m_nodeList->endResetModel();
     m_linkList->endResetModel();
-    m_selectedLinks.clear(); // another document or level: its links are others
+    clearLinkSelection(); // another document or level: its links are others
     emit framesChanged();
     emit reroutesChanged();
     emit linkDragChanged();
@@ -391,7 +392,7 @@ QVariantList CanvasModel::comments() const {
 QVariantList CanvasModel::reroutes() const {
     QVariantList points;
     for (const LinkRow &link : m_links)
-        for (size_t i = 1; i < link.curves.size(); ++i)
+        for (size_t i = link.drawn ? 1 : link.curves.size(); i < link.curves.size(); ++i) // a tagged link drawn as a stub has no dots
             points.append(QVariantMap{{"x", link.curves[i][0].x()}, {"y", link.curves[i][0].y()}, {"color", link.color}});
     return points;
 }
@@ -1399,6 +1400,7 @@ void CanvasModel::refreshLinkEnds(int index) {
     link.bounds = QRectF(low, high); // the control points hold the curve
     link.path = path;
     link.tagged = m_document.layout.value("links").toObject().value(key).toObject().value("tag").toBool();
+    link.drawn = linkDrawnReal(link);
 }
 
 // Every node `node` reads from, directly or not.
@@ -2139,6 +2141,8 @@ QString CanvasModel::nodeAt(qreal x, qreal y) const {
 }
 
 QVariantMap CanvasModel::linkAt(qreal x, qreal y, qreal radius) const {
+    if (m_linksHidden) // `L`: no wire and no tag is there to find (hover, a click, the context menu)
+        return {};
     const QPointF p(x, y);
     QVariantMap best;
     qreal bestDistance = radius;
@@ -2493,11 +2497,7 @@ void CanvasModel::raise(const QString &node) {
 void CanvasModel::select(const QStringList &ids, const QString &mode) {
     if (!m_keepNote && !m_selectedNote.isEmpty() && mode != QLatin1String("subtract"))
         setSelectedNote({});
-    if (!m_selectedLinks.isEmpty()) { // a selection of nodes is not one of links
-        m_selectedLinks.clear();
-        emit linkSelectionChanged();
-        markTagsDirty();
-    }
+    clearLinkSelection(); // a selection of nodes is not one of links
     const QSet<QString> before = m_selected;
     QSet<QString> given;
     for (const QString &id : ids)

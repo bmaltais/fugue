@@ -835,8 +835,10 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
     link with no entry, or no `tag`, is a plain wire, and a file that has none reads as before. The label is the source node's current title,
     never stored on the link, so a rename shows at every tag at once. A tag is one link with two drawn ends, so it cannot be half broken:
     it moves, copies, pastes and is cleared with its link. An entry follows its link while the link is the same (same source, same input),
-    as `points` do; a new link into the same input starts plain. Tidy keeps `tag` and drops the bend (`points`) of a link between moved
-    nodes. A value that is not `true` or `false` is refused with its path.
+    as `points` do; a new link into the same input starts plain, and an entry the file holds for a link that is not there is no one's. A list
+    input's items renumber when a copy leaves some out, and their entries with them. Making a group carries the tag of a link into the group to
+    the link into the instance, and ungrouping gives it back. Tidy keeps `tag` and drops the bend (`points`) of a link between moved
+    nodes. A value that is not `true` or `false` is a plain wire, ignored as a `gap` that cannot be used is: it never refuses the file.
 - `comments`: **notes** on the canvas ([4.5.1](#451-notes)): each is `id` (`c1`, `c2`...), `text` (GitHub-flavoured Markdown), `pos`
   and `size` (`[width, 0]`: the note is as tall as its text; a file written by an older Fugue with a height keeps it and the
   height is ignored).
@@ -4653,7 +4655,7 @@ and the `?` overlay marks each one.
 | `view.fit` | Fit the view (menu name "Fit") | Home, `.` (Home fits every picture view too, #228) | Home added |
 | `view.zoom-in`, `view.zoom-out` | Zoom | Ctrl+=, Ctrl+-, Alt+=, Alt+-, `+`, `-` | Ctrl added; `+` and `-` added (#228: the keys of every picture view, one keymap) |
 | `view.toggle-links` | Hide or show links | L | same |
-| `link.tag` | Tag or untag the selected links (else the links leaving the selected nodes): draw as a stub with the source's title, or as a wire ([12.6](#126-wiring-feedback)); the link's context menu and the Graph's View menu; one undo step | T | added |
+| `link.tag` | Tag or untag the selected links (else the links leaving the selected nodes): draw as a stub with the source's title, or as a wire ([12.6](#126-wiring-feedback)); the rows above the canvas's or Frame's menu on a right-click on a wire or a tag, and the Graph's View menu; one undo step | T | added |
 | `view.toggle-tagged` | Show tagged links: draw every tagged link as a wire, or back as tags (View menu, checked; the view's choice, not an edit) | Shift+L | added |
 | `view.picture-smart`, `view.picture-sinks`, `view.picture-all` | The picture mode: Smart, Sinks and inputs only, All (View > Picture, checked; writes `picture_mode`, [12.7](#127-inspection)) | none | added (#263) |
 | `node.picture-show`, `node.picture-hide`, `node.picture-default` | A node's own picture choice, over the mode: Show picture, Hide picture, Default picture (the Node menu and the node's menu, left out where they would change nothing; one undo step) | none | added (#263) |
@@ -4875,14 +4877,18 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
     short: the shared value (a prompt, a seed) is changed in one node, and each reader shows where it comes from. At rest the wire leaves the
     source's port and fades out over 40 px in the type's colour, with the source node's title in `label` on that line; every reader shows the
     same, mirrored, into its port. No count. Selecting either end node, or clicking the stub, draws the real wire in full (8.2's casing), and
-    hovering a stub lights it. A click on a wire or a stub selects that link (a selection of nodes clears it; the link's own commands act on it).
+    hovering a stub lights it. A click on a wire or a stub selects that link (a selection of nodes, Select none, an undo or redo, a change of level
+    and Escape clear it; a link is the same link by its source's output and its input, so a new link into the same input is not selected). A
+    click on a plain wire did nothing before but what a click on empty canvas does (clears the nodes' selection); it still does that.
     The title is capped near 8 px on screen below 0.75 zoom, elided in the middle with the full title in the stub's tooltip, shortened to the room
-    there is when it would run into a node or another title, and hidden when that leaves under 28 units (the stub stays). In the map and overview
+    there is when it would run into a node or another title, and hidden when fewer than 5 of its own characters remain (a title of 8 or fewer is whole or
+    not at all; the stub stays). In the map and overview
     tiers a tagged link is a faint wire. A stub is drawn above a Frame's edge, and its hit area is the stub and the title, at least 20 px tall.
     Tagging is the `link.tag` command, one undo step: on the selected links, else on the links leaving the selected nodes; it untags when every one is
     tagged and tags all otherwise. `Shift+L` (`view.toggle-tagged`) draws every tagged link as a wire, and again as tags. `J` on a stub goes along
-    its link (a reader's stub to the source; a source's stub to its targets, the next on each press), as on a port; the link's context menu has Tag,
-    Go to source and Go to target. Nothing here is needed to run a workflow, and a wire dragged, rerouted or deleted behaves as a plain wire.
+    its link (a reader's stub to the source; a source's stub to its targets, the next on each press), as on a port; `J` on a selected node with no
+    port under the pointer lists every link of the node, tagged ones included. The rows above the menu on a right-click on a wire or a tag are Tag,
+    Go to source, Go to target and Show tagged links; the canvas's or Frame's menu below them is as it was, and the nodes' selection is kept. Nothing here is needed to run a workflow, and a wire dragged, rerouted or deleted behaves as a plain wire.
 
 ### 12.7 Inspection
 

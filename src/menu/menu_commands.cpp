@@ -291,7 +291,9 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setEnabledWhen("edit.delete", [model] { return !model->selectedIds().isEmpty() || !model->selectedNote().isEmpty(); });
     registry.setEnabledWhen("note.next", [model] { return !model->noteIds().isEmpty(); });
     registry.setEnabledWhen("note.previous", [model] { return !model->noteIds().isEmpty(); });
-    for (const char *id : {"edit.select-none", "edit.cut", "edit.copy", "edit.clone", "node.bypass", "node.mute", "node.freeze",
+    // Select none also lets go of the links picked by a click.
+    registry.setEnabledWhen("edit.select-none", [model] { return !model->selectedIds().isEmpty() || !model->linkSelectionRows().isEmpty(); });
+    for (const char *id : {"edit.cut", "edit.copy", "edit.clone", "node.bypass", "node.mute", "node.freeze",
                            "node.collapse", "node.pin", "frame.make", "group.make"})
         registry.setEnabledWhen(QString::fromLatin1(id), selected);
     // Align needs two nodes to line up; distribute needs three, or there is no gap to even out (#58).
@@ -416,10 +418,11 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     toggleLabel("node.collapse", "collapsed", QT_TRANSLATE_NOOP("Command", "Expand"));
     toggleLabel("node.pin", "pinned", QT_TRANSLATE_NOOP("Command", "Unpin"));
     registry.setCheckedWhen("view.toggle-links", [model] { return !model->linksHidden(); });
-    // Tagged links: Tag acts on the selected links, else the links leaving the selected nodes, and names what it will do.
-    registry.setEnabledWhen("link.tag", [model] { return !model->tagTargets().isEmpty(); });
-    registry.setLabelWhen("link.tag", [model] {
-        return model->allTagged(model->tagTargets()) ? QString::fromUtf8(QT_TRANSLATE_NOOP("Command", "Untag")) : QString();
+    // Tagged links: Tag acts on the link a context menu was opened on, else the selected links, else the links leaving the selected
+    // nodes, and names what it will do.
+    registry.setEnabledWhen("link.tag", [model, &registry] { return !model->tagTargets(registry.target()).isEmpty(); });
+    registry.setLabelWhen("link.tag", [model, &registry] {
+        return model->allTagged(model->tagTargets(registry.target())) ? QString::fromUtf8(QT_TRANSLATE_NOOP("Command", "Untag")) : QString();
     });
     registry.setCheckedWhen("view.toggle-tagged", [model] { return model->showTagged(); });
 }

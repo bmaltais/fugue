@@ -9,8 +9,10 @@
 // rename moves every tag at once.
 //
 // The collision rule: a title that would run into a node or into a title placed before it is shortened to the room there
-// is (elided in the middle by the window), and hidden when that leaves less than `labelMin`. The stub stays: it is the tag.
-// Marks are placed from the top of the canvas down (then left to right), so the first one keeps its room.
+// is (elided in the middle, here, so the model knows what is left), and hidden when fewer than `labelMinChars` of its own
+// characters remain; a title of `shortTitle` characters or fewer is shown whole or not at all, never as "P...t". The stub stays:
+// it is the tag, and the full title is in its tooltip. Marks are placed from the top of the canvas down (then left to right),
+// so the first one keeps its room.
 
 #include <QList>
 #include <QPointF>
@@ -24,7 +26,8 @@ namespace linktags {
 constexpr qreal stubLength = 40;   // world units, the wire's fade
 constexpr qreal labelGap = 4;      // between the stub's end and the title
 constexpr qreal labelMax = 96;     // the widest title, at the base font
-constexpr qreal labelMin = 28;     // narrower than this the title is hidden
+constexpr int labelMinChars = 5;   // a shortened title keeps at least this many of its characters (about 48 px at the base size), or goes
+constexpr int shortTitle = 8;      // a title this short or shorter is shown whole or not at all
 constexpr qreal labelMargin = 4;   // kept clear of a node or another title
 constexpr qreal hitHalfScreen = 10; // half the hit area's height on screen: the area is at least 20 px (ui-ergonomics)
 constexpr qreal floorScreen = 8;   // the title never draws smaller than this on screen (below 0.75 zoom it holds here)
@@ -46,7 +49,8 @@ struct Mark {
     qreal dir = 1;        // +1 leaves to the right, -1 to the left
     qreal fontPx = 11;    // the title's size in world units
     qreal labelX = 0;     // where the title starts, next to the stub's end
-    qreal labelWidth = 0; // 0: hidden
+    QString text;         // what is drawn: the title whole, or elided in the middle; empty: hidden
+    qreal labelWidth = 0; // the text's width (0: hidden)
     bool elided = false;  // the title was shortened or hidden: its tooltip says it whole
     QRectF hit;           // world area a pointer is over the tag in: the stub and the title, at least 20 screen px tall
 };
@@ -54,9 +58,18 @@ struct Mark {
 // The title's size in world units: the base size, or the floor on screen when the zoom makes that larger.
 qreal fontSize(qreal base, qreal zoom);
 
+// The text's measures, in world units at a pixel size: `width(text, px)`, and `elide(text, px, room)`, the text cut in the
+// middle to fit `room` with an ellipsis (QFontMetricsF::elidedText(text, Qt::ElideMiddle, room) in the model).
+struct Text {
+    std::function<qreal(const QString &, qreal)> width;
+    std::function<QString(const QString &, qreal, qreal)> elide;
+};
+
+// Whether `shown` (the title, or an elision of it) keeps enough of the title to be drawn.
+bool legible(const QString &title, const QString &shown);
+
 // Places the marks. `nodes`: every node's rectangle (a stub or title is drawn under a node it runs into, and a title is kept
-// off it). `measure(text, px)`: the width of the text in world units at that size.
-QList<Mark> place(const QList<End> &ends, const QList<QRectF> &nodes, qreal baseFont, qreal zoom,
-                  const std::function<qreal(const QString &, qreal)> &measure);
+// off it).
+QList<Mark> place(const QList<End> &ends, const QList<QRectF> &nodes, qreal baseFont, qreal zoom, const Text &text);
 
 } // namespace linktags

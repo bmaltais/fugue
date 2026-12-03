@@ -75,6 +75,8 @@
 
 #include <QAbstractListModel>
 #include <QCache>
+#include <QFont>
+#include <QFontMetricsF>
 #include <QSortFilterProxyModel>
 #include <QUrl>
 #include <functional>
@@ -203,6 +205,7 @@ public:
         Path,  // the wire as SVG path data, through the layout's reroute points
         Muted, // the source node is muted: its outgoing wires fade (docs/canvas-look.md 9)
         Tagged, // layout.links[key].tag: drawn as a tag at rest (docs/canvas-look.md 8.4)
+        Drawn,  // the wire is drawn: not a tagged link at rest (a node at an end or the link selected, or Show tagged, make it so)
     };
 
     explicit LinkList(CanvasModel *canvas);
@@ -213,6 +216,71 @@ public:
 private:
     friend class CanvasModel;
     CanvasModel *m_canvas;
+};
+
+// A tag mark as the window draws it (docs/canvas-look.md 8.4): a tagged link's stub and title at one end.
+struct TagRow {
+    QString id;           // "s:<node>.<output>" for a source end, "t:<node>.<input>[#item]" for a reader: the mark's identity
+    int row = -1;         // the link's row (a source mark: the first of its output's links)
+    QList<int> rows;      // the links the mark stands for
+    bool source = false;  // the output end
+    qreal x = 0, y = 0;   // the port
+    qreal dir = 1;        // +1 leaves to the right, -1 arrives from the left
+    QString color;
+    QString title;        // the source node's title, whole
+    QString text;         // what the mark draws of it: the title or its elision, empty when hidden
+    qreal fontPx = 11;
+    qreal lineX = 0;      // the stub's left end
+    qreal labelX = 0;
+    qreal labelWidth = 0;
+    bool elided = false;  // the text is not the whole title: the tooltip says it
+    QString name;         // the accessible name, "Tagged link from Seed to Generate Image, seed"
+    QRectF hit;           // the area a pointer is over the tag in: the stub and the title, at least 20 screen px tall
+    bool operator==(const TagRow &o) const {
+        return id == o.id && row == o.row && rows == o.rows && source == o.source && x == o.x && y == o.y && dir == o.dir && color == o.color
+               && title == o.title && text == o.text && fontPx == o.fontPx && lineX == o.lineX && labelX == o.labelX
+               && labelWidth == o.labelWidth && elided == o.elided && name == o.name && hit == o.hit;
+    }
+    bool operator!=(const TagRow &o) const { return !(*this == o); }
+};
+
+// One row per tag mark, kept by the mark's id: a mark that stays is changed in place, so the window's item for it is not made again when
+// another one moves.
+class TagList : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("made in C++, read through App")
+
+public:
+    enum Role {
+        Id = Qt::UserRole + 1,
+        Row,       // the link's row (a source mark: the first of its output's links)
+        Rows,      // the links the mark stands for
+        Source,    // the output end
+        X,         // the port
+        Y,
+        Dir,       // +1 leaves to the right, -1 arrives from the left
+        Color,
+        Title,     // the source node's title, whole
+        Text,      // what the mark draws of it: the title or its elision, empty when hidden
+        FontPx,
+        LineX,     // the stub's left end
+        LabelX,
+        LabelWidth,
+        Elided,    // the text is not the whole title: the tooltip says it
+        Name,      // the accessible name, "Tagged link from Seed to Generate Image, seed"
+        Hit,       // the area a pointer is over the tag in: the stub and the title, at least 20 screen px tall
+    };
+
+    explicit TagList(QObject *parent = nullptr) : QAbstractListModel(parent) {}
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(m_marks.size()); }
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    // Takes the marks the model worked out: removes the rows that are gone, changes those that stay, adds the new.
+    void update(const QList<TagRow> &marks);
+
+private:
+    QList<TagRow> m_marks;
 };
 
 class CanvasModel : public QObject {
@@ -268,10 +336,10 @@ class CanvasModel : public QObject {
     // choice, not an edit. The marks are the stubs and titles that stand for the tagged links not drawn as wires, at the full tier;
     // the font is the node rows' label size, set by the window.
     Q_PROPERTY(bool showTagged READ showTagged WRITE setShowTagged NOTIFY showTaggedChanged)
-    Q_PROPERTY(QVariantList tagMarks READ tagMarks NOTIFY tagMarksChanged)
-    Q_PROPERTY(qreal tagFont READ tagFont WRITE setTagFont NOTIFY tagMarksChanged)
+    Q_PROPERTY(TagList *tagList READ tagList CONSTANT)
+    Q_PROPERTY(qreal tagFont READ tagFont WRITE setTagFont NOTIFY tagFontChanged)
     // The links the person selected by a click on a wire or a tag (a link has no node to select): their rows. Cleared by any selection
-    // of nodes.
+    // of nodes, Select none, an undo or redo, a change of level and Escape.
     Q_PROPERTY(QList<int> linkSelection READ linkSelectionRows NOTIFY linkSelectionChanged)
     // A list input's items each have a row, a socket and their own wire end (12.6) while this holds: the canvas binds it to the
     // full-detail tier. Off (the map and the overview), every wire into the list ends at its one port, as on a collapsed node.
@@ -296,6 +364,7 @@ public:
     QAbstractItemModel *lensNodes() const { return m_lensNodes; }
     Q_INVOKABLE void setLensNode(const QString &node);
     LinkList *links() const { return m_linkList; }
+    TagList *tagList() const { return m_tagList; }
     fugue::NodeSearch *search() const { return m_search; }
     WidgetEdit *widgets() const { return m_widgets; }
     GroupEdit *groups() const { return m_groups; }
@@ -924,20 +993,26 @@ public:
 
     // --- tagged links (spec 4.5): layout.links["<node>.<input>"].tag, drawing only ---
 
-    // Selects the links of these rows (a click on a wire or a tag), no node. An empty list clears.
+    // Selects the links of these rows (a click on a wire or a tag), no node. An empty list clears, the nodes too.
     Q_INVOKABLE void selectLinks(const QList<int> &rows);
+    // Clears the selected links only (Escape), leaving the nodes selected.
+    Q_INVOKABLE void clearLinkSelection();
     QList<int> linkSelectionRows() const;
-    // The links the Tag command acts on: the selected links, else the links leaving the selected nodes.
-    QList<int> tagTargets() const;
+    // The links the Tag command acts on: the links a context menu was opened on (`target.links`), else the selected links, else the
+    // links leaving the selected nodes.
+    QList<int> tagTargets(const QVariantMap &target = {}) const;
     // Whether every link of `rows` is tagged (rows is not empty).
     bool allTagged(const QList<int> &rows) const;
     // Tags (or untags) the links of these rows: one undo step, "Tag links" or "Untag links". False when nothing changes.
     Q_INVOKABLE bool setTagged(const QList<int> &rows, bool tagged);
     // The Tag command: untags the targets when all are tagged, else tags them all.
-    bool toggleTag();
+    bool toggleTag(const QVariantMap &target = {});
     // The tag's place and text for each tagged link not drawn as a wire, as the window draws it: [{id, row, rows, source, x, y, dir,
-    // color, title, fontPx, lineX, labelX, labelWidth, elided, cut}] (empty off the full tier and with Show tagged on).
+    // color, title, text, fontPx, lineX, labelX, labelWidth, elided, name, hit}] (empty off the full tier and with Show tagged on). The
+    // window reads tagList(), which follows this in place.
     QVariantList tagMarks() const;
+    // The same, as the rows the window's list takes (what a recompute makes).
+    const QList<TagRow> &tagRows() const;
     // The row of the link into `node.input` (item -1: the whole value), or -1.
     int linkRowInto(const QString &node, const QString &input, int item = -1) const;
     bool isTagged(int row) const;
@@ -991,7 +1066,7 @@ signals:
     void selectionChanged();
     void linksHiddenChanged();
     void showTaggedChanged();
-    void tagMarksChanged();
+    void tagFontChanged();
     void linkSelectionChanged();
     void itemRowsChanged();
     void itemFocusChanged();
@@ -1146,6 +1221,7 @@ private:
         int item = -1;
         QString color;
         bool tagged = false; // layout.links[key].tag (4.5): drawn as a tag until it is selected
+        bool drawn = true;   // the wire is drawn: not tagged, or tagged and shown (linkDrawnReal)
         QPointF a, b;
         QString path;
         std::vector<std::array<QPointF, 4>> curves; // the path's cubics
@@ -1382,18 +1458,32 @@ private:
     bool m_linksHidden = false;
     bool m_showTagged = false;
     qreal m_tagFont = 11;
-    QStringList m_selectedLinks; // layout.links keys of the selected links (linkKey)
-    mutable QVariantList m_tagMarks;
-    mutable QVariantList m_tagsAnnounced; // what the window last read (tagMarks()), so a change another ask already worked out is still told
+    QStringList m_selectedLinks; // the identities (linkIdentity) of the selected links
+    mutable QList<TagRow> m_tagRows;
+    TagList *m_tagList = new TagList(this);
     void refreshTags() const; // works the marks out when something changed since
     mutable QList<linktags::Mark> m_tagPlaced;
     mutable bool m_tagsDirty = true;
     bool m_tagsPending = false;
+    mutable int m_tagTier = 0; // what the marks were last worked out for: a pan changes neither
+    mutable qreal m_tagZoom = 1;
     void markTagsDirty(); // the marks are worked out again at the next ask, and the window told (once per pass of the event loop)
     void connectTags();
     bool linkDrawnReal(const LinkRow &link) const;
+    void refreshLinkDrawn(); // each tagged row's `drawn`, told to the window for the rows that changed
+    // What the marks measure: the font at a pixel size, the widths and the elisions of a title, kept while the application font holds.
+    struct TagText {
+        QFont base;
+        QHash<int, QFontMetricsF> metrics;                 // by pixel size
+        QHash<QString, qreal> widths;                      // "<px>\n<title>"
+        QHash<QString, QString> elisions;                  // "<px>\n<room>\n<title>"
+    };
+    mutable TagText m_tagText;
+    QString tagName(const linktags::Mark &mark) const;
     // layout.links' key of a link (4.5): "<node>.<input>", with "#<item>" for a list item.
     static QString linkKey(const LinkRow &link);
+    // A link's identity: its source's output and its key. A new link into the same input is another link.
+    static QString linkIdentity(const LinkRow &link);
     bool m_itemRows = true;
     QVariantMap m_itemFocus;
     fugue::PictureMode m_pictureMode = fugue::PictureMode::Smart;

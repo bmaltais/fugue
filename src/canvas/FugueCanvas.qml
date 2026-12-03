@@ -484,10 +484,10 @@ FocusScope {
         function onFitRequested() { canvas.fit() }
     }
 
-    // Esc closes the drop list or a pinned warnings card first, before the window's keys (Leave
-    // group, Cancel run) see it.
+    // Esc closes the drop list or a pinned warnings card first, then clears the links picked by a click, before the window's keys
+    // (Leave group, Cancel run) see it. It does not touch the nodes' selection, as before.
     Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
-                                                       && (dropChoice.node !== undefined || warningsNode !== "")
+                                                       && (dropChoice.node !== undefined || warningsNode !== "" || model.linkSelection.length > 0)
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape && canvas.dropChoice.node !== undefined) {
             canvas.chooseDrop(null)
@@ -496,6 +496,11 @@ FocusScope {
         }
         if (event.key === Qt.Key_Escape && canvas.warningsNode !== "") {
             canvas.closeWarnings()
+            event.accepted = true
+            return
+        }
+        if (event.key === Qt.Key_Escape && canvas.model.linkSelection.length > 0) { // the links picked by a click: one layer per press
+            canvas.model.clearLinkSelection()
             event.accepted = true
             return
         }
@@ -653,6 +658,8 @@ FocusScope {
         // The hovered wire's cut handle removes its link (8.2).
         function onCutHandlePressed() {
             const l = canvas.hoverLink
+            if (l.mark !== undefined)
+                return
             canvas.clearHover()
             canvas.model.disconnectInput(l.toNode, l.toPort, l.item)
         }
@@ -1088,9 +1095,12 @@ FocusScope {
                     required property string color
                     required property bool muted
                     required property bool tagged
-                    // A tagged link is a stub at rest (8.4), and a faint wire in the map and overview; Show tagged draws it in full.
-                    visible: !tagged || canvas.tier !== 0 || canvas.model.showTagged
-                    opacity: tagged && canvas.tier !== 0 && !canvas.model.showTagged ? 0.3 : muted ? 0.4 : 0.8
+                    required property bool drawn
+                    // A tagged link is a stub at rest (8.4) and a faint wire in the map and overview. It is a wire when a node at an end or
+                    // the link is selected, or Show tagged is on (`drawn`, whatever the count: the casing layer below draws no more than
+                    // maxHighlights of them, and a Select all must not make a link vanish).
+                    visible: !tagged || canvas.tier !== 0 || drawn
+                    opacity: tagged && canvas.tier !== 0 && !drawn ? 0.3 : muted ? 0.4 : 0.8
                     ShapePath {
                         // Width changes only with the zoom tier: 4 px in the overview.
                         strokeWidth: canvas.tier === 2 ? 4 : 2
@@ -1108,15 +1118,39 @@ FocusScope {
             Binding { target: canvas.model; property: "tagFont"; value: canvas.look.labelSize }
             Repeater {
                 objectName: "tagMarks"
-                model: canvas.model.tagMarks
+                model: canvas.model.tagList
+                // The model changes a mark in place, so a mark that stays keeps its item when another one moves.
                 delegate: Item {
                     id: tag
-                    required property var modelData
-                    readonly property color ink: canvas.portColor(modelData.color)
-                    readonly property bool toward: modelData.dir > 0
+                    required property string markId
+                    required property var rows
+                    required property real portX
+                    required property real portY
+                    required property real dir
+                    required property string color
+                    required property string title
+                    required property string text
+                    required property real fontPx
+                    required property real lineX
+                    required property real labelX
+                    required property real labelWidth
+                    required property bool elided
+                    required property string accessibleName
+                    required property rect hit
+                    readonly property color ink: canvas.portColor(tag.color)
+                    readonly property bool toward: tag.dir > 0
+                    // The tag's hit area, which is also what assistive tools get.
+                    x: tag.hit.x
+                    y: tag.hit.y
+                    width: tag.hit.width
+                    height: tag.hit.height
+                    Accessible.role: Accessible.Button
+                    Accessible.name: tag.accessibleName
+                    Accessible.description: qsTr("Click to select the link, or press J with the pointer on it to go along it")
+                    Accessible.onPressAction: canvas.model.selectLinks(tag.rows)
                     Rectangle {
-                        x: tag.modelData.lineX
-                        y: tag.modelData.y - 1
+                        x: tag.lineX - tag.x
+                        y: tag.portY - 1 - tag.y
                         width: 40
                         height: 2
                         gradient: Gradient {
@@ -1125,20 +1159,19 @@ FocusScope {
                             GradientStop { position: 1; color: Qt.rgba(tag.ink.r, tag.ink.g, tag.ink.b, tag.toward ? 0 : 0.85) }
                         }
                         // The title whole, when the tag shows it shortened or not at all.
-                        ToolTip.visible: tag.modelData.elided && canvas.hoverLink.mark === tag.modelData.id
+                        ToolTip.visible: tag.elided && canvas.hoverLink.mark === tag.markId
                         ToolTip.delay: canvas.look.tooltipDelay
-                        ToolTip.text: tag.modelData.title
+                        ToolTip.text: tag.title
                     }
                     Text {
-                        visible: tag.modelData.labelWidth > 0
-                        x: tag.toward ? tag.modelData.labelX : tag.modelData.labelX - tag.modelData.labelWidth
-                        y: tag.modelData.y - height / 2
-                        width: tag.modelData.labelWidth
-                        text: tag.modelData.title
+                        visible: tag.text !== ""
+                        x: (tag.toward ? tag.labelX : tag.labelX - tag.labelWidth) - tag.x
+                        y: tag.portY - height / 2 - tag.y
+                        width: tag.labelWidth
+                        text: tag.text // elided in the model, which knows how much is left
                         textFormat: Text.PlainText
-                        elide: Text.ElideMiddle
                         horizontalAlignment: tag.toward ? Text.AlignLeft : Text.AlignRight
-                        font.pixelSize: tag.modelData.fontPx
+                        font.pixelSize: tag.fontPx
                         color: canvas.look.label
                     }
                 }
@@ -1452,7 +1485,9 @@ FocusScope {
         objectName: "cutHandle"
         readonly property real cx: world.x + (canvas.hoverLink.midX || 0) * world.scale
         readonly property real cy: world.y + (canvas.hoverLink.midY || 0) * world.scale
-        visible: canvas.hoverLink.row !== undefined && canvas.gesture === "" && canvas.tier === 0
+        // Not on a tag (a tagged link drawn as a stub): its wire is not drawn, the handle would sit in the tag's own click area, and a source's tag
+        // stands for several links.
+        visible: canvas.hoverLink.row !== undefined && canvas.hoverLink.mark === undefined && canvas.gesture === "" && canvas.tier === 0
         x: cx - width / 2
         y: cy - height / 2
         width: 18
