@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace fugue::canvas {
 
@@ -66,7 +67,6 @@ Route expand(const RouteRect &canvas, const RouteRect &after, bool hasPrompt, co
     r.action = RouteAction::Expand;
     r.canvasAfter = after;
     r.overlap = t.expandOverlap;
-    r.padding = t.expandContext;
     r.strength = 1.0;
     r.reasons.push_back(std::move(why));
     // The old picture in the new canvas's pixels, and how much each side grows.
@@ -93,11 +93,21 @@ Route expand(const RouteRect &canvas, const RouteRect &after, bool hasPrompt, co
     if (growBottom)
         add({0, after.height - growBottom - ov, after.width, growBottom + ov});
     r.fill = fill.value_or(RouteRect{0, 0, after.width, after.height});
-    // The region: the fill and `expandContext` of the old picture beside it, cut at the new canvas (not
-    // moved: the fill already runs to the canvas's edge, so the context is all on the old picture's side).
-    const int ctx = t.expandContext;
-    r.region = intersected({r.fill.x - ctx, r.fill.y - ctx, r.fill.width + 2 * ctx, r.fill.height + 2 * ctx},
-                           {0, 0, after.width, after.height});
+    // The region: the whole new canvas. FLUX.2 Klein reads the region as its reference, and with only a band of the old picture
+    // beside a wide strip it gave the stretched pre-fill back as a smeared strip (#847: one side by 25% and 50%, 2 pictures,
+    // 2 seeds: 6 of 8 smeared; with the whole picture in view none did, as the ring of several sides never had). The Region grows
+    // the fill by `padding` on every side and keeps the box on the canvas, so half of what the fill misses of the canvas reaches
+    // it; at least minPadding, the room Canvas Write's blend needs, and at most what Canvas Region takes (past about 8000 px a side
+    // the region is then less than the whole canvas).
+    const int missed = std::max(after.width - r.fill.width, after.height - r.fill.height);
+    r.padding = std::clamp((missed + 1) / 2, t.minPadding, t.expandMaxPadding);
+    const auto padded = [&](int start, int length, int limit) {
+        const int grown = std::min(length + 2 * r.padding, limit);
+        return std::pair{std::clamp(start - r.padding, 0, limit - grown), grown};
+    };
+    const auto [x, width] = padded(r.fill.x, r.fill.width, after.width);
+    const auto [y, height] = padded(r.fill.y, r.fill.height, after.height);
+    r.region = {x, y, width, height};
     r.scale = scaleFor(r.region, t);
     // A side grown by more than expandStepRatio of the old picture's side is done in passes, each
     // continuing the last (Fooocus's advice: one side and about a megapixel at a time).

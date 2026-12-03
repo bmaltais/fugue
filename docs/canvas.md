@@ -593,8 +593,8 @@ model, FLUX.2 Klein 4B Q8, 4 steps, as Generative fill):
   sides (in multiples of 16, so it can miss the shape by up to 16 px), so the picture is centred; 5:4, 4:3, 3:2 and 16:9 have a second button, **Landscape** or
   **Portrait** (16:9 turned round is 9:16); Original, and a picture that already has the shape, grow a quarter more on every side.
   Generate first grows the canvas (one step in History, Undo takes it back; the new area is pre-filled from the edge
-  pixels as a layer called "Expanded area") and then fills the new border plus 32 px of the old picture, with 256 px of the
-  picture beside it in view; on several sides the redrawn part is the whole ring of new border at once (a mask selection of it),
+  pixels as a layer called "Expanded area") and then fills the new border plus 32 px of the old picture, with the whole
+  picture in view (with only a band of it beside the strip the model often gave the stretched pre-fill back as a smeared strip, #847); on several sides the redrawn part is the whole ring of new border at once (a mask selection of it),
   so the corners are one piece and the old picture stays as it is. The prompt is optional (a description of the whole scene
   helps). **A big jump is rounds**: no side grows by more than about half the picture's size in a round, so 16:9 from a portrait
   picture is two rounds (each grows, then fills), the bar says "1 of 2", "2 of 2", and Count makes its variations in the last

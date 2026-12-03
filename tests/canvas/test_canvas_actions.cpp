@@ -273,7 +273,7 @@ private slots:
         QCOMPARE(region.value("x").toInt(), 0);
         QCOMPARE(region.value("width").toInt(), 64 + 32); // the strip and the overlap
         QCOMPARE(region.value("height").toInt(), 256);
-        QCOMPARE(region.value("padding").toInt(), 256);
+        QCOMPARE(region.value("padding").toInt(), (320 - 96) / 2); // the whole grown canvas in view (#847)
         r.actions->cancel();
         QTRY_VERIFY(!r.actions->busy());
     }

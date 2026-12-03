@@ -65,7 +65,7 @@ struct RouteTuning {
     double paddingFactor = 0.5;          // padding = this x the selection's longer side, held to the two above
     int removeMinPadding = 128;          // Remove needs more surroundings to continue
     int expandOverlap = 32;              // how far an Expand's fill reaches into the old picture
-    int expandContext = 256;             // how much of the old picture an Expand's region keeps beside the border
+    int expandMaxPadding = 4096;         // Canvas Region's largest padding: an Expand's region is the whole canvas up to this
     double expandStepRatio = 0.5;        // a side grown by more than this x the old picture's side takes several passes
 };
 
@@ -73,8 +73,8 @@ struct Route {
     RouteAction action = RouteAction::None;
     RouteRect canvasAfter;   // the canvas's bounds after the action, in the old canvas's pixels (unchanged but Expand)
     RouteRect fill;          // the part to redraw (the selection's bounds; for Expand the new border grown by the overlap)
-    RouteRect region;        // the crop the model sees: fill grown by padding (or context), held inside canvasAfter
-    int padding = 0;         // the Region's padding (Expand: the context margin kept from the old picture)
+    RouteRect region;        // the crop the model sees: fill grown by padding, held inside canvasAfter (Expand: the whole canvas)
+    int padding = 0;         // the Region's padding (Expand: enough to take in the whole canvas)
     int overlap = 0;         // Expand: how far the fill reaches into the old picture
     double scale = 1.0;      // the Region's scale, so a small region is redrawn near targetMegapixels
     double strength = 1.0;   // the Sampler's denoise
