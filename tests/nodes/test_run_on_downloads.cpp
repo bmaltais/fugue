@@ -3,6 +3,8 @@
 // Seam: checkGraph and the run_targets.h functions over a fake provider that describes itself as the pod's helper does; no network, no disk
 // beyond a temporary folder.
 
+#include <QDir>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -13,7 +15,9 @@
 #include "engine/fake_provider.h"
 #include "engine/file_hashes.h"
 #include "engine/host_downloads.h"
+#include "engine/hash.h"
 #include "engine/model_use.h"
+#include "engine/paths.h"
 #include "engine/registry.h"
 #include "engine/result_cache.h"
 #include "engine/run_targets.h"
@@ -146,7 +150,7 @@ struct Planned {
     HostDownloadPlan plan;
 };
 
-Planned plan(Rig &rig, const Document &document, const QString &templateName) {
+Planned plan(Rig &rig, const Document &document, const QString &templateName, bool withCatalog = false) {
     Planned made;
     const CompiledGraph graph = compiled(document, rig.registry);
     RunOptions options; // the template's own folder: Load Image finds its inputs/ there; none, and it fails
@@ -159,7 +163,7 @@ Planned plan(Rig &rig, const Document &document, const QString &templateName) {
     made.refused = preRunRefusals(graph, made.check, rig.registry, {}, [](const QString &, const QJsonObject &) { return HostHas::Lacks; }, {},
                                   nullptr, nullptr, &lacking);
     SourceLookup lookup;
-    lookup.known = QList<KnownSource>{};
+    lookup.known = withCatalog ? knownModelSources(&rig.registry) : QList<KnownSource>{};
     lookup.documentModels = document.recordedModels();
     lookup.hostFolder = [](const QString &) { return QStringLiteral("models"); };
     lookup.readers = made.readers;
@@ -184,6 +188,57 @@ QStringList itemNames(const HostDownloadPlan &plan) {
     names.sort();
     return names;
 }
+
+// A safetensors file's header with these tensor shapes and no data: what the model's shape is read from (model_shape.h).
+QByteArray safetensors(const QJsonObject &shapes) {
+    QJsonObject header;
+    for (auto it = shapes.begin(); it != shapes.end(); ++it)
+        header.insert(it.key(), QJsonObject{{"dtype", "F16"}, {"shape", it.value()}, {"data_offsets", QJsonArray{0, 0}}});
+    const QByteArray json = QJsonDocument(header).toJson(QJsonDocument::Compact);
+    QByteArray out;
+    for (int i = 0; i < 8; ++i) // the header's length, little-endian
+        out.append(char((quint64(json.size()) >> (8 * i)) & 0xff));
+    return out + json;
+}
+
+// A model file in Fugue's own models folder (the test's own home) and its handle.
+QJsonObject modelHere(const QString &resource, const QString &file, const QByteArray &bytes) {
+    const QString path = dataDir() + QStringLiteral("/models/") + file;
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(bytes) != bytes.size())
+        qFatal("cannot write %s", qPrintable(path));
+    return QJsonObject{{"resource", resource}, {"hash", sha256(bytes)}, {"name", QFileInfo(file).fileName()}};
+}
+
+// Load Models with these parts and a Text Encode of its model placed on the pod: the text encoder's stage reads the tokenizer there.
+Document loadedAndEncodedOnThePod(const QJsonObject &parts) {
+    QJsonObject nodes;
+    nodes.insert("models", QJsonObject{{"type", "fugue/load-models"}, {"version", "1.5.0"}, {"inputs", parts}});
+    nodes.insert("encode", QJsonObject{{"type", "fugue/text-encode"},
+                                       {"version", "1.0.0"},
+                                       {"provider", pod},
+                                       {"inputs", QJsonObject{{"model", QJsonObject{{"from", "models.model"}}}, {"prompt", "a poster"}}}});
+    // Something to run for: a sample and a decode, here, to a preview, so the text encode is a stage of the run.
+    nodes.insert("size", QJsonObject{{"type", "fugue/empty-latent"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"width", 1024}, {"height", 1024}}}});
+    nodes.insert("sample", QJsonObject{{"type", "fugue/sampler"},
+                                       {"version", "1.0.0"},
+                                       {"inputs", QJsonObject{{"model", QJsonObject{{"from", "models.model"}}},
+                                                              {"conditioning", QJsonObject{{"from", "encode.conditioning"}}},
+                                                              {"latent", QJsonObject{{"from", "size.latent"}}},
+                                                              {"steps", 4}}}});
+    nodes.insert("decode", QJsonObject{{"type", "fugue/vae-decode"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"latent", QJsonObject{{"from", "sample.latent"}}}}}});
+    nodes.insert("preview", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "decode.image"}}}}}});
+    return loaded(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}});
+}
+
+const QByteArray mingDiffusionModel = safetensors({{"cap_embedder.0.weight", QJsonArray{2560}},
+                                                   {"cap_embedder.1.weight", QJsonArray{3840, 2560}},
+                                                   {"noise_refiner.0.attention_norm1.weight", QJsonArray{3840}},
+                                                   {"x_embedder.weight", QJsonArray{3840, 64}}});
+const QByteArray mossDiffusionModel = safetensors({{"video_embedder.weight", QJsonArray{3072, 128}},
+                                                   {"shared_block_modulation.weight", QJsonArray{18432, 3072}},
+                                                   {"text_embedder.proj.weight", QJsonArray{3072, 4096}}});
 
 } // namespace
 
@@ -307,6 +362,75 @@ private slots:
         QVERIFY(!hash.isEmpty());
         QVERIFY(QFile::exists(FileHashes::defaultPath()));
         QCOMPARE(FileHashes(FileHashes::defaultPath()).hash(file.fileName()), hash);
+    }
+
+    // Load Models adds a model's companion tokenizer only when it runs, so the graph's own inputs never list it: a host that lacked it
+    // failed at the job (Ming-Image's, MOSS Image's). The text encode on the pod reads it, so it is among what the pod needs, and download on
+    // run offers to fetch it from the catalog's source. A model that reads none is asked for none.
+    void theCompanionTokenizerOfAMingOrMossModelIsAmongWhatThePodNeeds() {
+        struct Case {
+            QByteArray diffusionModel, encoder, vae;
+            QString tokenizer; // its file in the catalog, "" for a model that reads none
+        };
+        const QByteArray ling = safetensors({{"thinker.embed_tokens.weight", QJsonArray{157184, 2048}},
+                                             {"thinker.layers.0.attention.dense.weight", QJsonArray{2048, 2048}},
+                                             {"connector.layers.0.self_attn.q_proj.weight", QJsonArray{1536, 1536}},
+                                             {"proj_out.weight", QJsonArray{2560, 1536}}});
+        const QByteArray qwen35 = safetensors({{"model.language_model.embed_tokens.weight", QJsonArray{248320, 4096}},
+                                               {"model.language_model.layers.0.linear_attn.A_log", QJsonArray{32}}});
+        const QByteArray qwen3 = safetensors({{"model.embed_tokens.weight", QJsonArray{151936, 2560}},
+                                              {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}}});
+        const QByteArray zImage = safetensors({{"cap_embedder.1.weight", QJsonArray{3840, 2560}}, {"x_embedder.weight", QJsonArray{3840, 64}}});
+        const QList<Case> cases{
+            {mingDiffusionModel, ling,
+             safetensors({{"decoder.conv1.weight", QJsonArray{384, 16, 3, 3, 3}}, {"decoder.head.2.weight", QJsonArray{4, 96, 3, 3, 3}}}),
+             "ming_image_ling_tokenizer.json"},
+            {mossDiffusionModel, qwen35, safetensors({{"decoder.conv_in.weight", QJsonArray{512, 32, 3, 3}}}), "qwen3.5_tokenizer.json"},
+            {zImage, qwen3, safetensors({{"decoder.conv_in.weight", QJsonArray{512, 16, 3, 3}}}), QString()}};
+        // The tokenizers are on this machine (the catalog's entries, here with the hash of these bytes), the pod has nothing.
+        const QByteArray tokenizerBytes = "{\"version\": \"1.0\"}";
+        QDir().mkpath(dataDir() + "/catalog");
+        QJsonArray entries;
+        for (const QString &file : {QStringLiteral("ming_image_ling_tokenizer.json"), QStringLiteral("qwen3.5_tokenizer.json")}) {
+            modelHere("fugue/tokenizer", "tokenizers/" + file, tokenizerBytes);
+            entries.append(QJsonObject{{"id", file.startsWith("ming") ? "ming-ling-tokenizer" : "qwen3.5-tokenizer"},
+                                       {"resource", "fugue/tokenizer"},
+                                       {"title", "Tokenizer"},
+                                       {"file", file},
+                                       {"url", "https://example.com/" + file},
+                                       {"size", tokenizerBytes.size()},
+                                       {"sha256", QString(sha256(tokenizerBytes)).remove("sha256:")}});
+        }
+        QFile catalog(dataDir() + "/catalog/test.json");
+        QVERIFY(catalog.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        catalog.write(QJsonDocument(QJsonObject{{"catalog", 1}, {"models", entries}}).toJson());
+        catalog.close();
+        const QScopeGuard cleanup([] {
+            QFile::remove(dataDir() + "/catalog/test.json");
+            for (const char *file : {"ming_image_ling_tokenizer.json", "qwen3.5_tokenizer.json"})
+                QFile::remove(dataDir() + "/models/tokenizers/" + QLatin1String(file));
+        });
+        for (const Case &model : cases) {
+            Rig rig;
+            const QJsonObject parts{{"diffusion_model", modelHere("fugue/diffusion-model", "diffusion_models/m.safetensors", model.diffusionModel)},
+                                    {"text_encoder", modelHere("fugue/text-encoder", "text_encoders/enc.safetensors", model.encoder)},
+                                    {"vae", modelHere("fugue/vae", "vae/vae.safetensors", model.vae)}};
+            const Planned made = plan(rig, loadedAndEncodedOnThePod(parts), QString(), true);
+            QCOMPARE(made.check.pins.value("encode"), pod);
+            const QStringList names = namesFor(made.needs, "encode");
+            if (model.tokenizer.isEmpty()) {
+                QCOMPARE(names.size(), 3);
+                continue;
+            }
+            QVERIFY2(names.contains(model.tokenizer), qPrintable(model.tokenizer + ": " + names.join(", ")));
+            QCOMPARE(names.size(), 4); // the model, its encoder, its VAE and the tokenizer
+            QVERIFY(itemNames(made.plan).contains(model.tokenizer)); // the pod has nothing: the plan fetches it
+            for (const HostDownload &item : made.plan.items)
+                if (item.model == model.tokenizer) {
+                    QVERIFY2(item.downloadable(), qPrintable(item.why));
+                    QCOMPARE(item.source.scheme(), QStringLiteral("https"));
+                }
+        }
     }
 
     // A stage the check says will not run (here: its style picture is not found, so Load Image fails and all after it are skipped) reads

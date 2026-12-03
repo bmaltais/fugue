@@ -827,6 +827,33 @@ private slots:
         QCOMPARE(loadableTextEncoderFits(zimage, ling), Fit::DoesNotFit);
     }
 
+    // Ming-Image makes a picture with an alpha channel, so only a VAE that decodes to 4 channels fits it: Wan's and Qwen-Image's, also 3D
+    // convolutions and 16 channels wide, decode to 3 and are refused. A model that names no picture takes any VAE as before.
+    void mingImageTakesOnlyAnAlphaVae() {
+        writeSafetensors(file("ming.safetensors"), {{"cap_embedder.0.weight", QJsonArray{2560}},
+                                                    {"cap_embedder.1.weight", QJsonArray{3840, 2560}},
+                                                    {"noise_refiner.0.attention_norm1.weight", QJsonArray{3840}},
+                                                    {"x_embedder.weight", QJsonArray{3840, 64}}});
+        writeSafetensors(file("ming_vae.safetensors"), {{"decoder.conv1.weight", QJsonArray{384, 16, 3, 3, 3}}, {"decoder.head.2.weight", QJsonArray{4, 96, 3, 3, 3}}});
+        writeSafetensors(file("wan_vae.safetensors"), {{"decoder.conv1.weight", QJsonArray{384, 16, 3, 3, 3}}, {"decoder.head.2.weight", QJsonArray{3, 96, 3, 3, 3}}});
+        writeSafetensors(file("ae.safetensors"), {{"decoder.conv_in.weight", QJsonArray{512, 16, 3, 3}}, {"decoder.conv_out.weight", QJsonArray{3, 128, 3, 3}}});
+        const ModelShape ming = shape(file("ming.safetensors")), mingVae = shape(file("ming_vae.safetensors")), wanVae = shape(file("wan_vae.safetensors"));
+        QCOMPARE(ming.pictureChannels, std::optional<int>(4));
+        QCOMPARE(mingVae.pictureChannels, std::optional<int>(4));
+        QCOMPARE(wanVae.pictureChannels, std::optional<int>(3));
+        QCOMPARE(shape(file("ae.safetensors")).pictureChannels, std::optional<int>(3));
+        QCOMPARE(vaeFits(ming, mingVae), Fit::Fits);
+        QCOMPARE(vaeFits(ming, wanVae), Fit::DoesNotFit);
+        QCOMPARE(vaeFits(ming, shape(file("ae.safetensors"))), Fit::DoesNotFit);
+        QCOMPARE(vaeFits(ming, vae(16, true)), Fit::Fits); // a VAE that is not told: as before
+        // Wan's and Qwen-Image's own models name no picture: any of the video VAEs still fits them.
+        ModelShape qwenImage;
+        qwenImage.latentChannels = 16;
+        qwenImage.videoVae = true;
+        QCOMPARE(vaeFits(qwenImage, wanVae), Fit::Fits);
+        QCOMPARE(vaeFits(qwenImage, mingVae), Fit::Fits);
+    }
+
     // Qwen-Image 2.1 reads Qwen3-VL (txt_in.in_layer, 4096 wide), Qwen-Image Qwen2.5-VL (txt_in.weight): told by tensors (#340).
     void qwenImage21ReadsQwen3VlAndNotQwen35() {
         writeSafetensors(file("qimg21.safetensors"), {{"txt_in.in_layer.weight", QJsonArray{4096, 4096}},

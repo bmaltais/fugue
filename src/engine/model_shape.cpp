@@ -490,7 +490,8 @@ ModelShape shapeOf(const Header &header) {
             !hasTensor(shapes, QStringLiteral("x_pad_token")) && !hasTensor(shapes, QStringLiteral("local_decoder."))) {
             shape.llmFamily = QStringLiteral("ling");
             shape.tokenizerId = QStringLiteral("ming-ling-tokenizer");
-            shape.videoVae = true; // its VAE is a Wan-style one (3D convolutions, 16 channels) that also makes the alpha channel
+            shape.videoVae = true;       // its VAE is a Wan-style one (3D convolutions, 16 channels)...
+            shape.pictureChannels = 4;   // ...that also makes the alpha channel, which Wan's and Qwen-Image's do not
         }
         shape.unet = hasTensor(shapes, QStringLiteral("input_blocks.")) || hasTensor(shapes, QStringLiteral("down_blocks."));
         // The engine's TI2V test is a patch_embedding of 3072 x 48 x 2 x 2 (a Wan 2.1 Fun Control takes 48 channels too, at 5120 wide).
@@ -513,6 +514,10 @@ ModelShape shapeOf(const Header &header) {
                    tensor(shapes, {QStringLiteral("decoder.conv_in.weight"), QStringLiteral("decoder.conv1.weight")})) {
         shape.latentChannels = inputWidth(decoder);
         shape.videoVae = decoder->size() == 5;
+        // The last layer's output: a video VAE's head, or a picture VAE's conv_out.
+        if (const std::optional<QList<qint64>> out = tensor(shapes, {QStringLiteral("decoder.head.2.weight"), QStringLiteral("decoder.conv_out.weight")});
+            out && !out->isEmpty() && out->at(0) > 0)
+            shape.pictureChannels = int(out->at(0));
         shape.kind = ModelKind::Vae;
     }
     shape.hiddenSize = header.embeddingLength;
@@ -566,6 +571,14 @@ QString layerKey(const QString &tensorName) {
 QString layerFamily(const QString &key) {
     static const QRegularExpression number(QStringLiteral("\\d+"));
     return QString(key).replace(number, QStringLiteral("#"));
+}
+
+QString tokenizerReader(const QString &tokenizerId) {
+    if (tokenizerId == QLatin1String("qwen3.5-tokenizer"))
+        return QStringLiteral("MOSS Image");
+    if (tokenizerId == QLatin1String("ming-ling-tokenizer"))
+        return QStringLiteral("Ming-Image");
+    return {};
 }
 
 QString modelKindName(ModelKind kind) {
@@ -669,6 +682,9 @@ Fit vaeFits(const ModelShape &diffusionModel, const ModelShape &vae) {
     if (!vae.unloadable.isEmpty())
         return Fit::DoesNotFit;
     if (diffusionModel.videoVae && vae.videoVae && *diffusionModel.videoVae != *vae.videoVae)
+        return Fit::DoesNotFit;
+    // Ming-Image makes a picture with an alpha channel: a VAE of 3 channels (Wan's, Qwen-Image's) drops it, though its latents are 16 wide too.
+    if (diffusionModel.pictureChannels && vae.pictureChannels && *diffusionModel.pictureChannels != *vae.pictureChannels)
         return Fit::DoesNotFit;
     if (!diffusionModel.latentChannels || !vae.latentChannels)
         return Fit::Unknown;

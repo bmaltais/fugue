@@ -6,11 +6,14 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
 #include "engine/compiler.h"
 #include "engine/helper_provider.h"
+#include "engine/file_hashes.h"
 #include "engine/model_family.h"
+#include "engine/model_library.h"
 #include "engine/host_models.h"
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
@@ -305,12 +308,43 @@ fugue_helper::StageFacts stageFacts(const CompiledGraph &graph, const Registry &
     return facts;
 }
 
+// The companion tokenizers of the diffusion models among `handles` that are on this machine (MOSS Image's, Ming-Image's): Load Models adds
+// the tokenizer to the model only when it runs (components.cpp), so the graph's fixed inputs never list it, and a host would be sent a job
+// for a file it does not have and download on run would not offer it. The shape of the file, read here, says which one the model reads
+// (ModelShape::tokenizerId); a model file that is not on this machine has none to name (nothing is read for a hash: a check is quick).
+void addCompanionTokenizers(const Registry &registry, QList<QJsonObject> &handles) {
+    std::optional<FileHashes> hashes; // opened at the first diffusion model: most graphs have none
+    std::optional<ModelLibrary> library;
+    QSet<QString> listed;
+    for (const QJsonObject &handle : std::as_const(handles))
+        listed.insert(handle.value(QStringLiteral("hash")).toString());
+    const QList<QJsonObject> models = handles;
+    for (const QJsonObject &handle : models) {
+        const QString resource = handle.value(QStringLiteral("resource")).toString();
+        if (resource != QLatin1String("fugue/diffusion-model") && resource != QLatin1String("fugue/model"))
+            continue;
+        if (!library) {
+            hashes.emplace(FileHashes::defaultPath());
+            library.emplace(ModelLibrary::current(&registry));
+        }
+        const Result<QString> found = library->resolve(handle, *hashes, ModelLibrary::Hashing::RememberedOnly);
+        if (!found)
+            continue;
+        const QJsonObject tokenizer = companionTokenizer(found.value());
+        if (tokenizer.isEmpty() || listed.contains(tokenizer.value(QStringLiteral("hash")).toString()))
+            continue;
+        listed.insert(tokenizer.value(QStringLiteral("hash")).toString());
+        handles.append(tokenizer);
+    }
+}
+
 // The handles node `path` reads: all of them on this machine (a local stage resolves every part of its model, modelFiles), and on a host
-// only the parts its stage reads there (helperStageReads).
+// only the parts its stage reads there (helperStageReads). The companion tokenizer of a model is one of them.
 QList<QJsonObject> partsRead(const CompiledGraph &graph, const Registry &registry, const QString &path, const NodeType &type, bool onHost) {
     QSet<QString> seen;
     QList<QJsonObject> handles;
     modelsOf(graph, registry, path, seen, handles);
+    addCompanionTokenizers(registry, handles);
     if (!onHost)
         return handles;
     QStringList capabilities;
