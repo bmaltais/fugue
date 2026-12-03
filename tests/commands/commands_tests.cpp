@@ -446,6 +446,42 @@ private slots:
         }
     }
 
+    // The Tag keys (ui-ergonomics.md, 2026-12-03): T and Shift+L belong to their command alone, in every context.
+    void theTagKeysAreNoOthersAndTheTagCommandsAreInTheMenus() {
+        CommandRegistry registry;
+        fugue::registerDefaultCommands(registry);
+        fugue::registerMenuCommands(registry);
+        for (const auto &[id, key] : {std::pair<const char *, const char *>{"link.tag", "T"}, {"view.toggle-tagged", "Shift+L"}}) {
+            QVERIFY(registry.contains(QString::fromLatin1(id)));
+            QCOMPARE(registry.keys(QString::fromLatin1(id)), QStringList{QString::fromLatin1(key)});
+            QStringList owners;
+            for (const QString &other : registry.ids())
+                if (registry.keys(other).contains(QString::fromLatin1(key)))
+                    owners << other;
+            QCOMPARE(owners, QStringList{QString::fromLatin1(id)});
+        }
+        // The Graph's View menu and the link rows of a right-click on a wire or a tag (above the canvas's or the Frame's menu) hold them.
+        const auto holds = [](const QVariantList &items, const QString &id, const auto &self) -> bool {
+            for (const QVariant &item : items) {
+                const QVariantMap map = item.toMap();
+                if (map.value("command").toString() == id || self(map.value("items").toList(), id, self))
+                    return true;
+            }
+            return false;
+        };
+        for (const QString &id : {QStringLiteral("link.tag"), QStringLiteral("view.toggle-tagged")}) {
+            QVERIFY(holds(fugue::menus::tree("graph"), id, holds));
+            QVERIFY(holds(fugue::menus::tree("canvas+link"), id, holds));
+            QVERIFY(holds(fugue::menus::tree("frame+link"), id, holds));
+        }
+        // The canvas's and the Frame's own menus are as they were: the link rows come only with a click on a link.
+        QVERIFY(!holds(fugue::menus::tree("canvas"), "link.tag", holds));
+        QVERIFY(!holds(fugue::menus::tree("canvas"), "view.toggle-tagged", holds));
+        QVERIFY(!holds(fugue::menus::tree("frame"), "link.tag", holds));
+        QVERIFY(holds(fugue::menus::tree("canvas+link"), "edit.select-all", holds)); // and those menus are all there with them
+        QVERIFY(holds(fugue::menus::tree("frame+link"), "frame.rename", holds));
+    }
+
     void theMoreSpecificContextOwnsAKey() {
         // Tab enters a group when one is selected and opens node search otherwise (12.4).
         CommandRegistry registry;

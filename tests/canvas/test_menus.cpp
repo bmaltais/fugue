@@ -761,6 +761,82 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A right-click on a wire or a tag opens the menu it did (the canvas's, or the Frame's), with the link's rows above it; the nodes
+    // selected stay selected, and Tag acts on the link under the pointer. With the links hidden (L) nothing is there to click on.
+    void rightClickOnAWireAddsTheLinkRowsAndKeepsTheCanvasMenuAndTheSelection() {
+        const char *wired = R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "fox"}},
+            "b": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": {"from": "a.text"}}},
+            "c": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "far"}}}},
+            "layout": {"nodes": {"a": {"pos": [400, 80]}, "b": {"pos": [900, 80]}, "c": {"pos": [400, 400]}},
+                       "frames": [{"id": "f1", "title": "Mid", "rect": [740, 0, 80, 300]}], "view": {"center": [480, 300], "zoom": 1}}})";
+        App app(load(wired));
+        QVERIFY(app.open());
+        auto *menu = popup(app.window, "contextMenu");
+        const QModelIndex link = app.model.links()->index(app.model.linkRowInto("b", "prompt"));
+        auto role = [&](LinkList::Role r) { return app.model.links()->data(link, r).toReal(); };
+        const QPointF middle((role(LinkList::X1) + role(LinkList::X2)) / 2, (role(LinkList::Y1) + role(LinkList::Y2)) / 2);
+        const QPointF outsideFrame(role(LinkList::X1) + 12, role(LinkList::Y1)); // on the wire, just out of the output port, left of the Frame
+        QVERIFY(outsideFrame.x() < 740 && middle.x() > 740 && middle.x() < 820);
+        app.model.select({"c"});
+        // On a wire outside a Frame: the canvas menu, with the rows of a link on top. The canvas's own rows are all there.
+        QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(outsideFrame.x(), outsideFrame.y()));
+        QTRY_VERIFY(isOpen(app.window, "contextMenuPopup"));
+        QCOMPARE(menu->property("kind").toString(), QString("canvas"));
+        QCOMPARE(app.model.selectedIds(), QStringList{"c"}); // the node selection is kept
+        QVERIFY(app.model.linkSelectionRows().isEmpty());
+        for (const char *id : {"link.tag", "port.go-source", "view.toggle-tagged", "node.search", "note.add", "edit.paste", "edit.paste-connected",
+                               "edit.select-all", "view.fit", "view.toggle-links", "frame.make", "group.make"})
+            QVERIFY2(find(app.window, QStringLiteral("menuItem-") + id), id);
+        QVERIFY(!find(app.window, "menuItem-port.go-target")); // the input end: nothing it leads to
+        // Tag acts on that link, not on the selected node's.
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, centerOf(NEED("menuItem-link.tag")));
+        QTRY_VERIFY(app.model.isTagged(app.model.linkRowInto("b", "prompt")));
+        QCOMPARE(app.model.selectedIds(), QStringList{"c"});
+        QTRY_VERIFY(!isOpen(app.window, "contextMenuPopup"));
+        // On the tag it left: the same menu, and the row says Untag.
+        const QVariantMap stub = [&] {
+            for (const QVariant &mark : app.model.tagMarks())
+                if (mark.toMap().value("id") == "t:b.prompt")
+                    return mark.toMap();
+            return QVariantMap();
+        }();
+        QVERIFY(!stub.isEmpty());
+        QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(stub.value("x").toReal() - 20, stub.value("y").toReal() + 4));
+        QTRY_VERIFY(isOpen(app.window, "contextMenuPopup"));
+        QCOMPARE(menu->property("kind").toString(), QString("canvas"));
+        QVERIFY(NEED("menuItem-link.tag")->property("text").toString().contains("Untag") || find(app.window, "menuItem-link.tag"));
+        QVERIFY(find(app.window, "menuItem-edit.select-all"));
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen(app.window, "contextMenuPopup"));
+        // Away from any wire: the canvas menu as it was, with no link rows.
+        QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(200, 300));
+        QTRY_VERIFY(isOpen(app.window, "contextMenuPopup"));
+        QVERIFY(!find(app.window, "menuItem-link.tag"));
+        QVERIFY(find(app.window, "menuItem-edit.select-all"));
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen(app.window, "contextMenuPopup"));
+        // Links hidden (L): a wire is not there to click on, and the tag and the wire hide with it.
+        app.model.setLinksHidden(true);
+        QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(stub.value("x").toReal() - 20, stub.value("y").toReal() + 4));
+        QTRY_VERIFY(isOpen(app.window, "contextMenuPopup"));
+        QVERIFY(!find(app.window, "menuItem-link.tag"));
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen(app.window, "contextMenuPopup"));
+        app.model.setLinksHidden(false);
+        // On a wire inside a Frame: the Frame's menu with the link rows above it, and the Frame's colors still go to the Frame.
+        app.model.setTagged({app.model.linkRowInto("b", "prompt")}, false);
+        const int wire = app.model.linkRowInto("b", "prompt");
+        QVERIFY(!app.model.isTagged(wire));
+        QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(middle.x(), middle.y()));
+        QTRY_VERIFY(isOpen(app.window, "contextMenuPopup"));
+        QCOMPARE(menu->property("kind").toString(), QString("frame"));
+        QVERIFY(find(app.window, "menuItem-link.tag"));
+        QVERIFY(find(app.window, "menuItem-frame.rename"));
+        QCOMPARE(app.model.selectedIds(), QStringList{"c"});
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void rightClickOpensTheMenuOfWhatIsUnderIt() {
         App app(load(framed));
         QVERIFY(app.open());

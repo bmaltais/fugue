@@ -168,8 +168,13 @@ FocusScope {
         let rows = model.linkRows(model.selection)
         if (rows.length > maxHighlights)
             rows = []
-        if (hoverLink.row !== undefined && rows.indexOf(hoverLink.row) < 0)
-            rows.push(hoverLink.row)
+        // The links picked by a click (a wire or a tag), and what the hovered wire or tag stands for (a source's tag: all its links).
+        const picked = Array.from(model.linkSelection)
+        if (hoverLink.row !== undefined)
+            picked.push(...hoverLink.rows)
+        for (const r of picked)
+            if (rows.indexOf(r) < 0)
+                rows.push(r)
         if (hoverItem.link !== undefined && hoverItem.link >= 0 && rows.indexOf(hoverItem.link) < 0)
             rows.push(hoverItem.link)
         if (rows.length !== highlightRows.length || rows.some((r, i) => r !== highlightRows[i]))
@@ -178,6 +183,7 @@ FocusScope {
     Connections {
         target: canvas.model
         function onSelectionChanged() { canvas.refreshHighlights() }
+        function onLinkSelectionChanged() { canvas.refreshHighlights() }
     }
     Connections {
         target: canvas.model.links
@@ -478,10 +484,15 @@ FocusScope {
         function onFitRequested() { canvas.fit() }
     }
 
-    // Esc closes the drop list or a pinned warnings card first, before the window's keys (Leave
-    // group, Cancel run) see it.
-    Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
-                                                       && (dropChoice.node !== undefined || warningsNode !== "")
+    // Esc closes the drop list or a pinned warnings card first, before the window's keys (Leave group, Cancel run) see it. The links picked by a
+    // click let go on the same press and do not keep it: Esc is also what it was on a canvas with no link picked. A key that has a shortcut
+    // comes to ShortcutOverride first and is not sent on as a key press when it is accepted, so the links let go in both places.
+    Keys.onShortcutOverride: event => {
+        if (event.key !== Qt.Key_Escape)
+            return
+        canvas.model.clearLinkSelection()
+        event.accepted = dropChoice.node !== undefined || warningsNode !== ""
+    }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape && canvas.dropChoice.node !== undefined) {
             canvas.chooseDrop(null)
@@ -493,6 +504,8 @@ FocusScope {
             event.accepted = true
             return
         }
+        if (event.key === Qt.Key_Escape) // no shortcut took it (nothing to leave or cancel): the links still let go
+            canvas.model.clearLinkSelection()
         if (event.key === Qt.Key_Z && !(event.modifiers & ~Qt.ShiftModifier) && canvas.model.selectedCompare() !== "") {
             // Z held peeks at 100% of the selected Compare Images node's larger picture (#420); nothing else owns Z in
             // the canvas and compare contexts (the Canvas view's Z is the zoom tool, a context of its own).
@@ -647,6 +660,8 @@ FocusScope {
         // The hovered wire's cut handle removes its link (8.2).
         function onCutHandlePressed() {
             const l = canvas.hoverLink
+            if (l.mark !== undefined)
+                return
             canvas.clearHover()
             canvas.model.disconnectInput(l.toNode, l.toPort, l.item)
         }
@@ -1081,7 +1096,13 @@ FocusScope {
                     required property string path
                     required property string color
                     required property bool muted
-                    opacity: muted ? 0.4 : 0.8
+                    required property bool tagged
+                    required property bool drawn
+                    // A tagged link is a stub at rest (8.4) and a faint wire in the map and overview. It is a wire when a node at an end or
+                    // the link is selected, or Show tagged is on (`drawn`, whatever the count: the casing layer below draws no more than
+                    // maxHighlights of them, and a Select all must not make a link vanish).
+                    visible: !tagged || canvas.tier !== 0 || drawn
+                    opacity: tagged && canvas.tier !== 0 && !drawn ? 0.3 : muted ? 0.4 : 0.8
                     ShapePath {
                         // Width changes only with the zoom tier: 4 px in the overview.
                         strokeWidth: canvas.tier === 2 ? 4 : 2
@@ -1089,6 +1110,71 @@ FocusScope {
                         fillColor: "transparent"
                         capStyle: ShapePath.RoundCap
                         PathSvg { path: wire.path }
+                    }
+                }
+            }
+
+            // Tagged links (8.4): each end shows a 40 px stub that fades out in the type's color, and the source node's title on its
+            // line in `label`. The model places them (link_tags.cpp: the title elides in the middle, and is shortened or hidden where it
+            // would run into a node or another title). Under the casing layer: a lit wire is drawn over its stub.
+            Binding { target: canvas.model; property: "tagFont"; value: canvas.look.labelSize }
+            Repeater {
+                objectName: "tagMarks"
+                model: canvas.model.tagList
+                // The model changes a mark in place, so a mark that stays keeps its item when another one moves.
+                delegate: Item {
+                    id: tag
+                    required property string markId
+                    required property var rows
+                    required property real portX
+                    required property real portY
+                    required property real dir
+                    required property string color
+                    required property string title
+                    required property string text
+                    required property real fontPx
+                    required property real lineX
+                    required property real labelX
+                    required property real labelWidth
+                    required property bool elided
+                    required property string accessibleName
+                    required property rect hit
+                    readonly property color ink: canvas.portColor(tag.color)
+                    readonly property bool toward: tag.dir > 0
+                    // The tag's hit area, which is also what assistive tools get.
+                    x: tag.hit.x
+                    y: tag.hit.y
+                    width: tag.hit.width
+                    height: tag.hit.height
+                    Accessible.role: Accessible.Button
+                    Accessible.name: tag.accessibleName
+                    Accessible.description: qsTr("Click to select the link, or press J with the pointer on it to go along it")
+                    Accessible.onPressAction: canvas.model.selectLinks(tag.rows)
+                    Rectangle {
+                        x: tag.lineX - tag.x
+                        y: tag.portY - 1 - tag.y
+                        width: 40
+                        height: 2
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Qt.rgba(tag.ink.r, tag.ink.g, tag.ink.b, tag.toward ? 0.85 : 0) }
+                            GradientStop { position: 1; color: Qt.rgba(tag.ink.r, tag.ink.g, tag.ink.b, tag.toward ? 0 : 0.85) }
+                        }
+                        // The title whole, when the tag shows it shortened or not at all.
+                        ToolTip.visible: tag.elided && canvas.hoverLink.mark === tag.markId
+                        ToolTip.delay: canvas.look.tooltipDelay
+                        ToolTip.text: tag.title
+                    }
+                    Text {
+                        visible: tag.text !== ""
+                        x: (tag.toward ? tag.labelX : tag.labelX - tag.labelWidth) - tag.x
+                        y: tag.portY - height / 2 - tag.y
+                        width: tag.labelWidth
+                        text: tag.text // elided in the model, which knows how much is left
+                        textFormat: Text.PlainText
+                        horizontalAlignment: tag.toward ? Text.AlignLeft : Text.AlignRight
+                        font.pixelSize: tag.fontPx
+                        color: canvas.look.label
                     }
                 }
             }
@@ -1132,6 +1218,7 @@ FocusScope {
                     // is only the first look, before the wire's item exists.
                     readonly property var wire: wires.itemAt(dot.modelData.row)
                     readonly property string wirePath: wire ? wire.path : dot.modelData.path
+                    visible: !wire || wire.visible // not along a tagged link drawn as a stub
                     PathInterpolator {
                         id: along
                         path: Path {
@@ -1400,7 +1487,9 @@ FocusScope {
         objectName: "cutHandle"
         readonly property real cx: world.x + (canvas.hoverLink.midX || 0) * world.scale
         readonly property real cy: world.y + (canvas.hoverLink.midY || 0) * world.scale
-        visible: canvas.hoverLink.row !== undefined && canvas.gesture === "" && canvas.tier === 0
+        // Not on a tag (a tagged link drawn as a stub): its wire is not drawn, the handle would sit in the tag's own click area, and a source's tag
+        // stands for several links.
+        visible: canvas.hoverLink.row !== undefined && canvas.hoverLink.mark === undefined && canvas.gesture === "" && canvas.tier === 0
         x: cx - width / 2
         y: cy - height / 2
         width: 18
@@ -1813,6 +1902,7 @@ FocusScope {
         property: "hovered"
         value: canvas.hoverPort.node !== undefined ? canvas.hoverPort
                : canvas.hoverItem.node !== undefined ? ({node: canvas.hoverItem.node, port: canvas.hoverItem.port, output: false, item: canvas.hoverItem.item})
+               : canvas.hoverLink.stub !== undefined ? canvas.hoverLink.stub // a tag's stub is at a port: J goes along its link (8.4)
                : ({})
     }
     // Several places to go from a port ("Go to target" on an output with several links): a list of the node and the input, which

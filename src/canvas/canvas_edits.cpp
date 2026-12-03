@@ -96,8 +96,9 @@ void followReroutes(const Document &before, Document &after) {
         const LinkKey key = parseLinkKey(it.key());
         const std::optional<PortRef> old = was.contains(it.key()) ? source(before, key) : std::nullopt;
         if (!old) {
-            // Not there before (a paste brings its own): kept while it names a link.
-            if (source(after, key))
+            // Not there before (a paste brings its own): kept while it names a link. An entry the file held for a link that was not
+            // there (and is still as it was) is no one's: a link made into that input since does not take it.
+            if (!(was.contains(it.key()) && was.value(it.key()) == it.value()) && source(after, key))
                 kept.insert(it.key(), it.value());
             continue;
         }
@@ -182,6 +183,7 @@ public:
 private:
     void apply(const CanvasModel::Snapshot &snapshot) {
         const Document before = m_canvas->document();
+        m_canvas->clearLinkSelection(); // an undo or a redo: the links picked may be others now
         m_canvas->restore(snapshot, true);
         m_canvas->contentChanged();
         m_canvas->tellFrozen(before, snapshot.document);
@@ -413,7 +415,7 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
         refreshLinkEnds(i);
         const QModelIndex index = m_linkList->index(i, 0);
         emit m_linkList->dataChanged(index, index,
-                                     {LinkList::X1, LinkList::Y1, LinkList::X2, LinkList::Y2, LinkList::Path});
+                                     {LinkList::X1, LinkList::Y1, LinkList::X2, LinkList::Y2, LinkList::Path, LinkList::Tagged, LinkList::Drawn});
     }
     if (reroutesChanged)
         emit this->reroutesChanged();
@@ -515,6 +517,7 @@ void CanvasModel::relink(const QSet<QString> &nodes) {
     }
     for (const QString &id : ends)
         refreshPorts(id);
+    pruneLinkSelection(); // a link cut and drawn again is a new one
     if (reroutes)
         emit reroutesChanged();
 }
@@ -1035,9 +1038,14 @@ Document CanvasModel::copyOf(const QStringList &ids) const {
         const LinkKey key = parseLinkKey(it.key());
         if (!inCopy.contains(key.node))
             continue;
-        for (const auto &[from, item] : linksInto(all, key.node, key.input))
-            if (item == key.item && inCopy.contains(from.node))
+        for (const auto &[from, item] : linksInto(all, key.node, key.input)) {
+            if (item != key.item)
+                continue;
+            if (inCopy.contains(from.node))
                 copiedLinks.insert(it.key(), it.value());
+            else if (it.value().toObject().value("tag").toBool()) // a link from outside, which Paste with connections keeps: its tag with it
+                copiedLinks.insert(it.key(), QJsonObject{{"tag", true}});
+        }
     }
     if (!copiedLinks.isEmpty())
         copy.layout.insert("links", copiedLinks);
@@ -1152,6 +1160,8 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
     }
     QJsonObject layoutNodes = document.layout.value("nodes").toObject();
     QList<std::pair<QString, QString>> external; // (new node, input) holding a link from outside
+    // A list input's items that stay, by their place in the copy (copied node, input) -> old item -> new item, for the keys of layout.links.
+    QHash<QString, QHash<int, int>> itemMoved;
     for (auto it = copy.graph.nodes.cbegin(); it != copy.graph.nodes.cend(); ++it) {
         Node node = it.value();
         node.type = typeOf(node.type);
@@ -1178,6 +1188,14 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
             }
             if (links.isEmpty())
                 continue;
+            if (in.value().kind() == InputValue::Kind::List) { // the items left take the numbers of their new places
+                QHash<int, int> moved;
+                int next = 0;
+                for (int old = 0; old < int(items.size()); ++old)
+                    if (!items.at(old).isEmpty())
+                        moved.insert(old, next++);
+                itemMoved.insert(it.key() + '.' + in.key(), moved);
+            }
             items.erase(std::remove_if(items.begin(), items.end(), [](const InputValue &v) { return v.isEmpty(); }),
                         items.end());
             if (in.value().kind() == InputValue::Kind::List)
@@ -1250,13 +1268,21 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
             LinkKey key = parseLinkKey(it.key());
             if (!ids.contains(key.node))
                 continue;
+            // The key follows its item when list items before it went (a link from outside, left out); an item that went has no entry.
+            if (const auto moved = itemMoved.constFind(key.node + '.' + key.input); moved != itemMoved.constEnd() && key.item >= 0) {
+                const auto now = moved->constFind(key.item);
+                if (now == moved->constEnd())
+                    continue;
+                key.item = *now;
+            }
             key.node = ids.value(key.node);
             QJsonObject entry = it.value().toObject();
             QJsonArray points;
             for (const QJsonValue &p : entry.value("points").toArray())
                 if (const auto at = point(p))
                     points.append(QJsonArray{qRound64(at->x() + shift.x()), qRound64(at->y() + shift.y())});
-            entry.insert("points", points);
+            if (!points.isEmpty())
+                entry.insert("points", points); // an entry with only a tag (4.5) has none to move
             links.insert(key.text(), entry);
         }
         document.layout.insert("links", links);

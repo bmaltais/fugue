@@ -164,6 +164,14 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "Jump along the link"), {"J"}, "canvas", "added"},
         {"port.back", QT_TRANSLATE_NOOP("Command", "Back to the node the last jump came from"),
          QT_TRANSLATE_NOOP("Command", "Jump back"), {"Shift+J"}, "canvas", "added"},
+        // Tagged links (docs/spec.md 4.5, ui-ergonomics.md 2026-12-03). The jump keys above are how a tag is followed: J on its stub goes to
+        // the other end (a source's stub: to its targets, one more on each press). T tags: "T" is free in the Graph, Photoshop's Type
+        // and Blender's Tool bar are other editors' keys. Shift+L is the L family's: L hides every link, Shift+L draws the tagged ones
+        // as wires (Shift only reveals what L hides, and L is how the Graph's links are named).
+        {"link.tag", QT_TRANSLATE_NOOP("Command", "Draw the selected links as tags, a short stub with the source's title, or back as wires; with nodes selected, the links that leave them"),
+         QT_TRANSLATE_NOOP("Command", "Tag"), {"T"}, "canvas", "added"},
+        {"view.toggle-tagged", QT_TRANSLATE_NOOP("Command", "Draw every tagged link as a wire, or back as tags"),
+         QT_TRANSLATE_NOOP("Command", "Show tagged links"), {"Shift+L"}, "canvas", "added"},
         {"group.expose", QT_TRANSLATE_NOOP("Command", "Expose the port on the group's face"),
          QT_TRANSLATE_NOOP("Command", "Expose on the group"), {}, "group", "same"},
         {"group.unexpose", QT_TRANSLATE_NOOP("Command", "Stop exposing the port on the group's face"),
@@ -283,7 +291,9 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setEnabledWhen("edit.delete", [model] { return !model->selectedIds().isEmpty() || !model->selectedNote().isEmpty(); });
     registry.setEnabledWhen("note.next", [model] { return !model->noteIds().isEmpty(); });
     registry.setEnabledWhen("note.previous", [model] { return !model->noteIds().isEmpty(); });
-    for (const char *id : {"edit.select-none", "edit.cut", "edit.copy", "edit.clone", "node.bypass", "node.mute", "node.freeze",
+    // Select none also lets go of the links picked by a click.
+    registry.setEnabledWhen("edit.select-none", [model] { return !model->selectedIds().isEmpty() || !model->linkSelectionRows().isEmpty(); });
+    for (const char *id : {"edit.cut", "edit.copy", "edit.clone", "node.bypass", "node.mute", "node.freeze",
                            "node.collapse", "node.pin", "frame.make", "group.make"})
         registry.setEnabledWhen(QString::fromLatin1(id), selected);
     // Align needs two nodes to line up; distribute needs three, or there is no gap to even out (#58).
@@ -408,6 +418,13 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     toggleLabel("node.collapse", "collapsed", QT_TRANSLATE_NOOP("Command", "Expand"));
     toggleLabel("node.pin", "pinned", QT_TRANSLATE_NOOP("Command", "Unpin"));
     registry.setCheckedWhen("view.toggle-links", [model] { return !model->linksHidden(); });
+    // Tagged links: Tag acts on the link a context menu was opened on, else the selected links, else the links leaving the selected
+    // nodes, and names what it will do.
+    registry.setEnabledWhen("link.tag", [model, &registry] { return !model->tagTargets(registry.target()).isEmpty(); });
+    registry.setLabelWhen("link.tag", [model, &registry] {
+        return model->allTagged(model->tagTargets(registry.target())) ? QString::fromUtf8(QT_TRANSLATE_NOOP("Command", "Untag")) : QString();
+    });
+    registry.setCheckedWhen("view.toggle-tagged", [model] { return model->showTagged(); });
 }
 
 void applyLayoutColor(CanvasModel &canvas, const QString &role, const QString &frame) {

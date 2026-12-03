@@ -225,6 +225,13 @@ void CanvasGesture::press(const QPointF &screen, const QPointF &world, int butto
         m_canvas->beginFrameMove(frame);
         return;
     }
+    // A wire or a tag under the press (8.2, 8.4): a click, not a drag, selects it.
+    m_pressedLink.clear();
+    if (button == Qt::LeftButton && m_tier == 0 && m_zoom > 0) {
+        const QVariantMap link = m_canvas->linkAt(world.x(), world.y(), 6 / m_zoom);
+        for (const QVariant &row : link.value(QStringLiteral("rows")).toList())
+            m_pressedLink << row.toInt();
+    }
     if (m_navigation == QLatin1String("standard") || has(modifiers, Qt::ControlModifier))
         setCurrent(QStringLiteral("marquee"));
     else
@@ -337,6 +344,11 @@ void CanvasGesture::finish(const QPointF &screen, const QPointF &world, int modi
                                      : QStringList(),
                          mode);
     }
+    // A click on empty canvas that was over a wire or a tag selects the link, with no key held (a key adds or subtracts nodes).
+    if ((kind == QLatin1String("pan") || kind == QLatin1String("marquee")) && !m_travelled && !m_pressedLink.isEmpty()
+        && !m_spaceHeld && !has(modifiers, Qt::ShiftModifier) && !has(modifiers, Qt::AltModifier) && !has(modifiers, Qt::ControlModifier))
+        m_canvas->selectLinks(m_pressedLink);
+    m_pressedLink.clear();
     emit finished(kind);
 }
 

@@ -4,9 +4,10 @@ import Fugue
 import "../canvas"
 
 // The canvas's context menus (#50, spec 12.3: right-click opens it): on a node the "node"
-// menu, on a Frame the "frame" one, elsewhere the "canvas" one, from the command registry's
-// trees (menus.h). A right-click on a node outside the selection selects it first, as in
-// ComfyUI, so every command acts on the selection; inside the selection it is kept. The
+// menu, on a Frame the "frame" one, elsewhere the "canvas" one, from the command registry's trees (menus.h). On a wire or a tag the
+// canvas or Frame menu is the same, with the "link" rows (Tag, the jump along the link) above it, and the selection is kept.
+// A right-click on a node outside the selection selects it first, as in ComfyUI, so every command acts on the
+// selection; inside the selection it is kept. The
 // menu's commands see what it was opened on (CommandRegistry::target): {frame: id} on a
 // Frame, so its colors apply there, and the world point, where Add node opens search.
 // Shift+F10 or the Menu key (app.context-menu) opens it from the keys: on the selection
@@ -56,6 +57,7 @@ Item {
         const w = canvas.toWorld(px, py)
         const node = App.canvasModel.nodeAt(w.x, w.y)
         const target = {x: w.x, y: w.y}
+        let name = "" // the menu's tree: the kind, or the kind with the link rows (menus.h)
         // On a port: the commands that act on one (expose it on the group, 5.4) see which.
         const port = byKey ? ({}) : canvas.portUnder(px, py)
         if (port.node !== undefined) {
@@ -83,10 +85,22 @@ Item {
             if (frame !== "")
                 target.frame = frame
             kind = frame !== "" ? "frame" : "canvas"
+            // On a wire or a tag (not by key): the link rows go on top and the menu is the one it was, the node selection kept. Tag acts
+            // on that link (target.links) and the jump rows on the end the click was at (the input's for a wire, whose one source it goes to).
+            const link = byKey || canvas.tier !== 0 ? ({}) : App.canvasModel.linkAt(w.x, w.y, 6 / canvas.zoom)
+            if (link.row !== undefined) {
+                const end = link.stub !== undefined ? link.stub : ({node: link.toNode, port: link.toPort, output: false, item: link.item})
+                target.links = link.rows
+                target.node = end.node
+                target.port = end.port
+                target.output = end.output
+                target.item = end.item
+                name = kind + "+link"
+            }
         }
         menu.close()
         menu.target = target
-        menu.items = App.commands.menu(kind, target)
+        menu.items = App.commands.menu(name !== "" ? name : kind, target)
         const p = canvas.mapToItem(root, px, py)
         menu.byKey = byKey
         menu.popupFit(root, p.x, p.y, 0, 0)

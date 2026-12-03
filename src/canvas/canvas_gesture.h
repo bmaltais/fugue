@@ -29,6 +29,7 @@
 // `insertAt` is where a link dragged over a list input's item rows, or an item dragged by its grip, would go (CanvasModel::listDropAt
 // and listMoveAt): the window draws the insertion line and its hint from it.
 
+#include <QList>
 #include <QObject>
 #include <QPointF>
 #include <QString>
@@ -167,5 +168,6 @@ private:
     int m_pressModifiers = 0;
     QString m_resizeCorner;
     QVariantMap m_reorder; // the list item a "reorder" drags: {node, port, item}
+    QList<int> m_pressedLink; // the rows of the wire or tag a press on empty canvas was over: a click selects them
     QVariantMap m_insertAt;
 };

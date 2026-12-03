@@ -182,6 +182,8 @@ QVariant LinkList::data(const QModelIndex &index, int role) const {
     case X2: return link.b.x();
     case Y2: return link.b.y();
     case Path: return link.path;
+    case Tagged: return link.tagged;
+    case Drawn: return link.drawn;
     case Muted: {
         const auto from = m_canvas->m_document.graph.nodes.constFind(link.from.node);
         return from != m_canvas->m_document.graph.nodes.constEnd() && from->mode == NodeMode::Mute;
@@ -193,7 +195,8 @@ QVariant LinkList::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> LinkList::roleNames() const {
     return {{FromNode, "fromNode"}, {FromPort, "fromPort"}, {ToNode, "toNode"}, {ToPort, "toPort"},
             {Item, "item"},         {Color, "color"},       {X1, "x1"},         {Y1, "y1"},
-            {X2, "x2"},             {Y2, "y2"},             {Path, "path"},     {Muted, "muted"}};
+            {X2, "x2"},             {Y2, "y2"},             {Path, "path"},     {Muted, "muted"},
+            {Tagged, "tagged"},     {Drawn, "drawn"}};
 }
 
 // --- the canvas model --------------------------------------------------------
@@ -204,6 +207,7 @@ CanvasModel::CanvasModel(const Registry *registry, QObject *parent)
       m_groups(new GroupEdit(registry, this, this)), m_appBuilder(new AppBuilder(registry, this, this)), m_gesture(new CanvasGesture(this, this)),
       m_jumps(new LinkJump(this, this)), m_undo(makeUndoStack()) {
     watchUndoStack();
+    connectTags();
     m_lensNodes = new QSortFilterProxyModel(this);
     m_lensNodes->setSourceModel(m_nodeList);
     m_lensNodes->setFilterRole(NodeList::NodeId);
@@ -303,6 +307,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     rebuildLinks();
     m_nodeList->endResetModel();
     m_linkList->endResetModel();
+    clearLinkSelection(); // another document or level: its links are others
     emit framesChanged();
     emit reroutesChanged();
     emit linkDragChanged();
@@ -387,7 +392,7 @@ QVariantList CanvasModel::comments() const {
 QVariantList CanvasModel::reroutes() const {
     QVariantList points;
     for (const LinkRow &link : m_links)
-        for (size_t i = 1; i < link.curves.size(); ++i)
+        for (size_t i = link.drawn ? 1 : link.curves.size(); i < link.curves.size(); ++i) // a tagged link drawn as a stub has no dots
             points.append(QVariantMap{{"x", link.curves[i][0].x()}, {"y", link.curves[i][0].y()}, {"color", link.color}});
     return points;
 }
@@ -1372,7 +1377,7 @@ void CanvasModel::refreshLinkEnds(int index) {
     link.b = b.pos + QPointF(0, inY);
 
     // Through the reroute points of layout.links (4.5), keyed by the target.
-    const QString key = link.toNode + '.' + link.toInput + (link.item >= 0 ? '#' + QString::number(link.item) : QString());
+    const QString key = linkKey(link);
     QList<QPointF> points{link.a};
     for (const QJsonValue &p : m_document.layout.value("links").toObject().value(key).toObject().value("points").toArray())
         if (const auto at = point(p))
@@ -1394,6 +1399,8 @@ void CanvasModel::refreshLinkEnds(int index) {
     }
     link.bounds = QRectF(low, high); // the control points hold the curve
     link.path = path;
+    link.tagged = m_document.layout.value("links").toObject().value(key).toObject().value("tag").toBool();
+    link.drawn = linkDrawnReal(link);
 }
 
 // Every node `node` reads from, directly or not.
@@ -2134,12 +2141,42 @@ QString CanvasModel::nodeAt(qreal x, qreal y) const {
 }
 
 QVariantMap CanvasModel::linkAt(qreal x, qreal y, qreal radius) const {
+    if (m_linksHidden) // `L`: no wire and no tag is there to find (hover, a click, the context menu)
+        return {};
     const QPointF p(x, y);
     QVariantMap best;
     qreal bestDistance = radius;
+    auto describe = [&](int i) {
+        const LinkRow &link = m_links[size_t(i)];
+        const QPointF mid = at(link.curves[link.curves.size() / 2], link.curves.size() % 2 ? 0.5 : 0.0);
+        return QVariantMap{{"row", i},          {"fromNode", link.from.node}, {"fromPort", link.from.port},
+                           {"toNode", link.toNode}, {"toPort", link.toInput}, {"item", link.item},
+                           {"midX", mid.x()},   {"midY", mid.y()}, {"rows", QVariantList{i}}};
+    };
+    // A tag (a tagged link drawn as a stub, 8.4) is found by its stub and title, which a wire does not cover. Where the areas of two
+    // rows' tags overlap (zoomed out, the rows are closer than the 20 px), the nearer line wins.
+    refreshTags();
+    const linktags::Mark *tag = nullptr;
+    for (const linktags::Mark &mark : std::as_const(m_tagPlaced))
+        if (mark.hit.contains(p) && mark.end.row >= 0 && mark.end.row < int(m_links.size()) && !m_links[size_t(mark.end.row)].curves.empty()
+            && (!tag || std::abs(mark.end.port.y() - y) < std::abs(tag->end.port.y() - y)))
+            tag = &mark;
+    if (tag) {
+        QVariantMap found = describe(tag->end.row);
+        QVariantList rows;
+        for (const int row : tag->end.rows)
+            rows << row;
+        const LinkRow &link = m_links[size_t(tag->end.row)];
+        found.insert("rows", rows);
+        found.insert("mark", tag->end.key);
+        // The port the tag is at: J goes along its link from there.
+        found.insert("stub", tag->end.source ? QVariantMap{{"node", link.from.node}, {"port", link.from.port}, {"output", true}}
+                                             : QVariantMap{{"node", link.toNode}, {"port", link.toInput}, {"output", false}, {"item", link.item}});
+        return found;
+    }
     for (int i = 0; i < int(m_links.size()); ++i) {
         const LinkRow &link = m_links[size_t(i)];
-        if (link.curves.empty() || !link.bounds.adjusted(-radius, -radius, radius, radius).contains(p))
+        if (link.curves.empty() || !link.bounds.adjusted(-radius, -radius, radius, radius).contains(p) || !linkDrawnReal(link))
             continue;
         for (const auto &curve : link.curves) {
             QPointF previous = curve[0];
@@ -2148,10 +2185,7 @@ QVariantMap CanvasModel::linkAt(qreal x, qreal y, qreal radius) const {
                 const qreal d = distanceToSegment(p, previous, next);
                 if (d <= bestDistance) {
                     bestDistance = d;
-                    const QPointF mid = at(link.curves[link.curves.size() / 2], link.curves.size() % 2 ? 0.5 : 0.0);
-                    best = {{"row", i},          {"fromNode", link.from.node}, {"fromPort", link.from.port},
-                            {"toNode", link.toNode}, {"toPort", link.toInput}, {"item", link.item},
-                            {"midX", mid.x()},   {"midY", mid.y()}};
+                    best = describe(i);
                 }
                 previous = next;
             }
@@ -2463,6 +2497,7 @@ void CanvasModel::raise(const QString &node) {
 void CanvasModel::select(const QStringList &ids, const QString &mode) {
     if (!m_keepNote && !m_selectedNote.isEmpty() && mode != QLatin1String("subtract"))
         setSelectedNote({});
+    clearLinkSelection(); // a selection of nodes is not one of links
     const QSet<QString> before = m_selected;
     QSet<QString> given;
     for (const QString &id : ids)

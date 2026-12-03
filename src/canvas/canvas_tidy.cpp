@@ -101,7 +101,7 @@ bool CanvasModel::tidySelection() {
     // A reroute point is a bend in the old route: a wire between selected nodes that moved runs straight now.
     QJsonObject wires = document.layout.value("links").toObject();
     for (const LinkRow &link : m_links) {
-        const QString key = link.toNode + '.' + link.toInput + (link.item >= 0 ? '#' + QString::number(link.item) : QString());
+        const QString key = linkKey(link);
         if (!chosen.contains(link.from.node) || !chosen.contains(link.toNode) || !wires.contains(key)
             || (!result.moves.contains(link.from.node) && !result.moves.contains(link.toNode)))
             continue;
