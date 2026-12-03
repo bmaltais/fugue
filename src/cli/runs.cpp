@@ -148,10 +148,23 @@ namespace {
 // The run has ended, but its worker still makes its last writes after run.done: the file-hash memo, its queue entry, an eviction of the
 // result store. Whoever waits for the run's end waits for those too, so what it does next (another run, a `cache clear`, removing the
 // folders) meets nothing still being written. A run that never had a worker has no pid, and a reused pid is no worker of this run.
-RunStatus afterWorker(const RunFolder &folder, RunStatus status) {
+// The worker still tidies for a few ms after the run's status is final (hash save, queue entry, cache
+// eviction); a caller that acts on the run's folders at once must not race it. Its late work is bounded
+// (the hash lock gives up after 10 s), so a worker still here after 30 s is stuck: say so and answer.
+RunStatus afterWorker(const RunFolder &folder, Context &context, RunStatus status) {
     const qint64 pid = qint64(folder.state().value("pid").toDouble());
-    while (isRunWorker(pid, folder.id()))
+    QElapsedTimer waited;
+    waited.start();
+    while (isRunWorker(pid, folder.id())) {
+        if (waited.elapsed() > 30000) {
+            if (context.log)
+                context.log(QStringLiteral("The run %1 has ended, but its worker (process %2) is still running after 30 s.")
+                                .arg(folder.id())
+                                .arg(pid));
+            break;
+        }
         QThread::msleep(20);
+    }
     return status;
 }
 } // namespace
@@ -173,12 +186,12 @@ RunStatus streamEvents(const RunFolder &folder, Context &context, bool sayWaitin
         text.show();
         for (auto it = events.crbegin(); it != events.crend(); ++it)
             if (it->value("event").toString() == "run.done")
-                return afterWorker(folder, parseRunStatus(it->value("status").toString()));
+                return afterWorker(folder, context, parseRunStatus(it->value("status").toString()));
         const RunStatus state = parseRunStatus(folder.state().value("status").toString());
         // run.json is written just before run.done, so the event is given a moment to
         // arrive; after that its writer is gone and the state is the answer.
         if (isTerminal(state) && ++settling > 20)
-            return afterWorker(folder, state);
+            return afterWorker(folder, context, state);
         // A worker that died leaves no run.done (9.8): twice a second, look for runs
         // whose worker is gone and end them, this one included.
         if (pass % 10 == 0) {
