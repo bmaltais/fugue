@@ -7,18 +7,24 @@
 // output with none comes back empty. So a stage that ends in the type it started with (a picture upscaled, a picture sharpened) is
 // simply skipped, and a stage that changes type in the middle (encode, sample, decode) leaves its readers with nothing.
 //
-// The check compiles the workflow twice: with every switch on, and with this one off (its targets, a Switch's condition, take false
-// too). A node outside the list that the second compile skips, and the first did not, because what it reads is now empty
-// (`upstream_empty`) or muted (`upstream_muted`) through a strict input, refuses the switch, in words that name the reader and its input.
-// A lazy input (spec 3.2) is not strict: a Switch whose chosen side the stage no longer feeds refuses it, one that chooses the other
-// side accepts it, which is how a stage that changes type ends: in a lazy Switch at its exit, chosen by the same switch (as its target).
-// A Switch whose condition is not written in the document (linked to a node) cannot be judged here, and is accepted.
+// The check compiles the workflow with every switch on (the reference), then with a combination of them off (its targets, a Switch's
+// condition, take false too). A node outside the list that the second compile skips, and the first did not, because what it reads is now
+// empty (`upstream_empty`) or muted (`upstream_muted`) through a strict input, refuses the switch, in words that name the reader and its input.
+// A lazy input (spec 3.2) is not strict: a Switch whose chosen side the stage no longer feeds refuses it, one that chooses the other side
+// accepts it, which is how a stage that changes type ends: in a lazy Switch at its exit, chosen by the same switch (as its target). A
+// Switch whose condition is linked to another node cannot be judged, so either side counts as asked. A reader's mask input (an input of role
+// `mask`) that the stage's removal now feeds from an output that is not a mask (a bypassed node passes a picture on) refuses it too.
+// The combinations: each switch alone, then every set of up to four switches off together (more: all of them), each also with every optional
+// picture of the block left empty, smallest first; a problem a smaller combination found is not said again. An optional prompt left empty
+// changes no node of the graph, so it adds no combination.
+// A workflow that does not compile with the switches on is not checked at all, and says so in a warning on each switch.
 //
 // Pure: a document and a registry in; reports out. Nothing is run, and the file is never changed. The same call serves `app_invalid` and
 // `action_invalid` (checkApp, checkAction), and so `fugue app info`, the App view, the canvas check and the template check.
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 #include "engine/document.h"
 #include "engine/error.h"
@@ -30,15 +36,19 @@ class Registry;
 
 struct SwitchReport {
     QString key;       // the switch's key
-    Errors errors;     // why it cannot be turned off, in words; empty when it can
+    // Why it cannot be turned off, in words; empty when it can. A warning (severity Warning) says it could not be checked, and why: the workflow does not
+    // compile here (a pack missing, a graph with its own errors), and a switch that was not looked at must not read as one that is fine.
+    Errors errors;
     QString off;       // what goes on in place of the stage while it is off, "Off: the picture goes on unscaled": the block's `off`, else composed
 };
 
-// One report per switch of `inputs`, in order. Switches the workflow does not compile with (a graph with its own errors) get no errors
-// from here: the compile says so elsewhere.
-QList<SwitchReport> checkSwitches(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry);
+// One report per switch of `inputs`, in order; none when there is no switch. A problem of a combination is on the report of its first switch.
+// `required` are nodes the run itself needs (an action's Canvas Region, Write, New, Select, Points in Region): a stage that leaves one of them
+// without an input it had (a link that goes empty, even to an optional input) refuses the switch.
+QList<SwitchReport> checkSwitches(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry,
+                                  const QStringList &required = {});
 
-// The errors of every report, in order (what checkApp and checkAction add).
+// The errors and warnings of every report, in order (what checkApp and checkAction add).
 Errors switchErrors(const QList<SwitchReport> &reports);
 
 } // namespace fugue

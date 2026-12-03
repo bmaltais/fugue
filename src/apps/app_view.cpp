@@ -151,14 +151,19 @@ void AppView::show(const QString &tab, const Document &document, const QString &
     m_workflowRunOn = document.graph.runOn;
     m_app.reset();
     m_problem.clear();
+    m_switchOff.clear();
     const Result<std::optional<app::App>> parsed = app::appOf(document);
     if (parsed && parsed->has_value()) {
         m_app = **parsed;
         if (m_registry) {
             app::pruneApp(*m_app, m_document, *m_registry);
-            const Errors errors = app::checkApp(*m_app, m_document, *m_registry);
-            if (!errors.isEmpty())
-                m_problem = errors.first().message;
+            const app::AppCheck checked = app::checkAppIn(*m_app, m_document, *m_registry);
+            m_switchOff = checked.switchOff; // what each switch leaves running when it is off, from the same pass as the check
+            for (const Error &error : checked.errors)
+                if (error.severity == Error::Severity::Error) { // a warning (a switch not checked, a `bypass` list ignored) does not stop the app
+                    m_problem = error.message;
+                    break;
+                }
         }
         TabState &state = m_state[tab];
         state.outputs = m_app->outputs;
@@ -263,11 +268,6 @@ void AppView::buildFields() {
         keys << input.key();
     for (auto it = state.values.begin(); it != state.values.end();)
         it = keys.contains(it.key()) ? std::next(it) : state.values.erase(it);
-    // What each switch leaves running when it is off, asked once for the form (a compile per switch).
-    m_switchOff.clear();
-    if (m_registry && std::any_of(m_app->inputs.cbegin(), m_app->inputs.cend(), [](const InputBinding &input) { return isSwitch(input); }))
-        for (const SwitchReport &report : app::switchReports(*m_app, m_document, *m_registry))
-            m_switchOff.insert(report.key, report.off);
     // The sections a switch heads: a section name that is not Advanced, on a switch.
     QSet<QString> headed;
     for (const InputBinding &input : m_app->inputs)

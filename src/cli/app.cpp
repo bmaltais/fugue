@@ -389,16 +389,16 @@ Reply appInfo(const Command &command, Context &context) {
     const ReadinessPlan plan = planFor(*loaded, loaded->document, context);
     const bool ready = isReady(plan);
     // A missing pack leaves its nodes unknown, so the block cannot be checked against them: say what is missing first.
+    Errors warned; // the check's warnings (a switch not checked, a `bypass` list a format ignores)
+    QMap<QString, QString> off; // what each switch leaves running when it is off (engine/stage_check.h), from the same pass as the check
     if (ready) {
-        const Errors invalid = app::checkApp(loaded->app, loaded->document, context.registry);
-        if (hasErrors(invalid))
-            return Reply::failure(invalid);
+        const app::AppCheck checked = app::checkAppIn(loaded->app, loaded->document, context.registry);
+        if (hasErrors(checked.errors))
+            return Reply::failure(checked.errors);
+        warned = checked.errors;
+        off = checked.switchOff;
     }
     QJsonArray inputs;
-    QMap<QString, QString> off; // what each switch leaves running when it is off (engine/stage_check.h)
-    if (ready)
-        for (const SwitchReport &report : app::switchReports(loaded->app, loaded->document, context.registry))
-            off.insert(report.key, report.off);
     QStringList lines{QStringLiteral("%1 (%2)").arg(titleOf(*loaded), loaded->id)};
     if (!loaded->app.description.isEmpty())
         lines << loaded->app.description;
@@ -469,6 +469,7 @@ Reply appInfo(const Command &command, Context &context) {
     }
     Reply reply = Reply::success(data, lines.join(QLatin1Char('\n')));
     reply.errors = loaded->stale;
+    reply.errors << warned;
     return reply;
 }
 

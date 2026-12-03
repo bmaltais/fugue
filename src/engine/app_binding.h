@@ -91,8 +91,16 @@ Errors pruneApp(App &app, const Document &document, const Registry &registry);
 // What does not fit the graph, as errors `app_invalid` in words.
 Errors checkApp(const App &app, const Document &document, const Registry &registry);
 
+// checkApp, and with it what each switch leaves running when it is off, by key ("Off: ..."; engine/stage_check.h): the one pass a form or a listing
+// asks, because the check compiles the workflow for each combination of switches and should not do it twice.
+struct AppCheck {
+    Errors errors;
+    QMap<QString, QString> switchOff;
+};
+AppCheck checkAppIn(const App &app, const Document &document, const Registry &registry);
+
 // What turning each of the app's switches off does (engine/stage_check.h): the words of what passes through, and why it cannot be turned off
-// (the same errors checkApp reports). Compiles the workflow once per switch: ask when a form or a listing is built, not on every frame.
+// (the same errors checkApp reports). Compiles the workflow for each combination of switches: ask when a form or a listing is built, not on every frame.
 QList<SwitchReport> switchReports(const App &app, const Document &document, const Registry &registry);
 
 // The run's copy of the workflow with the values in (by InputBinding::key()); an input with no value keeps its block

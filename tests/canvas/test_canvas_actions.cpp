@@ -458,7 +458,7 @@ private slots:
     // model's own node, so an off run never asks the provider for a job. It is remembered like a choice, and the action's own state forgets it.
     void aSwitchIsARowThatTakesItsStageOutOfTheRun() {
         Rig r;
-        QByteArray json = QByteArray(kTestFill).replace(R"("format": 1)", R"("format": 2)").replace("Test fill", "Test switch")
+        QByteArray json = QByteArray(kTestFill).replace(R"("format": 1)", R"("format": 3)").replace("Test fill", "Test switch")
             .replace(R"({"role": "seed", "targets": ["gen.seed"]}])",
                      R"({"role": "seed", "targets": ["gen.seed"]},
                         {"name": "model_pass", "label": "Redraw with the model", "section": "Model", "bypass": ["gen"], "off": "the selection is put back as it was"}])");

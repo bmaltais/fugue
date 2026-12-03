@@ -685,16 +685,12 @@ QVariantList CanvasActions::advanced(const QString &id) {
     m_loadingForm = true;
     m_form->setDocument(withRemembered(*e, values));
     m_loadingForm = false;
-    // What each switch leaves running when it is off, in words (engine/stage_check.h): asked once for the popover.
-    QMap<QString, QString> off;
-    if (m_registry && std::any_of(e->action->inputs.cbegin(), e->action->inputs.cend(), [](const canvas::ActionInput &input) { return isSwitch(input); }))
-        for (const SwitchReport &report : canvas::switchReports(*e->action, e->document, *m_registry))
-            off.insert(report.key, report.off);
     for (const canvas::ActionInput &input : e->action->inputs) {
         if (isSwitch(input)) {
-            // A stage on or off (spec 4.9): drawn as the choice's words On and Off; no node port of its own, so no widget of `form`.
+            // A stage on or off (spec 4.9): drawn as the choice's words On and Off; no node port of its own, so no widget of `form`. Its `note` was
+            // worked out once with the check (checkAction), not compiled again here.
             const bool on = switchIsOn(input, e->document, values.value(input.key()));
-            rows << QVariantMap{{"key", input.key()}, {"node", QString()}, {"input", QString()}, {"note", off.value(input.key())},
+            rows << QVariantMap{{"key", input.key()}, {"node", QString()}, {"input", QString()}, {"note", e->graph.switchOff.value(input.key())},
                                 {"kind", "switch"}, {"label", input.label.isEmpty() ? input.key() : input.label}, {"value", on},
                                 {"changed", values.contains(input.key())}, {"section", input.section}};
             continue;

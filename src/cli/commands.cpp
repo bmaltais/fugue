@@ -148,6 +148,8 @@ Reply nodeDescribe(const Command &command, Context &context) {
 
 namespace {
 
+// A switch that was not checked (the workflow does not compile with its switches on: warned by the check) is a fault here: `validate` has every pack
+// the template needs, so a workflow that does not compile is a template to fix, and the file must not pass as if its switches were fine.
 Errors switchFaults(const Document &document, const Registry &registry) {
     Errors errors;
     if (const auto app = app::appOf(document); app && app->has_value()) {
@@ -155,10 +157,10 @@ Errors switchFaults(const Document &document, const Registry &registry) {
         app::pruneApp(block, document, registry);
         errors << switchErrors(app::switchReports(block, document, registry));
     }
-    if (const auto action = canvas::actionOf(document); action && action->has_value()) {
-        canvas::Action block = **action;
-        errors << switchErrors(canvas::switchReports(block, document, registry));
-    }
+    if (const auto action = canvas::actionOf(document); action && action->has_value())
+        errors << switchErrors(canvas::switchReports(**action, document, registry));
+    for (Error &error : errors)
+        error.severity = Error::Severity::Error;
     return errors;
 }
 

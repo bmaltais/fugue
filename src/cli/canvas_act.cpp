@@ -147,14 +147,11 @@ namespace {
 QString nameOf(const ActionEntry &e) { return e.action ? e.action->name : e.id; }
 
 // The inputs of the block, as a list and as the words of --help for each.
-QJsonArray inputsJson(const ActionEntry &e, Context &context) {
+QJsonArray inputsJson(const ActionEntry &e) {
     QJsonArray out;
     if (!e.action)
         return out;
-    QMap<QString, QString> off; // what each switch leaves running when it is off (engine/stage_check.h)
-    if (std::any_of(e.action->inputs.cbegin(), e.action->inputs.cend(), [](const canvas::ActionInput &input) { return isSwitch(input); }) && e.broken.isEmpty())
-        for (const SwitchReport &report : canvas::switchReports(*e.action, e.document, context.registry))
-            off.insert(report.key, report.off);
+    const QMap<QString, QString> &off = e.graph.switchOff; // what each switch leaves running when it is off, worked out with the check (engine/stage_check.h)
     for (const canvas::ActionInput &input : e.action->inputs) {
         if (canvas::isClickRole(input.role))
             continue; // a click's, given as --point and --box; `needs_points` says so
@@ -200,7 +197,7 @@ Reply canvasActions(const Command &command, Context &context) {
         if (!pack.isEmpty())
             needs << QStringLiteral("the %1 pack (not installed)").arg(pack);
         const QString selection = e.action ? e.action->selection : QStringLiteral("required");
-        const QJsonArray inputs = inputsJson(e, context);
+        const QJsonArray inputs = inputsJson(e);
         QJsonObject row{{"id", e.id},
                         {"name", nameOf(e)},
                         {"description", e.action ? e.action->description : QString()},

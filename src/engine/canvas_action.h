@@ -70,7 +70,7 @@ class Registry;
 
 namespace fugue::canvas {
 
-inline constexpr int actionFormat = 2; // the newest block this Fugue reads; a block that says nothing is 1
+inline constexpr int actionFormat = 3; // the newest block this Fugue reads; a block that says nothing is 1. 2 has the click roles, 3 the switches
 inline constexpr char regionType[] = "fugue/canvas-region";
 inline constexpr char writeType[] = "fugue/canvas-write";
 inline constexpr char newType[] = "fugue/canvas-new"; // a sink that makes a canvas of its own (Upscale, slice 8)
@@ -117,6 +117,9 @@ struct ActionGraph {
     // nothing was found for the words (a Segment that got no box) comes from one of these (canvas_act_outcome.h).
     QStringList words;
     QSet<QString> afterWords;
+    // What each of the action's switches leaves running when it is off, by key: "Off: ..." (engine/stage_check.h). Worked out once, here, with the
+    // check, so the Advanced popover and `canvas act` ask no compile of their own.
+    QMap<QString, QString> switchOff;
 
     bool makesSelection() const { return !selects.isEmpty(); }
     bool takesClick() const { return !points.isEmpty(); } // points or a box, as the click or the drag gives: the run needs a PointPrompt
@@ -126,7 +129,9 @@ struct ActionGraph {
 // the selection in.
 bool belongsToRun(const ActionGraph &graph, const Document &document, const PortRef &target);
 
-// What turning each of the action's switches off does (engine/stage_check.h), as checkAction reports it: the words of what passes through.
+// What turning each of the action's switches off does (engine/stage_check.h), as checkAction reports it: the words of what passes through, and why
+// it cannot be turned off. A switch that lists one of the run's own nodes (Region, Write, New, Select, Points in Region) is refused, and a stage
+// may not leave one of them without an input it had. Compiles the workflow for each combination: checkAction asks once, with the check.
 QList<SwitchReport> switchReports(const Action &action, const Document &document, const Registry &registry);
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry);

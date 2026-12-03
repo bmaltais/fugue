@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QJsonArray>
+#include <QPair>
 #include <QSet>
 
 #include <algorithm>
@@ -17,7 +18,7 @@ namespace {
 
 const BindingReader &reader() {
     static const BindingReader read{QStringLiteral("action"), QStringLiteral("action_invalid"), actionRoles(),
-                                    QStringLiteral("Edit workflow to fix the action's block, or the nodes it names.")};
+                                    QStringLiteral("Edit workflow to fix the action's block, or the nodes it names."), 3};
     return read;
 }
 
@@ -277,12 +278,10 @@ Result<Action> parseAction(const QJsonValue &block) {
         if (!kinds.contains(action.selection))
             errors << invalid(QStringLiteral("The action's `selection` is \"%1\"; it is required, optional, bounds or none.").arg(action.selection));
     }
-    action.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors);
+    // A switch is of format 3, not 2: a Fugue that reads format 2 (the click roles) would read it as a plain input and run the stage whatever the
+    // switch says, and the reader leaves a `bypass` list of an older block ignored, as that Fugue does (checkAction says so).
+    action.inputs = reader().inputs(object.value(QLatin1String("inputs")), errors, action.format);
     for (const ActionInput &input : action.inputs) {
-        // A switch is of format 2 too: an older Fugue would read its targets and run the stage whatever the switch says.
-        if (isSwitch(input) && action.format < 2)
-            errors << invalid(QStringLiteral("The %1 is a switch, which needs format 2.").arg(describe(input)),
-                              QStringLiteral("Write \"format\": 2 in the action's block."));
         if (!isClickRole(input.role))
             continue;
         // A click's role is of format 2: an older Fugue stops at the format, this one says which input needs it.
@@ -340,8 +339,55 @@ bool belongsToRun(const ActionGraph &graph, const Document &document, const Port
     return false;
 }
 
+namespace {
+
+// The nodes the run itself uses, by what they do: the Region (the shown canvas and the selection go in), Write, New, Select and Points in Region.
+// A stage must neither list one nor leave one without an input it had.
+const QList<QPair<QString, QString>> &ownKinds() {
+    static const QList<QPair<QString, QString>> kinds{{QLatin1String(regionType), QStringLiteral("a Canvas Region, where the shown canvas and the selection go in")},
+                                                      {QLatin1String(writeType), QStringLiteral("a Canvas Write, which puts the result on the canvas")},
+                                                      {QLatin1String(newType), QStringLiteral("a Canvas New, which makes the new canvas")},
+                                                      {QLatin1String(selectType), QStringLiteral("a Canvas Select, which stores the selection")},
+                                                      {QLatin1String(pointsType), QStringLiteral("a Points in Region, which maps the click into the picture")}};
+    return kinds;
+}
+
+} // namespace
+
 QList<SwitchReport> switchReports(const Action &action, const Document &document, const Registry &registry) {
-    return checkSwitches(reader(), action.inputs, document, registry);
+    QStringList own;
+    for (auto node = document.graph.nodes.cbegin(); node != document.graph.nodes.cend(); ++node)
+        for (const auto &kind : ownKinds())
+            if (node->type == kind.first)
+                own << node.key();
+    // A switch that lists one of the run's own nodes is refused in words and left out of the check; the others are checked as they are.
+    QMap<QString, SwitchReport> refused;
+    QList<ActionInput> sound;
+    for (const ActionInput &input : action.inputs) {
+        if (isSwitch(input))
+            for (const QString &id : input.bypass) {
+                const auto node = document.graph.nodes.constFind(id);
+                if (node == document.graph.nodes.cend())
+                    continue; // not a node: checkInputTargets-style checks say so elsewhere
+                for (const auto &kind : ownKinds())
+                    if (node->type == kind.first) {
+                        SwitchReport &report = refused[input.key()];
+                        report.key = input.key();
+                        report.errors << invalid(QStringLiteral("The %1 bypasses %2, %3: the run itself needs it, so it cannot be part of a stage that is turned off.")
+                                                     .arg(describe(input), id, kind.second),
+                                                 QStringLiteral("List only the nodes of the stage, not the nodes the action runs with."));
+                    }
+            }
+        if (!refused.contains(input.key()))
+            sound << input;
+    }
+    QList<SwitchReport> checked = checkSwitches(reader(), sound, document, registry, own);
+    QList<SwitchReport> reports;
+    auto next = checked.begin();
+    for (const ActionInput &input : action.inputs)
+        if (isSwitch(input))
+            reports << (refused.contains(input.key()) ? refused.value(input.key()) : *next++);
+    return reports;
 }
 
 Result<ActionGraph> checkAction(const Action &action, const Document &document, const Registry &registry) {
@@ -441,12 +487,26 @@ Result<ActionGraph> checkAction(const Action &action, const Document &document, 
                 graph.words << target.node;
         graph.afterWords = readersOf(document, graph.words);
     }
-    // What turning a switch off does to the rest of the graph (engine/stage_check.h).
-    if (!hasErrors(errors))
-        errors << switchErrors(checkSwitches(reader(), action.inputs, document, registry));
+    // A `bypass` list of a block too old to hold a switch is ignored, as it was before switches: said, with the format that would make it one.
+    Errors warnings;
+    for (const ActionInput &input : action.inputs)
+        if (input.switchIgnored) {
+            Error warning = invalid(QStringLiteral("The %1 has a `bypass` list, which a block of format %2 ignores: a switch needs format %3.").arg(describe(input)).arg(action.format).arg(reader().switchFormat),
+                                    QStringLiteral("Write \"format\": %1 in the action's block to make it a switch.").arg(reader().switchFormat));
+            warning.severity = Error::Severity::Warning;
+            warnings << warning;
+        }
+    // What turning a switch off does to the rest of the graph (engine/stage_check.h): only for a block whose nodes and targets all exist.
+    if (!hasErrors(errors)) {
+        const QList<SwitchReport> reports = switchReports(action, document, registry);
+        errors << switchErrors(reports);
+        for (const SwitchReport &report : reports)
+            graph.switchOff.insert(report.key, report.off);
+    }
+    errors << warnings;
     if (hasErrors(errors))
         return errors;
-    return graph;
+    return Result<ActionGraph>(graph, errors);
 }
 
 bool readsTheArea(const Document &document, const QString &region) {

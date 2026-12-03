@@ -115,7 +115,21 @@ QString describe(const InputBinding &input) {
     return input.name.isEmpty() ? QStringLiteral("%1 role").arg(input.role) : QStringLiteral("input \"%1\"").arg(input.name);
 }
 
-bool isSwitch(const InputBinding &input) { return input.role.isEmpty() && !input.bypass.isEmpty(); }
+bool isSwitch(const InputBinding &input) { return input.role.isEmpty() && !input.bypass.isEmpty() && !input.switchIgnored; }
+
+bool isOptionalPicture(const InputBinding &input) {
+    return input.optional && (input.role == QLatin1String("image") || input.role == QLatin1String("mask"));
+}
+
+QStringList switchedNodes(const InputBinding &input) {
+    if (!input.bypass.isEmpty())
+        return input.bypass;
+    QStringList nodes;
+    for (const PortRef &target : input.targets)
+        if (!nodes.contains(target.node))
+            nodes << target.node;
+    return nodes;
+}
 
 std::optional<bool> onOffOf(const QString &word) {
     const QString lower = word.trimmed().toLower();
@@ -189,7 +203,7 @@ QString BindingReader::text(const QJsonObject &object, const char *key, Errors &
     return value.toString();
 }
 
-QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors) const {
+QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors, int format) const {
     QList<InputBinding> result;
     if (json.isUndefined())
         return result;
@@ -218,11 +232,20 @@ QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors
                                                    : QStringLiteral("%1 has a name that is not a-z, 0-9 and _.").arg(at));
         const QString what = input.key().isEmpty() ? at : QStringLiteral("The %1's input \"%2\"").arg(noun, input.key());
         const QJsonValue targets = object.value(QLatin1String("targets"));
-        // A switch (no role, a `bypass` list) may have none: it only takes its nodes out of the run.
+        // A switch (no role, a `bypass` list) may have none: it only takes its nodes out of the run. In a block of an older format the list means
+        // nothing, as it did before switches were: the input is a plain one, `switchIgnored`, and needs its targets.
         const QJsonValue switched = object.value(QLatin1String("bypass"));
-        const bool isSwitchBlock = input.role.isEmpty() && switched.isArray() && !switched.toArray().isEmpty();
-        if ((!targets.isArray() || targets.toArray().isEmpty()) && !isSwitchBlock)
-            errors << invalid(what + QStringLiteral(" names no targets (\"<node>.<input>\")."));
+        const bool listed = input.role.isEmpty() && switched.isArray() && !switched.toArray().isEmpty();
+        const bool ignored = listed && format < switchFormat;
+        input.switchIgnored = ignored;
+        if ((!targets.isArray() || targets.toArray().isEmpty()) && !(listed && !ignored)) {
+            if (ignored)
+                errors << invalid(what + QStringLiteral(" names no targets (\"<node>.<input>\"); its `bypass` list makes it a switch only in a block of format %1 (this one is of format %2).")
+                                             .arg(switchFormat).arg(format),
+                                  QStringLiteral("Write \"format\": %1 in the %2's block, or give the input targets.").arg(switchFormat).arg(noun));
+            else
+                errors << invalid(what + QStringLiteral(" names no targets (\"<node>.<input>\")."));
+        }
         for (const QJsonValue &target : targets.toArray()) {
             const std::optional<PortRef> ref = target.isString() ? PortRef::parse(target.toString()) : std::nullopt;
             if (!ref)
@@ -277,7 +300,7 @@ QList<InputBinding> BindingReader::inputs(const QJsonValue &json, Errors &errors
                 errors << invalid(what + QStringLiteral(" has a `bypass` that is not a list of node ids."));
         }
         input.off = text(object, "off", errors, what);
-        if (!input.off.isEmpty() && !isSwitch(input))
+        if (!input.off.isEmpty() && !isSwitch(input) && !ignored)
             errors << invalid(what + QStringLiteral(" has `off`, which only a switch (no role, a `bypass` list) takes."));
         if (isSwitch(input)) {
             if (!input.defaultValue.isUndefined() && !input.defaultValue.isBool())

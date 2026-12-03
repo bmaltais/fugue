@@ -540,7 +540,7 @@ private:
     QString m_silentHost;
     QString m_offMachine;
     QVariantList m_fields;
-    QMap<QString, QString> m_switchOff; // by key: what a switch leaves running when it is off (engine/stage_check.h), made with the fields
+    QMap<QString, QString> m_switchOff; // by key: what a switch leaves running when it is off (engine/stage_check.h), made with the check of the document
     AppModels *m_models = nullptr;
     NeedsModel *m_needs = nullptr;
     // Model fields waiting for a hash or a download, by ticket: the tab and the field that asked, so an answer that comes

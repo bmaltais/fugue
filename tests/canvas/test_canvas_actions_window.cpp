@@ -914,7 +914,7 @@ private slots:
     // other rows of its section (not hidden); On puts them back.
     void aSwitchIsOnAndOffInTheAdvancedPopoverAndDimsItsSection() {
         Rig r;
-        const QByteArray json = QByteArray(kTestAdvanced).replace(R"("format": 1)", R"("format": 2)").replace("Test advanced", "Test switch")
+        const QByteArray json = QByteArray(kTestAdvanced).replace(R"("format": 1)", R"("format": 3)").replace("Test advanced", "Test switch")
             .replace(R"("min": 0.1, "max": 1, "section": "Advanced")", R"("min": 0.1, "max": 1, "section": "Model")")
             .replace(R"({"role": "seed", "targets": ["gen.seed"]},)",
                      R"({"role": "seed", "targets": ["gen.seed"]},

@@ -1,6 +1,11 @@
 #include "engine/stage_check.h"
 
+#include <QPair>
 #include <QSet>
+
+#include <algorithm>
+#include <functional>
+#include <optional>
 
 #include "engine/compiler.h"
 #include "engine/node_type.h"
@@ -10,22 +15,33 @@ namespace fugue {
 
 namespace {
 
-// The workflow as a run would have it with each switch of `inputs` on or off: its targets take true or false, and its nodes are bypassed or put back.
-Document withSwitches(const Document &document, const QList<InputBinding> &inputs, const QString &offKey) {
+// The workflow as a run would have it with the switches named in `offKeys` off and the others on (their targets take true or false), and,
+// when `emptied`, every optional picture left empty (its branch bypassed, as bindApp does).
+Document withScenario(const Document &document, const QList<InputBinding> &inputs, const QSet<QString> &offKeys, bool emptied) {
     Document copy = document;
     QMap<QString, QJsonValue> values;
     for (const InputBinding &input : inputs)
         if (isSwitch(input)) {
-            const bool on = input.key() != offKey;
+            const bool on = !offKeys.contains(input.key());
             values.insert(input.key(), on);
             if (!input.targets.isEmpty())
                 setInputValue(copy, input, on);
         }
     BypassModes modes;
     addSwitches(modes, inputs, document, values);
+    if (emptied)
+        for (const InputBinding &input : inputs)
+            if (isOptionalPicture(input))
+                modes.off << switchedNodes(input);
     setBypass(copy, modes);
     return copy;
 }
+
+// A set of switches turned off (indexes into the block's switches, ascending), with or without the optional pictures left empty.
+struct Scenario {
+    QList<int> off;
+    bool emptied = false;
+};
 
 // "Save Image (save)": what a person knows the node as, and its id.
 QString named(const Document &document, const Registry &registry, const QString &path) {
@@ -50,13 +66,14 @@ struct Stage {
 };
 
 // Whether a lazy input the stage's removal emptied is one its node asks for: a Switch asks for the side its condition chooses, any other
-// node for every lazy input (the default of NodeKernel::lazyInputs). A condition that is not a literal in the compiled node is not known.
+// node for every lazy input (the default of NodeKernel::lazyInputs). A condition that is not a literal in the compiled node (it is linked to
+// another node) is not known, so either side may be asked: the check does not pass what it cannot judge.
 bool asks(const CompiledNode &node, const QString &input) {
     if (node.type != QLatin1String("fugue/switch"))
         return true;
     const InputValue condition = node.inputs.value(QStringLiteral("condition"));
     if (condition.kind() != InputValue::Kind::Literal || !condition.literal().isBool())
-        return false;
+        return true;
     return input == (condition.literal().toBool() ? QStringLiteral("on_true") : QStringLiteral("on_false"));
 }
 
@@ -83,80 +100,225 @@ QString composed(const Document &document, const Registry &registry, const Stage
     return sentence(QStringLiteral("Off: ") + lines.join(QStringLiteral("; ")));
 }
 
+// One thing a combination breaks: said once (`key` names the reader and input), in words with a hint.
+struct Problem {
+    QString key;
+    QString message;
+    QString hint;
+};
+
+// What `now` (the workflow with some switches off) breaks that `reference` (the same with them on) does not. `head` opens each sentence:
+// "The input \"scale\" cannot be turned off". `required` are the run's own nodes, which may lose no link.
+QList<Problem> problemsOf(const Document &document, const Registry &registry, const Compilation &reference, const Compilation &now, const Stage &stage, const QString &head, const QStringList &required) {
+    QList<Problem> problems;
+    if (!now.ok()) {
+        QSet<QString> already;
+        for (const Error &error : reference.problems())
+            already.insert(error.message);
+        for (const Error &error : now.problems())
+            if (error.severity == Error::Severity::Error && !already.contains(error.message))
+                problems << Problem{QStringLiteral("compile|") + error.message,
+                                    QStringLiteral("%1: without its stage the workflow does not compile (%2)").arg(head, sentence(error.message)),
+                                    QStringLiteral("List the nodes whose absence leaves an input the wrong type, or end the stage in a Switch.")};
+        return problems;
+    }
+    // Starved: a node outside the stage the off copy skips and the on copy ran, because an input it needs is empty.
+    QStringList starved;
+    for (auto skipped = now->skipped.constBegin(); skipped != now->skipped.constEnd(); ++skipped)
+        if ((skipped.value() == QLatin1String("upstream_empty") || skipped.value() == QLatin1String("upstream_muted")) && !reference->skipped.contains(skipped.key()) &&
+            !stage.contains(skipped.key()))
+            starved << skipped.key();
+    // Name the readers of the stage itself; what follows them is skipped for the same reason and says nothing more.
+    bool direct = false;
+    for (const QString &path : std::as_const(starved))
+        for (const CompiledLink &link : reference->nodes.value(path).links())
+            if (stage.contains(link.from.node)) {
+                direct = true;
+                problems << Problem{QStringLiteral("starved|%1|%2").arg(path, link.input),
+                                    QStringLiteral("%1: %2 would get nothing on its input \"%3\", because the bypassed %4 has no input of that type to pass on.")
+                                        .arg(head, named(document, registry, path), link.input, named(document, registry, link.from.node)),
+                                    QStringLiteral("Put a Switch after the stage so that its other side feeds %1 when the switch is off (give the Switch's condition to this input's targets), or list the nodes that make that input too.")
+                                        .arg(named(document, registry, path))};
+                break;
+            }
+    if (!direct && !starved.isEmpty())
+        problems << Problem{QStringLiteral("starved|%1").arg(starved.first()),
+                            QStringLiteral("%1: %2 would not run, because what it needs is empty without the stage.").arg(head, named(document, registry, starved.first())),
+                            QStringLiteral("End the stage in a Switch, or list the nodes that make that input too.")};
+    // Lazy: a node outside the stage that asks for a side the stage no longer feeds.
+    for (auto node = now->nodes.constBegin(); node != now->nodes.constEnd(); ++node) {
+        if (stage.contains(node.key()))
+            continue;
+        // New: the side was fed and is not now, or it was empty already and the Switch did not ask for it (it chose the other side) and now does.
+        const CompiledNode &was = reference->nodes.value(node.key());
+        for (auto drop = node->lazyDropped.constBegin(); drop != node->lazyDropped.constEnd(); ++drop)
+            if (asks(*node, drop.key()) && !(was.lazyDropped.contains(drop.key()) && asks(was, drop.key())))
+                problems << Problem{QStringLiteral("lazy|%1|%2").arg(node.key(), drop.key()),
+                                    QStringLiteral("%1: %2 would ask for its input \"%3\", which the stage no longer feeds.").arg(head, named(document, registry, node.key()), drop.key()),
+                                    QStringLiteral("Give the Switch's condition to this input's targets, so it chooses the side that skips the stage when the switch is off.")};
+    }
+    // Mask: a bypassed node passes the first input of its output's type (spec 3.5), and a mask is only an image, so a reader's mask input may now
+    // be fed a picture. Only an input the stage changed counts: what the workflow already had there is its own business.
+    for (auto node = now->nodes.constBegin(); node != now->nodes.constEnd(); ++node) {
+        if (stage.contains(node.key()))
+            continue;
+        const NodeType *type = registry.nodeTypeFor(node->type, node->version.major);
+        if (!type)
+            continue;
+        const QList<CompiledLink> before = reference->nodes.value(node.key()).links();
+        for (const CompiledLink &link : node->links()) {
+            const InputSpec *spec = type->input(link.input);
+            if (!spec || spec->role != QLatin1String("mask") || std::find(before.cbegin(), before.cend(), link) != before.cend())
+                continue;
+            const auto source = now->nodes.constFind(link.from.node);
+            if (source == now->nodes.constEnd())
+                continue;
+            const NodeType *sourceType = registry.nodeTypeFor(source->type, source->version.major);
+            const OutputSpec *output = sourceType ? sourceType->output(link.from.port) : nullptr;
+            if (!output || output->role == QLatin1String("mask"))
+                continue;
+            problems << Problem{QStringLiteral("mask|%1|%2").arg(node.key(), link.input),
+                                QStringLiteral("%1: %2 would take its mask input \"%3\" from %4, which is a picture, not a mask, because the bypassed stage passes a picture on.")
+                                    .arg(head, named(document, registry, node.key()), link.input, named(document, registry, link.from.node)),
+                                QStringLiteral("List the nodes that make that mask too, or end the stage in a Switch chosen by the same switch.")};
+        }
+    }
+    // The run's own nodes: a link they had that is gone (the stage fed it, and an optional input does not make the node skip) leaves them with less.
+    for (const QString &path : required) {
+        const auto node = now->nodes.constFind(path);
+        if (node == now->nodes.constEnd() || stage.contains(path))
+            continue;
+        const QList<CompiledLink> after = node->links();
+        for (const CompiledLink &link : reference->nodes.value(path).links())
+            if (std::none_of(after.cbegin(), after.cend(), [&](const CompiledLink &other) { return other.input == link.input && other.item == link.item; }))
+                problems << Problem{QStringLiteral("lost|%1|%2").arg(path, link.input),
+                                    QStringLiteral("%1: %2 would lose its input \"%3\", which %4 fed, and the run itself needs it.")
+                                        .arg(head, named(document, registry, path), link.input, named(document, registry, link.from.node)),
+                                    QStringLiteral("Put a Switch after the stage so that its other side feeds %1 when the switch is off, or list the nodes that make that input too.")
+                                        .arg(named(document, registry, path))};
+    }
+    return problems;
+}
+
 } // namespace
 
-QList<SwitchReport> checkSwitches(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry) {
+QList<SwitchReport> checkSwitches(const BindingReader &reader, const QList<InputBinding> &inputs, const Document &document, const Registry &registry,
+                                  const QStringList &required) {
     QList<SwitchReport> reports;
+    QList<const InputBinding *> switches;
+    for (const InputBinding &input : inputs)
+        if (isSwitch(input)) {
+            SwitchReport report;
+            report.key = input.key();
+            report.off = input.off.trimmed().isEmpty() ? QString() : QStringLiteral("Off: ") + sentence(input.off.trimmed());
+            reports << report;
+            switches << &input;
+        }
+    if (switches.isEmpty())
+        return reports; // nothing to compile for
+    QStringList emptiable; // the nodes of every optional picture, which a run with it left empty takes out
+    for (const InputBinding &input : inputs)
+        if (isOptionalPicture(input))
+            emptiable << switchedNodes(input);
+    const bool hasEmptiable = !emptiable.isEmpty();
+
     CompileOptions options;
     options.allowUnsetInputs = true; // an app's pictures and prompts are given by the run
-    const Document onDocument = withSwitches(document, inputs, QString());
-    const Compilation on = compile(onDocument, registry, options);
-    for (const InputBinding &input : inputs) {
-        if (!isSwitch(input))
-            continue;
-        SwitchReport report;
-        report.key = input.key();
-        report.off = input.off.trimmed().isEmpty() ? QString() : QStringLiteral("Off: ") + sentence(input.off.trimmed());
-        if (!on.ok()) {
-            reports << report; // the graph has its own errors: the compile says so
-            continue;
+    const Compilation on = compile(withScenario(document, inputs, {}, false), registry, options);
+    if (!on.ok()) {
+        // Not checked, and said so: a pack that is not installed here, or a graph with its own errors, must not read as "every switch is fine".
+        QString why = QStringLiteral("the workflow does not compile");
+        for (const Error &error : on.problems())
+            if (error.severity == Error::Severity::Error) {
+                why = sentence(error.message);
+                break;
+            }
+        for (int i = 0; i < reports.size(); ++i) {
+            Error warning = reader.invalid(QStringLiteral("The %1 was not checked for turning off: the workflow does not compile with its switches on (%2)").arg(describe(*switches.at(i)), why),
+                                           QStringLiteral("Install what the workflow needs or fix its own errors, then check again."));
+            warning.severity = Error::Severity::Warning;
+            reports[i].errors << warning;
         }
-        const Document offDocument = withSwitches(document, inputs, input.key());
-        const Compilation off = compile(offDocument, registry, options);
-        const QString who = describe(input);
-        Stage stage;
-        for (const QString &id : input.bypass)
-            stage.listed.insert(id);
-        if (!off.ok()) {
-            QSet<QString> already;
-            for (const Error &error : on.problems())
-                already.insert(error.message);
-            for (const Error &error : off.problems())
-                if (error.severity == Error::Severity::Error && !already.contains(error.message))
-                    report.errors << reader.invalid(QStringLiteral("The %1 cannot be turned off: without its stage the workflow does not compile (%2)").arg(who, sentence(error.message)),
-                                                    QStringLiteral("List the nodes whose absence leaves an input the wrong type, or end the stage in a Switch."));
-            reports << report;
-            continue;
-        }
-        // Starved: a node outside the stage the off copy skips and the on copy ran, because an input it needs is empty.
-        QStringList starved;
-        for (auto skipped = off->skipped.constBegin(); skipped != off->skipped.constEnd(); ++skipped)
-            if ((skipped.value() == QLatin1String("upstream_empty") || skipped.value() == QLatin1String("upstream_muted")) && !on->skipped.contains(skipped.key()) &&
-                !stage.contains(skipped.key()))
-                starved << skipped.key();
-        // Name the readers of the stage itself; what follows them is skipped for the same reason and says nothing more.
-        QStringList direct;
-        for (const QString &path : std::as_const(starved))
-            for (const CompiledLink &link : on->nodes.value(path).links())
-                if (stage.contains(link.from.node)) {
-                    direct << path;
-                    report.errors << reader.invalid(
-                        QStringLiteral("The %1 cannot be turned off: %2 would get nothing on its input \"%3\", because the bypassed %4 has no input of that type to pass on.")
-                            .arg(who, named(document, registry, path), link.input, named(document, registry, link.from.node)),
-                        QStringLiteral("Put a Switch after the stage so that its other side feeds %1 when the switch is off (give the Switch's condition to this input's targets), or list the nodes that make that input too.")
-                            .arg(named(document, registry, path)));
-                    break;
-                }
-        if (direct.isEmpty() && !starved.isEmpty())
-            report.errors << reader.invalid(QStringLiteral("The %1 cannot be turned off: %2 would not run, because what it needs is empty without the stage.")
-                                                .arg(who, named(document, registry, starved.first())),
-                                            QStringLiteral("End the stage in a Switch, or list the nodes that make that input too."));
-        // Lazy: a node outside the stage that asks for a side the stage no longer feeds.
-        for (auto node = off->nodes.constBegin(); node != off->nodes.constEnd(); ++node) {
-            if (stage.contains(node.key()))
-                continue;
-            const QMap<QString, QString> before = on->nodes.value(node.key()).lazyDropped;
-            for (auto drop = node->lazyDropped.constBegin(); drop != node->lazyDropped.constEnd(); ++drop)
-                if (!before.contains(drop.key()) && asks(*node, drop.key()))
-                    report.errors << reader.invalid(
-                        QStringLiteral("The %1 cannot be turned off: %2 would ask for its input \"%3\", which the stage no longer feeds.")
-                            .arg(who, named(document, registry, node.key()), drop.key()),
-                        QStringLiteral("Give the Switch's condition to this input's targets, so it chooses the side that skips the stage when the switch is off."));
-        }
-        if (report.off.isEmpty() && report.errors.isEmpty())
-            report.off = composed(document, registry, stage, *on, *off);
-        reports << report;
+        return reports;
     }
+    // The same with every optional picture left empty: what a switch is compared with when a combination holds that.
+    std::optional<Compilation> onEmpty;
+    if (hasEmptiable) {
+        const Compilation empty = compile(withScenario(document, inputs, {}, true), registry, options);
+        if (empty.ok())
+            onEmpty = empty;
+        else
+            for (int i = 0; i < reports.size(); ++i) {
+                Error warning = reader.invalid(QStringLiteral("The %1 was not checked for turning off with an optional picture left empty: the workflow does not compile that way").arg(describe(*switches.at(i))),
+                                               QStringLiteral("Fix the workflow with the optional picture empty, then check again."));
+                warning.severity = Error::Severity::Warning;
+                reports[i].errors << warning;
+            }
+    }
+
+    // The combinations, smallest first: each switch alone, then (up to four switches) every set of them, else all together; each also with the
+    // optional pictures left empty. A problem a smaller combination (a subset of this one) already found is not said again.
+    const int count = switches.size();
+    QList<Scenario> scenarios;
+    for (int size = 1; size <= count; ++size) {
+        if (count > 4 && size != 1 && size != count)
+            continue;
+        QList<int> chosen;
+        const std::function<void(int)> pick = [&](int from) {
+            if (chosen.size() == size) {
+                scenarios << Scenario{chosen, false};
+                if (hasEmptiable)
+                    scenarios << Scenario{chosen, true};
+                return;
+            }
+            for (int i = from; i < count; ++i) {
+                chosen << i;
+                pick(i + 1);
+                chosen.removeLast();
+            }
+        };
+        pick(0);
+    }
+
+    QList<QPair<QString, Scenario>> found; // the problems already said, by key, and the combination that said them
+    QStringList composedWords(count);
+    for (const Scenario &scenario : std::as_const(scenarios)) {
+        if (scenario.emptied && !onEmpty)
+            continue;
+        const Compilation &reference = scenario.emptied ? *onEmpty : on;
+        QSet<QString> offKeys;
+        Stage stage;
+        for (int index : scenario.off) {
+            offKeys.insert(switches.at(index)->key());
+            for (const QString &id : switches.at(index)->bypass)
+                stage.listed.insert(id);
+        }
+        const Compilation now = compile(withScenario(document, inputs, offKeys, scenario.emptied), registry, options);
+        QStringList names;
+        for (int index : scenario.off)
+            names << describe(*switches.at(index));
+        QString head = QStringLiteral("The ") + (names.size() == 1 ? names.first() : names.mid(0, names.size() - 1).join(QStringLiteral(", the ")) + QStringLiteral(" and the ") + names.last());
+        head += names.size() == 1 ? QStringLiteral(" cannot be turned off") : QStringLiteral(" cannot be turned off together");
+        if (scenario.emptied)
+            head += QStringLiteral(" while the optional pictures are left empty");
+        const QList<Problem> problems = problemsOf(document, registry, reference, now, stage, head, required);
+        for (const Problem &problem : problems) {
+            const bool said = std::any_of(found.cbegin(), found.cend(), [&](const QPair<QString, Scenario> &earlier) {
+                return earlier.first == problem.key && std::includes(scenario.off.cbegin(), scenario.off.cend(), earlier.second.off.cbegin(), earlier.second.off.cend()) &&
+                       (scenario.emptied || !earlier.second.emptied);
+            });
+            if (said)
+                continue;
+            found << qMakePair(problem.key, scenario);
+            Error error = reader.invalid(problem.message, problem.hint);
+            reports[scenario.off.first()].errors << error;
+        }
+        if (scenario.off.size() == 1 && !scenario.emptied && problems.isEmpty() && now.ok())
+            composedWords[scenario.off.first()] = composed(document, registry, stage, *reference, *now);
+    }
+    for (int i = 0; i < count; ++i)
+        if (reports[i].off.isEmpty() && !hasErrors(reports[i].errors))
+            reports[i].off = composedWords.at(i);
     return reports;
 }
 

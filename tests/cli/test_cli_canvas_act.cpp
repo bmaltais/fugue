@@ -45,9 +45,9 @@ const char *kFill = R"({"fugue": 1,
    "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
    "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Fill"}}}}})";
 
-// The stand-in fill with a switch (spec 1.2 of the canvas actions design, format 2): the invert is a stage, and off the picture is written as it came.
+// The stand-in fill with a switch (spec 1.2 of the canvas actions design, format 3): the invert is a stage, and off the picture is written as it came.
 const char *kSwitchFill = R"({"fugue": 1,
- "action": {"format": 2, "name": "Stand-in fill with a switch", "selection": "required", "region": "region",
+ "action": {"format": 3, "name": "Stand-in fill with a switch", "selection": "required", "region": "region",
             "inputs": [{"name": "flip_it", "label": "Invert", "section": "Invert", "bypass": ["flip"], "off": "the picture goes on as it came"}]},
  "graph": {"nodes": {
    "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 16, "height": 16, "padding": 0, "scale": 1, "multiple": 1}},
