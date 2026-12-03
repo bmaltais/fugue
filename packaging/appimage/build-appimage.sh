@@ -218,6 +218,8 @@ rm -f "$out/$file" "$out/$file.zsync"
 (cd "$out" && ARCH=$arch "$appimagetool" --no-appstream --runtime-file "$runtime" -u "$update_info" "${file_url[@]}" "$appdir" "$file")
 chmod +x "$out/$file"
 [[ -s $out/$file.zsync ]] || die "appimagetool made no $file.zsync (it skips it when zsyncmake fails to start)"
-[[ $("$out/$file" --appimage-updateinformation) == "$update_info" ]] || die "the update information is not in $file"
+# Read from the runtime's .upd_info section: the file's own --appimage-updateinformation starts the app instead under
+# APPIMAGE_EXTRACT_AND_RUN (exported above), and the build has no FUSE to run it any other way.
+[[ $(readelf -p .upd_info "$out/$file" | sed -n 's/^ *\[ *[0-9a-f]*\] *//p') == "$update_info" ]] || die "the update information is not in $file"
 (cd "$out" && sha256sum "$file" | tee "$file.sha256" && sha256sum "$file.zsync" | tee "$file.zsync.sha256")
 say "done: $out/$file ($(du -h "$out/$file" | cut -f1)) and its .zsync"
