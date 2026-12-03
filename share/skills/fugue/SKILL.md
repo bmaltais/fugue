@@ -188,7 +188,8 @@ Every failure has a stable `code`. Fix by code, not by message text:
   axis), `framing_mismatch` (Change Mask: the edit's shape differs from the original's, so it may not
   line up), `color_match_unsure` (Change Mask: most of the picture changed, so the colour drift was
   only roughly taken out), `reference_not_linked` (Text Encode's prompt names a Picture N but fewer
-  references are linked; link one per picture named into References, in order). A model warning becomes an
+  references are linked; link one per picture named into References, in order), `input_ignored` (Text Encode:
+  Reference size or Edit format set for Ming-Image, which uses neither; set it back). A model warning becomes an
   error when a run reaches that node.
 - Host files read by name (run warnings on the node; the run goes on): `model_unverified_on_host` (the host
   has the workflow's file by its name and exact size but has not hashed it: the run uses it now and the host

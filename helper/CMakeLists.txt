@@ -27,8 +27,8 @@ if(NOT FUGUE_HELPER_BACKEND MATCHES "^(cuda|vulkan|cpu)$")
 endif()
 
 # A commit on the fork's `fugue` branch (upstream 5fdf590 merged in, plus Fugue's commits).
-set(sdcpp_commit f39304833ea707dcd7cc43a00260f2eb47d4b179)
-set(sdcpp_sha256 edabadb5b69ff4452a72a367dd85a35d9ca444a889d1f3a6b82d0ff0f8f7876a)
+set(sdcpp_commit d62edf0b0151ca5728769f781e79918a262698ed)
+set(sdcpp_sha256 7f3302646d72b193627af4b450aa309a6ae48f49766a8bb3fe88079cdb321d25)
 set(ggml_commit a30080c041b263044264b4dac3d043b3cdf6653b)
 set(ggml_sha256 1202332d90611bad7ae695ae53dbf7b5514ee255ad39446a56f13cbdb89dc630)
 set(cutlass_commit ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e)

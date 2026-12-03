@@ -1183,6 +1183,33 @@ private slots:
                  qPrintable(absent.first().message));
     }
 
+    // Ming-Image's references: its Ling file must hold the vision tower, and Reference size does nothing, which is said.
+    void mingReferencesNeedTheVisionTower() {
+        Bench bench;
+        QJsonObject parts = ming(bench, true);
+        const auto checked = [&](const Value &model, const QString &size) {
+            NodeContext context = bench.context("fugue/text-encode", {{"model", model}, {"prompt", Value("make it night")}, {"reference_size", Value(size)}});
+            context.linkedInputs.insert("references");
+            return bench.kernels.provider("fugue/text-encode")->check(context);
+        };
+        const Errors blind = checked(Value(bench.loaded(parts)), "auto");
+        QCOMPARE(blind.size(), 1);
+        QCOMPARE(blind.first().severity, Error::Severity::Error);
+        QCOMPARE(blind.first().input, QString("references"));
+        QVERIFY2(blind.first().message.contains("vision tower"), qPrintable(blind.first().message));
+        parts.insert("text_encoder", bench.model("fugue/text-encoder", "text_encoders/enc-vision.safetensors",
+                                                 safetensors({{"thinker.layers.0.attention.dense.weight", QJsonArray{2048, 2048}},
+                                                              {"connector.layers.0.self_attn.q_proj.weight", QJsonArray{1536, 1536}},
+                                                              {"proj_out.weight", QJsonArray{2560, 1536}},
+                                                              {"vision.patch_embed.proj.weight", QJsonArray{1176, 1280}},
+                                                              {"linear_proj.0.weight", QJsonArray{2048, 8192}}})));
+        QCOMPARE(checked(Value(bench.loaded(parts)), "auto").size(), 0);
+        const Errors exact = checked(Value(bench.loaded(parts)), "exact");
+        QCOMPARE(exact.size(), 1);
+        QCOMPARE(exact.first().severity, Error::Severity::Warning);
+        QCOMPARE(exact.first().input, QString("reference_size"));
+    }
+
     // A document saved with Load Models 1.4.0 (before 1.5.0, which only marks the version Ming-Image templates need) opens and compiles as it was.
     void aWorkflowSavedWithLoadModels140StillCompiles() {
         Bench bench;
