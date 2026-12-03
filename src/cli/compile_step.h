@@ -108,6 +108,9 @@ struct FetchMissing {
     // The monthly budget to hold the run to (#403 part 4): made right after the estimate, which is then made for it, and its refusals returned
     // before anything else is looked at. Null: no budget is checked here.
     BudgetCheck *budget = nullptr;
+    // Out, a look and no run (`canvas places`, #847): the hosts' download plan as the run would make it, and nothing more: no note, no hash asked
+    // of a host, nothing fetched or sent, no refusal for what the plan lacks (the caller reads the plan). Empty when the hosts lack nothing.
+    HostDownloadPlan *planned = nullptr;
 };
 
 // What a run does about the models its hosts lack: one `model_missing` error that lists them (name, size, where each comes from, the host that

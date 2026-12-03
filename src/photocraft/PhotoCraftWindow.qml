@@ -60,6 +60,7 @@ ApplicationWindow {
 
     KitOverlayMirror { window: win }
     ToolTipStyle { look: win.look; windowWidth: win.width }
+    PhotoCraftPlaceQuestion { places: win.panel ? win.panel.places : null }
 
     // The poll runs only while the window is on screen.
     readonly property bool shown: visible && visibility !== Window.Minimized
@@ -128,6 +129,9 @@ ApplicationWindow {
         id: modelLibraryComponent
         ModelLibraryWindow {}
     }
+    // Where it can run (Run on): rebuilt when the list changes, not at each change of the panel.
+    readonly property string placeRowsKey: win.panel ? JSON.stringify(win.panel.places.options) : "[]"
+    readonly property var placeRows: JSON.parse(placeRowsKey)
     property bool advancedOpen: false // closed at first, and again each time the window opens
     // The strip of the variations that wait for a choice: rebuilt when what it lists changes (a pick moves the mark).
     readonly property string variationRowsKey: win.panel ? JSON.stringify(win.panel.variationRows) : "[]"
@@ -539,6 +543,81 @@ ApplicationWindow {
                 Accessible.name: text
             }
 
+            // 4b. Run on: where the action goes (this computer, a paired or SSH host, a RunPod pod, a cloud service that can run all of it), as Fugue says it
+            // (`canvas places`): whether it answers, whether it has the models, what the run costs there and the month's budget. Only when there is a choice.
+            ColumnLayout {
+                id: placeBox
+                objectName: "photoCraftPlace"
+                Layout.fillWidth: true
+                visible: win.formShown && win.panel !== null && win.panel.places.shown
+                spacing: win.u
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 2 * win.u
+                    Text {
+                        horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                        Layout.preferredWidth: win.labelWidth
+                        Layout.alignment: Qt.AlignTop
+                        text: qsTr("Run on")
+                        color: win.look.label
+                        font.pixelSize: win.look.labelSize
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    Choices {
+                        objectName: "photoCraftPlaces"
+                        Layout.fillWidth: true
+                        name: "photoCraftPlace"
+                        markCurrent: true
+                        options: win.placeRows
+                        current: win.panel ? win.panel.places.current : "auto"
+                        enabled: !win.busy
+                        opacity: enabled ? 1 : 0.6
+                        onPicked: value => win.panel.places.select(value)
+                    }
+                }
+                RowLayout {
+                    objectName: "photoCraftPlaceRow"
+                    Layout.fillWidth: true
+                    visible: win.panel !== null && win.panel.places.line !== ""
+                    spacing: win.u
+                    Glyph {
+                        look: win.look
+                        name: {
+                            const places = win.panel ? win.panel.places : null
+                            if (!places)
+                                return "server"
+                            if (places.tone !== "")
+                                return "triangle-alert"
+                            return places.kind === "local" ? "monitor" : places.kind === "host" ? "server" : "cloud"
+                        }
+                        color: win.panel && win.panel.places.tone === "error" ? win.look.error : win.look.text
+                        Layout.alignment: Qt.AlignTop
+                    }
+                    Text {
+                        horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                        objectName: "photoCraftPlaceLine"
+                        Layout.fillWidth: true
+                        text: win.panel ? win.panel.places.line : ""
+                        color: win.panel && win.panel.places.tone === "error" ? win.look.error : win.look.label
+                        font.pixelSize: win.look.labelSize
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    ViewButton {
+                        objectName: "photoCraftPlaceAgain"
+                        look: win.look
+                        compact: true
+                        Layout.alignment: Qt.AlignTop
+                        visible: win.panel !== null && win.panel.places.tone === "error"
+                        glyph: "refresh-cw"
+                        text: qsTr("Check again")
+                        tip: qsTr("Ask where this can run again")
+                        onTapped: win.panel.places.refresh()
+                    }
+                }
+            }
+
             RowLayout {
                 id: generateRow
                 Layout.fillWidth: true
@@ -562,7 +641,7 @@ ApplicationWindow {
                     // The surface's one primary follows the state: Start PhotoCraft while PhotoCraft is not running, Generate once it can go.
                     primary: win.panel !== null && win.panel.canGenerate
                     enabled: win.panel !== null && win.panel.canGenerate
-                    text: qsTr("Generate")
+                    text: win.panel ? win.panel.places.generateText : qsTr("Generate")
                     tip: win.panel ? win.panel.generateTip : ""
                     onTapped: win.generate()
                 }

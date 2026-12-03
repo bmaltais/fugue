@@ -43,6 +43,7 @@
 
 #include "photocraft/photocraft_actions.h"
 #include "photocraft/photocraft_companion.h"
+#include "photocraft/photocraft_places.h"
 #include "photocraft/photocraft_state.h"
 
 namespace fugue {
@@ -133,6 +134,8 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString modelsKind READ modelsKind NOTIFY changed)
     Q_PROPERTY(QString modelsText READ modelsText NOTIFY changed)
     Q_PROPERTY(bool canGetReady READ canGetReady NOTIFY changed)
+    // Where it runs (Run on): the places Fugue lists for the chosen action, the chosen one and what Fugue says of it (photocraft_places.h).
+    Q_PROPERTY(fugue::PhotoCraftPlaces *places READ places CONSTANT)
     // The window is shown: the poll runs only then.
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY changed)
     // The companion in use, as one line, or "" when none was found (the tip of the status line).
@@ -154,6 +157,8 @@ public:
     // The folder of the companion Fugue ships (bundledCompanionFolder(), the default); empty: none, as in a test that looks for none.
     void setBundledFolder(const QString &folder) { m_bundledFolder = folder; }
     void setFugueBinary(const QString &path) { m_fugueBin = path; }
+    // The `fugue` that says where an action can run (`canvas places`): this program, from main(). None (the default) shows no Run on, as in the tests.
+    void setPlacesProgram(const QString &program) { m_places->setProgram(program); }
     void setPollInterval(int ms);
     // Opens a file's folder (Show file); the default is the desktop's.
     void setOpener(std::function<void(const QUrl &)> opener) { m_opener = std::move(opener); }
@@ -223,6 +228,7 @@ public:
     bool active() const { return m_active; }
     void setActive(bool active);
     QString companion() const;
+    PhotoCraftPlaces *places() const { return m_places; }
 
     // Reads the status now, unless one is being read or a fill or a launch is going. The timer calls it.
     Q_INVOKABLE void refresh();
@@ -290,6 +296,7 @@ private:
     // The model input of the action, if it has one, and the file chosen for it ("" the action's own).
     const photocraft::ShownInput *modelInputOf(const photocraft::ShownAction &action) const;
     QString chosenModel(const photocraft::ShownAction &action) const;
+    ModelsReadiness::Kind localModels() const;
     void saveChoice() const;
     QString resultWords() const;
     void abortStatus();
@@ -331,6 +338,7 @@ private:
     int m_historyStep = -1; // the earlier prompt the field shows (0: the newest); -1: none
     ModelsReadiness m_models;
     QVariantList m_modelRows; // the Model chooser's list for the chosen action (m_listModels), read with the models
+    PhotoCraftPlaces *m_places = nullptr;
 
     // The actions: the table the form is built from, read by `actions --json` from the companion in `m_actionsFrom` (one command line; a
     // change of it reads them again). `m_wanted` is the chosen one's name (kept in `m_choicePath`), `m_choices` the choice of each input, by

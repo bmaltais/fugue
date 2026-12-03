@@ -139,6 +139,8 @@ Reply canvasExport(const Command &command, Context &context);
 Reply canvasBatch(const Command &command, Context &context); // canvas_batch.cpp (#250)
 Reply canvasAct(const Command &command, Context &context);     // canvas_act.cpp (#231 slice 10): run a canvas action, or list them
 Reply canvasActions(const Command &command, Context &context);
+Reply canvasPlaces(const Command &command, Context &context);   // canvas_places.cpp (#847 slice 6): where an action can run, and what each place has
+
 // A model picked by its file name (or file name), as the task bar's picker does; `usage` lists the names there are. Shared by
 // `canvas act --set model=` and `app run --input model=`.
 Result<QJsonObject> modelByName(const PortType &type, const QString &word, Context &context);

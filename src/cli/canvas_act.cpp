@@ -5,16 +5,23 @@
 // which layers (or which new canvas) came of it.
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QRegularExpression>
+#include <QTimer>
 
 #include <algorithm>
+#include <memory>
+#include <optional>
 
 #include "cli/canvas_run.h"
 #include "cli/commands.h"
+#include "cli/compile_step.h"
+#include "cli/process.h"
 #include "cli/runs.h"
 #include "cli/use_on_disk.h"
 #include "engine/atomic_file.h"
@@ -22,6 +29,7 @@
 #include "engine/canvas_act_outcome.h"
 #include "engine/canvas_store.h"
 #include "engine/file_hashes.h"
+#include "engine/host_models.h"
 #include "engine/hash.h"
 #include "engine/lazy_reach.h"
 #include "engine/mask_paint.h"
@@ -29,6 +37,8 @@
 #include "engine/model_offers.h"
 #include "engine/model_use.h"
 #include "engine/queue.h"
+#include "engine/remote_consent.h"
+#include "engine/run_targets.h"
 #include "engine/registry.h"
 #include "engine/templates.h"
 
@@ -243,6 +253,52 @@ Result<qint64> wholeNumber(const Command &command, const QString &name, qint64 l
     return value;
 }
 
+// --set <input>=<value> (an input of the action's block: `fugue canvas actions` lists them) or <node>.<input>=<value> (a node's input in the run's
+// copy of the workflow, as `fugue run --set`): the block's values by input key, and the node sets in `nodeSets`. `canvas act` and `canvas places` read them alike.
+Result<QJsonObject> setValues(const ActionEntry &e, const QStringList &sets, Context &context, QList<canvas::NodeSet> *nodeSets) {
+    QJsonObject values;
+    for (const QString &set : sets) {
+        const int equals = set.indexOf(QLatin1Char('='));
+        if (equals < 1)
+            return Result<QJsonObject>(usageProblem(QStringLiteral("--set takes <input>=<value> or <node>.<input>=<value>, not \"%1\".").arg(set)));
+        const QString key = set.left(equals), raw = set.mid(equals + 1);
+        const int dot = key.indexOf(QLatin1Char('.'));
+        if (dot > 0) {
+            nodeSets->append({key.left(dot), key.mid(dot + 1), literalOf(raw)});
+            continue;
+        }
+        const canvas::ActionInput *input = e.action ? e.action->input(key) : nullptr;
+        if (!input || !canvas::inPopover(*input)) {
+            Error error = usageProblem(QStringLiteral("%1 has no input \"%2\" to set.").arg(nameOf(e), key),
+                                       QStringLiteral("The prompt, seed and layer have their own options (--prompt, --seed, --layer)."));
+            if (e.action)
+                for (const canvas::ActionInput &each : e.action->inputs)
+                    if (canvas::inPopover(each))
+                        error.valid.append(each.key());
+            return Result<QJsonObject>(error);
+        }
+        if (input->choices && input->choiceValues) {
+            const auto word = std::find_if(input->choices->cbegin(), input->choices->cend(), [&](const QString &c) { return c.compare(raw, Qt::CaseInsensitive) == 0; });
+            if (word == input->choices->cend()) {
+                Error error = usageProblem(QStringLiteral("\"%1\" is not one of the choices of %2.").arg(raw, key));
+                for (const QString &c : *input->choices)
+                    error.valid.append(c);
+                return Result<QJsonObject>(error);
+            }
+            values.insert(key, *word);
+        } else if (const std::optional<PortType> model = resourceTypeOf(e, *input, context.registry); model && !literalOf(raw).isObject()) {
+            // A model input: its file name (the way the bar's picker names it), unless a whole resource handle was given.
+            const Result<QJsonObject> handle = modelByName(*model, raw, context);
+            if (!handle)
+                return Result<QJsonObject>(handle.errors());
+            values.insert(key, handle.value());
+        } else {
+            values.insert(key, literalOf(raw));
+        }
+    }
+    return values;
+}
+
 void cancelBound(const RunFolder &folder, Context &context) {
     const std::optional<LaneEntry> entry = findRun(context.queueDir, context.lockPath, folder.id());
     cancelRun(folder, entry ? std::optional<QueueEntry>(entry->entry) : std::nullopt, context);
@@ -447,51 +503,37 @@ Reply canvasAct(const Command &command, Context &context) {
                     return Reply::failure(usageProblem(QStringLiteral("This growth takes %1 rounds, each after the last has landed: add --wait.").arg(rounds.size()),
                                                        QStringLiteral("Or grow by less: no side by more than half the picture's size.")));
     }
-    // --set <input>=<value> (an input of the action's block: `fugue canvas actions` lists them) or <node>.<input>=<value> (a node's
-    // input in the run's copy of the workflow, as `fugue run --set`).
-    for (const QString &set : command.options.value("set")) {
-        const int equals = set.indexOf(QLatin1Char('='));
-        if (equals < 1)
-            return Reply::failure(usageProblem(QStringLiteral("--set takes <input>=<value> or <node>.<input>=<value>, not \"%1\".").arg(set)));
-        const QString key = set.left(equals), raw = set.mid(equals + 1);
-        const int dot = key.indexOf(QLatin1Char('.'));
-        if (dot > 0) {
-            request.nodeSets.append({key.left(dot), key.mid(dot + 1), literalOf(raw)});
-            continue;
-        }
-        const canvas::ActionInput *input = action.input(key);
-        if (!input || !canvas::inPopover(*input)) {
-            Error error = usageProblem(QStringLiteral("%1 has no input \"%2\" to set.").arg(action.name, key),
-                                       QStringLiteral("The prompt, seed and layer have their own options (--prompt, --seed, --layer)."));
-            for (const canvas::ActionInput &each : action.inputs)
-                if (canvas::inPopover(each))
-                    error.valid.append(each.key());
-            return Reply::failure(error);
-        }
-        if (input->choices && input->choiceValues) {
-            const auto word = std::find_if(input->choices->cbegin(), input->choices->cend(), [&](const QString &c) { return c.compare(raw, Qt::CaseInsensitive) == 0; });
-            if (word == input->choices->cend()) {
-                Error error = usageProblem(QStringLiteral("\"%1\" is not one of the choices of %2.").arg(raw, key));
-                for (const QString &c : *input->choices)
-                    error.valid.append(c);
-                return Reply::failure(error);
-            }
-            request.values.insert(key, *word);
-        } else if (const std::optional<PortType> model = resourceTypeOf(*chosen, *input, context.registry);
-                   model && !literalOf(raw).isObject()) {
-            // A model input: its file name (the way the bar's picker names it), unless a whole resource handle was given.
-            const Result<QJsonObject> handle = modelByName(*model, raw, context);
-            if (!handle)
-                return Reply::failure(handle.errors());
-            request.values.insert(key, handle.value());
-        } else {
-            request.values.insert(key, literalOf(raw));
-        }
-    }
+    const Result<QJsonObject> values = setValues(*chosen, command.options.value("set"), context, &request.nodeSets);
+    if (!values)
+        return Reply::failure(values.errors());
+    for (auto it = values->cbegin(); it != values->cend(); ++it)
+        request.values.insert(it.key(), it.value());
 
-    // The models it would run with must be here before anything is changed (Expand grows the canvas first).
+    // Where it runs and what the person said yes to (spec 8.3, 8.10), as `fugue run` takes them: --on <name|local|auto> and --provider <name>
+    // choose the place, --allow-remote and --over-budget answer the consent and the monthly-budget questions for this run alone, and
+    // --fetch-missing (--upload-missing, --use-host-files) is download on run for a host.
+    registerProviders(context.registry); // the names --allow-remote and --over-budget take are the configured instances (the compile reports a bad file)
+    CompileSettings placement;
+    placement.runOn = command.value("on");
+    placement.provider = command.value("provider");
+    const Result<QJsonObject> allowRemote = allowRemoteFingerprints(command.options.value("allow-remote"), context);
+    if (!allowRemote)
+        return Reply::failure(allowRemote.errors());
+    const Result<QStringList> overBudget = overBudgetNames(command.options.value("over-budget"), context);
+    if (!overBudget)
+        return Reply::failure(overBudget.errors());
+    HostOptions hostOptions;
+    hostOptions.available = true;
+    hostOptions.fetchMissing = command.has("fetch-missing");
+    hostOptions.uploadMissing = command.has("upload-missing");
+    hostOptions.useHostFiles = command.has("use-host-files");
+    // The models it would run with must be here before anything is changed (Expand grows the canvas first): the ones this computer reads.
+    // Placed on a host, the host's list is the question (the run's own check, which `--fetch-missing` answers), not the files here.
+    const bool onAHost = !placement.runOn.isEmpty() && placement.runOn != QLatin1String("auto") && placement.runOn != QLatin1String("local");
     QList<OnDiskUse> used;
     request.models = [&]() -> Result<Uses> {
+        if (onAHost)
+            return Uses();
         const Document document = canvas::withValues(*chosen, request.values);
         const bool uses = usesOnDisk(command);
         QList<MissingModel> absent;
@@ -535,7 +577,7 @@ Reply canvasAct(const Command &command, Context &context) {
         // Queue every run (they wait for the one GPU in order).
         QList<RunFolder> runs;
         for (const Document &bound : plan.runs) {
-            const Result<RunFolder> folder = startBoundRun(bound, chosen->file, context);
+            const Result<RunFolder> folder = startBoundRun(bound, chosen->file, context, *allowRemote, placement, {}, *overBudget, BudgetWay::Flag, hostOptions);
             if (!folder) {
                 for (const RunFolder &queued : std::as_const(runs))
                     cancelBound(queued, context);
@@ -693,6 +735,236 @@ Reply canvasAct(const Command &command, Context &context) {
     if (!notice.isEmpty())
         text += QLatin1Char(' ') + notice;
     return Reply::success(data, text);
+}
+
+// `fugue canvas places <action>` (#847 slice 6): where the action can run, and what each place says of it. The places are the window's Run on
+// (engine/run_targets.h workflowTargets: Automatic, This computer, each paired or SSH host, each RunPod instance, in the person's order) and a cloud
+// service that can run every provider node of the action (`--provider`). For each: whether it answers, and for a host or a pod the models of the action
+// it lacks (the readiness plan with that Run on: what the host gets by itself from the source is `fetchable`) and what it would cost on the paid
+// services, from the same estimate and monthly budget `fugue run` checks (`cost`, `budget`). Nothing is started, fetched or changed.
+namespace {
+
+// What the instances say of themselves, within `limitMs`: one that has not answered by then is `provider_unreachable`. An answer after the limit
+// lands in the shared state, never in this frame, and quits no loop (as cli/app.cpp's paired placement waits).
+QList<Candidate> describedWithin(const QList<ProviderInstance> &instances, int limitMs) {
+    struct Wait {
+        std::optional<QList<Candidate>> found;
+        QPointer<QEventLoop> loop;
+    };
+    const auto wait = std::make_shared<Wait>();
+    QEventLoop loop;
+    wait->loop = &loop;
+    describeCandidates(instances, [wait](QList<Candidate> candidates) {
+        wait->found = std::move(candidates);
+        if (wait->loop)
+            wait->loop->quit();
+    });
+    QTimer limit;
+    limit.setSingleShot(true);
+    QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+    limit.start(limitMs);
+    if (!wait->found)
+        loop.exec();
+    wait->loop = nullptr;
+    if (wait->found)
+        return *wait->found;
+    QList<Candidate> found;
+    for (const ProviderInstance &instance : instances) {
+        Candidate candidate;
+        candidate.instance = instance;
+        candidate.description = Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1 did not answer in %2 seconds.").arg(instance.name).arg(limitMs / 1000)));
+        found.append(candidate);
+    }
+    return found;
+}
+
+// The paired hosts' model lists, asked again now (the kept list of a host that is stale tells what it had). A host that does not answer keeps its old one.
+void refreshHostLists(const QList<ProviderInstance> &instances, const QStringList &names, int limitMs) {
+    struct Wait {
+        int left = 0;
+        QPointer<QEventLoop> loop;
+    };
+    const auto wait = std::make_shared<Wait>();
+    QEventLoop loop;
+    wait->loop = &loop;
+    for (const ProviderInstance &instance : instances)
+        if (names.contains(instance.name) && instance.enabled && isPairedHelper(instance)) {
+            ++wait->left;
+            HostModelCache::shared().refresh(instance, false, {}, [wait](const HostModelList &) {
+                if (--wait->left == 0 && wait->loop)
+                    wait->loop->quit();
+            });
+        }
+    if (wait->left > 0) {
+        QTimer limit;
+        limit.setSingleShot(true);
+        QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+        limit.start(limitMs);
+        loop.exec();
+    }
+    wait->loop = nullptr;
+}
+
+// The models of the action at a host or a pod: what the run lacks there and what `--fetch-missing` alone gets, decided by the run's own check
+// (compile_step.cpp remoteConsentProblems and hostDownloadProblems, as `canvas act --on <place>` makes it) as a look that asks, fetches and sends
+// nothing; the licences and the models nodes that stay here lack come from the readiness plan of the window's Run on.
+QJsonObject modelsAt(const ActionEntry &e, const QString &place, Context &context) {
+    ReadinessRequest request = requestFor(e.document, context.registry, e.carried, QFileInfo(e.file).absolutePath());
+    request.runOn = place;
+    const ReadinessPlan readiness = readinessPlanFor(request, context);
+    int here = 0;
+    QStringList licenses;
+    for (const ReadinessModel &model : readiness.models) {
+        if (!model.hostOnly)
+            ++here;
+        else if (!model.license.isEmpty() && !licenses.contains(model.license))
+            licenses << model.license;
+    }
+    QJsonArray problems;
+    int missing = 0, fetchable = 0, unknownSizes = 0;
+    qint64 bytes = 0;
+    CompileSettings settings;
+    settings.runOn = place;
+    const Compilation compilation = compileDocument(e.document, context.registry, settings);
+    if (!compilation.ok()) {
+        for (const Error &problem : compilation.errors())
+            problems.append(problem.message);
+    } else {
+        FetchMissing look;
+        look.offered = true;
+        look.allowed = true; // what --fetch-missing would get; the uploads and the host's own files stay the person's choice
+        look.documentModels = e.document.recordedModels();
+        HostDownloadPlan plan;
+        look.planned = &plan;
+        const Result<QJsonObject> asIfAllowed = allowRemoteFingerprints({place}, context); // a look sends nothing: the consent is the run's question
+        const Errors refused = remoteConsentProblems(*compilation, context, e.file, asIfAllowed ? *asIfAllowed : QJsonObject(), look);
+        for (const Error &problem : refused)
+            problems.append(problem.message);
+        for (const HostDownload &item : std::as_const(plan.items)) {
+            if (item.present)
+                continue;
+            ++missing;
+            if (!item.sameName && !item.uploadable && item.downloadable()) {
+                ++fetchable;
+                if (item.size >= 0)
+                    bytes += item.size;
+                else
+                    ++unknownSizes;
+            } else if (item.sameName) {
+                problems.append(QStringLiteral("%1 has its own %2, not known to be the workflow's %3: the run uses it only when you say so (Run on in Fugue's "
+                                               "window, or `--use-host-files`).").arg(item.host, item.hostFile, item.model));
+            } else if (item.uploadable) {
+                problems.append(QStringLiteral("%1 cannot get %2 itself (no source is known): this computer can send it (Run on in Fugue's window, or "
+                                               "`--upload-missing`).").arg(item.host, item.model));
+            } else {
+                problems.append(QStringLiteral("%1 cannot get %2: %3").arg(item.host, item.model, item.why));
+            }
+        }
+    }
+    for (const Error &problem : readiness.problems)
+        problems.append(problem.message);
+    return QJsonObject{{"total", int(e.document.models().size())}, {"missing", missing}, {"missing_here", here}, {"fetchable", fetchable},
+                       {"size_bytes", double(bytes)}, {"unknown_sizes", unknownSizes}, {"licenses", QJsonArray::fromStringList(licenses)},
+                       {"problems", problems}};
+}
+
+} // namespace
+
+Reply canvasPlaces(const Command &command, Context &context) {
+    const QString actionId = command.positionals.at(0);
+    const QList<ActionEntry> entries = allActions(context, QFileInfo(actionId).isFile() ? actionId : QString());
+    const ActionEntry *chosen = find(entries, QFileInfo(actionId).isFile() ? QFileInfo(actionId).completeBaseName() : actionId);
+    if (!chosen) {
+        Error error = makeError(QStringLiteral("file_not_found"), QStringLiteral("There is no action %1.").arg(actionId),
+                                QStringLiteral("`fugue canvas actions` lists the actions; give one's id."));
+        for (const ActionEntry &e : entries)
+            error.valid.append(e.id);
+        return Reply::failure(error);
+    }
+    // The values the run will bind (`--set`, as `canvas act` takes them: the panel's Model chooser sends `--set model=<file>`), so a place's models
+    // and cost are those of the run that will go, not the action's own.
+    ActionEntry bound = *chosen;
+    {
+        QList<canvas::NodeSet> nodeSets;
+        const Result<QJsonObject> values = setValues(*chosen, command.options.value("set"), context, &nodeSets);
+        if (!values)
+            return Reply::failure(values.errors());
+        bound.document = canvas::withValues(*chosen, *values);
+        for (const canvas::NodeSet &set : std::as_const(nodeSets)) {
+            if (!bound.document.graph.nodes.contains(set.node))
+                return Reply::failure(usageProblem(QStringLiteral("%1 has no node %2.").arg(nameOf(*chosen), set.node)));
+            bound.document.graph.nodes[set.node].inputs.insert(set.input, InputValue::fromJson(set.value));
+        }
+    }
+    if (const Errors problems = registerProviders(context.registry); hasErrors(problems))
+        return Reply::failure(problems);
+    const QList<ProviderInstance> instances = registeredInstances(context.registry);
+    const QList<Candidate> candidates = describedWithin(instances, 8000);
+    // What each provider node of the action asks for: a cloud service is a place only when it can serve all of them.
+    QList<QStringList> needs;
+    for (auto node = bound.document.graph.nodes.cbegin(); node != bound.document.graph.nodes.cend(); ++node) {
+        const NodeType *type = context.registry.nodeType(node->type);
+        if (!type || type->capabilities.isUndefined())
+            continue;
+        QStringList anyOf;
+        const QJsonValue raw = type->capabilities;
+        for (const QJsonValue &item : raw.isArray() ? raw.toArray() : QJsonArray{raw})
+            if (item.isString())
+                anyOf << item.toString();
+        if (!anyOf.isEmpty())
+            needs << anyOf;
+    }
+    QList<RunTarget> targets = workflowTargets(candidates);
+    for (const Candidate &candidate : candidates)
+        if (candidate.instance.enabled && targetKind(candidate.instance) == QLatin1String("cloud") && canRunAll(candidate, needs))
+            targets.append({candidate.instance.name, QStringLiteral("cloud"), targetState(candidate), candidate.instance.name});
+    QStringList hosts;
+    for (const RunTarget &target : std::as_const(targets))
+        if (target.kind == QLatin1String("host") && target.state == QLatin1String("ready"))
+            hosts << target.name; // one that did not answer is not asked twice
+    refreshHostLists(instances, hosts, 8000);
+
+    QJsonArray places;
+    QStringList lines;
+    for (const RunTarget &target : std::as_const(targets)) {
+        QJsonObject place{{"name", target.name}, {"kind", target.kind}, {"state", target.state}, {"billed", target.kind == QLatin1String("runpod")}};
+        const Candidate *candidate = nullptr;
+        for (const Candidate &each : candidates)
+            if (each.instance.name == target.name)
+                candidate = &each;
+        if (candidate && target.state != QLatin1String("ready")) {
+            place.insert("reason", target.state == QLatin1String("not_running")
+                                       ? QStringLiteral("%1 has no pod up. Start it first (`fugue runpod start`); it bills while it is up.").arg(target.name)
+                                       : candidate->description.ok() ? QString() : candidate->description.error().message);
+        }
+        if (candidate && placementOf(candidate->instance) == Placement::OffMachine) {
+            // Off this computer and the person's own network (a cloud service, a RunPod pod, an SSH host out there), judged as the run's consent
+            // check judges it: the pictures and words go there, and the person's kept yes (remote-consent.json) or this run's --allow-remote lets them.
+            place.insert("off_machine", true);
+            place.insert("allowed", RemoteConsent().isAllowed(candidate->instance));
+        }
+        const bool away = target.kind == QLatin1String("host") || target.kind == QLatin1String("runpod");
+        if (away && target.state == QLatin1String("ready"))
+            place.insert("models", modelsAt(bound, target.name, context));
+        // What it would cost there: the action's workflow with the run's values, placed as the run would be, checked and priced as `fugue validate` does.
+        Document placed = bound.document;
+        if (target.kind == QLatin1String("cloud"))
+            placed.graph.provider = target.name;
+        else if (!target.name.isEmpty())
+            placed.graph.runOn = target.name;
+        if (target.state == QLatin1String("ready") || target.kind == QLatin1String("auto") || target.kind == QLatin1String("local")) {
+            const Validation validation = validateDocument(placed, context, bound.file);
+            if (validation.cost.hasEstimate()) {
+                place.insert("cost", validation.cost.toJson());
+                const BudgetVerdict verdict = budgetVerdict(validation.cost, context, {}, BudgetWay::Settings);
+                if (!verdict.figures.isEmpty())
+                    place.insert("budget", verdict.toJson());
+            }
+        }
+        places.append(place);
+        lines << QStringLiteral("%1  %2  %3").arg(target.name.isEmpty() ? QStringLiteral("(automatic)") : target.name, target.kind, target.state);
+    }
+    return Reply::success(QJsonObject{{"action", chosen->id}, {"places", places}}, lines.join('\n'));
 }
 
 } // namespace fugue::cli

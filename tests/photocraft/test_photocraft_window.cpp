@@ -548,6 +548,69 @@ private slots:
         app.closeWindow();
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
+
+    // Run on (#847 slice 6): the places Fugue lists are a row of choosers, what Fugue says of the chosen one is under it, Generate says Download and run where a
+    // host gets the models first, and a run that would pass a budget or send the picture off this computer asks first, with Cancel as the default.
+    void runOnIsAChoiceOfPlacesAndAPaidRunAsksFirst() {
+        QTemporaryDir scene;
+        QTemporaryDir kept;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Fill\", \"document\": null, \"seconds\": {\"out\": 1, \"fugue\": 2, \"back\": 1}}\n");
+        write(scene.filePath("places.json"), R"({"ok": true, "data": {"action": "generative-fill", "places": [
+            {"name": "", "kind": "auto", "state": "unknown", "billed": false},
+            {"name": "local", "kind": "local", "state": "ready", "billed": false},
+            {"name": "gx10", "kind": "host", "state": "ready", "billed": false, "models": {"total": 3, "missing": 2, "missing_here": 0, "fetchable": 2, "size_bytes": 8351029224, "unknown_sizes": 0, "licenses": [], "problems": []}},
+            {"name": "Cloud", "kind": "cloud", "state": "ready", "billed": false, "off_machine": true, "allowed": false, "cost": {"kind": "about", "amount": "$0.02"},
+             "budget": [{"instance": "Cloud", "state": "over", "budget_usd": 0.05, "spent_usd": 0.04, "reserved_usd": 0, "remaining_usd": 0.01, "estimate_usd": 0.02, "at_least": false, "percent": 120}]}]}})");
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setChoicePath(kept.filePath("photocraft.json"));
+        panel.setPlacesProgram(fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_places_fugue.sh"));
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_VERIFY(find(window, "photoCraftPlace"));
+        for (const char *name : {"auto", "local", "gx10", "Cloud"})
+            QVERIFY2(find(window, QStringLiteral("photoCraftPlace-") + QLatin1String(name)), name);
+        QVERIFY(!find(window, "photoCraftPlaceLine")); // Automatic says nothing
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
+        // A host that lacks models it can get: said, and Generate is Download and run.
+        tap(window, find(window, "photoCraftPlace-gx10"));
+        QTRY_VERIFY(textOf(window, "photoCraftPlaceLine").startsWith(QStringLiteral("gx10 does not have 2 of the models for Generative fill")));
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Download and run"));
+        // A service off this computer that would pass its month: the line says the cost and where the picture goes; Generate asks first.
+        tap(window, find(window, "photoCraftPlace-Cloud"));
+        QTRY_VERIFY(textOf(window, "photoCraftPlaceLine").contains(QStringLiteral("This run costs about $0.02.")));
+        QVERIFY(textOf(window, "photoCraftPlaceLine").contains(QStringLiteral("Sends your picture and words to Cloud.")));
+        QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        tap(window, find(window, "photoCraftGenerate"));
+        QObject *ask = nullptr;
+        QTRY_VERIFY((ask = window->findChild<QObject *>("photoCraftPlaceAsk")) && ask->property("opened").toBool());
+        QCOMPARE(textOf(window, "photoCraftPlaceAskTitle"), QStringLiteral("This run would go past a monthly budget"));
+        QVERIFY(textOf(window, "photoCraftPlaceAskLine").contains(QStringLiteral("Cloud: this run costs $0.020")));
+        QVERIFY(panel.phaseName() != QStringLiteral("running")); // nothing started yet
+        tap(window, find(window, "photoCraftPlaceAskCancel")); // Cancel: the question goes and nothing runs
+        QTRY_VERIFY(!ask->property("opened").toBool());
+        QTest::qWait(100);
+        {
+            QFile before(scene.filePath("calls"));
+            QVERIFY(before.open(QIODevice::ReadOnly));
+            QVERIFY2(!QString::fromUtf8(before.readAll()).contains(QStringLiteral(" start run ")), "a No starts nothing");
+        }
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(ask->property("opened").toBool());
+        tap(window, find(window, "photoCraftPlaceAskYes")); // Run anyway
+        QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
+        QFile calls(scene.filePath("calls"));
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QVERIFY2(QString::fromUtf8(calls.readAll()).contains(QStringLiteral("--provider Cloud --allow-remote Cloud --over-budget Cloud --json")), "the yes is in the run's flags");
+        app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
 };
 
 QTEST_MAIN(TestPhotoCraftWindow)
