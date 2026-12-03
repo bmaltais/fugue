@@ -87,6 +87,9 @@ struct ModelShape {
     std::optional<TextKind> textKind;
     // A VAE's: whether it is a video VAE; a diffusion model's: whether it wants one.
     std::optional<bool> videoVae;
+    // The channels of the picture a VAE decodes to (3, or 4 with an alpha channel: Ming-Image's, Qwen-Image Layered's), and the picture a
+    // diffusion model makes: 4 for Ming-Image, whose output keeps its transparency; none when it is not told, and then any VAE fits.
+    std::optional<int> pictureChannels;
     std::optional<ModelKind> kind;
     // A diffusion model's linear and convolution layers, a LoRA's changed ones (up to
     // kLoraLayersKept, spread over its names): the widths of each, by layerKey().
@@ -108,12 +111,13 @@ struct ModelShape {
     // A transformer diffusion model's block width (its image projection's output), or the width
     // most of a LoRA's layers take; nothing when not told.
     std::optional<int> hidden;
-    // A language model text encoder's family ("qwen3", "qwen3.5", "qwen2.5"), or the one a
+    // A language model text encoder's family ("qwen3", "qwen3.5", "qwen2.5", "ling"), or the one a
     // diffusion model reads; empty when not known.
     QString llmFamily;
-    // MOSS-Image: the engine takes the official Qwen3.5 tokenizer.json as a file of its own (the
-    // tokenizer context option), which no model file carries.
-    bool needsQwen35Tokenizer = false;
+    // The catalog id of the tokenizer.json the engine takes as a file of its own (the `tokenizer` context option) because no model
+    // file carries it: MOSS-Image's official Qwen3.5 one ("qwen3.5-tokenizer"), Ming-Image's Ling one ("ming-ling-tokenizer").
+    // Empty for a model that reads none.
+    QString tokenizerId;
     // The quantization stable-diffusion.cpp has no kernels for that the file is in ("ComfyUI
     // nvfp4 quantization", "GPTQ"); empty when it can load it.
     QString unloadable;
@@ -123,6 +127,9 @@ struct ModelShape {
     bool seedvr2StoredEmbeddings = false;
     bool seedvr2Vae = false;
 };
+
+// The model that reads the catalog tokenizer `tokenizerId` (ModelShape::tokenizerId), as a message names it ("MOSS Image"); empty for another id.
+QString tokenizerReader(const QString &tokenizerId);
 
 // What a file is, as a pack.json resource type names the files it holds ("files", 6.4):
 // "diffusion-model", "text-encoder", "vae", "lora" or "checkpoint".

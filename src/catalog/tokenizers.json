@@ -17,6 +17,23 @@
       "author": "Qwen Team, Alibaba",
       "source": "https://huggingface.co/Qwen/Qwen3.5-9B",
       "tags": ["moss", "qwen3.5", "tokenizer"]
+    },
+    {
+      "id": "ming-ling-tokenizer",
+      "resource": "fugue/tokenizer",
+      "title": "Ling tokenizer (Ming-Image)",
+      "description": "The official tokenizer.json Ming-Image reads its Ling-mini text encoder with; 12.2 MB.",
+      "file": "ming_image_ling_tokenizer.json",
+      "url": "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design/resolve/0d203f806e99f4979d26ea3d19f60a7bd4f2292b/mllm/tokenizer.json",
+      "size": 12210709,
+      "sha256": "e7ff01708d504f7bf4dbf7f5815adde57bab9a40e7f563ab6ad1acace4464917",
+      "architecture": "Ling (byte-level BPE)",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design/blob/0d203f806e99f4979d26ea3d19f60a7bd4f2292b/LICENSE",
+      "commercial": true,
+      "author": "inclusionAI (Ant Group)",
+      "source": "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design",
+      "tags": ["ming", "ling", "tokenizer"]
     }
   ]
 }

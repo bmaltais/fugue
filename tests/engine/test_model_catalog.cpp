@@ -278,6 +278,17 @@ private slots:
         QCOMPARE(model->handle().value("hash").toString(), "sha256:" + QString(64, 'a'));
     }
 
+    // A curated version may name the catalog entry of a file it reads from beside it (Ming-Image's tokenizer): the entry's companion, which
+    // Get ready lists with the model by its hash even when the model is not on disk (model_library.h, catalogCompanion).
+    void aCuratedVersionMayNameItsCompanion() {
+        QJsonObject withTokenizer = bf16();
+        withTokenizer.insert("companion", "Ming-Ling-Tokenizer");
+        const ModelCatalog catalog = ModelCatalog::parseFeed(familyFile(kKlein, {withTokenizer, fp8()}), "flux2-klein-4b", "t");
+        QVERIFY2(catalog.problems().isEmpty(), qPrintable(catalog.problems().join("\n")));
+        QCOMPARE(catalog.find("feed:flux2-klein-4b:bf16")->companion, QStringLiteral("ming-ling-tokenizer"));
+        QVERIFY(catalog.find("feed:flux2-klein-4b:fp8")->companion.isEmpty());
+    }
+
     void aVersionNeedsAtLeastItsOwnFileInMemory() {
         QJsonObject exact = bf16(); // 7751105712 bytes are 7392.03 MiB: 7393 is the least
         exact.insert("memory_mb", 7393);
@@ -340,6 +351,8 @@ private slots:
         QTest::newRow("a blank license") << "license" << QJsonValue("  ") << "names no license";
         QTest::newRow("a license that is not text") << "license" << QJsonValue(7) << "names no license";
         QTest::newRow("a license address that is not https") << "license_url" << QJsonValue("http://example.org/l") << "license_url";
+        QTest::newRow("a companion that is no id") << "companion" << QJsonValue("../x y") << "companion";
+        QTest::newRow("a companion that is not text") << "companion" << QJsonValue(7) << "companion";
         QTest::newRow("never tested") << "tested" << QJsonValue(QJsonObject()) << "no test";
         QTest::newRow("tested on no node") << "tested" << QJsonValue(QJsonObject{{"date", "2026-12-03"}, {"nodes", QJsonArray()}}) << "no test";
         QTest::newRow("tested on no day") << "tested" << QJsonValue(QJsonObject{{"date", "2026-13-40"}, {"nodes", QJsonArray{"x"}}}) << "no test";

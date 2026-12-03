@@ -66,9 +66,10 @@ struct MissingModel {
     qint64 size = -1;   // in bytes, as `requires` records it; -1 when it does not
 };
 
-// MOSS Image reads the official Qwen3.5 tokenizer.json, which no model file holds (#542, #544). It is a companion file of the model,
-// never a person's choice: the handle of the catalog's (`qwen3.5-tokenizer`, in the tokenizers folder) for the diffusion model file
-// `diffusionFile` when its shape says it needs it (`ModelShape::needsQwen35Tokenizer`), else an empty object.
+// MOSS Image reads the official Qwen3.5 tokenizer.json and Ming-Image the Ling one, which no model file holds (#542, #544). It is a
+// companion file of the model, never a person's choice: the handle of the catalog's (`qwen3.5-tokenizer`, `ming-ling-tokenizer`, in
+// the tokenizers folder) for the diffusion model file `diffusionFile` when its shape names one (`ModelShape::tokenizerId`), else an
+// empty object.
 QJsonObject companionTokenizer(const QString &diffusionFile);
 
 // The file a catalog model needs beside it (CatalogModel::companion: the weights of VGGT's ONNX graph), for the model

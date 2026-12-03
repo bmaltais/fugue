@@ -783,10 +783,75 @@ private slots:
         QCOMPARE(moss.textWidth, std::optional<int>(4096));
         QCOMPARE(moss.latentChannels, std::optional<int>(32)); // the FLUX.2 VAE's
         QCOMPARE(moss.llmFamily, QStringLiteral("qwen3.5"));
-        QVERIFY(moss.needsQwen35Tokenizer);
+        QCOMPARE(moss.tokenizerId, QStringLiteral("qwen3.5-tokenizer"));
         QCOMPARE(loadableTextEncoderFits(moss, shape(file("qwen3.5_9b.safetensors"))), Fit::Fits);
         QCOMPARE(loadableTextEncoderFits(moss, shape(file("qwen3_8b.safetensors"))), Fit::DoesNotFit);
-        QVERIFY(!shape(file("qwen3_8b.safetensors")).needsQwen35Tokenizer);
+        QVERIFY(shape(file("qwen3_8b.safetensors")).tokenizerId.isEmpty());
+    }
+
+    // Ming-Image: a Lumina2 transformer (cap_embedder and noise_refiner, no x_pad_token: the engine's own test) that reads the Ling-mini encoder, a
+    // language model with a connector whose proj_out makes the 2560 the model takes, through the Ling tokenizer.json. Z-Image, which
+    // has pad tokens and the same header, reads Qwen3 and no tokenizer file; a GGUF text encoder names its architecture t5encoder.
+    void mingImageReadsLingAndNeedsItsTokenizer() {
+        writeSafetensors(file("ming.safetensors"), {{"cap_embedder.0.weight", QJsonArray{2560}},
+                                                    {"cap_embedder.1.weight", QJsonArray{3840, 2560}},
+                                                    {"noise_refiner.0.attention_norm1.weight", QJsonArray{3840}},
+                                                    {"x_embedder.weight", QJsonArray{3840, 64}}});
+        writeSafetensors(file("zimage.safetensors"), {{"cap_embedder.1.weight", QJsonArray{3840, 2560}},
+                                                      {"noise_refiner.0.attention_norm1.weight", QJsonArray{3840}},
+                                                      {"x_pad_token", QJsonArray{1, 3840}},
+                                                      {"x_embedder.weight", QJsonArray{3840, 64}}});
+        writeSafetensors(file("ling.safetensors"), {{"thinker.embed_tokens.weight", QJsonArray{157184, 2048}},
+                                                    {"thinker.layers.0.attention.dense.weight", QJsonArray{2048, 2048}},
+                                                    {"connector.layers.0.self_attn.q_proj.weight", QJsonArray{1536, 1536}},
+                                                    {"proj_out.weight", QJsonArray{2560, 1536}}});
+        writeSafetensors(file("qwen3_4b.safetensors"), {{"model.embed_tokens.weight", QJsonArray{151936, 2560}},
+                                                        {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}}});
+        const ModelShape ming = shape(file("ming.safetensors"));
+        QCOMPARE(ming.kind, std::optional<ModelKind>(ModelKind::DiffusionModel));
+        QCOMPARE(ming.textKind, std::optional<TextKind>(TextKind::Llm));
+        QCOMPARE(ming.textWidth, std::optional<int>(2560));
+        QCOMPARE(ming.llmFamily, QStringLiteral("ling"));
+        QCOMPARE(ming.videoVae, std::optional<bool>(true)); // its VAE is the Wan kind (3D convolutions)
+        QCOMPARE(ming.tokenizerId, QStringLiteral("ming-ling-tokenizer"));
+        const ModelShape ling = shape(file("ling.safetensors"));
+        QCOMPARE(ling.kind, std::optional<ModelKind>(ModelKind::TextEncoder));
+        QCOMPARE(ling.textKind, std::optional<TextKind>(TextKind::Llm));
+        QCOMPARE(ling.llmFamily, QStringLiteral("ling"));
+        QCOMPARE(ling.hiddenSize, std::optional<int>(2560));
+        QCOMPARE(loadableTextEncoderFits(ming, ling), Fit::Fits);
+        QCOMPARE(loadableTextEncoderFits(ming, shape(file("qwen3_4b.safetensors"))), Fit::DoesNotFit);
+        const ModelShape zimage = shape(file("zimage.safetensors"));
+        QCOMPARE(zimage.llmFamily, QStringLiteral("qwen3"));
+        QVERIFY(zimage.tokenizerId.isEmpty());
+        QCOMPARE(loadableTextEncoderFits(zimage, ling), Fit::DoesNotFit);
+    }
+
+    // Ming-Image makes a picture with an alpha channel, so only a VAE that decodes to 4 channels fits it: Wan's and Qwen-Image's, also 3D
+    // convolutions and 16 channels wide, decode to 3 and are refused. A model that names no picture takes any VAE as before.
+    void mingImageTakesOnlyAnAlphaVae() {
+        writeSafetensors(file("ming.safetensors"), {{"cap_embedder.0.weight", QJsonArray{2560}},
+                                                    {"cap_embedder.1.weight", QJsonArray{3840, 2560}},
+                                                    {"noise_refiner.0.attention_norm1.weight", QJsonArray{3840}},
+                                                    {"x_embedder.weight", QJsonArray{3840, 64}}});
+        writeSafetensors(file("ming_vae.safetensors"), {{"decoder.conv1.weight", QJsonArray{384, 16, 3, 3, 3}}, {"decoder.head.2.weight", QJsonArray{4, 96, 3, 3, 3}}});
+        writeSafetensors(file("wan_vae.safetensors"), {{"decoder.conv1.weight", QJsonArray{384, 16, 3, 3, 3}}, {"decoder.head.2.weight", QJsonArray{3, 96, 3, 3, 3}}});
+        writeSafetensors(file("ae.safetensors"), {{"decoder.conv_in.weight", QJsonArray{512, 16, 3, 3}}, {"decoder.conv_out.weight", QJsonArray{3, 128, 3, 3}}});
+        const ModelShape ming = shape(file("ming.safetensors")), mingVae = shape(file("ming_vae.safetensors")), wanVae = shape(file("wan_vae.safetensors"));
+        QCOMPARE(ming.pictureChannels, std::optional<int>(4));
+        QCOMPARE(mingVae.pictureChannels, std::optional<int>(4));
+        QCOMPARE(wanVae.pictureChannels, std::optional<int>(3));
+        QCOMPARE(shape(file("ae.safetensors")).pictureChannels, std::optional<int>(3));
+        QCOMPARE(vaeFits(ming, mingVae), Fit::Fits);
+        QCOMPARE(vaeFits(ming, wanVae), Fit::DoesNotFit);
+        QCOMPARE(vaeFits(ming, shape(file("ae.safetensors"))), Fit::DoesNotFit);
+        QCOMPARE(vaeFits(ming, vae(16, true)), Fit::Fits); // a VAE that is not told: as before
+        // Wan's and Qwen-Image's own models name no picture: any of the video VAEs still fits them.
+        ModelShape qwenImage;
+        qwenImage.latentChannels = 16;
+        qwenImage.videoVae = true;
+        QCOMPARE(vaeFits(qwenImage, wanVae), Fit::Fits);
+        QCOMPARE(vaeFits(qwenImage, mingVae), Fit::Fits);
     }
 
     // Qwen-Image 2.1 reads Qwen3-VL (txt_in.in_layer, 4096 wide), Qwen-Image Qwen2.5-VL (txt_in.weight): told by tensors (#340).
