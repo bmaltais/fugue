@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QQuickStyle>
 #include <QScopeGuard>
+#include <QStyleHints>
 #include <QUndoStack>
 
 #include "canvas/widget_edit.h"
@@ -782,6 +783,140 @@ private slots:
         // A picture node's double-click is not changed by it: a node with no text result opens nothing here.
         QTest::mouseDClick(app.window, Qt::LeftButton, {}, app.screen(excerpt.left() - 40, excerpt.center().y()));
         QVERIFY(!dialogItem("textArea"));
+    }
+
+    // A text result too long for its slot scrolls there, with a small bar made only then: the node keeps its size, the wheel over the
+    // text scrolls it and zooms the canvas everywhere else, and a press, a drag and a double-click on the words are the node's as before.
+    void aLongTextResultScrollsInItsNode() {
+        WidgetApp app;
+        QVERIFY(app.open());
+        const auto node = [&] { return canvas_test::item(app.window->contentItem(), "node-prompt"); };
+        const auto scroller = [&] { return canvas_test::item(node(), "textScroller"); };
+        const auto role = [&](int what) {
+            for (int row = 0; row < app.model.nodes()->rowCount(); ++row)
+                if (app.model.nodes()->data(app.model.nodes()->index(row, 0), NodeList::NodeId).toString() == "prompt")
+                    return app.model.nodes()->data(app.model.nodes()->index(row, 0), what);
+            return QVariant();
+        };
+        QStringList lines;
+        for (int i = 1; i <= 40; ++i)
+            lines << QString("line %1 of a long answer").arg(i);
+        const QString whole = lines.join('\n');
+        const auto show = [&](const QString &text, bool dim = false) {
+            app.model.setRunState("prompt", {{"state", "cached"}, {"thumbnail", kPixel}, {"thumbnailAspect", 0.5}, {"thumbnailText", text},
+                                             {"thumbnailDim", dim}, {"texts", QVariantMap{{"text", text}}}});
+        };
+        show("No result yet", true);
+        const qreal height = role(NodeList::Height).toReal();
+        QTest::qWait(50);
+        QVERIFY(!scroller()); // a text that fits has no bar and no item for one
+
+        show(whole);
+        QCOMPARE(role(NodeList::Height).toReal(), height);
+        QTRY_VERIFY(scroller() && scroll_checks::barOf(scroller()) && scroll_checks::barOf(scroller())->isVisible());
+        const auto y = [&] { return scroller()->property("contentY").toDouble(); };
+        const auto words = [&] {
+            const QRectF slot = role(NodeList::ThumbnailRect).toRectF().translated(app.model.position("prompt"));
+            return app.screen(slot.center().x(), slot.center().y());
+        };
+        const qreal zoom = app.zoom();
+        const QPointF pan = app.pan();
+        scroll_checks::wheelAt(app.window, words(), -120);
+        QTRY_VERIFY(y() > 0);
+        QCOMPARE(app.zoom(), zoom);
+        QCOMPARE(app.pan(), pan);
+        const qreal after = y();
+        scroll_checks::waylandWheelAt(app.window, words(), -1);
+        QTRY_VERIFY(y() > after);
+        QCOMPARE(app.zoom(), zoom);
+        // Ctrl+wheel is the canvas's zoom, over the words too.
+        const qreal held = y();
+        QWheelEvent zoomIn(words(), app.window->mapToGlobal(words()), {}, {0, 120}, Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QGuiApplication::sendEvent(app.window, &zoomIn);
+        QTRY_VERIFY(app.zoom() > zoom);
+        QCOMPARE(y(), held);
+        // Off the words the plain wheel is the canvas's.
+        const qreal zoomed = app.zoom();
+        scroll_checks::wheelAt(app.window, app.at(5, 5), -120);
+        QTRY_VERIFY(app.zoom() < zoomed);
+
+        // The same text shown again keeps its place.
+        const qreal kept = y();
+        show(whole);
+        QTest::qWait(30);
+        QCOMPARE(y(), kept);
+        // A taller node: a text that now fits loses the bar, and one that is still cut stays within its end.
+        const auto tall = [&](const QString &text) {
+            app.model.setRunState("prompt", {{"state", "cached"}, {"thumbnail", kPixel}, {"thumbnailAspect", 1.0}, {"thumbnailText", text},
+                                             {"texts", QVariantMap{{"text", text}}}});
+        };
+        const QString eight = lines.mid(0, 8).join('\n');
+        show(eight);
+        QTRY_VERIFY(scroller());
+        tall(eight);
+        QTRY_VERIFY(!scroller());
+        show(whole);
+        QTRY_VERIFY(scroller());
+        scroll_checks::wheelAt(app.window, words(), -120 * 40);
+        QTRY_VERIFY(y() > 0);
+        tall(whole);
+        QTRY_VERIFY(y() <= scroller()->property("contentHeight").toDouble() - scroller()->height() + 0.5);
+        show(whole);
+        scroll_checks::wheelAt(app.window, words(), -120);
+        QTRY_VERIFY(y() > 0);
+
+        // The thumb drags, and neither the node nor the canvas moves with it.
+        const QPointF stood = app.model.position("prompt");
+        const QPointF panned = app.pan();
+        const qreal from = y();
+        scroll_checks::dragThumb(app.window, scroll_checks::barOf(scroller()), -200);
+        QTRY_VERIFY(y() < from);
+        QCOMPARE(app.model.position("prompt"), stood);
+        QCOMPARE(app.pan(), panned);
+
+        // A double-click on the words opens the whole result, as before.
+        QTest::mouseDClick(app.window, Qt::LeftButton, {}, words());
+        QTRY_VERIFY(canvas_test::item(app.window->contentItem(), "textArea"));
+        QCOMPARE(canvas_test::item(app.window->contentItem(), "textArea")->property("text").toString(), whole);
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!canvas_test::item(app.window->contentItem(), "textArea"));
+        // A drag on the words moves the node, as before.
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 20);
+        app.drag(Qt::LeftButton, words(), words() + QPoint(60, 40));
+        QTRY_VERIFY(app.model.position("prompt") != stood);
+
+        // Over a lower card (a number field under the words) a press and a drag stay the words' node's, and the wheel still scrolls them.
+        const QRectF row = app.model.inputRowRect("all", "count");
+        const QRectF slot = role(NodeList::ThumbnailRect).toRectF().translated(app.model.position("prompt"));
+        app.model.select({"prompt"});
+        app.model.beginMove("prompt");
+        app.model.moveBy(row.center().x() - slot.center().x(), row.center().y() - slot.center().y());
+        app.model.endMove();
+        QTRY_VERIFY(app.model.cardUnderAt(row.center().x(), row.center().y()));
+        const QPointF over = app.model.position("prompt");
+        const qreal top = y();
+        const qreal unmoved = app.zoom();
+        scroll_checks::wheelAt(app.window, words(), 120);
+        QTRY_VERIFY(y() < top || top == 0);
+        scroll_checks::wheelAt(app.window, words(), -120);
+        QTRY_VERIFY(y() > 0);
+        QCOMPARE(app.zoom(), unmoved);
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 20);
+        app.drag(Qt::LeftButton, words(), words() + QPoint(40, 0));
+        QTRY_VERIFY(app.model.position("prompt") != over);
+        QCOMPARE(app.stored("all", "count"), QJsonValue(7));
+
+        // A new result starts at its top; one that fits has no bar, and the wheel over it zooms.
+        scroll_checks::wheelAt(app.window, words(), -120);
+        QTRY_VERIFY(y() > 0);
+        show(whole + "\nand a last line");
+        QTRY_COMPARE(y(), 0.0);
+        show("a cat");
+        QTRY_VERIFY(!scroller());
+        const qreal fitted = app.zoom();
+        scroll_checks::wheelAt(app.window, words(), -120);
+        QTRY_VERIFY(app.zoom() < fitted);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
     // FUGUE_SHOT_DIR=<folder> (#715 slice 5): a text result's window, read-only. Picture only.

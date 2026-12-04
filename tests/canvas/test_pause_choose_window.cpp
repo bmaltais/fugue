@@ -15,8 +15,10 @@
 
 #include <memory>
 
+#include "../scroll_checks.h"
 #include "../test_home_guard.h"
 #include "../test_paths.h"
+#include "../window_grab.h"
 #include "canvas_app.h"
 #include "engine/fake_provider.h"
 #include "engine/media.h"
@@ -101,7 +103,7 @@ struct RunApp {
     std::unique_ptr<RunService> service;
     std::unique_ptr<CanvasRuns> runs;
 
-    RunApp(const QByteArray &graph, const QList<QJsonObject> &pictures) : app(load(graph)) {
+    RunApp(const QByteArray &graph, const QList<QJsonObject> &pictures, const canvas_test::Look &look = {}) : app(load(graph), {}, look) {
         RunSetup setup;
         addManyPicturesType(app.registry);
         addSeededPictureType(app.registry);
@@ -190,6 +192,23 @@ const QByteArray kGraph = R"({
   }},
   "layout": {"nodes": {"many": {"pos": [0, 0]}, "choose": {"pos": [300, 0], "size": [320, 0]}, "rz": {"pos": [700, 0], "picture": "show"}, "show": {"pos": [1000, 0]}}}
 })";
+
+// A long text held by a Pause, as a text model's answer is when you are asked to check it.
+QByteArray promptPause() {
+    QStringList lines;
+    for (int i = 1; i <= 30; ++i)
+        lines << QString("%1. a red fox in the snow at dawn").arg(i);
+    return QStringLiteral(R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "words": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "%1"}},
+    "check": {"type": "fugue/pause", "version": "1.0.0", "inputs": {"value": {"from": "words.text"}}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "words.text"}}}
+  }},
+  "layout": {"nodes": {"words": {"pos": [0, 0]}, "check": {"pos": [300, 0], "title": "Check the prompt"}, "show": {"pos": [600, 0]}},
+             "view": {"center": [420, 200], "zoom": 1}}
+})").arg(lines.join("\\n")).toUtf8();
+}
 
 } // namespace
 
@@ -433,6 +452,67 @@ private slots:
         strip->forceActiveFocus();
         QTest::keyClick(r.app.window, Qt::Key_Space);
         QTRY_COMPARE(r.pickedOf("choose"), (QStringList{}));
+    }
+
+    // The text a Pause holds scrolls in the node when it does not fit, waiting for you and after Continue: the slot is the placeholder's
+    // size before the run, and the wheel over the words scrolls them, not the canvas.
+    void aHeldTextTooLongForItsSlotScrollsInTheNode() {
+        RunApp r(promptPause(), {});
+        QVERIFY(r.app.open());
+        QCOMPARE(r.role("check", NodeList::ThumbnailText).toString(), QStringLiteral("No result yet"));
+        const QSizeF placeholder = r.role("check", NodeList::ThumbnailRect).toRectF().size();
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(r.state("check"), QStringLiteral("waiting"));
+        QCOMPARE(r.role("check", NodeList::ThumbnailRect).toRectF().size(), placeholder);
+
+        const auto scroller = [&] { return item(item(r.app.window->contentItem(), "node-check"), "textScroller"); };
+        QTRY_VERIFY(scroller() && scroll_checks::barOf(scroller()) && scroll_checks::barOf(scroller())->isVisible());
+        QVERIFY(item(item(r.app.window->contentItem(), "node-show"), "textScroller")); // a Preview of the same text, too
+        const auto y = [&] { return scroller()->property("contentY").toDouble(); };
+        const qreal zoom = r.app.zoom();
+        scroll_checks::wheelAt(r.app.window, scroll_checks::centerOf(scroller()), -120);
+        QTRY_VERIFY(y() > 0);
+        QCOMPARE(r.app.zoom(), zoom);
+
+        QVERIFY(!r.runs->continueNode("check").isEmpty());
+        QTRY_COMPARE(finished.size(), 2);
+        QTRY_COMPARE(r.state("check"), QStringLiteral("cached"));
+        QCOMPARE(r.role("check", NodeList::ThumbnailRect).toRectF().size(), placeholder);
+        QTRY_VERIFY(scroller() && scroll_checks::barOf(scroller())->isVisible());
+        scroll_checks::wheelAt(r.app.window, scroll_checks::centerOf(scroller()), -120);
+        QTRY_VERIFY(y() > 0);
+        QCOMPARE(r.app.zoom(), zoom);
+        QTest::mouseDClick(r.app.window, Qt::LeftButton, {}, scroll_checks::centerOf(scroller()));
+        QTRY_VERIFY(item(r.app.window->contentItem(), "textArea"));
+        QVERIFY(item(r.app.window->contentItem(), "textArea")->property("text").toString().endsWith("30. a red fox in the snow at dawn"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // FUGUE_SHOT_DIR=<folder>: a Pause holding a long text, waiting, dark and light. Pictures only.
+    void aHeldTextLook() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
+        QDir().mkpath(out);
+        for (const char *theme : {"catppuccin", "catppuccin-latte"}) {
+            RunApp r(promptPause(), {}, canvas_test::Look{theme, 8, "compact"});
+            QVERIFY(r.app.open());
+            r.app.window->resize(1000, 700);
+            QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+            r.app.key(Qt::Key_Return, Qt::ControlModifier);
+            QTRY_COMPARE(finished.size(), 1);
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(r.app.window).save(QString("%1/pause-%2.png").arg(out, theme)));
+            QQuickItem *scroller = item(item(r.app.window->contentItem(), "node-check"), "textScroller");
+            if (!scroller)
+                continue;
+            scroll_checks::wheelAt(r.app.window, scroll_checks::centerOf(scroller), -240);
+            QTest::mouseMove(r.app.window, scroll_checks::centerOf(scroll_checks::barOf(scroller)));
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(r.app.window).save(QString("%1/pause-%2-scrolled.png").arg(out, theme)));
+        }
     }
 };
 
