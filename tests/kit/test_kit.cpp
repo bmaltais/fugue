@@ -670,6 +670,41 @@ Window { width: 400; height: 300; visible: true
 
     // A popup is no child of the item that declares it but of the window's overlay, outside the window's mirrored root: right to left
     // its content mirrors only because KitOverlayMirror (one per window) mirrors the overlay. Open before and after the language changes.
+    // The window's button takes Enter and Space with no Ctrl, Alt or Meta; another chord goes on to what is around it.
+    void aViewButtonLeavesChordsAlone() {
+        Shell shell(dir.filePath("viewButton"), "tokyo-night");
+        QQuickWindow *window = show(shell, R"(import QtQuick
+import Fugue
+import "qrc:/canvas"
+Window { width: 200; height: 100; visible: true
+    required property CanvasLook look
+    property int taps: 0
+    property int passed: 0
+    Item { Keys.onPressed: event => { if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].indexOf(event.key) >= 0) ++window.passed }
+        ViewButton { objectName: "button"; look: window.look; text: "Go"; onTapped: ++window.taps } }
+    id: window })",
+                                    QUrl("qrc:/test_kit_view_button.qml"), {{"look", QVariant::fromValue(shell.theme.look())}});
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *button = window->findChild<QQuickItem *>("button");
+        QVERIFY(button);
+        button->forceActiveFocus();
+        QTRY_VERIFY(button->hasActiveFocus());
+        const Qt::Key keys[] = {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Space};
+        for (const Qt::Key key : keys)
+            for (const Qt::KeyboardModifier chord : {Qt::ControlModifier, Qt::AltModifier, Qt::MetaModifier})
+                QTest::keyClick(window, key, chord);
+        QCOMPARE(window->property("taps").toInt(), 0);
+        QCOMPARE(window->property("passed").toInt(), 9);
+        for (const Qt::Key key : keys)
+            QTest::keyClick(window, key);
+        QTest::keyClick(window, Qt::Key_Space, Qt::ShiftModifier);
+        QTest::keyClick(window, Qt::Key_Enter, Qt::KeypadModifier);
+        QCOMPARE(window->property("taps").toInt(), 5);
+        QCOMPARE(window->property("passed").toInt(), 9);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete window;
+    }
+
     void aPopupMirrorsRightToLeftWithTheWindow() {
         Shell shell(dir.filePath("popupMirror"), "tokyo-night");
         QQuickWindow *window = show(shell, R"(import QtQuick
