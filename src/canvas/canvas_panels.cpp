@@ -2,6 +2,8 @@
 // and writes it back; every other entry stays as the file had it.
 
 #include "canvas/canvas_model.h"
+#include "engine/groups.h"
+#include "engine/registry.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -206,8 +208,57 @@ void CanvasModel::removePanelItem(const QString &panel, int section, int item) {
     });
 }
 
+bool CanvasModel::canShowResult(const QString &node) const {
+    if (!m_registry || rowOf(node) < 0)
+        return false;
+    const Node &found = m_document.graph.nodes.value(node);
+    if (const NodeType *type = m_registry->nodeTypeFor(found.type, found.version.major))
+        return hasPictureSlot(*type);
+    if (!isGroup(node))
+        return false;
+    // A group's card shows its first image output, or the file of a Load node on its face (CanvasRuns::readNodes).
+    const NodeType face = groupFace(m_document, *m_registry, found.type);
+    return isInputNode(face) || std::any_of(face.outputs.cbegin(), face.outputs.cend(), [](const OutputSpec &output) {
+               return output.type.type.id == QLatin1String("image") && !output.type.list;
+           });
+}
+
+QVariantMap CanvasModel::resultPreview(const QString &node) const {
+    const RunInfo run = m_run.value(node);
+    // Only a picture has a size: the blank slot under a text or a placeholder has none (CanvasRuns::show).
+    const bool picture = !run.thumbnailSize.isEmpty() && run.thumbnailText.isEmpty();
+    // At half strength a text is a placeholder's words, unless a result is behind it (the last run's while the node runs again).
+    const bool text = !run.thumbnailText.isEmpty() && (!run.thumbnailDim || resultText(node).value(QStringLiteral("has")).toBool());
+    const QString kind = !run.media.isEmpty()     ? QStringLiteral("media")
+                         : picture                ? QStringLiteral("picture")
+                         : text                   ? QStringLiteral("text")
+                         : !run.viewport.isEmpty() ? QStringLiteral("viewport")
+                         : run.thumbnail.isEmpty() && !showsPicture(node) ? QStringLiteral("hidden")
+                                                                          : QStringLiteral("empty");
+    // As a double-click on the card (CanvasGesture::doubleClick); a player opens its large view, as its expand button does.
+    const QString viewer = isCompare(node) && run.compare.value(QStringLiteral("a")).isValid() ? QStringLiteral("compare")
+                           : kind == QLatin1String("picture")                                  ? pictureViewer(node)
+                           : kind == QLatin1String("media")                                    ? kind
+                           : textResultOpens(node)                                             ? QStringLiteral("text")
+                                                                                               : QString();
+    return {{"kind", kind},
+            {"state", run.state},
+            {"progress", run.progress},
+            {"thumbnail", run.thumbnail},
+            {"aspect", run.thumbnail.isEmpty() ? 0 : run.thumbnailAspect},
+            {"info", run.thumbnailInfo},
+            {"file", run.thumbnailFile},
+            {"text", run.thumbnailText},
+            {"dim", run.thumbnailDim},
+            {"crop", run.thumbnailCrop},
+            {"framed", run.thumbnailCrop.width() > 0 || (picture && isCrop(node))},
+            {"viewer", viewer},
+            {"items", run.items},
+            {"item", item(node)}};
+}
+
 QString CanvasModel::addPanelWith(qreal x, qreal y, const QString &node, const QString &input) {
-    if (!findPort(node, input, false))
+    if (input.isEmpty() ? rowOf(node) < 0 : !findPort(node, input, false))
         return {};
     beginEdit();
     const QString id = addPanel(x, y);

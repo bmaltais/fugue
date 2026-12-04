@@ -223,6 +223,32 @@ private slots:
         QVERIFY(f.panel(id).isEmpty());
     }
 
+    // A result is a panel item as an input is. It is offered where the card has a slot: here a group with an image output, not one
+    // that makes a text, and never a Text node.
+    void aResultIsOfferedWhereTheCardHasASlotForOne() {
+        Fixture f;
+        f.canvas.setDocument(load(R"({"fugue": 1,
+  "groups": {
+    "local/draws": {"version": "1.0.0", "name": "Draws", "inputs": [], "outputs": [{"name": "image", "from": "inner.image"}],
+                    "nodes": {"inner": {"type": "fugue/generate-image", "version": "1.0.0"}}},
+    "local/says": {"version": "1.0.0", "name": "Says", "inputs": [], "outputs": [{"name": "text", "from": "inner.text"}],
+                   "nodes": {"inner": {"type": "fugue/text", "version": "1.0.0"}}}
+  },
+  "graph": {"nodes": {"draws": {"type": "local/draws", "version": "1.0.0"}, "says": {"type": "local/says", "version": "1.0.0"},
+                      "show": {"type": "fugue/preview", "version": "1.0.0"}, "text": {"type": "fugue/text", "version": "1.0.0"}}}})"));
+        QVERIFY(f.canvas.canShowResult("show"));
+        QVERIFY(f.canvas.canShowResult("draws"));
+        QVERIFY(!f.canvas.canShowResult("says"));
+        QVERIFY(!f.canvas.canShowResult("text"));
+        QVERIFY(!f.canvas.canShowResult("gone"));
+
+        const QString id = f.canvas.addPanelWith(0, 0, "show", "");
+        QCOMPARE(f.items(id, 0).value(0).toMap().value("input").toString(), QString());
+        QVERIFY(f.canvas.addPanelWith(0, 0, "gone", "").isEmpty());
+        f.canvas.undoStack()->undo();
+        QVERIFY(f.panel(id).isEmpty());
+    }
+
     void aWholeMoveIsOneUndoStep() {
         Fixture f;
         QSignalSpy changed(&f.canvas, &CanvasModel::panelsChanged);

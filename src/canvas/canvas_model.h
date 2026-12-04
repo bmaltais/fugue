@@ -925,12 +925,24 @@ public:
     // The world point (x, y) lies on the node's picture (a result or a file's image), not on a text
     // standing in its place: where a double click opens the large view.
     Q_INVOKABLE bool pictureAt(const QString &node, qreal x, qreal y) const;
+    // The window that double click opens: "crop", "paint", "mask" or "image" (the large view).
+    QString pictureViewer(const QString &node) const;
     // The world point (x, y) lies on the node's text result, the excerpt that stands in the picture's place (#715): where a double
     // click opens the text window on the whole result. Not on a placeholder ("No result yet"), a number or a video's player.
     Q_INVOKABLE bool textResultAt(const QString &node, qreal x, qreal y) const;
     // The whole text the node's last run made on its first text output, as the text window shows it: {has, output (its name),
     // label, text}; {has: false} before a run.
     Q_INVOKABLE QVariantMap resultText(const QString &node) const;
+    // The world point (x, y) lies on the slot of the node's result, a placeholder too: a right-click there offers Add to panel.
+    Q_INVOKABLE bool resultSlotAt(const QString &node, qreal x, qreal y) const;
+    // The node's card has a slot for a result, so a control panel can show it (4.5.2): a sink, a node with an image, video or
+    // audio output, a Load node, or a group with an image output or such a Load node on its face.
+    Q_INVOKABLE bool canShowResult(const QString &node) const;
+    // What the node card's slot shows (setRunState), for a control panel's result item: {kind: "picture", "text", "media",
+    // "viewport" (a 3D view with no picture), "hidden" (the node's picture is off) or "empty", state, progress, thumbnail, aspect,
+    // info, file, text (a text result's excerpt, or an empty slot's words), dim, crop, framed (a CropThumbnail), viewer (what a
+    // double-click opens, empty for nothing), items, item}. It changes with the node's roles (NodeList's dataChanged).
+    Q_INVOKABLE QVariantMap resultPreview(const QString &node) const;
     // The node whose output feeds the node's input, or empty (a literal, nothing, or a missing node).
     Q_INVOKABLE QString linkedFrom(const QString &node, const QString &input) const;
     // The seam for #49 (node size): the pixel size of the node's last image (setRunState's
@@ -939,8 +951,8 @@ public:
     Q_INVOKABLE QSizeF previewSize(const QString &node) const;
     // setRunState's `thumbnailCrop` (the ThumbnailCrop role), for the large view.
     Q_INVOKABLE QRectF previewCrop(const QString &node) const;
-    // The node card made its rows (it came into view at a readable zoom): rowsMade(node) tells
-    // whoever makes previews only for those (CanvasRuns, the image of a Load Image's file).
+    // The node card made its rows (it came into view at a readable zoom), or a control panel shows the node's result:
+    // rowsMade(node) tells whoever makes previews only for those (CanvasRuns, the image of a Load Image's file).
     Q_INVOKABLE void noteRowsMade(const QString &node) { emit rowsMade(node); }
 
     // --- clipboard ---
@@ -1424,6 +1436,8 @@ private:
     QVariantList portMaps(const NodeRow &row, bool outputs) const;
     QVariantMap portMap(const NodeRow &row, const Port &port) const;
     const Port *findPort(const QString &node, const QString &port, bool output) const;
+    // The node's slot holds a text result the text window can show whole (textResultAt, resultPreview).
+    bool textResultOpens(const QString &node) const;
     // The one place an item's state is decided.
     fugue::PanelItemStatus panelItemStatus(const fugue::PanelItem &item) const;
     // Applies `edit` to the panel `id` as one undo step named `text`; false, and nothing done, when there is no such panel or

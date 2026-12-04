@@ -425,11 +425,7 @@ void CanvasGesture::doubleClick(const QPointF &screen, const QPointF &world, int
             return;
         }
         if (m_canvas->pictureAt(hit, world.x(), world.y())) {
-            const QString kind = m_canvas->isCrop(hit)                                                ? QStringLiteral("crop")
-                               : !m_canvas->paintInput(hit).isEmpty()                              ? QStringLiteral("paint")
-                               : m_canvas->maskState(hit).value(QStringLiteral("over")).toBool() ? QStringLiteral("mask")
-                                                                                                     : QStringLiteral("image");
-            emit viewerRequested(kind, hit);
+            emit viewerRequested(m_canvas->pictureViewer(hit), hit);
             return;
         }
         // On a text result's excerpt: the text window, read-only, on the whole result (#715).
