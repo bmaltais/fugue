@@ -98,8 +98,10 @@ Rectangle {
     readonly property var canvasRow: kind === "canvas" && canvasId !== "" && edits.canvasesRevision >= 0
                                      ? edits.canvasRow(canvasId) : ({})
     readonly property bool canvasMissing: kind === "canvas" && canvasId !== "" && !linked && canvasRow.id === undefined
-    // The value shown is cut short (the node is narrow): the row's tooltip says it whole (CanvasNode.qml).
-    readonly property bool valueCut: valueLabel.visible && valueLabel.truncated
+    // A file's row shows its name, not the folders before it: at the default width a path leaves no room for either.
+    readonly property bool nameOnly: kind === "file" && !linked && valueText.indexOf("/") >= 0
+    // The value shown is cut short (the node is narrow, or only a file's name): the row's tooltip says it whole (CanvasNode.qml).
+    readonly property bool valueCut: valueLabel.visible && (valueLabel.truncated || nameOnly)
     // What an empty optional model picker says: a provider's model is "any ready" one, but a model part (Load Models' CLIP-L,
     // Checkpoint, an optional text encoder or VAE) left empty is just not used.
     readonly property string emptyModelText: ["fugue/diffusion-model", "fugue/text-encoder", "fugue/clip-vision", "fugue/vae", "fugue/lora", "fugue/model"]
@@ -197,7 +199,7 @@ Rectangle {
         height: root.tall ? root.height - y - Math.round(1.5 * root.look.unit) : root.height
         verticalAlignment: root.tall ? Text.AlignTop : Text.AlignVCenter
         horizontalAlignment: root.tall ? Text.AlignLeft : Text.AlignRight
-        text: root.valueText
+        text: root.nameOnly ? root.valueText.slice(root.valueText.lastIndexOf("/") + 1) : root.valueText
         wrapMode: root.tall ? Text.Wrap : Text.NoWrap
         maximumLineCount: root.tall ? Math.max(1, Math.floor(height / 16)) : 1
         lineHeightMode: root.tall ? Text.FixedHeight : Text.ProportionalHeight

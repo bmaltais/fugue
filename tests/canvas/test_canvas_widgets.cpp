@@ -1906,6 +1906,10 @@ private slots:
             QTRY_VERIFY(cut->property("truncated").toBool());
             QCOMPARE(cut->property("elide").toInt(), int(Qt::ElideMiddle));
         }
+        // A file's row shows the name alone, and still counts as cut, so the row's tooltip gives the path.
+        QQuickItem *file = app.widget("picture", "file");
+        QVERIFY(canvas_test::item(file, "widgetValue")->property("text").toString().startsWith(QStringLiteral("pasted-")));
+        QVERIFY(file->property("valueCut").toBool());
     }
 
     void aLinkedInputShowsItsSourceAndTakesNoTyping() {
