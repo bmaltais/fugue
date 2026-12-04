@@ -87,7 +87,7 @@ Item {
     Component {
         id: scrollComponent
         // Not interactive: a press and a drag on the words are the node's, a double-click opens the whole text (canvas_gesture). The
-        // wheel and the thumb scroll it, by the bar.
+        // thumb scrolls it, and the wheel by way of the canvas (FugueCanvas.scrollText).
         Flickable {
             id: view
             objectName: "textScroller"
@@ -102,7 +102,7 @@ Item {
             ScrollBar.vertical: FugueScrollBar {
                 id: bar
                 look: thumb.look
-                wheelModifiers: Qt.NoModifier // Ctrl+wheel zooms the canvas
+                ownWheel: false
             }
             Text {
                 id: body
