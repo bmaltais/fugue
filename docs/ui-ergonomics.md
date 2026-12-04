@@ -118,6 +118,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 Control panels show results (slice 3; owner asked for results in the panel; the details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `src/canvas/ControlPanelResult.qml`, `ControlPanelItem.qml` (Open), `src/menu/ContextMenu.qml` (Add to panel on a result), `FugueCanvas.qml` (`openViewer`, shared with the card's double-click).
+- Old: a result item said "Results are not shown here yet.", and no menu made one.
+- New: the item mirrors the card's slot: picture, text, player bar, list strip, or words in an outlined box. Open, a double-click and Enter open what the card's double-click opens. Right-click on a node's result offers Add to panel; the node menu's Add to panel has a Result row. Blender's counterpart is an Image Editor kept beside the node editor, one image at a time; Fugue's gathers several results beside their settings (one up: no area to give away, and the states say what is happening).
+- Why: building a workflow is changing a value and looking at what comes out, often far apart on the graph.
+- Rules met: Floor (Open and the strip's cells are 24px; the picture is its own target), Primary (none), Gaps (Open, Go to the node, then 8px, Remove), Calm at rest (Open shows with the item's other buttons on hover or focus), Keys (Enter, Space, Left, Right on the result; the text window gives the keys back to it), Learned place (the card's double-click, strip and scroll bar), Right-to-left (not mirrored, as the panel).
+- Taken without the owner (each to confirm): the wheel scrolls a cut text with nothing selected, unlike a card, since a panel passes no wheel to the canvas (high); a picture is 48 to 240px high (medium); a node whose picture is hidden is still offered and its item says so, rather than making a picture the card does not show (medium); a video or sound is a bar that opens the large view, not a player in the panel (medium); a node with a text output but no slot on its card is not offered (medium); Open is not a Tab stop of its own, Enter on the result is its key (medium).
+
 ### 2026-12-04 Control panels on the canvas (slice 2: the box and its live inputs; owner asked for the panel; the details decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: `src/canvas/ControlPanel.qml`, `ControlPanelItem.qml`, `FugueCanvas.qml` (the panel layer and its hit tests), `src/menu/ContextMenu.qml` (Add to panel, the panel's menu), `menus.cpp`, `menu_commands.cpp` (`control-panel.*`).

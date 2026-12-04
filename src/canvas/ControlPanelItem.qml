@@ -6,7 +6,8 @@ import "widgets"
 
 // One item of a control panel (ControlPanel.qml): "node · input" with the jump to its node and the way off the panel, and under it
 // the node's own widget for that input (widgets/InputWidget.qml), live: a value set here is the node's, and a linked input reads
-// where its value comes from, as on the card. A toggle's switch sits on the label's line. A broken item says what is gone.
+// where its value comes from, as on the card. A toggle's switch sits on the label's line. A result item shows what the node
+// card shows (ControlPanelResult.qml). A broken item says what is gone.
 Item {
     id: root
 
@@ -24,6 +25,26 @@ Item {
     readonly property bool isResult: item.input === ""
     readonly property bool ok: item.status === "ok"
     readonly property bool live: ok && !isResult
+    // A result item's data, read again when the graph or a node's data changes, as the rest.
+    readonly property var preview: {
+        const changes = [model.widgets.graphRevision, values]
+        return isResult && ok ? model.resultPreview(item.node) : null
+    }
+    readonly property bool opens: preview !== null && preview.viewer !== ""
+    readonly property bool picture: preview !== null && preview.kind === "picture"
+    // The node whose result is shown, told to the canvas: a file's preview is made only for a node that was asked for, and a
+    // card off screen has not asked (CanvasModel::noteRowsMade). Asked again after the node list is made anew.
+    readonly property string shownResult: isResult && ok ? item.node : ""
+    function askPreview() {
+        if (shownResult !== "")
+            model.noteRowsMade(shownResult)
+    }
+    onShownResultChanged: askPreview()
+    Connections {
+        target: root.model.nodes
+        enabled: root.isResult
+        function onModelReset() { root.askPreview() }
+    }
 
     // The node's title and the input's port, read again when the graph or a node's data changes.
     readonly property var read: {
@@ -36,7 +57,11 @@ Item {
     // Kept over a moment when the port is not there (the node going), until the item is made again.
     property var port: ({})
     onReadChanged: if (read.port.name !== undefined) port = read.port
-    Component.onCompleted: if (read.port.name !== undefined) port = read.port
+    Component.onCompleted: {
+        if (read.port.name !== undefined)
+            port = read.port
+        askPreview()
+    }
 
     readonly property bool hasPort: port.name !== undefined
     readonly property bool toggle: live && hasPort && port.widgetType === "toggle" && !port.wired && port.setOnGroup !== true
@@ -50,8 +75,14 @@ Item {
                                     : item.status === "input_missing" ? qsTr("The node has no input “%1” any more.").arg(item.input)
                                     : ""
 
-    // The widget's focus stop, null when there is nothing to set.
-    readonly property Item control: live && hasPort && !port.wired && port.setOnGroup !== true && full ? stop : null
+    // The widget's focus stop, null when there is nothing to set; a result's is there whatever it holds, so the keys stay on it
+    // through a run.
+    readonly property Item control: full && (preview !== null || (live && hasPort && !port.wired && port.setOnGroup !== true)) ? stop : null
+    // Opens what a double click on the node's card would; `from` has the keys again after.
+    function openResult(from) {
+        if (opens)
+            canvasView.openViewer(preview.viewer, item.node, from)
+    }
     function widget() { return widgets.count > 0 ? widgets.itemAt(0) as InputWidget : null }
     // What Tab stops at here, in reading order.
     function stops() {
@@ -69,7 +100,7 @@ Item {
     Text {
         objectName: "controlPanelItemLabel"
         visible: root.full
-        width: (root.toggle ? slot.x : jumpButton.x) - root.u
+        width: (root.toggle ? slot.x : openButton.visible ? openButton.x : jumpButton.x) - root.u
         height: root.line
         verticalAlignment: Text.AlignVCenter
         horizontalAlignment: Text.AlignLeft
@@ -82,6 +113,22 @@ Item {
         ToolTip.visible: labelHover.hovered && (truncated || (root.hasPort && (root.port.description || "") !== ""))
         ToolTip.delay: root.look.tooltipDelay
         ToolTip.text: text + (root.hasPort && (root.port.description || "") !== "" ? "\n" + root.port.description : "")
+    }
+    // By the keys it is Enter on the result under it: no stop of its own.
+    ViewButton {
+        id: openButton
+        objectName: "controlPanelOpen"
+        activeFocusOnTab: false
+        visible: root.full && root.opens
+        opacity: root.aimed ? 1 : 0
+        x: root.width - 3 * root.line - 3 * root.u
+        width: root.line
+        look: root.look
+        glyph: "maximize-2"
+        tip: qsTr("Open")
+        compact: true
+        flat: true
+        onTapped: root.openResult(null)
     }
     ViewButton {
         id: jumpButton
@@ -124,9 +171,29 @@ Item {
         x: root.toggle ? root.width - 2 * root.line - 4 * root.u - width : 0
         y: root.toggle ? 0 : root.line
         width: root.toggle ? 32 : root.width
-        height: root.toggle ? root.line : root.tall ? 19 * root.u : root.problem !== "" ? Math.max(root.line, problemText.implicitHeight + 2 * root.u) : root.line
+        height: root.toggle ? root.line : root.tall ? 19 * root.u : root.problem !== "" ? Math.max(root.line, problemText.implicitHeight + 2 * root.u)
+              : result.item ? (result.item as ControlPanelResult).implicitHeight : root.line
         z: root.widget()?.editingText ? 1 : 0
 
+        Loader {
+            id: result
+            active: root.preview !== null
+            visible: root.full || root.picture
+            width: slot.width
+            sourceComponent: ControlPanelResult {
+                canvasView: root.canvasView
+                nodeId: root.item.node
+                // Held over the moment the item stops being a result's (the node going), until this is unloaded.
+                preview: root.preview ?? root.model.resultPreview("")
+                full: root.full
+                onPressed: (from, x, y, button) => {
+                    root.panelRoot.take()
+                    if (button === Qt.RightButton)
+                        root.panelRoot.openMenu(-1, from, x, y, false)
+                }
+                onActivated: root.openResult(null)
+            }
+        }
         Repeater {
             id: widgets
             model: root.face !== "" && root.live ? [root.face] : []
@@ -174,7 +241,21 @@ Item {
             objectName: "controlPanelStop"
             anchors.fill: parent
             enabled: root.control !== null
+            // A result: Enter or Space opens it, Left and Right step through a list's items.
+            function resultKey(key) {
+                if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space)
+                    root.openResult(stop)
+                else if (root.preview.items.length >= 2 && (key === Qt.Key_Left || key === Qt.Key_Right))
+                    root.model.setItem(root.item.node, root.preview.item + (key === Qt.Key_Right ? 1 : -1))
+                else
+                    return false
+                return true
+            }
             Keys.onPressed: event => {
+                if (root.preview !== null && activeFocus) {
+                    event.accepted = resultKey(event.key)
+                    return
+                }
                 const widget = root.widget()
                 if (!widget || !activeFocus)
                     return
@@ -209,16 +290,17 @@ Item {
                 border.color: root.look.accent
             }
         }
-        // A result is not drawn yet (pictures and text come next); a broken item says what is missing.
+        // A broken item says what is missing.
         Rectangle {
             objectName: "controlPanelNote"
-            visible: root.full && (root.problem !== "" || root.isResult)
+            visible: root.full && root.problem !== ""
             anchors.fill: parent
             radius: root.look.smallCorner
             color: root.look.well
+            border.width: 1
+            border.color: root.look.hairlineStrong
             Glyph {
                 id: warning
-                visible: root.problem !== ""
                 x: 2 * root.u
                 anchors.verticalCenter: parent.verticalCenter
                 look: root.look
@@ -229,21 +311,21 @@ Item {
             Text {
                 id: problemText
                 objectName: "controlPanelNoteText"
-                x: warning.visible ? warning.x + warning.width + 2 * root.u : 2 * root.u
+                x: warning.x + warning.width + 2 * root.u
                 width: parent.width - x - 2 * root.u
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
-                text: root.problem !== "" ? root.problem : qsTr("Results are not shown here yet.")
+                text: root.problem
                 textFormat: Text.PlainText
                 color: root.look.label
                 font.pixelSize: root.look.captionSize
             }
         }
     }
-    // Far out: a bar where the control is.
+    // Far out: a bar where the control is; a picture stays, as on a card.
     Rectangle {
-        visible: !root.full
+        visible: !root.full && !root.picture
         y: root.line
         width: root.width
         height: Math.max(root.line, root.height - root.line)

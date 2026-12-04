@@ -764,27 +764,33 @@ FocusScope {
         function onSearchRequested(at) { canvas.searchRequested(at.x, at.y) }
         function onContextMenuRequested(at) { canvas.contextMenuRequested(at.x, at.y) }
         // A double click on a picture: the viewer of its kind, when the node has a picture to show (#62, #73).
-        function onViewerRequested(kind, node) {
-            if (kind === "text") { // a text result's excerpt: the whole result, read-only, in the text window (#715)
-                canvas.model.endMove()
-                canvas.openTextResult(node)
-                return
-            }
-            if (kind !== "compare" && kind !== "paint" && !(App.runs && App.runs.imageFile(node) !== ""))
-                return
-            canvas.model.endMove()
-            if (kind === "compare")
-                canvas.openCompare(node)
-            else if (kind === "crop")
-                canvas.openCrop(node)
-            else if (kind === "paint")
-                canvas.openPaint(node) // Paint: its layers over the input picture, or a blank canvas
-            else if (kind === "mask")
-                canvas.openMask(node) // Paint Mask: its picture is the editor's; Load Image's is the large view
-            else
-                canvas.openImage(node)
-        }
+        function onViewerRequested(kind, node) { canvas.openViewer(kind, node, null) }
     }
+
+    // The viewer of a node's result, of the kind a double-click on it opens (CanvasModel::pictureViewer, resultPreview), from the
+    // card or from a control panel. `from`: what has the keys again when the text window closes (the large views, which are
+    // popups, give them back themselves).
+    function openViewer(kind, node, from) {
+        if (["compare", "paint", "text", "media"].indexOf(kind) < 0 && !(App.runs && App.runs.imageFile(node) !== ""))
+            return
+        model.endMove()
+        if (kind === "text") // a text result's excerpt: the whole result, read-only, in the text window (#715)
+            openTextResult(node)
+        else if (kind === "media")
+            openMedia(node)
+        else if (kind === "compare")
+            openCompare(node)
+        else if (kind === "crop")
+            openCrop(node)
+        else if (kind === "paint")
+            openPaint(node) // Paint: its layers over the input picture, or a blank canvas
+        else if (kind === "mask")
+            openMask(node) // Paint Mask: its picture is the editor's; Load Image's is the large view
+        else
+            openImage(node)
+        textReturn = kind === "text" ? from : null
+    }
+    property Item textReturn: null
 
     // The large view of a Compare Images node (#62): its viewer on the full files.
     function openCompare(node) {
@@ -852,7 +858,14 @@ FocusScope {
     property var textDialog: null
     Component {
         id: textDialogComponent
-        TextDialog { onClosed: if (canvas.visible) canvas.forceActiveFocus() }
+        TextDialog {
+            onClosed: {
+                const back = canvas.textReturn
+                canvas.textReturn = null
+                if (canvas.visible)
+                    (back && back.visible ? back : canvas).forceActiveFocus()
+            }
+        }
     }
     property var mediaDialog: null
     Component {

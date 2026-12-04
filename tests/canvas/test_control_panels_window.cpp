@@ -3,8 +3,10 @@
 //
 // FUGUE_SHOT_DIR=<folder> [FUGUE_SHOT_THEME=<omarchy theme>] [FUGUE_SHOT_TAG=<tag>] [FUGUE_SHOT_RTL=1] takes the pictures (skipped otherwise).
 
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QPainter>
 #include <QQuickStyle>
 #include <QUndoStack>
 #include <QtTest>
@@ -35,6 +37,61 @@ const char *board = R"({
                            {"node": "flip", "type": "fugue/not", "input": "value"}]}]}],
              "view": {"center": [380, 240], "zoom": 1}}
 })";
+
+// Two Previews and a number, and a panel that already shows the results of the Previews. The runs' part is played by
+// setRunState, the call CanvasRuns makes.
+const char *results = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {}},
+    "said": {"type": "fugue/preview", "version": "1.0.0", "inputs": {}},
+    "size": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 768}}
+  }},
+  "layout": {"nodes": {"show": {"pos": [0, 0], "title": "Picture"}, "said": {"pos": [0, 420], "title": "Answer"},
+                       "size": {"pos": [260, 420], "title": "Size"}},
+             "panels": [{"id": "p1", "title": "Results", "pos": [420, 0], "sections": [{"items": [
+                           {"node": "show", "type": "fugue/preview"}, {"node": "said", "type": "fugue/preview"}]}]}],
+             "view": {"center": [380, 300], "zoom": 1}}
+})";
+
+// A made-up photograph, written to `folder`.
+QString scene(const QString &folder, const QString &name = "scene.png", int hue = 210) {
+    QImage picture(640, 420, QImage::Format_RGB32);
+    QPainter painter(&picture);
+    QLinearGradient sky(0, 0, 0, 420);
+    sky.setColorAt(0, QColor::fromHsv(hue, 150, 200));
+    sky.setColorAt(1, QColor::fromHsv((hue + 180) % 360, 90, 245));
+    painter.fillRect(picture.rect(), sky);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(255, 236, 170));
+    painter.drawEllipse(QPoint(470, 120), 55, 55);
+    painter.setBrush(QColor::fromHsv(hue, 110, 90));
+    painter.drawPolygon(QPolygon({QPoint(0, 420), QPoint(0, 300), QPoint(180, 170), QPoint(340, 320), QPoint(460, 250), QPoint(640, 360), QPoint(640, 420)}));
+    painter.end();
+    const QString path = folder + "/" + name;
+    picture.save(path);
+    return QUrl::fromLocalFile(path).toString();
+}
+const char *blank = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+QVariantMap pictureState(const QString &url, const QString &state = "done") {
+    return {{"state", state}, {"thumbnail", url}, {"thumbnailAspect", 420.0 / 640}, {"thumbnailSize", QSizeF(640, 420)},
+            {"thumbnailInfo", "640 × 420"}, {"thumbnailDim", state == "running"}, {"progress", state == "running" ? 0.4 : -1}};
+}
+QString longText() {
+    QStringList lines;
+    for (int i = 1; i <= 40; ++i)
+        lines << QStringLiteral("%1. A red fox crosses the frozen river at dawn.").arg(i);
+    return lines.join('\n');
+}
+QVariantMap textState(const QString &text) {
+    return {{"state", "done"}, {"thumbnail", blank}, {"thumbnailAspect", 0.5}, {"thumbnailText", text},
+            {"texts", QVariantMap{{"value", text}}}, {"textKey", "value"}};
+}
+// What CanvasRuns says of a Preview that has not run, and of one running for the first time.
+QVariantMap emptyState(bool running = false) {
+    return {{"state", running ? "running" : "stale"}, {"thumbnail", blank}, {"thumbnailAspect", 0.5},
+            {"thumbnailText", running ? "" : "No result yet"}, {"thumbnailDim", true}};
+}
 
 QQuickItem *panelItem(App &app, const QString &id = "p1") { return item(app.window->contentItem(), "controlPanel-" + id); }
 QQuickItem *entry(App &app, const QString &node, const QString &input) {
@@ -240,6 +297,239 @@ private slots:
             QTest::keyClick(app.window, c);
         app.key(Qt::Key_Return);
         QCOMPARE(panel(app, 1).value("title").toString(), QString("Knobs"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    void aResultItemShowsWhatTheCardShows() {
+        App app(load(results));
+        QVERIFY(app.open());
+        QQuickItem *show = entry(app, "show", "result");
+        QVERIFY(show);
+        const auto note = [&] {
+            QQuickItem *words = item(show, "controlPanelResultNote");
+            return words && words->isVisible() ? words->property("text").toString() : QString();
+        };
+        app.model.setRunState("show", emptyState());
+        QTRY_COMPARE(note(), QString("No result yet"));
+        app.model.setRunState("show", emptyState(true));
+        QTRY_COMPARE(note(), QString("Running…"));
+        const qreal slot = show->height(); // the card keeps the slot through a run
+
+        const QString url = scene(app.dir.path());
+        app.model.setRunState("show", pictureState(url));
+        QQuickItem *thumbnail = nullptr;
+        QTRY_VERIFY((thumbnail = item(show, "controlPanelThumbnail")) != nullptr);
+        QCOMPARE(thumbnail->property("source").toUrl(), QUrl(url));
+        QCOMPARE(thumbnail->height(), qRound(thumbnail->width() * 420.0 / 640)); // its aspect kept
+        QCOMPARE(note(), QString());
+        QVERIFY(show->height() != slot);
+        const qreal shown = show->height();
+
+        app.model.setRunState("show", pictureState(url, "running"));
+        QTRY_VERIFY(item(show, "controlPanelProgress")->isVisible());
+        QCOMPARE(item(show, "controlPanelThumbnail")->property("source").toUrl(), QUrl(url));
+        QCOMPARE(show->height(), shown);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    void aTextResultScrollsUnderTheWheelAndOpensWhole() {
+        App app(load(results));
+        QVERIFY(app.open());
+        const QString text = longText();
+        app.model.setRunState("said", textState(text));
+        QQuickItem *said = entry(app, "said", "result");
+        QQuickItem *scroller = nullptr;
+        QTRY_VERIFY((scroller = item(said, "textScroller")) != nullptr);
+        QTRY_VERIFY(scroller->property("contentHeight").toReal() > scroller->height());
+
+        // Nothing is selected: over a panel the wheel reaches nothing else.
+        const QPointF pan = app.pan();
+        const qreal zoom = app.zoom();
+        const QPoint over = middle(scroller);
+        QWheelEvent wheel(over, app.window->mapToGlobal(over), {}, QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(app.window, &wheel);
+        QTRY_VERIFY(scroller->property("contentY").toReal() > 0);
+        QCOMPARE(app.pan(), pan);
+        QCOMPARE(app.zoom(), zoom);
+
+        const auto dialog = [&] { return app.window->findChild<QObject *>("textDialog"); };
+        const auto isOpen = [&] { return dialog() && dialog()->property("opened").toBool(); };
+        QTest::mouseDClick(app.window, Qt::LeftButton, {}, over);
+        QTRY_VERIFY(isOpen());
+        QCOMPARE(dialog()->property("nodeId").toString(), QString("said"));
+        app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!isOpen());
+
+        // By the keys: F6 lands on the first result, Tab goes on to the next item's, Enter opens it and Escape comes back to it.
+        app.canvas->forceActiveFocus();
+        app.key(Qt::Key_F6);
+        QQuickItem *stop = item(said, "controlPanelStop");
+        for (int i = 0; i < 8 && app.window->activeFocusItem() != stop; ++i)
+            app.key(Qt::Key_Tab);
+        QCOMPARE(app.window->activeFocusItem(), stop);
+        app.key(Qt::Key_Return);
+        QTRY_VERIFY(isOpen());
+        app.key(Qt::Key_Escape);
+        QTRY_COMPARE(app.window->activeFocusItem(), stop);
+        // A run takes nothing from under the keys.
+        app.model.setRunState("said", emptyState(true));
+        QTRY_VERIFY(item(said, "controlPanelResultNote")->isVisible());
+        QCOMPARE(app.window->activeFocusItem(), stop);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    void aResultIsAddedFromItsPictureAndFromTheNodesMenu() {
+        App app(load(results));
+        QVERIFY(app.open());
+        app.model.removePanelItem("p1", 0, 0);
+        QTRY_VERIFY(!entry(app, "show", "result"));
+        app.model.setRunState("show", pictureState(scene(app.dir.path())));
+        QQuickItem *card = item(app.window->contentItem(), "node-show");
+        QQuickItem *slot = nullptr;
+        QTRY_VERIFY((slot = item(card, "thumbnail")) != nullptr && slot->height() > 0);
+        click(app, middle(slot), Qt::RightButton);
+        QTRY_VERIFY(menuTexts(app).value(0) == "Add to panel");
+        QQuickItem *sub = nullptr;
+        QTRY_VERIFY((sub = menuRow(app, "subMenu-Add to panel")) != nullptr);
+        click(app, middle(sub));
+        QQuickItem *target = nullptr;
+        QTRY_VERIFY((target = menuRow(app, "menuItem-control-panel.add-input")) != nullptr && target->property("text").toString() == "Results");
+        click(app, middle(target));
+        QTRY_VERIFY(entry(app, "show", "result"));
+
+        // By the keys the node's menu has a Result row, for a node that can show one alone.
+        const auto rows = [&](const QString &node) {
+            app.canvas->forceActiveFocus();
+            app.model.select({node}, "replace");
+            app.key(Qt::Key_Menu);
+            QStringList texts;
+            QQuickItem *add = nullptr;
+            if (QTest::qWaitFor([&] { return !menuTexts(app).isEmpty(); }) && menuTexts(app).contains("Add to panel")) {
+                add = menuRow(app, "subMenu-Add to panel");
+                click(app, middle(add));
+                if (!QTest::qWaitFor([&] { return menuRow(app, "subMenu-Result") || menuRow(app, "subMenu-Value"); }))
+                    return texts;
+                for (const char *name : {"subMenu-Result", "subMenu-Value"})
+                    if (menuRow(app, name))
+                        texts << QString::fromLatin1(name).mid(8);
+            }
+            app.key(Qt::Key_Escape);
+            app.key(Qt::Key_Escape);
+            if (!QTest::qWaitFor([&] { return !app.window->findChild<QObject *>("contextMenuPopup")->property("visible").toBool(); }))
+                texts << "menu left open";
+            return texts;
+        };
+        QCOMPARE(rows("said"), QStringList{"Result"}); // a Preview has no value to set
+        QCOMPARE(rows("size"), QStringList{"Value"});  // a number shows no result
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // FUGUE_SHOT_DIR: result items, shown and in every state they can be in.
+    void resultPictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", "dark");
+        QByteArray graph(R"({"fugue": 1, "graph": {"nodes": {)");
+        const QStringList names{"Picture", "Answer", "Batch", "Video", "Waiting", "Running", "Again", "Failed", "Hidden", "Gone"};
+        QStringList nodes, places, shown, states;
+        for (int i = 0; i < names.size(); ++i) {
+            const QString id = names.at(i).toLower();
+            nodes << QStringLiteral(R"("%1": {"type": "fugue/preview", "version": "1.0.0", "inputs": {}})").arg(id);
+            places << QStringLiteral(R"("%1": {"pos": [%2, %3], "title": "%4"})").arg(id).arg(-900).arg(i * 260).arg(names.at(i));
+            (i < 4 ? shown : states) << QStringLiteral(R"({"node": "%1", "type": "fugue/preview"})").arg(id);
+        }
+        graph += nodes.join(',').toUtf8() + R"(}}, "layout": {"nodes": {)" + places.join(',').toUtf8()
+                 + R"(}, "panels": [{"id": "p1", "title": "Results", "pos": [0, 0], "sections": [{"title": "Shown", "items": [)"
+                 + shown.join(',').toUtf8() + R"(]}, {"title": "States", "items": [)" + states.join(',').toUtf8()
+                 + R"(]}]}], "view": {"center": [300, 330], "zoom": 1}}})";
+        App app(load(graph), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("catppuccin")), 12, "compact"});
+        QVERIFY(app.open());
+        app.window->resize(1280, 900);
+        app.canvas->setProperty("selectionToolbarShown", false);
+        const QString dir = app.dir.path();
+        app.model.setRunState("picture", pictureState(scene(dir)));
+        app.model.setRunState("answer", textState(longText()));
+        QVariantMap batch = pictureState(scene(dir, "second.png", 20));
+        batch.insert("items", QVariantList{QVariantMap{{"state", "done"}, {"thumbnail", scene(dir, "first.png", 120)}},
+                                           QVariantMap{{"state", "done"}, {"thumbnail", scene(dir, "second.png", 20)}},
+                                           QVariantMap{{"state", "running"}, {"thumbnail", ""}}});
+        app.model.setRunState("batch", batch);
+        app.model.setItem("batch", 1);
+        app.model.setRunState("video", {{"state", "done"}, {"thumbnail", blank}, {"thumbnailAspect", 0.25}, {"thumbnailText", "Video · 0:04"},
+                                        {"media", QVariantMap{{"type", "video"}, {"url", "file:///fox.webm"}, {"file", "fox_00001.webm"}}}});
+        app.model.setRunState("waiting", emptyState());
+        app.model.setRunState("running", emptyState(true));
+        app.model.setRunState("again", pictureState(scene(dir, "again.png", 280), "running"));
+        app.model.setRunState("failed", {{"state", "error"}, {"thumbnail", blank}, {"thumbnailAspect", 0.25},
+                                         {"thumbnailText", "No result yet"}, {"thumbnailDim", true}});
+        app.model.select({"hidden"}, "replace");
+        app.commands.run("node.picture-hide");
+        app.model.setRunState("hidden", {{"state", "done"}});
+        app.model.select({"gone"}, "replace");
+        app.model.deleteSelection();
+        app.model.selectNone();
+        app.model.requestFit();
+        QTest::qWait(200);
+        QMetaObject::invokeMethod(app.canvas, "zoomAt", Q_ARG(QVariant, 640), Q_ARG(QVariant, 400), Q_ARG(QVariant, 1.0 / app.zoom()));
+        app.model.setRunState("hidden", {{"state", "done"}});
+        QQuickItem *box = panelItem(app);
+        const auto centre = [&] {
+            const QPointF corner = box->mapToItem(app.canvas, QPointF(0, 0));
+            QMetaObject::invokeMethod(app.canvas, "panBy", Q_ARG(QVariant, qRound((app.canvas->width() - box->width() * app.zoom()) / 2 - corner.x())),
+                                      Q_ARG(QVariant, qRound(16 - corner.y())));
+        };
+        app.window->resize(1280, qRound(box->height()) + 120);
+        QTest::qWait(300);
+        centre();
+        QTest::mouseMove(app.window, middle(item(entry(app, "picture", "result"), "controlPanelResultBox")));
+        QTest::qWait(600);
+        QVERIFY(test_support::grab(app.window).save(out + "/results-" + tag + ".png"));
+        app.canvas->forceActiveFocus();
+        app.key(Qt::Key_F6);
+        for (int i = 0; i < 3; ++i)
+            app.key(Qt::Key_Tab); // the text result's box
+        QTest::qWait(300);
+        centre();
+        QTest::qWait(300);
+        QVERIFY(test_support::grab(app.window).save(out + "/results-keys-" + tag + ".png"));
+        app.key(Qt::Key_Escape);
+        // The menus: a right-click on a node's picture, and the node's menu by the keys.
+        const auto submenu = [&](const QString &name) {
+            QQuickItem *row = nullptr;
+            if (QTest::qWaitFor([&] { return (row = menuRow(app, name)) != nullptr; }, 2000))
+                click(app, middle(row));
+            QTest::qWait(300);
+        };
+        app.model.reveal("batch");
+        app.model.selectNone();
+        QTest::qWait(300);
+        QQuickItem *picture = item(item(app.window->contentItem(), "node-batch"), "thumbnail");
+        QVERIFY(picture);
+        click(app, middle(picture), Qt::RightButton);
+        submenu("subMenu-Add to panel");
+        QVERIFY(test_support::grab(app.window).save(out + "/results-menu-" + tag + ".png"));
+        app.key(Qt::Key_Escape);
+        app.key(Qt::Key_Escape);
+        app.canvas->forceActiveFocus();
+        app.model.select({"waiting"}, "replace");
+        app.model.reveal("waiting");
+        app.key(Qt::Key_Menu);
+        submenu("subMenu-Add to panel");
+        submenu("subMenu-Result");
+        QVERIFY(test_support::grab(app.window).save(out + "/results-menu-keys-" + tag + ".png"));
+        app.key(Qt::Key_Escape);
+        app.key(Qt::Key_Escape);
+        app.key(Qt::Key_Escape);
+        QMetaObject::invokeMethod(app.canvas, "zoomAt", Q_ARG(QVariant, 640), Q_ARG(QVariant, 400), Q_ARG(QVariant, 1.0 / app.zoom()));
+        app.model.reveal("gone");
+        app.model.requestFit();
+        app.model.selectNone();
+        QTest::qWait(300);
+        centre();
+        QMetaObject::invokeMethod(app.canvas, "zoomAt", Q_ARG(QVariant, 640), Q_ARG(QVariant, 200), Q_ARG(QVariant, 0.4 / app.zoom()));
+        QTest::qWait(500);
+        QVERIFY(test_support::grab(app.window).save(out + "/results-far-" + tag + ".png"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

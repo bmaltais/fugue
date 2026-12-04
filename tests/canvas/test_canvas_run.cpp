@@ -467,6 +467,20 @@ bool makeMedia(const QStringList &args) {
     return ffmpeg.waitForFinished(60000) && ffmpeg.exitCode() == 0;
 }
 
+// `graph` with a panel at `pos` showing the results of `nodes`.
+QByteArray withResultPanel(const QByteArray &graph, const QStringList &nodes, QPointF pos) {
+    QJsonObject document = QJsonDocument::fromJson(graph).object();
+    const QJsonObject all = document.value("graph").toObject().value("nodes").toObject();
+    QJsonArray items;
+    for (const QString &node : nodes)
+        items.append(QJsonObject{{"node", node}, {"type", all.value(node).toObject().value("type")}});
+    QJsonObject layout = document.value("layout").toObject();
+    layout.insert("panels", QJsonArray{QJsonObject{{"id", "p1"}, {"title", "Results"}, {"pos", QJsonArray{pos.x(), pos.y()}},
+                                                   {"sections", QJsonArray{QJsonObject{{"items", items}}}}}});
+    document.insert("layout", layout);
+    return QJsonDocument(document).toJson();
+}
+
 class TestCanvasRun : public QObject {
     Q_OBJECT
 
@@ -502,6 +516,60 @@ private slots:
         r.app.key(Qt::Key_Z, Qt::ControlModifier);
         QTRY_COMPARE(r.role("src", NodeList::Thumbnail).toString(), QString());
         QTRY_COMPARE(r.role("src", NodeList::Height).toReal(), height);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A control panel (4.5.2) shows a Load Image's file though its card was never in view: the preview is made for a node
+    // that was asked for, and the panel asks. Again after the node is deleted and brought back.
+    void aPanelShowsThePictureOfALoadImageOffScreen() {
+        QImage picture(64, 32, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        const QString file = pictures.filePath("far.png");
+        QVERIFY(picture.save(file));
+        const QByteArray graph = QStringLiteral(R"({"fugue": 1,
+  "graph": {"nodes": {"far": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {"file": "%1"}}}},
+  "layout": {"nodes": {"far": {"pos": [9000, 9000]}}, "view": {"center": [300, 300], "zoom": 1}}})").arg(file).toUtf8();
+        RunApp r(withResultPanel(graph, {"far"}, {200, 100}));
+        QVERIFY(r.app.open());
+        const auto shown = [&] {
+            QQuickItem *entry = item(r.app.window->contentItem(), "controlPanelItem-far-result");
+            return entry ? item(entry, "controlPanelThumbnail") : nullptr;
+        };
+        QTRY_VERIFY(shown() && shown()->property("source").toUrl().isLocalFile());
+        QCOMPARE(shown()->property("info").toString(), QStringLiteral("64 × 32"));
+        r.app.model.select({"far"});
+        r.app.model.deleteSelection();
+        QTRY_VERIFY(!shown());
+        r.app.model.undo();
+        QTRY_VERIFY(shown() && shown()->property("source").toUrl().isLocalFile());
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // And what a run makes, as the cards of the Previews do: a picture, which a double click opens large, and a number.
+    void aPanelShowsWhatARunMade() {
+        RunApp r(withResultPanel(sinksGraph(pictures.filePath("saved")), {"show", "show-size"}, {900, 0}));
+        QVERIFY(r.app.open());
+        r.app.window->resize(1600, 900);
+        QVERIFY(r.runOnce());
+        QQuickItem *content = r.app.window->contentItem();
+        QQuickItem *show = item(content, "controlPanelItem-show-result");
+        QQuickItem *size = item(content, "controlPanelItem-show-size-result");
+        QVERIFY(show && size);
+        QTRY_VERIFY(item(show, "controlPanelThumbnail"));
+        QCOMPARE(item(show, "controlPanelThumbnail")->property("source").toString(), r.role("show", NodeList::Thumbnail).toString());
+        QTRY_VERIFY(item(size, "controlPanelThumbnail"));
+        QCOMPARE(item(size, "controlPanelThumbnail")->property("text").toString(), QStringLiteral("768"));
+        QQuickItem *box = item(show, "controlPanelResultBox");
+        r.app.model.reveal("save");
+        QTest::qWait(100);
+        QMetaObject::invokeMethod(r.app.canvas, "showPanel",
+                                  Q_ARG(QVariant, QVariant::fromValue(item(content, "controlPanel-p1"))));
+        QTest::qWait(100);
+        QTest::mouseDClick(r.app.window, Qt::LeftButton, {}, box->mapToScene(QPointF(box->width() / 2, box->height() / 2)).toPoint());
+        QTRY_VERIFY(r.app.window->findChild<QObject *>("imageDialog")
+                    && r.app.window->findChild<QObject *>("imageDialog")->property("opened").toBool());
+        QCOMPARE(r.app.window->findChild<QObject *>("imageDialog")->property("nodeId").toString(), QStringLiteral("show"));
+        r.app.key(Qt::Key_Escape);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 

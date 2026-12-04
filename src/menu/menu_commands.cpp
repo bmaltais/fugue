@@ -183,7 +183,7 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "Next control panel"), {"F6"}, "canvas", "added"},
         {"control-panel.previous", QT_TRANSLATE_NOOP("Command", "Move the keys to the previous control panel and bring it into view"),
          QT_TRANSLATE_NOOP("Command", "Previous control panel"), {"Shift+F6"}, "canvas", "added"},
-        {"control-panel.add-input", QT_TRANSLATE_NOOP("Command", "Show a node's input in a control panel"),
+        {"control-panel.add-input", QT_TRANSLATE_NOOP("Command", "Show a node's input or result in a control panel"),
          QT_TRANSLATE_NOOP("Command", "Add to panel"), {}, "canvas", "added"},
         {"control-panel.rename", QT_TRANSLATE_NOOP("Command", "Rename the control panel"),
          QT_TRANSLATE_NOOP("Command", "Rename panel…"), {}, "canvas", "added"},

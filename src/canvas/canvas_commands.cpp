@@ -86,7 +86,7 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("control-panel.add", [model, &commands] { emit model->panelAddRequested(commands.target()); });
     commands.setHandler("control-panel.next", [model] { emit model->panelStepRequested(1); });
     commands.setHandler("control-panel.previous", [model] { emit model->panelStepRequested(-1); });
-    // `value` is the row picked: {input, panel, section}; no panel: a new one right of the node.
+    // `value` is the row picked: {input, panel, section}; no input: the node's result; no panel: a new one right of the node.
     commands.setHandler("control-panel.add-input", [model, &commands] {
         const QString node = commands.target().value("node").toString();
         const QVariantMap value = commands.target().value("value").toMap();

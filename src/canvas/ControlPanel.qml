@@ -364,7 +364,7 @@ Item {
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignLeft
                     wrapMode: Text.Wrap
-                    text: qsTr("Right-click an input on a node and choose Add to panel.")
+                    text: qsTr("Right-click an input or a result on a node and choose Add to panel.")
                     textFormat: Text.PlainText
                     color: root.look.label
                     font.pixelSize: root.look.captionSize

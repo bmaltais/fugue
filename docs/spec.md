@@ -1102,16 +1102,32 @@ more, or when the one has a title.
 
 - An input item is the node's own widget for that input, live: a value set there is the node's, one undo step. A linked input, or
   one set on a group, reads as it does on the card, read only. Each item names its node and input and offers **Go to the node** and
-  **Remove from panel**. A broken item says what is missing. A result item holds its place and shows no result yet.
-- Below the readable zoom (0.5) the controls are flat bars and the title grows as a Frame's does.
+  **Remove from panel**. A broken item says what is missing.
+- A result item shows what the node card's slot shows, live:
+  - **A picture** keeps its aspect, 48 to 240 px high at the default text size, with the card's size chip; a cropping Load Image and
+    a Crop dim what is cut. A Compare Images shows A.
+  - **A text** (the card's excerpt) scrolls with the wheel when it is cut, with nothing selected: over a panel the wheel reaches
+    nothing else.
+  - **A video or a sound** is a play glyph and its name; the large view plays it.
+  - **A list** shows the item the card has selected, with the card's strip under it. A click on a cell selects it on the card too.
+  - **Otherwise words in an outlined box**: "No result yet" (or the card's own words), "Running…", "The node failed." (a red edge),
+    "The node hides its picture." While the node runs the last result stays, at half strength, with a progress line under it.
+  - **Open** (the item's button, a double-click, or Enter on the result) opens what a double-click on the card opens: the large view,
+    the crop, mask, paint or compare window, the player, or the whole text in the text window.
+  - A Load Image's file shows whether or not its card was ever in view.
+  - Not in a panel: a painted mask over a picture, Compare's wipe, a 3D viewport, a text model's answer while it is written, and
+    Choose Images' pick and Continue.
+- Below the readable zoom (0.5) the controls are flat bars and the title grows as a Frame's does; a result picture stays.
 - Made by **Add control panel** (the canvas's menu, Add in the Graph's menus) and filled by **Add to panel** on a node's input row
-  (each panel, each section of one with several, or a new panel beside the node; a panel that has the input is off). By the keys, the
-  node's menu offers it beside Frame selection, with a row per input.
+  or on its result slot (each panel, each section of one with several, or a new panel beside the node; a panel that has the item
+  is off). By the keys, the node's menu offers it beside Frame selection, with a row for the result and one per input.
+- A result is offered for a node whose card has a slot for one: a sink (Preview, Save, Compare, Pause, Choose), a node with an
+  image, video or audio output, a Load node, or a group with an image output or a Load node on its face.
 - The panel's menu (right-click, the header's button, the Menu key): Rename panel (also a double-click on the header), Add section,
   Rename section (also a double-click on its title), Delete section (the last one stays), Delete panel.
 - Keys: F6 and Shift+F6 go to the next or previous panel and bring it into view; Tab and Shift+Tab walk its controls; Enter or Space
-  uses one, Alt+Down opens what its end opens, the arrows step a number or set a switch; Delete takes the item off the panel; Escape
-  goes back to the canvas.
+  uses one, Alt+Down opens what its end opens, the arrows step a number or set a switch; on a result, Enter or Space opens it and
+  Left and Right step through a list; Delete takes the item off the panel; Escape goes back to the canvas.
 
 ```json
 {"id": "p1", "title": "Controls", "color": "blue", "pos": [820, 0],

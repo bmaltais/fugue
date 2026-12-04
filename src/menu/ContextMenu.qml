@@ -85,8 +85,8 @@ Item {
     // A title in a menu row: a typed "&" is not an access key mark.
     function plain(title) { return title.replace(/&/g, "&&") }
     function sectionName(section, i) { return section.title !== "" ? plain(section.title) : qsTr("Section %1").arg(i + 1) }
-    // The "Add to panel" rows of one input of a node: each panel (each of its sections, when it has more than one), then a new one.
-    // A panel that already shows the input has its rows off.
+    // The "Add to panel" rows of one input of a node, or of its result (`input` empty): each panel (each of its sections, when
+    // it has more than one), then a new one. A panel that already shows it has its rows off.
     function panelRows(node, input) {
         const base = App.commands.menu("control-panel-input", {node: node})[0]
         const row = (label, panel, section, enabled) =>
@@ -105,17 +105,23 @@ Item {
         rows.push(row(qsTr("New panel"), "", 0, true))
         return rows
     }
-    // A node's menu with "Add to panel" in it: for the input row pointed at, on top, with the other rows that act on what is under
-    // the pointer; by the keys a row per input of the one node, beside Frame selection, so the menu's first rows stay where they are.
-    function withAddToPanel(items, node, input, byKey) {
-        if (input !== "")
+    // A node's menu with "Add to panel" in it: for the input row pointed at, or the result (`onResult`), on top, with the other
+    // rows that act on what is under the pointer; by the keys a row for the result and one per input of the one node, beside Frame
+    // selection, so the menu's first rows stay where they are.
+    function withAddToPanel(items, node, input, onResult, byKey) {
+        if (input !== "" || onResult)
             return [{title: qsTr("Add to panel"), items: panelRows(node, input)}, {separator: true}].concat(items)
-        const inputs = byKey && App.canvasModel.selection.length === 1 ? App.canvasModel.panelInputs(node) : []
+        const one = byKey && App.canvasModel.selection.length === 1
+        const rows = one ? App.canvasModel.panelInputs(node).map(i => ({title: plain(i.label), items: panelRows(node, i.input)})) : []
+        if (one && App.canvasModel.canShowResult(node)) {
+            if (rows.length > 0)
+                rows.unshift({separator: true})
+            rows.unshift({title: qsTr("Result"), items: panelRows(node, "")})
+        }
         const at = items.findIndex(row => row.command === "frame.make")
-        if (inputs.length === 0 || at < 0)
+        if (rows.length === 0 || at < 0)
             return items
-        const row = {title: qsTr("Add to panel"), items: inputs.map(i => ({title: plain(i.label), items: panelRows(node, i.input)}))}
-        return items.slice(0, at).concat([row], items.slice(at))
+        return items.slice(0, at).concat([{title: qsTr("Add to panel"), items: rows}], items.slice(at))
     }
 
     // Opens the menu for what is at the canvas point (px, py).
@@ -172,7 +178,8 @@ Item {
         let items = App.commands.menu(name !== "" ? name : kind, target)
         if (kind === "node") {
             const under = byKey ? ({}) : App.canvasModel.inputRowAt(w.x, w.y)
-            items = withAddToPanel(items, target.node, under.input ?? "", byKey)
+            const onResult = !byKey && App.canvasModel.resultSlotAt(target.node, w.x, w.y) && App.canvasModel.canShowResult(target.node)
+            items = withAddToPanel(items, target.node, under.input ?? "", onResult, byKey)
         }
         menu.items = items
         const p = canvas.mapToItem(root, px, py)
