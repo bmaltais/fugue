@@ -2758,10 +2758,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **The finished prompt is edited with the nodes Fugue has** (medium): Prompt Skill, a Text node and If/Else before a Pause. The App view shows the prompt in full as a result to copy, and "Use my edited prompt" takes the typed one. An editable Pause is the follow-up if copying proves clumsy.
 - Checked in a hidden session (dark and light): the node's chooser and its menu, the App view's Skill field, a run stopping at the Pause with the prompt shown. Not checked by a person.
 
-### 2026-12-04 What lies under a card takes no press from its resize corner (the agent decided; to confirm)
+### 2026-12-04 What lies under a card takes no pointer (the agent decided; to confirm)
 
-- Control: the node's resize corner and the canvas hit tests (`CanvasModel::nodeAt`, `portAt`, `resizeCornerAt`; the `z` of `canvasInput` in `src/canvas/FugueCanvas.qml`).
-- Old: where two nodes overlapped, the hit tests took the later node of the file, not the one drawn on top, and a port or a widget hidden under the top node took the press: its corner did not resize.
-- New: what is drawn on top wins (high): the last node selected or moved, still selected or not. A port is not found where it, or the pointer, is under another card. On a resize corner that covers another node the canvas takes the press, not a widget underneath (high).
+- Control: the node's resize corner, the controls on a card and the canvas hit tests (`CanvasModel::nodeAt`, `portAt`, `cardUnderAt`, `takesPointer`; the MouseArea over the nodes in `src/canvas/FugueCanvas.qml`).
+- Old: where two nodes overlapped, the hit tests took the later node of the file, not the one drawn on top, and a port or a widget hidden under the top node took the press.
+- New: what is drawn on top wins (high): the last node selected or moved, still selected or not. Where cards overlap, the press, the wheel and the cursor are the canvas's unless the top card has a control there of its own; its resize corner is the canvas's either way (high).
+- A port is not found where a card on top covers the port itself (edges that only touch do not), nor with the pointer on such a card's resize corner. A press a little past a port, onto a neighbour on top, still finds it (high).
 - Rules met: Floor and Primary (no new control).
+- Not covered: the hover help of a hidden row can still show.
 - Not checked by a person: a real pointer (window tests drive it offscreen).

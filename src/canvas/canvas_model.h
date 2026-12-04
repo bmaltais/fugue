@@ -84,6 +84,7 @@
 #include <QMap>
 #include <QObject>
 #include <QPointF>
+#include <QQuickItem>
 #include <QRectF>
 #include <QSizeF>
 #include <QSet>
@@ -572,6 +573,10 @@ public:
     // The port within `radius` of the point, nearest first: {node, port, output, x, y, shape}
     // (x and y: its center), or empty.
     Q_INVOKABLE QVariantMap portAt(qreal x, qreal y, qreal radius) const;
+    // Where cards overlap (FugueCanvas): whether a card lies under another at a point, and whether something of `item` (the
+    // card on top) takes a press at a point of the scene: a mouse area, a control, a tap handler.
+    Q_INVOKABLE bool cardUnderAt(qreal x, qreal y) const;
+    Q_INVOKABLE bool takesPointer(QQuickItem *item, const QPointF &scene) const;
     // The topmost node under the point, or empty.
     Q_INVOKABLE QString nodeAt(qreal x, qreal y) const;
     // Every node the rectangle touches, as ComfyUI's marquee selects.
@@ -979,8 +984,7 @@ public:
     // open node resizes it (#63): resizeCornerAt finds the node and corner ("nw", "ne",
     // "sw", "se") whose square of `size` world units, inside the node, holds the point, or
     // empty. A top or left corner moves the node too, so the opposite corner stays put. A
-    // resize, begin to end, is one undo step. `covering` is set where another card lies
-    // under the spot.
+    // resize, begin to end, is one undo step.
     Q_INVOKABLE QVariantMap resizeCornerAt(qreal x, qreal y, qreal size) const;
     Q_INVOKABLE void beginResize(const QString &node, const QString &corner = QStringLiteral("se"));
     Q_INVOKABLE void resizeBy(qreal dx, qreal dy); // the corner's travel since beginResize

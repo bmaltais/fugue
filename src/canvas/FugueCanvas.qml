@@ -108,6 +108,23 @@ FocusScope {
             return ({})
         return model.resizeCornerAt(w.x, w.y, Math.max(4 * model.unit, 12 / world.scale))
     }
+    // Whether the canvas takes the pointer at a point where a card lies over another (the cover over the nodes).
+    function covers(px, py) {
+        if (inLens(px, py))
+            return false
+        const w = toWorld(px, py)
+        if (!model.cardUnderAt(w.x, w.y))
+            return false
+        if (cornerAt(w).corner !== undefined)
+            return true
+        const top = model.nodeAt(w.x, w.y)
+        for (let i = 0; i < nodes.count; ++i) {
+            const card = nodes.itemAt(i) as CanvasNode
+            if (card && card.nodeId === top)
+                return !model.takesPointer(card, canvas.mapToItem(null, px, py))
+        }
+        return false
+    }
     // The Frame edge or corner the pointer is on, {frame, edge} (5.1): a band 8 screen px wide (at least 2u) along each edge, a
     // corner a square 1.5 bands each way; where no node or port is, at any zoom, as the gesture module takes a press.
     property var hoverFrameEdge: ({})
@@ -551,16 +568,13 @@ FocusScope {
         }
     }
 
-    // Below the canvas input and the world (z -2 to -1), all of them under the overlays (z 0 and up).
     Rectangle {
-        z: -3
         anchors.fill: parent
         color: canvas.look.canvas
     }
     // The dot grid (11): a dot every 6u in world space, a major one every fifth, in one draw.
     // Minor dots fade out between zoom 0.5 and 0.35. The software renderer has no shaders.
     Loader {
-        z: -3
         anchors.fill: parent
         active: GraphicsInfo.api !== GraphicsInfo.Software
         sourceComponent: ShaderEffect {
@@ -581,9 +595,6 @@ FocusScope {
         id: input
         objectName: "canvasInput"
         anchors.fill: parent
-        // Under the nodes, so their widgets take their own presses; over them while the pointer is on a resize corner that covers
-        // another node, whose hidden widgets would take the press otherwise.
-        z: canvas.cornerAt(canvas.toWorld(hover.point.position.x, hover.point.position.y)).covering ? -0.5 : -2
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         cursorShape: canvas.gesture === "resize" ? canvas.cornerCursor(canvas.resizeCorner)
                    : canvas.gesture === "" && canvas.hoverCorner.corner !== undefined
@@ -593,7 +604,14 @@ FocusScope {
                    : canvas.gesture === "pan" ? Qt.ClosedHandCursor
                    : canvas.spaceHeld ? Qt.OpenHandCursor : Qt.ArrowCursor
 
-        onPressed: mouse => {
+        onPressed: mouse => press(mouse)
+        onPositionChanged: mouse => move(mouse)
+        onReleased: mouse => release(mouse)
+        onCanceled: canvas.model.gesture.cancel()
+        onDoubleClicked: mouse => doubleClick(mouse)
+        onWheel: wheel => turn(wheel)
+
+        function press(mouse) {
             canvas.closeWarnings() // a pinned warnings card goes at a click elsewhere
             if (canvas.dropChoice.node !== undefined)
                 canvas.chooseDrop(null) // so does a wire waiting for its port
@@ -618,7 +636,7 @@ FocusScope {
             }
         }
 
-        onPositionChanged: mouse => {
+        function move(mouse) {
             canvas.model.gesture.move(Qt.point(mouse.x, mouse.y), canvas.toWorld(mouse.x, mouse.y),
                                       canvas.portTolerance(mouse.x, mouse.y))
             if (canvas.gesture === "pan") {
@@ -632,13 +650,16 @@ FocusScope {
             }
         }
 
-        onReleased: mouse => canvas.model.gesture.release(Qt.point(mouse.x, mouse.y), canvas.toWorld(mouse.x, mouse.y),
-                                                          mouse.button, mouse.modifiers, canvas.portTolerance(mouse.x, mouse.y))
-        onCanceled: canvas.model.gesture.cancel()
-        onDoubleClicked: mouse => canvas.model.gesture.doubleClick(Qt.point(mouse.x, mouse.y), canvas.toWorld(mouse.x, mouse.y),
-                                                                   mouse.button, canvas.portTolerance(mouse.x, mouse.y))
+        function release(mouse) {
+            canvas.model.gesture.release(Qt.point(mouse.x, mouse.y), canvas.toWorld(mouse.x, mouse.y),
+                                         mouse.button, mouse.modifiers, canvas.portTolerance(mouse.x, mouse.y))
+        }
+        function doubleClick(mouse) {
+            canvas.model.gesture.doubleClick(Qt.point(mouse.x, mouse.y), canvas.toWorld(mouse.x, mouse.y),
+                                             mouse.button, canvas.portTolerance(mouse.x, mouse.y))
+        }
 
-        onWheel: wheel => {
+        function turn(wheel) {
             // A touchpad is told by its scroll phase alone. Never by the device type (Qt on
             // Wayland calls an ordinary mouse a "touchpad": seen on the owner's machine, type
             // TouchPad, phase none, angle 120, pixel 15) and never by pixelDelta (a mouse wheel
@@ -951,7 +972,6 @@ FocusScope {
     Item {
         id: world
         objectName: "world"
-        z: -1
         transformOrigin: Item.TopLeft
 
         // Frames (5.1, 10): flat regions in a role's tint, no shadow, no header bar.
@@ -1507,6 +1527,23 @@ FocusScope {
                 }
             }
         }
+    }
+
+    // Where cards overlap, nothing of a lower card takes the pointer: over the nodes, this does for the canvas input wherever the
+    // card on top has no control of its own, and on its resize corner. Asked at each event, so a card that moved is seen at once.
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: input.acceptedButtons
+        cursorShape: input.cursorShape
+        containmentMask: QtObject {
+            function contains(point: point): bool { return canvas.covers(point.x, point.y) }
+        }
+        onPressed: mouse => input.press(mouse)
+        onPositionChanged: mouse => input.move(mouse)
+        onReleased: mouse => input.release(mouse)
+        onCanceled: canvas.model.gesture.cancel()
+        onDoubleClicked: mouse => input.doubleClick(mouse)
+        onWheel: wheel => input.turn(wheel)
     }
 
     // The hovered wire's cut handle at its midpoint: a click removes the link.

@@ -80,10 +80,10 @@ void moveTo(App &app, const QString &id, const QPointF &to) {
     app.model.endMove();
 }
 
-// The two twins, "a" on top at the origin and "b" placed so that its "left" widget's middle lies at `spot`.
+// The two twins, "a" on top at (0, 100), below the graph's menu bar, and "b" placed so that its "left" widget's middle lies at `spot`.
 void layOverTheWidget(App &app, const QPointF &spot) {
     const QPointF inRow = app.model.inputRowRect("b", "left").center() - app.model.position("b");
-    moveTo(app, "a", {0, 0});
+    moveTo(app, "a", {0, 100});
     moveTo(app, "b", spot - inRow);
     app.model.select({"a"}, "replace");
     app.model.select({}, "replace");
@@ -164,7 +164,7 @@ private slots:
     void aWidgetUnderACardTakesNothing() {
         App app(load(twins));
         QVERIFY(app.open());
-        const QPointF spot(nodeItem(app, "a")->width() / 2, 10); // in a's header
+        const QPointF spot(nodeItem(app, "a")->width() / 2, 110); // in a's header
         layOverTheWidget(app, spot);
         const QPointF belowAt = app.model.position("b");
         const QJsonValue value = leftOf(app, "b");
@@ -172,14 +172,28 @@ private slots:
         QTest::mouseMove(app.window, from - QPoint(3, 3));
         QTest::mouseMove(app.window, from);
         QTRY_COMPARE(app.window->cursor().shape(), Qt::ArrowCursor);
+        app.drag(Qt::LeftButton, from, from + QPoint(60, 40));
+        QCOMPARE(app.model.position("a"), QPointF(60, 140));
+        QCOMPARE(app.model.position("b"), belowAt);
+        QCOMPARE(leftOf(app, "b"), value);
+        // The top card's own widget, over the lower card, is its own to use.
+        app.model.undo();
+        const QPointF own = app.model.inputRowRect("a", "left").center();
+        QVERIFY(app.model.cardUnderAt(own.x(), own.y()));
+        const QPoint widget = app.screen(own.x(), own.y());
+        const QJsonValue mine = leftOf(app, "a");
+        QTest::mouseMove(app.window, widget);
+        app.drag(Qt::LeftButton, widget, widget + QPoint(60, 0));
+        QVERIFY(leftOf(app, "a") != mine);
+        QCOMPARE(app.model.position("a"), QPointF(0, 100));
+        app.model.undo();
+        // Over the hidden widget again: the wheel is the canvas's.
+        app.model.select({}, "replace");
+        const qreal zoom = app.zoom();
         const QPointF pan = app.pan();
         QWheelEvent wheel(from, app.window->mapToGlobal(from), {}, {0, 120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(app.window, &wheel);
-        QVERIFY(app.pan() != pan);
-        app.world->setPosition(pan); // back under the pointer
-        app.drag(Qt::LeftButton, from, from + QPoint(60, 40));
-        QCOMPARE(app.model.position("a"), QPointF(60, 40));
-        QCOMPARE(app.model.position("b"), belowAt);
+        QVERIFY(app.zoom() != zoom || app.pan() != pan);
         QCOMPARE(leftOf(app, "b"), value);
         QVERIFY(app.warnings.isEmpty());
     }
@@ -188,7 +202,7 @@ private slots:
     void aCardThatMovesUnderAStillPointerTakesTheNextPressAsDrawn() {
         App app(load(twins));
         QVERIFY(app.open());
-        const QPointF corner = QPointF(nodeItem(app, "a")->width(), nodeItem(app, "a")->height()) - QPointF(4, 4);
+        const QPointF corner = QPointF(nodeItem(app, "a")->width(), 100 + nodeItem(app, "a")->height()) - QPointF(4, 4);
         layOverTheWidget(app, corner);
         const QPointF belowAt = app.model.position("b");
         const QJsonValue value = leftOf(app, "b");
@@ -212,7 +226,9 @@ private slots:
             if (const QVariantMap port = app.model.portAt(width, at, 1); port.value("output").toBool())
                 y = port.value("y").toReal();
         QVERIFY(y > 0);
-        moveTo(app, "b", {width, 0});
+        moveTo(app, "a", {0, 100});
+        y += 100;
+        moveTo(app, "b", {width, 100});
         app.model.select({"b"}, "replace");
         app.model.select({}, "replace");
         for (const int past : {0, 3}) {
