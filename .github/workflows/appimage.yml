@@ -289,6 +289,17 @@ jobs:
           rm -rf squashfs-root
           ./smoke-test.sh ./*-x86_64.AppImage
 
+      # After the step above, so that what weston brings in cannot hide a library missing from the host list there.
+      - name: Start it on a headless Wayland compositor
+        run: |
+          if [[ ${{ matrix.family }} == apt ]]; then
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends weston
+          else
+            dnf install -y weston
+          fi
+          cd dist
+          ./smoke-test.sh --wayland ./*-x86_64.AppImage
+
   release:
     name: Add it to the release
     needs: [build, smoke]
