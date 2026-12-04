@@ -781,6 +781,24 @@ private slots:
         QCOMPARE(inputOf(m_started.first().document, "load", "file"), QJsonValue(m_view->valueOf("image").toString()));
     }
 
+    // The painted mask goes with another picture, not with the same one under another name (spec 14.4).
+    void anotherPictureTakesTheFormsMaskAway() {
+        QTemporaryDir folder;
+        QVERIFY(QDir(folder.path()).mkpath("inputs"));
+        QImage image(8, 6, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(folder.filePath("inputs/sample.png")));
+        QVERIFY(image.save(folder.filePath("inputs/same.png")));
+        image.fill(Qt::blue);
+        QVERIFY(image.save(folder.filePath("inputs/other.png")));
+        m_view->show("a", load(mediaWorkflow()), folder.filePath("app.fugue"));
+        m_view->setValue("mask", folder.filePath("painted.png"));
+        m_view->useImage("image", folder.filePath("inputs/same.png"));
+        QCOMPARE(m_view->valueOf("mask").toString(), folder.filePath("painted.png"));
+        m_view->useImage("image", folder.filePath("inputs/other.png"));
+        QCOMPARE(m_view->valueOf("mask").toString(), QString());
+    }
+
     // An app opens ready: the picture the workflow holds is the form's first value and the first sample, and Use sample brings it
     // back after another was chosen.
     void anAppOpensOnItsSampleAndUseSampleBringsItBack() {

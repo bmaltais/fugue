@@ -382,6 +382,16 @@ public:
     void setWorkflowFileSource(std::function<QString()> source) { m_workflowFile = std::move(source); }
     QString workflowFile() const { return m_workflowFile ? m_workflowFile() : QString(); }
 
+    // The painted mask of a node that paints over its own file (Load Image, spec 14.4) belongs to that picture. Called for a
+    // window edit that is about to set `input` of `node` to `value` in `document` (the level shown), before it is inserted: a
+    // file holding other content takes the mask away in the same edit (the same content keeps it); a mask painted or brought
+    // records, in the node's `mask_source`, which picture it belongs to. A document opened or run from outside is not edited
+    // here, so what it sets together stays.
+    void maskFollowsPicture(fugue::Document &document, const QString &node, const QString &input, const QString &value) const;
+    // A live run took the node's file: when it is no longer the picture `mask_source` names (the file was written over), the
+    // mask goes, as one undo step "Reset mask", on the next pass of the event loop. The top level only.
+    void pictureRan(const QString &node);
+
     // The registry was filled again (#70, engine/registry_reloader.h): every node is made again
     // from the types it has now, so a placeholder whose type came shows as the node, a node whose
     // pack went as a placeholder, and a library group newer than the workflow's shows "update
@@ -842,6 +852,8 @@ private:
     // camera number goes neutral, as one undo step "Reset view". Nothing while a number is linked, the camera is
     // neutral or the level shown is a group's.
     void viewSees(const QString &node, const QString &id);
+    // {file input, mask input} of a node whose mask is painted over its own file; empty for any other.
+    QStringList ownMaskInputs(const QString &node) const;
     // The edit `reset` on the next pass of the event loop (onNextPass), when `stands` still says so and `source` is another picture's. The step before it already holds the new `source`, so an undo gives the old values to this picture.
     void resetForPicture(const QString &node, const QString &id, const QString &text, const std::function<bool()> &stands, const std::function<void()> &reset);
     void onNextPass(const QString &node, const std::function<void()> &act);

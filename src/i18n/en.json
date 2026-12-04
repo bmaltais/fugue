@@ -2967,6 +2967,7 @@
   "%1 needs these models for this run": "%1 needs these models for this run",
   "%1 downloads the others itself, and the run starts when they are all there.": "%1 downloads the others itself, and the run starts when they are all there.",
   "Reset crop": "Reset crop",
+  "Reset mask": "Reset mask",
   "Reset view": "Reset view",
   "Running · %1": "Running · %1",
   "Waiting for you · %1": "Waiting for you · %1",

@@ -1465,6 +1465,9 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             }
             if (!inner) {
                 view.replayed = !m_order.contains(run);
+                // A mask painted on the node's file goes when the run found the file written over.
+                if (!view.replayed && !waiting && tab == m_shownTab && !m_nodeInfo.value(top).imageFile.isEmpty())
+                    m_canvas->pictureRan(top);
                 const QJsonObject outputs = event.value("outputs").toObject();
                 // A 3D view's cloud (spec 2.6, 14.6): the file of its fugue/points output.
                 view.points.clear();

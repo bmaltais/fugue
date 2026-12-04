@@ -432,6 +432,7 @@ private:
         bool graph = false;
         QMap<QString, QJsonValue> values;
         QMap<QString, QString> seedModes;
+        QMap<QString, QString> clearedPictures; // by image key: the hash of the picture a clear took out, for its mask
         QList<app::AppOutput> outputs; // what the tab's app names as its results
         QString run; // waiting or active
         RunClock clock; // its wall-clock time, from run.started (#792)
@@ -512,6 +513,8 @@ private:
     std::optional<SeedAt> seedAt(const QString &key) const;
     QString imageTarget() const; // the focused picture input, else the form's first; empty for none
     QString storeImages(const QStringList &paths, const QString &key);
+    // Before the image `key` takes the picture `path`: the mask painted for it (the same node's) goes when the content differs.
+    void maskFollowsPicture(const QString &key, const QString &path);
     QVariantList samplesOf() const;
     void modelHashed(int ticket, const QVariantMap &handle);
     int waitFor(const QString &key); // a ticket for this tab's field

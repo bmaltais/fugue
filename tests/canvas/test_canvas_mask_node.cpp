@@ -13,6 +13,7 @@
 #include <QtTest>
 
 #include "canvas/mask_layer.h"
+#include "canvas/widget_edit.h"
 #include "canvas_app.h"
 #include "run/canvas_runs.h"
 #include "run/run_service.h"
@@ -259,6 +260,36 @@ private slots:
         QCOMPARE(QSize(picture.value("width").toInt(), picture.value("height").toInt()), QSize(160, 100));
         QCOMPARE(r.runs->inputPicture("paint", "image").value("width").toInt(), 128);
         QCOMPARE(r.runs->maskPicture("paint").value("width").toInt(), 128);
+    }
+
+    // A painted mask belongs to its picture: another one takes it away in the step that changes the file, the same content
+    // under another name keeps it, and the file written over resets it after a run.
+    void anotherPictureTakesThePaintedMaskAway() {
+        QTemporaryDir files;
+        const QString a = write(files.filePath("a.png"), 60, 40), b = write(files.filePath("b.png"), 80, 40);
+        QVERIFY(QFile::copy(a, files.filePath("same.png")));
+        const QString painted = write(files.filePath("a-mask.png"), 60, 40);
+        MaskApp r(graphOf(a));
+        QVERIFY(r.app.open());
+        const auto mask = [&] { return r.app.model.maskState("load").value("path").toString(); };
+        const auto file = [&] { return r.app.model.widgets()->value("load", "file").toString(); };
+        QVERIFY(r.app.model.setMaskPath("load", painted).isEmpty());
+        QVERIFY(r.app.model.widgets()->setText("load", "file", files.filePath("same.png")).isEmpty());
+        QCOMPARE(mask(), painted);
+        const int before = r.steps();
+        QVERIFY(r.app.model.widgets()->setText("load", "file", b).isEmpty());
+        QCOMPARE(mask(), QString());
+        QCOMPARE(r.steps(), before + 1);
+        r.app.model.undoStack()->undo();
+        QCOMPARE(file(), files.filePath("same.png"));
+        QCOMPARE(mask(), painted);
+        r.run();
+        QCOMPARE(mask(), painted);
+        write(files.filePath("same.png"), 90, 50);
+        r.run();
+        QTRY_COMPARE(mask(), QString());
+        r.app.model.undoStack()->undo();
+        QCOMPARE(mask(), painted);
     }
 
     // ---- the hollow port ----------------------------------------------------------------------------

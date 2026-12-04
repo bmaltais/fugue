@@ -124,6 +124,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - Old: a Resize to Megapixels node after Load Image, with the mask scaled by hand.
 - New: one switch, off by default. Image, mask, width and height give the resized picture; the size shows in the footer before a run.
 - Decisions: the row is labelled **Resize**, because "Resize to megapixels" was cut at the node's width and the Megapixels row under it says the unit (high). **Paint mask still paints on the file at its own size**, whatever the switch says, so a toggle loses no paint (high). A Crop or Paint Mask fed by a resizing Load Image shows no stand-in picture before a run, as the file's pixels are not the ones it will get (medium). The large view and Open/Copy keep showing what the node's picture slot shows (high).
+- **Another picture takes the paint away** (owner's request), in the same undo step as the file, so Undo gives both back; the same content picked again keeps it. An app form has no undo: its mask field goes back to None with the new picture. A file written over under its own name resets the mask after the next run, as Crop does (high).
 - References: ComfyUI wires ImageScaleToTotalPixels after Load Image and scales a mask with a further node; Fugue keeps picture and mask the same size by itself and says the size before Run.
 - Rule: Floor and Primary are the stock toggle row's; Keys as every input row.
 
