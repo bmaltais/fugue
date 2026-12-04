@@ -83,6 +83,8 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("view.toggle-tagged", [model] { model->setShowTagged(!model->showTagged()); });
     // Control panels (spec 4.5.2): a menu's target names the panel and the section; where a new one lands and which title is typed
     // into are the view's.
+    // The section of a section command: the row taken in the panel's own menu (`value`), else the section the menu was opened on.
+    const auto sectionOf = [&commands] { return commands.target().value("value", commands.target().value("section", 0)).toInt(); };
     commands.setHandler("control-panel.add", [model, &commands] { emit model->panelAddRequested(commands.target()); });
     commands.setHandler("control-panel.next", [model] { emit model->panelStepRequested(1); });
     commands.setHandler("control-panel.previous", [model] { emit model->panelStepRequested(-1); });
@@ -104,11 +106,11 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("control-panel.add-section", [model, &commands] {
         model->addPanelSection(commands.target().value("panel").toString());
     });
-    commands.setHandler("control-panel.rename-section", [model, &commands] {
-        emit model->panelRenameRequested(commands.target().value("panel").toString(), commands.target().value("section", 0).toInt());
+    commands.setHandler("control-panel.rename-section", [model, &commands, sectionOf] {
+        emit model->panelRenameRequested(commands.target().value("panel").toString(), sectionOf());
     });
-    commands.setHandler("control-panel.delete-section", [model, &commands] {
-        model->deletePanelSection(commands.target().value("panel").toString(), commands.target().value("section", 0).toInt());
+    commands.setHandler("control-panel.delete-section", [model, &commands, sectionOf] {
+        model->deletePanelSection(commands.target().value("panel").toString(), sectionOf());
     });
     commands.setHandler("control-panel.delete", [model, &commands] { model->deletePanel(commands.target().value("panel").toString()); });
     commands.setHandler("frame.make", [model] { model->frameSelection(); });

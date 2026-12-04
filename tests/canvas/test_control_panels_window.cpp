@@ -104,6 +104,15 @@ QVariant value(App &app, const QString &node, const QString &input) {
 void click(App &app, QPoint at, Qt::MouseButton button = Qt::LeftButton) { QTest::mouseClick(app.window, button, {}, at); }
 QVariantMap panel(App &app, int at = 0) { return app.model.panels().value(at).toMap(); }
 QQuickItem *menuRow(App &app, const QString &name) { return item(app.window->contentItem(), name); }
+// The row of that name that reads `text`, among several of one command (a row per section).
+QQuickItem *rowReading(QQuickItem *from, const QString &name, const QString &text) {
+    if (from->objectName() == name && from->property("text").toString() == text)
+        return from;
+    for (QQuickItem *child : from->childItems())
+        if (QQuickItem *found = rowReading(child, name, text))
+            return found;
+    return nullptr;
+}
 // The texts of the rows of the open context menu, top level only.
 QStringList menuTexts(App &app) {
     QObject *menu = app.window->findChild<QObject *>("contextMenuPopup");
@@ -275,6 +284,26 @@ private slots:
         QTRY_VERIFY(menuTexts(app).isEmpty() || !app.window->findChild<QObject *>("contextMenuPopup")->property("visible").toBool());
         app.key(Qt::Key_Escape);
         QTRY_COMPARE(app.window->activeFocusItem(), app.canvas);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The panel's own menu asks which section: the row taken is the section acted on, not the first.
+    void aSectionRowOfThePanelsMenuActsOnThatSection() {
+        App app(load(board));
+        QVERIFY(app.open());
+        app.model.renamePanelSection("p1", 0, "Numbers");
+        app.model.addPanelSection("p1", "Words");
+        app.window->resize(1280, 820); // the menu button of two columns is past the default width
+        QTRY_VERIFY(app.canvas->width() > 1000);
+        click(app, middle(item(panelItem(app), "controlPanelMenu")));
+        QQuickItem *sub = nullptr;
+        QTRY_VERIFY((sub = menuRow(app, "subMenu-Delete section")) != nullptr);
+        click(app, middle(sub));
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = rowReading(app.window->contentItem(), "menuItem-control-panel.delete-section", "Words")) != nullptr);
+        click(app, middle(row));
+        QTRY_COMPARE(panel(app).value("sections").toList().size(), 1);
+        QCOMPARE(panel(app).value("sections").toList().first().toMap().value("title").toString(), QString("Numbers"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
