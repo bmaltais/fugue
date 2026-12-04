@@ -12,6 +12,7 @@ Item {
     property real zoom: 1
     property var rect: null
     property real alpha: 0.55
+    property real corner: 0 // the picture's own corner radius, so the dim never sticks out past a rounded one
 
     readonly property bool hasFrame: rect !== null && rect.width > 0 && rect.height > 0
     readonly property real fx: originX + (hasFrame ? rect.x : 0) * zoom
@@ -22,8 +23,12 @@ Item {
     readonly property real ih: imageSize.height * zoom
     readonly property color color: Qt.rgba(0, 0, 0, alpha)
 
-    Rectangle { objectName: "cropDimTop"; visible: dim.hasFrame; x: dim.originX; y: dim.originY; width: dim.iw; height: Math.max(0, dim.fy - dim.originY); color: dim.color }
-    Rectangle { objectName: "cropDimBottom"; visible: dim.hasFrame; x: dim.originX; y: dim.fy + dim.fh; width: dim.iw; height: Math.max(0, dim.originY + dim.ih - dim.fy - dim.fh); color: dim.color }
-    Rectangle { objectName: "cropDimLeft"; visible: dim.hasFrame; x: dim.originX; y: dim.fy; width: Math.max(0, dim.fx - dim.originX); height: dim.fh; color: dim.color }
-    Rectangle { objectName: "cropDimRight"; visible: dim.hasFrame; x: dim.fx + dim.fw; y: dim.fy; width: Math.max(0, dim.originX + dim.iw - dim.fx - dim.fw); height: dim.fh; color: dim.color }
+    // A strip reaching a corner of the picture is rounded there: the left and right ones only when no top or bottom strip does.
+    readonly property bool atTop: fy <= originY
+    readonly property bool atBottom: fy + fh >= originY + ih
+
+    Rectangle { topLeftRadius: dim.corner; topRightRadius: dim.corner; objectName: "cropDimTop"; visible: dim.hasFrame; x: dim.originX; y: dim.originY; width: dim.iw; height: Math.max(0, dim.fy - dim.originY); color: dim.color }
+    Rectangle { bottomLeftRadius: dim.corner; bottomRightRadius: dim.corner; objectName: "cropDimBottom"; visible: dim.hasFrame; x: dim.originX; y: dim.fy + dim.fh; width: dim.iw; height: Math.max(0, dim.originY + dim.ih - dim.fy - dim.fh); color: dim.color }
+    Rectangle { topLeftRadius: dim.atTop ? dim.corner : 0; bottomLeftRadius: dim.atBottom ? dim.corner : 0; objectName: "cropDimLeft"; visible: dim.hasFrame; x: dim.originX; y: dim.fy; width: Math.max(0, dim.fx - dim.originX); height: dim.fh; color: dim.color }
+    Rectangle { topRightRadius: dim.atTop ? dim.corner : 0; bottomRightRadius: dim.atBottom ? dim.corner : 0; objectName: "cropDimRight"; visible: dim.hasFrame; x: dim.fx + dim.fw; y: dim.fy; width: Math.max(0, dim.originX + dim.iw - dim.fx - dim.fw); height: dim.fh; color: dim.color }
 }

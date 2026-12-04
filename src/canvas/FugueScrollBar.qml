@@ -67,33 +67,40 @@ T.ScrollBar {
         return bar.vertical ? view.contentHeight > view.height - view.topMargin - view.bottomMargin
                             : view.contentWidth > view.width - view.leftMargin - view.rightMargin
     }
+    // Off for a view on the canvas: the canvas gives it the wheel (scrollBy), and only when its card may have it.
+    property bool ownWheel: true
+    // The keys its own wheel is taken with: any (the default), or Qt.NoModifier where Ctrl+wheel zooms.
+    property int wheelModifiers: Qt.KeyboardModifierMask
+    function scrollBy(event) {
+        const view = bar.parent as Flickable
+        if (!view)
+            return
+        const touchpad = event.phase !== Qt.NoScrollPhase
+        const dy = touchpad && event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 2
+        const dx = touchpad && event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x / 2
+        // The bar's own axis; a horizontal bar also takes the vertical wheel (a filmstrip).
+        const by = bar.vertical ? dy : (dx !== 0 ? dx : dy)
+        if (by === 0)
+            return
+        if (bar.vertical) {
+            const low = view.originY - view.topMargin
+            const high = view.originY + view.contentHeight - view.height + view.bottomMargin
+            if (high > low)
+                view.contentY = Math.max(low, Math.min(high, view.contentY - by))
+        } else {
+            const low = view.originX - view.leftMargin
+            const high = view.originX + view.contentWidth - view.width + view.rightMargin
+            if (high > low)
+                view.contentX = Math.max(low, Math.min(high, view.contentX - by))
+        }
+    }
     WheelHandler {
         parent: bar.parent
+        enabled: bar.ownWheel
+        acceptedModifiers: bar.wheelModifiers
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         blocking: bar.wheelScrolls
-        onWheel: event => {
-            const view = bar.parent as Flickable
-            if (!view)
-                return
-            const touchpad = event.phase !== Qt.NoScrollPhase
-            const dy = touchpad && event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 2
-            const dx = touchpad && event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x / 2
-            // The bar's own axis; a horizontal bar also takes the vertical wheel (a filmstrip).
-            const by = bar.vertical ? dy : (dx !== 0 ? dx : dy)
-            if (by === 0)
-                return
-            if (bar.vertical) {
-                const low = view.originY - view.topMargin
-                const high = view.originY + view.contentHeight - view.height + view.bottomMargin
-                if (high > low)
-                    view.contentY = Math.max(low, Math.min(high, view.contentY - by))
-            } else {
-                const low = view.originX - view.leftMargin
-                const high = view.originX + view.contentWidth - view.width + view.rightMargin
-                if (high > low)
-                    view.contentX = Math.max(low, Math.min(high, view.contentX - by))
-            }
-        }
+        onWheel: event => bar.scrollBy(event)
     }
 
     // The thumb: a round pill in `label`, centred in the gutter, thin at rest and thicker (and

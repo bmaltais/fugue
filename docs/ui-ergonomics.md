@@ -118,12 +118,21 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 Load Image: the card keeps the whole picture, the part cut away dimmed (owner's request; the rest decided by the agent, the owner's to overturn)
+
+- Control: none new. The picture slot of a cropping Load Image is the whole file with the outside of the crop dimmed, as Crop's face dims it, before and after a run.
+- Old: the file as it is before a run (the crop unseen), the cut result after it.
+- New: the crop is seen as soon as the window's OK is pressed, and the slot no longer changes shape on a run.
+- Decisions: dim only, no frame line or handles on the card, as editing stays on the Crop button and a drag on the picture moves the node (high). The size chip is the picture shown (the file), the footer the size handed on (medium). The large view shows what the card shows; Open, Copy and Save image still give the node's picture, cut after a run (medium). An app's picture field dims what a run would cut and now turns a photo by its EXIF orientation (high). The dim covers the painted mask too (medium).
+- References: Photoshop's crop shows the cut area shielded while the tool is on; Fugue keeps it, as the crop is a setting of the node and not applied to the file.
+- Rule: no input on the dim (it takes no press); the keys and floor of the slot are unchanged.
+
 ### 2026-12-04 Load Image: a Crop button on the Paint mask row (owner's request; the rest decided by the agent, the owner's to overturn)
 
 - Control: a **Crop** button at the end of Load Image's Paint mask row, drawn as the file row's Paste is; marked (accent edge) while a crop is set, the size in its tooltip. It opens the Crop node's window on the whole file, with "Whole picture" beside Cancel and OK. A group that exposes the crop without the mask, or a linked crop, has a `crop` row.
 - Old: a Crop node after Load Image, with the mask cut by a second node.
 - New: one button, no crop by default, and the node no taller (a row of its own made shipped templates' nodes overlap). Image, mask, width and height give the cropped, then resized, picture.
-- Decisions: one text value `x,y,width,height`, so there is one undo step and one input for a group to expose (high). The window is Crop's, not a second editor; "Whole picture" sets the frame to the picture and OK then stores no crop (high). **Paint mask still paints on the whole file** (high). The node's slot has no frame of its own: before a run it shows the file, after a run the result, and a changed crop shows the file again (medium). A crop needs a file set on the node; a linked file says so, and on one that already has a crop the button takes it off (medium). Another picture takes the crop with the paint, in one undo step (owner's request, high). An app form resets the crop and mask it offers when its picture changes; those it does not offer are left out of a run on another picture, the saved app unchanged (high).
+- Decisions: one text value `x,y,width,height`, so there is one undo step and one input for a group to expose (high). The window is Crop's, not a second editor; "Whole picture" sets the frame to the picture and OK then stores no crop (high). **Paint mask still paints on the whole file** (high). The node's slot has no frame of its own (what it shows: the entry above). A crop needs a file set on the node; a linked file says so, and on one that already has a crop the button takes it off (medium). Another picture takes the crop with the paint, in one undo step (owner's request, high). An app form resets the crop and mask it offers when its picture changes; those it does not offer are left out of a run on another picture, the saved app unchanged (high).
 - References: Photoshop crops the document and ComfyUI's Load Image has no crop; Fugue keeps the file and the paint whole, cuts on the way out and says the size before Run.
 - Rule: Floor is the Paste button's (the row's height); Keys: the Crop window's, the button is pointer-only as Paste and the mask row are.
 
@@ -132,7 +141,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - Control: Load Image's `resize` toggle row, then `megapixels` and the advanced `multiple`, shown while it is on (`shown_when`, spec 14.1).
 - Old: a Resize to Megapixels node after Load Image, with the mask scaled by hand.
 - New: one switch, off by default. Image, mask, width and height give the resized picture; the size shows in the footer before a run.
-- Decisions: the row is labelled **Resize**, because "Resize to megapixels" was cut at the node's width and the Megapixels row under it says the unit (high). **Paint mask still paints on the file at its own size**, whatever the switch says, so a toggle loses no paint (high). A Crop or Paint Mask fed by a resizing Load Image shows no stand-in picture before a run, as the file's pixels are not the ones it will get (medium). The large view and Open/Copy keep showing what the node's picture slot shows (high).
+- Decisions: the row is labelled **Resize**, because "Resize to megapixels" was cut at the node's width and the Megapixels row under it says the unit (high). **Paint mask still paints on the file at its own size**, whatever the switch says, so a toggle loses no paint (high). A Crop or Paint Mask fed by a resizing Load Image shows no stand-in picture before a run, as the file's pixels are not the ones it will get (medium). The large view and Open/Copy keep showing what the node's picture slot shows (high; a cropping node: the entry above).
 - **Another picture takes the paint away** (owner's request), in the same undo step as the file, so Undo gives both back; the same content picked again keeps it. An app form has no undo: its mask field goes back to None with the new picture. A file written over under its own name resets the mask after the next run, as Crop does (high).
 - References: ComfyUI wires ImageScaleToTotalPixels after Load Image and scales a mask with a further node; Fugue keeps picture and mask the same size by itself and says the size before Run.
 - Rule: Floor and Primary are the stock toggle row's; Keys as every input row.
@@ -2799,3 +2808,37 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **A collapsed node still follows its title** (medium): the pill is never wider than the node open or 60u, so a title cannot widen anything.
 - Rules met: Floor and Primary (no new control), Words that are not Fugue's (`PlainText`, as before).
 - Not checked by a person.
+
+### 2026-12-04 A text too long for its slot scrolls in the node
+
+- Control: the picture slot of a node when it shows text (`src/canvas/Thumbnail.qml`, `textScroller`): a Preview's text, a Pause's held value, the selected item of a list of texts.
+- Old: the text was cut with an ellipsis; only a double-click (a list's item: nothing) showed the rest.
+- New (the owner: the node keeps its size, and a small scrollbar scrolls what is too long): the slot keeps its size; a cut text scrolls in it with a `FugueScrollBar`; while the node is selected the plain wheel (or two fingers) over it scrolls the text; the thumb drags and a press on the track pages, selected or not; a double-click on the words still opens the text window.
+- ComfyUI (`useCanvasInteractions.ts`, ComfyUI_frontend 0641db1e): in standard navigation a plain wheel over a node's widget stays with the widget and Ctrl+wheel goes to the canvas; in legacy navigation the wheel goes to the canvas unless the widget has the focus.
+- Decisions (the agent decided; each to confirm):
+  - **The wheel only while the node is selected, in both navigation presets** (high: the review's call, as a 3D view and Compare Images, #437). Unselected, wheel and two-finger pan drive the canvas as if the text were not there, so panning across a graph never stops in a node. It replaces the first version's "no selection needed".
+  - **Only the card on top at the point may scroll** (high: a bug otherwise). The text has no wheel handler of its own: the canvas gives it the wheel from one place above the cards (`FugueCanvas.cardWheel`), so a wheel over another card's field or button never reaches a text under it. The viewers on a card (3D view, Compare Images, Crop) get their wheel from the same place (their `ownWheel` is off there), under the same rule.
+  - **At either end the wheel stays with the text** (high): the canvas does not jump into a zoom when the last line comes in.
+  - **Ctrl, Shift and Alt wheels are the canvas's** (medium-high): Ctrl+wheel zooms everywhere. Unlike a 3D view, an unselected node's text takes no Alt+wheel: the bar and a click on the node are the ways to it.
+  - **A press and a drag on the words are the node's** (high): the view is not flicked by dragging; the node still moves by its slot, and where cards overlap nothing of a lower card takes the press.
+  - **The 8,000 character cap of the slot stays** (medium): the scroll ends in `…`; the text window has up to 200,000. A list's item has no text window, so past 8,000 it cannot be read in the window.
+  - **No keys for the slot** (medium): the keys' way to the whole text is unchanged (the text window).
+- Rules met: Floor (the bar is the app's own gutter, below 24 px on purpose, `FugueScrollBar`), Components (`FugueScrollBar`), Stable layout (the node's size does not change), Words that are not Fugue's (`PlainText`), Right-to-left (the bar mirrors and the words keep clear of it).
+- Checked by `test_canvas_widgets` (`aLongTextResultScrollsInItsNode`, `aWheelNeverScrollsATextUnderAnotherCard`) and `test_pause_choose_window` (`aHeldTextTooLongForItsSlotScrollsInTheNode`), offscreen. Not checked by a person: a real wheel, touchpad or pointer.
+
+### 2026-12-04 The Style nodes' picker (the agent decided; each to confirm)
+
+- Control: a `style` input, on the node (`src/canvas/widgets/InputWidget.qml`, the choice widget's well and chevron; `WidgetMenu.qml`) and in the App view (`src/apps/AppChoice.qml`, spec 6.2 `style`).
+- Old: none.
+- New: the choice widget's menu, always searched, by word start across name, tags, category and description; category headings; the description as a row's tooltip. A broken style file is a line at the top of the list. The field says the style's name, "Choose a style", or "<id> (not on this machine)".
+- Decisions:
+  - **The choice widget and menu again, not a new control** (high): same chevron, keys and search field.
+  - **No ranking** (medium): the list keeps its order, so a row stays where it was learned.
+  - **Reset is picking the checked style again** (medium-high): no new button on the card; the checked row says "Edited. Pick it again to restore its text." while the Description differs.
+  - **A pick is one undo step**, id and boxes together (high).
+  - **Typed Keep and Negative survive a pick** (high): they take the style's text only while empty or still the previous style's.
+  - **"No style" is the first row, on the card as in the App view** (high): it clears the id and leaves the boxes.
+  - **A group that does not expose Description refuses the pick** (medium-high): the window's notice line says to expose it.
+- Rules met: Floor (the menu's rows, 24px or more), Primary (no new accent control), Learned place (fixed order), Keyboard (the field takes the keys; Up, Down, Enter, Escape), Words that are not Fugue's (a style file's text is plain text).
+- Not checked by a person: a real pointer and keyboard, right to left by eye.
+

@@ -1,4 +1,4 @@
-// The 3D View node's face in the real window (spec 14.6): its viewport drawing a point cloud on the GPU, the camera
+// The 3D View node's face in the real window (spec 14.6): its wheel, and its viewport drawing a point cloud on the GPU, the camera
 // numbers beside it, at rest and with the pointer over it (Reset, Photo). Pictures to look at, not a check of pixels
 // (test_viewport_gpu.cpp checks the drawing against the camera maths).
 //
@@ -46,6 +46,66 @@ class TestViewportFaceGpu : public QObject {
     Q_OBJECT
 
 private slots:
+    // The wheel, which needs no GPU: a selected view takes it, and never from under another card, over that card's field either
+    // (there the cover over the nodes is not active).
+    void aWheelNeverMovesAViewUnderAnotherCard() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {
+            "view": {"type": "fugue/view-3d", "version": "1.0.0", "inputs": {}},
+            "over": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {"file": "a.png"}}}},
+          "layout": {"nodes": {"view": {"pos": [40, 10], "size": [400, 0]}, "over": {"pos": [600, 10]}},
+                     "view": {"center": [300, 300], "zoom": 1}}})"));
+        QVERIFY(app.open());
+        app.window->resize(1000, 800);
+        QTest::qWait(50);
+        QMetaObject::invokeMethod(app.canvas, "applyView");
+        QImage plain(480, 270, QImage::Format_RGB32);
+        plain.fill(Qt::gray);
+        const QString photo = app.dir.filePath("photo.png");
+        plain.save(photo);
+        app.model.setRunState("view", {{"state", "cached"}, {"thumbnail", QUrl::fromLocalFile(photo).toString()},
+                                       {"viewport", QVariantMap{{"points", madeUpCloud(app.dir.path())}}}});
+        app.model.select({"view"});
+        QQuickItem *viewport = nullptr;
+        QTRY_VERIFY((viewport = canvas_test::item(app.window->contentItem(), "viewport")));
+        QTRY_COMPARE_WITH_TIMEOUT(canvas_test::item(viewport, "pointCloud")->property("status").toString(), QString("ready"), 10000);
+        const QPointF mid = viewport->mapToScene(QPointF(viewport->width() / 2, viewport->height() / 2));
+        const auto wheel = [&](Qt::KeyboardModifiers modifiers) {
+            QWheelEvent event(mid, app.window->mapToGlobal(mid), QPoint(), QPoint(0, 120), Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(app.window, &event);
+            QTest::qWait(50);
+        };
+        const qreal still = app.zoom();
+        wheel({});
+        QCOMPARE(app.zoom(), still); // the view's
+
+        const auto field = [&]() -> QQuickItem * {
+            QList<QQuickItem *> todo{app.window->contentItem()};
+            while (!todo.isEmpty()) {
+                QQuickItem *at = todo.takeFirst();
+                if (at->objectName() == "inputWidget" && at->property("nodeId").toString() == "over" && at->property("name").toString() == "file")
+                    return at;
+                todo << at->childItems();
+            }
+            return nullptr;
+        };
+        QVERIFY(field());
+        const auto centre = [&] { return field()->mapToScene(QPointF(field()->width() / 2, field()->height() / 2)); };
+        const QPointF by = (mid - centre()) / app.zoom();
+        app.model.beginMove("over");
+        app.model.moveBy(by.x(), by.y());
+        app.model.endMove();
+        QTRY_VERIFY((centre() - mid).manhattanLength() <= 2);
+        QTest::qWait(50);
+        // The view's node is still the selected one, and under the other card.
+        QCOMPARE(app.model.selectedIds(), QStringList{"view"});
+        const QPointF world = (mid - QPointF(app.screen(0, 0))) / app.zoom();
+        QCOMPARE(app.model.nodeAt(world.x(), world.y()), QStringLiteral("over"));
+        const qreal graph = app.zoom();
+        wheel({});
+        QVERIFY2(app.zoom() > graph, "the canvas takes a wheel over the covering card");
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void theFaceShowsTheCloud() {
         const QString shots = qEnvironmentVariable("FUGUE_GPU_SHOT");
         if (shots.isEmpty())

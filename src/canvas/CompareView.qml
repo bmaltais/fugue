@@ -60,6 +60,8 @@ Item {
     property bool zoomChips: false // Fit and 100% on the face while the pointer is over it (#420)
     property bool showSize: true   // the size notice when the sizes agree (the Canvas view says it in its status line); a mismatch is always said
     property int wheelModifiers: Qt.NoModifier // held to zoom with the wheel (the node's face asks for Alt)
+    // Off on a card of the canvas: the canvas gives it the wheel (wheelBy), and only when its card is on top there.
+    property bool ownWheel: true
     property color background: look.well
     // A checkerboard under the picture's own rectangle, in the single mode (Photoshop's transparency grid, #238): where the
     // picture has transparency it shows, and the edge of the picture can be seen. Squares of constant size on screen; it
@@ -490,10 +492,19 @@ Item {
                 view.activated()
         }
     }
+    // A wheel at a point of the scene, from the canvas: whether it was this view's.
+    function wheelBy(event, scene) {
+        const held = view.wheelModifiers === Qt.KeyboardModifierMask || event.modifiers === view.wheelModifiers
+        if (!view.interactive || !view.enabled || !held || event.angleDelta.y === 0)
+            return false
+        const p = view.mapFromItem(null, scene.x, scene.y)
+        view.zoomAt(p.x, p.y, Math.pow(1.15, event.angleDelta.y / 120))
+        return true
+    }
     WheelHandler {
         // Wayland calls an ordinary mouse a TouchPad: take both device types.
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        enabled: view.interactive
+        enabled: view.interactive && view.ownWheel
         acceptedModifiers: view.wheelModifiers
         onWheel: event => view.zoomAt(point.position.x, point.position.y, Math.pow(1.15, event.angleDelta.y / 120))
     }

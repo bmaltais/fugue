@@ -70,6 +70,7 @@
 #include "engine/model_offers.h"
 #include "engine/model_recommend.h"
 #include "engine/model_shape.h"
+#include "engine/prompt_styles.h"
 #include "workflow/model_picker.h"
 
 #include <QThreadPool>
@@ -318,6 +319,23 @@ public:
     Q_INVOKABLE QVariantList canvases();
     // The rows of a `skill` input's menu (engine/skills.h): {text, value, checked, note}.
     Q_INVOKABLE QVariantList skills(const QString &node, const QString &input) const;
+
+    // --- the style picker (spec 6.2 `style`, engine/prompt_styles.h) ---
+    // The rows of a `style` input's menu, the library read again: what could not be loaded first, then each category as a heading
+    // over its styles {text, value, keywords, tip, checked, note}.
+    Q_INVOKABLE QVariantList styles(const QString &node, const QString &input);
+    // The row that takes the style away: the id alone, the boxes stay.
+    static QVariantMap noStyleRow(const QString &current);
+    // The same rows for another form (the App view), from a library already read, without what could not be loaded's notes.
+    static QVariantList styleRows(const fugue::PromptStyles &styles, const QString &current);
+    // What the field shows for a stored id: the style's label, or that this machine does not have it. The library is as last
+    // read: it is read again when the picker opens.
+    Q_INVOKABLE QString styleName(const QString &id);
+    // Picks a style: the id, and its text in the node's boxes as styleWrites() says (engine/prompt_styles.h), as ONE undo step;
+    // on a group's card, in the exposed inputs that lead to them. Picking the same one again puts its Description back. An
+    // empty id takes the style away and keeps the boxes. False when the input is no style input or can't be written; a group
+    // without Description exposed also says why (notice).
+    Q_INVOKABLE bool pickStyle(const QString &node, const QString &input, const QString &id);
     // The row of one canvas of this root; empty when there is none by that id (the input then
     // shows it as missing, with the list still available).
     Q_INVOKABLE QVariantMap canvasRow(const QString &id);
@@ -430,6 +448,17 @@ private:
     };
     void downloadsFinished();
     fugue::CanvasChoices m_canvases;
+    // The styles as last read: styles() reads them again.
+    std::optional<fugue::PromptStyles> m_styles;
+    const fugue::PromptStyles &styleLibrary();
+    // The value the input holds, or its default, as text.
+    QString textIn(const QString &node, const QString &input) const;
+    // The style nodes whose `style` or `use` the card's input is (a group's: those it leads to).
+    QList<fugue::StyleCard> cardsAt(const QString &node, const QString &input) const;
+    // `use` of a style node, with the Description's text following it while it is the style's own: one undo step.
+    void setStyleUse(const QString &node, const QString &input, const QJsonValue &value);
+    // A style's text into one of the node's boxes; nothing when it is linked or set on the group.
+    void setBox(const QString &node, const QString &input, const QString &text);
     int m_graphRevision = 0;
     // Whether `input` has the canvas widget, and its target; empty Target otherwise.
     Target canvasTarget(const QString &node, const QString &input) const;

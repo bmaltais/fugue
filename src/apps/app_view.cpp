@@ -19,7 +19,9 @@
 
 #include "apps/app_models.h"
 #include "apps/app_takes.h"
+#include "canvas/widget_edit.h"
 #include "engine/app_input.h"
+#include "engine/prompt_styles.h"
 #include "engine/error.h"
 #include "engine/file_roots.h"
 #include "engine/hash.h"
@@ -274,6 +276,7 @@ void AppView::buildFields() {
     if (!m_app)
         return;
     TabState &state = m_state[m_tab];
+    m_styles.reset(); // a form built again reads the library again
     // A value kept for an input the block no longer has goes; one whose node is gone for now (pruned from m_app) stays, for an undo.
     const Result<std::optional<app::App>> block = app::appOf(m_document);
     QStringList keys;
@@ -288,6 +291,8 @@ void AppView::buildFields() {
             headed.insert(input.section);
     for (const InputBinding &input : m_app->inputs) {
         const app::AppInput described = app::describeInput(input, m_document, m_registry);
+        if (!m_styles && described.spec && described.spec->widget() == QLatin1String("style"))
+            m_styles = PromptStyles::load();
         startValue(described, state);
         QVariantMap field = fieldFor(described, state);
         if (headed.contains(input.section)) {
@@ -390,6 +395,19 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
         field.insert("kind", QStringLiteral("choice"));
         field.insert("choices", choices);
     }
+    // A style is picked from the library as on the node's card: searched, by category.
+    if (described.spec && described.spec->widget() == QLatin1String("style")) {
+        const PromptStyles styles = m_styles.value_or(PromptStyles());
+        const QString held = value.toString();
+        QVariantList choices{WidgetEdit::noStyleRow(held)};
+        if (!held.isEmpty() && !styles.find(held))
+            choices << QVariantMap{{"value", held}, {"text", tr("%1 (not on this machine)").arg(held)}};
+        choices += WidgetEdit::styleRows(styles, held);
+        value = held;
+        field.insert("kind", QStringLiteral("choice"));
+        field.insert("searchable", true);
+        field.insert("choices", choices);
+    }
     field.insert("value", value.isUndefined() ? QVariant() : value.toVariant());
     return field;
 }
@@ -406,6 +424,7 @@ void AppView::setValue(const QString &key, const QVariant &value) {
         return;
     const QMap<QString, QJsonValue> before = state.values;
     const QMap<QString, QString> modesBefore = state.seedModes;
+    const QVariant was = valueOf(key);
     const QJsonValue typed = app::describeInput(*inputOf(key), m_document, m_registry).fromTyped(value);
     if (kind == QLatin1String("image"))
         followPicture(key, typed.toString());
@@ -416,10 +435,58 @@ void AppView::setValue(const QString &key, const QVariant &value) {
         if (kind == QLatin1String("seed") && seedMode(key) == QLatin1String("random"))
             state.seedModes.insert(key, QStringLiteral("fixed")); // a number typed is the number to use
     }
+    if (state.values != before && !followStyle(key, was.toString())) {
+        state.values = before;
+        emit valueChanged(key);
+        return;
+    }
     if (state.values != before || state.seedModes != modesBefore)
         inputEdited();
     if (state.values != before)
         emit valueTyped(key);
+}
+
+// A style picked in the form, or its `use` switched, rewrites the node's text boxes as on its card (styleWrites): those
+// the form shows change here, the others when the run is bound (app::bindApp). A group that does not expose Description
+// cannot take a style: said, and the caller takes the pick back.
+bool AppView::followStyle(const QString &key, const QString &was) {
+    const InputBinding *changed = inputOf(key);
+    if (!changed)
+        return true;
+    const auto fieldAt = [this](const QString &node, const QString &port) {
+        for (const InputBinding &input : std::as_const(m_app->inputs))
+            for (const PortRef &to : input.targets)
+                if (to.node == node && to.port == port)
+                    return input.key();
+        return QString();
+    };
+    for (const PortRef &target : changed->targets)
+        for (StyleCard card : styleCards(m_document, target.node, target.port)) {
+            // The values in force: the form's, else the workflow's own.
+            for (StyleSlot *slot : {&card.style, &card.use, &card.description, &card.keep, &card.negative})
+                if (const QString field = fieldAt(target.node, slot->port); !field.isEmpty() && slot->held.kind() != InputValue::Kind::Link)
+                    slot->held = InputValue::literal(valueOf(field).toString());
+            const bool picked = card.style.port == target.port;
+            // `card` is the card as it was: the changed input held `was`.
+            const QString now = valueOf(key).toString();
+            (picked ? card.style : card.use).held = InputValue::literal(was);
+            const QString id = picked ? now : card.style.text();
+            if (!m_styles)
+                m_styles = PromptStyles::load();
+            if (picked && m_styles->find(id))
+                if (const QString why = styleRefusal(card, id); !why.isEmpty()) {
+                    emit notice(why);
+                    return false;
+                }
+            const StyleUse use = styleUseOf(picked ? card.use.text() : now);
+            for (const auto &[port, text] : styleWrites(card, id, use, *m_styles,
+                                                        picked ? StyleChange::Picked : StyleChange::UseSwitched))
+                if (const QString field = fieldAt(target.node, port); !field.isEmpty()) {
+                    m_state[m_tab].values.insert(field, text);
+                    emit valueChanged(field);
+                }
+        }
+    return true;
 }
 
 QMap<QString, QJsonValue> AppView::values() const { return m_state.value(m_tab).values; }
@@ -885,6 +952,60 @@ QVariantMap AppView::maskPicture() const {
     return {};
 }
 
+std::optional<AppView::PictureLoader> AppView::loaderOf(const PortRef &target) const {
+    const auto written = [](const Node &node, const QString &input) { return node.inputs.value(input).literal().toString(); };
+    const QLatin1String loadImage("fugue/load-image"), file("file"), crop("crop");
+    const Node node = m_document.graph.nodes.value(target.node);
+    if (node.type == loadImage && target.port == file)
+        return PictureLoader{target.node, crop, written(node, crop)};
+    const GroupDefinition *group = m_document.group(node.type);
+    if (!group)
+        return std::nullopt;
+    for (const GroupInput &exposed : group->inputs)
+        for (const PortRef &to : exposed.name == target.port ? exposed.targets : QList<PortRef>()) {
+            const Node inner = group->nodes.value(to.node);
+            if (inner.type != loadImage || to.port != file)
+                continue;
+            PictureLoader loader{target.node + QLatin1Char('/') + to.node, {}, written(inner, crop)};
+            for (const GroupInput &other : group->inputs)
+                for (const PortRef &port : other.targets)
+                    if (port.node == to.node && port.port == crop) {
+                        loader.cropInput = other.name;
+                        if (node.inputs.contains(other.name))
+                            loader.crop = written(node, other.name);
+                    }
+            return loader;
+        }
+    return std::nullopt;
+}
+
+QVariantMap AppView::inputCrop(const QString &key) const {
+    const InputBinding *picture = inputOf(key);
+    if (!picture || picture->targets.isEmpty())
+        return {};
+    const PortRef target = picture->targets.first();
+    const std::optional<PictureLoader> loader = loaderOf(target);
+    const QString path = valueOf(key).toString();
+    const std::optional<QSize> size = MediaHandle::imageHeaderSize(resolvedPath(path));
+    if (!loader || !size)
+        return {};
+    QString text = loader->crop;
+    if (!loader->cropInput.isEmpty()) {
+        if (otherPicturesEdits(target.node, target.port, path).contains(loader->cropInput))
+            return {};
+        // What the form gives the crop, else the workflow's own.
+        for (const InputBinding &input : m_app->inputs)
+            for (const PortRef &to : input.targets)
+                if (to.node == target.node && to.port == loader->cropInput)
+                    if (const QVariant value = valueOf(input.key()); value.isValid())
+                        text = value.toString();
+    }
+    const auto rect = nodes::picturesize::parseCrop(text);
+    if (!rect)
+        return {};
+    return {{"rect", QRectF(nodes::picturesize::cropped(*size, *rect))}, {"size", *size}};
+}
+
 QVariantMap AppView::takeInputPicture() const {
     if (!m_app)
         return {};
@@ -894,16 +1015,21 @@ QVariantMap AppView::takeInputPicture() const {
     const TabState state = m_state.value(m_tab); // value() is a copy: hold it, or `take` dangles
     const Take &take = state.takes.at(index);
     const QString key = m_app->compare ? m_app->compare->input : imageKey();
-    if (key.isEmpty() || !take.values.contains(key))
+    if (key.isEmpty())
         return {};
-    const QUrl url = fileUrl(take.values.value(key).toString());
-    if (!url.isValid())
-        return {};
-    const std::optional<QSize> header = MediaHandle::imageHeaderSize(url.toLocalFile());
-    if (!header)
-        return {};
-    const QSize size = *header;
-    return {{"url", url}, {"width", size.width()}, {"height", size.height()}};
+    const auto picture = [](const QString &file) -> QVariantMap {
+        const std::optional<QSize> size = MediaHandle::imageHeaderSize(file);
+        if (!size)
+            return {};
+        return {{"url", QUrl::fromLocalFile(file)}, {"width", size->width()}, {"height", size->height()}};
+    };
+    // A Load Image's file is not what it gives (a crop, a size): only what the run read from it will do, never the file.
+    const InputBinding *input = inputOf(key);
+    if (input && !input->targets.isEmpty())
+        if (const std::optional<PictureLoader> loader = loaderOf(input->targets.first()))
+            return picture(take.pictures.value(loader->node));
+    const QVariantMap taken = take.values.contains(key) ? picture(fileUrl(take.values.value(key).toString()).toLocalFile()) : QVariantMap();
+    return taken.isEmpty() ? maskPicture() : taken;
 }
 
 QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
@@ -925,46 +1051,11 @@ QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
         return app::describeInput(*input, m_document, m_registry).defaultValue;
     };
     const auto side = [&](const QString &key) { return key.isEmpty() ? 0.0 : qMax(0.0, valueIn(key).toDouble()); };
-    const QUrl url = fileUrl(valueIn(place.input).toString());
-    if (!url.isValid())
+    // The sides added are pixels of the picture as it went on, which is Compare's B.
+    const QVariantMap picture = takeInputPicture();
+    if (picture.isEmpty())
         return {};
-    const std::optional<QSize> header = MediaHandle::imageHeaderSize(url.toLocalFile());
-    if (!header)
-        return {};
-    QSize size = *header;
-    // A Load Image that crops or resizes hands the picture on at another size, and the sides added are pixels of that one.
-    const InputBinding *picture = inputOf(place.input);
-    const PortRef target = picture && !picture->targets.isEmpty() ? picture->targets.first() : PortRef();
-    const Node loader = m_document.graph.nodes.value(target.node);
-    if (const NodeType *type = loader.type == QLatin1String("fugue/load-image") && m_registry
-                                   ? m_registry->nodeTypeFor(loader.type, loader.version.major)
-                                   : nullptr) {
-        // What the take bound there, else the workflow's own value, else the node's default.
-        const auto setting = [&](const QString &name) -> QJsonValue {
-            for (const InputBinding &input : m_app->inputs)
-                for (const PortRef &to : input.targets) {
-                    if (to.node != target.node || to.port != name)
-                        continue;
-                    const QJsonValue value = valueIn(input.key());
-                    const qsizetype word = input.choices ? input.choices->indexOf(value.toString()) : -1;
-                    if (input.choiceValues && word >= 0 && word < input.choiceValues->size())
-                        return input.choiceValues->at(word);
-                    if (!value.isUndefined())
-                        return value;
-                }
-            const InputValue written = loader.inputs.value(name);
-            if (written.kind() == InputValue::Kind::Literal)
-                return written.literal();
-            const InputSpec *spec = type->input(name);
-            return spec ? spec->defaultValue : QJsonValue();
-        };
-        const bool otherPicture = otherPicturesEdits(target.node, target.port, valueIn(place.input).toString()).contains(QLatin1String("crop"));
-        if (const auto rect = nodes::picturesize::parseCrop(otherPicture ? QString() : setting(QStringLiteral("crop")).toString()))
-            size = nodes::picturesize::cropped(size, *rect).size();
-        if (setting(QStringLiteral("resize")).toBool())
-            size = nodes::picturesize::megapixels(size, setting(QStringLiteral("megapixels")).toDouble(),
-                                                  setting(QStringLiteral("multiple")).toInt());
-    }
+    const QSize size(picture.value("width").toInt(), picture.value("height").toInt());
     const double left = side(place.left), top = side(place.top), right = side(place.right), bottom = side(place.bottom);
     const double wide = size.width() + left + right, tall = size.height() + top + bottom;
     const double scale = resultWidth > 0 ? resultWidth / wide : resultHeight > 0 ? resultHeight / tall : 0;
@@ -1556,6 +1647,8 @@ void AppView::onEvent(const QString &run, const QJsonObject &event) {
     } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
         // The app's own outputs are the app's results; the other nodes' pictures are the graph's.
         addResult(state.outputs, state.results, event);
+        if (!state.takes.isEmpty())
+            recordPicture(state.takes.first(), event);
         syncTake(state);
         if (current)
             emit runChanged();
@@ -1778,6 +1871,12 @@ QString AppView::continueWaiting() {
     return id;
 }
 
+void AppView::recordPicture(Take &take, const QJsonObject &event) {
+    const QString file = event.value("outputs").toObject().value("image").toObject().value("path").toString();
+    if (!file.isEmpty())
+        take.pictures.insert(event.value("node").toString(), file);
+}
+
 void AppView::syncTake(TabState &state) {
     if (state.takes.isEmpty())
         return;
@@ -1893,8 +1992,10 @@ void AppView::replayEvent(const QString &tab, const QString &run, const QJsonObj
     for (Take &take : state.takes) {
         if (take.run != run)
             continue;
-        if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached"))
+        if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
             addResult(state.outputs, take.results, event);
+            recordPicture(take, event);
+        }
         break;
     }
     if (kind == QLatin1String("run.done"))

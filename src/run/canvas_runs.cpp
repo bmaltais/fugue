@@ -982,6 +982,13 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         } else {
             text(tr("No picture"), 0.5, true);
         }
+    } else if (const auto rect = nodes::picturesize::parseCrop(info.crop);
+               rect && !view.inputThumbnail.isEmpty() && view.inputWidth > 0 && view.inputHeight > 0
+               && (info.loadsImage || (view.thumbnail.isEmpty() && view.text.isEmpty()))) {
+        // A node that crops its own file shows the whole file, the part kept framed: a Load Image after a run too (its
+        // result, cut, is what the links get), a group only until it has a result of its own.
+        image(view.inputThumbnail, view.inputWidth, view.inputHeight, {});
+        state.insert("thumbnailCrop", QRectF(nodes::picturesize::cropped({view.inputWidth, view.inputHeight}, *rect)));
     } else if (!view.thumbnail.isEmpty() && view.thumbnailWidth > 0 && view.thumbnailHeight > 0)
         image(view.thumbnail, view.thumbnailWidth, view.thumbnailHeight, view.thumbnailFile);
     else if (!view.text.isEmpty()) {
@@ -994,8 +1001,8 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         image(view.inputThumbnail, view.inputWidth, view.inputHeight, {});
     else if (view.inputMissing)
         text(tr("File not found"), 0.5, true);
-    else if (info.showsResult && aggregate(view) != QLatin1String("running"))
-        text(tr("No result yet"), 0.5, true);
+    else if (info.showsResult) // the slot stays while the node runs, empty: a node keeps its size through a run
+        text(aggregate(view) == QLatin1String("running") ? QString() : tr("No result yet"), 0.5, true);
     else if (info.views)
         text(tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
     // The end of the answer a text node is writing (#837), in the same overlay as a live frame: never in the card.
@@ -1467,8 +1474,12 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             if (!inner) {
                 view.replayed = !m_order.contains(run);
                 // A mask painted on the node's file goes when the run found the file written over.
-                if (!view.replayed && !waiting && tab == m_shownTab && !m_nodeInfo.value(top).imageFile.isEmpty())
+                if (!view.replayed && !waiting && tab == m_shownTab && !m_nodeInfo.value(top).imageFile.isEmpty()) {
                     m_canvas->pictureRan(top);
+                    // The slot of a cropping node stays the file: read it again, as the run did (it may be written over).
+                    if (!m_nodeInfo.value(top).crop.isEmpty())
+                        requestInputPreview(top);
+                }
                 const QJsonObject outputs = event.value("outputs").toObject();
                 // A 3D view's cloud (spec 2.6, 14.6): the file of its fugue/points output.
                 view.points.clear();
@@ -2023,7 +2034,8 @@ void CanvasRuns::readNodes() {
         const auto cropOf = [](const InputValue &crop) {
             return crop.kind() == InputValue::Kind::Link ? QStringLiteral("linked") : crop.literal().toString().trimmed();
         };
-        if (it->type == QLatin1String("fugue/load-image"))
+        info.loadsImage = it->type == QLatin1String("fugue/load-image");
+        if (info.loadsImage)
             info.crop = cropOf(it->inputs.value(QStringLiteral("crop")));
         info.reshapes = resizing(*it) || !info.crop.isEmpty();
         // A group instance is typed by its face (its exposed ports), so a group that exposes a Load Image's
@@ -2232,7 +2244,8 @@ QVariantMap CanvasRuns::slotCrop(const QString &row) const {
     const QString node = keyFor(row);
     const NodeInfo info = m_nodeInfo.value(node);
     const auto rect = nodes::picturesize::parseCrop(info.crop);
-    if (!rect || info.imageFile.isEmpty() || m_tabs.value(m_shownTab).nodes.value(node).thumbnail.isEmpty())
+    if (!rect || info.imageFile.isEmpty() || m_tabs.value(m_shownTab).nodes.value(node).thumbnail.isEmpty()
+        || m_shown.value(node).contains(QStringLiteral("thumbnailCrop")))
         return {};
     const std::optional<QSize> file = MediaHandle::imageHeaderSize(expandHome(info.imageFile));
     if (!file)

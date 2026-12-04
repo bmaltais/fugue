@@ -149,7 +149,7 @@ private slots:
         answer(2, 80, 100);
         QTRY_COMPARE(v.at(90), 255);
         QCOMPARE(v.at(30), 0); // New replaced the selection
-        QCOMPARE(v.markers(), QString("box 10,20,71,91"));
+        QTRY_COMPARE(v.markers(), QString("box 10,20,71,91")); // the markers may land after the mask
         v.selection.undo(); // one step: the click's result is back
         QCOMPARE(v.at(30), 255);
         QTRY_COMPARE(v.markers(), QString()); // the result they made is not shown now

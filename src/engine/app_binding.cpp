@@ -1,5 +1,7 @@
 #include "engine/app_binding.h"
 
+#include "engine/prompt_styles.h"
+
 #include <QJsonArray>
 #include <QPair>
 #include <QSet>
@@ -251,6 +253,17 @@ Result<Document> bindApp(const Document &document, const App &app, const QMap<QS
                 node != bound.graph.nodes.end() && pictureBoundInputs(node->type).contains(target.port))
                 node->inputs.remove(QStringLiteral("source"));
     }
+    // A style or a `use` the form changed takes the boxes with it, those the form gave no value.
+    QList<PortRef> styled;
+    QSet<QString> given;
+    for (const InputBinding &input : app.inputs)
+        for (const PortRef &target : input.targets) {
+            styled << target;
+            if (values.contains(input.key()))
+                given.insert(target.toString());
+        }
+    if (const Errors refused = followStyles(document, bound, styled, given, StyleChange::Picked); !refused.isEmpty())
+        return refused;
     return bound;
 }
 

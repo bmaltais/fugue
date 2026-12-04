@@ -177,6 +177,130 @@ QVariantList WidgetEdit::skills(const QString &node, const QString &input) const
     return rows;
 }
 
+namespace {
+// A style file's text in a menu note or tooltip: never read as rich text.
+QString plain(QString text) { return text.replace(QLatin1Char('<'), QChar(0x2039)); }
+constexpr int kProblemsShown = 5;
+} // namespace
+
+QList<StyleCard> WidgetEdit::cardsAt(const QString &node, const QString &input) const {
+    return styleCards(m_canvas->scopeDocument(), node, input);
+}
+
+const PromptStyles &WidgetEdit::styleLibrary() {
+    if (!m_styles)
+        m_styles = PromptStyles::load();
+    return *m_styles;
+}
+
+QVariantMap WidgetEdit::noStyleRow(const QString &current) {
+    return {{"text", tr("No style")}, {"value", QString()}, {"checked", current.isEmpty()}};
+}
+
+QString WidgetEdit::textIn(const QString &node, const QString &input) const {
+    const QVariant stored = value(node, input);
+    return (stored.isValid() ? stored : spec(node, input).value("default")).toString();
+}
+
+QVariantList WidgetEdit::styles(const QString &node, const QString &input) {
+    QVariantList rows;
+    if (target(node, input).widget != QLatin1String("style"))
+        return rows;
+    m_styles = PromptStyles::load();
+    const QStringList &problems = m_styles->problems();
+    for (const QString &problem : problems.mid(0, kProblemsShown))
+        rows << QVariantMap{{"text", tr("Not loaded")}, {"note", plain(problem)}, {"enabled", false}};
+    if (problems.size() > kProblemsShown)
+        rows << QVariantMap{{"text", tr("%n more not loaded", nullptr, int(problems.size()) - kProblemsShown)}, {"enabled", false}};
+
+    const QString current = textIn(node, input);
+    const PromptStyle *picked = m_styles->find(current);
+    bool edited = false;
+    for (const StyleCard &card : cardsAt(node, input))
+        edited = edited || (picked && !card.description.port.isEmpty() && card.description.held.kind() != InputValue::Kind::Link
+                            && card.description.text() != styleText(*picked, styleUseOf(card.use.text())));
+    rows << noStyleRow(current);
+    for (const QVariant &each : styleRows(*m_styles, current)) {
+        QVariantMap row = each.toMap();
+        if (edited && row.value("checked").toBool())
+            row.insert("note", tr("Edited. Pick it again to restore its text."));
+        rows << row;
+    }
+    return rows;
+}
+
+QVariantList WidgetEdit::styleRows(const PromptStyles &styles, const QString &current) {
+    QVariantList rows;
+    QStringList categories;
+    for (const PromptStyle &style : styles.all())
+        if (!categories.contains(style.category))
+            categories << style.category;
+    for (const QString &category : std::as_const(categories)) {
+        rows << QVariantMap{{"text", category.isEmpty() ? tr("Other") : category}, {"heading", true}, {"enabled", false}};
+        for (const PromptStyle &style : styles.all())
+            if (style.category == category)
+                rows << QVariantMap{{"text", style.label},
+                                    {"value", style.id},
+                                    {"keywords", style.tags.join(QLatin1Char(' ')) + QLatin1Char(' ') + style.description},
+                                    {"tip", plain(style.description)},
+                                    {"checked", style.id == current}};
+    }
+    return rows;
+}
+
+QString WidgetEdit::styleName(const QString &id) {
+    const PromptStyle *style = styleLibrary().find(id);
+    return style ? style->label : tr("%1 (not on this machine)").arg(id);
+}
+
+void WidgetEdit::setBox(const QString &node, const QString &input, const QString &text) {
+    if (!check(node, input, text).isEmpty())
+        return;
+    // An empty text takes the value away, unless that would bring back text from under it (a group's own value).
+    if (text.isEmpty() && spec(node, input).value("default").toString().isEmpty())
+        unset(node, input);
+    else
+        setText(node, input, text);
+}
+
+bool WidgetEdit::pickStyle(const QString &node, const QString &input, const QString &id) {
+    if (target(node, input).widget != QLatin1String("style") || !check(node, input, id).isEmpty())
+        return false;
+    if (!id.isEmpty() && !styleLibrary().find(id))
+        return false;
+    const QList<StyleCard> cards = cardsAt(node, input);
+    for (const StyleCard &card : cards) {
+        QString why = styleRefusal(card, id);
+        // Inside a group, a Description the group's card gives its value would not take the text either.
+        if (why.isEmpty() && !id.isEmpty())
+            why = setOnGroup(node, card.description.port);
+        if (!why.isEmpty()) {
+            emit notice(why);
+            return false;
+        }
+    }
+    QList<std::pair<QString, QString>> writes;
+    for (const StyleCard &card : cards)
+        writes += styleWrites(card, id, styleUseOf(card.use.text()), styleLibrary(), StyleChange::Picked);
+    m_canvas->beginEdit();
+    setBox(node, input, id);
+    for (const auto &[box, text] : std::as_const(writes))
+        setBox(node, box, text);
+    m_canvas->endEdit(tr("Pick style"));
+    return true;
+}
+
+void WidgetEdit::setStyleUse(const QString &node, const QString &input, const QJsonValue &value) {
+    m_canvas->beginEdit(); // ends a typing session first, so the boxes are read as they were left
+    QList<std::pair<QString, QString>> writes;
+    for (const StyleCard &card : cardsAt(node, input))
+        writes += styleWrites(card, card.style.text(), styleUseOf(value.toString()), styleLibrary(), StyleChange::UseSwitched);
+    write(node, input, value, stepText(node, input));
+    for (const auto &[box, text] : std::as_const(writes))
+        setBox(node, box, text);
+    m_canvas->endEdit(stepText(node, input));
+}
+
 QVariantMap WidgetEdit::canvasRow(const QString &id) { return id.isEmpty() ? QVariantMap() : m_canvases.row(id); }
 
 QString WidgetEdit::useCanvas(const QString &node, const QString &input, const QString &id) {
@@ -532,7 +656,11 @@ QString WidgetEdit::setValue(const QString &node, const QString &input, const QV
         return tr("%1 needs a value.").arg(label(*t.spec));
     if (const QString problem = checkValue(t, json); !problem.isEmpty())
         return problem;
-    write(node, input, json, stepText(node, input));
+    const QList<StyleCard> cards = cardsAt(node, input);
+    if (std::any_of(cards.cbegin(), cards.cend(), [&input](const StyleCard &card) { return card.use.port == input; }))
+        setStyleUse(node, input, json);
+    else
+        write(node, input, json, stepText(node, input));
     return {};
 }
 

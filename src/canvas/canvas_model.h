@@ -147,6 +147,7 @@ public:
         ThumbnailText, // text in the thumbnail's place: a shown text or number, a label ("Video · 0:04")
         ThumbnailDim,  // drawn at half strength: a placeholder ("No result yet"), or the last run's
                        // picture while the node runs again, until this run's preview comes
+        ThumbnailCrop, // the part of the picture a cropping node keeps, in its pixels (the card dims the rest), else empty
         LiveFrame,     // a running node's live frame, drawn over the canvas beside the card (never in it, #297), else empty
         LiveAspect,    // its height / width
         LiveText,      // the end of the answer a running text node is writing, drawn there too (#837), else empty
@@ -587,6 +588,9 @@ public:
     // card on top) takes a press at a point of the scene: a mouse area, a control, a tap handler.
     Q_INVOKABLE bool cardUnderAt(qreal x, qreal y) const;
     Q_INVOKABLE bool takesPointer(QQuickItem *item, const QPointF &scene) const;
+    // What a wheel at the point moves on this card, or null: the scroll bar of a text that scrolls in its slot, or a viewer
+    // that leaves its wheel to the canvas (ownWheel false).
+    Q_INVOKABLE QQuickItem *wheelTargetAt(QQuickItem *item, const QPointF &scene) const;
     // The topmost node under the point, or empty.
     Q_INVOKABLE QString nodeAt(qreal x, qreal y) const;
     // Every node the rectangle touches, as ComfyUI's marquee selects.
@@ -907,6 +911,8 @@ public:
     // `thumbnailSize`), empty without one. previewSizeChanged(node) fires when a thumbnail
     // comes, goes or changes size, after the node's rows were laid out again with it.
     Q_INVOKABLE QSizeF previewSize(const QString &node) const;
+    // setRunState's `thumbnailCrop` (the ThumbnailCrop role), for the large view.
+    Q_INVOKABLE QRectF previewCrop(const QString &node) const;
     // The node card made its rows (it came into view at a readable zoom): rowsMade(node) tells
     // whoever makes previews only for those (CanvasRuns, the image of a Load Image's file).
     Q_INVOKABLE void noteRowsMade(const QString &node) { emit rowsMade(node); }
@@ -1300,6 +1306,7 @@ private:
         QString thumbnail;
         qreal thumbnailAspect = 1;
         QSizeF thumbnailSize;
+        QRectF thumbnailCrop;
         QString thumbnailInfo;
         QStringList footer; // the footer's words from the run and the check (CanvasRuns::footerView); a mode's word replaces them (footerOf)
         QString footerTip;

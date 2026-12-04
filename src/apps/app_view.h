@@ -66,6 +66,7 @@
 #include "engine/app_binding.h"
 #include "engine/document.h"
 #include "engine/live_text.h"
+#include "engine/prompt_styles.h"
 #include "engine/model_use.h"
 #include "run/run_clock.h"
 
@@ -284,12 +285,15 @@ public:
     Q_INVOKABLE QString resolvedPath(const QString &path) const;
     // The picture a mask is painted over: the first image input's now: {url, width, height}; empty when none is chosen.
     Q_INVOKABLE QVariantMap maskPicture() const;
-    // The picture the shown take ran with ({url, width, height}, the block's `compare.input`, else the form's first picture), or
-    // empty when the take has none on disk.
+    // What a run would keep of the picture the image input `key` holds: {rect, size} in the file's pixels, empty for all of it.
+    Q_INVOKABLE QVariantMap inputCrop(const QString &key) const;
+    // Compare's B: the picture the shown take ran with ({url, width, height}; the input is the block's `compare.input`, else the
+    // form's first picture). For an input that goes into a Load Image (or a group around one) it is what the run read there,
+    // cropped, upright and resized, and empty without it. Else the take's file, or the form's own when that is gone.
     Q_INVOKABLE QVariantMap takeInputPicture() const;
     // Where the input picture sits in a result of the shown take (Compare, the block's `compare`): a rect in the result's
-    // pixels, from the take's own values (what was run, not the form now). Empty when the block has no `compare`, the take has no
-    // picture on disk, or a size is unknown.
+    // pixels, from the take's own values (what was run, not the form now). Empty when the block has no `compare`, there is no B
+    // (takeInputPicture), or a size is unknown.
     Q_INVOKABLE QRectF inputPlacement(int resultWidth, int resultHeight) const;
 
     // Models (#386): what a model field can be given. request starts the lists (disk and catalog at once, providers and the
@@ -425,7 +429,16 @@ private:
         QString line;
         bool persisted = false; // read back from the run folders: its results come by replay
         bool requested = false; // that replay was asked for
+        QHash<QString, QString> pictures{}; // by node path: the file of the "image" output the run reported
     };
+    // The Load Image a picture input goes into, itself or inside a group instance.
+    struct PictureLoader {
+        QString node;      // its path id in a run
+        QString cropInput; // the input of the form's target node that sets its crop; empty when a group does not expose it
+        QString crop;      // its crop as the workflow writes it
+    };
+    std::optional<PictureLoader> loaderOf(const PortRef &target) const;
+    static void recordPicture(Take &take, const QJsonObject &event);
     struct TabState {
         bool seen = false;
         bool fromTemplate = false; // the tab's template folder was met: opening a template shows the graph, the App view is one click away
@@ -513,6 +526,11 @@ private:
     std::optional<SeedAt> seedAt(const QString &key) const;
     QString imageTarget() const; // the focused picture input, else the form's first; empty for none
     QString storeImages(const QStringList &paths, const QString &key);
+    // The style library as the form was last built with it.
+    std::optional<fugue::PromptStyles> m_styles;
+    // The boxes of a style node the form shows, after its `style` or `use` changed from `was`. False when the style
+    // cannot be picked there (said): the change is to be taken back.
+    bool followStyle(const QString &key, const QString &was);
     // Before the image `key` takes the picture `path`: the mask painted for it, and a crop the form offers (the same node's),
     // go when the content differs.
     void followPicture(const QString &key, const QString &path);

@@ -1,0 +1,29 @@
+{
+  "manifest": 1,
+  "id": "fugue/style",
+  "version": "1.0.0",
+  "name": "Style",
+  "description": "Joins your prompt and the text of a style, picked by keyword, into one prompt. The style's text is yours to edit. No language model is used; Style Blend has one work the style into the prompt.",
+  "category": "Text",
+  "keywords": ["style", "preset", "look", "prompt", "styler", "film", "painting", "photo", "art style", "sdxl styler", "fooocus"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "prompt", "type": "text", "label": "Prompt", "default": "", "widget": "multiline",
+     "description": "For a new picture, what it shows. For an edit, anything more to change."},
+    {"name": "style", "type": "text", "label": "Style", "default": "", "widget": "style",
+     "description": "Picking a style copies its text into the boxes below, which are what the prompt is made of. Fugue's own styles and the JSON files in the data folder's styles folder."},
+    {"name": "use", "type": "text", "label": "Use", "default": "New picture", "choices": ["New picture", "Edit a photo"],
+     "description": "New picture: the prompt, then the style. Edit a photo: the style's instruction, what to keep, then the prompt."},
+    {"name": "description", "type": "text", "label": "Description", "default": "", "widget": "multiline",
+     "description": "The style in words. {prompt} in it is replaced by the prompt; without it the prompt comes first."},
+    {"name": "keep", "type": "text", "label": "Keep", "default": "", "widget": "multiline",
+     "shown_when": {"use": ["Edit a photo"]},
+     "description": "What the edit must leave as it is."},
+    {"name": "negative", "type": "text", "label": "Negative", "default": "", "widget": "multiline", "advanced": true,
+     "description": "What the picture should not show, passed on as it is, for a model that reads a negative prompt."}
+  ],
+  "outputs": [
+    {"name": "text", "type": "text", "label": "Prompt"},
+    {"name": "negative", "type": "text", "label": "Negative"}
+  ]
+}

@@ -117,13 +117,39 @@ FocusScope {
             return false
         if (cornerAt(w).corner !== undefined)
             return true
+        const card = topCard(w)
+        return card !== null && !model.takesPointer(card, canvas.mapToItem(null, px, py))
+    }
+    // The card drawn on top at the world point, or null.
+    function topCard(w) {
         const top = model.nodeAt(w.x, w.y)
         for (let i = 0; i < nodes.count; ++i) {
             const card = nodes.itemAt(i) as CanvasNode
             if (card && card.nodeId === top)
-                return !model.takesPointer(card, canvas.mapToItem(null, px, py))
+                return card
         }
-        return false
+        return null
+    }
+    // The wheel of what a card shows (a scrolling text, a 3D view, a picture viewer) goes only to the card on top at the point.
+    // A text takes the plain wheel while its card is selected (as a 3D view's, #437); a viewer says itself which wheel is its
+    // own. Returns whether it was taken; if not, the wheel goes on as if that thing were not there.
+    function cardWheel(wheel) {
+        if (inLens(wheel.x, wheel.y))
+            return false
+        const card = topCard(toWorld(wheel.x, wheel.y))
+        if (!card)
+            return false
+        const at = canvas.mapToItem(null, wheel.x, wheel.y)
+        const target = model.wheelTargetAt(card, at)
+        const bar = target as FugueScrollBar
+        if (bar) {
+            if (!card.selected || wheel.modifiers !== Qt.NoModifier)
+                return false
+            bar.scrollBy(wheel)
+            return true
+        }
+        const viewer = (target as CompareView) || (target as ViewportView)
+        return viewer !== null && viewer.wheelBy(wheel, at)
     }
     // The Frame edge or corner the pointer is on, {frame, edge} (5.1): a band 8 screen px wide (at least 2u) along each edge, a
     // corner a square 1.5 bands each way; where no node or port is, at any zoom, as the gesture module takes a press.
@@ -1563,6 +1589,14 @@ FocusScope {
         onWheel: wheel => input.turn(wheel)
     }
 
+    // Nothing a card shows has a wheel handler of its own, which a wheel would reach through whatever lies over it: the wheel
+    // is given to it from here, above the cards.
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.NoButton
+        onWheel: wheel => wheel.accepted = canvas.cardWheel(wheel)
+    }
+
     // The hovered wire's cut handle at its midpoint: a click removes the link.
     Rectangle {
         id: cutHandle
@@ -1689,6 +1723,7 @@ FocusScope {
                 Repeater {
                     model: canvas.lensOpen ? canvas.model.lensNodes : null
                     delegate: CanvasNode {
+                        lensCopy: true
                         canvasModel: canvas.model
                         canvasView: canvas
                         look: canvas.look

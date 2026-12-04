@@ -5,7 +5,7 @@ import Fugue
 // panned by dragging, Fit and 100% (and 0 and 1), the pixel size and the zoom shown, Escape closes.
 // `openFor(node)` opens it on the picture the node shows (its last result, else its input file's
 // image: CanvasRuns.imageUrl). The frame, bar and keys are LargeViewDialog's; the viewer is
-// CompareView in its single mode. A node whose result is a list (2.7) opens on the item its card shows, and Left and Right (and Page Up
+// CompareView in its single mode. A cropping Load Image shows what its card does: the whole file, the part cut away dimmed. A node whose result is a list (2.7) opens on the item its card shows, and Left and Right (and Page Up
 // and Page Down) step through the items, the card following; the label says "2 / 4".
 LargeViewDialog {
     id: root
@@ -15,10 +15,12 @@ LargeViewDialog {
     required property CanvasModel canvasModel
     property string nodeId
     readonly property alias viewer: view
+    property rect kept // the part a cropping Load Image keeps of the file shown; no size: no dim
     zoomable: view
 
     function show(fit) {
-        view.sourceA = App.runs ? App.runs.imageUrl(nodeId) : ""
+        kept = canvasModel.previewCrop(nodeId)
+        view.sourceA = !App.runs ? "" : kept.width > 0 ? App.runs.filePicture(nodeId).url : App.runs.imageUrl(nodeId)
         view.sizeA = canvasModel.previewSize(nodeId)
         const count = canvasModel.itemCount(nodeId)
         view.labelA = count >= 2 ? qsTr("%1 · %2 / %3").arg(canvasModel.nodeTitle(nodeId)).arg(canvasModel.item(nodeId) + 1).arg(count)
@@ -56,5 +58,17 @@ LargeViewDialog {
         look: root.look
         mode: "single"
         showZoom: true
+    }
+    Item {
+        anchors.fill: parent
+        clip: true
+        visible: root.kept.width > 0
+        CropDim {
+            imageSize: view.sizeA
+            originX: view.imageX
+            originY: view.imageY
+            zoom: view.imageScale
+            rect: root.kept
+        }
     }
 }

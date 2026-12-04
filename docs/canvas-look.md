@@ -188,7 +188,7 @@ A node is never widened for a value (4.1), so what does not fit is cut. A file n
 | Video | a player (`MediaView.qml`, #116): the first frame, paused, with the bar below; zoomed out, the label (`Video · 0:04`) |
 | Audio | a player bar (#116) on `well`: the file's name, the bar below, a quarter as tall as wide; a waveform is not built (it needs peaks the engine does not report) |
 | Number | value chip in the output row |
-| Text | an excerpt below the rows: `well`, small corner, two lines, `label` color. A double click on it opens the whole text in the text window, read-only (#715), as a double click on a picture opens its large view |
+| Text | the text in the slot below the rows (a Preview's, a Pause's held value, a list's selected item): `well`, small corner, `label` color, the slot's own size whatever the length. A text that does not fit scrolls there: a `FugueScrollBar` in the slot (`textScroller`, made only while the text is cut), the lines cut at the slot's edge in place of an ellipsis, from the top for a new result; while the node is selected the plain wheel (or two fingers) over it scrolls and does not move the canvas, as over a 3D view (#437; Ctrl+wheel zooms); on a node that is not selected, and over a text that fits, the wheel is the canvas's. Under another card the text never takes the wheel. The thumb drags either way, and a press or a drag on the words is the node's. Only at the full zoom tier. A text over 8,000 characters ends in `…` there. A double click opens the whole text in the text window, read-only (#715), as a double click on a picture opens its large view |
 
 ### 4.6 Thumbnails
 
@@ -215,6 +215,10 @@ full detail. The bar sits on the picture like the info chip: 7u (28 px) tall, bl
 (play or pause, mute, and for a video a button for the large view), the time in caption size, and a 4 px
 seek rail in white at 30% with the accent for what has played. A sound's slot is a quarter as tall as wide (a
 picture's least is a half) and shows the file's name over `well`. Press targets are 28 px square.
+
+A Load Image that crops (spec 14.1) shows its whole file in this slot at every tier, the part cut away under
+`CropDim.qml`'s black at 55% (no frame line, handles or grid: the Crop button's window edits it), over a painted
+mask too. The same strips are on its large view and on an app form's picture field.
 
 A Crop node (#73) puts its viewer (`CropNodeView.qml`) in the same slot at full detail: the picture arriving
 at its input, the area outside the frame dimmed (black at 55%), the frame a white line on a 60% black one,
@@ -716,7 +720,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   Color (the color menu), Frame, Enter (a group), Open image (a node with an image), Delete, and
   "…" (the node's menu). Hidden during a gesture, a title edit, the drop list or the magnifier.
 - **Magnifier** (#74, off unless Settings > General turns it on, #123): far out, the node a short hover rests on at zoom 1 over itself, on a
-  `canvas` card with a `hairline-strong` edge and a level 3 shadow, its ports live.
+  `canvas` card with a `hairline-strong` edge and a level 3 shadow, its ports live. In it the wheel is the node's own, as on the canvas: a 3D view, Compare Images and Crop take theirs, and a scrolling text only while the node is selected.
 - **Drop list** (#74): a wire let go on a body where several free ports fit: a small `popup`
   list, a row per port (`menu-row` under the pointer), a linked input marked "replaces its link".
 

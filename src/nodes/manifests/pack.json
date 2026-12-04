@@ -98,6 +98,8 @@
     "text-encode",
     "text-generate",
     "prompt-skill",
+    "style",
+    "style-blend",
     "threshold-mask",
     "upscale-image",
     "upscale-video",
