@@ -1723,6 +1723,7 @@ FocusScope {
                 Repeater {
                     model: canvas.lensOpen ? canvas.model.lensNodes : null
                     delegate: CanvasNode {
+                        lensCopy: true
                         canvasModel: canvas.model
                         canvasView: canvas
                         look: canvas.look

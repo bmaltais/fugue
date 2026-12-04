@@ -443,6 +443,33 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // The magnifier's copy of a node keeps its own wheel (#74): its viewer zooms there.
+    void theMagnifiersViewerZooms() {
+        QTemporaryDir files;
+        RunApp r(graphOf(write(files.filePath("a.png"), 16, 10, Qt::red), write(files.filePath("b.png"), 16, 10, Qt::blue)));
+        QVERIFY(r.app.open());
+        r.run();
+        QTRY_VERIFY(r.viewer());
+        r.app.model.select({"cmp"});
+        r.app.world->setScale(0.3); // far out, where the magnifier opens
+        QMetaObject::invokeMethod(r.app.canvas, "openLens", Q_ARG(QVariant, "cmp"));
+        const auto mouse = [&]() -> QQuickItem * {
+            QQuickItem *lens = item(r.app.window->contentItem(), "lensWorld");
+            QQuickItem *view = lens ? item(lens, "compareViewer") : nullptr;
+            return view ? item(view, "compareMouse") : nullptr;
+        };
+        QTRY_VERIFY(mouse() && mouse()->width() > 0);
+        QTest::qWait(100);
+        const QPointF mid = mouse()->mapToScene(QPointF(mouse()->width() / 2, mouse()->height() / 2));
+        const qreal graph = r.app.zoom();
+        QWheelEvent event(mid, r.app.window->mapToGlobal(mid), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(r.app.window, &event);
+        QTRY_VERIFY(r.app.model.compareView("cmp").value("zoom", 1.0).toReal() > 1.0);
+        QCOMPARE(r.app.zoom(), graph);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     void theKeysApplyOnlyWithACompareNodeSelected() {
         QTemporaryDir files;
         RunApp r(graphOf(write(files.filePath("a.png"), 16, 10, Qt::red), write(files.filePath("b.png"), 16, 10, Qt::blue)));

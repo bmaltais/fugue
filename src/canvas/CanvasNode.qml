@@ -26,6 +26,8 @@ Item {
     required property bool collapsed
     required property string mode // "normal", "bypass" or "mute"
     required property bool selected
+    // The magnifier's copy (#74): what it shows has its own wheel. A card of the canvas gets it from FugueCanvas.cardWheel.
+    property bool lensCopy: false
     required property int stack // where it stands among overlapping nodes: the last selected or moved is on top
     required property var inputs
     required property var outputs
@@ -845,6 +847,7 @@ Item {
                 Component {
                     id: thumbnailComponent
                     Thumbnail {
+                        textOwnWheel: node.lensCopy && node.selected
                         source: node.thumbnail
                         info: node.thumbnailInfo
                         file: node.thumbnailFile
@@ -868,7 +871,7 @@ Item {
                         overlay: node.viewport.overlay || ""
                         // Selected: the wheel and a pinch move the view; not selected, a plain wheel moves the canvas (#437)
                         wheelModifiers: node.selected ? Qt.KeyboardModifierMask : Qt.AltModifier
-                        ownWheel: false
+                        ownWheel: node.lensCopy
                         cornerRadius: face.pictureCorner
                         cornerColor: face.bodyFill
                         onPressed: node.canvasModel.select([node.nodeId])
@@ -947,7 +950,7 @@ Item {
                         look: node.look
                         source: node.thumbnail
                         wheelModifiers: Qt.AltModifier // a plain wheel moves the canvas
-                        viewer.ownWheel: false
+                        viewer.ownWheel: node.lensCopy
                         cornerRadius: face.pictureCorner
                         cornerColor: face.bodyFill
                         onPressed: node.canvasModel.select([node.nodeId])
@@ -1001,7 +1004,7 @@ Item {
                         look: node.look
                         // Selected: the wheel zooms the picture, with or without a key; not selected, a plain wheel moves the canvas (#437)
                         wheelModifiers: node.selected ? Qt.KeyboardModifierMask : Qt.AltModifier
-                        ownWheel: false
+                        ownWheel: node.lensCopy
                         zoomChips: true // Fit and 100% on hover (#420)
                         onPressed: {
                             node.canvasModel.select([node.nodeId])

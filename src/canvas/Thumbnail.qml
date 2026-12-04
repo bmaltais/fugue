@@ -11,6 +11,9 @@ import Fugue
 // A text too long for the slot (a Preview's, a Pause's held value) scrolls in it: the slot keeps its size.
 Item {
     id: thumb
+    // A scrolling text takes the plain wheel by itself (the magnifier's copy of a selected node); on a card of the canvas the
+    // canvas gives it the wheel.
+    property bool textOwnWheel: false
     property alias source: image.source
     property string info
     property string file // the file a Save Image wrote; empty for any other node
@@ -102,7 +105,8 @@ Item {
             ScrollBar.vertical: FugueScrollBar {
                 id: bar
                 look: thumb.look
-                ownWheel: false
+                ownWheel: thumb.textOwnWheel
+                wheelModifiers: Qt.NoModifier // Ctrl+wheel zooms the canvas
             }
             Text {
                 id: body

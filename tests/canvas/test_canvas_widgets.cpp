@@ -994,6 +994,41 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // The magnifier's copy of a node keeps its own wheel (#74): its text scrolls there while the node is selected, only then.
+    void theMagnifiersTextScrollsWhileSelected() {
+        WidgetApp app;
+        QVERIFY(app.open());
+        QStringList lines;
+        for (int i = 1; i <= 40; ++i)
+            lines << QString("line %1 of a long answer").arg(i);
+        app.model.setRunState("prompt", {{"state", "cached"}, {"thumbnail", kPixel}, {"thumbnailAspect", 0.5},
+                                         {"thumbnailText", lines.join('\n')}});
+        app.world->setScale(0.3); // far out, where the magnifier opens
+        const auto scroller = [&] {
+            return canvas_test::item(canvas_test::item(app.window->contentItem(), "lensWorld"), "textScroller");
+        };
+        const auto y = [&] { return scroller() ? scroller()->property("contentY").toDouble() : -1.0; }; // -1: the magnifier is gone
+        for (const bool selected : {true, false}) {
+            app.model.select(selected ? QStringList{"prompt"} : QStringList{});
+            QMetaObject::invokeMethod(app.canvas, "openLens", Q_ARG(QVariant, "prompt"));
+            QTRY_VERIFY(scroller() && scroll_checks::barOf(scroller()) && scroll_checks::barOf(scroller())->isVisible());
+            scroller()->setProperty("contentY", 0.0);
+            QTest::qWait(50);
+            const qreal zoom = app.zoom();
+            scroll_checks::wheelAt(app.window, scroll_checks::centerOf(scroller()), -120);
+            QTest::qWait(50);
+            if (selected) {
+                QVERIFY(y() > 0);
+                QCOMPARE(app.zoom(), zoom);
+            } else { // the canvas's wheel
+                QVERIFY(app.zoom() < zoom);
+            }
+            QMetaObject::invokeMethod(app.canvas, "closeLens");
+            app.world->setScale(0.3);
+        }
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // FUGUE_SHOT_DIR=<folder> (#715 slice 5): a text result's window, read-only. Picture only.
     void aTextResultWindowLook() {
         const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");

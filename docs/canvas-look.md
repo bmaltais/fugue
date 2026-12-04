@@ -716,7 +716,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   Color (the color menu), Frame, Enter (a group), Open image (a node with an image), Delete, and
   "…" (the node's menu). Hidden during a gesture, a title edit, the drop list or the magnifier.
 - **Magnifier** (#74, off unless Settings > General turns it on, #123): far out, the node a short hover rests on at zoom 1 over itself, on a
-  `canvas` card with a `hairline-strong` edge and a level 3 shadow, its ports live.
+  `canvas` card with a `hairline-strong` edge and a level 3 shadow, its ports live. In it the wheel is the node's own, as on the canvas: a 3D view, Compare Images and Crop take theirs, and a scrolling text only while the node is selected.
 - **Drop list** (#74): a wire let go on a body where several free ports fit: a small `popup`
   list, a row per port (`menu-row` under the pointer), a linked input marked "replaces its link".
 

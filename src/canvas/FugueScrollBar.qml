@@ -69,6 +69,8 @@ T.ScrollBar {
     }
     // Off for a view on the canvas: the canvas gives it the wheel (scrollBy), and only when its card may have it.
     property bool ownWheel: true
+    // The keys its own wheel is taken with: any (the default), or Qt.NoModifier where Ctrl+wheel zooms.
+    property int wheelModifiers: Qt.KeyboardModifierMask
     function scrollBy(event) {
         const view = bar.parent as Flickable
         if (!view)
@@ -95,6 +97,7 @@ T.ScrollBar {
     WheelHandler {
         parent: bar.parent
         enabled: bar.ownWheel
+        acceptedModifiers: bar.wheelModifiers
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         blocking: bar.wheelScrolls
         onWheel: event => bar.scrollBy(event)
