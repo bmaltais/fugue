@@ -137,12 +137,24 @@ say "Qt wayland plugin folders: $(find "$qt/plugins" -maxdepth 1 -name 'wayland-
 export QMAKE=$qt/bin/qmake
 export QML_SOURCES_PATHS=$here/qml-imports
 export EXTRA_PLATFORM_PLUGINS="libqwayland.so;libqoffscreen.so"
-export EXTRA_QT_PLUGINS="iconengines;wayland-decoration-client;wayland-graphic-integration-client;wayland-shell-integration;imageformats;multimedia;tls;platforminputcontexts;xcbglintegrations;egldeviceintegrations"
+# Names of Qt *modules*, not of plugin folders (a name that is no module is ignored without a word). multimedia brings its
+# FFmpeg backend, svg brings iconengines; imageformats, platforminputcontexts, tls and xcbglintegrations come with gui and network.
+export EXTRA_QT_MODULES="multimedia;svg"
+# The plugin has no deployer for the Wayland client's own plugins, and without a shell integration libqwayland.so does not
+# load: Qt then falls back to xcb, an unscaled XWayland window (v0.1.0-test16). Copy the folders, and linuxdeploy adds
+# what they link (--deploy-deps-only) and points their RUNPATH at usr/lib.
+deps_only=()
+for dir in wayland-shell-integration wayland-graphics-integration-client wayland-decoration-client; do
+  [[ -d $qt/plugins/$dir ]] || die "Qt has no plugins/$dir"
+  mkdir -p "$appdir/usr/plugins/$dir"
+  cp "$qt/plugins/$dir"/*.so "$appdir/usr/plugins/$dir/"
+  deps_only+=(--deploy-deps-only "$appdir/usr/plugins/$dir")
+done
 export NO_STRIP=1 # linuxdeploy's own strip is older than the toolchain's relocation format
 export LD_LIBRARY_PATH=$qt/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 export PATH=$work/plugins:$PATH
 export LINUXDEPLOY_OUTPUT_VERSION=$version
-"$linuxdeploy" --appdir "$appdir" --plugin qt \
+"$linuxdeploy" --appdir "$appdir" --plugin qt "${deps_only[@]}" \
   --executable "$appdir/usr/bin/fugue" \
   --desktop-file "$appdir/usr/share/applications/fugue.desktop" \
   --icon-file "$root/share/icons/hicolor/256x256/apps/fugue.png" --icon-filename fugue \
@@ -178,6 +190,15 @@ need() { if [[ -z $(find "$appdir/usr" -path "$1" -print -quit) ]]; then echo "b
 need '*/plugins/platforms/libqxcb.so'
 need '*/plugins/platforms/libqwayland.so'
 need '*/plugins/platforms/libqoffscreen.so' # the smoke tests and headless use
+need '*/plugins/wayland-shell-integration/libxdg-shell.so' # without it there is no Wayland window at all
+need '*/plugins/wayland-graphics-integration-client/libqt-plugin-wayland-egl.so' # GPU drawing on Wayland
+need '*/plugins/wayland-decoration-client/libadwaita.so' # title bars where the compositor draws none (GNOME)
+need '*/plugins/xcbglintegrations/libqxcb-egl-integration.so'
+need '*/plugins/xcbglintegrations/libqxcb-glx-integration.so'
+need '*/plugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so'
+need '*/plugins/platforminputcontexts/libibusplatforminputcontextplugin.so'
+need '*/plugins/tls/libqopensslbackend.so'
+need '*/plugins/iconengines/libqsvgicon.so'
 need '*/plugins/imageformats/libqwebp.so'
 need '*/plugins/multimedia/libffmpegmediaplugin.so'
 need '*/lib/libvips.so*'
@@ -192,6 +213,14 @@ need '*/share/applications/fugue.desktop'
 need '*/share/applications/fugue-app.desktop'
 need '*/share/metainfo/io.github.bmaltais.fugue.appdata.xml'
 ((! missing)) || die "the bundle is incomplete"
+# A plugin is loaded at run time: the Qt libraries it links must be inside, and it needs its own RUNPATH to find them.
+while IFS= read -r -d '' elf; do
+  dynamic=$(readelf -d "$elf")
+  grep -E 'RUNPATH|RPATH' <<<"$dynamic" | grep -qF "\$ORIGIN" || die "${elf#"$appdir"/} has no RUNPATH into the AppDir"
+  while read -r lib; do
+    [[ -f $appdir/usr/lib/$lib ]] || die "${elf#"$appdir"/} links $lib, which is not in the AppDir"
+  done < <(sed -n 's/.*(NEEDED).*\[\(libQt6[^]]*\)\].*/\1/p' <<<"$dynamic")
+done < <(find "$appdir/usr/plugins" -type f -name '*.so' -print0)
 runpath=$(readelf -d "$appdir/usr/bin/fugue" | grep -E 'RUNPATH|RPATH' || true)
 [[ -n $runpath ]] || die "usr/bin/fugue has no RUNPATH: the bundled libraries would not be found"
 [[ $runpath != *"$qt"* ]] || die "usr/bin/fugue still points at the build's Qt: $runpath"
