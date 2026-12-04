@@ -885,23 +885,54 @@ QVariantMap AppView::maskPicture() const {
     return {};
 }
 
+std::optional<AppView::PictureLoader> AppView::loaderOf(const PortRef &target) const {
+    const auto written = [](const Node &node, const QString &input) { return node.inputs.value(input).literal().toString(); };
+    const QLatin1String loadImage("fugue/load-image"), file("file"), crop("crop");
+    const Node node = m_document.graph.nodes.value(target.node);
+    if (node.type == loadImage && target.port == file)
+        return PictureLoader{target.node, crop, written(node, crop)};
+    const GroupDefinition *group = m_document.group(node.type);
+    if (!group)
+        return std::nullopt;
+    for (const GroupInput &exposed : group->inputs)
+        for (const PortRef &to : exposed.name == target.port ? exposed.targets : QList<PortRef>()) {
+            const Node inner = group->nodes.value(to.node);
+            if (inner.type != loadImage || to.port != file)
+                continue;
+            PictureLoader loader{target.node + QLatin1Char('/') + to.node, {}, written(inner, crop)};
+            for (const GroupInput &other : group->inputs)
+                for (const PortRef &port : other.targets)
+                    if (port.node == to.node && port.port == crop) {
+                        loader.cropInput = other.name;
+                        if (node.inputs.contains(other.name))
+                            loader.crop = written(node, other.name);
+                    }
+            return loader;
+        }
+    return std::nullopt;
+}
+
 QVariantMap AppView::inputCrop(const QString &key) const {
     const InputBinding *picture = inputOf(key);
     if (!picture || picture->targets.isEmpty())
         return {};
     const PortRef target = picture->targets.first();
-    const Node loader = m_document.graph.nodes.value(target.node);
+    const std::optional<PictureLoader> loader = loaderOf(target);
     const QString path = valueOf(key).toString();
     const std::optional<QSize> size = MediaHandle::imageHeaderSize(resolvedPath(path));
-    if (loader.type != QLatin1String("fugue/load-image") || !size
-        || otherPicturesEdits(target.node, target.port, path).contains(QLatin1String("crop")))
+    if (!loader || !size)
         return {};
-    // What the form gives the crop, else the workflow's own.
-    QString text = loader.inputs.value(QStringLiteral("crop")).literal().toString();
-    for (const InputBinding &input : m_app->inputs)
-        for (const PortRef &to : input.targets)
-            if (to.node == target.node && to.port == QLatin1String("crop"))
-                text = valueOf(input.key()).toString();
+    QString text = loader->crop;
+    if (!loader->cropInput.isEmpty()) {
+        if (otherPicturesEdits(target.node, target.port, path).contains(loader->cropInput))
+            return {};
+        // What the form gives the crop, else the workflow's own.
+        for (const InputBinding &input : m_app->inputs)
+            for (const PortRef &to : input.targets)
+                if (to.node == target.node && to.port == loader->cropInput)
+                    if (const QVariant value = valueOf(input.key()); value.isValid())
+                        text = value.toString();
+    }
     const auto rect = nodes::picturesize::parseCrop(text);
     if (!rect)
         return {};
@@ -917,16 +948,21 @@ QVariantMap AppView::takeInputPicture() const {
     const TabState state = m_state.value(m_tab); // value() is a copy: hold it, or `take` dangles
     const Take &take = state.takes.at(index);
     const QString key = m_app->compare ? m_app->compare->input : imageKey();
-    if (key.isEmpty() || !take.values.contains(key))
+    if (key.isEmpty())
         return {};
-    const QUrl url = fileUrl(take.values.value(key).toString());
-    if (!url.isValid())
-        return {};
-    const std::optional<QSize> header = MediaHandle::imageHeaderSize(url.toLocalFile());
-    if (!header)
-        return {};
-    const QSize size = *header;
-    return {{"url", url}, {"width", size.width()}, {"height", size.height()}};
+    const auto picture = [](const QString &file) -> QVariantMap {
+        const std::optional<QSize> size = MediaHandle::imageHeaderSize(file);
+        if (!size)
+            return {};
+        return {{"url", QUrl::fromLocalFile(file)}, {"width", size->width()}, {"height", size->height()}};
+    };
+    // A Load Image's file is not what it gives (a crop, a size): only what the run read from it will do, never the file.
+    const InputBinding *input = inputOf(key);
+    if (input && !input->targets.isEmpty())
+        if (const std::optional<PictureLoader> loader = loaderOf(input->targets.first()))
+            return picture(take.pictures.value(loader->node));
+    const QVariantMap taken = take.values.contains(key) ? picture(fileUrl(take.values.value(key).toString()).toLocalFile()) : QVariantMap();
+    return taken.isEmpty() ? maskPicture() : taken;
 }
 
 QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
@@ -948,46 +984,11 @@ QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
         return app::describeInput(*input, m_document, m_registry).defaultValue;
     };
     const auto side = [&](const QString &key) { return key.isEmpty() ? 0.0 : qMax(0.0, valueIn(key).toDouble()); };
-    const QUrl url = fileUrl(valueIn(place.input).toString());
-    if (!url.isValid())
+    // The sides added are pixels of the picture as it went on, which is Compare's B.
+    const QVariantMap picture = takeInputPicture();
+    if (picture.isEmpty())
         return {};
-    const std::optional<QSize> header = MediaHandle::imageHeaderSize(url.toLocalFile());
-    if (!header)
-        return {};
-    QSize size = *header;
-    // A Load Image that crops or resizes hands the picture on at another size, and the sides added are pixels of that one.
-    const InputBinding *picture = inputOf(place.input);
-    const PortRef target = picture && !picture->targets.isEmpty() ? picture->targets.first() : PortRef();
-    const Node loader = m_document.graph.nodes.value(target.node);
-    if (const NodeType *type = loader.type == QLatin1String("fugue/load-image") && m_registry
-                                   ? m_registry->nodeTypeFor(loader.type, loader.version.major)
-                                   : nullptr) {
-        // What the take bound there, else the workflow's own value, else the node's default.
-        const auto setting = [&](const QString &name) -> QJsonValue {
-            for (const InputBinding &input : m_app->inputs)
-                for (const PortRef &to : input.targets) {
-                    if (to.node != target.node || to.port != name)
-                        continue;
-                    const QJsonValue value = valueIn(input.key());
-                    const qsizetype word = input.choices ? input.choices->indexOf(value.toString()) : -1;
-                    if (input.choiceValues && word >= 0 && word < input.choiceValues->size())
-                        return input.choiceValues->at(word);
-                    if (!value.isUndefined())
-                        return value;
-                }
-            const InputValue written = loader.inputs.value(name);
-            if (written.kind() == InputValue::Kind::Literal)
-                return written.literal();
-            const InputSpec *spec = type->input(name);
-            return spec ? spec->defaultValue : QJsonValue();
-        };
-        const bool otherPicture = otherPicturesEdits(target.node, target.port, valueIn(place.input).toString()).contains(QLatin1String("crop"));
-        if (const auto rect = nodes::picturesize::parseCrop(otherPicture ? QString() : setting(QStringLiteral("crop")).toString()))
-            size = nodes::picturesize::cropped(size, *rect).size();
-        if (setting(QStringLiteral("resize")).toBool())
-            size = nodes::picturesize::megapixels(size, setting(QStringLiteral("megapixels")).toDouble(),
-                                                  setting(QStringLiteral("multiple")).toInt());
-    }
+    const QSize size(picture.value("width").toInt(), picture.value("height").toInt());
     const double left = side(place.left), top = side(place.top), right = side(place.right), bottom = side(place.bottom);
     const double wide = size.width() + left + right, tall = size.height() + top + bottom;
     const double scale = resultWidth > 0 ? resultWidth / wide : resultHeight > 0 ? resultHeight / tall : 0;
@@ -1579,6 +1580,8 @@ void AppView::onEvent(const QString &run, const QJsonObject &event) {
     } else if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
         // The app's own outputs are the app's results; the other nodes' pictures are the graph's.
         addResult(state.outputs, state.results, event);
+        if (!state.takes.isEmpty())
+            recordPicture(state.takes.first(), event);
         syncTake(state);
         if (current)
             emit runChanged();
@@ -1801,6 +1804,12 @@ QString AppView::continueWaiting() {
     return id;
 }
 
+void AppView::recordPicture(Take &take, const QJsonObject &event) {
+    const QString file = event.value("outputs").toObject().value("image").toObject().value("path").toString();
+    if (!file.isEmpty())
+        take.pictures.insert(event.value("node").toString(), file);
+}
+
 void AppView::syncTake(TabState &state) {
     if (state.takes.isEmpty())
         return;
@@ -1916,8 +1925,10 @@ void AppView::replayEvent(const QString &tab, const QString &run, const QJsonObj
     for (Take &take : state.takes) {
         if (take.run != run)
             continue;
-        if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached"))
+        if (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) {
             addResult(state.outputs, take.results, event);
+            recordPicture(take, event);
+        }
         break;
     }
     if (kind == QLatin1String("run.done"))

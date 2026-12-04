@@ -23,6 +23,7 @@ ColumnLayout {
     required property CanvasLook look
     property string current: field.value === undefined || field.value === null ? "" : String(field.value)
     property string notice
+    property int formEdits // counts the form's changes: any of its values may be this picture's crop
     // Which dialog the file picker opened ("" while it has not been opened): what a test reads.
     readonly property string pickerRoute: picker.route
     property alias usePortal: picker.usePortal
@@ -56,7 +57,10 @@ ColumnLayout {
 
     Connections {
         target: root.appView
+        function onValueTyped() { root.formEdits++ }
+        function onAppChanged() { root.formEdits++ }
         function onValueChanged(key) {
+            root.formEdits++
             if (key !== root.field.key)
                 return
             root.current = String(root.appView.valueOf(key) ?? "")
@@ -160,7 +164,8 @@ ColumnLayout {
         }
         Loader {
             id: cutAway
-            readonly property var kept: shown.status === Image.Ready && root.current !== "" ? root.appView.inputCrop(root.field.key) : ({})
+            readonly property var kept: root.formEdits >= 0 && shown.status === Image.Ready && root.current !== ""
+                                        ? root.appView.inputCrop(root.field.key) : ({})
             active: kept.rect !== undefined
             sourceComponent: CropDim {
                 objectName: "appImageCrop-" + root.field.key

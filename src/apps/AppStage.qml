@@ -60,11 +60,8 @@ Item {
     property bool detailsOpen: false
     readonly property alias viewer: view
 
-    // B of the Compare: the picture the shown take ran with, else (an older take, a file gone) the form's own.
-    function refreshInput() {
-        const taken = appView.takeInputPicture()
-        inputPicture = taken.url !== undefined ? taken : appView.maskPicture()
-    }
+    // B of the Compare (AppView says which picture).
+    function refreshInput() { inputPicture = appView.takeInputPicture() }
     Component.onCompleted: refreshInput()
     Connections {
         target: stage.appView
