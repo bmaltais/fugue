@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "../canvas"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // Node search (spec 12.8, docs/canvas-look.md 12): a query field over a list of results, each
 // with its category, ports and version. Every decision (ranking, filtering by the dragged
@@ -161,8 +162,8 @@ Popup {
                     onTextEdited: root.search.query = text
                     Keys.onDownPressed: list.currentIndex = Math.min(list.currentIndex + 1, list.count - 1)
                     Keys.onUpPressed: list.currentIndex = Math.max(list.currentIndex - 1, 0)
-                    Keys.onReturnPressed: root.accept(list.currentIndex)
-                    Keys.onEnterPressed: root.accept(list.currentIndex)
+                    Keys.onReturnPressed: event => KitKeys.press(event, () => root.accept(list.currentIndex))
+                    Keys.onEnterPressed: event => KitKeys.press(event, () => root.accept(list.currentIndex))
                     Text {
                         textFormat: Text.PlainText
                         objectName: "searchHint"

@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "../canvas"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The node library (#56, ComfyUI's Node Library tab): a search field over the node types by
 // category. It shows the caller's `rows` (the shape of search/node_library.h: category, depth, key,
@@ -106,13 +107,13 @@ Item {
                 list.forceActiveFocus()
             }
             // Enter in the field adds the best match: the first node (a category is only a heading).
-            Keys.onReturnPressed: {
+            Keys.onReturnPressed: event => KitKeys.press(event, () => {
                 const first = root.rows.findIndex(r => !r.category)
                 if (first >= 0) {
                     list.currentIndex = first
                     root.addCurrent()
                 }
-            }
+            })
             Keys.onEscapePressed: event => {
                 if (text !== "")
                     root.queryEdited("")
@@ -176,8 +177,8 @@ Item {
         }
         Keys.onDownPressed: step(1)
         Keys.onUpPressed: step(-1)
-        Keys.onReturnPressed: root.addCurrent()
-        Keys.onEnterPressed: root.addCurrent()
+        Keys.onReturnPressed: event => KitKeys.press(event, () => root.addCurrent())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => root.addCurrent())
         Keys.onEscapePressed: root.closeRequested()
         // Delete on a library group's row asks to delete it, on another it does nothing (SidePanel keeps it from the Graph).
         Keys.onDeletePressed: root.askDelete(root.rows[currentIndex])

@@ -129,8 +129,8 @@ Rectangle {
                 field.commit(v)
             field.finished()
         }
-        Keys.onReturnPressed: take()
-        Keys.onEnterPressed: take()
+        Keys.onReturnPressed: take() // lint:chord commits a typed number
+        Keys.onEnterPressed: take() // lint:chord commits a typed number
         Keys.onEscapePressed: event => {
             visible = false
             field.forceActiveFocus()

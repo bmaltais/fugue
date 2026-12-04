@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtMultimedia
 import Fugue
+import "../kit/KitKeys.js" as KitKeys
 
 // A player for one video or one sound (#116). It knows nothing of the canvas, a node or a run: give
 // it a `source` and the `kind` of what it is, and it plays it; the node's face and the large view
@@ -68,7 +69,7 @@ Item {
     activeFocusOnTab: hasSource
     Accessible.role: Accessible.Grouping
     Accessible.name: label
-    Keys.onSpacePressed: view.toggle()
+    Keys.onSpacePressed: event => KitKeys.press(event, () => view.toggle())
     // The arrows go as seen: right to left (the large view's, which mirrors) the rail runs from the right, so Left goes on and Right goes back.
     Keys.onLeftPressed: view.seek(player.position + (LayoutMirroring.enabled ? 5000 : -5000))
     Keys.onRightPressed: view.seek(player.position + (LayoutMirroring.enabled ? -5000 : 5000))
@@ -180,8 +181,9 @@ Item {
                 border.color: view.look.accent
             }
             activeFocusOnTab: enabled
-            Keys.onReturnPressed: button.tapped()
-            Keys.onSpacePressed: button.tapped()
+            Keys.onReturnPressed: event => KitKeys.press(event, () => button.tapped())
+            Keys.onEnterPressed: event => KitKeys.press(event, () => button.tapped())
+            Keys.onSpacePressed: event => KitKeys.press(event, () => button.tapped())
             TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: { button.forceActiveFocus(); button.tapped() } }
             HoverHandler { cursorShape: button.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
             // A disabled item gets no hover (#281): while off, a handler on the parent stands in, in its coordinates.

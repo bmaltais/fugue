@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Fugue
 import "../canvas"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The slim rail of an app's own window (`fugue --app`, the layout of ComfyUI App Mode's icon rail): Apps (the shelf of apps, to pick
 // another app) and Results (this app's runs and the pictures to try). Each is an icon over a short word (ComfyUI's rail is icons only and
@@ -33,9 +34,9 @@ KitPanel {
         Accessible.role: Accessible.Button
         Accessible.name: label
         Accessible.onPressAction: item.tapped()
-        Keys.onReturnPressed: item.tapped()
-        Keys.onEnterPressed: item.tapped()
-        Keys.onSpacePressed: item.tapped()
+        Keys.onReturnPressed: event => KitKeys.press(event, () => item.tapped())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => item.tapped())
+        Keys.onSpacePressed: event => KitKeys.press(event, () => item.tapped())
         Rectangle {
             anchors.fill: parent
             radius: Math.min(rail.look.params.cornerChip * rail.look.unit, 0.45 * height)

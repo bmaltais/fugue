@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "../kit"
 import "../kit/KitTone.js" as KitTone
+import "../kit/KitKeys.js" as KitKeys
 
 // The window's one button (docs/ui-ergonomics.md D4): a large view's bar and footer (#62, #73), the run toolbar and the
 // Queue area (#60), the Canvas view, and through thin aliases the settings' SmallButton (SettingsParts.qml) and the
@@ -175,14 +176,7 @@ Rectangle {
     ToolTip.visible: tipOver && button.tip !== "" && button.visible
     ToolTip.delay: button.look.tooltipDelay
     ToolTip.text: button.tip
-    // A chord no shortcut took is not a press: it goes on to what is around the button.
-    function keyPress(event) {
-        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-            event.accepted = false
-        else
-            button.tapped()
-    }
-    Keys.onReturnPressed: event => button.keyPress(event)
-    Keys.onEnterPressed: event => button.keyPress(event)
-    Keys.onSpacePressed: event => button.keyPress(event)
+    Keys.onReturnPressed: event => KitKeys.press(event, () => button.tapped())
+    Keys.onEnterPressed: event => KitKeys.press(event, () => button.tapped())
+    Keys.onSpacePressed: event => KitKeys.press(event, () => button.tapped())
 }

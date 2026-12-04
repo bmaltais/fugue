@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Fugue
 import "../canvas"
+import "KitKeys.js" as KitKeys
 
 // A search field of the Drift kit (docs/canvas-look.md 20.19): a recessed well (KitWell) with a search glyph, the placeholder and
 // a clear button while there is text. Value in the `text`, which the person edits (the host reads it live); `accepted` is Enter
@@ -54,8 +55,8 @@ FocusScope {
             font: input.font
         }
         Keys.onDownPressed: field.down()
-        Keys.onReturnPressed: field.accepted()
-        Keys.onEnterPressed: field.accepted()
+        Keys.onReturnPressed: event => KitKeys.press(event, () => field.accepted())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => field.accepted())
     }
     Item { // the clear button: a press target of 7u, the glyph inside
         id: clear

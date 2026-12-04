@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Fugue
 import "../canvas"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The RunPod GPU picker (spec 8.12; docs/ui-ergonomics.md 2026-11-29): RunPod's whole catalog as a table to search, filter and sort,
 // and the GPUs chosen from it as an ordered list beside it, the first tried first. Everything is RunPodModel.picker
@@ -89,8 +90,8 @@ Popup {
                 dialog.cancel()
             }
         }
-        Keys.onReturnPressed: event => { event.accepted = true; dialog.ok() }
-        Keys.onEnterPressed: event => { event.accepted = true; dialog.ok() }
+        Keys.onReturnPressed: event => KitKeys.press(event, () => dialog.ok())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => dialog.ok())
 
         ColumnLayout {
             id: body
@@ -255,11 +256,10 @@ Popup {
                             currentIndex = Math.max(0, currentIndex)
                             forceActiveFocus(Qt.TabFocusReason)
                         }
-                        Keys.onSpacePressed: event => {
-                            event.accepted = true
+                        Keys.onSpacePressed: event => KitKeys.press(event, () => {
                             if (currentItem)
                                 dialog.picker.toggle((currentItem as GpuRow).gpuId)
-                        }
+                        })
                         Keys.onUpPressed: event => {
                             if (currentIndex <= 0) {
                                 event.accepted = true

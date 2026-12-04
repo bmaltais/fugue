@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import Fugue
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The mask editor (#172, spec 14.4): a picture at full size to paint a mask on. A LargeViewDialog
 // whose viewer is CompareView in `single` mode with a MaskLayer over it. It knows nothing of nodes:
@@ -295,8 +296,9 @@ LargeViewDialog {
                     id: swatchFocus
                     anchors.fill: parent
                     activeFocusOnTab: swatch.visible
-                    Keys.onReturnPressed: root.pickColor()
-                    Keys.onSpacePressed: root.pickColor()
+                    Keys.onReturnPressed: event => KitKeys.press(event, () => root.pickColor())
+                    Keys.onEnterPressed: event => KitKeys.press(event, () => root.pickColor())
+                    Keys.onSpacePressed: event => KitKeys.press(event, () => root.pickColor())
                 }
                 TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: root.pickColor() }
                 HoverHandler { id: swatchHover; cursorShape: Qt.PointingHandCursor }

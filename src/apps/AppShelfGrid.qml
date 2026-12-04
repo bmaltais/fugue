@@ -6,6 +6,7 @@ import Fugue
 import "../canvas"
 import "../canvas/widgets"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The apps as a grid of kit cards (#388, #463, #470), the content of the Apps window. It reads
 // AppShelf.shown (the apps the search leaves, pinned ones first) and says `chosen(id)`; the owner decides what a choice closes.
@@ -108,9 +109,9 @@ Item {
         // The picture (10:16), a title of up to two lines, three of summary, the ready line, and the padding and gaps between.
         cellHeight: Math.ceil((cellWidth - 2 * margin - 2 * pad) * 10 / 16 + 2 * pad + 2 * margin + 4 * grid.u + 2 * titleMetrics.height
                               + 3 * bodyMetrics.height + bodyMetrics.height)
-        Keys.onReturnPressed: if (currentIndex >= 0) grid.chosen(grid.apps[currentIndex].id)
-        Keys.onEnterPressed: if (currentIndex >= 0) grid.chosen(grid.apps[currentIndex].id)
-        Keys.onSpacePressed: if (currentIndex >= 0) grid.chosen(grid.apps[currentIndex].id)
+        Keys.onReturnPressed: event => KitKeys.press(event, () => { if (currentIndex >= 0) grid.chosen(grid.apps[currentIndex].id) })
+        Keys.onEnterPressed: event => KitKeys.press(event, () => { if (currentIndex >= 0) grid.chosen(grid.apps[currentIndex].id) })
+        Keys.onSpacePressed: event => KitKeys.press(event, () => { if (currentIndex >= 0) grid.chosen(grid.apps[currentIndex].id) })
         Keys.onUpPressed: event => {
             if (currentIndex < columns)
                 grid.searchRequested()

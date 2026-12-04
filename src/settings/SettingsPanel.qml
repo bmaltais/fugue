@@ -6,6 +6,7 @@ import Fugue
 import "../kit"
 import "../menu"
 import "../canvas"
+import "../kit/KitKeys.js" as KitKeys
 
 // The settings pages (#51), shown by SettingsWindow.qml, a window of its own beside the canvas (#748): nine pages on the left, the
 // page on the right. Each change goes to the model (settings_model.h), which checks it and
@@ -159,8 +160,9 @@ Item {
                         Accessible.role: Accessible.PageTab
                         Accessible.name: modelData.title
                         Accessible.selected: panel.page === tab.pageId
-                        Keys.onSpacePressed: panel.page = tab.pageId
-                        Keys.onReturnPressed: panel.page = tab.pageId
+                        Keys.onSpacePressed: event => KitKeys.press(event, () => panel.page = tab.pageId)
+                        Keys.onReturnPressed: event => KitKeys.press(event, () => panel.page = tab.pageId)
+                        Keys.onEnterPressed: event => KitKeys.press(event, () => panel.page = tab.pageId)
                         Keys.onUpPressed: if (index > 0) panel.page = panel.pages[index - 1].id
                         Keys.onDownPressed: if (index < panel.pages.length - 1) panel.page = panel.pages[index + 1].id
                         HoverHandler { id: tabHover }

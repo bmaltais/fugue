@@ -1,6 +1,7 @@
 import QtQuick
 import Fugue
 import "KitTone.js" as KitTone
+import "KitKeys.js" as KitKeys
 
 // A pill switch of the Drift kit (docs/canvas-look.md 20.8): recessed glass, in the window's tone as translucent colour when on,
 // with a raised translucent white knob, and a faint halo of the tone behind it when on (KitHalo). The track is 11u by 6.5u in an
@@ -107,5 +108,5 @@ Item {
         onTapped: control.toggle()
     }
     HoverHandler { cursorShape: control.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
-    Keys.onSpacePressed: control.toggle()
+    Keys.onSpacePressed: event => KitKeys.press(event, () => control.toggle())
 }

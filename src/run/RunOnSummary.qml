@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Fugue
 import "../canvas"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // Where the workflow runs, as the run bar says it (docs/ui-ergonomics.md 2026-11-28 "Run on from the node's header"): a summary chip, not a rule
 // for every node. It shows the default's kind glyph and name, and how many nodes are set to run elsewhere ("RunPod · 1 differs"); with Automatic
@@ -127,9 +128,9 @@ Item {
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("%1 runs on %2").arg(modelData.title).arg(modelData.text)
-                    Keys.onReturnPressed: row.choose()
-                    Keys.onEnterPressed: row.choose()
-                    Keys.onSpacePressed: row.choose()
+                    Keys.onReturnPressed: event => KitKeys.press(event, () => row.choose())
+                    Keys.onEnterPressed: event => KitKeys.press(event, () => row.choose())
+                    Keys.onSpacePressed: event => KitKeys.press(event, () => row.choose())
                     function choose() {
                         popover.close()
                         summary.nodeChosen(modelData.node)

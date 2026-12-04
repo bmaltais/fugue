@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Shapes
 import Fugue
 import "widgets"
+import "../kit/KitKeys.js" as KitKeys
 
 // One node on the canvas: a NodeList row (canvas_model.h), drawn as docs/canvas-look.md says
 // (4 anatomy, 5 ports, 9 states, 14 zoom tiers). Its ports sit where the model says (each
@@ -1456,9 +1457,9 @@ Item {
                                 activeFocusOnTab: true
                                 Accessible.role: Accessible.Button
                                 Accessible.name: qsTr("Warnings: %1").arg(node.warnings.length)
-                                Keys.onReturnPressed: event => { node.canvasView.showWarnings(node.nodeId, node.warnings, warningsBadge, true); node.canvasView.focusWarnings(); event.accepted = true }
-                                Keys.onEnterPressed: event => { node.canvasView.showWarnings(node.nodeId, node.warnings, warningsBadge, true); node.canvasView.focusWarnings(); event.accepted = true }
-                                Keys.onSpacePressed: event => { node.canvasView.showWarnings(node.nodeId, node.warnings, warningsBadge, true); node.canvasView.focusWarnings(); event.accepted = true }
+                                Keys.onReturnPressed: event => KitKeys.press(event, () => { node.canvasView.showWarnings(node.nodeId, node.warnings, warningsBadge, true); node.canvasView.focusWarnings() })
+                                Keys.onEnterPressed: event => KitKeys.press(event, () => { node.canvasView.showWarnings(node.nodeId, node.warnings, warningsBadge, true); node.canvasView.focusWarnings() })
+                                Keys.onSpacePressed: event => KitKeys.press(event, () => { node.canvasView.showWarnings(node.nodeId, node.warnings, warningsBadge, true); node.canvasView.focusWarnings() })
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: -2

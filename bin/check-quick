@@ -29,6 +29,9 @@ set -euo pipefail
 #    (src/local_only_network.h): an Image's source or an <img> names no address that is fetched.
 # 5. Shards: a test that CMakeLists.txt shards (fugue_test_shards) uses FUGUE_TEST_MAIN (tests/test_shard.h). With QTEST_MAIN each
 #    shard ignores FUGUE_TEST_SHARD and runs the whole program: test_canvas_group_window, sharded in two, ran twice (#796).
+# 7. Chords: a Keys.onReturnPressed, onEnterPressed or onSpacePressed in src/**/*.qml goes through src/kit/KitKeys.js (press or
+#    chord), so Ctrl, Alt or Meta with the key is no press. A handler that treats chords its own way says so with `lint:chord <why>`
+#    on its line.
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 base=${1:-origin/main}
@@ -162,6 +165,28 @@ if ((${#qml[@]})); then
     echo "bin/check-quick: an html tag or entity in a QML string on a line not marked lint:markup (a PlainText item and the shared tooltip draw it as typed):" >&2
     echo "  ${hits//$'\n'/$'\n'  }" >&2
     echo "  Use \"\\n\" for a line break and no escaping. Markup on purpose (a StyledText or RichText item): add lint:markup <how the string is made safe> to that line." >&2
+    failed=1
+  fi
+fi
+
+if ((${#qml[@]})); then
+  hits=$(perl -0777 -ne '
+    while (/\bKeys\.on(?:Return|Enter|Space)Pressed\s*:[ \t]*([^\n]*)/g) {
+      my ($start, $rest, $end) = ($-[0], $1, pos($_));
+      next if $rest =~ /KitKeys\.|lint:chord/;
+      if ($rest =~ /\{\s*$/) { # a block: look through to its closing brace
+        my ($i, $depth) = ($-[1] + rindex($rest, "{") + 1, 1);
+        while ($depth && $i < length) { my $c = substr($_, $i++, 1); $depth++ if $c eq "{"; $depth-- if $c eq "}"; }
+        next if substr($_, $start, $i - $start) =~ /KitKeys\.|lint:chord/;
+      }
+      print "$ARGV:", 1 + (substr($_, 0, $start) =~ tr/\n//), "\n";
+      pos($_) = $end;
+    }' "${qml[@]}" || true)
+  if [[ -n $hits ]]; then
+    echo "bin/check-quick: a Return, Enter or Space handler that takes a chord (Ctrl, Alt, Meta) as a press:" >&2
+    echo "  ${hits//$'\n'/$'\n'  }" >&2
+    echo "  Write it as event => KitKeys.press(event, () => ...) (src/kit/KitKeys.js), or ask KitKeys.chord(event). A handler that reads" >&2
+    echo "  the modifiers itself, or a chord meant to count: add lint:chord <why> on its line." >&2
     failed=1
   fi
 fi

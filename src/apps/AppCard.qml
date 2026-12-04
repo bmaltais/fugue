@@ -168,8 +168,8 @@ KitCard {
                 Accessible.role: Accessible.EditableText
                 Accessible.name: qsTr("Name of the app")
                 onVisibleChanged: if (visible) { text = card.entry.title; selectAll(); forceActiveFocus() }
-                Keys.onReturnPressed: card.renamed(text)
-                Keys.onEnterPressed: card.renamed(text)
+                Keys.onReturnPressed: card.renamed(text) // lint:chord commits a typed name
+                Keys.onEnterPressed: card.renamed(text) // lint:chord commits a typed name
                 // Escape is the field's, before any shortcut on it (the Apps window's Escape, run.cancel).
                 Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
                 Keys.onEscapePressed: card.renameCancelled()

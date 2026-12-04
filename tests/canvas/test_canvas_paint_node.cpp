@@ -355,6 +355,33 @@ private slots:
         w.press("maskCancel");
     }
 
+    void theColorSwatchLeavesChordsAlone() {
+        QTemporaryDir files;
+        PaintApp r(graphOf({}));
+        QVERIFY(r.app.open());
+        Window w(r, files.filePath("inputs"));
+        QQuickItem *swatch = r.byName("paintColor");
+        QVERIFY(swatch && !swatch->childItems().isEmpty());
+        QQuickItem *focus = nullptr; // the swatch's FocusScope, the one item of it Tab stops on
+        for (QQuickItem *child : swatch->childItems())
+            if (child->activeFocusOnTab())
+                focus = child;
+        QVERIFY(focus);
+        focus->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(focus->hasActiveFocus());
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Space})
+            for (const Qt::KeyboardModifier chord : {Qt::AltModifier, Qt::MetaModifier})
+                r.app.key(key, chord);
+        QTest::qWait(100);
+        QObject *popup = r.dialog("colorPickerPopup");
+        QVERIFY(!popup || !popup->property("visible").toBool());
+        r.app.key(Qt::Key_Return);
+        QTRY_VERIFY((popup = r.dialog("colorPickerPopup")) && popup->property("visible").toBool());
+        r.app.key(Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        w.press("maskCancel");
+    }
+
     void aPictureFromANodeThatHasNotRunSaysSoAndOpensNothingUntilItHas() {
         PaintApp r(QByteArray(R"({
   "fugue": 1,

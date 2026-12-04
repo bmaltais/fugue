@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "../canvas"
 import "../canvas/widgets"
+import "../kit/KitKeys.js" as KitKeys
 
 // The bar at the top of an area while the window has more than one (#217 slice 1, spec 12.16; docs/ui-ergonomics.md):
 // the view-type menu at the start (the view's glyph, its name and a chevron; Blender's editor-type menu), then, at
@@ -141,8 +142,9 @@ Rectangle {
         ToolTip.visible: typeHover.hovered
         ToolTip.delay: header.look.tooltipDelay
         ToolTip.text: qsTr("Choose what this area shows")
-        Keys.onReturnPressed: header.openViews()
-        Keys.onSpacePressed: header.openViews()
+        Keys.onReturnPressed: event => KitKeys.press(event, () => header.openViews())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => header.openViews())
+        Keys.onSpacePressed: event => KitKeys.press(event, () => header.openViews())
     }
 
     // The view's own menus, after the view-type menu, in the room between it and the splits. The Canvas view's too: its

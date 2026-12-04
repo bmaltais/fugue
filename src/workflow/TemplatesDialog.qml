@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Fugue
 import "../canvas"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The Templates dialog (spec 11.10, #83), opened by file.templates (File > Browse templates):
 // the categories on the left, a search field and the templates as cards on the right. A card
@@ -272,8 +273,9 @@ Popup {
                         activeFocusOnTab: true
                         border.width: activeFocus && FocusInput.keyboard ? 2 : 0
                         border.color: dialog.look.accent
-                        Keys.onSpacePressed: dialog.category = modelData.id
-                        Keys.onReturnPressed: dialog.category = modelData.id
+                        Keys.onSpacePressed: event => KitKeys.press(event, () => dialog.category = modelData.id)
+                        Keys.onReturnPressed: event => KitKeys.press(event, () => dialog.category = modelData.id)
+                        Keys.onEnterPressed: event => KitKeys.press(event, () => dialog.category = modelData.id)
                         Keys.onUpPressed: if (index > 0) dialog.category = dialog.categories[index - 1].id
                         Keys.onDownPressed: if (index < dialog.categories.length - 1) dialog.category = dialog.categories[index + 1].id
                         HoverHandler { id: tabHover }
@@ -450,9 +452,9 @@ Popup {
                     readonly property real pad: dialog.look.params.rowPadY * dialog.u
                     cellHeight: Math.ceil((cellWidth - 2 * margin - 2 * pad) * 10 / 16 + 2 * margin + 2 * pad + 4 * dialog.u
                                           + 2 * titleMetrics.height + 4 * bodyMetrics.height + footHeight)
-                    Keys.onReturnPressed: if (currentIndex >= 0) dialog.openTemplate(dialog.shown[currentIndex].id)
-                    Keys.onEnterPressed: if (currentIndex >= 0) dialog.openTemplate(dialog.shown[currentIndex].id)
-                    Keys.onSpacePressed: if (currentIndex >= 0) dialog.showDetails(dialog.shown[currentIndex].id)
+                    Keys.onReturnPressed: event => KitKeys.press(event, () => { if (currentIndex >= 0) dialog.openTemplate(dialog.shown[currentIndex].id) })
+                    Keys.onEnterPressed: event => KitKeys.press(event, () => { if (currentIndex >= 0) dialog.openTemplate(dialog.shown[currentIndex].id) })
+                    Keys.onSpacePressed: event => KitKeys.press(event, () => { if (currentIndex >= 0) dialog.showDetails(dialog.shown[currentIndex].id) })
                     Keys.onPressed: event => {
                         if (event.key === Qt.Key_I && currentIndex >= 0 && !(event.modifiers & ~Qt.ShiftModifier)) {
                             dialog.showDetails(dialog.shown[currentIndex].id)

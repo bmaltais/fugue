@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Fugue
 import "../canvas"
+import "KitKeys.js" as KitKeys
 
 // A dropdown of the Drift kit (docs/canvas-look.md "Drift kit", Dropdown): a raised chip, because it is clicked (the kit's rule:
 // clickable is raised, fillable is recessed), with the chosen `text` at the start and a chevron at the end, each 2.5u from its
@@ -41,9 +42,9 @@ Rectangle {
     Accessible.role: Accessible.ComboBox
     Accessible.description: text
     Accessible.onPressAction: dd.tapped()
-    Keys.onReturnPressed: dd.tapped()
-    Keys.onEnterPressed: dd.tapped()
-    Keys.onSpacePressed: dd.tapped()
+    Keys.onReturnPressed: event => KitKeys.press(event, () => dd.tapped())
+    Keys.onEnterPressed: event => KitKeys.press(event, () => dd.tapped())
+    Keys.onSpacePressed: event => KitKeys.press(event, () => dd.tapped())
     Keys.onDownPressed: dd.tapped()
 
     KitRaise { look: dd.look; radius: dd.radius }

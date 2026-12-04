@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Fugue
+import "../kit/KitKeys.js" as KitKeys
 
 // A color picker (#52, #122; docs/ui-ergonomics.md "Color picker") in the manner of Adobe's: a
 // saturation and brightness field with a hue slider beside it, the new color over the current one,
@@ -230,7 +231,7 @@ Item {
                             root.sat = root.clamp01(root.sat + (event.key === Qt.Key_Right ? step : -step))
                         } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
                             root.val = root.clamp01(root.val + (event.key === Qt.Key_Up ? step : -step))
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !KitKeys.chord(event)) {
                             root.ok()
                         } else {
                             return
@@ -299,7 +300,7 @@ Item {
                         const step = event.modifiers & Qt.ShiftModifier ? 1 : 5
                         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
                             root.hue = (root.hue + (event.key === Qt.Key_Down ? step : -step) + 360) % 360
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !KitKeys.chord(event)) {
                             root.ok()
                         } else {
                             return

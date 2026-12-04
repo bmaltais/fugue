@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Fugue
 import "widgets"
+import "../kit/KitKeys.js" as KitKeys
 
 // A drop-down in Fugue's look: a well with a hairline edge (the accent edge while it has focus or is open), the
 // current entry, a chevron, and the entries in the widgets' own list (WidgetMenu, as the model picker's). Not a
@@ -34,9 +35,9 @@ Rectangle {
     Accessible.role: Accessible.ComboBox
     Accessible.name: label
     Accessible.description: currentText
-    Keys.onSpacePressed: open()
-    Keys.onReturnPressed: open()
-    Keys.onEnterPressed: open()
+    Keys.onSpacePressed: event => KitKeys.press(event, () => open())
+    Keys.onReturnPressed: event => KitKeys.press(event, () => open())
+    Keys.onEnterPressed: event => KitKeys.press(event, () => open())
     Keys.onDownPressed: open()
 
     function open() {

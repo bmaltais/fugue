@@ -5,6 +5,7 @@ import Fugue
 import "../canvas"
 import "../kit"
 import "../workflow"
+import "../kit/KitKeys.js" as KitKeys
 
 // The window bar (#50, #262; Blender's top bar): the window's own menus, File, Edit, Run, Window and Help, built from
 // the command registry's "bar" tree (menus.h), so names, keys and enabled state are the registry's; a view's menus
@@ -180,9 +181,9 @@ Rectangle {
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("All apps")
         Accessible.onPressAction: App.commands.trigger("app.show-all")
-        Keys.onReturnPressed: App.commands.trigger("app.show-all")
-        Keys.onEnterPressed: App.commands.trigger("app.show-all")
-        Keys.onSpacePressed: App.commands.trigger("app.show-all")
+        Keys.onReturnPressed: event => KitKeys.press(event, () => App.commands.trigger("app.show-all"))
+        Keys.onEnterPressed: event => KitKeys.press(event, () => App.commands.trigger("app.show-all"))
+        Keys.onSpacePressed: event => KitKeys.press(event, () => App.commands.trigger("app.show-all"))
         Image {
             anchors.fill: parent
             source: App.theme.light ? "qrc:/fugue-light.png" : "qrc:/fugue-dark.png"

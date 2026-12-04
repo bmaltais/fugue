@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Shapes
 import Fugue
 import "../canvas"
+import "KitKeys.js" as KitKeys
 
 // The header of a Drift-style card (docs/canvas-look.md "Drift kit"): a picture, or with none the "dusk" blend (the
 // brand default: lilac, rose and blue blobs on a dark violet-grey), a serif title and a one-line subtitle at the top
@@ -223,8 +224,9 @@ Item {
             id: pillHover
             cursorShape: hero.statusTappable ? Qt.PointingHandCursor : Qt.ArrowCursor
         }
-        Keys.onSpacePressed: if (hero.statusTappable) hero.statusTapped()
-        Keys.onReturnPressed: if (hero.statusTappable) hero.statusTapped()
+        Keys.onSpacePressed: event => KitKeys.press(event, () => { if (hero.statusTappable) hero.statusTapped() })
+        Keys.onReturnPressed: event => KitKeys.press(event, () => { if (hero.statusTappable) hero.statusTapped() })
+        Keys.onEnterPressed: event => KitKeys.press(event, () => { if (hero.statusTappable) hero.statusTapped() })
     }
     Rectangle {
         id: close
@@ -265,8 +267,9 @@ Item {
             id: closeHover
             cursorShape: Qt.PointingHandCursor
         }
-        Keys.onSpacePressed: hero.closed()
-        Keys.onReturnPressed: hero.closed()
+        Keys.onSpacePressed: event => KitKeys.press(event, () => hero.closed())
+        Keys.onReturnPressed: event => KitKeys.press(event, () => hero.closed())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => hero.closed())
     }
     Row {
         id: actionRow

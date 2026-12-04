@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import ".."
 import "../../menu/placement.js" as Placement
+import "../../kit/KitKeys.js" as KitKeys
 
 // The list a choice, seed or model widget opens: entries of {text, value, detail, note, tip,
 // checked, enabled, heading, separator, keep, dim, keywords, place, placeHost}. A `heading` names the group of entries below it, a
@@ -150,8 +151,8 @@ Popup {
             }
             Keys.onDownPressed: menu.move(1)
             Keys.onUpPressed: menu.move(-1)
-            Keys.onReturnPressed: menu.choose(list.currentIndex)
-            Keys.onEnterPressed: menu.choose(list.currentIndex)
+            Keys.onReturnPressed: event => KitKeys.press(event, () => menu.choose(list.currentIndex))
+            Keys.onEnterPressed: event => KitKeys.press(event, () => menu.choose(list.currentIndex))
             Keys.onEscapePressed: event => {
                 if (menu.query === "") {
                     menu.close()
@@ -329,8 +330,8 @@ Popup {
         }
         Keys.onDownPressed: menu.move(1)
         Keys.onUpPressed: menu.move(-1)
-        Keys.onReturnPressed: menu.choose(currentIndex)
-        Keys.onEnterPressed: menu.choose(currentIndex)
+        Keys.onReturnPressed: event => KitKeys.press(event, () => menu.choose(currentIndex))
+        Keys.onEnterPressed: event => KitKeys.press(event, () => menu.choose(currentIndex))
     }
     }
 

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import Fugue
+import "../kit/KitKeys.js" as KitKeys
 
 // Where a node runs (#405, spec 8.3), as a mark in its header's meta row (docs/ui-ergonomics.md 2026-11-28 "Run on from the node's header"): the
 // kind's glyph, `monitor` this computer, `server` a paired host, `cloud` a RunPod pod or a service (never `pin`: that means Pin in place). It
@@ -46,9 +47,9 @@ Item {
                      : qsTr("Runs on %1, the workflow default").arg(targetName)
     Accessible.description: tip
     Accessible.onPressAction: badge.tapped()
-    Keys.onReturnPressed: event => { badge.tapped(); event.accepted = true }
-    Keys.onEnterPressed: event => { badge.tapped(); event.accepted = true }
-    Keys.onSpacePressed: event => { badge.tapped(); event.accepted = true }
+    Keys.onReturnPressed: event => KitKeys.press(event, () => badge.tapped())
+    Keys.onEnterPressed: event => KitKeys.press(event, () => badge.tapped())
+    Keys.onSpacePressed: event => KitKeys.press(event, () => badge.tapped())
     onActiveFocusChanged: if (!activeFocus) note = ""
 
     Rectangle {

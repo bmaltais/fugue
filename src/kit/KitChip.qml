@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "../canvas"
 import "KitTone.js" as KitTone
+import "KitKeys.js" as KitKeys
 
 // A small rounded button of the Drift kit (docs/canvas-look.md "Drift kit"): the `kitChip` fill, a Lucide `glyph`
 // before the `text` or alone, 7u tall (the floor). `pill` rounds it fully, as the footer's pause and shuffle buttons are;
@@ -169,7 +170,7 @@ Rectangle {
     ToolTip.delay: chip.look.tooltipDelay
     ToolTip.text: chip.tip
     Keys.enabled: chip.interactive
-    Keys.onReturnPressed: chip.tapped()
-    Keys.onEnterPressed: chip.tapped()
-    Keys.onSpacePressed: chip.tapped()
+    Keys.onReturnPressed: event => KitKeys.press(event, () => chip.tapped())
+    Keys.onEnterPressed: event => KitKeys.press(event, () => chip.tapped())
+    Keys.onSpacePressed: event => KitKeys.press(event, () => chip.tapped())
 }

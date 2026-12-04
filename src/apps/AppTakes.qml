@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import Fugue
 import "../canvas"
+import "../kit/KitKeys.js" as KitKeys
 
 // The run history strip of an app ("takes", #389): the thumbnails of this app's runs this session, newest first, the shown one
 // outlined, a badge on one that waits or goes, a mark on one that failed. A press shows that take in the stage (AppView.selectTake);
@@ -28,9 +29,9 @@ ListView {
     boundsBehavior: Flickable.StopAtBounds
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Takes")
-    Keys.onReturnPressed: appView.selectTake(currentIndex)
-    Keys.onEnterPressed: appView.selectTake(currentIndex)
-    Keys.onSpacePressed: appView.selectTake(currentIndex)
+    Keys.onReturnPressed: event => KitKeys.press(event, () => appView.selectTake(currentIndex))
+    Keys.onEnterPressed: event => KitKeys.press(event, () => appView.selectTake(currentIndex))
+    Keys.onSpacePressed: event => KitKeys.press(event, () => appView.selectTake(currentIndex))
     // R: run again with the inputs of the take that has the place (the toolbar's Run again acts on the shown one).
     Keys.onPressed: event => {
         if (event.key === Qt.Key_R && event.modifiers === Qt.NoModifier && currentIndex >= 0) {

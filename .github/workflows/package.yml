@@ -90,7 +90,7 @@ jobs:
       - name: Use Omarchy's stable mirror, and install git for the checkout
         # -Syyuu moves the image's newer packages back to the mirror's versions, so nothing is built against what a user cannot have.
         run: |
-          echo 'Server = https://stable-mirror.omarchy.org/$repo/os/$arch' > /etc/pacman.d/mirrorlist
+          echo "Server = https://stable-mirror.omarchy.org/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
           pacman -Syyuu --noconfirm --needed git
 
       - uses: actions/checkout@v7

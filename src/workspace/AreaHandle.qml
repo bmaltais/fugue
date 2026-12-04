@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import Fugue
+import "../kit/KitKeys.js" as KitKeys
 
 // The border between two areas of a branch (#217 slice 1, spec 12.16; docs/ui-ergonomics.md; canvas-look 20, Border handle):
 // a press target `thickness` px across the border (the gap between the cards and 1u into each, at least 4u: an edge, hit along
@@ -94,7 +95,7 @@ Item {
         else if (row && event.key === Qt.Key_Right) visual = by
         else if (!row && event.key === Qt.Key_Up) visual = -by
         else if (!row && event.key === Qt.Key_Down) visual = by
-        else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+        else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !KitKeys.chord(event)) {
             equalizeRequested()
             event.accepted = true
             return

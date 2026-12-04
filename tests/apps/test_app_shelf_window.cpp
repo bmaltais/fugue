@@ -286,6 +286,20 @@ private slots:
         QTRY_VERIFY(!find(app.window, "appShelfView"));
         QVERIFY(find(app.window, "canvas"));
 
+        // The mark with the keys: a chord is no press of it.
+        QQuickItem *mark = find(app.window, "fugueMark");
+        QVERIFY(mark);
+        mark->forceActiveFocus();
+        QTRY_VERIFY(mark->hasActiveFocus());
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Space})
+            for (const Qt::KeyboardModifier chord : {Qt::AltModifier, Qt::MetaModifier})
+                QTest::keyClick(app.window, key, chord);
+        QTest::qWait(50);
+        QVERIFY(!find(app.window, "appShelfView"));
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_VERIFY(find(app.window, "appShelfView"));
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(app.window, "appShelfView"));
         tap(app.window, "fugueMark");
         QTRY_VERIFY(find(app.window, "appCard-ready-app"));
         QVERIFY(!find(app.window, "sideTab-apps")->property("open").toBool());

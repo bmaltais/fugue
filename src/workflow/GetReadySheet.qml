@@ -8,6 +8,7 @@ import "../canvas"
 import "../canvas/widgets"
 import "../kit"
 import "../run"
+import "../kit/KitKeys.js" as KitKeys
 
 // The "Get ready" sheet (spec 6.6, 8.9, 11.10; #379, #464): what the shown workflow needs (packs to install and trust, their
 // environments, the missing models) as one list and one yes, then a row of progress each. The list, the checks and the work
@@ -127,8 +128,8 @@ Popup {
         Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
         // The keys nothing under the focus took: Enter is the default (Install), Escape cancels.
         Keys.onEscapePressed: event => { if (sheet.phase === "finished") sheet.sheetModel.close(); else sheet.sheetModel.cancel(); event.accepted = true }
-        Keys.onReturnPressed: event => { if (install.visible && install.enabled) sheet.sheetModel.start(); else if (sheet.phase === "finished") sheet.sheetModel.close(); event.accepted = true }
-        Keys.onEnterPressed: event => { if (install.visible && install.enabled) sheet.sheetModel.start(); event.accepted = true }
+        Keys.onReturnPressed: event => KitKeys.press(event, () => { if (install.visible && install.enabled) sheet.sheetModel.start(); else if (sheet.phase === "finished") sheet.sheetModel.close() })
+        Keys.onEnterPressed: event => KitKeys.press(event, () => { if (install.visible && install.enabled) sheet.sheetModel.start() })
 
         ColumnLayout {
             id: body

@@ -38,8 +38,8 @@ Rectangle {
         font.weight: Font.Medium
 
         onTextEdited: field.host.error = field.host.edits.preview(text)
-        Keys.onReturnPressed: field.enter()
-        Keys.onEnterPressed: field.enter()
+        Keys.onReturnPressed: field.enter() // lint:chord commits a typed value
+        Keys.onEnterPressed: field.enter() // lint:chord commits a typed value
         // Escape is the field's, before any shortcut on it (run.cancel while a run is going).
         Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
         Keys.onEscapePressed: field.done(false, true)

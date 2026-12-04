@@ -467,8 +467,8 @@ Popup {
                     // window's Run shortcut: the field takes it as nothing, and the dialog stays open.
                     Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
                     Keys.onEscapePressed: root.close()
-                    Keys.onReturnPressed: event => { event.accepted = root.singleLine && !(event.modifiers & Qt.ControlModifier) }
-                    Keys.onEnterPressed: event => { event.accepted = root.singleLine && !(event.modifiers & Qt.ControlModifier) }
+                    Keys.onReturnPressed: event => { event.accepted = root.singleLine && !(event.modifiers & Qt.ControlModifier) } // lint:chord presses nothing
+                    Keys.onEnterPressed: event => { event.accepted = root.singleLine && !(event.modifiers & Qt.ControlModifier) } // lint:chord presses nothing
                     Keys.onTabPressed: event => root.step(event.modifiers & Qt.ShiftModifier ? -1 : 1)
                     Keys.onBacktabPressed: root.step(-1)
                 }

@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Shapes
 import Fugue
 import "widgets"
+import "../kit/KitKeys.js" as KitKeys
 
 // The canvas (spec 12): nodes as items and wires as one Shape each, under one item that is
 // moved and scaled to pan and zoom (12.2, spike 05). The model is a CanvasModel
@@ -2338,8 +2339,8 @@ FocusScope {
                                 enabled: !offer.reading
                                 text: offer.reading ? qsTr("Reading your file…") + (canvas.model.widgets.hashRevision >= 0 ? canvas.readingPercent(offer.modelData.input) : "") : qsTr("Use my file")
                                 Accessible.name: qsTr("Use my file: %1 (%2)").arg(offer.modelData.file).arg(offer.modelData.same)
-                                Keys.onReturnPressed: event => { useButton.clicked(); event.accepted = true }
-                                Keys.onEnterPressed: event => { useButton.clicked(); event.accepted = true }
+                                Keys.onReturnPressed: event => KitKeys.press(event, () => useButton.clicked())
+                                Keys.onEnterPressed: event => KitKeys.press(event, () => useButton.clicked())
                                 onClicked: {
                                     const failed = canvas.model.widgets.setDiskModel(canvas.warningsNode, offer.modelData.input, offer.modelData.path)
                                     if (failed === "" && canvas.model.widgets.hashState(canvas.warningsNode, offer.modelData.input).name !== undefined)

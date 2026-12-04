@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import Fugue
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // A small modal question over the window (group, Frame and rename questions, Save before
 // closing). It closes at once, with no fade, so the key pressed right after it reaches the canvas
@@ -73,8 +74,8 @@ Popup {
         // A popup sizes itself to its one content child; with a content item of its own it takes that item's implicit size.
         implicitWidth: children.length > 0 ? children[0].implicitWidth : 0
         implicitHeight: children.length > 0 ? children[0].implicitHeight : 0
-        Keys.onReturnPressed: event => event.accepted = question.pressDefault()
-        Keys.onEnterPressed: event => event.accepted = question.pressDefault()
+        Keys.onReturnPressed: event => event.accepted = !KitKeys.chord(event) && question.pressDefault()
+        Keys.onEnterPressed: event => event.accepted = !KitKeys.chord(event) && question.pressDefault()
         Keys.onEscapePressed: event => event.accepted = question.pressCancel()
     }
     // When the question opened with nothing of its content focused (its own onOpened focused no field or answer), the row's default

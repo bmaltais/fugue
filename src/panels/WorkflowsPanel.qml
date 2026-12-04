@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "../canvas"
 import "../media"
+import "../kit/KitKeys.js" as KitKeys
 
 // The workflows panel (#56, ComfyUI's Workflows tab): the workflows open in tabs (a click shows one,
 // × closes it), then the files opened or saved lately that are not open (a click opens one). The
@@ -209,8 +210,8 @@ Item {
         onActiveFocusChanged: if (activeFocus && currentIndex < 0) root.step(1)
         Keys.onDownPressed: root.step(1)
         Keys.onUpPressed: root.step(-1)
-        Keys.onReturnPressed: root.activate(currentIndex)
-        Keys.onEnterPressed: root.activate(currentIndex)
+        Keys.onReturnPressed: event => KitKeys.press(event, () => root.activate(currentIndex))
+        Keys.onEnterPressed: event => KitKeys.press(event, () => root.activate(currentIndex))
         Keys.onEscapePressed: root.closeRequested()
         Keys.onDeletePressed: {
             const row = root.rows[currentIndex]
