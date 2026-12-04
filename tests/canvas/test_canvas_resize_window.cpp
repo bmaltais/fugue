@@ -73,6 +73,24 @@ QPoint grip(App &app, const QString &id) {
     return app.screen(box.right() - 4, box.bottom() - 4);
 }
 
+void moveTo(App &app, const QString &id, const QPointF &to) {
+    const QPointF by = to - app.model.position(id);
+    app.model.beginMove(id);
+    app.model.moveBy(by.x(), by.y());
+    app.model.endMove();
+}
+
+// The two twins, "a" on top at the origin and "b" placed so that its "left" widget's middle lies at `spot`.
+void layOverTheWidget(App &app, const QPointF &spot) {
+    const QPointF inRow = app.model.inputRowRect("b", "left").center() - app.model.position("b");
+    moveTo(app, "a", {0, 0});
+    moveTo(app, "b", spot - inRow);
+    app.model.select({"a"}, "replace");
+    app.model.select({}, "replace");
+}
+
+QJsonValue leftOf(App &app, const QString &id) { return app.model.document().graph.nodes.value(id).inputs.value("left").toJson(); }
+
 } // namespace
 
 class TestCanvasResizeWindow : public QObject {
@@ -116,16 +134,10 @@ private slots:
             spot = row.center() - other.topLeft();
         }
         // The one on top stands at the origin, the other so that its point lies under the corner.
-        const auto moveTo = [&app](const QString &id, const QPointF &to) {
-            const QPointF by = to - app.model.position(id);
-            app.model.beginMove(id);
-            app.model.moveBy(by.x(), by.y());
-            app.model.endMove();
-        };
-        moveTo(below, {1000, 0}); // out of the way
-        moveTo(top, {0, 0});
+        moveTo(app, below, {1000, 0}); // out of the way
+        moveTo(app, top, {0, 0});
         const QPointF corner = QPointF(over.width(), over.height()) - QPointF(4, 4);
-        moveTo(below, corner - spot);
+        moveTo(app, below, corner - spot);
         app.model.select({top}, "replace"); // to the front, as a click on it does
         if (!selected)
             app.model.select({}, "replace"); // and it stays in front
@@ -145,6 +157,79 @@ private slots:
         QCOMPARE(nodeItem(app, top)->size(), over.size() + QSizeF(60, 40));
         QCOMPARE(nodeItem(app, below)->size(), other.size());
         QCOMPARE(app.model.position(below), belowAt);
+    }
+
+    // A widget under another card is not there to use: away from the corners too, a press, the wheel and the cursor are the
+    // canvas's, as on any card body.
+    void aWidgetUnderACardTakesNothing() {
+        App app(load(twins));
+        QVERIFY(app.open());
+        const QPointF spot(nodeItem(app, "a")->width() / 2, 10); // in a's header
+        layOverTheWidget(app, spot);
+        const QPointF belowAt = app.model.position("b");
+        const QJsonValue value = leftOf(app, "b");
+        const QPoint from = app.screen(spot.x(), spot.y());
+        QTest::mouseMove(app.window, from - QPoint(3, 3));
+        QTest::mouseMove(app.window, from);
+        QTRY_COMPARE(app.window->cursor().shape(), Qt::ArrowCursor);
+        const QPointF pan = app.pan();
+        QWheelEvent wheel(from, app.window->mapToGlobal(from), {}, {0, 120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(app.window, &wheel);
+        QVERIFY(app.pan() != pan);
+        app.world->setPosition(pan); // back under the pointer
+        app.drag(Qt::LeftButton, from, from + QPoint(60, 40));
+        QCOMPARE(app.model.position("a"), QPointF(60, 40));
+        QCOMPARE(app.model.position("b"), belowAt);
+        QCOMPARE(leftOf(app, "b"), value);
+        QVERIFY(app.warnings.isEmpty());
+    }
+
+    // What covers a widget may move under a still pointer (undo, a key): the next press goes by what is drawn then.
+    void aCardThatMovesUnderAStillPointerTakesTheNextPressAsDrawn() {
+        App app(load(twins));
+        QVERIFY(app.open());
+        const QPointF corner = QPointF(nodeItem(app, "a")->width(), nodeItem(app, "a")->height()) - QPointF(4, 4);
+        layOverTheWidget(app, corner);
+        const QPointF belowAt = app.model.position("b");
+        const QJsonValue value = leftOf(app, "b");
+        const QPoint from = app.screen(corner.x(), corner.y());
+        QTest::mouseMove(app.window, from - QPoint(3, 3));
+        QTest::mouseMove(app.window, from);
+        moveTo(app, "a", {-1000, 0}); // the widget lies bare
+        app.drag(Qt::LeftButton, from, from + QPoint(60, 0));
+        QCOMPARE(app.model.position("b"), belowAt);
+        QVERIFY(leftOf(app, "b") != value);
+    }
+
+    // Edge to edge, or closer than a port's reach: a press a little past a port, on the neighbour on top, is still the port's.
+    // The neighbour's resize corner there stays its own.
+    void aPortBesideACardOnTopIsStillThere() {
+        App app(load(twins));
+        QVERIFY(app.open());
+        const qreal width = nodeItem(app, "a")->width();
+        qreal y = -1;
+        for (qreal at = 0; y < 0 && at < nodeItem(app, "a")->height(); ++at)
+            if (const QVariantMap port = app.model.portAt(width, at, 1); port.value("output").toBool())
+                y = port.value("y").toReal();
+        QVERIFY(y > 0);
+        moveTo(app, "b", {width, 0});
+        app.model.select({"b"}, "replace");
+        app.model.select({}, "replace");
+        for (const int past : {0, 3}) {
+            const QPoint at = app.screen(width + past, y);
+            QTest::mousePress(app.window, Qt::LeftButton, {}, at);
+            QTest::mouseMove(app.window, at + QPoint(30, 100));
+            QTest::mouseMove(app.window, at + QPoint(60, 200));
+            QCOMPARE(app.canvas->property("gesture").toString(), QStringLiteral("link"));
+            QTest::mouseRelease(app.window, Qt::LeftButton, {}, at + QPoint(60, 200));
+            app.key(Qt::Key_Escape);
+        }
+        moveTo(app, "b", {width, y - 3}); // its top left corner beside the port
+        QVERIFY(app.model.portAt(width + 3, y, 10).isEmpty());
+        const QSizeF before = nodeItem(app, "b")->size();
+        const QPoint at = app.screen(width + 3, y);
+        app.drag(Qt::LeftButton, at, at + QPoint(-30, -30));
+        QCOMPARE(nodeItem(app, "b")->size(), before + QSizeF(30, 30));
     }
 
     void draggingTheGripResizesTheNodeAndUndoTakesItBack() {
