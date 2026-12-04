@@ -232,6 +232,8 @@ public:
     }
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        if (const std::optional<Error> unknown = m_mode == TextMode::Blend ? unknownStyle(context.inputs) : std::nullopt)
+            return *unknown;
         if (m_mode == TextMode::Blend && context.input(QStringLiteral("prompt")).text().trimmed().isEmpty()
             && blendTexts(context.inputs).description.trimmed().isEmpty())
             return makeError(QStringLiteral("node_failed"),

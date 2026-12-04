@@ -135,6 +135,16 @@ private slots:
         QVERIFY2(made.error().message.contains("Prompt"), qPrintable(made.error().message));
     }
 
+    // A mistyped id with nothing typed is an error, not the prompt alone.
+    void anUnknownStyleWithNoDescriptionIsAnError() {
+        const Result<JobRequest> made = m_kernels.provider("fugue/style-blend")
+                                            ->request(context("fugue/style-blend", {{"prompt", "a fox"}, {"style", "tintyp"}}), selection());
+        QVERIFY(!made.ok());
+        QVERIFY2(made.error().message.contains("tintyp"), qPrintable(made.error().message));
+        QVERIFY(!nodes::unknownStyle(Values{{"style", Value(QString("tintype"))}}).has_value());
+        QVERIFY(!nodes::unknownStyle(Values{{"style", Value(QString("tintyp"))}, {"description", Value(QString("typed"))}}).has_value());
+    }
+
     // A sweep over `style` fills the boxes still holding the style's before; typed ones stay.
     void aSweptStyleRefillsTheBoxesOfTheStyleBefore() {
         const PromptStyles library = PromptStyles::load();
