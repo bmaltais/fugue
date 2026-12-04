@@ -455,7 +455,7 @@ private slots:
     }
 
     // The text a Pause holds scrolls in the node when it does not fit, waiting for you and after Continue: the slot is the placeholder's
-    // size before the run, and the wheel over the words scrolls them, not the canvas.
+    // size before the run, and with the node selected the wheel over the words scrolls them, not the canvas.
     void aHeldTextTooLongForItsSlotScrollsInTheNode() {
         RunApp r(promptPause(), {});
         QVERIFY(r.app.open());
@@ -471,6 +471,7 @@ private slots:
         QTRY_VERIFY(scroller() && scroll_checks::barOf(scroller()) && scroll_checks::barOf(scroller())->isVisible());
         QVERIFY(item(item(r.app.window->contentItem(), "node-show"), "textScroller")); // a Preview of the same text, too
         const auto y = [&] { return scroller()->property("contentY").toDouble(); };
+        r.app.model.select({"check"});
         const qreal zoom = r.app.zoom();
         scroll_checks::wheelAt(r.app.window, scroll_checks::centerOf(scroller()), -120);
         QTRY_VERIFY(y() > 0);
@@ -481,6 +482,7 @@ private slots:
         QTRY_COMPARE(r.state("check"), QStringLiteral("cached"));
         QCOMPARE(r.role("check", NodeList::ThumbnailRect).toRectF().size(), placeholder);
         QTRY_VERIFY(scroller() && scroll_checks::barOf(scroller())->isVisible());
+        r.app.model.select({"check"});
         scroll_checks::wheelAt(r.app.window, scroll_checks::centerOf(scroller()), -120);
         QTRY_VERIFY(y() > 0);
         QCOMPARE(r.app.zoom(), zoom);
@@ -508,6 +510,7 @@ private slots:
             QQuickItem *scroller = item(item(r.app.window->contentItem(), "node-check"), "textScroller");
             if (!scroller)
                 continue;
+            r.app.model.select({"check"});
             scroll_checks::wheelAt(r.app.window, scroll_checks::centerOf(scroller), -240);
             QTest::mouseMove(r.app.window, scroll_checks::centerOf(scroll_checks::barOf(scroller)));
             QTest::qWait(400);

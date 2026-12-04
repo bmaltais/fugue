@@ -786,7 +786,8 @@ private slots:
     }
 
     // A text result too long for its slot scrolls there, with a small bar made only then: the node keeps its size, the wheel over the
-    // text scrolls it and zooms the canvas everywhere else, and a press, a drag and a double-click on the words are the node's as before.
+    // text scrolls it while the node is selected (as a 3D view's, #437) and is the canvas's otherwise, and a press, a drag and a
+    // double-click on the words are the node's as before. The thumb drags either way.
     void aLongTextResultScrollsInItsNode() {
         WidgetApp app;
         QVERIFY(app.open());
@@ -819,8 +820,30 @@ private slots:
             const QRectF slot = role(NodeList::ThumbnailRect).toRectF().translated(app.model.position("prompt"));
             return app.screen(slot.center().x(), slot.center().y());
         };
+        // Not selected: the wheel and a two-finger pan are the canvas's, as if the text were not there, and the thumb still drags.
+        const auto twoFingers = [&](QPoint at) {
+            QWheelEvent event(at, app.window->mapToGlobal(at), {0, -30}, {0, -60}, Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+            QGuiApplication::sendEvent(app.window, &event);
+        };
+        QVERIFY(app.model.selectedIds().isEmpty());
+        const qreal still = app.zoom();
+        scroll_checks::wheelAt(app.window, words(), -120);
+        QTRY_VERIFY(app.zoom() < still);
+        const QPointF beforePan = app.pan();
+        twoFingers(words());
+        QTRY_VERIFY(app.pan() != beforePan);
+        QCOMPARE(y(), 0.0);
+        scroll_checks::dragThumb(app.window, scroll_checks::barOf(scroller()), 200);
+        QTRY_VERIFY(y() > 0);
+        scroller()->setProperty("contentY", 0.0);
+
+        app.model.select({"prompt"});
         const qreal zoom = app.zoom();
         const QPointF pan = app.pan();
+        twoFingers(words());
+        QTRY_VERIFY(y() > 0);
+        QCOMPARE(app.pan(), pan);
+        scroller()->setProperty("contentY", 0.0);
         scroll_checks::wheelAt(app.window, words(), -120);
         QTRY_VERIFY(y() > 0);
         QCOMPARE(app.zoom(), zoom);
@@ -916,6 +939,58 @@ private slots:
         const qreal fitted = app.zoom();
         scroll_checks::wheelAt(app.window, words(), -120);
         QTRY_VERIFY(app.zoom() < fitted);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // A wheel never scrolls a text that another card covers, over that card's fields and buttons either (there the cover over the
+    // nodes is not active): only the card on top at the point may, and only while it is selected.
+    void aWheelNeverScrollsATextUnderAnotherCard() {
+        WidgetApp app;
+        QVERIFY(app.open());
+        QStringList lines;
+        for (int i = 1; i <= 40; ++i)
+            lines << QString("line %1 of a long answer").arg(i);
+        app.model.setRunState("prompt", {{"state", "cached"}, {"thumbnail", kPixel}, {"thumbnailAspect", 0.5},
+                                         {"thumbnailText", lines.join('\n')}});
+        const auto scroller = [&] {
+            return canvas_test::item(canvas_test::item(app.window->contentItem(), "node-prompt"), "textScroller");
+        };
+        QTRY_VERIFY(scroller() && scroll_checks::barOf(scroller()) && scroll_checks::barOf(scroller())->isVisible());
+        const auto y = [&] { return scroller()->property("contentY").toDouble(); };
+        const QPoint words = scroll_checks::centerOf(scroller());
+        const auto world = [&](QPoint at) { return QPointF(at - app.screen(0, 0)) / app.zoom(); };
+        const QPointF slot = world(words);
+        const QPointF view = app.pan();
+
+        for (const char *input : {"name", "count", "flag"}) {
+            // The other card comes over the words, with this field of it on them; the text's node stays the selected one.
+            app.model.select({"prompt"});
+            const QPointF by = slot - world(app.in("all", input));
+            app.model.beginMove("all");
+            app.model.moveBy(by.x(), by.y());
+            app.model.endMove();
+            QTRY_VERIFY((app.in("all", input) - words).manhattanLength() <= 2);
+            QCOMPARE(app.model.nodeAt(slot.x(), slot.y()), QStringLiteral("all"));
+            QCOMPARE(app.model.selectedIds(), QStringList{"prompt"});
+            for (const bool both : {false, true}) {
+                if (both) // the covering card selected too, still on top
+                    app.model.select({"prompt", "all"});
+                scroll_checks::wheelAt(app.window, words, -120);
+                scroll_checks::waylandWheelAt(app.window, words, -1);
+                QTest::qWait(30);
+                QVERIFY2(y() == 0, input);
+                // The canvas took the wheel and zoomed: back to the same view for the next one.
+                app.model.select({"prompt"});
+                app.world->setScale(1);
+                app.world->setPosition(view);
+            }
+        }
+        // Where nothing covers them any more, they scroll.
+        app.model.beginMove("all");
+        app.model.moveBy(-600, 0);
+        app.model.endMove();
+        scroll_checks::wheelAt(app.window, words, -120);
+        QTRY_VERIFY(y() > 0);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
