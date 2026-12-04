@@ -177,6 +177,119 @@ QVariantList WidgetEdit::skills(const QString &node, const QString &input) const
     return rows;
 }
 
+namespace {
+// A style file's text in a menu note or tooltip: never read as rich text.
+QString plain(QString text) { return text.replace(QLatin1Char('<'), QChar(0x2039)); }
+constexpr int kProblemsShown = 5;
+} // namespace
+
+std::optional<QString> WidgetEdit::styleOf(const QString &node) const {
+    const Target t = target(node, QStringLiteral("style"));
+    if (t.widget != QLatin1String("style"))
+        return std::nullopt;
+    return textIn(node, QStringLiteral("style"));
+}
+
+QString WidgetEdit::textIn(const QString &node, const QString &input) const {
+    const QVariant stored = value(node, input);
+    return (stored.isValid() ? stored : spec(node, input).value("default")).toString();
+}
+
+QVariantList WidgetEdit::styles(const QString &node, const QString &input) {
+    QVariantList rows;
+    if (target(node, input).widget != QLatin1String("style"))
+        return rows;
+    m_styles = PromptStyles::load();
+    const QStringList &problems = m_styles->problems();
+    for (const QString &problem : problems.mid(0, kProblemsShown))
+        rows << QVariantMap{{"text", tr("Not loaded")}, {"note", plain(problem)}, {"enabled", false}};
+    if (problems.size() > kProblemsShown)
+        rows << QVariantMap{{"text", tr("%n more not loaded", nullptr, int(problems.size()) - kProblemsShown)}, {"enabled", false}};
+
+    const QString current = textIn(node, input);
+    const PromptStyle *picked = m_styles->find(current);
+    const InputValue box = m_canvas->m_document.graph.nodes.value(node).inputs.value(QStringLiteral("description"));
+    const bool edited = picked && box.kind() != InputValue::Kind::Link
+                        && textIn(node, QStringLiteral("description"))
+                               != styleText(*picked, styleUseOf(textIn(node, QStringLiteral("use"))));
+    for (const QVariant &each : styleRows(*m_styles, current)) {
+        QVariantMap row = each.toMap();
+        if (edited && row.value("checked").toBool())
+            row.insert("note", tr("Edited. Pick it again to restore its text."));
+        rows << row;
+    }
+    return rows;
+}
+
+QVariantList WidgetEdit::styleRows(const PromptStyles &styles, const QString &current) {
+    QVariantList rows;
+    QStringList categories;
+    for (const PromptStyle &style : styles.all())
+        if (!categories.contains(style.category))
+            categories << style.category;
+    for (const QString &category : std::as_const(categories)) {
+        rows << QVariantMap{{"text", category.isEmpty() ? tr("Other") : category}, {"heading", true}, {"enabled", false}};
+        for (const PromptStyle &style : styles.all())
+            if (style.category == category)
+                rows << QVariantMap{{"text", style.label},
+                                    {"value", style.id},
+                                    {"keywords", style.tags.join(QLatin1Char(' ')) + QLatin1Char(' ') + style.description},
+                                    {"tip", plain(style.description)},
+                                    {"checked", style.id == current}};
+    }
+    return rows;
+}
+
+QString WidgetEdit::styleName(const QString &id) {
+    if (!m_styles || !m_styles->find(id))
+        m_styles = PromptStyles::load();
+    const PromptStyle *style = m_styles->find(id);
+    return style ? style->label : tr("%1 (not on this machine)").arg(id);
+}
+
+void WidgetEdit::setBox(const QString &node, const QString &input, const QString &text) {
+    if (!check(node, input, text).isEmpty())
+        return;
+    // Every box's default is empty: an empty text takes the value away.
+    if (text.isEmpty())
+        unset(node, input);
+    else
+        setText(node, input, text);
+}
+
+bool WidgetEdit::pickStyle(const QString &node, const QString &input, const QString &id) {
+    if (target(node, input).widget != QLatin1String("style") || !check(node, input, id).isEmpty())
+        return false;
+    m_styles = PromptStyles::load();
+    const PromptStyle *style = m_styles->find(id);
+    if (!style)
+        return false;
+    const PromptStyle picked = *style;
+    m_canvas->beginEdit();
+    setText(node, input, id);
+    setBox(node, QStringLiteral("description"), styleText(picked, styleUseOf(textIn(node, QStringLiteral("use")))));
+    setBox(node, QStringLiteral("keep"), picked.keep);
+    setBox(node, QStringLiteral("negative"), picked.negative);
+    m_canvas->endEdit(tr("Pick style"));
+    return true;
+}
+
+void WidgetEdit::setStyleUse(const QString &node, const QString &input, const QJsonValue &value) {
+    const StyleUse from = styleUseOf(textIn(node, input));
+    const QString id = styleOf(node).value_or(QString());
+    if (!id.isEmpty() && (!m_styles || !m_styles->find(id)))
+        m_styles = PromptStyles::load();
+    m_canvas->beginEdit(); // ends a typing session first, so the box is read as it was left
+    const PromptStyle *style = id.isEmpty() ? nullptr : m_styles->find(id);
+    std::optional<QString> swapped;
+    if (style)
+        swapped = swappedStyleText(*style, textIn(node, QStringLiteral("description")), from, styleUseOf(value.toString()));
+    write(node, input, value, stepText(node, input));
+    if (swapped)
+        setBox(node, QStringLiteral("description"), *swapped);
+    m_canvas->endEdit(stepText(node, input));
+}
+
 QVariantMap WidgetEdit::canvasRow(const QString &id) { return id.isEmpty() ? QVariantMap() : m_canvases.row(id); }
 
 QString WidgetEdit::useCanvas(const QString &node, const QString &input, const QString &id) {
@@ -532,7 +645,10 @@ QString WidgetEdit::setValue(const QString &node, const QString &input, const QV
         return tr("%1 needs a value.").arg(label(*t.spec));
     if (const QString problem = checkValue(t, json); !problem.isEmpty())
         return problem;
-    write(node, input, json, stepText(node, input));
+    if (input == QLatin1String("use") && styleOf(node))
+        setStyleUse(node, input, json);
+    else
+        write(node, input, json, stepText(node, input));
     return {};
 }
 

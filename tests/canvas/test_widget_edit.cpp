@@ -23,6 +23,8 @@
 #include "engine/model_catalog.h"
 #include "engine/model_library.h"
 #include "engine/model_use.h"
+#include "engine/paths.h"
+#include "engine/prompt_styles.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
 #include "widget_fixture.h"
@@ -81,6 +83,62 @@ class TestWidgetEdit : public QObject {
     Q_OBJECT
 
 private slots:
+    // The Style node: a pick writes the style's text into the boxes as one step, the text follows `use` only while it is the
+    // style's own, and a linked box is left alone.
+    void aPickedStyleFillsTheBoxesInOneStepAndFollowsUseUntilEdited() {
+        const QTemporaryDir home;
+        const QByteArray was = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", home.path().toUtf8()); // a data folder of its own for the person's styles
+        const auto restore = qScopeGuard([&] { was.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", was); });
+        QVERIFY(writeModel(dataDir() + "/styles/broken.json", "{ nope"));
+        Fixture f;
+        f.canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {
+            "s": {"type": "fugue/style", "version": "1.0.0", "inputs": {"negative": "blurry"}},
+            "words": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "linked"}},
+            "wired": {"type": "fugue/style", "version": "1.0.0", "inputs": {"description": {"from": "words.text"}}}}}})"));
+        const PromptStyles library = PromptStyles::load();
+        const PromptStyle tintype = *library.find("tintype");
+
+        QVERIFY(f.edits.pickStyle("s", "style", "tintype"));
+        QCOMPARE(f.steps(), 1);
+        QCOMPARE(f.stored("s", "style"), QJsonValue("tintype"));
+        QCOMPARE(f.stored("s", "description"), QJsonValue(tintype.description));
+        QCOMPARE(f.stored("s", "keep"), QJsonValue(tintype.keep));
+        QVERIFY(!f.edits.value("s", "negative").isValid()); // a style with none takes the words away
+        f.canvas.undo();
+        QCOMPARE(f.stored("s", "negative"), QJsonValue("blurry"));
+        QVERIFY(!f.edits.value("s", "style").isValid());
+        f.canvas.redo();
+
+        // Switching use swaps the style's own text, in the same step as the switch.
+        QCOMPARE(f.edits.setValue("s", "use", kUseEdit), QString());
+        QCOMPARE(f.steps(), 2);
+        QCOMPARE(f.stored("s", "description"), QJsonValue(tintype.edit));
+        // Text the person changed stays, and picking the style again puts its own back.
+        QCOMPARE(f.edits.setText("s", "description", "My own."), QString());
+        QCOMPARE(f.edits.setValue("s", "use", kUseNewPicture), QString());
+        QCOMPARE(f.stored("s", "description"), QJsonValue("My own."));
+        QVERIFY(f.edits.pickStyle("s", "style", "tintype"));
+        QCOMPARE(f.stored("s", "description"), QJsonValue(tintype.description));
+        const int steps = f.steps();
+        QVERIFY(f.edits.pickStyle("s", "style", "tintype")); // nothing to change: no step
+        QCOMPARE(f.steps(), steps);
+
+        QVERIFY(f.edits.pickStyle("wired", "style", "tintype"));
+        QCOMPARE(f.stored("wired", "description").toObject().value("from").toString(), QString("words.text"));
+        QCOMPARE(f.stored("wired", "keep"), QJsonValue(tintype.keep));
+
+        // The picker: a broken file said first, then headings over styles that search by tag and description.
+        const QVariantList rows = f.edits.styles("s", "style");
+        QVERIFY(rows.at(0).toMap().value("note").toString().contains("broken.json"));
+        QCOMPARE(rows.at(1).toMap().value("heading").toBool(), true);
+        const QVariantMap row = rows.at(2).toMap();
+        QVERIFY(row.value("keywords").toString().contains("vintage"));
+        QCOMPARE(f.edits.styleName("tintype"), tintype.label);
+        QVERIFY(f.edits.styleName("nobodys").contains("not on this machine"));
+        QVERIFY(!f.edits.pickStyle("s", "style", "nobodys"));
+    }
+
     void eachInputNamesItsWidgetAndConstraints() {
         Fixture f;
         const QVariantMap count = f.edits.spec("all", "count");
