@@ -7,7 +7,7 @@
 // file and from the model. With FUGUE_SHOT_DIR set the last test saves the window as pictures.
 
 #include <QImage>
-#include <QImageWriter>
+#include <QBuffer>
 #include <functional>
 #include <QTemporaryDir>
 #include <QUndoStack>
@@ -17,6 +17,7 @@
 #include "canvas/widget_edit.h"
 #include "canvas_app.h"
 #include "engine/compiler.h"
+#include "engine/mask_paint.h"
 #include "run/canvas_runs.h"
 #include "run/run_service.h"
 
@@ -412,9 +413,17 @@ private slots:
         for (int y = 0; y < 100; ++y)
             for (int x = 0; x < 160; ++x)
                 stored.setPixel(x, y, x < 80 ? qRgb(220, 0, 0) : qRgb(0, 0, 220));
-        QImageWriter writer(file);
-        writer.setTransformation(QImageIOHandler::TransformationRotate90);
-        QVERIFY(writer.write(stored));
+        // QImageWriter would turn the pixels itself: the EXIF segment (one tag, Orientation 6) is put in by hand.
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        QVERIFY(buffer.open(QIODevice::WriteOnly) && stored.save(&buffer, "JPEG", 95));
+        jpeg.insert(2, QByteArray::fromHex("ffe1002245786966" "0000" "4d4d002a00000008" "0001" "011200030000000100060000" "00000000"));
+        QFile out(file);
+        QVERIFY(out.open(QIODevice::WriteOnly) && out.write(jpeg) == jpeg.size());
+        out.close();
+        // The paint window's picture layer reads it upright too.
+        const auto painted = fugue::mask::MaskPaint::fromPicture(jpeg);
+        QVERIFY(painted && painted.value().width() == 100 && painted.value().height() == 160);
         MaskApp r(graphOf(file).replace(R"("paint": {"pos": [340, 0]})", R"("paint": {"pos": [340, -700]})"));
         QVERIFY(r.app.open());
         QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("100 \u00d7 160"));

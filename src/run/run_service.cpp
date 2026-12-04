@@ -83,8 +83,10 @@ QJsonObject thumbnailOf(const QJsonObject &handle, const QString &dir) {
     QImageReader reader(path);
     reader.setAutoTransform(true);
     QSize size = reader.size();
-    int width = handle.value("width").toInt(size.width());
-    int height = handle.value("height").toInt(size.height());
+    // The size as seen: the reader's is the stored one, also under an EXIF quarter turn (the scaled size below is stored too).
+    const QSize seen = reader.transformation().testFlag(QImageIOHandler::TransformationRotate90) ? size.transposed() : size;
+    int width = handle.value("width").toInt(seen.width());
+    int height = handle.value("height").toInt(seen.height());
     if (width <= 0 || height <= 0)
         return {};
     if (QFile existing(file); existing.exists()) {
