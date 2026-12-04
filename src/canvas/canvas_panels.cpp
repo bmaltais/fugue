@@ -170,7 +170,7 @@ void CanvasModel::renamePanelSection(const QString &panel, int section, const QS
 
 void CanvasModel::deletePanelSection(const QString &panel, int section) {
     commitPanel(panel, tr("Delete Section"), [&](Panel &edited) {
-        if (!holds(edited.sections, section))
+        if (!holds(edited.sections, section) || edited.sections.size() < 2)
             return false;
         edited.sections.removeAt(section);
         return true;
@@ -204,4 +204,23 @@ void CanvasModel::removePanelItem(const QString &panel, int section, int item) {
         edited.sections[section].items.removeAt(item);
         return true;
     });
+}
+
+QString CanvasModel::addPanelWith(qreal x, qreal y, const QString &node, const QString &input) {
+    if (!findPort(node, input, false))
+        return {};
+    beginEdit();
+    const QString id = addPanel(x, y);
+    addPanelItem(id, 0, node, input);
+    endEdit(tr("Add to Panel"));
+    return id;
+}
+
+QVariantList CanvasModel::panelInputs(const QString &node) const {
+    QVariantList inputs;
+    if (const int r = rowOf(node); r >= 0)
+        for (const Port &port : m_rows[size_t(r)].inputs)
+            if (port.widget && !port.hidden && !port.notUsed)
+                inputs.append(QVariantMap{{"input", port.name}, {"label", port.label}});
+    return inputs;
 }

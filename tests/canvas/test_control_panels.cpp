@@ -201,6 +201,28 @@ private slots:
         QVERIFY(f.canvas.addPanelItem("p1", 1, "b"));
     }
 
+    // A panel with no section could take no item.
+    void theLastSectionStays() {
+        Fixture f;
+        const int steps = f.steps();
+        f.canvas.deletePanelSection("p1", 0);
+        QCOMPARE(f.sections("p1").size(), 1);
+        QCOMPARE(f.steps(), steps);
+    }
+
+    // A new panel made with an input is one step, and none is made for an input the node has not got.
+    void aPanelMadeWithAnInputIsOneStep() {
+        Fixture f;
+        const int steps = f.steps();
+        QVERIFY(f.canvas.addPanelWith(0, 0, "a", "nothing").isEmpty());
+        QCOMPARE(f.steps(), steps);
+        const QString id = f.canvas.addPanelWith(0, 0, "a", "text");
+        QCOMPARE(f.items(id, 0).size(), 1);
+        QCOMPARE(f.steps(), steps + 1);
+        f.canvas.undoStack()->undo();
+        QVERIFY(f.panel(id).isEmpty());
+    }
+
     void aWholeMoveIsOneUndoStep() {
         Fixture f;
         QSignalSpy changed(&f.canvas, &CanvasModel::panelsChanged);

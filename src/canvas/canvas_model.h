@@ -488,11 +488,16 @@ public:
     // The new section's place, or -1 when there is no such panel.
     Q_INVOKABLE int addPanelSection(const QString &panel, const QString &title = QString());
     Q_INVOKABLE void renamePanelSection(const QString &panel, int section, const QString &title);
+    // Not the last section: a panel with none could take no items.
     Q_INVOKABLE void deletePanelSection(const QString &panel, int section);
     // Adds the node's result, or with `input` that input of it. False when nothing was added: no such panel, section, node or input,
     // or the panel already has that node and input.
     Q_INVOKABLE bool addPanelItem(const QString &panel, int section, const QString &node, const QString &input = QString());
     Q_INVOKABLE void removePanelItem(const QString &panel, int section, int item);
+    // A new panel holding that input of the node, in one undo step; its id, empty when the node has no such input.
+    Q_INVOKABLE QString addPanelWith(qreal x, qreal y, const QString &node, const QString &input);
+    // The node's inputs a panel can mirror, those with a control on its card: {input, label}.
+    Q_INVOKABLE QVariantList panelInputs(const QString &node) const;
 
     // Notes (spec 4.5 `comments`, docs/canvas-look.md 10): a comment is a Markdown note. One note at a time is selected, with the nodes
     // unselected (a click on it, Select next note, Add note); Tab then walks its links, Enter follows one or edits the note.
@@ -1146,6 +1151,11 @@ signals:
     void framesChanged();
     // The panels changed, or what one of their items resolves to did.
     void panelsChanged();
+    // What the panel commands ask of the view: a new panel at the menu's point (`target` {x, y}) or where the view says, a title
+    // typed in place (`section` -1: the panel's), and the keys moved to the next (1) or previous (-1) panel.
+    void panelAddRequested(const QVariantMap &target);
+    void panelRenameRequested(const QString &panel, int section);
+    void panelStepRequested(int step);
     void noteSelectionChanged();
     // The selected note's text window is asked for (Enter, Alt+T, a double-click): the window opens it.
     void noteEditRequested(const QString &note);
