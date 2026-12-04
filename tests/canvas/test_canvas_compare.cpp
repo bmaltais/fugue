@@ -386,6 +386,63 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // A wheel never zooms a viewer that another card covers, over that card's field either (there the cover over the nodes is not
+    // active): only the card on top at the point may (as a text that scrolls).
+    void aWheelNeverZoomsAViewerUnderAnotherCard() {
+        QTemporaryDir files;
+        RunApp r(graphOf(write(files.filePath("a.png"), 16, 10, Qt::red), write(files.filePath("b.png"), 16, 10, Qt::blue)));
+        QVERIFY(r.app.open());
+        r.run();
+        QTRY_VERIFY(r.viewer());
+        QQuickItem *mouse = item(r.viewer(), "compareMouse");
+        QVERIFY(mouse);
+        const QPointF mid = mouse->mapToScene(QPointF(mouse->width() / 2, mouse->height() / 2));
+        const auto field = [&]() -> QQuickItem * {
+            QList<QQuickItem *> todo{r.app.window->contentItem()};
+            while (!todo.isEmpty()) {
+                QQuickItem *at = todo.takeFirst();
+                if (at->objectName() == "inputWidget" && at->property("nodeId").toString() == "left" && at->property("name").toString() == "file")
+                    return at;
+                todo << at->childItems();
+            }
+            return nullptr;
+        };
+        QVERIFY(field());
+        r.app.model.select({"cmp"}); // before the move: a selected card comes to the front
+        const auto centre = [&] { return field()->mapToScene(QPointF(field()->width() / 2, field()->height() / 2)); };
+        const QPointF by = (mid - centre()) / r.app.zoom();
+        r.app.model.beginMove("left");
+        r.app.model.moveBy(by.x(), by.y());
+        r.app.model.endMove();
+        QTRY_VERIFY((centre() - mid).manhattanLength() <= 2);
+
+        const auto pictureZoom = [&] { return r.app.model.compareView("cmp").value("zoom", 1.0).toReal(); };
+        const QPointF view = r.app.pan();
+        for (const bool selected : {true, false}) {
+            if (!selected)
+                r.app.model.select({"right"});
+            QTest::qWait(100);
+            const QPointF world = (mid - QPointF(r.app.screen(0, 0))) / r.app.zoom();
+            if (selected) {
+                QCOMPARE(r.app.model.selectedIds(), QStringList{"cmp"});
+                QCOMPARE(r.app.model.nodeAt(world.x(), world.y()), QStringLiteral("left"));
+            }
+            const qreal graph = r.app.zoom();
+            // A plain wheel under the selected viewer, Alt+wheel under one that is not (its own wheel there).
+            QWheelEvent event(mid, r.app.window->mapToGlobal(mid), QPoint(), QPoint(0, 120), Qt::NoButton,
+                              selected ? Qt::NoModifier : Qt::AltModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(r.app.window, &event);
+            QTest::qWait(50);
+            QCOMPARE(pictureZoom(), 1.0);
+            if (selected) { // the canvas takes a plain wheel there: back to the same view for the next one
+                QVERIFY(r.app.zoom() > graph);
+                r.app.world->setScale(1);
+                r.app.world->setPosition(view);
+            }
+        }
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     void theKeysApplyOnlyWithACompareNodeSelected() {
         QTemporaryDir files;
         RunApp r(graphOf(write(files.filePath("a.png"), 16, 10, Qt::red), write(files.filePath("b.png"), 16, 10, Qt::blue)));
