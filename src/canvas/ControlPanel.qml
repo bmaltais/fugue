@@ -27,6 +27,9 @@ Item {
     readonly property real pad: 3 * u
     readonly property real columnWidth: 72 * u
     readonly property real headerHeight: 8 * u
+    // A colored panel or section is drawn as a Frame of that color is: its fill, edge and title ink (look.role).
+    readonly property var role: panel.color !== "" ? look.role(panel.color) : null
+    readonly property color titleInk: role ? role.frameTitle : look.text
 
     objectName: "controlPanel-" + panelId
     x: panel.x
@@ -161,10 +164,10 @@ Item {
         id: surface
         anchors.fill: parent
         radius: Math.round(root.look.params.cornerGroup * root.u)
-        color: Qt.tint(root.look.body, root.look.kitGroup)
+        color: root.role ? root.role.frame : Qt.tint(root.look.body, root.look.kitGroup)
         // One screen pixel at least: zoomed out, a world pixel is too thin to show where the panel ends.
         border.width: root.full ? 1 : Math.ceil(1 / root.canvasView.zoom)
-        border.color: root.look.hairlineStrong
+        border.color: root.role ? root.role.frameEdge : root.look.hairlineStrong
     }
     // Under everything of the panel: what no control takes is taken here.
     MouseArea {
@@ -229,7 +232,7 @@ Item {
         text: root.panel.title !== "" ? root.panel.title : qsTr("Panel")
         elide: Text.ElideRight
         textFormat: Text.PlainText
-        color: root.look.text
+        color: root.titleInk
         font.pixelSize: root.look.textSize + 1
         font.weight: Font.DemiBold
     }
@@ -240,7 +243,7 @@ Item {
         width: parent.width - root.pad - menuButton.width - 2 * root.u
         sourceComponent: TitleEditor {
             initial: root.panel.title
-            color: root.look.text
+            color: root.titleInk
             selectionColor: root.look.accent
             font.pixelSize: root.look.textSize + 1
             font.weight: Font.DemiBold
@@ -273,7 +276,27 @@ Item {
         y: root.headerHeight - 1
         width: parent.width - 2
         height: 1
-        color: root.look.hairline
+        color: root.role ? root.role.frameEdge : root.look.hairline
+    }
+
+    // A section's color fills its column, under what the column holds.
+    Repeater {
+        model: root.sections.length
+        delegate: Rectangle {
+            required property int index
+            readonly property string name: root.sections[index]?.color ?? ""
+            readonly property var role: name !== "" ? root.look.role(name) : null
+            objectName: "controlPanelSectionFill"
+            visible: role !== null
+            x: index * (root.columnWidth + 2 * root.pad) + root.u
+            y: root.headerHeight + root.u / 2
+            width: root.columnWidth + 2 * root.pad - 2 * root.u
+            height: root.height - y - root.u
+            radius: root.look.smallCorner
+            color: role ? role.frame : "transparent"
+            border.width: 1
+            border.color: role ? role.frameEdge : "transparent"
+        }
     }
 
     Row {
@@ -288,6 +311,7 @@ Item {
                 id: column
                 required property int index
                 readonly property var section: root.sections[index] ?? ({title: "", items: []})
+                readonly property color ink: (section.color ?? "") !== "" ? root.look.role(section.color).frameTitle : root.titleInk
                 readonly property bool titled: root.sections.length > 1 || section.title !== ""
                 readonly property bool renaming: root.canvasView.renamingPanel === root.panelId && root.canvasView.renamingSection === index
                 width: root.columnWidth
@@ -321,7 +345,7 @@ Item {
                         text: column.section.title !== "" ? column.section.title : qsTr("Section %1").arg(column.index + 1)
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
-                        color: column.section.title !== "" ? root.look.text : root.look.label
+                        color: column.section.title !== "" ? column.ink : root.look.label
                         font.pixelSize: root.look.labelSize
                         font.weight: Font.DemiBold
                     }
@@ -331,7 +355,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         sourceComponent: TitleEditor {
                             initial: column.section.title
-                            color: root.look.text
+                            color: column.ink
                             selectionColor: root.look.accent
                             font.pixelSize: root.look.labelSize
                             font.weight: Font.DemiBold
@@ -398,7 +422,7 @@ Item {
             text: root.panel.title !== "" ? root.panel.title : qsTr("Panel")
             elide: Text.ElideRight
             textFormat: Text.PlainText
-            color: root.look.text
+            color: root.titleInk
             font.pixelSize: Math.min(root.canvasView.frameTitleWorld, root.height / 2)
             font.weight: Font.DemiBold
         }

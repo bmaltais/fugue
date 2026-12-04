@@ -5,6 +5,7 @@
 
 #include <QString>
 #include <QUrl>
+#include <QVariantMap>
 #include <functional>
 
 class CanvasModel;
@@ -28,9 +29,9 @@ void registerMenuCommands(CommandRegistry &registry);
 void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas,
                       std::function<void(const QUrl &)> openUrl = {});
 
-// Gives the Frame `frame` when set, else the selected nodes, the layout color `role` (a theme
-// role, or a hex value "#rrggbb" from the color wheel, #52; "none" takes the color off), as one
-// undo step.
-void applyLayoutColor(CanvasModel &canvas, const QString &role, const QString &frame = {});
+// Gives the layout color `role` (a theme role, or a hex value "#rrggbb" from the color wheel, #52; "none" takes the color off),
+// as one undo step, to what a menu's `target` names: the control panel `panel` (4.5.2), or its section `value`; the Frame `frame`;
+// with neither, the selected nodes.
+void applyLayoutColor(CanvasModel &canvas, const QString &role, const QVariantMap &target = QVariantMap());
 
 } // namespace fugue

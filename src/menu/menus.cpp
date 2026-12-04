@@ -288,8 +288,12 @@ QVariantList appCorner(bool hasApp) {
 // Right-click on a control panel (spec 4.5.2), or its header's menu button. The view makes the section rows a submenu per section
 // when the menu was not opened on one (ContextMenu.qml).
 QVariantList controlPanel() {
+    // The same swatches twice: the panel's own, and `perSection`, which the view fills with the section each row is for.
+    QVariantMap sections = colors();
+    sections.insert("title", QStringLiteral(QT_TRANSLATE_NOOP("Menu", "Section colors")));
+    sections.insert("perSection", true);
     return {command("control-panel.rename"), command("control-panel.add-section"), ifOn("control-panel.rename-section"), separator(),
-            ifOn("control-panel.delete-section"), danger("control-panel.delete")};
+            colors(), sections, separator(), ifOn("control-panel.delete-section"), danger("control-panel.delete")};
 }
 
 // The one row an "Add to panel" submenu is made of, once per panel and section (ContextMenu.qml).

@@ -5,6 +5,7 @@
 #include "engine/groups.h"
 #include "engine/registry.h"
 
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
@@ -103,6 +104,18 @@ QString CanvasModel::addPanel(qreal x, qreal y) {
 void CanvasModel::renamePanel(const QString &panel, const QString &title) {
     commitPanel(panel, tr("Rename Panel"), [&](Panel &edited) {
         edited.title = title.trimmed();
+        return true;
+    });
+}
+
+void CanvasModel::setPanelColor(const QString &panel, int section, const QString &color) {
+    commitPanel(panel, QCoreApplication::translate("Menu", "Color"), [&](Panel &edited) {
+        if (section >= 0 && !holds(edited.sections, section))
+            return false;
+        QString &now = section < 0 ? edited.color : edited.sections[section].color;
+        if (now == color)
+            return false;
+        now = color;
         return true;
     });
 }

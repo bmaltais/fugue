@@ -12,6 +12,8 @@
 #include <QtTest>
 
 #include "canvas_app.h"
+#include "menu/layout_colors.h"
+#include "menu/menu_commands.h"
 
 using namespace canvas_test;
 using namespace fugue;
@@ -304,6 +306,95 @@ private slots:
         click(app, middle(row));
         QTRY_COMPARE(panel(app).value("sections").toList().size(), 1);
         QCOMPARE(panel(app).value("sections").toList().first().toMap().value("title").toString(), QString("Numbers"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The header menu's Colors paints the panel and Section colors the section taken, never the selected node; the color wheel
+    // goes to the same two.
+    void thePanelMenuColorsThePanelAndASection() {
+        App app(load(board));
+        QVERIFY(app.open());
+        app.model.addPanelSection("p1", "Words");
+        app.model.select({"under"});
+        app.window->resize(1280, 820);
+        QTRY_VERIFY(app.canvas->width() > 1000);
+        const auto pick = [&](const QStringList &subMenus, const QString &text) {
+            click(app, middle(item(panelItem(app), "controlPanelMenu")));
+            for (const QString &name : subMenus) {
+                QQuickItem *sub = nullptr;
+                QTRY_VERIFY((sub = menuRow(app, "subMenu-" + name)) != nullptr && sub->isVisible() && sub->width() > 0);
+                click(app, middle(sub));
+            }
+            QQuickItem *row = nullptr;
+            QTRY_VERIFY((row = rowReading(app.window->contentItem(), "menuItem-node.color." + text.toLower(), text)) != nullptr
+                        && row->isVisible() && row->width() > 0);
+            click(app, middle(row));
+            QTRY_VERIFY(!app.window->findChild<QObject *>("contextMenuPopup")->property("visible").toBool());
+        };
+        const auto section = [&](int at) { return panel(app).value("sections").toList().value(at).toMap().value("color").toString(); };
+        pick({"Colors"}, "Red");
+        QTRY_COMPARE(panel(app).value("color").toString(), QString("red"));
+        pick({"Section colors", "Words"}, "Blue");
+        QTRY_COMPARE(section(1), QString("blue"));
+        QCOMPARE(section(0), QString());
+        QCOMPARE(app.model.document().layout.value("nodes").toObject().value("under").toObject().value("color").toString(), QString());
+
+        QVERIFY(app.layoutColors.apply("#336699", {{"panel", "p1"}, {"value", 0}}));
+        QCOMPARE(section(0), QString("#336699"));
+        QCOMPARE(app.layoutColors.current({{"panel", "p1"}, {"value", 0}}), QString("#336699"));
+        QCOMPARE(app.layoutColors.current({{"panel", "p1"}}), QString()); // a role: the wheel starts elsewhere
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // FUGUE_SHOT_DIR: colored panels and sections beside a Frame of the same colors.
+    void colorPictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
+        const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", "dark");
+        App app(load(board), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("catppuccin")), 12, "compact"});
+        QVERIFY(app.open());
+        app.window->resize(1280, 820);
+        app.model.renamePanelSection("p1", 0, "Numbers");
+        const int words = app.model.addPanelSection("p1", "Words");
+        const int plainSection = app.model.addPanelSection("p1", "Plain");
+        QVERIFY(app.model.addPanelItem("p1", 0, "math", "operation"));
+        QVERIFY(app.model.addPanelItem("p1", words, "under", "text"));
+        QVERIFY(app.model.addPanelItem("p1", plainSection, "total", "a"));
+        app.model.setPanelColor("p1", -1, "blue");
+        app.model.setPanelColor("p1", 0, "green");
+        app.model.setPanelColor("p1", words, "magenta");
+        const QString second = app.model.addPanel(340, 340);
+        app.model.renamePanel(second, "Plain panel, one red section");
+        app.model.setPanelColor(second, 0, "red");
+        const QString third = app.model.addPanel(700, 340);
+        app.model.renamePanel(third, "Yellow panel");
+        app.model.setPanelColor(third, -1, "yellow");
+        app.model.select({"flip"}, "replace");
+        applyLayoutColor(app.model, "blue");
+        app.model.select({"flip"}, "replace");
+        app.model.frameSelection();
+        applyLayoutColor(app.model, "blue", {{"frame", app.model.frames().first().toMap().value("id")}});
+        app.model.selectNone();
+        app.canvas->setProperty("selectionToolbarShown", false);
+        app.model.requestFit();
+        QTest::qWait(500);
+        QVERIFY(test_support::grab(app.window).save(out + "/colors-" + tag + ".png"));
+        click(app, middle(item(panelItem(app), "controlPanelMenu")));
+        for (const QString &name : {QStringLiteral("subMenu-Section colors"), QStringLiteral("subMenu-Words")}) {
+            QQuickItem *sub = nullptr;
+            QTRY_VERIFY((sub = menuRow(app, name)) != nullptr && sub->isVisible() && sub->width() > 0);
+            QTest::qWait(300);
+            click(app, middle(sub));
+        }
+        QTest::qWait(400);
+        QVERIFY(test_support::grab(app.window).save(out + "/colors-menu-" + tag + ".png"));
+        app.key(Qt::Key_Escape);
+        app.key(Qt::Key_Escape);
+        app.key(Qt::Key_Escape);
+        QMetaObject::invokeMethod(app.canvas, "zoomAt", Q_ARG(QVariant, 500), Q_ARG(QVariant, 300), Q_ARG(QVariant, 0.35));
+        QTest::qWait(300);
+        QVERIFY(test_support::grab(app.window).save(out + "/colors-far-" + tag + ".png"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

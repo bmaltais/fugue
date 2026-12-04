@@ -201,6 +201,28 @@ private slots:
         QVERIFY(f.canvas.addPanelItem("p1", 1, "b"));
     }
 
+    // A panel and each section take a color of their own, one step each; the same color again is none.
+    void aPanelAndASectionTakeAColorEach() {
+        Fixture f;
+        f.canvas.setPanelColor("p1", -1, "red");
+        f.canvas.setPanelColor("p1", 0, "#336699");
+        QCOMPARE(f.panel("p1").value("color").toString(), QString("red"));
+        QCOMPARE(f.sections("p1").value(0).toMap().value("color").toString(), QString("#336699"));
+        QCOMPARE(f.steps(), 2);
+        f.canvas.setPanelColor("p1", 0, "#336699");
+        f.canvas.setPanelColor("p1", 7, "red");
+        f.canvas.setPanelColor("gone", -1, "red");
+        QCOMPARE(f.steps(), 2);
+        f.canvas.setPanelColor("p1", -1, "");
+        QVERIFY(!panelsOf(f.canvas.document()).first().toObject().contains("color"));
+        QCOMPARE(f.sections("p1").value(0).toMap().value("color").toString(), QString("#336699"));
+        f.canvas.undo();
+        f.canvas.undo();
+        f.canvas.undo();
+        QCOMPARE(f.panel("p1").value("color").toString(), QString("blue"));
+        QCOMPARE(f.sections("p1").value(0).toMap().value("color").toString(), QString("green"));
+    }
+
     // A panel with no section could take no item.
     void theLastSectionStays() {
         Fixture f;

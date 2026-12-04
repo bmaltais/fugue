@@ -118,6 +118,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 Control panel colors (slice 4; owner asked for coloured panels and sections; the details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `src/menu/menus.cpp` (`controlPanel`), `ContextMenu.qml` (`openPanel`), `menu_commands.cpp` (`applyLayoutColor`), `LayoutColorPicker.qml`, `ControlPanel.qml`.
+- Old: a panel's and a section's `color` were in the file and not drawn; no menu set them.
+- New: the panel's menu has Colors (the panel) and Section colors, in their own chunk above Delete. Both are the Frame's submenu, color wheel included, and are drawn with a Frame's fill, edge and title ink. Blender colors a Frame node from its properties, one color a frame; Fugue's colors the box and each column in it.
+- Why: a color finds a column at a glance, and a user who colors Frames knows the menu and what comes out.
+- Rules met: Learned place (the Colors submenu of nodes and Frames), Gaps (a separator above Delete), Keyboard (the Menu key reaches both), Calm (no new control on the panel).
+- Taken without the owner (each to confirm): a colored panel's fill is the Frame's fill rather than a tinted node body (medium); no Section colors button on a section's title, only the menu (medium); the section submenu is offered on a panel with one untitled section too (medium).
+
 ### 2026-12-04 Control panels show results (slice 3; owner asked for results in the panel; the details decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: `src/canvas/ControlPanelResult.qml`, `ControlPanelItem.qml` (Open), `src/menu/ContextMenu.qml` (Add to panel on a result), `FugueCanvas.qml` (`openViewer`, shared with the card's double-click).

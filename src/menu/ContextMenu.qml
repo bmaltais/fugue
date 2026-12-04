@@ -49,8 +49,8 @@ Item {
         menu.popupFit(root, p.x, p.y, 0, 0)
     }
 
-    // A control panel's menu (4.5.2), `section` -1 for the panel's own: then Rename section and Delete section ask which, with
-    // a row per section, when it has more than one.
+    // A control panel's menu (4.5.2), `section` -1 for the panel's own: then Rename section, Delete section and Section colors
+    // ask which, with a row per section, when it has more than one.
     function openPanel(panel, section, px, py, byKey) {
         const entry = App.canvasModel.panels.find(p => p.id === panel)
         if (!entry)
@@ -61,19 +61,25 @@ Item {
         const target = {panel: panel}
         if (section >= 0)
             target.section = section
+        const ask = section < 0 && entry.sections.length > 1
         let items = App.commands.menu("control-panel", target)
-        if (section < 0 && entry.sections.length > 1)
-            items = items.map(row => {
-                if (row.command !== "control-panel.rename-section" && row.command !== "control-panel.delete-section")
-                    return row
-                // The row opens a submenu now, so it carries no ellipsis.
-                return {title: row.label.replace("…", ""), items: entry.sections.map((s, i) => {
-                    const at = {panel: panel, section: i}
-                    const rows = App.commands.menu("control-panel", at)
-                    const found = rows.find(r => r.command === row.command)
-                    return Object.assign({}, found, {label: sectionName(s, i), value: i})
-                })}
-            })
+        items = items.map(row => {
+            // The swatches of Section colors say which section they are for in `value`, as the section rows below do.
+            if (row.perSection) {
+                const swatches = s => row.items.map(c => c.command === undefined ? c : Object.assign({}, c, {value: s}))
+                return {title: row.title, items: !ask ? swatches(Math.max(0, section))
+                    : entry.sections.map((s, i) => ({title: sectionName(s, i), items: swatches(i)}))}
+            }
+            if (!ask || (row.command !== "control-panel.rename-section" && row.command !== "control-panel.delete-section"))
+                return row
+            // The row opens a submenu now, so it carries no ellipsis.
+            return {title: row.label.replace("…", ""), items: entry.sections.map((s, i) => {
+                const at = {panel: panel, section: i}
+                const rows = App.commands.menu("control-panel", at)
+                const found = rows.find(r => r.command === row.command)
+                return Object.assign({}, found, {label: sectionName(s, i), value: i})
+            })}
+        })
         root.kind = "control-panel"
         menu.close()
         menu.target = target

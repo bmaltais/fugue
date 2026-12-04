@@ -286,11 +286,11 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     });
     for (const QString &role : menus::colorRoles())
         registry.setHandler(QStringLiteral("node.color.") + role, [model, &registry, role] {
-            applyLayoutColor(*model, role, registry.target().value("frame").toString());
+            applyLayoutColor(*model, role, registry.target());
         });
 
     registry.setHandler("node.color.custom", [model, &registry] {
-        emit model->colorPickRequested(registry.target().value("frame").toString());
+        emit model->colorPickRequested(registry.target());
     });
 
     const auto selected = [model] { return !model->selectedIds().isEmpty(); };
@@ -437,7 +437,8 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     });
     for (const QString &role : menus::colorRoles() + QStringList{QStringLiteral("custom")})
         registry.setEnabledWhen(QStringLiteral("node.color.") + role, [model, &registry] {
-            return !model->selectedIds().isEmpty() || !registry.target().value("frame").toString().isEmpty();
+            const QVariantMap target = registry.target();
+            return !model->selectedIds().isEmpty() || !target.value("frame").toString().isEmpty() || !target.value("panel").toString().isEmpty();
         });
     // A toggle names what it will do to the selection: it undoes the state only when every
     // selected node has it, as the command itself does (spec 12.4).
@@ -460,7 +461,13 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setCheckedWhen("view.toggle-tagged", [model] { return model->showTagged(); });
 }
 
-void applyLayoutColor(CanvasModel &canvas, const QString &role, const QString &frame) {
+void applyLayoutColor(CanvasModel &canvas, const QString &role, const QVariantMap &target) {
+    // From a control panel's menu (4.5.2) the color is the panel's, or with a row of Section colors that section's.
+    if (const QString panel = target.value("panel").toString(); !panel.isEmpty()) {
+        canvas.setPanelColor(panel, target.value("value", -1).toInt(), role == QLatin1String("none") ? QString() : role);
+        return;
+    }
+    const QString frame = target.value("frame").toString();
     Document document = canvas.scopeDocument();
     QJsonObject nodes = document.layout.value("nodes").toObject();
     const auto paint = [&role](QJsonObject entry) {

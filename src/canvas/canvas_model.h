@@ -482,6 +482,8 @@ public:
     // their place in panels(). addPanel makes a panel with one untitled section and returns its id.
     Q_INVOKABLE QString addPanel(qreal x, qreal y);
     Q_INVOKABLE void renamePanel(const QString &panel, const QString &title);
+    // The color of the panel (`section` -1) or of a section: a theme role or a hex color, empty for none.
+    void setPanelColor(const QString &panel, int section, const QString &color);
     // Moving a panel: beginPanelMove, then moveBy and endMove as for nodes.
     Q_INVOKABLE void beginPanelMove(const QString &panel);
     Q_INVOKABLE void deletePanel(const QString &panel);
@@ -1148,9 +1150,9 @@ signals:
     void interfaceEditorRequested();
     // The frame.rename command: the window asks for the title.
     void frameRenameRequested(const QString &frame);
-    // The node.color.custom command (#52): the window opens the color wheel for the Frame
-    // `frame`, or for the selected nodes when it is empty.
-    void colorPickRequested(const QString &frame);
+    // The node.color.custom command (#52): the window opens the color wheel for what `target` names
+    // (applyLayoutColor, menu/menu_commands.h).
+    void colorPickRequested(const QVariantMap &target);
     // The edit.rename command and a double-click on a title (#55) or on a group's port (#72): the
     // window asks for the new title or label.
     void nodeRenameRequested(const QString &node);

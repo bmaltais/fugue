@@ -1124,7 +1124,10 @@ more, or when the one has a title.
 - A result is offered for a node whose card has a slot for one: a sink (Preview, Save, Compare, Pause, Choose), a node with an
   image, video or audio output, a Load node, or a group with an image output or a Load node on its face.
 - The panel's menu (right-click, the header's button, the Menu key): Rename panel (also a double-click on the header), Add section,
-  Rename section (also a double-click on its title), Delete section (the last one stays), Delete panel.
+  Rename section (also a double-click on its title), Colors, Section colors, Delete section (the last one stays), Delete panel.
+  With more than one section the menu asks which; opened on a section's title it acts on that one.
+- **Colors** are a Frame's: the same roles and color wheel, and `color` is drawn with the same fill, edge and title ink
+  (canvas-look 6.1), on the whole panel, or behind a section's column. From a panel's menu they never touch the selected nodes.
 - Keys: F6 and Shift+F6 go to the next or previous panel and bring it into view; Tab and Shift+Tab walk its controls; Enter or Space
   uses one, Alt+Down opens what its end opens, the arrows step a number or set a switch; on a result, Enter or Space opens it and
   Left and Right step through a list; Delete takes the item off the panel; Escape goes back to the canvas.
@@ -1147,7 +1150,7 @@ more, or when the one has a title.
 - A panel holds a node's result, or one of its inputs, once.
 - Keys Fugue does not know, on a panel, a section or an item, are kept through load, save and edits.
 - A panel has at least one section: the last cannot be deleted.
-- Every change (add, rename, move, delete; add, rename, delete a section; add, remove an item) is one undo step.
+- Every change (add, rename, move, delete, color; add, rename, delete a section; add, remove an item) is one undo step.
 
 ## 5. Groups
 
