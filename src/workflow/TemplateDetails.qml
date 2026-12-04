@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Fugue
 import "../canvas"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // A template's details, a sheet over the Templates dialog's grid (docs/ui-ergonomics.md, 2026-11-24): a banner cropped
 // from its preview, the title and the whole description, where it comes from, the models it uses and whether
@@ -33,8 +34,8 @@ Rectangle {
     // How many files of the person's Open uses (two models one file stands in for count once), by path as the banner counts them.
     readonly property int yourFiles: new Set((template.onDisk ?? []).map(d => d.path || d.file)).size
     // Enter takes the primary (docs/ui-ergonomics.md D5); a focused button takes its own Enter first.
-    Keys.onReturnPressed: sheet.open()
-    Keys.onEnterPressed: sheet.open()
+    Keys.onReturnPressed: event => KitKeys.press(event, () => sheet.open())
+    Keys.onEnterPressed: event => KitKeys.press(event, () => sheet.open())
     readonly property string sourceText: source.name && source.author ? qsTr("Based on %1 by %2").arg(source.name).arg(source.author)
                                          : source.name ? qsTr("Based on %1").arg(source.name)
                                          : source.author ? qsTr("Workflow by %1").arg(source.author) : ""

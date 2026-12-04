@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Fugue
 import "../canvas"
+import "../kit/KitKeys.js" as KitKeys
 
 // Results and pictures (the rail's second item; ComfyUI's Media Assets, layout only): a popover with a search field and a grid
 // of tiles. "This app's results" are the runs of the session (a tile shows that take in the stage), "Pictures" the recent ones
@@ -160,8 +161,9 @@ Popup {
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: name
-        Keys.onReturnPressed: tapped()
-        Keys.onSpacePressed: tapped()
+        Keys.onReturnPressed: event => KitKeys.press(event, () => tapped())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => tapped())
+        Keys.onSpacePressed: event => KitKeys.press(event, () => tapped())
         Image {
             anchors { fill: parent; margins: 2; bottomMargin: caption.height + 2 }
             source: tile.url

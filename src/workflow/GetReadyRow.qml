@@ -5,6 +5,7 @@ import Fugue
 import "../canvas"
 import "../kit"
 import "../panels"
+import "../kit/KitKeys.js" as KitKeys
 
 // One row of the Get ready sheet (#379, #464), a row of a KitGroup (hairline above unless it is the first, the quiet hover of a list row): a kind glyph, the name, what it takes on the right (size, or the word for its
 // state while it runs), a quieter line under the name (licence, source, "type from <pack>"), a thin bar while it
@@ -76,9 +77,9 @@ Rectangle {
     Accessible.checkable: expandable
     Accessible.checked: open
     // Only the row's own focus opens it: Enter on the choice inside goes up to the sheet's primary.
-    Keys.onReturnPressed: event => { if (expandable && row.activeFocus) row.toggled(); else event.accepted = false }
-    Keys.onEnterPressed: event => { if (expandable && row.activeFocus) row.toggled(); else event.accepted = false }
-    Keys.onSpacePressed: event => { if (expandable && row.activeFocus) row.toggled(); else event.accepted = false }
+    Keys.onReturnPressed: event => { if (expandable && row.activeFocus && !KitKeys.chord(event)) row.toggled(); else event.accepted = false }
+    Keys.onEnterPressed: event => { if (expandable && row.activeFocus && !KitKeys.chord(event)) row.toggled(); else event.accepted = false }
+    Keys.onSpacePressed: event => { if (expandable && row.activeFocus && !KitKeys.chord(event)) row.toggled(); else event.accepted = false }
 
     KitSeparator {
         look: row.look

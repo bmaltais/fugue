@@ -16,6 +16,7 @@ Apply these to every control this change adds or moves. The procedure for a cont
 - **Posture.** The canvas is sovereign: keep its density, and raise a frequent target or anything under the floor. A dialog or a popover is transient: fewer decisions, and its primary target may be larger.
 - **Window or dialog.** A surface kept open while working is a window or a docked panel; a surface chosen from once is a dialog (owner, 2026-11-28, #748). Settings is a window (kept beside the canvas, to watch a pod's cost, to change a setting and see the graph answer); Templates, Apps, Projects, Get ready and the questions are dialogs (pick and go, like Blender's file browser or Photoshop's New Document). A dialog sizes, closes with Escape and gives the focus back as every other dialog. The review of the others against this rule is in the 2026-12-01 Settings entry.
 - **Same surface.** The steps of Run stay on this window.
+- **A chord is no press.** Return, Enter or Space with Ctrl, Alt or Meta presses no control, picks no list entry and answers no dialog; the chord goes on to what is around. Every such handler uses `src/kit/KitKeys.js` (`bin/check-quick` stops one that does not). A binding a chord is meant for (Ctrl+Enter, Run) is a command, not a control's key handler.
 
 ## References
 
@@ -117,6 +118,13 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 | Selection toolbar | one row of glyphs | canvas-look §11, the ComfyUI toolbox |
 
 ## Decisions
+
+### 2026-12-04 A chord is no press (follows #935; the agent, confidence high for controls, medium for the exceptions, the owner's to overturn)
+
+- Old: `ViewButton` and `ControlPanel` left chords alone; the other controls, list rows and dialog defaults took Ctrl, Alt or Meta with Return, Enter or Space as the bare key, so a chord answered a question or ran an action.
+- New: one check (`KitKeys.press`, `KitKeys.chord`) for all of them. Shift is not a chord. Controls that took Return but not the keypad's Enter take both.
+- Not changed: typed fields still commit on Ctrl+Enter (title, number, node field, app name); the canvas view's free transform still commits on Return with any modifier (it keeps the chord from the host dialog's confirm); Space held to pan or zoom is a hold, not a press; Qt's own buttons keep Qt's Space handling.
+- Rules met: A chord is no press; Keyboard (bare Return, Enter and Space act as before).
 
 ### 2026-12-04 An Alt+drag clone takes Frames and control panels (no new control; decided by the coordinating agent for Frames and the implementing agent for panels, the owner's to overturn)
 

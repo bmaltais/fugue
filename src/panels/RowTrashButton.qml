@@ -1,6 +1,7 @@
 import QtQuick
 import Fugue
 import "../canvas"
+import "../kit/KitKeys.js" as KitKeys
 
 // The trash can at the far end of a library row (#156): a 7u = 28px square with a Lucide glyph,
 // reachable by Tab and activated by Enter or Space as well as a click. Made only on the rows that
@@ -47,7 +48,7 @@ Item {
             root.clicked()
         }
     }
-    Keys.onReturnPressed: clicked()
-    Keys.onEnterPressed: clicked()
-    Keys.onSpacePressed: clicked()
+    Keys.onReturnPressed: event => KitKeys.press(event, () => clicked())
+    Keys.onEnterPressed: event => KitKeys.press(event, () => clicked())
+    Keys.onSpacePressed: event => KitKeys.press(event, () => clicked())
 }

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Fugue
+import "../kit/KitKeys.js" as KitKeys
 
 // A strip of small thumbnails, one per item of a list (spec 12.7, #785): the node's face shows one under its picture, and Choose Images
 // (#784) reuses it to pick items. It knows nothing of the canvas, a node or a run: give it `items` and the item that is `current`.
@@ -33,7 +34,7 @@ Item {
     Keys.onPressed: event => {
         if (!pickable || count === 0)
             return
-        if (event.key === Qt.Key_Space) {
+        if (event.key === Qt.Key_Space && !KitKeys.chord(event)) {
             pickToggled(Math.min(Math.max(current, 0), count - 1))
         } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
             selected(Math.min(Math.max(current + (event.key === Qt.Key_Left ? -1 : 1), 0), count - 1))

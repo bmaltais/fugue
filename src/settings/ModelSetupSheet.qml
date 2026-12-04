@@ -7,6 +7,7 @@ import "../menu"
 import "../canvas"
 import "../apps"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The model folder setup (spec 8.9, #619; docs/ui-ergonomics.md): one screen for each step, on the Drift kit. First a consent screen
 // that says why and lists every place Fugue would look with a switch each (Search, Add a folder…, Skip); only after Search the
@@ -98,8 +99,8 @@ Popup {
         Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
         // The keys nothing under the focus took: Enter is the primary, Escape is Skip.
         Keys.onEscapePressed: event => { sheet.setup.skip(); event.accepted = true }
-        Keys.onReturnPressed: event => { sheet.run(); event.accepted = true }
-        Keys.onEnterPressed: event => { sheet.run(); event.accepted = true }
+        Keys.onReturnPressed: event => KitKeys.press(event, () => sheet.run())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => sheet.run())
 
         ColumnLayout {
             id: body

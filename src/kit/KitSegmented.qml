@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import Fugue
 import "KitTone.js" as KitTone
+import "KitKeys.js" as KitKeys
 
 // A chooser for a few exclusive options (docs/canvas-look.md 20.9): the seed's Fixed, Random and Increment.
 // A recessed glass track with a raised translucent thumb in the window's tone sliding to the chosen option. `options` is a list of
@@ -172,8 +173,8 @@ Item {
             break
         case Qt.Key_Home: seg.choose(0); break
         case Qt.Key_End: seg.choose(seg.count - 1); break
-        case Qt.Key_Space: break // the choice stays
-        case Qt.Key_Return: case Qt.Key_Enter: if (!seg.keepsEnter) return; break // the choice stays, or the key goes up
+        case Qt.Key_Space: if (KitKeys.chord(event)) return; break // the choice stays
+        case Qt.Key_Return: case Qt.Key_Enter: if (!seg.keepsEnter || KitKeys.chord(event)) return; break // the choice stays, or the key goes up
         default: return
         }
         event.accepted = true

@@ -5,6 +5,7 @@ import Fugue
 import "../canvas"
 import "../canvas/widgets"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The model library (#444, spec 12.14; ComfyUI's Model Library tab): the model files on this machine by family, with a search, the
 // Recommended mark, and under them what the current file is: its size and folder, why it is Recommended, the templates that use it.
@@ -256,8 +257,8 @@ Item {
         onActiveFocusChanged: if (activeFocus && currentIndex < 0 && count > 0) root.choose(0)
         Keys.onDownPressed: step(1)
         Keys.onUpPressed: step(-1)
-        Keys.onReturnPressed: root.activate(currentIndex)
-        Keys.onEnterPressed: root.activate(currentIndex)
+        Keys.onReturnPressed: event => KitKeys.press(event, () => root.activate(currentIndex))
+        Keys.onEnterPressed: event => KitKeys.press(event, () => root.activate(currentIndex))
         Keys.onEscapePressed: {
             if (drag.key !== "")
                 drag.end()

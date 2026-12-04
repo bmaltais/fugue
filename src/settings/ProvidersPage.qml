@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Fugue
 import "../kit"
 import "../canvas"
+import "../kit/KitKeys.js" as KitKeys
 
 // The Providers page of the settings panel (spec 8.2, 8.8), on the Drift kit: a search box, then one line per service in a list
 // (glyph, name, where it runs, its status, its switch), one of them open at a time to show its settings in a tray, and a closed row
@@ -530,8 +531,9 @@ ColumnLayout {
                             Accessible.checkable: true
                             Accessible.checked: row.reveal
                             Accessible.onPressAction: row.reveal = !row.reveal
-                            Keys.onSpacePressed: row.reveal = !row.reveal
-                            Keys.onReturnPressed: row.reveal = !row.reveal
+                            Keys.onSpacePressed: event => KitKeys.press(event, () => row.reveal = !row.reveal)
+                            Keys.onReturnPressed: event => KitKeys.press(event, () => row.reveal = !row.reveal)
+                            Keys.onEnterPressed: event => KitKeys.press(event, () => row.reveal = !row.reveal)
                             Rectangle {
                                 anchors.fill: parent
                                 radius: width / 2

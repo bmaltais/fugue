@@ -108,8 +108,8 @@ Rectangle {
             }
             Keys.onUpPressed: event => { event.accepted = area.stepHistory ? area.stepHistory(true) === true : false }
             Keys.onDownPressed: event => { event.accepted = area.stepHistory ? area.stepHistory(false) === true : false }
-            Keys.onReturnPressed: event => area.enter(event)
-            Keys.onEnterPressed: event => area.enter(event)
+            Keys.onReturnPressed: event => area.enter(event) // lint:chord enter() reads the modifiers
+            Keys.onEnterPressed: event => area.enter(event) // lint:chord enter() reads the modifiers
             Keys.onTabPressed: event => { nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
             Keys.onBacktabPressed: event => { nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason); event.accepted = true }
             onCursorRectangleChanged: {

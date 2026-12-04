@@ -7,6 +7,7 @@ import "../canvas"
 import "../kit"
 import "../run"
 import "../workspace"
+import "../kit/KitKeys.js" as KitKeys
 
 // The App view (#385, epic #397, spec 12.17): a workflow as one simple screen, in the layout of ComfyUI App Mode (the layout
 // and behaviour only, from its docs and screenshots) and the look of the Drift kit (docs/canvas-look.md, epic #456). AppView
@@ -587,9 +588,9 @@ Rectangle {
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Run")
                     Accessible.onPressAction: run.tapped()
-                    Keys.onReturnPressed: run.tapped()
-                    Keys.onEnterPressed: run.tapped()
-                    Keys.onSpacePressed: run.tapped()
+                    Keys.onReturnPressed: event => KitKeys.press(event, () => run.tapped())
+                    Keys.onEnterPressed: event => KitKeys.press(event, () => run.tapped())
+                    Keys.onSpacePressed: event => KitKeys.press(event, () => run.tapped())
                     onTapped: page.appView.run()
                     KitRaise { look: page.look; radius: run.radius; visible: run.enabled; under: true } // the accent stays the accent
                     Row {

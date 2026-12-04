@@ -9,6 +9,7 @@ import "../canvas/widgets"
 import "../kit"
 import "../apps"
 import "../settings"
+import "../kit/KitKeys.js" as KitKeys
 
 // Fugue beside PhotoCraft (#847, docs/photocraft-panel.md): a compact window that runs the companion (`fugue-photocraft`) and shows what it
 // says. Everything it shows is PhotoCraftPanel's (photocraft/photocraft_panel.h): the status line, the action picker, the models, the run's
@@ -759,9 +760,9 @@ ApplicationWindow {
                             Accessible.name: tile.modelData.name
                             Accessible.onPressAction: tile.pick()
                             function pick() { if (win.panel && !win.panel.settling) win.panel.pickVariation(tile.modelData.index) }
-                            Keys.onReturnPressed: tile.pick()
-                            Keys.onEnterPressed: tile.pick()
-                            Keys.onSpacePressed: tile.pick()
+                            Keys.onReturnPressed: event => KitKeys.press(event, () => tile.pick())
+                            Keys.onEnterPressed: event => KitKeys.press(event, () => tile.pick())
+                            Keys.onSpacePressed: event => KitKeys.press(event, () => tile.pick())
                             KitWell { look: win.look }
                             Image {
                                 objectName: "photoCraftVariationPicture-" + tile.modelData.index

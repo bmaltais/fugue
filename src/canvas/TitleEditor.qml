@@ -27,8 +27,8 @@ TextInput {
         forceActiveFocus()
         selectAll()
     }
-    Keys.onReturnPressed: finish(true)
-    Keys.onEnterPressed: finish(true)
+    Keys.onReturnPressed: finish(true) // lint:chord commits a typed title
+    Keys.onEnterPressed: finish(true) // lint:chord commits a typed title
     // Esc is this field's while it is typed in, not the window's (Leave group, Cancel run).
     Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
     Keys.onEscapePressed: finish(false)

@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import Fugue
 import "../canvas"
+import "KitKeys.js" as KitKeys
 
 // A row that opens (docs/canvas-look.md 20.6a): one line, `[glyph] Name ...... Where ...... Status [trailing] [chevron]`, 10u tall, and
 // under it, while `expanded`, a body. A row of a KitGroup; a list of them is one group. The header is the button: a click, Enter
@@ -204,7 +205,12 @@ Item {
             case Qt.Key_End: row.stepRequested(1000); break
             case Qt.Key_Return:
             case Qt.Key_Enter:
-            case Qt.Key_Space: row.expandRequested(!row.expanded); break
+            case Qt.Key_Space:
+                if (KitKeys.chord(event))
+                    event.accepted = false
+                else
+                    row.expandRequested(!row.expanded)
+                break
             case Qt.Key_Right: row.expandRequested(!row.mirrored); break
             case Qt.Key_Left: row.expandRequested(row.mirrored); break
             default: event.accepted = false

@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Fugue
 import "../canvas"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The RunPod data center picker (spec 8.12; docs/ui-ergonomics.md 2026-11-29): RunPod's data centers as a list to search, one chosen,
 // each with its region, whether it holds network volumes and the stock of the GPUs chosen. "Any data center" is the first row for a pod and
@@ -74,8 +75,8 @@ Popup {
                 dialog.cancel()
             }
         }
-        Keys.onReturnPressed: event => { event.accepted = true; dialog.ok() }
-        Keys.onEnterPressed: event => { event.accepted = true; dialog.ok() }
+        Keys.onReturnPressed: event => KitKeys.press(event, () => dialog.ok())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => dialog.ok())
 
         ColumnLayout {
             id: body
@@ -150,11 +151,10 @@ Popup {
                         currentIndex = Math.max(0, currentIndex)
                         forceActiveFocus(Qt.TabFocusReason)
                     }
-                    Keys.onSpacePressed: event => {
-                        event.accepted = true
+                    Keys.onSpacePressed: event => KitKeys.press(event, () => {
                         if (currentItem)
                             dialog.picker.select((currentItem as DcRow).dcId)
-                    }
+                    })
                     Keys.onUpPressed: event => {
                         if (currentIndex <= 0) {
                             event.accepted = true

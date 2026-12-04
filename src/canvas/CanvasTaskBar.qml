@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import Fugue
 import "widgets"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The Canvas view's task bar (#231, docs/canvas-actions-design.md 4; Photoshop's Contextual Task Bar is the reference,
 // docs/ui-ergonomics.md References): edit the canvas from the view without opening a workflow. It lies over the picture
@@ -615,14 +616,14 @@ Item {
                     onTextEdited: if (bar.actions && bar.mine && bar.actions.error !== "") bar.actions.clearError()
                     // Enter generates; Ctrl+Enter is the Graph's Run (run.start) and passes on.
                     Keys.onReturnPressed: event => {
-                        if (event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier | Qt.AltModifier)) {
+                        if (KitKeys.chord(event) || (event.modifiers & Qt.ShiftModifier)) {
                             event.accepted = false
                             return
                         }
                         bar.generate()
                     }
                     Keys.onEnterPressed: event => {
-                        if (event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier | Qt.AltModifier)) {
+                        if (KitKeys.chord(event) || (event.modifiers & Qt.ShiftModifier)) {
                             event.accepted = false
                             return
                         }
