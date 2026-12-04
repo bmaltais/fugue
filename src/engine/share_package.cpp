@@ -77,6 +77,15 @@ QString uniqueName(const QString &wanted, const QString &source, QHash<QString, 
     }
 }
 
+// Keys, tokens and settings live in hidden files and folders, and a stranger's app can name one: such a file is packed
+// only from the workflow's own folder.
+bool isHiddenElsewhere(const QString &path, const QString &workflowPath) {
+    const QString folder = canonicalPath(QFileInfo(workflowPath).absolutePath());
+    const bool beside = !folder.isEmpty() && path.startsWith(folder + QLatin1Char('/'));
+    const QString checked = beside ? path.mid(folder.size()) : path;
+    return checked.contains(QLatin1String("/."));
+}
+
 // Points every `file` input of `document` at `inputs/<name>` and lists the file to put there.
 // Only an image Fugue takes in (image_format.h: by its bytes, at most maxImageBytes) goes in, so
 // what is shared is what the person sees on the canvas, never another file a node names;
@@ -113,6 +122,12 @@ Errors bundleInputs(Document &document, const Registry &registry, const QString 
         }
         const std::optional<ImageFormat> format = sniffInputFile(file.read(128));
         const bool bound = anyFile.contains(node + QLatin1Char('.') + input);
+        if (!format && bound && isHiddenElsewhere(path, workflowPath)) {
+            warn(node, input,
+                 QStringLiteral("%1 is a hidden file or in a hidden folder, so it is not in the package.").arg(bare));
+            value = InputValue::literal(bare);
+            return;
+        }
         if ((!format && !bound) || info.size() > maxImageBytes) {
             warn(node, input,
                  info.size() > maxImageBytes

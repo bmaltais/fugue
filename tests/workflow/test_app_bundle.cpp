@@ -248,6 +248,21 @@ private slots:
         QCOMPARE(again.installCount(), 0);
     }
 
+    // A stranger's app can bind an input to a key: a non-image file in a hidden folder is not packed into a bundle.
+    void anExportNeverPacksAHiddenFileFromElsewhere() {
+        write(path("sender/.keys/sample.clip"), "a private key");
+        write(path("sender/pic2.png"), png());
+        QJsonObject json = app(path("sender"), QString::fromLatin1(m_server->origin()) + "/m.safetensors").toJson();
+        const QByteArray swapped = QJsonDocument(json).toJson(QJsonDocument::Compact)
+                                       .replace((path("sender") + "/sample.clip").toUtf8(), (path("sender") + "/.keys/sample.clip").toUtf8());
+        const Document sender = Document::fromJson(QJsonDocument::fromJson(swapped).object()).value();
+        QStringList included, packs;
+        const Errors written = writeSharePackage(sender, m_sender, request({path("sender/packs")}), path("hidden.fugueapp"), &included, &packs);
+        QVERIFY(!hasErrors(written));
+        QVERIFY(included.contains("pic.png"));
+        QVERIFY(!included.contains("sample.clip"));
+    }
+
     // A bundle made before #520 holds run.sh as 0644: the pack manifest names its command, so it installs executable anyway,
     // and a file the manifest does not name is not made one.
     void anOlderBundleWithoutExecBitsStillInstallsItsCommandExecutable() {
