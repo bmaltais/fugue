@@ -852,7 +852,8 @@ private:
     // camera number goes neutral, as one undo step "Reset view". Nothing while a number is linked, the camera is
     // neutral or the level shown is a group's.
     void viewSees(const QString &node, const QString &id);
-    // {file input, mask input} of a node whose mask is painted over its own file; empty for any other.
+    // {file input, mask input} of a node whose mask is painted over its own file and that declares `mask_source`; empty for any
+    // other, a group instance among them.
     QStringList ownMaskInputs(const QString &node) const;
     // The edit `reset` on the next pass of the event loop (onNextPass), when `stands` still says so and `source` is another picture's. The step before it already holds the new `source`, so an undo gives the old values to this picture.
     void resetForPicture(const QString &node, const QString &id, const QString &text, const std::function<bool()> &stands, const std::function<void()> &reset);

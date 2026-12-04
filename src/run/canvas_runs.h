@@ -255,6 +255,7 @@ public:
     Q_INVOKABLE QUrl imageUrl(const QString &node) const;
     // What the mask editor of a node paints on: {url, width, height}, empty when there is nothing. A mask over the node's own
     // file (Load Image) is painted on the file at its own size, whatever the node made of it (`resize`); else the node's slot.
+    // {resizedLink: true} when there is none because the node resizes a file that comes from a link.
     Q_INVOKABLE QVariantMap maskPicture(const QString &node) const;
     // The picture arriving at an input of a node (the paint window's, #181): {file, width, height} of the
     // full file of what the linked node shows (its result, else its file's image); empty when the input

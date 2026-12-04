@@ -30,6 +30,7 @@
 #include "engine/port_type.h"
 #include "engine/registry.h"
 #include "engine/skills.h"
+#include "nodes/picture_sizes.h"
 #include "workflow/image_inputs.h"
 #include "workflow/model_downloads.h"
 #include "run/run_service.h"
@@ -873,9 +874,39 @@ QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
         return {};
     QImageReader reader(url.toLocalFile());
     reader.setAutoTransform(true);
-    const QSize size = reader.size();
+    QSize size = reader.size();
     if (!size.isValid())
         return {};
+    // A Load Image that resizes (`resize`) hands the picture on at another size, and the sides added are pixels of that one.
+    const InputBinding *picture = inputOf(place.input);
+    const PortRef target = picture && !picture->targets.isEmpty() ? picture->targets.first() : PortRef();
+    const Node loader = m_document.graph.nodes.value(target.node);
+    if (const NodeType *type = loader.type == QLatin1String("fugue/load-image") && m_registry
+                                   ? m_registry->nodeTypeFor(loader.type, loader.version.major)
+                                   : nullptr) {
+        // What the take bound there, else the workflow's own value, else the node's default.
+        const auto setting = [&](const QString &name) -> QJsonValue {
+            for (const InputBinding &input : m_app->inputs)
+                for (const PortRef &to : input.targets) {
+                    if (to.node != target.node || to.port != name)
+                        continue;
+                    const QJsonValue value = valueIn(input.key());
+                    const qsizetype word = input.choices ? input.choices->indexOf(value.toString()) : -1;
+                    if (input.choiceValues && word >= 0 && word < input.choiceValues->size())
+                        return input.choiceValues->at(word);
+                    if (!value.isUndefined())
+                        return value;
+                }
+            const InputValue written = loader.inputs.value(name);
+            if (written.kind() == InputValue::Kind::Literal)
+                return written.literal();
+            const InputSpec *spec = type->input(name);
+            return spec ? spec->defaultValue : QJsonValue();
+        };
+        if (setting(QStringLiteral("resize")).toBool())
+            size = nodes::picturesize::megapixels(size, setting(QStringLiteral("megapixels")).toDouble(),
+                                                  setting(QStringLiteral("multiple")).toInt());
+    }
     const double left = side(place.left), top = side(place.top), right = side(place.right), bottom = side(place.bottom);
     const double wide = size.width() + left + right, tall = size.height() + top + bottom;
     const double scale = resultWidth > 0 ? resultWidth / wide : resultHeight > 0 ? resultHeight / tall : 0;

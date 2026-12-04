@@ -78,6 +78,11 @@ QString CanvasModel::setMaskPath(const QString &node, const QString &path) {
 }
 
 QStringList CanvasModel::ownMaskInputs(const QString &node) const {
+    // Only a node that can hold the record: a group instance has no `mask_source`, and a value there does not compile.
+    const Node found = m_document.graph.nodes.value(node);
+    const NodeType *type = m_registry ? m_registry->nodeTypeFor(found.type, found.version.major) : nullptr;
+    if (!type || !type->input(kMaskSource))
+        return {};
     const QString mask = maskInput(node);
     if (mask.isEmpty() || !maskState(node).value("over").toString().isEmpty())
         return {};

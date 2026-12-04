@@ -15,6 +15,7 @@
 #include "canvas/mask_layer.h"
 #include "canvas/widget_edit.h"
 #include "canvas_app.h"
+#include "engine/compiler.h"
 #include "run/canvas_runs.h"
 #include "run/run_service.h"
 
@@ -290,6 +291,32 @@ private slots:
         QTRY_COMPARE(mask(), QString());
         r.app.model.undoStack()->undo();
         QCOMPARE(mask(), painted);
+    }
+
+    // A group that exposes a Load Image's file and mask has no `mask_source`: painting on the instance writes none, so the
+    // workflow still compiles. Its resizing inner Load Image offers no stand-in, and a linked file says why there is no paint.
+    void aGroupsLoadImageTakesAMaskAndStillCompiles() {
+        QTemporaryDir files;
+        const QString file = write(files.filePath("a.png"), 60, 40), painted = write(files.filePath("a-mask.png"), 60, 40);
+        const QByteArray graph = QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "pic": {"type": "local/pic", "version": "1.0.0", "inputs": {"file": "%1"}},
+            "paint": {"type": "fugue/paint-mask", "version": "1.0.0", "inputs": {"image": {"from": "pic.image"}}},
+            "name": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "%1"}},
+            "load": {"type": "fugue/load-image", "version": "1.2.0", "inputs": {"file": {"from": "name.text"}, "resize": true}}}},
+          "groups": {"local/pic": {"version": "1.0.0", "name": "Pic",
+            "inputs": [{"name": "file", "targets": ["in.file"]}, {"name": "mask", "targets": ["in.mask"]}],
+            "outputs": [{"name": "image", "from": "in.image"}],
+            "nodes": {"in": {"type": "fugue/load-image", "version": "1.2.0", "inputs": {"resize": true}}}}}})").arg(file).toUtf8();
+        MaskApp r(graph);
+        QVERIFY(r.app.open());
+        QVERIFY(r.app.model.setMaskPath("pic", painted).isEmpty());
+        QCOMPARE(r.app.model.maskState("pic").value("path").toString(), painted);
+        QVERIFY(!r.app.model.document().graph.nodes.value("pic").inputs.contains("mask_source"));
+        const fugue::Compilation compiled = fugue::compile(r.app.model.document(), r.app.registry);
+        QVERIFY2(compiled.ok(), compiled.ok() ? "" : qPrintable(compiled.errors().first().message));
+        QTRY_COMPARE(r.runs->maskPicture("pic").value("width").toInt(), 60);
+        QVERIFY(r.runs->inputPicture("paint", "image").isEmpty());
+        QVERIFY(r.runs->maskPicture("load").value("resizedLink").toBool());
     }
 
     // ---- the hollow port ----------------------------------------------------------------------------

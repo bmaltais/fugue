@@ -2012,11 +2012,14 @@ void CanvasRuns::readNodes() {
             info.labelA = labelOf("a", QStringLiteral("A"));
             info.labelB = labelOf("b", QStringLiteral("B"));
         }
-        if (it->type == QLatin1String("fugue/load-image")) {
-            const InputValue resize = it->inputs.value(QStringLiteral("resize"));
-            info.resizes = resize.kind() == InputValue::Kind::Link
-                           || (resize.kind() == InputValue::Kind::Literal && resize.literal().toBool());
-        }
+        // A Load Image whose `resize` is on, or may be (linked).
+        const auto resizing = [](const Node &node) {
+            const InputValue resize = node.inputs.value(QStringLiteral("resize"));
+            return node.type == QLatin1String("fugue/load-image")
+                   && (resize.kind() == InputValue::Kind::Link
+                       || (resize.kind() == InputValue::Kind::Literal && resize.literal().toBool()));
+        };
+        info.resizes = resizing(*it);
         // A group instance is typed by its face (its exposed ports), so a group that exposes a Load Image's
         // file shows that picture as a Load Image does, and its first image output shows its result.
         std::optional<NodeType> face;
@@ -2028,6 +2031,15 @@ void CanvasRuns::readNodes() {
                 const OutputSpec *spec = face->output(output.name);
                 if (spec && spec->type.type.id == QLatin1String("image") && !spec->type.list) {
                     info.resultFrom = keyFor(it.key()) + QLatin1Char('/') + output.from.node;
+                    // The picture of an inner Load Image that resizes, or whose switch the face exposes.
+                    const Node inner = group->nodes.value(output.from.node);
+                    const bool exposed = inner.type == QLatin1String("fugue/load-image")
+                                         && std::any_of(group->inputs.cbegin(), group->inputs.cend(), [&](const GroupInput &input) {
+                                                return std::any_of(input.targets.cbegin(), input.targets.cend(), [&](const PortRef &to) {
+                                                    return to.node == output.from.node && to.port == QLatin1String("resize");
+                                                });
+                                            });
+                    info.resizes = exposed || resizing(inner);
                     break;
                 }
             }
@@ -2189,8 +2201,12 @@ QVariantMap CanvasRuns::maskPicture(const QString &row) const {
         url = imageUrl(row);
         size = m_canvas->previewSize(row).toSize();
     }
-    if (url.isEmpty() || size.isEmpty())
+    if (url.isEmpty() || size.isEmpty()) {
+        // Said apart: a resizing node whose file comes from a link has a picture, but none to paint on.
+        if (info.resizes && !m_canvas->linkedFrom(row, QStringLiteral("file")).isEmpty())
+            return {{"resizedLink", true}};
         return {};
+    }
     return {{"url", url}, {"width", size.width()}, {"height", size.height()}};
 }
 

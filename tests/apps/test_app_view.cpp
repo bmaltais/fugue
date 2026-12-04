@@ -936,6 +936,19 @@ private slots:
         m_view->run();
         m_view->onEvent("run2", saved("save", "two.png"));
         QCOMPARE(m_view->inputPlacement(100, 116), QRectF(0, 0, 100, 100));
+
+        // A Load Image that resizes: the 100 square goes on as 104 (0.01 megapixels in steps of 4), the 16 rows under that.
+        QJsonObject resizing = expandWorkflow();
+        QJsonObject graph = resizing.value("graph").toObject(), nodes = graph.value("nodes").toObject(), loader = nodes.value("load").toObject();
+        loader.insert("inputs", QJsonObject{{"file", "inputs/sample.png"}, {"resize", true}, {"megapixels", 0.01}, {"multiple", 4}});
+        nodes.insert("load", loader);
+        graph.insert("nodes", nodes);
+        resizing.insert("graph", graph);
+        m_view->show("c", load(resizing), {});
+        m_view->setValue("image", picture);
+        m_view->run();
+        m_view->onEvent("run3", saved("save", "three.png"));
+        QCOMPARE(m_view->inputPlacement(104, 120), QRectF(0, 0, 104, 104));
     }
 
     void anAppWithNoCompareBlockPlacesNothing() {

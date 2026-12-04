@@ -825,7 +825,8 @@ FocusScope {
         const picture = App.runs ? App.runs.maskPicture(node) : ({})
         if (picture.url === undefined) {
             App.workflows.notify(state.over ? qsTr("Run the node above first: there is no picture to paint on yet.")
-                                            : qsTr("Pick an image first: there is no picture to paint on yet."))
+                                 : picture.resizedLink ? qsTr("Turn Resize off, or set the file on the node, to paint a mask.")
+                                 : qsTr("Pick an image first: there is no picture to paint on yet."))
             return
         }
         if (!maskDialog)
