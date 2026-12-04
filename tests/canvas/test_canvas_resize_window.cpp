@@ -37,6 +37,17 @@ const char *sinks = R"({
              "view": {"center": [300, 200], "zoom": 1}}
 })";
 
+// Two alike nodes, to be laid over one another ("a" is before "b" in the model's rows).
+const char *twins = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "a": {"type": "fugue/pad", "version": "1.0.0", "inputs": {}},
+    "b": {"type": "fugue/pad", "version": "1.0.0", "inputs": {}}
+  }},
+  "layout": {"nodes": {"a": {"pos": [0, 0]}, "b": {"pos": [700, 0]}},
+             "view": {"center": [350, 350], "zoom": 1}}
+})";
+
 // A Frame around gen (and not save), to be resized by its edges.
 const char *framed = R"({
   "fugue": 1,
@@ -69,6 +80,72 @@ class TestCanvasResizeWindow : public QObject {
 
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
+
+    // Where two nodes overlap, the corner that can be seen is the one that resizes: nothing of the node
+    // underneath (its body, a port, a widget) takes the press, whichever of the two came to the front.
+    void theCornerOfTheNodeOnTopResizesItOverAnother_data() {
+        QTest::addColumn<QString>("top");
+        QTest::addColumn<QString>("under");
+        QTest::addColumn<bool>("selected");
+        for (const char *top : {"a", "b"})
+            for (const char *under : {"header", "port", "widget"})
+                QTest::addRow("%s over %s's %s", top, *top == 'a' ? "b" : "a", under) << QString(top) << QString(under) << true;
+        QTest::newRow("a over b's header, no longer selected") << "a" << "header" << false;
+    }
+
+    void theCornerOfTheNodeOnTopResizesItOverAnother() {
+        QFETCH(QString, top);
+        QFETCH(QString, under);
+        QFETCH(bool, selected);
+        App app(load(twins));
+        QVERIFY(app.open());
+        const QString below = top == "a" ? "b" : "a";
+        const QRectF over(nodeItem(app, top)->position(), nodeItem(app, top)->size());
+        const QRectF other(nodeItem(app, below)->position(), nodeItem(app, below)->size());
+        // The point of the other node that goes under that corner.
+        QPointF spot(other.width() / 2, 10);
+        if (under == "port") {
+            for (qreal y = 0; y < other.height(); ++y)
+                if (const QVariantMap port = app.model.portAt(other.left(), other.top() + y, 1); !port.isEmpty()) {
+                    spot = QPointF(2, port.value("y").toReal() - other.top());
+                    break;
+                }
+        } else if (under == "widget") {
+            const QRectF row = app.model.inputRowRect(below, "left");
+            QVERIFY(!row.isEmpty());
+            spot = row.center() - other.topLeft();
+        }
+        // The one on top stands at the origin, the other so that its point lies under the corner.
+        const auto moveTo = [&app](const QString &id, const QPointF &to) {
+            const QPointF by = to - app.model.position(id);
+            app.model.beginMove(id);
+            app.model.moveBy(by.x(), by.y());
+            app.model.endMove();
+        };
+        moveTo(below, {1000, 0}); // out of the way
+        moveTo(top, {0, 0});
+        const QPointF corner = QPointF(over.width(), over.height()) - QPointF(4, 4);
+        moveTo(below, corner - spot);
+        app.model.select({top}, "replace"); // to the front, as a click on it does
+        if (!selected)
+            app.model.select({}, "replace"); // and it stays in front
+        const QPointF belowAt = app.model.position(below);
+        const QPoint from = app.screen(corner.x(), corner.y());
+        QQuickItem *input = item(app.window->contentItem(), "canvasInput");
+        // Off the spot first: Qt drops a move to where the pointer already was (the row before).
+        QTest::mouseMove(app.window, from - QPoint(3, 3));
+        QTest::mouseMove(app.window, from);
+        QTRY_COMPARE(input->cursor().shape(), Qt::SizeFDiagCursor);
+        const QPoint to = from + QPoint(60, 40);
+        app.drag(Qt::LeftButton, from, to);
+        QCOMPARE(nodeItem(app, top)->size(), over.size() + QSizeF(60, 40));
+        // Back, and out again from where the pointer stayed: no move of the pointer comes before that press.
+        app.drag(Qt::LeftButton, to, from);
+        app.drag(Qt::LeftButton, from, to);
+        QCOMPARE(nodeItem(app, top)->size(), over.size() + QSizeF(60, 40));
+        QCOMPARE(nodeItem(app, below)->size(), other.size());
+        QCOMPARE(app.model.position(below), belowAt);
+    }
 
     void draggingTheGripResizesTheNodeAndUndoTakesItBack() {
         App app(load(sheet));
