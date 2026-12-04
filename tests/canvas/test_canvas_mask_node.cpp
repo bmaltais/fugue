@@ -7,6 +7,7 @@
 // file and from the model. With FUGUE_SHOT_DIR set the last test saves the window as pictures.
 
 #include <QImage>
+#include <QImageWriter>
 #include <functional>
 #include <QTemporaryDir>
 #include <QUndoStack>
@@ -400,6 +401,93 @@ private slots:
         r.app.model.undoStack()->undo();
         QCOMPARE(text(), QStringLiteral("40,20,80,60"));
         QCOMPARE(mask(), painted);
+    }
+
+    // A photo with EXIF orientation 6 (stored on its side) stands upright in the Crop window and the mask editor, so the frame
+    // drawn there is the part the node keeps.
+    void aRotatedPhotoIsCroppedAsItIsSeen() {
+        QTemporaryDir files;
+        const QString file = files.filePath("turned.jpg");
+        QImage stored(160, 100, QImage::Format_RGB32); // seen 100 x 160: the stored left half is the top
+        for (int y = 0; y < 100; ++y)
+            for (int x = 0; x < 160; ++x)
+                stored.setPixel(x, y, x < 80 ? qRgb(220, 0, 0) : qRgb(0, 0, 220));
+        QImageWriter writer(file);
+        writer.setTransformation(QImageIOHandler::TransformationRotate90);
+        QVERIFY(writer.write(stored));
+        MaskApp r(graphOf(file).replace(R"("paint": {"pos": [340, 0]})", R"("paint": {"pos": [340, -700]})"));
+        QVERIFY(r.app.open());
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("100 \u00d7 160"));
+        // Every picture item that draws the file itself is upright.
+        const auto drawnUpright = [&] {
+            std::function<int(QQuickItem *)> count = [&](QQuickItem *from) {
+                int upright = 0;
+                for (QQuickItem *child : from->childItems()) {
+                    if (child->isVisible() && child->property("source").toUrl() == QUrl::fromLocalFile(file)
+                        && child->property("autoTransform").isValid() && child->implicitWidth() > 0)
+                        upright += child->implicitWidth() < child->implicitHeight() ? 1 : -100;
+                    upright += count(child);
+                }
+                return upright;
+            };
+            return count(r.app.window->contentItem());
+        };
+        for (const char *editor : {"openCrop", "openMask"}) {
+            QQuickItem *canvas = r.byName("canvas");
+            QObject *host = canvas;
+            if (!host || host->metaObject()->indexOfMethod("openCrop(QVariant)") < 0) {
+                std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *from) -> QQuickItem * {
+                    if (from->metaObject()->indexOfMethod("openCrop(QVariant)") >= 0)
+                        return from;
+                    for (QQuickItem *child : from->childItems())
+                        if (QQuickItem *found = find(child))
+                            return found;
+                    return nullptr;
+                };
+                host = find(r.app.window->contentItem());
+            }
+            QVERIFY(host);
+            QVERIFY(QMetaObject::invokeMethod(host, editor, Q_ARG(QVariant, QStringLiteral("load"))));
+            const char *name = qstrcmp(editor, "openCrop") == 0 ? "cropDialog" : "maskEditor";
+            QObject *dialog = nullptr;
+            QTRY_VERIFY((dialog = r.dialog(name)) && dialog->property("visible").toBool());
+            QTRY_VERIFY(drawnUpright() > 0);
+            if (qstrcmp(name, "cropDialog") == 0) {
+                QCOMPARE(dialog->property("draft").toMap().value("height").toInt(), 160);
+                dialog->setProperty("draft", QVariantMap{{"x", 0}, {"y", 80}, {"width", 100}, {"height", 80}}); // the lower half
+                QVERIFY(QMetaObject::invokeMethod(dialog, "apply"));
+            } else {
+                QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+            }
+            QTRY_VERIFY(!dialog->property("visible").toBool());
+        }
+        r.run();
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("100 \u00d7 80"));
+        const QImage kept(r.runs->imageFile("load"));
+        QCOMPARE(kept.size(), QSize(100, 80));
+        QVERIFY(qBlue(kept.pixel(50, 40)) > 150 && qRed(kept.pixel(50, 40)) < 80);
+    }
+
+    // A crop left on a file that now comes from a link: the button takes it off, one undo step.
+    void aLinkedFilesCropIsTakenOffByTheButton() {
+        QTemporaryDir files;
+        const QString file = write(files.filePath("a.png"), 160, 100);
+        const QByteArray graph = QStringLiteral(
+            "{\"fugue\": 1, \"graph\": {\"nodes\": {"
+            "\"name\": {\"type\": \"fugue/text\", \"version\": \"1.0.0\", \"inputs\": {\"text\": \"%1\"}},"
+            "\"load\": {\"type\": \"fugue/load-image\", \"version\": \"1.3.0\","
+            " \"inputs\": {\"file\": {\"from\": \"name.text\"}, \"crop\": \"0,0,10,10\"}}}},"
+            "\"layout\": {\"nodes\": {\"name\": {\"pos\": [-300, 0]}, \"load\": {\"pos\": [0, 0]}},"
+            " \"view\": {\"center\": [120, 150], \"zoom\": 1}}}").arg(file).toUtf8();
+        MaskApp r(graph);
+        QVERIFY(r.app.open());
+        QVERIFY(r.app.model.cropRect("load").value("linkedFile").toBool());
+        const int before = r.steps();
+        QQuickItem *button = nullptr;
+        QTRY_VERIFY((button = r.byName("cropImageButton")));
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+        QTRY_COMPARE(r.app.model.cropRect("load").value("set").toBool(), false);
+        QCOMPARE(r.steps(), before + 1);
     }
 
     // ---- the hollow port ----------------------------------------------------------------------------

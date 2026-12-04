@@ -318,6 +318,10 @@ private slots:
         context.inputs = {{"file", Value(file)}, {"crop", Value(QStringLiteral("300,150,900,900"))}};
         QCOMPARE(kernel->outputSizes(context).value("image"), QSize(100, 50));
         QCOMPARE(run("fugue/load-image", context.inputs).value().value("width").number(), 100.0);
+        QVERIFY(kernel->check(context).isEmpty());
+        // Wholly outside: the run keeps the edge pixel, and the check says so on `crop`.
+        context.inputs = {{"file", Value(file)}, {"crop", Value(QStringLiteral("400,0,10,10"))}};
+        QCOMPARE(kernel->check(context).value(0).input, QStringLiteral("crop"));
         // The whole picture, written or not, is the file itself.
         context.inputs = {{"file", Value(file)}, {"crop", Value(QStringLiteral("0,0,16384,16384"))}};
         QCOMPARE(run("fugue/load-image", context.inputs).value().value("image").media().path(), file);

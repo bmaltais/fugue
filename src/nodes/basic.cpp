@@ -48,9 +48,16 @@ public:
         if (m_type == MediaType::Image) {
             if (const std::optional<Error> missing = missingPaintedMask(context))
                 errors << *missing;
-            if (!cropText(context).isEmpty() && !ps::parseCrop(cropText(context)))
+            const std::optional<QRect> rect = ps::parseCrop(cropText(context));
+            if (!cropText(context).isEmpty() && !rect)
                 errors << badCrop(cropText(context));
-            else if (resizes(context))
+            else if (rect)
+                if (const std::optional<QSize> size = headerSize(context); size && (rect->x() >= size->width() || rect->y() >= size->height()))
+                    errors << makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("crop"),
+                                             QStringLiteral("The crop starts outside the picture (%1 x %2): only its edge is kept.")
+                                                 .arg(size->width()).arg(size->height()),
+                                             QStringLiteral("Crop again in the node, or clear it for the whole picture."));
+            if ((rect || cropText(context).isEmpty()) && resizes(context))
                 if (const std::optional<QSize> size = headerSize(context))
                     if (const std::optional<QSize> target = resizedSize(context, croppedRect(context, *size).size());
                         target && ps::tooBig(*target))

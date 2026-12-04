@@ -516,6 +516,12 @@ private:
     // Before the image `key` takes the picture `path`: the mask painted for it, and a crop the form offers (the same node's),
     // go when the content differs.
     void followPicture(const QString &key, const QString &path);
+    // The `crop` and `mask` of the node (a Load Image, or a group instance exposing one's) whose file input `file` takes the
+    // picture `path`: those set for a picture of another content and not offered by the form. A run and its compare leave them out.
+    QStringList otherPicturesEdits(const QString &node, const QString &file, const QString &path) const;
+    // The content hash of the picture a text names, empty without one; kept by the file's size and time.
+    QString pictureHash(const QString &text) const;
+    mutable QHash<QString, QString> m_pictureHashes;
     QVariantList samplesOf() const;
     void modelHashed(int ticket, const QVariantMap &handle);
     int waitFor(const QString &key); // a ticket for this tab's field

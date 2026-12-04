@@ -4,11 +4,11 @@
 
 #include <QPointer>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRandomGenerator>
@@ -26,6 +26,8 @@
 #include "engine/image_format.h"
 #include "engine/input_binding.h"
 #include "engine/list_map.h"
+#include "engine/picture_identity.h"
+#include "engine/media.h"
 #include "engine/paths.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
@@ -655,10 +657,6 @@ void AppView::followPicture(const QString &key, const QString &path) {
     const InputBinding *image = inputOf(key);
     if (!image)
         return;
-    const auto hashOf = [this](const QString &text) {
-        const QString file = resolvedPath(text);
-        return QFileInfo(file).isFile() ? sha256File(file) : QString(); // never a device
-    };
     for (const QVariant &field : std::as_const(m_fields)) {
         const QString maskKey = field.toMap().value("key").toString();
         const InputBinding *mask = inputOf(maskKey);
@@ -673,10 +671,10 @@ void AppView::followPicture(const QString &key, const QString &path) {
                }))
             continue;
         TabState &state = m_state[m_tab];
-        QString was = hashOf(valueOf(key).toString());
+        QString was = pictureHash(valueOf(key).toString());
         if (was.isEmpty())
             was = state.clearedPictures.value(key);
-        const QString now = hashOf(path);
+        const QString now = pictureHash(path);
         if (now.isEmpty()) {
             if (!was.isEmpty())
                 state.clearedPictures.insert(key, was);
@@ -685,6 +683,63 @@ void AppView::followPicture(const QString &key, const QString &path) {
             emit valueChanged(maskKey);
         }
     }
+}
+
+QString AppView::pictureHash(const QString &text) const {
+    const QString file = resolvedPath(text);
+    const QFileInfo info(file);
+    if (!info.isFile()) // never a device
+        return {};
+    const QString key = QStringLiteral("%1|%2|%3").arg(file).arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
+    auto found = m_pictureHashes.find(key);
+    if (found == m_pictureHashes.end())
+        found = m_pictureHashes.insert(key, sha256File(file));
+    return found.value();
+}
+
+QStringList AppView::otherPicturesEdits(const QString &id, const QString &file, const QString &path) const {
+    const auto literal = [](const Node &node, const QString &input) {
+        const InputValue value = node.inputs.value(input);
+        return value.kind() == InputValue::Kind::Literal ? value.literal().toString() : QString();
+    };
+    const Node node = m_document.graph.nodes.value(id);
+    // {the node's input, its record}; a group instance has no record inputs.
+    QList<QPair<QString, QString>> bound;
+    QString own = literal(node, file);
+    if (node.type == QLatin1String("fugue/load-image")) {
+        if (file == QLatin1String("file"))
+            bound = {{QStringLiteral("crop"), QStringLiteral("crop_source")}, {QStringLiteral("mask"), QStringLiteral("mask_source")}};
+    } else if (const GroupDefinition *group = m_document.group(node.type)) {
+        for (const GroupInput &exposed : group->inputs)
+            for (const PortRef &picture : exposed.name == file ? exposed.targets : QList<PortRef>()) {
+                const Node inner = group->nodes.value(picture.node);
+                if (inner.type != QLatin1String("fugue/load-image") || picture.port != QLatin1String("file"))
+                    continue;
+                if (!node.inputs.contains(file))
+                    own = literal(inner, picture.port);
+                for (const GroupInput &other : group->inputs)
+                    for (const PortRef &to : other.targets)
+                        if (to.node == picture.node && (to.port == QLatin1String("crop") || to.port == QLatin1String("mask")))
+                            bound.append({other.name, QString()});
+            }
+    }
+    QStringList out;
+    for (const auto &[input, record] : std::as_const(bound)) {
+        const QString set = literal(node, input);
+        const bool offered = std::any_of(m_app->inputs.cbegin(), m_app->inputs.cend(), [&](const InputBinding &binding) {
+            return std::any_of(binding.targets.cbegin(), binding.targets.cend(),
+                               [&](const PortRef &to) { return to.node == id && to.port == input; });
+        });
+        if (set.isEmpty() || offered)
+            continue;
+        QString was = recordedPictureHash(literal(node, record), set);
+        if (was.isEmpty())
+            was = pictureHash(own);
+        const QString now = pictureHash(path);
+        if (!was.isEmpty() && !now.isEmpty() && was != now)
+            out << input;
+    }
+    return out;
 }
 
 QString AppView::storeImages(const QStringList &paths, const QString &key) {
@@ -822,12 +877,10 @@ QVariantMap AppView::maskPicture() const {
         const QUrl url = fileUrl(valueOf(map.value("key").toString()).toString());
         if (!url.isValid())
             return {};
-        QImageReader reader(url.toLocalFile());
-        reader.setAutoTransform(true);
-        const QSize size = reader.size();
-        if (!size.isValid())
+        const std::optional<QSize> size = MediaHandle::imageHeaderSize(url.toLocalFile());
+        if (!size)
             return {};
-        return {{"url", url}, {"width", size.width()}, {"height", size.height()}};
+        return {{"url", url}, {"width", size->width()}, {"height", size->height()}};
     }
     return {};
 }
@@ -846,11 +899,10 @@ QVariantMap AppView::takeInputPicture() const {
     const QUrl url = fileUrl(take.values.value(key).toString());
     if (!url.isValid())
         return {};
-    QImageReader reader(url.toLocalFile());
-    reader.setAutoTransform(true);
-    const QSize size = reader.size();
-    if (!size.isValid())
+    const std::optional<QSize> header = MediaHandle::imageHeaderSize(url.toLocalFile());
+    if (!header)
         return {};
+    const QSize size = *header;
     return {{"url", url}, {"width", size.width()}, {"height", size.height()}};
 }
 
@@ -876,11 +928,10 @@ QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
     const QUrl url = fileUrl(valueIn(place.input).toString());
     if (!url.isValid())
         return {};
-    QImageReader reader(url.toLocalFile());
-    reader.setAutoTransform(true);
-    QSize size = reader.size();
-    if (!size.isValid())
+    const std::optional<QSize> header = MediaHandle::imageHeaderSize(url.toLocalFile());
+    if (!header)
         return {};
+    QSize size = *header;
     // A Load Image that crops or resizes hands the picture on at another size, and the sides added are pixels of that one.
     const InputBinding *picture = inputOf(place.input);
     const PortRef target = picture && !picture->targets.isEmpty() ? picture->targets.first() : PortRef();
@@ -907,7 +958,8 @@ QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
             const InputSpec *spec = type->input(name);
             return spec ? spec->defaultValue : QJsonValue();
         };
-        if (const auto rect = nodes::picturesize::parseCrop(setting(QStringLiteral("crop")).toString()))
+        const bool otherPicture = otherPicturesEdits(target.node, target.port, valueIn(place.input).toString()).contains(QLatin1String("crop"));
+        if (const auto rect = nodes::picturesize::parseCrop(otherPicture ? QString() : setting(QStringLiteral("crop")).toString()))
             size = nodes::picturesize::cropped(size, *rect).size();
         if (setting(QStringLiteral("resize")).toBool())
             size = nodes::picturesize::megapixels(size, setting(QStringLiteral("megapixels")).toDouble(),
@@ -1069,6 +1121,19 @@ QString AppView::run() {
         modesJson.insert(it.key(), it.value());
     RunRequest request;
     request.document = withUses(bound.value(), usesOf(m_tab)); // the files chosen in place of missing models (#605)
+    // The workflow's crop and mask were made for its own picture: a form that gives another runs without them, in this copy only.
+    for (const InputBinding &input : m_app->inputs)
+        for (const PortRef &target : input.targets) {
+            Node &node = request.document.graph.nodes[target.node];
+            const InputValue value = node.inputs.value(target.port);
+            if (value.kind() != InputValue::Kind::Literal || !value.literal().isString())
+                continue;
+            for (const QString &name : otherPicturesEdits(target.node, target.port, value.literal().toString()))
+                if (node.type == QLatin1String("fugue/load-image"))
+                    node.inputs.remove(name);
+                else // a group instance: empty, as the whole picture and no painted mask
+                    node.inputs.insert(name, InputValue::literal(QString()));
+        }
     request.document.graph.runOn = m_workflowRunOn; // the choice now: the Run on control writes the canvas's document, not this copy
     request.live = m_liveRun;
     // The tab's run may go in a lane beside a run of another tab (spec 9.2), a live preview never does; the tab never has two going.

@@ -6,6 +6,7 @@
 #include "engine/file_roots.h"
 #include "engine/hash.h"
 #include "engine/paths.h"
+#include "engine/picture_identity.h"
 
 #include <QFileInfo>
 
@@ -34,15 +35,6 @@ QString hashOfLiteral(const QString &literal, const QString &workflow) {
     return located && QFileInfo(located.value()).isFile() ? sha256File(located.value()) : QString(); // never a device
 }
 
-// A record (`mask_source`, `crop_source`) is "<picture hash>|<mask file name, or the crop>": it speaks only for the value it
-// names, so one set from outside (the CLI, a hand edit) is not judged by an older record. A mask's name, not its path: saving
-// moves the file beside the workflow.
-QString recordFor(const QString &hash, const QString &value) { return hash + QLatin1Char('|') + QFileInfo(value).fileName(); }
-
-QString recordedPicture(const Node &node, const QString &record, const QString &value) {
-    const QString text = literalText(node, record);
-    return text.section(QLatin1Char('|'), 1) == QFileInfo(value).fileName() ? text.section(QLatin1Char('|'), 0, 0) : QString();
-}
 } // namespace
 
 QString CanvasModel::widgetInput(const QString &node, const QString &widget) const {
@@ -134,7 +126,7 @@ void CanvasModel::followPicture(Document &document, const QString &node, const Q
             if (hash.isEmpty())
                 n.inputs.remove(owned.record);
             else
-                n.inputs.insert(owned.record, InputValue::literal(recordFor(hash, value)));
+                n.inputs.insert(owned.record, InputValue::literal(pictureRecord(hash, value)));
         }
         return;
     }
@@ -142,7 +134,7 @@ void CanvasModel::followPicture(Document &document, const QString &node, const Q
         const QString set = literalText(n, owned.name);
         if (set.isEmpty())
             continue;
-        QString was = recordedPicture(n, owned.record, set);
+        QString was = recordedPictureHash(literalText(n, owned.record), set);
         if (was.isEmpty())
             was = hashOfLiteral(literalText(n, bound.file), workflowFile());
         if (was.isEmpty())
@@ -150,7 +142,7 @@ void CanvasModel::followPicture(Document &document, const QString &node, const Q
         const QString now = hashOfLiteral(value, workflowFile());
         if (now.isEmpty()) { // cleared, or not a file yet: remember whose it is for the next one
             if (owned.records)
-                n.inputs.insert(owned.record, InputValue::literal(recordFor(was, set)));
+                n.inputs.insert(owned.record, InputValue::literal(pictureRecord(was, set)));
         } else if (now != was) {
             n.inputs.remove(owned.name);
             n.inputs.remove(owned.record);
@@ -169,7 +161,7 @@ void CanvasModel::pictureRan(const QString &node) {
         QList<PictureBound::Input> stale;
         for (const PictureBound::Input &owned : bound.inputs) {
             const QString set = literalText(n, owned.name);
-            const QString was = set.isEmpty() ? QString() : recordedPicture(n, owned.record, set);
+            const QString was = set.isEmpty() ? QString() : recordedPictureHash(literalText(n, owned.record), set);
             if (was.isEmpty())
                 continue;
             if (now.isEmpty())
@@ -189,7 +181,7 @@ void CanvasModel::pictureRan(const QString &node) {
         // Recorded before the step, so its undo gives the old values to this picture and they stay (as Crop's reset).
         Node &n = m_document.graph.nodes[node];
         for (const PictureBound::Input &owned : stale)
-            n.inputs.insert(owned.record, InputValue::literal(recordFor(now, literalText(n, owned.name))));
+            n.inputs.insert(owned.record, InputValue::literal(pictureRecord(now, literalText(n, owned.name))));
         const QString crop = widgetInput(node, QStringLiteral("crop"));
         const bool crops = std::any_of(stale.cbegin(), stale.cend(), [&](const PictureBound::Input &owned) { return owned.name == crop; });
         beginEdit();

@@ -223,6 +223,7 @@ Item {
             width: (placedIn ? place.width : view.aw) * view.imageScale
             height: (placedIn ? place.height : view.ah) * view.imageScale
             asynchronous: true
+            autoTransform: true // a photo stands as its EXIF orientation says, as the kernels read it
             retainWhileLoading: true // a new source (a layer shown or hidden, another revision) replaces the old picture in place: no frame of what is under it
             cache: false
             fillMode: Image.PreserveAspectCrop

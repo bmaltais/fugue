@@ -909,6 +909,12 @@ FocusScope {
             const state = model.cropRect(node)
             if (state.editable !== true)
                 return
+            // A crop left on a file that now comes from a link cannot be framed: the button takes it off.
+            if (state.linkedFile && state.set) {
+                if (model.setCropRect(node, {x: 0, y: 0, width: 0, height: 0}))
+                    App.workflows.notify(qsTr("Crop removed. Set the file on the node to crop it again."))
+                return
+            }
             if (state.linkedFile || !App.runs || App.runs.filePicture(node).url === undefined) {
                 App.workflows.notify(state.linkedFile ? qsTr("Set the file on the node to crop it.")
                                                       : qsTr("Pick an image first: there is no picture to crop yet."))
