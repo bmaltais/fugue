@@ -991,11 +991,15 @@ private slots:
         QCOMPARE(inputOf(bound, "load", "crop"), QJsonValue("0,0,100,50"));
         QCOMPARE(inputOf(bound, "load", "mask"), QJsonValue("inputs/mask.png"));
         QCOMPARE(m_view->inputPlacement(100, 66), QRectF(0, 0, 100, 50));
+        // The form's picture slot dims what a run would cut off.
+        QCOMPARE(m_view->inputCrop("image").value("rect").toRectF(), QRectF(0, 0, 100, 50));
+        QCOMPARE(m_view->inputCrop("image").value("size").toSize(), QSize(100, 100));
         m_view->onEvent("run1", evt("run.done"));
         bound = run(other, 2);
         QVERIFY(!bound.graph.nodes.value("load").inputs.contains("crop"));
         QVERIFY(!bound.graph.nodes.value("load").inputs.contains("mask"));
         QCOMPARE(m_view->inputPlacement(100, 116), QRectF(0, 0, 100, 100));
+        QVERIFY(m_view->inputCrop("image").isEmpty());
     }
 
     void anAppWithNoCompareBlockPlacesNothing() {

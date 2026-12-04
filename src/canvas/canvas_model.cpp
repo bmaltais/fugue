@@ -129,6 +129,7 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case ThumbnailFile: return run.thumbnailFile;
     case ThumbnailText: return run.thumbnailText;
     case ThumbnailDim: return run.thumbnailDim;
+    case ThumbnailCrop: return run.thumbnailCrop;
     case LiveFrame: return run.liveFrame;
     case LiveAspect: return run.liveAspect;
     case LiveText: return run.liveText;
@@ -153,7 +154,7 @@ QHash<int, QByteArray> NodeList::roleNames() const {
             {Collapsed, "collapsed"}, {Mode, "mode"}, {Selected, "selected"}, {Inputs, "inputs"}, {Outputs, "outputs"},
             {Color, "color"}, {Pinned, "pinned"}, {RunState, "runState"}, {Progress, "progress"},
             {Seconds, "seconds"}, {Error, "error"}, {Warnings, "warnings"}, {Thumbnail, "thumbnail"},
-            {ThumbnailInfo, "thumbnailInfo"}, {Footer, "footer"}, {FooterTip, "footerTip"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"}, {LiveText, "liveText"}, {LiveStage, "liveStage"},
+            {ThumbnailInfo, "thumbnailInfo"}, {Footer, "footer"}, {FooterTip, "footerTip"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {ThumbnailCrop, "thumbnailCrop"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"}, {LiveText, "liveText"}, {LiveStage, "liveStage"},
             {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"}, {Viewport, "viewport"},
             {Notice, "notice"}, {UpdateAvailable, "updateAvailable"}, {Category, "category"}, {GroupSize, "groupSize"}, {NewerMajor, "newerMajor"}, {Stack, "stack"},
             {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"},
@@ -2639,6 +2640,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.thumbnailText = state.value("thumbnailText").toString();
     run.thumbnailId = state.value("thumbnailId").toString();
     run.thumbnailDim = state.value("thumbnailDim").toBool();
+    run.thumbnailCrop = state.value("thumbnailCrop").toRectF();
     run.liveFrame = state.value("liveFrame").toString();
     run.liveAspect = state.value("liveAspect", 1).toReal();
     run.liveText = state.value("liveText").toString();
@@ -2663,7 +2665,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
                                 || before.thumbnailAspect != run.thumbnailAspect;
     m_run.insert(node, run);
     relayOut(r, {NodeList::RunState, NodeList::Progress, NodeList::Seconds, NodeList::Error, NodeList::Warnings,
-                 NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::Footer, NodeList::FooterTip, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::LiveFrame, NodeList::LiveAspect, NodeList::LiveText, NodeList::LiveStage,
+                 NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::Footer, NodeList::FooterTip, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::ThumbnailCrop, NodeList::LiveFrame, NodeList::LiveAspect, NodeList::LiveText, NodeList::LiveStage,
                  NodeList::Compare, NodeList::Media, NodeList::Viewport, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
     if (previewChanged)
         emit previewSizeChanged(node);
@@ -2892,6 +2894,10 @@ void CanvasModel::comparePeekEnd(const QString &node, double heldMs) {
         before.insert("actualB", next.ofB);
     }
     setCompareView(node, before);
+}
+
+QRectF CanvasModel::previewCrop(const QString &node) const {
+    return m_run.value(node).thumbnailCrop;
 }
 
 QSizeF CanvasModel::previewSize(const QString &node) const {

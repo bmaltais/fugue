@@ -885,6 +885,10 @@ QVariantMap AppView::maskPicture() const {
     return {};
 }
 
+QVariantMap AppView::inputCrop(const QString &) const {
+    return {};
+}
+
 QVariantMap AppView::takeInputPicture() const {
     if (!m_app)
         return {};

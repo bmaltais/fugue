@@ -284,6 +284,8 @@ public:
     Q_INVOKABLE QString resolvedPath(const QString &path) const;
     // The picture a mask is painted over: the first image input's now: {url, width, height}; empty when none is chosen.
     Q_INVOKABLE QVariantMap maskPicture() const;
+    // What a run would keep of the picture the image input `key` holds: {rect, size} in the file's pixels, empty for all of it.
+    Q_INVOKABLE QVariantMap inputCrop(const QString &key) const;
     // The picture the shown take ran with ({url, width, height}, the block's `compare.input`, else the form's first picture), or
     // empty when the take has none on disk.
     Q_INVOKABLE QVariantMap takeInputPicture() const;

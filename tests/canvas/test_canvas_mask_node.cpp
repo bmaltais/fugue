@@ -104,6 +104,12 @@ struct MaskApp {
         return app.screen(pos.x() + slot.center().x(), pos.y() + slot.center().y());
     }
     int steps() const { return app.model.undoStack()->count(); }
+    // How light the window is at (fx, fy) of the node's picture, whose slot has the picture's own shape.
+    int lightAt(const QString &node, double fx, double fy) const {
+        const QRectF slot = role(node, NodeList::ThumbnailRect).toRectF();
+        const QPointF at = app.model.position(node) + slot.topLeft() + QPointF(slot.width() * fx, slot.height() * fy);
+        return qGray(test_support::grab(app.window).pixel(app.screen(at.x(), at.y())));
+    }
     // The first PortDot of the node named `name` among the window's items (a node's dots are named
     // "inputDot-<input>" and "outputDot-<output>"); the node's own subtree is searched.
     QQuickItem *dotOf(const QString &node, const QString &name) const {
@@ -369,14 +375,15 @@ private slots:
         QTRY_VERIFY(r.runs->inputPicture("paint", "image").isEmpty());
         QCOMPARE(r.runs->filePicture("load").value("width").toInt(), 160);
         r.run();
-        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("80 \u00d7 60"));
-        QCOMPARE(r.runs->slotCrop("load").value("fileWidth").toInt(), 160);
+        QCOMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("160 \u00d7 100"));
+        QCOMPARE(QImage(r.runs->imageFile("load")).size(), QSize(80, 60)); // the result is the part kept
+        QCOMPARE(r.runs->inputPicture("paint", "image").value("width").toInt(), 80);
         r.shot("load-image-cropped");
 
-        // The whole picture again is no crop, and the slot goes back to the file.
+        // The whole picture again is no crop.
         QVERIFY(r.app.model.setCropRect("load", {{"x", 0}, {"y", 0}, {"width", 160}, {"height", 100}}));
         QCOMPARE(text(), QString());
-        QVERIFY(r.runs->slotCrop("load").isEmpty());
+        QTRY_VERIFY(r.role("load", NodeList::ThumbnailCrop).toRectF().isEmpty());
         r.app.model.undoStack()->undo();
         QCOMPARE(text(), QStringLiteral("40,20,80,60"));
 
@@ -402,6 +409,81 @@ private slots:
         r.app.model.undoStack()->undo();
         QCOMPARE(text(), QStringLiteral("40,20,80,60"));
         QCOMPARE(mask(), painted);
+    }
+
+    // The card of a cropping Load Image is its whole file with the part cut away dimmed: as soon as the crop is set, after a run,
+    // with a painted mask, zoomed out, and in a file opened with its crop. What it hands on stays cropped.
+    void aCroppedLoadImageShowsItsWholeFileWithTheRestDimmed_data() {
+        QTest::addColumn<bool>("masked");
+        QTest::newRow("plain") << false;
+        QTest::newRow("painted mask") << true;
+    }
+    void aCroppedLoadImageShowsItsWholeFileWithTheRestDimmed() {
+        QFETCH(bool, masked);
+        QTemporaryDir files;
+        const QString file = write(files.filePath("a.png"), 160, 100);
+        QImage none(160, 100, QImage::Format_Grayscale8); // painted nowhere: the face is the masked one, the picture's light its own
+        none.fill(0);
+        QVERIFY(none.save(files.filePath("a-mask.png")));
+        const QString painted = masked ? files.filePath("a-mask.png") : QString();
+        MaskApp r(graphOf(file, painted).replace(R"("paint": {"pos": [340, 0]})", R"("paint": {"pos": [340, -700]})"));
+        QVERIFY(r.app.open());
+        const auto outside = [&] { return r.lightAt("load", 0.1, 0.1); };
+        const auto inside = [&] { return r.lightAt("load", 0.5, 0.5); };
+        QTRY_VERIFY(qAbs(outside() - 93) < 12);
+        const int kept = inside(), whole = outside();
+
+        QVERIFY(r.app.model.setCropRect("load", {{"x", 40}, {"y", 20}, {"width", 80}, {"height", 60}}));
+        QTRY_VERIFY(outside() < whole * 2 / 3); // before any run
+        QVERIFY(qAbs(inside() - kept) < 8);
+        QCOMPARE(r.role("load", NodeList::ThumbnailCrop).toRectF(), QRectF(40, 20, 80, 60));
+        const QString shown = r.role("load", NodeList::Thumbnail).toString();
+        r.run();
+        QTRY_COMPARE(QImage(r.runs->imageFile("load")).size(), QSize(80, 60));
+        QCOMPARE(r.role("load", NodeList::Thumbnail).toString(), shown);
+        QTRY_VERIFY(outside() < whole * 2 / 3);
+        QVERIFY(qAbs(inside() - kept) < 8);
+
+        // The large view is the card's: the whole file, dimmed the same.
+        QTest::mouseDClick(r.app.window, Qt::LeftButton, {}, r.pictureOf("load"));
+        QObject *dialog = nullptr;
+        QTRY_VERIFY((dialog = r.dialog("imageDialog")) && dialog->property("visible").toBool());
+        QQuickItem *viewer = dialog->property("viewer").value<QQuickItem *>();
+        QVERIFY(viewer);
+        QCOMPARE(viewer->property("sourceA").toUrl(), QUrl::fromLocalFile(file));
+        const auto large = [&](double x, double y) { // a pixel of the file, as the large view draws it
+            const double scale = viewer->property("imageScale").toDouble();
+            const QPointF at(viewer->property("imageX").toDouble() + x * scale, viewer->property("imageY").toDouble() + y * scale);
+            return qGray(test_support::grab(r.app.window).pixel(viewer->mapToScene(at).toPoint()));
+        };
+        QTRY_VERIFY(qAbs(large(80, 50) - kept) < 8);
+        QTRY_VERIFY(large(16, 10) < whole * 2 / 3);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+
+        // Cleared: the file as it is.
+        QVERIFY(r.app.model.setCropRect("load", {{"x", 0}, {"y", 0}, {"width", 160}, {"height", 100}}));
+        QTRY_VERIFY(qAbs(outside() - whole) < 8);
+        QVERIFY(r.role("load", NodeList::ThumbnailCrop).toRectF().isEmpty());
+    }
+
+    // A file opened with its crop, before any run, at full zoom and zoomed out (the plain thumbnail tiers); with Resize on too.
+    void anOpenedCropIsDimmedBeforeARunAtEveryZoom_data() {
+        QTest::addColumn<double>("zoom");
+        QTest::newRow("full") << 1.0;
+        QTest::newRow("zoomed out") << 0.35;
+    }
+    void anOpenedCropIsDimmedBeforeARunAtEveryZoom() {
+        QFETCH(double, zoom);
+        QTemporaryDir files;
+        QByteArray graph = graphOf(write(files.filePath("a.png"), 160, 100));
+        graph.replace(R"("inputs": {"file": )", R"("inputs": {"crop": "40,20,80,60", "resize": true, "file": )");
+        graph.replace(R"("zoom": 1})", QByteArray("\"zoom\": ") + QByteArray::number(zoom) + "}");
+        MaskApp r(graph);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailCrop).toRectF(), QRectF(40, 20, 80, 60));
+        QTRY_VERIFY(r.lightAt("load", 0.5, 0.5) > 100);
+        QTRY_VERIFY(r.lightAt("load", 0.1, 0.1) < 62);
     }
 
     // A photo with EXIF orientation 6 (stored on its side) stands upright in the Crop window and the mask editor, so the frame
@@ -471,7 +553,11 @@ private slots:
             QTRY_VERIFY(!dialog->property("visible").toBool());
         }
         r.run();
-        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("100 \u00d7 80"));
+        QTRY_COMPARE(QImage(r.runs->imageFile("load")).size(), QSize(100, 80));
+        // The card keeps the upright photo, its upper half (cut away) dimmed: red above, blue below.
+        QCOMPARE(r.role("load", NodeList::ThumbnailCrop).toRectF(), QRectF(0, 80, 100, 80));
+        QTRY_VERIFY(r.lightAt("load", 0.5, 0.25) < 55); // red (gray 72) under the dim
+        QVERIFY(r.lightAt("load", 0.75, 0.75) > 20 && r.lightAt("load", 0.75, 0.75) < 40); // blue (gray 24) as it is
         const QImage kept(r.runs->imageFile("load"));
         QCOMPARE(kept.size(), QSize(100, 80));
         QVERIFY(qBlue(kept.pixel(50, 40)) > 150 && qRed(kept.pixel(50, 40)) < 80);
@@ -562,7 +648,7 @@ private slots:
             QTest::qWait(500);
             r.shot("crop-node-set-before-run-" + name);
             r.run();
-            QTRY_VERIFY(!r.runs->slotCrop("load").isEmpty());
+            QTRY_VERIFY(!r.role("load", NodeList::ThumbnailCrop).toRectF().isEmpty());
             QTest::qWait(1000);
             r.shot("crop-node-after-run-" + name);
             QQuickItem *button = r.byName("cropImageButton");
