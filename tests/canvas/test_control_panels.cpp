@@ -371,6 +371,22 @@ private slots:
         QVERIFY(f.canvas.panels().isEmpty());
     }
 
+    // Inside a group, Make group also exposes what the outer face drives: an item on such an input follows it to the new instance.
+    void makingAGroupInsideAGroupFollowsTheOuterFace() {
+        Fixture f;
+        f.canvas.select({"a"});
+        const QString outer = f.canvas.groups()->makeGroup(false);
+        QVERIFY(f.canvas.groups()->enterGroup(outer));
+        QVERIFY(f.canvas.groups()->exposeInput("a", "text", QString()));
+        const QString panel = f.canvas.addPanelWith(10, 10, "a", "text");
+        f.canvas.select({"a"});
+        const QString inner = f.canvas.groups()->makeGroup(false);
+        QVERIFY(!inner.isEmpty());
+        const QVariantMap item = f.items(panel, 0).value(0).toMap();
+        QCOMPARE(item.value("node").toString(), inner);
+        QCOMPARE(item.value("status").toString(), QString("ok"));
+    }
+
     // A panel with no section could take no item.
     void theLastSectionStays() {
         Fixture f;
