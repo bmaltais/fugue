@@ -472,6 +472,34 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A panel's delegate is the panel's own: another going or coming back leaves what is typed into it, and the keys.
+    void anotherPanelGoingLeavesARenameAsItIs() {
+        App app(load(board));
+        QVERIFY(app.open());
+        const QString second = app.model.addPanel(340, 420);
+        const QString third = app.model.addPanel(700, 420);
+        QQuickItem *last = nullptr;
+        QTRY_VERIFY((last = panelItem(app, third)) != nullptr);
+        app.canvas->setProperty("renamingPanel", third);
+        QQuickItem *editor = nullptr;
+        QTRY_VERIFY((editor = item(last, "titleEditor")) != nullptr && editor->hasActiveFocus());
+        for (const char c : QByteArray("Kno"))
+            QTest::keyClick(app.window, c);
+
+        app.model.deletePanel(second);
+        QTRY_VERIFY(!panelItem(app, second));
+        QCOMPARE(panelItem(app, third), last);
+        QCOMPARE(app.window->activeFocusItem(), editor);
+        app.model.undo();
+        QTRY_VERIFY(panelItem(app, second));
+        QCOMPARE(panelItem(app, third), last);
+        QCOMPARE(app.window->activeFocusItem(), editor);
+        QCOMPARE(editor->property("text").toString(), QString("Kno"));
+        app.key(Qt::Key_Return);
+        QCOMPARE(panel(app, 2).value("title").toString(), QString("Kno"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void aResultItemShowsWhatTheCardShows() {
         App app(load(results));
         QVERIFY(app.open());

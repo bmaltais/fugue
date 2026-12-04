@@ -1520,7 +1520,7 @@ FocusScope {
         // Control panels (4.5.2): above the wires and the nodes (whose z is their stacking order), panned and zoomed with them.
         // Each takes its own presses, hover and wheel; the one taken last is in front. A move changes places only, so the panels
         // stay through it. An Instantiator, not a Repeater: with no panel the window has no item for them (its item budget, #5).
-        // A place per panel, added and taken at the end, so the panels there stay as they are (their keys, a field being typed
+        // A place per panel, keyed by its id (placePanels), so the panels there stay as they are (their keys, a field being typed
         // into) when another comes or goes.
         ListModel { id: panelPlaces }
         Connections {
@@ -1533,11 +1533,13 @@ FocusScope {
             model: panelPlaces
             delegate: ControlPanel {
                 required property int index
+                required property string key
                 parent: world
-                panel: canvas.panelList[index] ?? ({id: "", title: "", x: 0, y: 0, sections: []})
+                panel: canvas.panelList.find(entry => entry.id === key) ?? ({id: key, title: "", x: 0, y: 0, sections: []})
                 canvasView: canvas
                 values: canvas.panelValues
-                z: canvas.frontPanel === panelId ? 500001 : 500000 // under a node's live frame
+                // Under a node's live frame; in the file's order, which a panel back from an undo is not made in.
+                z: canvas.frontPanel === panelId ? 500001 : 500000 + index / (panelObjects.count + 1)
             }
         }
 
@@ -2016,9 +2018,14 @@ FocusScope {
     property int panelValues: 0
     function readPanelValues() { ++panelValues }
     function placePanels() {
-        while (panelPlaces.count < panelList.length)
-            panelPlaces.append({})
-        while (panelPlaces.count > panelList.length)
+        const ids = panelList.map(entry => entry.id)
+        for (let i = panelPlaces.count - 1; i >= 0; --i)
+            if (ids.indexOf(panelPlaces.get(i).key) < 0)
+                panelPlaces.remove(i)
+        for (let i = 0; i < ids.length; ++i)
+            if (i >= panelPlaces.count || panelPlaces.get(i).key !== ids[i])
+                panelPlaces.insert(i, {key: ids[i]})
+        while (panelPlaces.count > ids.length)
             panelPlaces.remove(panelPlaces.count - 1)
     }
     onPanelListChanged: placePanels()
