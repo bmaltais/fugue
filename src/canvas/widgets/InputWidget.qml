@@ -98,8 +98,11 @@ Rectangle {
     readonly property var canvasRow: kind === "canvas" && canvasId !== "" && edits.canvasesRevision >= 0
                                      ? edits.canvasRow(canvasId) : ({})
     readonly property bool canvasMissing: kind === "canvas" && canvasId !== "" && !linked && canvasRow.id === undefined
-    // The value shown is cut short (the node is narrow): the row's tooltip says it whole (CanvasNode.qml).
-    readonly property bool valueCut: valueLabel.visible && valueLabel.truncated
+    // A file's row shows its name, not the folders before it: at the default width a path leaves no room for either.
+    // Not a group-set value ("Group: /pics/x.png" keeps its prefix), nor a path that ends in "/".
+    readonly property bool nameOnly: kind === "file" && !linked && !onGroup && valueText.indexOf("/") >= 0 && !valueText.endsWith("/")
+    // The value shown is cut short (the node is narrow, or only a file's name): the row's tooltip says it whole (CanvasNode.qml).
+    readonly property bool valueCut: valueLabel.visible && (valueLabel.truncated || nameOnly)
     // What an empty optional model picker says: a provider's model is "any ready" one, but a model part (Load Models' CLIP-L,
     // Checkpoint, an optional text encoder or VAE) left empty is just not used.
     readonly property string emptyModelText: ["fugue/diffusion-model", "fugue/text-encoder", "fugue/clip-vision", "fugue/vae", "fugue/lora", "fugue/model"]
@@ -197,15 +200,17 @@ Rectangle {
         height: root.tall ? root.height - y - Math.round(1.5 * root.look.unit) : root.height
         verticalAlignment: root.tall ? Text.AlignTop : Text.AlignVCenter
         horizontalAlignment: root.tall ? Text.AlignLeft : Text.AlignRight
-        text: root.valueText
+        text: root.nameOnly ? root.valueText.slice(root.valueText.lastIndexOf("/") + 1) : root.valueText
         wrapMode: root.tall ? Text.Wrap : Text.NoWrap
         maximumLineCount: root.tall ? Math.max(1, Math.floor(height / 16)) : 1
         lineHeightMode: root.tall ? Text.FixedHeight : Text.ProportionalHeight
         lineHeight: root.tall ? 16 : 1
-        // A path or a model's file name keeps its end (the file, Q4_K_M, fp8, .gguf) on a narrow node; the row's tooltip
-        // shows the whole text (`valueCut`).
+        // A path, a model, a linked source or any value ending in a file extension keeps its end (the file, Q4_K_M, fp8,
+        // .gguf): a node is never widened for it, and the row's tooltip shows the whole text (`valueCut`).
         // A seed keeps its end, where one seed differs from the next (a step of 1 changes only that); the tooltip has the whole number.
-        elide: root.kind === "file" || root.kind === "folder" || root.kind === "model" && root.literal !== undefined
+        elide: root.tall ? Text.ElideRight
+               : root.linked || root.kind === "file" || root.kind === "folder" || root.kind === "model" && root.literal !== undefined
+                 || /\.(?=\w*[a-z])\w{2,11}$/i.test(root.valueText)
                ? Text.ElideMiddle : root.kind === "seed" && /^[0-9]+$/.test(root.valueText) ? Text.ElideLeft : Text.ElideRight
         textFormat: Text.PlainText
         color: root.hashing.error !== undefined || root.canvasMissing ? root.look.error

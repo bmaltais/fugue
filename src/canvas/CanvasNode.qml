@@ -699,7 +699,7 @@ Item {
                                         height: parent.height
                                         verticalAlignment: Text.AlignVCenter
                                         text: "← " + itemRow.entry.source
-                                        elide: Text.ElideRight
+                                        elide: Text.ElideMiddle // a file's name keeps its end; the row's tooltip has it whole
                                         textFormat: Text.PlainText
                                         color: node.look.label
                                         font.pixelSize: face.labelPx

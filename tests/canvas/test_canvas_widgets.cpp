@@ -1887,6 +1887,31 @@ private slots:
         app.key(Qt::Key_Escape);
     }
 
+    // A node keeps its width, so a long file name is cut in its middle and keeps its extension, on a linked item's row and in a
+    // line's well; each row's tooltip says it whole.
+    void aCutFileNameKeepsItsEnd() {
+        const QString name = QStringLiteral("pasted-20261129-202809-b0d879669f.png");
+        const QByteArray graph = QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "picture": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "/pics/%1"}},
+            "enc": {"type": "fugue/text-encode", "version": "1.3.0", "inputs": {"references": [{"from": "picture.image"}]}},
+            "all": {"type": "io.example.widgets/all", "version": "1.0.0", "inputs": {"name": "%1"}}}},
+            "layout": {"nodes": {"picture": {"pos": [20, 20]}, "enc": {"pos": [300, 20]}, "all": {"pos": [580, 20]}},
+                       "view": {"center": [480, 340], "zoom": 1}}})").arg(name).toUtf8();
+        WidgetApp app(graph.constData());
+        QVERIFY(app.open());
+        QTRY_VERIFY(canvas_test::item(app.window->contentItem(), "itemSource"));
+        QQuickItem *source = canvas_test::item(app.window->contentItem(), "itemSource");
+        QQuickItem *value = canvas_test::item(app.widget("all", "name"), "widgetValue");
+        for (QQuickItem *cut : {source, value}) {
+            QTRY_VERIFY(cut->property("truncated").toBool());
+            QCOMPARE(cut->property("elide").toInt(), int(Qt::ElideMiddle));
+        }
+        // A file's row shows the name alone, and still counts as cut, so the row's tooltip gives the path.
+        QQuickItem *file = app.widget("picture", "file");
+        QVERIFY(canvas_test::item(file, "widgetValue")->property("text").toString().startsWith(QStringLiteral("pasted-")));
+        QVERIFY(file->property("valueCut").toBool());
+    }
+
     void aLinkedInputShowsItsSourceAndTakesNoTyping() {
         WidgetApp app;
         QVERIFY(app.open());

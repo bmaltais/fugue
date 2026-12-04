@@ -572,7 +572,7 @@ public:
     qreal footerHeight() const { return m_footerHeight; }
     qreal padBottom() const { return m_padBottom; }
     qreal unit() const { return m_textSize / 3.0; }
-    // A node's width when the layout sets none: 60u (longer text values widen it, up to the maximum).
+    // A node's width when the layout sets none: 60u (Compact 56u). Its content never changes it.
     qreal defaultWidth() const { return m_defaultWidth; }
     // What a manual resize allows (docs/canvas-look.md 4.1): 40u to 120u wide.
     qreal minWidth() const { return qRound(40 * unit()); }
@@ -1001,10 +1001,10 @@ public:
 
     // Moving: beginMove picks what moves (the selection when the node is in it, else just
     // the node), moveBy offsets them from where they started, endMove finishes.
-    // Resizing (#49). A node is auto-sized unless the layout pins its size: it grows to fit
-    // its content (longer text values, multiline text, the run's thumbnail) and is
-    // recomputed only when that changes. A resize pins the width and height (never below
-    // what the content needs, 40u to 120u wide); autoSize() unpins them. Any corner of an
+    // Resizing (#49). A node is auto-sized unless the layout pins its size: it has the
+    // default width, its height fits its content (multiline text, the run's thumbnail) and
+    // is recomputed only when that changes. A resize pins the width (40u to 120u) and height
+    // (never below what the content needs); autoSize() unpins them. Any corner of an
     // open node resizes it (#63): resizeCornerAt finds the node and corner ("nw", "ne",
     // "sw", "se") whose square of `size` world units, inside the node, holds the point, or
     // empty. A top or left corner moves the node too, so the opposite corner stays put. A
@@ -1369,7 +1369,6 @@ private:
     QPair<QStringList, QString> footerOf(const QString &node) const;
     // What the footer adds to the node's height: 3u while it has one (the band takes the bottom padding too), else 0.
     qreal footerGrowth(const NodeRow &row) const;
-    qreal autoWidth(const NodeRow &row, const fugue::Node &node) const;
     // layOut again and emit what changed (plus `roles`); the node's wires follow.
     // `resized`: the caller already changed the size state, so nothing before it to compare with.
     bool relayOut(int row, QList<int> roles = {}, bool resized = false);
