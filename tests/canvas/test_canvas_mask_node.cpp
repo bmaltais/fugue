@@ -661,6 +661,31 @@ private slots:
         }
     }
 
+    void saveACroppedPhotoWithoutAMask() {
+        if (qgetenv("FUGUE_SHOT_DIR").isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
+        const QString photo = QFINDTESTDATA("../../templates/inpaint-region/inputs/reading-nook.jpg");
+        for (const char *theme : {"", "catppuccin-latte"}) {
+            const QString name = *theme ? QStringLiteral("light") : QStringLiteral("dark");
+            MaskApp r(graphOf(photo).replace(R"("paint": {"pos": [340, 0]})", R"("paint": {"pos": [560, 0]})"),
+                      Look{QString::fromLatin1(theme), 8});
+            QVERIFY(r.app.open());
+            r.app.window->resize(1600, 1000);
+            QTRY_VERIFY(r.role("load", NodeList::Thumbnail).toString().startsWith("file://"));
+            QVERIFY(r.app.model.setCropRect("load", {{"x", 300}, {"y", 200}, {"width", 500}, {"height", 600}}));
+            QTest::qWait(600);
+            r.shot("plain-before-run-" + name);
+            r.run();
+            QTest::qWait(1000);
+            r.shot("plain-after-run-" + name);
+            QTest::mouseDClick(r.app.window, Qt::LeftButton, {}, r.pictureOf("load"));
+            QObject *dialog = nullptr;
+            QTRY_VERIFY((dialog = r.dialog("imageDialog")) && dialog->property("visible").toBool());
+            QTest::qWait(1500);
+            r.shot("large-view-" + name);
+        }
+    }
+
     void saveTheEditorOnTheTemplatesPicture() {
         if (qgetenv("FUGUE_SHOT_DIR").isEmpty())
             QSKIP("set FUGUE_SHOT_DIR to save the editor's picture");

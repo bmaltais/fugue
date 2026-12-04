@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Fugue
+import "../canvas"
 import "../canvas/widgets"
 import "../kit"
 import "../menu"
@@ -12,7 +13,7 @@ import "../menu"
 // from the inputs folder, then This app's results, so a result can go back in) and a folder button (the file picker), over a
 // dashed well that shows the picture fitted. The well says "Drop, paste or browse" while empty, takes a drop, and has a small
 // remove (x) button while the pointer is over it; a click focuses it (Ctrl+V pastes) and only the Browse button opens the picker. "Use sample" is in the
-// dropdown whenever the template has one. AppView takes the file into the inputs folder (setImageFiles, pasteImage, useImage,
+// dropdown whenever the template has one. A picture the workflow crops is shown whole, the part cut away dimmed. AppView takes the file into the inputs folder (setImageFiles, pasteImage, useImage,
 // useResultAsInput); this shows `valueOf(key)`. A refusal is one line under the well, in the error color.
 ColumnLayout {
     id: root
@@ -151,10 +152,24 @@ ColumnLayout {
             objectName: "appImageShown-" + root.field.key
             anchors { fill: parent; margins: 2 * root.look.unit }
             source: root.appView.fileUrl(root.current)
+            autoTransform: true // a photo stands upright, as the run reads it and the crop is framed
             fillMode: Image.PreserveAspectFit
             asynchronous: true
             mipmap: true
             sourceSize.height: 512
+        }
+        Loader {
+            id: cutAway
+            readonly property var kept: shown.status === Image.Ready && root.current !== "" ? root.appView.inputCrop(root.field.key) : ({})
+            active: kept.rect !== undefined
+            sourceComponent: CropDim {
+                objectName: "appImageCrop-" + root.field.key
+                imageSize: cutAway.kept.size
+                originX: shown.x + (shown.width - shown.paintedWidth) / 2
+                originY: shown.y + (shown.height - shown.paintedHeight) / 2
+                zoom: shown.paintedWidth / cutAway.kept.size.width
+                rect: cutAway.kept.rect
+            }
         }
         Shape {
             anchors.fill: parent

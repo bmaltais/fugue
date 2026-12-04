@@ -118,12 +118,21 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 Load Image: the card keeps the whole picture, the part cut away dimmed (owner's request; the rest decided by the agent, the owner's to overturn)
+
+- Control: none new. The picture slot of a cropping Load Image is the whole file with the outside of the crop dimmed, as Crop's face dims it, before and after a run.
+- Old: the file as it is before a run (the crop unseen), the cut result after it.
+- New: the crop is seen as soon as the window's OK is pressed, and the slot no longer changes shape on a run.
+- Decisions: dim only, no frame line or handles on the card, as editing stays on the Crop button and a drag on the picture moves the node (high). The size chip is the picture shown (the file), the footer the size handed on (medium). The large view shows what the card shows; Open, Copy and Save image still give the node's picture, cut after a run (medium). An app's picture field dims what a run would cut and now turns a photo by its EXIF orientation (high). The dim covers the painted mask too (medium).
+- References: Photoshop's crop shows the cut area shielded while the tool is on; Fugue keeps it, as the crop is a setting of the node and not applied to the file.
+- Rule: no input on the dim (it takes no press); the keys and floor of the slot are unchanged.
+
 ### 2026-12-04 Load Image: a Crop button on the Paint mask row (owner's request; the rest decided by the agent, the owner's to overturn)
 
 - Control: a **Crop** button at the end of Load Image's Paint mask row, drawn as the file row's Paste is; marked (accent edge) while a crop is set, the size in its tooltip. It opens the Crop node's window on the whole file, with "Whole picture" beside Cancel and OK. A group that exposes the crop without the mask, or a linked crop, has a `crop` row.
 - Old: a Crop node after Load Image, with the mask cut by a second node.
 - New: one button, no crop by default, and the node no taller (a row of its own made shipped templates' nodes overlap). Image, mask, width and height give the cropped, then resized, picture.
-- Decisions: one text value `x,y,width,height`, so there is one undo step and one input for a group to expose (high). The window is Crop's, not a second editor; "Whole picture" sets the frame to the picture and OK then stores no crop (high). **Paint mask still paints on the whole file** (high). The node's slot has no frame of its own: before a run it shows the file, after a run the result, and a changed crop shows the file again (medium). A crop needs a file set on the node; a linked file says so, and on one that already has a crop the button takes it off (medium). Another picture takes the crop with the paint, in one undo step (owner's request, high). An app form resets the crop and mask it offers when its picture changes; those it does not offer are left out of a run on another picture, the saved app unchanged (high).
+- Decisions: one text value `x,y,width,height`, so there is one undo step and one input for a group to expose (high). The window is Crop's, not a second editor; "Whole picture" sets the frame to the picture and OK then stores no crop (high). **Paint mask still paints on the whole file** (high). The node's slot has no frame of its own (what it shows: the entry above). A crop needs a file set on the node; a linked file says so, and on one that already has a crop the button takes it off (medium). Another picture takes the crop with the paint, in one undo step (owner's request, high). An app form resets the crop and mask it offers when its picture changes; those it does not offer are left out of a run on another picture, the saved app unchanged (high).
 - References: Photoshop crops the document and ComfyUI's Load Image has no crop; Fugue keeps the file and the paint whole, cuts on the way out and says the size before Run.
 - Rule: Floor is the Paste button's (the row's height); Keys: the Crop window's, the button is pointer-only as Paste and the mask row are.
 
@@ -132,7 +141,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - Control: Load Image's `resize` toggle row, then `megapixels` and the advanced `multiple`, shown while it is on (`shown_when`, spec 14.1).
 - Old: a Resize to Megapixels node after Load Image, with the mask scaled by hand.
 - New: one switch, off by default. Image, mask, width and height give the resized picture; the size shows in the footer before a run.
-- Decisions: the row is labelled **Resize**, because "Resize to megapixels" was cut at the node's width and the Megapixels row under it says the unit (high). **Paint mask still paints on the file at its own size**, whatever the switch says, so a toggle loses no paint (high). A Crop or Paint Mask fed by a resizing Load Image shows no stand-in picture before a run, as the file's pixels are not the ones it will get (medium). The large view and Open/Copy keep showing what the node's picture slot shows (high).
+- Decisions: the row is labelled **Resize**, because "Resize to megapixels" was cut at the node's width and the Megapixels row under it says the unit (high). **Paint mask still paints on the file at its own size**, whatever the switch says, so a toggle loses no paint (high). A Crop or Paint Mask fed by a resizing Load Image shows no stand-in picture before a run, as the file's pixels are not the ones it will get (medium). The large view and Open/Copy keep showing what the node's picture slot shows (high; a cropping node: the entry above).
 - **Another picture takes the paint away** (owner's request), in the same undo step as the file, so Undo gives both back; the same content picked again keeps it. An app form has no undo: its mask field goes back to None with the new picture. A file written over under its own name resets the mask after the next run, as Crop does (high).
 - References: ComfyUI wires ImageScaleToTotalPixels after Load Image and scales a mask with a further node; Fugue keeps picture and mask the same size by itself and says the size before Run.
 - Rule: Floor and Primary are the stock toggle row's; Keys as every input row.

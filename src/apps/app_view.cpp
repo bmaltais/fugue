@@ -885,8 +885,27 @@ QVariantMap AppView::maskPicture() const {
     return {};
 }
 
-QVariantMap AppView::inputCrop(const QString &) const {
-    return {};
+QVariantMap AppView::inputCrop(const QString &key) const {
+    const InputBinding *picture = inputOf(key);
+    if (!picture || picture->targets.isEmpty())
+        return {};
+    const PortRef target = picture->targets.first();
+    const Node loader = m_document.graph.nodes.value(target.node);
+    const QString path = valueOf(key).toString();
+    const std::optional<QSize> size = MediaHandle::imageHeaderSize(resolvedPath(path));
+    if (loader.type != QLatin1String("fugue/load-image") || !size
+        || otherPicturesEdits(target.node, target.port, path).contains(QLatin1String("crop")))
+        return {};
+    // What the form gives the crop, else the workflow's own.
+    QString text = loader.inputs.value(QStringLiteral("crop")).literal().toString();
+    for (const InputBinding &input : m_app->inputs)
+        for (const PortRef &to : input.targets)
+            if (to.node == target.node && to.port == QLatin1String("crop"))
+                text = valueOf(input.key()).toString();
+    const auto rect = nodes::picturesize::parseCrop(text);
+    if (!rect)
+        return {};
+    return {{"rect", QRectF(nodes::picturesize::cropped(*size, *rect))}, {"size", *size}};
 }
 
 QVariantMap AppView::takeInputPicture() const {
