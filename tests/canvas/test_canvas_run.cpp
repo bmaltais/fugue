@@ -1099,6 +1099,7 @@ private slots:
         QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
         r.app.key(Qt::Key_Return, Qt::ControlModifier);
         QTRY_COMPARE(r.jobs().size(), 1);
+        QVERIFY(!r.role("show", NodeList::Thumbnail).toString().isEmpty()); // the slot stays during the run
         r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", png(320, 240)}}); });
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(finished.first().at(1).toString(), QStringLiteral("ok"));

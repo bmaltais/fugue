@@ -994,8 +994,8 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         image(view.inputThumbnail, view.inputWidth, view.inputHeight, {});
     else if (view.inputMissing)
         text(tr("File not found"), 0.5, true);
-    else if (info.showsResult && aggregate(view) != QLatin1String("running"))
-        text(tr("No result yet"), 0.5, true);
+    else if (info.showsResult) // the slot stays while the node runs, empty: a node keeps its size through a run
+        text(aggregate(view) == QLatin1String("running") ? QString() : tr("No result yet"), 0.5, true);
     else if (info.views)
         text(tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
     // The end of the answer a text node is writing (#837), in the same overlay as a live frame: never in the card.
