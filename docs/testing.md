@@ -63,6 +63,11 @@ program, starting at the 3rd (`FUGUE_TEST_MAIN`, `tests/test_shard.h`; the count
 or folder between its functions must not use a path shared with another process (use the process id or the
 test's own temporary folder), because shards run at the same time.
 
+`test_template_pictures` and the stand-in helper's `FAKE_HELPER_SIZED` are for fugue-workflows' `bin/verify-templates`,
+which checks every template with no person at a window: the test skips in the suite (it needs `FUGUE_PICTURES_TEMPLATES`) and
+draws each template's graph in the real window at half size, offscreen, with the bundled layout font, against the goldens
+kept in that repo. Build what it needs with `bin/build fugue fake_fugue_helper test_template_pictures`.
+
 ## What to test
 
 1. Test only what is worth testing: logic, contracts, data handling, a fixed bug's regression. Not framework

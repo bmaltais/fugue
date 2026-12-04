@@ -1,9 +1,10 @@
-# Test font
+# Layout font
 
 `FugueTestSans-Regular.ttf` is a subset of Noto Sans Regular 2.015 (SIL Open Font License 1.1, no Reserved Font
 Name; the licence text is `LICENSE.notosans`), renamed so that a system Noto Sans cannot be taken in its place.
-It is only for `test_template_overlap`: node widths follow the system font, and a font that ships with the test
-makes them the same on every machine. It is not part of the app. It holds Basic Latin and the symbols the nodes
+It is what a layout is measured with (`src/canvas/layout_font.h`): node widths follow the font, and a font that
+ships with Fugue makes `fugue layout check` and `test_template_overlap` answer the same on every machine. The window
+never draws with it. It holds Basic Latin and the symbols the nodes
 draw (no-break space, degree, middle dot, multiplication sign, dashes, quotes, ellipsis, minus, midline
 ellipsis; Noto Sans has no arrows, so ← and → draw as the font's own box), without hinting.
 

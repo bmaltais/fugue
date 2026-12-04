@@ -4,7 +4,7 @@
 // (docs/canvas-look.md 4.6), whatever the picture's aspect.
 //
 // Node width follows the font, and CI's system font is not the developer's: this test passed on a machine with
-// Liberation Sans and failed on CI with Noto Sans. So the test brings its own font (data/, a Noto Sans subset) and
+// Liberation Sans and failed on CI with Noto Sans. So the test measures with the bundled layout font (canvas/layout_font.h) and
 // every template runs with it twice: "narrow" as it is, and "wide" stretched to 110%, which is 1.16 times Liberation
 // Sans on a node's text and past Adwaita Sans (1.06-1.11). Node widths are then the same on every machine. Every
 // overlap of a template is reported, not only the first.
@@ -12,8 +12,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFont>
-#include <QFontDatabase>
-#include <QFontInfo>
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -21,6 +19,7 @@
 #include <QtTest>
 
 #include "canvas/canvas_model.h"
+#include "canvas/layout_font.h"
 #include "engine/document.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
@@ -58,7 +57,6 @@ bool makesPicture(const QVariantMap &n) {
     return false;
 }
 
-const QString kFamily = QStringLiteral("Fugue Test Sans");
 constexpr int kWideStretch = 110;
 
 // Every character of `text` the font has no glyph for. Those from U+2190 up (arrows, CJK, full-width forms) are left
@@ -73,30 +71,13 @@ QString missingGlyphs(const QFont &font, const QString &text) {
     return missing;
 }
 
-// The application font swapped for the test font for the life of the object: no system font to merge in, no
-// hinting, so a node's text measures the same everywhere. node_size and the canvas model start from this font.
-class TestFont {
-public:
-    explicit TestFont(int stretch) : m_saved(QGuiApplication::font()) {
-        QFont font(kFamily);
-        font.setStyleStrategy(QFont::NoFontMerging);
-        font.setHintingPreference(QFont::PreferNoHinting);
-        font.setStretch(stretch);
-        QGuiApplication::setFont(font);
-    }
-    ~TestFont() { QGuiApplication::setFont(m_saved); }
-    // Empty when it is the test font that measures, else why not.
-    static QString check(const QString &text) {
-        const QFont font = QGuiApplication::font();
-        if (QFontInfo(font).family() != kFamily)
-            return QStringLiteral("the test font did not load: %1 measures instead").arg(QFontInfo(font).family());
-        const QString missing = missingGlyphs(font, text);
-        return missing.isEmpty() ? QString() : QStringLiteral("the test font has no glyph for: %1").arg(missing);
-    }
-
-private:
-    QFont m_saved;
-};
+// Empty when it is the bundled font that measures all of `text`, else why not.
+QString fontProblem(const QString &text) {
+    if (const QString why = LayoutFont::error(); !why.isEmpty())
+        return why;
+    const QString missing = missingGlyphs(QGuiApplication::font(), text);
+    return missing.isEmpty() ? QString() : QStringLiteral("the test font has no glyph for: %1").arg(missing);
+}
 
 } // namespace
 
@@ -108,9 +89,6 @@ class TestTemplateOverlap : public QObject {
 private slots:
     void initTestCase() {
         nodes::addBuiltinNodeTypes(m_registry);
-        const QString path = QFINDTESTDATA("data/FugueTestSans-Regular.ttf");
-        QVERIFY2(!path.isEmpty(), "tests/canvas/data/FugueTestSans-Regular.ttf is missing");
-        QVERIFY2(QFontDatabase::addApplicationFont(path) >= 0, qPrintable("the test font does not load: " + path));
     }
 
     void aResultSlotIsBoundedWhateverThePicturesAspect() {
@@ -151,8 +129,9 @@ private slots:
         QFile source(file);
         QVERIFY(source.open(QIODevice::ReadOnly));
         const QByteArray bytes = source.readAll();
-        const TestFont font(stretch);
-        QVERIFY2(TestFont::check(QString::fromUtf8(bytes)).isEmpty(), qPrintable(TestFont::check(QString::fromUtf8(bytes))));
+        const LayoutFont font(stretch);
+        const QString problem = fontProblem(QString::fromUtf8(bytes));
+        QVERIFY2(problem.isEmpty(), qPrintable(problem));
         const Result<Document> loaded = Document::load(bytes);
         QVERIFY2(loaded.ok(), qPrintable(loaded.error().message));
         CanvasModel canvas(&m_registry);

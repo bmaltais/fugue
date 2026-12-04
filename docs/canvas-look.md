@@ -259,7 +259,7 @@ and its hairline stay at every tier, so a node does not change height with the z
 
 | Part | Value |
 | --- | --- |
-| Band | at the bottom of the box, in place of the body's bottom padding: that padding and 3u (20 px Flat, 18 px Compact): a node with a footer is 3u taller, which the shipped templates' gaps hold (`test_template_overlap` gives every node one; it runs each template with a bundled Noto Sans subset (`tests/canvas/data`), as it is and stretched to 110%, so a machine's font does not decide) |
+| Band | at the bottom of the box, in place of the body's bottom padding: that padding and 3u (20 px Flat, 18 px Compact): a node with a footer is 3u taller, which the shipped templates' gaps hold (`test_template_overlap` gives every node one; it runs each template with the bundled layout font (a Noto Sans subset, `share/fonts`, which `fugue layout check` measures with too), as it is and stretched to 110%, so a machine's font does not decide) |
 | Line | the band's last 3.5u, text at `padX` from both sides, centred vertically |
 | Hairline | 1 px above the line: Flat, `hairline` across the box inside its edge; Compact, `kitSeparator` inset by the card's padding, only when the card draws separators |
 | Below it | the notice and error chips (4.7) hang under the box as before, so they sit below the footer |
