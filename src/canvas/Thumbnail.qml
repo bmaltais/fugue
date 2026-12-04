@@ -8,6 +8,7 @@ import Fugue
 // twice its size on screen. Its corner is the node's minus its 6 px inset, so square on square
 // themes; a rounded corner is cut by a small shader (never a layer or a mask per thumbnail),
 // and on the software renderer, which has no shaders, it stays square.
+// A text too long for the slot (a Preview's, a Pause's held value) scrolls in it: the slot keeps its size.
 Item {
     id: thumb
     property alias source: image.source
@@ -54,8 +55,11 @@ Item {
             fragmentShader: "qrc:/canvas/shaders/thumbnail.frag.qsb"
         }
     }
+    // What fits, whole. When it is cut, the same words stand in a view that scrolls instead, made then and gone when a text fits
+    // again (createObject, not a Loader: a node whose text fits pays no item, test_canvas_window counts them).
     Text {
-        visible: thumb.text !== ""
+        id: words
+        visible: thumb.text !== "" && thumb.scroller === null
         x: Math.round(2 * thumb.look.unit)
         y: x
         width: parent.width - 2 * x
@@ -67,6 +71,51 @@ Item {
         color: thumb.look.label
         font.pixelSize: thumb.look.labelSize
         font.features: { "tnum": 1 }
+    }
+    property Item scroller: null
+    readonly property bool cut: full && words.truncated
+    onCutChanged: scrollWhenCut()
+    Component.onCompleted: scrollWhenCut()
+    function scrollWhenCut() {
+        if (cut && scroller === null) {
+            scroller = scrollComponent.createObject(thumb)
+        } else if (!cut && scroller !== null) {
+            scroller.destroy()
+            scroller = null
+        }
+    }
+    Component {
+        id: scrollComponent
+        // Not interactive: a press and a drag on the words are the node's, a double-click opens the whole text (canvas_gesture). The
+        // wheel and the thumb scroll it, by the bar.
+        Flickable {
+            id: view
+            objectName: "textScroller"
+            x: words.x
+            y: words.y
+            width: words.width
+            height: words.height
+            clip: true
+            interactive: false
+            contentWidth: width
+            contentHeight: body.implicitHeight
+            ScrollBar.vertical: FugueScrollBar {
+                id: bar
+                look: thumb.look
+                wheelModifiers: Qt.NoModifier // Ctrl+wheel zooms the canvas
+            }
+            Text {
+                id: body
+                x: bar.mirrored ? bar.breadth : 0
+                width: view.width - bar.breadth
+                text: words.text
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: words.color
+                font: words.font
+                onTextChanged: view.contentY = 0 // a new result starts at its top
+            }
+        }
     }
     Rectangle {
         anchors.fill: parent

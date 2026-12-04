@@ -2158,17 +2158,33 @@ bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
     if (!item || !item->isVisible() || !item->isEnabled())
         return false;
     const bool inside = item->contains(item->mapFromScene(scene));
-    if (inside) {
+    // A text that scrolls in its slot (Thumbnail's) takes the wheel and its bar's drag only: a press on its words is the canvas's.
+    const bool words = item->objectName() == QLatin1String("textScroller");
+    if (inside && !words) {
         if (item->acceptedMouseButtons())
             return true;
         for (const QObject *child : item->children())
             if (child->inherits("QQuickPointerHandler") && !child->inherits("QQuickHoverHandler") && child->property("enabled").toBool())
                 return true;
-    } else if (item->clip()) {
+    } else if (!inside && item->clip()) {
         return false;
     }
     const QList<QQuickItem *> children = item->childItems();
-    return std::any_of(children.begin(), children.end(), [&](QQuickItem *child) { return takesPointer(child, scene); });
+    return std::any_of(children.begin(), children.end(), [&](QQuickItem *child) {
+        return (!words || child->objectName() == QLatin1String("fugueScrollBar")) && takesPointer(child, scene);
+    });
+}
+
+bool CanvasModel::scrollsTextAt(QQuickItem *item, const QPointF &scene) const {
+    if (!item || !item->isVisible())
+        return false;
+    const bool inside = item->contains(item->mapFromScene(scene));
+    if (inside && item->objectName() == QLatin1String("textScroller"))
+        return true;
+    if (!inside && item->clip())
+        return false;
+    const QList<QQuickItem *> children = item->childItems();
+    return std::any_of(children.begin(), children.end(), [&](QQuickItem *child) { return scrollsTextAt(child, scene); });
 }
 
 QVariantMap CanvasModel::inputRowAt(qreal x, qreal y) const {

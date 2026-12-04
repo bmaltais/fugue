@@ -117,13 +117,18 @@ FocusScope {
             return false
         if (cornerAt(w).corner !== undefined)
             return true
+        const card = topCard(w)
+        return card !== null && !model.takesPointer(card, canvas.mapToItem(null, px, py))
+    }
+    // The card drawn on top at the world point, or null.
+    function topCard(w) {
         const top = model.nodeAt(w.x, w.y)
         for (let i = 0; i < nodes.count; ++i) {
             const card = nodes.itemAt(i) as CanvasNode
             if (card && card.nodeId === top)
-                return !model.takesPointer(card, canvas.mapToItem(null, px, py))
+                return card
         }
-        return false
+        return null
     }
     // The Frame edge or corner the pointer is on, {frame, edge} (5.1): a band 8 screen px wide (at least 2u) along each edge, a
     // corner a square 1.5 bands each way; where no node or port is, at any zoom, as the gesture module takes a press.
@@ -1560,7 +1565,14 @@ FocusScope {
         onReleased: mouse => input.release(mouse)
         onCanceled: canvas.model.gesture.cancel()
         onDoubleClicked: mouse => input.doubleClick(mouse)
-        onWheel: wheel => input.turn(wheel)
+        onWheel: wheel => {
+            // A text that scrolls on the card on top keeps the plain wheel: it goes on to it.
+            const card = wheel.modifiers === Qt.NoModifier ? canvas.topCard(canvas.toWorld(wheel.x, wheel.y)) : null
+            if (card && canvas.model.scrollsTextAt(card, canvas.mapToItem(null, wheel.x, wheel.y)))
+                wheel.accepted = false
+            else
+                input.turn(wheel)
+        }
     }
 
     // The hovered wire's cut handle at its midpoint: a click removes the link.

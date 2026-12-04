@@ -188,7 +188,7 @@ A node is never widened for a value (4.1), so what does not fit is cut. A file n
 | Video | a player (`MediaView.qml`, #116): the first frame, paused, with the bar below; zoomed out, the label (`Video · 0:04`) |
 | Audio | a player bar (#116) on `well`: the file's name, the bar below, a quarter as tall as wide; a waveform is not built (it needs peaks the engine does not report) |
 | Number | value chip in the output row |
-| Text | an excerpt below the rows: `well`, small corner, two lines, `label` color. A double click on it opens the whole text in the text window, read-only (#715), as a double click on a picture opens its large view |
+| Text | the text in the slot below the rows (a Preview's, a Pause's held value, a list's selected item): `well`, small corner, `label` color, the slot's own size whatever the length. A text that does not fit scrolls there: a `FugueScrollBar` in the slot (`textScroller`, made only while the text is cut), the lines cut at the slot's edge in place of an ellipsis, from the top for a new result; the plain wheel over it scrolls and does not move the canvas (Ctrl+wheel zooms; over a text that fits the wheel is the canvas's), the thumb drags, and a press or a drag on the words is the node's. Only at the full zoom tier. A text over 8,000 characters ends in `…` there. A double click opens the whole text in the text window, read-only (#715), as a double click on a picture opens its large view |
 
 ### 4.6 Thumbnails
 

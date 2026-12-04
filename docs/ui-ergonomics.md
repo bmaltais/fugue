@@ -2799,3 +2799,19 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **A collapsed node still follows its title** (medium): the pill is never wider than the node open or 60u, so a title cannot widen anything.
 - Rules met: Floor and Primary (no new control), Words that are not Fugue's (`PlainText`, as before).
 - Not checked by a person.
+
+### 2026-12-04 A text too long for its slot scrolls in the node
+
+- Control: the picture slot of a node when it shows text (`src/canvas/Thumbnail.qml`, `textScroller`): a Preview's text, a Pause's held value, the selected item of a list of texts.
+- Old: the text was cut with an ellipsis; only a double-click (a list's item: nothing) showed the rest.
+- New (the owner: the node keeps its size, and a small scrollbar scrolls what is too long): the slot keeps its size; a cut text scrolls in it with a `FugueScrollBar`; the plain wheel over it scrolls the text; the thumb drags, a press on the track pages; a double-click on the words still opens the text window.
+- ComfyUI (`useCanvasInteractions.ts`, ComfyUI_frontend 0641db1e): in standard navigation a plain wheel over a node's widget stays with the widget and Ctrl+wheel goes to the canvas; in legacy navigation the wheel goes to the canvas unless the widget has the focus.
+- Decisions (the agent decided; each to confirm):
+  - **No focus or selection needed, in both navigation presets** (high: the owner asked for the wheel over the text view; there is nothing to focus in a read-only slot). It differs from a face's viewers, which take the wheel only while selected (#437): they zoom a picture that fills its slot, so they would take every wheel; this takes it only while the text is cut.
+  - **At either end the wheel stays with the text** (high): the canvas does not jump into a zoom when the last line comes in.
+  - **Ctrl, Shift and Alt wheels are the canvas's** (medium-high): Ctrl+wheel zooms everywhere.
+  - **A press and a drag on the words are the node's** (high): the view is not flicked by dragging; the node still moves by its slot, and where cards overlap nothing of a lower card takes the press.
+  - **The 8,000 character cap of the slot stays** (medium): the scroll ends in `…`; the text window has up to 200,000. A list's item has no text window, so past 8,000 it cannot be read in the window.
+  - **No keys for the slot** (medium): the keys' way to the whole text is unchanged (the text window).
+- Rules met: Floor (the bar is the app's own gutter, below 24 px on purpose, `FugueScrollBar`), Components (`FugueScrollBar`), Stable layout (the node's size does not change), Words that are not Fugue's (`PlainText`), Right-to-left (the bar mirrors and the words keep clear of it).
+- Checked by `test_canvas_widgets` (`aLongTextResultScrollsInItsNode`) and `test_pause_choose_window` (`aHeldTextTooLongForItsSlotScrollsInTheNode`), offscreen. Not checked by a person: a real wheel, touchpad or pointer.

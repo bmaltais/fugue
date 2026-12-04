@@ -67,8 +67,11 @@ T.ScrollBar {
         return bar.vertical ? view.contentHeight > view.height - view.topMargin - view.bottomMargin
                             : view.contentWidth > view.width - view.leftMargin - view.rightMargin
     }
+    // The keys the wheel is taken with: any (the default), or Qt.NoModifier for a view on the canvas, where Ctrl+wheel zooms.
+    property int wheelModifiers: Qt.KeyboardModifierMask
     WheelHandler {
         parent: bar.parent
+        acceptedModifiers: bar.wheelModifiers
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         blocking: bar.wheelScrolls
         onWheel: event => {
