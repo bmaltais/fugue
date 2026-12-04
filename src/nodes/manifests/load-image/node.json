@@ -1,17 +1,23 @@
 {
   "manifest": 1,
   "id": "fugue/load-image",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Load Image",
-  "description": "Reads an image file from disk. Paint a mask on it, or take the transparent part of the file as one.",
+  "description": "Reads an image file from disk. Paint a mask on it, or take the transparent part of the file as one. It can resize the picture and its mask to a number of megapixels.",
   "category": "Basic",
-  "keywords": ["open", "file", "input", "png", "jpeg", "webp", "mask", "inpaint", "paint"],
+  "keywords": ["open", "file", "input", "png", "jpeg", "webp", "mask", "inpaint", "paint", "resize", "megapixel"],
   "runtime": {"kind": "builtin"},
   "needs": {"files": true},
   "inputs": [
     {"name": "file", "type": "text", "label": "File", "widget": "file"},
     {"name": "mask", "type": "text", "label": "Paint mask", "widget": "mask", "optional": true,
-     "description": "A mask painted over the picture. White is the part to change. Without one, the mask is the transparent part of the file, else empty."}
+     "description": "A mask painted over the picture. White is the part to change. Without one, the mask is the transparent part of the file, else empty."},
+    {"name": "resize", "type": "boolean", "label": "Resize", "default": false, "widget": "toggle",
+     "description": "Scale the picture and its mask as Resize to Megapixels does (lanczos). A painted mask is still painted on the file."},
+    {"name": "megapixels", "type": "number", "label": "Megapixels", "default": 1, "min": 0.01, "max": 16, "step": 0.05,
+     "shown_when": {"resize": [true]}},
+    {"name": "multiple", "type": "number", "label": "Multiple of", "default": 16, "min": 1, "max": 256, "step": 1, "integer": true,
+     "advanced": true, "description": "Each side is a multiple of this.", "shown_when": {"resize": [true]}}
   ],
   "outputs": [
     {"name": "image", "type": "image", "label": "Image"},

@@ -230,6 +230,56 @@ private slots:
         QCOMPARE(result.errors().first().code, QStringLiteral("missing_input"));
     }
 
+    // ---- resize to megapixels (Load Image 1.2) ----
+
+    // Off (or absent, a graph saved before it): the file itself. On: picture, mask, width and height are all the picture at
+    // Resize to Megapixels' size, the painted mask (painted on the file, so no mask_resized) scaled with it, and the check
+    // knows that size from the header.
+    void loadImageResizesPictureAndMaskToMegapixels() {
+        const QString file = writePng(dir(), "big.png", 400, 200, 3, [](int, int, int) { return 100; });
+        const QString painted = writePng(dir(), "big-mask.png", 400, 200, 1, [](int x, int, int) { return x < 200 ? 255 : 0; });
+        const Values inputs{{"file", Value(file)}, {"mask", Value(painted)}, {"resize", Value(false)},
+                            {"megapixels", Value(0.01)}, {"multiple", Value(8.0)}};
+        const Result<Values> off = run("fugue/load-image", inputs);
+        QVERIFY(off.ok());
+        QCOMPARE(off.value().value("image").media().path(), file);
+        QCOMPARE(off.value().value("width").number(), 400.0);
+
+        Values on = inputs;
+        on.insert("resize", Value(true));
+        const Result<Values> made = run("fugue/load-image", on);
+        QVERIFY(made.ok());
+        QVERIFY(!hasWarning(made, "mask_resized"));
+        const QSize size(144, 72); // sqrt(0.01 * 1024 * 1024 / 80000) of 400 x 200, in steps of 8
+        const Result<vips::VImage> image = made.value().value("image").media().image();
+        QVERIFY(image.ok());
+        QCOMPARE(QSize(image.value().width(), image.value().height()), size);
+        QCOMPARE(made.value().value("width").number(), 144.0);
+        QCOMPARE(made.value().value("height").number(), 72.0);
+        const Mask mask = maskOf(made.value().value("mask"));
+        QCOMPARE(QSize(mask.w, mask.h), size);
+        QCOMPARE(mask.at(10, 10), 255);
+        QCOMPARE(mask.at(130, 60), 0);
+
+        NodeContext context;
+        context.node = "n";
+        context.inputs = on;
+        const PictureSizes predicted = m_kernels.node("fugue/load-image")->outputSizes(context);
+        QCOMPARE(predicted.value("image"), size);
+        QCOMPARE(predicted.value("mask"), size);
+
+        // A size past the limit: no prediction, and the check's error is the run's code.
+        const QString strip = writePng(dir(), "strip.png", 2000, 1, 1, [](int, int, int) { return 0; });
+        context.inputs = {{"file", Value(strip)}, {"resize", Value(true)}, {"megapixels", Value(16.0)}, {"multiple", Value(1.0)}};
+        QVERIFY(m_kernels.node("fugue/load-image")->outputSizes(context).isEmpty());
+        const Errors errors = m_kernels.node("fugue/load-image")->check(context);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(errors.first().code, QStringLiteral("value_out_of_range"));
+        const Result<Values> refused = run("fugue/load-image", context.inputs);
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.errors().first().code, QStringLiteral("value_out_of_range"));
+    }
+
     // ---- the manifests ----
 
     void theMaskOutputsCarryTheRole() {

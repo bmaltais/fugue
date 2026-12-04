@@ -241,6 +241,26 @@ private slots:
         QCOMPARE(editor->property("imageSize").toSizeF(), QSizeF(160, 100));
     }
 
+    // Load Image with `resize` on (1.2): the mask is still painted on the file at its own size, before and after a run, and a
+    // Paint Mask fed by it has no stand-in picture of the file's size before a run.
+    void aResizingLoadImageIsStillPaintedOnItsFile() {
+        QTemporaryDir files;
+        QByteArray graph = graphOf(write(files.filePath("a.png"), 160, 100));
+        graph.replace(R"("inputs": {"file": )", R"("inputs": {"resize": true, "megapixels": 0.01, "file": )");
+        MaskApp r(graph);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("160 \u00d7 100"));
+        QCOMPARE(r.runs->maskPicture("load").value("width").toInt(), 160);
+        QVERIFY(r.runs->inputPicture("paint", "image").isEmpty());
+        r.run();
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("128 \u00d7 80"));
+        const QVariantMap picture = r.runs->maskPicture("load");
+        QCOMPARE(picture.value("url").toUrl().toLocalFile(), files.filePath("a.png"));
+        QCOMPARE(QSize(picture.value("width").toInt(), picture.value("height").toInt()), QSize(160, 100));
+        QCOMPARE(r.runs->inputPicture("paint", "image").value("width").toInt(), 128);
+        QCOMPARE(r.runs->maskPicture("paint").value("width").toInt(), 128);
+    }
+
     // ---- the hollow port ----------------------------------------------------------------------------
 
     void aMaskPortIsAHollowSquareAndAPicturePortIsNot() {
@@ -264,6 +284,25 @@ private slots:
     }
 
     // mask-editor.png of masking.md: the editor open on the Inpaint template's own picture and mask.
+    void saveLoadImageWithTheResizeSwitchOffAndOn() {
+        if (qgetenv("FUGUE_SHOT_DIR").isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to save the node's picture");
+        QTemporaryDir files;
+        const QString file = write(files.filePath("a.png"), 1600, 1000);
+        for (const char *theme : {"", "catppuccin-latte"})
+            for (const bool on : {false, true}) {
+                QByteArray graph = graphOf(file);
+                if (on)
+                    graph.replace(R"("inputs": {"file": )", R"("inputs": {"resize": true, "file": )");
+                MaskApp r(graph, Look{QString::fromLatin1(theme), 8});
+                QVERIFY(r.app.open());
+                r.run();
+                QTRY_VERIFY(r.role("load", NodeList::Thumbnail).toString().startsWith("file://"));
+                QTest::qWait(500);
+                r.shot(QStringLiteral("load-image-%1-%2").arg(on ? "on" : "off", *theme ? "light" : "dark"));
+            }
+    }
+
     void saveTheEditorOnTheTemplatesPicture() {
         if (qgetenv("FUGUE_SHOT_DIR").isEmpty())
             QSKIP("set FUGUE_SHOT_DIR to save the editor's picture");

@@ -816,15 +816,14 @@ FocusScope {
         MediaDialog {}
     }
     // The mask editor of a node with a mask input (#174, spec 14.4), made on the first use: the picture
-    // is the node's slot (Load Image's, or the one arriving at Paint Mask's image), the mask the one
+    // is Load Image's file (also when the node resizes it), or the one arriving at Paint Mask's image, the mask the one
     // stored; OK sets the input as one undo step. Nothing opens without a picture: a notice says why.
     function openMask(node) {
         const state = model.maskState(node)
         if (state.input === undefined || state.editable === false)
             return
-        const source = App.runs ? App.runs.imageUrl(node) : ""
-        const size = model.previewSize(node)
-        if (String(source) === "" || size.width <= 0) {
+        const picture = App.runs ? App.runs.maskPicture(node) : ({})
+        if (picture.url === undefined) {
             App.workflows.notify(state.over ? qsTr("Run the node above first: there is no picture to paint on yet.")
                                             : qsTr("Pick an image first: there is no picture to paint on yet."))
             return
@@ -832,8 +831,8 @@ FocusScope {
         if (!maskDialog)
             maskDialog = maskDialogComponent.createObject(canvas, {look: App.theme.look})
         maskDialog.nodeId = node
-        maskDialog.imageSource = source
-        maskDialog.imageSize = Qt.size(size.width, size.height)
+        maskDialog.imageSource = picture.url
+        maskDialog.imageSize = Qt.size(picture.width, picture.height)
         maskDialog.maskPath = App.runs.inputFile(state.path)
         maskDialog.open()
     }

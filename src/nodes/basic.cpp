@@ -12,12 +12,15 @@
 #include "nodes/kernels.h"
 #include "nodes/mask_input.h"
 #include "nodes/paint_input.h"
+#include "nodes/picture_sizes.h"
 #include "nodes/pixel_io.h"
 #include "nodes/save_files.h"
 
 namespace fugue::nodes {
 
 namespace {
+
+namespace ps = picturesize;
 
 // Text and Number give back what was typed in them.
 class PassKernel : public NodeKernel {
@@ -42,28 +45,29 @@ public:
         if (const Value file = context.input("file"); !file.isEmpty() && !file.text().isEmpty())
             if (const std::optional<Error> missing = missingFile(file.text()))
                 errors << *missing;
-        if (m_type == MediaType::Image)
+        if (m_type == MediaType::Image) {
             if (const std::optional<Error> missing = missingPaintedMask(context))
                 errors << *missing;
+            if (resizes(context))
+                if (const std::optional<QSize> size = headerSize(context))
+                    if (const std::optional<QSize> target = resizedSize(context, *size); target && ps::tooBig(*target))
+                        errors << ps::megapixelsCheckError(*target);
+        }
         return errors;
     }
 
-    // The picture's size from the file's header (#601): nothing is decoded or hashed. A file that is not there, or not a
-    // picture, has none (check() says so). Load Image only: a video's size is for ffprobe, which a check does not start.
+    // The picture's size from the file's header (#601), resized when the node resizes: nothing is decoded or hashed. A file
+    // that is not there, or not a picture, has none (check() says so), and neither has a size past the limit or one that
+    // depends on a link not known yet. Load Image only: a video's size is for ffprobe, which a check does not start.
     PictureSizes outputSizes(const NodeContext &context) const override {
-        if (m_type != MediaType::Image)
+        if (m_type != MediaType::Image || unknown(context, QStringLiteral("resize")))
             return {};
-        const Value file = context.input("file");
-        if (file.isEmpty() || file.text().isEmpty())
-            return {};
-        QString path = file.text();
-        if (context.roots) { // a run would refuse a file outside the read roots, so a check does not open it
-            const Result<QString> readable = context.roots->checkRead(path, QStringLiteral("file"));
-            if (!readable)
+        std::optional<QSize> size = headerSize(context);
+        if (size && resizes(context)) {
+            size = resizedSize(context, *size);
+            if (size && ps::tooBig(*size))
                 return {};
-            path = readable.value();
         }
-        const std::optional<QSize> size = MediaHandle::imageHeaderSize(path);
         return size ? PictureSizes{{QStringLiteral("image"), *size}, {QStringLiteral("mask"), *size}} : PictureSizes();
     }
 
@@ -88,6 +92,8 @@ public:
         case MediaType::Image:
             values.insert("width", Value(media->width()));
             values.insert("height", Value(media->height()));
+            if (resizes(context))
+                return resized(context, media.value(), std::move(values));
             return withMask(context, media.value(), std::move(values));
         case MediaType::Video:
             values.insert("width", Value(media->width()));
@@ -104,6 +110,73 @@ public:
     }
 
 private:
+    static bool unknown(const NodeContext &context, const QString &input) {
+        return context.linkedInputs.contains(input) && context.input(input).isEmpty();
+    }
+
+    // Load Image 1.2's `resize` switch: off for a graph saved before it.
+    static bool resizes(const NodeContext &context) {
+        const Value value = context.input(QStringLiteral("resize"));
+        return !value.isEmpty() && value.json().toBool();
+    }
+
+    // Resize to Megapixels' size for a picture of `size`; none while a number is not known.
+    static std::optional<QSize> resizedSize(const NodeContext &context, QSize size) {
+        const std::optional<double> megapixels = ps::numberInput(context, "megapixels");
+        const std::optional<int> multiple = ps::wholeInput(context, "multiple");
+        if (!megapixels || !multiple)
+            return std::nullopt;
+        return ps::megapixels(size, *megapixels, *multiple);
+    }
+
+    // The size in the header of the file written, under validate.
+    static std::optional<QSize> headerSize(const NodeContext &context) {
+        const Value file = context.input("file");
+        if (file.isEmpty() || file.text().isEmpty())
+            return std::nullopt;
+        QString path = file.text();
+        if (context.roots) { // a run would refuse a file outside the read roots, so a check does not open it
+            const Result<QString> readable = context.roots->checkRead(path, QStringLiteral("file"));
+            if (!readable)
+                return std::nullopt;
+            path = readable.value();
+        }
+        return MediaHandle::imageHeaderSize(path);
+    }
+
+    // The outputs with the switch on: the mask is made for the file as without it (a painted mask belongs to the file, so
+    // `mask_resized` is about the file's size), then picture and mask are scaled to one size. The picture is Resize to
+    // Megapixels' (lanczos). The mask is averaged when it shrinks (no aliasing) and bilinear otherwise: both stay in 0..1.
+    static Result<Values> resized(const NodeContext &context, const MediaHandle &picture, Values values) {
+        const std::optional<QSize> size = resizedSize(context, QSize(picture.width(), picture.height()));
+        if (!size)
+            return makeInputError(QStringLiteral("missing_input"), QStringLiteral("megapixels"),
+                                  QStringLiteral("Resizing needs Megapixels and Multiple of."));
+        if (ps::tooBig(*size))
+            return ps::megapixelsTooBigError(context.input("megapixels").number(), *size);
+        Errors warnings;
+        const Result<Pixels> mask = loadImageMask(context, picture, warnings);
+        if (!mask.ok())
+            return Result<Values>(mask.errors());
+        const Result<Pixels> pixels = pixelsOf(Value(picture), QStringLiteral("file"));
+        if (!pixels.ok())
+            return Result<Values>(pixels.errors());
+        const int w = size->width(), h = size->height();
+        const Result<Values> image = imageOutput(resample(pixels.value(), w, h, ResizeMethod::Lanczos));
+        if (!image.ok())
+            return image;
+        const Pixels &in = mask.value();
+        const bool shrinks = w <= in.width && h <= in.height;
+        const Result<Values> made = namedOutput(resample(in, w, h, shrinks ? ResizeMethod::Area : ResizeMethod::Bilinear), "mask");
+        if (!made.ok())
+            return made;
+        values.insert("image", image.value().value("image"));
+        values.insert("mask", made.value().value("mask"));
+        values.insert("width", Value(double(w)));
+        values.insert("height", Value(double(h)));
+        return Result<Values>(values, warnings);
+    }
+
     // The handle of `file`. Under file roots `file` is canonical (no link in it), so its folder is walked
     // without following a link and the file read through it: a link swapped in for a folder after the
     // check cannot make the node read another file than the one the roots allowed (#414, as 13.6).

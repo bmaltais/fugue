@@ -22,6 +22,7 @@
 #include "engine/file_roots.h"
 #include "engine/freeze.h"
 #include "engine/groups.h"
+#include "engine/media.h"
 #include "engine/paths.h"
 #include "engine/run_times.h"
 #include "engine/registry.h"
@@ -848,7 +849,8 @@ CanvasRuns::Picture CanvasRuns::pictureOf(const QString &tab, const QString &fro
     if (!found->thumbnail.isEmpty() && found->text.isEmpty() && found->thumbnailWidth > 0 && found->thumbnailHeight > 0)
         return {found->thumbnail, found->imagePath, found->thumbnailWidth, found->thumbnailHeight,
                 found->live ? QString() : pictureId(found->thumbnail)};
-    if (!found->inputThumbnail.isEmpty() && !found->inputMissing)
+    // The file stands in before a run, unless the node resizes it: a follower's numbers are pixels of the picture it gets.
+    if (!found->inputThumbnail.isEmpty() && !found->inputMissing && !m_nodeInfo.value(from).resizes)
         return {found->inputThumbnail, expandHome(m_nodeInfo.value(from).imageFile), found->inputWidth, found->inputHeight, {}};
     return {};
 }
@@ -1028,7 +1030,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     facts.state = aggregate(view);
     if (!view.predictedSize.isEmpty()) {
         const QString measured = state.value("thumbnailInfo").toString();
-        if (measured.isEmpty() || info.followsInput() || (facts.state == QLatin1String("stale") && measured != view.predictedSize))
+        if (measured.isEmpty() || info.followsInput() || (info.resizes && measured != view.predictedSize) || (facts.state == QLatin1String("stale") && measured != view.predictedSize))
             facts.size = view.predictedSize;
     }
     // The footer (#758): what is known of the node's work, from the run and the last check (added up once per check, footerSums).
@@ -2007,6 +2009,11 @@ void CanvasRuns::readNodes() {
             info.labelA = labelOf("a", QStringLiteral("A"));
             info.labelB = labelOf("b", QStringLiteral("B"));
         }
+        if (it->type == QLatin1String("fugue/load-image")) {
+            const InputValue resize = it->inputs.value(QStringLiteral("resize"));
+            info.resizes = resize.kind() == InputValue::Kind::Link
+                           || (resize.kind() == InputValue::Kind::Literal && resize.literal().toBool());
+        }
         // A group instance is typed by its face (its exposed ports), so a group that exposes a Load Image's
         // file shows that picture as a Load Image does, and its first image output shows its result.
         std::optional<NodeType> face;
@@ -2057,7 +2064,7 @@ void CanvasRuns::readNodes() {
                 }
             }
         }
-        if (info.showsResult || info.followsInput() || info.views || !info.imageFile.isEmpty() || !info.resultFrom.isEmpty() || !info.picture)
+        if (info.showsResult || info.followsInput() || info.views || !info.imageFile.isEmpty() || !info.resultFrom.isEmpty() || !info.picture || info.resizes)
             m_nodeInfo.insert(keyFor(it.key()), info);
     }
     TabRuns &runs = m_tabs[m_shownTab];
@@ -2099,7 +2106,8 @@ void CanvasRuns::refreshInputs() {
             // A new Preview or Save Image: its placeholder. A Crop wired to another node: that picture.
             // A picture shown or hidden (the mode, the node's override): its slot comes or goes (#263).
             const bool pictureChanged = before.value(node).picture != m_nodeInfo.value(node).picture;
-            if (!before.contains(node) || before.value(node).cropFrom != m_nodeInfo.value(node).cropFrom
+            if (!before.contains(node) || before.value(node).resizes != m_nodeInfo.value(node).resizes
+                || before.value(node).cropFrom != m_nodeInfo.value(node).cropFrom
                 || before.value(node).overlayFrom != m_nodeInfo.value(node).overlayFrom
                 || before.value(node).overlayPort != m_nodeInfo.value(node).overlayPort || pictureChanged)
                 show(m_shownTab, node);
@@ -2160,6 +2168,27 @@ QString CanvasRuns::imageFile(const QString &row) const {
     else if (view.text.isEmpty())
         path = expandHome(m_nodeInfo.value(node).imageFile);
     return QDir::isAbsolutePath(path) && QFileInfo(path).isFile() ? path : QString();
+}
+
+QVariantMap CanvasRuns::maskPicture(const QString &row) const {
+    const NodeInfo info = m_nodeInfo.value(keyFor(row));
+    QUrl url;
+    QSize size;
+    if (info.paintsOver.isEmpty() && !info.imageFile.isEmpty()) {
+        const QString file = expandHome(info.imageFile);
+        if (const std::optional<QSize> header = MediaHandle::imageHeaderSize(file); header && QDir::isAbsolutePath(file)) {
+            url = QUrl::fromLocalFile(file);
+            size = *header;
+        }
+    }
+    // A resizing node's slot is never painted on: its pixels are not the file's.
+    if (url.isEmpty() && !info.resizes) {
+        url = imageUrl(row);
+        size = m_canvas->previewSize(row).toSize();
+    }
+    if (url.isEmpty() || size.isEmpty())
+        return {};
+    return {{"url", url}, {"width", size.width()}, {"height", size.height()}};
 }
 
 QVariantMap CanvasRuns::inputPicture(const QString &row, const QString &input) const {

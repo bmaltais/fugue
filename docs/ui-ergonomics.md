@@ -118,6 +118,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 Load Image: Resize to megapixels as a switch on the node (owner's request; the rest decided by the agent, the owner's to overturn)
+
+- Control: Load Image's `resize` toggle row, then `megapixels` and the advanced `multiple`, shown while it is on (`shown_when`, spec 14.1).
+- Old: a Resize to Megapixels node after Load Image, with the mask scaled by hand.
+- New: one switch, off by default. Image, mask, width and height give the resized picture; the size shows in the footer before a run.
+- Decisions: the row is labelled **Resize**, because "Resize to megapixels" was cut at the node's width and the Megapixels row under it says the unit (high). **Paint mask still paints on the file at its own size**, whatever the switch says, so a toggle loses no paint (high). A Crop or Paint Mask fed by a resizing Load Image shows no stand-in picture before a run, as the file's pixels are not the ones it will get (medium). The large view and Open/Copy keep showing what the node's picture slot shows (high).
+- References: ComfyUI wires ImageScaleToTotalPixels after Load Image and scales a mask with a further node; Fugue keeps picture and mask the same size by itself and says the size before Run.
+- Rule: Floor and Primary are the stock toggle row's; Keys as every input row.
+
 ### 2026-12-03 Tagged links: a link drawn as a fading stub with the source's title (clean-templates 3; the owner chose look B; the rest decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: `layout.links[key].tag` (spec 4.5), the stub and title in the wire layer of `src/canvas/FugueCanvas.qml`, `src/canvas/link_tags.{h,cpp}` (the geometry and the collision rule), `src/canvas/canvas_tags.cpp` (the model's side), the commands `link.tag` (T) and `view.toggle-tagged` (Shift+L), the link's context menu (`src/menu/ContextMenu.qml`, `menus.cpp`), a click on a wire or a tag selecting the link (`canvas_gesture.cpp`). Spec 12.6 (Tagged links), docs/canvas-look.md 8.4 and 14.

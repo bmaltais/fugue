@@ -253,6 +253,9 @@ public:
     Q_INVOKABLE QString imageFile(const QString &node) const;
     // The same as a file URL, for QML (empty without one).
     Q_INVOKABLE QUrl imageUrl(const QString &node) const;
+    // What the mask editor of a node paints on: {url, width, height}, empty when there is nothing. A mask over the node's own
+    // file (Load Image) is painted on the file at its own size, whatever the node made of it (`resize`); else the node's slot.
+    Q_INVOKABLE QVariantMap maskPicture(const QString &node) const;
     // The picture arriving at an input of a node (the paint window's, #181): {file, width, height} of the
     // full file of what the linked node shows (its result, else its file's image); empty when the input
     // is not linked, the node has not run, or the file is gone.
@@ -465,6 +468,7 @@ private:
         bool compares = false;    // Compare Images: its slot is a viewer of A and B (#62)
         QString labelA, labelB;   // what produced A and B: the linked node's title
         QString imageFile;        // the image file its file input names
+        bool resizes = false;     // Load Image with `resize` on: its file is not the picture it gives
         QString resultFrom;       // a group instance: the path id of the inner node whose image output it shows
         QString waits;            // Pause ("pause") or Choose Images ("choose"): the run can end at it (#784)
         bool crops = false;       // Crop: its slot shows the picture arriving at its input, under the frame (#73)
