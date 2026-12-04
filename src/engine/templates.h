@@ -186,7 +186,8 @@ public:
     // Writes the template as a new workflow file at `path` (never replacing one), with its
     // sample inputs copied beside it under the names the workflow gives them (`inputs/<name>`).
     // A different file already at such a name stays: the sample takes `-2`, `-3`... and the
-    // workflow names that instead. On a failure nothing it wrote is left.
+    // workflow names that instead. The skills its nodes name go into `skills` beside it (engine/skills.h
+    // carrySkills); one that cannot be read is a warning. On a failure nothing it wrote is left.
     Errors copyTo(const Template &chosen, const QString &path) const;
 
     // Saves `workflow` (a workflow file's bytes; empty: the template's own) as this session's own template

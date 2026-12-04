@@ -1,4 +1,5 @@
 #include "engine/share_copy.h"
+#include "engine/skills.h"
 #include "engine/templates.h"
 
 #include "engine/fugue_home.h"
@@ -574,6 +575,17 @@ void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
             }
             if (m_registry && !opensHere(*document, *m_registry, &t.neededPacks))
                 continue;
+            Document visited = *document; // the walk takes a document it may change
+            if (m_registry && problems)
+                forEachSkillLiteral(visited, *m_registry, [&](const QString &node, const QString &, InputValue &value) {
+                    const QString text = value.literal().toString().trimmed();
+                    const Result<QString> folder = findSkill(t.folder, text);
+                    if (!text.isEmpty() && !(folder && readSkill(*folder).ok()))
+                        problems->append(makeError(QStringLiteral("skill_invalid"),
+                            QStringLiteral("Template %1: node %2 names %3, which is not a skill in the template's folder.")
+                                .arg(t.id, node, text),
+                            QStringLiteral("Put the skill in the template's skills folder and give the node its name.")));
+                });
             if (m_registry && problems)
                 for (const FileInput &input : fileInputs(*document, *m_registry))
                     if (sampleIn(t.folder, input.text).isEmpty())
@@ -876,13 +888,6 @@ Errors TemplateLibrary::copyTo(const Template &chosen, const QString &path) cons
         workflow = document->save();
     }
 
-    // The samples, then the workflow; a failure removes the samples this wrote.
-    QStringList written;
-    const auto undo = [&written](Errors errors) {
-        for (const QString &file : std::as_const(written))
-            QFile::remove(file);
-        return errors;
-    };
     const auto write = [](const QString &target, const QByteArray &bytes) -> Result<bool> {
         const QString folder = QFileInfo(target).absolutePath();
         if (Errors made = makeFolder(folder); !made.isEmpty())
@@ -891,6 +896,32 @@ Errors TemplateLibrary::copyTo(const Template &chosen, const QString &path) cons
         if (Errors failed = partial.write(bytes, target); !failed.isEmpty())
             return failed;
         return partial.commit(target, Overwrite::Never);
+    };
+    // The skills the nodes name go to `skills` beside the new file (engine/skills.h).
+    QStringList skillFolders; // made here, removed when this fails
+    Errors skillWarnings;
+    const auto dropSkills = [&skillFolders] {
+        for (const QString &folder : std::as_const(skillFolders))
+            QDir(folder).removeRecursively();
+    };
+    if (m_registry) {
+        const QByteArray before = document->save();
+        skillWarnings = carrySkills(*document, *m_registry, chosen.folder, to.absolutePath(), &skillFolders);
+        if (hasErrors(skillWarnings)) {
+            dropSkills();
+            return skillWarnings;
+        }
+        if (const QByteArray after = document->save(); after != before)
+            workflow = after;
+    }
+
+    // The samples, then the workflow; a failure removes the samples this wrote.
+    QStringList written;
+    const auto undo = [&written, &dropSkills](Errors errors) {
+        for (const QString &file : std::as_const(written))
+            QFile::remove(file);
+        dropSkills();
+        return errors;
     };
     for (const auto &[target, bytes] : copies) {
         const Result<bool> done = write(target, bytes);
@@ -904,7 +935,7 @@ Errors TemplateLibrary::copyTo(const Template &chosen, const QString &path) cons
         return undo(done.errors());
     if (!done.value())
         return undo({exists});
-    return {};
+    return skillWarnings;
 }
 
 } // namespace fugue

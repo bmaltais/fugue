@@ -173,7 +173,7 @@ Plurals work for `node`, `pack`, `provider`, `model` and `template` (`fugue node
 Every failure has a stable `code`. Fix by code, not by message text:
 
 - Files: `file_not_found`, `invalid_json`, `invalid_document`, `unsupported_format_version`,
-  `permission_denied`, `media_unreadable`, `download_failed`, `download_mismatch`
+  `permission_denied`, `media_unreadable`, `skill_invalid`, `download_failed`, `download_mismatch`
 - Graph: `unknown_node_type`, `node_version_mismatch`, `node_newer_major`, `unknown_input`,
   `missing_input`, `unknown_link_source`, `unknown_output`, `type_mismatch`, `value_out_of_range`,
   `value_not_in_choices`, `cycle`, `group_recursion`, `unknown_provider`

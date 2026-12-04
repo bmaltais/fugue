@@ -69,6 +69,8 @@ struct InputSpec {
     // 11.5, 11.10, 14.4): a `file` input's picture, a `mask` input's painted mask, or a `paint` input's .ora canvas. The one
     // predicate that saving, sharing, taking a template in and running read, so they cannot disagree.
     bool holdsInputFile() const;
+    // The value is a skill's name, never a path (widget "skill", engine/skills.h): keyed by what its folder holds.
+    bool holdsSkill() const;
 
     // Required unless it has a default or is optional (3.2).
     bool required() const;

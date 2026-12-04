@@ -97,6 +97,7 @@
     "text-template",
     "text-encode",
     "text-generate",
+    "prompt-skill",
     "threshold-mask",
     "upscale-image",
     "upscale-video",

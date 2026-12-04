@@ -39,6 +39,7 @@
 #include "engine/ids.h"
 #include "engine/run_cost.h"
 #include "engine/run_targets.h"
+#include "engine/skills.h"
 #include "engine/spend_ledger.h"
 #include "engine/run_times.h"
 #include "engine/model_library.h"
@@ -71,13 +72,24 @@ namespace {
 // expanded; a relative file is the workflow folder's (file_roots.h inputFilePath, an error with no folder); a relative folder is
 // the node's to place (Save Image's is under the output folder). Only an input that holds a file or a folder, written as text.
 bool isPathLiteral(const InputSpec &spec, const Value &value) {
-    return (spec.holdsInputFile() || spec.widget() == QLatin1String("folder")) && value.kind() == Value::Kind::Json &&
-           value.json().isString();
+    return (spec.holdsInputFile() || spec.holdsSkill() || spec.widget() == QLatin1String("folder")) &&
+           value.kind() == Value::Kind::Json && value.json().isString();
 }
 
-Result<QString> normalisedPath(const InputSpec &spec, const QString &text, const QString &workflow) {
+// A skill's text is a name, never a path: it becomes the folder of that name beside the workflow, and nothing else can
+// be reached by it (engine/skills.h), so the read roots have no say in it.
+Result<QString> normalisedPath(const InputSpec &spec, const QString &text, const RunOptions &options) {
+    if (spec.holdsSkill()) {
+        const Result<QString> folder = findSkill(skillHome(options.workflow, options.document), text);
+        if (!folder) {
+            Error error = folder.error();
+            error.input = spec.name;
+            return error;
+        }
+        return folder;
+    }
     if (spec.holdsInputFile())
-        return inputFilePath(text, workflow, spec.name);
+        return inputFilePath(text, options.workflow, spec.name);
     return expandHome(text.trimmed());
 }
 
@@ -1297,7 +1309,7 @@ private:
                 Value value = item.inputs.value(name);
                 // A path in a list is read as a path written there is: placed, checked against the roots and keyed by its content.
                 if (spec && isPathLiteral(*spec, value)) {
-                    const Result<QString> located = normalisedPath(*spec, value.text(), m_options.workflow);
+                    const Result<QString> located = normalisedPath(*spec, value.text(), m_options);
                     if (!located)
                         return fail(n, located.error());
                     value = Value(located.value());
@@ -1308,8 +1320,8 @@ private:
                         value = Value(readable.value());
                     }
                     item.inputs.insert(name, value);
-                    const QString hash = spec->holdsInputFile() ? m_env.hashes->hash(value.text()) : QString();
-                    itemParts.inputs.insert(name, hash.isEmpty() ? value.identity() : QJsonValue(QJsonObject{{"file", hash}}));
+                    const QJsonValue keyed = contentKey(*spec, value.text());
+                    itemParts.inputs.insert(name, keyed.isUndefined() ? value.identity() : keyed);
                 } else {
                     itemParts.inputs.insert(name, value.identity());
                 }
@@ -2720,7 +2732,7 @@ private:
             }
             const bool pathLiteral = isPathLiteral(*spec, value);
             if (pathLiteral) {
-                const Result<QString> located = normalisedPath(*spec, value.text(), m_options.workflow);
+                const Result<QString> located = normalisedPath(*spec, value.text(), m_options);
                 if (!located) {
                     resolved.problem = located.error();
                     return resolved;
@@ -2740,10 +2752,10 @@ private:
                 value = Value(readable.value());
                 n.inputs.insert(spec->name, value);
             }
-            if (pathLiteral && spec->holdsInputFile()) {
-                const QString hash = m_env.hashes->hash(value.text());
-                if (!hash.isEmpty()) {
-                    resolved.keyInputs.insert(spec->name, QJsonObject{{"file", hash}});
+            if (pathLiteral) {
+                const QJsonValue keyed = contentKey(*spec, value.text());
+                if (!keyed.isUndefined()) {
+                    resolved.keyInputs.insert(spec->name, keyed);
                     continue;
                 }
             }
@@ -2753,6 +2765,16 @@ private:
     }
 
     // --- starting ---
+
+    // What a path is keyed by instead of its text: a file's bytes, a skill folder's. Undefined: the path itself.
+    QJsonValue contentKey(const InputSpec &spec, const QString &path) const {
+        if (spec.holdsSkill()) {
+            const Result<Skill> skill = readSkill(path);
+            return skill ? QJsonValue(QJsonObject{{"skill", skillHash(*skill)}}) : QJsonValue(QJsonValue::Undefined);
+        }
+        const QString hash = spec.holdsInputFile() ? m_env.hashes->hash(path) : QString();
+        return hash.isEmpty() ? QJsonValue(QJsonValue::Undefined) : QJsonValue(QJsonObject{{"file", hash}});
+    }
 
     bool prefersResident(const NodeRun &n) const {
         if (!m_env.models)
@@ -4135,7 +4157,7 @@ GraphCheck checkUnusedNodes(const CompiledGraph &graph, const RunEnvironment &en
                 continue;
             // A path is read as a run reads it; one that cannot be placed (an unsaved workflow's relative file) is the run's to report.
             if (isPathLiteral(*spec, value)) {
-                const Result<QString> located = normalisedPath(*spec, value.text(), options.workflow);
+                const Result<QString> located = normalisedPath(*spec, value.text(), options);
                 if (!located)
                     continue;
                 value = Value(located.value());

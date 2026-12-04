@@ -23,6 +23,7 @@
 #include "engine/pack_loader.h"
 #include "engine/pack_manager.h"
 #include "engine/registry.h"
+#include "engine/skills.h"
 #include "engine/trust_store.h"
 #include "engine/zip_archive.h"
 
@@ -76,6 +77,15 @@ QString uniqueName(const QString &wanted, const QString &source, QHash<QString, 
     }
 }
 
+// Keys, tokens and settings live in hidden files and folders, and a stranger's app can name one: such a file is packed
+// only from the workflow's own folder.
+bool isHiddenElsewhere(const QString &path, const QString &workflowPath) {
+    const QString folder = canonicalPath(QFileInfo(workflowPath).absolutePath());
+    const bool beside = !folder.isEmpty() && path.startsWith(folder + QLatin1Char('/'));
+    const QString checked = beside ? path.mid(folder.size()) : path;
+    return checked.contains(QLatin1String("/."));
+}
+
 // Points every `file` input of `document` at `inputs/<name>` and lists the file to put there.
 // Only an image Fugue takes in (image_format.h: by its bytes, at most maxImageBytes) goes in, so
 // what is shared is what the person sees on the canvas, never another file a node names;
@@ -112,6 +122,12 @@ Errors bundleInputs(Document &document, const Registry &registry, const QString 
         }
         const std::optional<ImageFormat> format = sniffInputFile(file.read(128));
         const bool bound = anyFile.contains(node + QLatin1Char('.') + input);
+        if (!format && bound && isHiddenElsewhere(path, workflowPath)) {
+            warn(node, input,
+                 QStringLiteral("%1 is a hidden file or in a hidden folder, so it is not in the package.").arg(bare));
+            value = InputValue::literal(bare);
+            return;
+        }
         if ((!format && !bound) || info.size() > maxImageBytes) {
             warn(node, input,
                  info.size() > maxImageBytes
@@ -142,6 +158,41 @@ Errors bundleInputs(Document &document, const Registry &registry, const QString 
     return errors;
 }
 
+
+// The skills the workflow's nodes name, from its own skills folder (engine/skills.h), as `skills/<name>/`: no other
+// skill beside them, so a workflow saved among a person's skills takes only what it uses. One that cannot be read is
+// left out with a warning, and its node keeps the bare name.
+Errors bundleSkills(Document &document, const Registry &registry, const QString &workflowPath, const QString &id,
+                    QList<ZipEntry> &entries, QStringList *included) {
+    Errors errors;
+    const QString home = skillHome(workflowPath, document.extra);
+    document.extra.remove(QLatin1String(kSkillStoreKey)); // the package has its own folder
+    QSet<QString> packed;
+    forEachSkillLiteral(document, registry, [&](const QString &node, const QString &input, InputValue &value) {
+        const QString text = value.literal().toString().trimmed();
+        if (text.isEmpty() || packed.contains(text))
+            return;
+        const Result<QString> folder = findSkill(home, text);
+        const Result<Skill> skill = folder ? readSkill(*folder) : Result<Skill>(folder.errors());
+        if (!skill) {
+            Error warning = skill.error();
+            warning.severity = Error::Severity::Warning;
+            warning.message += QStringLiteral(" It is not in the package.");
+            warning.node = node;
+            warning.input = input;
+            errors << warning;
+            value = InputValue::literal(QFileInfo(text).fileName()); // a path never leaves this machine
+            return;
+        }
+        packed.insert(text);
+        for (const QList<SkillFile> *list : {&skill->files, &skill->notices})
+            for (const SkillFile &file : *list)
+                entries << ZipEntry{id + QStringLiteral("/skills/") + text + QLatin1Char('/') + file.path, file.bytes, {}};
+        if (included)
+            *included << QStringLiteral("skills/") + text;
+    });
+    return errors;
+}
 
 // --- app bundles (#394) ---
 
@@ -308,6 +359,7 @@ Errors writeSharePackage(const Document &document, const Registry &registry, con
     }
     errors << bundleInputs(packed, registry, request.workflowPath, id, entries, included,
                            request.app ? boundTargets(packed) : QSet<QString>());
+    errors << bundleSkills(packed, registry, request.workflowPath, id, entries, included);
     if (hasErrors(errors))
         return errors;
     packed.refreshRequirements(request.appVersion, &registry);

@@ -7,6 +7,7 @@
 #include "engine/image_format.h"
 #include "engine/paint_file.h"
 #include "engine/paths.h"
+#include "engine/skills.h"
 #include "engine/vips.h"
 
 #include <QBuffer>
@@ -307,7 +308,9 @@ Errors relocateInputs(Document &document, const Registry &registry, const QStrin
         return !folder.isEmpty() && path != folder && isInside(path, folder);
     };
 
-    // Find what to change before touching anything.
+    // Find what to change before touching anything. (`before` is taken first: a later copy would share the group maps
+    // the changes point into.)
+    const Document before = document;
     struct Change {
         Nodes *nodes;
         QString node, input;
@@ -352,8 +355,6 @@ Errors relocateInputs(Document &document, const Registry &registry, const QStrin
     scan(document.graph.nodes);
     for (auto group = document.groups.begin(); group != document.groups.end(); ++group)
         scan(group->nodes);
-    if (changes.isEmpty())
-        return {};
 
     for (const Change &change : std::as_const(changes)) {
         if (change.copy.isEmpty())
@@ -383,7 +384,18 @@ Errors relocateInputs(Document &document, const Registry &registry, const QStrin
     }
     for (const Change &change : std::as_const(changes))
         (*change.nodes)[change.node].inputs.insert(change.input, InputValue::literal(change.literal));
-    return {};
+    // The skills the nodes name travel too, into `skills` beside the new file (engine/skills.h). Into the same folder
+    // nothing moves.
+    Errors skills;
+    const QString skillsFrom = skillHome(from, document.extra);
+    const QString skillsTo = QFileInfo(to).absolutePath();
+    if (skillsFrom.isEmpty() || canonicalPath(skillsFrom) != canonicalPath(skillsTo))
+        skills = carrySkills(document, registry, skillsFrom, skillsTo);
+    if (hasErrors(skills))
+        document = before;
+    else
+        document.extra.remove(QLatin1String(kSkillStoreKey)); // a saved file has its own folder
+    return skills;
 }
 
 void makeInputsAbsolute(Document &document, const Registry &registry, const QString &from) {
@@ -480,7 +492,8 @@ Errors takeInputsFrom(Document &document, const Registry &registry, const QStrin
         else
             errors.append(stored.errors());
     });
-    if (errors.isEmpty())
+    errors << storeSkills(changed, registry, folder, roots);
+    if (!hasErrors(errors))
         document = changed;
     return errors;
 }

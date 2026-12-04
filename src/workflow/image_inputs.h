@@ -79,8 +79,9 @@ QStringList clipboardFiles(const QMimeData &data);
 // beside `to` under the same name and the literal becomes `inputs/<name>`, relative to the
 // workflow's folder; a full path into that folder becomes relative too. Any other relative
 // literal becomes the full path it named from `from`'s folder, as it would lead nowhere from a
-// new one. Copies, never moves: other workflows may use the file. The document is changed only
-// when every copy worked.
+// new one. Copies, never moves: other workflows may use the file. The skills its nodes name are
+// copied into `skills` beside `to` (engine/skills.h carrySkills); one that cannot be is a warning.
+// The document is changed only when there is no error.
 Errors relocateInputs(Document &document, const Registry &registry, const QString &from, const QString &to);
 
 // Makes every relative input-file literal the full path it names from `from`'s folder (a
@@ -95,8 +96,9 @@ Result<QString> storeMediaFile(const QString &path, const QString &folder, const
 
 // Takes into the inputs folder (storeImageFile) every image an input-file literal names, by
 // its full path, inside `folder` (a template's), and points the literal at the stored copy, so
-// the document no longer leans on that folder. The document is changed only when every image
-// was stored. With `anyFile` (an app bundle's folder, #394) a video, a song or another file is taken in the same way
+// the document no longer leans on that folder. The folder's skills are stored too (engine/skills.h
+// storeSkills; one that cannot be read is a warning). The document is changed only when there is
+// no error. With `anyFile` (an app bundle's folder, #394) a video, a song or another file is taken in the same way
 // (storeMediaFile); without it such a file stays where it is.
 Errors takeInputsFrom(Document &document, const Registry &registry, const QString &folder, bool anyFile = false);
 

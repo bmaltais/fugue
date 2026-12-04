@@ -12,7 +12,7 @@ namespace {
 // Whether group `id`'s exposed input `name` feeds, through its targets and nested groups, an input that holds a
 // file. `seen` holds the (group, input) pairs on the way, so a group that contains itself ends the walk.
 bool groupInputHoldsFile(const Document &document, const Registry &registry, const QString &id, const QString &name,
-                         QSet<QString> &seen) {
+                         bool (InputSpec::*holdsKind)() const, QSet<QString> &seen) {
     const GroupDefinition *definition = document.group(id);
     const QString key = id + QLatin1Char('\n') + name;
     if (!definition || seen.contains(key))
@@ -26,23 +26,22 @@ bool groupInputHoldsFile(const Document &document, const Registry &registry, con
             if (inner == definition->nodes.constEnd())
                 continue;
             if (document.groups.contains(inner->type)) {
-                if (groupInputHoldsFile(document, registry, inner->type, target.port, seen))
+                if (groupInputHoldsFile(document, registry, inner->type, target.port, holdsKind, seen))
                     return true;
                 continue;
             }
             const NodeType *type = registry.nodeTypeFor(inner->type, inner->version.major);
             const InputSpec *spec = type ? type->input(target.port) : nullptr;
-            if (spec && spec->holdsInputFile())
+            if (spec && (spec->*holdsKind)())
                 return true;
         }
     }
     return false;
 }
 
-} // namespace
+using Visit = std::function<void(const QString &node, const QString &input, InputValue &value)>;
 
-void forEachFileLiteral(Document &document, const Registry &registry,
-                        const std::function<void(const QString &node, const QString &input, InputValue &value)> &visit) {
+void forEachLiteral(Document &document, const Registry &registry, bool (InputSpec::*holdsKind)() const, const Visit &visit) {
     const auto scan = [&](Nodes &nodes) {
         for (auto it = nodes.begin(); it != nodes.end(); ++it) {
             const bool instance = document.groups.contains(it->type);
@@ -55,10 +54,10 @@ void forEachFileLiteral(Document &document, const Registry &registry,
                 bool holds = false;
                 if (instance) {
                     QSet<QString> seen;
-                    holds = groupInputHoldsFile(document, registry, it->type, in.key(), seen);
+                    holds = groupInputHoldsFile(document, registry, it->type, in.key(), holdsKind, seen);
                 } else {
                     const InputSpec *spec = type->input(in.key());
-                    holds = spec && spec->holdsInputFile();
+                    holds = spec && (spec->*holdsKind)();
                 }
                 if (holds)
                     visit(it.key(), in.key(), *in);
@@ -68,6 +67,16 @@ void forEachFileLiteral(Document &document, const Registry &registry,
     scan(document.graph.nodes);
     for (auto group = document.groups.begin(); group != document.groups.end(); ++group)
         scan(group->nodes);
+}
+
+} // namespace
+
+void forEachFileLiteral(Document &document, const Registry &registry, const Visit &visit) {
+    forEachLiteral(document, registry, &InputSpec::holdsInputFile, visit);
+}
+
+void forEachSkillLiteral(Document &document, const Registry &registry, const Visit &visit) {
+    forEachLiteral(document, registry, &InputSpec::holdsSkill, visit);
 }
 
 } // namespace fugue

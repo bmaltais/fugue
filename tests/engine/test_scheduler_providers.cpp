@@ -820,6 +820,32 @@ private slots:
         QCOMPARE(world.models.keys(), QStringList{"newest"});
     }
 
+    // An unsaved workflow made from a template has no folder of its own: the store its document names is (14.2). A `skill`
+    // input reaches the kernel as that folder, and as nothing when the document names no store.
+    void anUnsavedWorkflowsSkillIsReadFromTheStoreItsDocumentNames() {
+        World world;
+        world.type("fugue/read-skill",
+                   "'inputs': [{'name': 'skill', 'type': 'text', 'widget': 'skill'}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [](const NodeContext &context) -> Result<Values> { return Values{{"text", context.input("skill")}}; });
+        const QString skill = inputsDir() + "/skills-0123456789/skills/poster";
+        QVERIFY(QDir().mkpath(skill));
+        QFile file(skill + "/SKILL.md");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("---\nname: poster\ndescription: d\n---\n");
+        file.close();
+        const QJsonObject nodes{{"a", node("fugue/read-skill", {{"skill", "poster"}})},
+                                {"s", node("fugue/save", {{"value", from("a.text")}})}};
+        RunOptions options;
+        options.document = QJsonObject{{"skill_store", "0123456789"}};
+        const RunOutcome found = runGraph(world.graph(nodes), world.folder(), world.environment(), options);
+        QCOMPARE(found.status, RunStatus::Ok);
+        QCOMPARE(found.outputs.value("a").value("text").text(), QFileInfo(skill).canonicalFilePath());
+
+        const RunOutcome none = runGraph(world.graph(nodes), world.folder(), world.environment());
+        QCOMPARE(none.status, RunStatus::Failed);
+        QCOMPARE(none.errors.value(0).code, QString("skill_invalid"));
+    }
+
     // 8.10: a provider Fugue started (the helper) gives its memory back only by stopping, so
     // when the last model it was recorded holding is dropped, it is told to shut down.
     void droppingTheLastModelOfAProviderShutsItDown() {

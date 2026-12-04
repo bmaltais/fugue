@@ -316,6 +316,8 @@ public:
     // portable; the picker lists this root's canvases (the session's store, a project's own).
     // The rows: [{id, name, width, height, size, changed, changedText, head}], newest first.
     Q_INVOKABLE QVariantList canvases();
+    // The rows of a `skill` input's menu (engine/skills.h): {text, value, checked, note}.
+    Q_INVOKABLE QVariantList skills(const QString &node, const QString &input) const;
     // The row of one canvas of this root; empty when there is none by that id (the input then
     // shows it as missing, with the list still available).
     Q_INVOKABLE QVariantMap canvasRow(const QString &id);

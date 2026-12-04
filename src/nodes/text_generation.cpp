@@ -1,4 +1,4 @@
-// Text Generate, Enhance Prompt and Describe Image (spec 14.2): the text nodes, served by a provider's
+// Text Generate, Enhance Prompt, Describe Image and Prompt Skill (spec 14.2): the text nodes, served by a provider's
 // text.generate (8.1). The kernels only translate (node_kernel.h): inputs to a JobRequest,
 // and the JobResult's answer, cleaned, to outputs with the values actually used (3.3).
 
@@ -15,6 +15,7 @@
 
 #include "engine/media.h"
 #include "engine/prompt_templates.h"
+#include "engine/skills.h"
 #include "engine/vips.h"
 
 namespace fugue::nodes {
@@ -119,8 +120,22 @@ QString barePrompt(QString text) {
 
 // Which node a TextKernel serves. Enhance Prompt and Describe Image share everything but the
 // templates they read (a family each) and where the words come from: the person's idea, or the
-// picture with a fixed question.
-enum class TextMode { Generate, Enhance, Describe };
+// picture with a fixed question. Prompt Skill's instructions are a skill folder, and it takes several pictures.
+enum class TextMode { Generate, Enhance, Describe, Skill };
+
+// What goes ahead of a skill's files in the system prompt.
+const QString kSkillPreamble = QStringLiteral(
+    "You write one finished prompt by following the skill below: its SKILL.md, then its reference files, each under its "
+    "own name. All of them are here; you cannot open other files or run anything. Pictures sent with the request are "
+    "labelled Picture 1, Picture 2 and so on, in order. Answer with the finished prompt alone: no preamble, no "
+    "explanation, no code fence.");
+
+QString skillSystem(const Skill &skill) {
+    QString system = kSkillPreamble;
+    for (const SkillFile &file : skill.files)
+        system += QStringLiteral("\n\n===== %1 =====\n\n").arg(file.path) + QString::fromUtf8(file.bytes).trimmed();
+    return system;
+}
 
 // What Describe Image asks about the picture; the template (its system prompt) says how to answer.
 const QString kDescribeQuestion = QStringLiteral("Describe this picture.");
@@ -131,7 +146,8 @@ QStringList familiesOf(TextMode mode) {
 
 class TextKernel : public ProviderKernel {
 public:
-    explicit TextKernel(TextMode mode) : m_mode(mode), m_enhance(mode != TextMode::Generate) {}
+    explicit TextKernel(TextMode mode)
+        : m_mode(mode), m_templated(mode == TextMode::Enhance || mode == TextMode::Describe), m_bare(mode != TextMode::Generate) {}
 
     // No properties: whether the model takes an image is checked in request(), because a model
     // of this machine does not say (omarchy provider) and must still be asked.
@@ -145,7 +161,7 @@ public:
     // The template's instructions decide Enhance Prompt's answer and are read from files, so they are
     // part of the key: editing a template (or the person's file replacing one) is a new result.
     QString keyExtra(const Values &inputs) const override {
-        if (!m_enhance)
+        if (!m_templated)
             return {};
         const QString style = inputs.value(QStringLiteral("style")).text();
         const PromptTemplates templates = PromptTemplates::load();
@@ -155,15 +171,28 @@ public:
         return QString::fromLatin1(QCryptographicHash::hash(systemPrompt(*chosen, {}).toUtf8(), QCryptographicHash::Sha256).toHex());
     }
 
+    // A skill that cannot be read shows on the node before a run.
+    Errors check(const NodeContext &context) const override {
+        if (m_mode != TextMode::Skill || !context.inputs.contains(QStringLiteral("skill")))
+            return {};
+        const Result<Skill> skill = skillOf(context);
+        return skill ? Errors() : skill.errors();
+    }
+
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         JobRequest request;
         request.capability = kTextGenerate;
         request.model = selection.model.handle;
         QJsonObject &params = request.params;
-        params.insert(QStringLiteral("prompt"),
-                      m_mode == TextMode::Describe ? kDescribeQuestion : context.input(QStringLiteral("prompt")).text());
+        const QString words = m_mode == TextMode::Skill ? QStringLiteral("description") : QStringLiteral("prompt");
+        params.insert(QStringLiteral("prompt"), m_mode == TextMode::Describe ? kDescribeQuestion : context.input(words).text());
         QString system;
-        if (m_enhance) {
+        if (m_mode == TextMode::Skill) {
+            const Result<Skill> skill = skillOf(context);
+            if (!skill)
+                return skill.errors();
+            system = skillSystem(skill.value());
+        } else if (m_templated) {
             const Result<QString> made = enhanceSystem(context);
             if (!made)
                 return made.errors();
@@ -180,7 +209,7 @@ public:
         }
         // Enhance Prompt never thinks: Qwen3.5 2B on the DGX spent its whole default answer
         // (4096 tokens) reasoning about a fox and wrote nothing; without it, 41 tokens.
-        params.insert(QStringLiteral("thinking"), !m_enhance && context.input(QStringLiteral("thinking")).json().toBool());
+        params.insert(QStringLiteral("thinking"), !m_templated && context.input(QStringLiteral("thinking")).json().toBool());
 
         const int longest = selection.model.limits.value(QStringLiteral("max_tokens")).toInt(0);
         if (longest > 0 && params.value(QStringLiteral("max_tokens")).toInt(0) > longest)
@@ -191,17 +220,25 @@ public:
                                       .arg(params.value(QStringLiteral("max_tokens")).toInt()),
                                   QStringLiteral("Ask for a shorter answer, or leave it unset."));
 
-        if (m_mode != TextMode::Enhance && context.inputs.contains(QStringLiteral("image"))) {
-            const QJsonValue accepted = selection.model.properties.value(QStringLiteral("input"));
-            if (accepted.isArray() && !accepted.toArray().contains(QStringLiteral("image")))
-                return makeInputError(QStringLiteral("capability_unavailable"), QStringLiteral("image"),
-                                      QStringLiteral("%1 does not take images.").arg(modelName(selection)),
-                                      QStringLiteral("Pick a model that reads images, or remove the image."));
-            if (!initVips())
-                return vipsUnavailable();
+        const bool one = (m_mode == TextMode::Generate || m_mode == TextMode::Describe) && context.inputs.contains(QStringLiteral("image"));
+        const QList<Value> several = m_mode == TextMode::Skill ? itemsOf(context.input(QStringLiteral("pictures"))) : QList<Value>();
+        if (!one && several.isEmpty())
+            return request;
+        const QString input = one ? QStringLiteral("image") : QStringLiteral("pictures");
+        const QJsonValue accepted = selection.model.properties.value(QStringLiteral("input"));
+        if (accepted.isArray() && !accepted.toArray().contains(QStringLiteral("image")))
+            return makeInputError(QStringLiteral("capability_unavailable"), input,
+                                  QStringLiteral("%1 does not take images.").arg(modelName(selection)),
+                                  one ? QStringLiteral("Pick a model that reads images, or remove the image.")
+                                      : QStringLiteral("Pick a model that reads images, or remove the pictures."));
+        if (!initVips())
+            return vipsUnavailable();
+        QJsonArray images;
+        for (const Value &picture : one ? QList<Value>{context.input(input)} : several) {
+            const QString name = one ? QStringLiteral("image.png") : QStringLiteral("picture-%1.png").arg(images.size() + 1);
             Result<QJsonObject> image = QJsonObject();
             try {
-                image = fitted(context.input(QStringLiteral("image")).media(), QDir(context.workDir).filePath("image.png"));
+                image = fitted(picture.media(), QDir(context.workDir).filePath(name));
             } catch (const vips::VError &error) {
                 Error unreadable = vipsError(error, QStringLiteral("media_unreadable"));
                 unreadable.message = QStringLiteral("Cannot prepare the image: %1").arg(unreadable.message);
@@ -209,14 +246,19 @@ public:
             }
             if (!image)
                 return image.errors();
-            request.inputs.insert(QStringLiteral("image"), image.value());
+            images.append(image.value());
         }
+        // `image` is one picture, sent as it always was; `images` are several, which the provider labels in order (8.1).
+        if (one)
+            request.inputs.insert(QStringLiteral("image"), images.first());
+        else
+            request.inputs.insert(QStringLiteral("images"), images);
         return request;
     }
 
     Result<Values> outputs(const NodeContext &context, const Selection &selection, const JobResult &result) override {
         QString text = withoutReasoning(result.outputs.value(QStringLiteral("text")).toString());
-        if (m_enhance)
+        if (m_bare)
             text = barePrompt(text);
         if (text.isEmpty())
             return makeError(QStringLiteral("node_failed"), QStringLiteral("%1 gave an empty answer.").arg(modelName(selection)),
@@ -237,7 +279,7 @@ public:
         const bool plain = seen.size() >= needed && std::all_of(seen.cend() - needed, seen.cend(), [](double thought) { return thought == 0; });
         const bool thinks = !seen.isEmpty() && seen.last() != 0;
         Writing shown = shownSoFar(status.text, !status.reasoned && !plain, thinks || named ? QStringLiteral("thinking") : QStringLiteral("writing"));
-        if (m_enhance)
+        if (m_bare)
             shown.text = withoutLabelSoFar(shown.text);
         return shown;
     }
@@ -256,6 +298,22 @@ public:
     }
 
 private:
+    static QList<Value> itemsOf(const Value &value) {
+        if (value.isList())
+            return value.items();
+        return value.isEmpty() ? QList<Value>() : QList<Value>{value};
+    }
+
+    static Result<Skill> skillOf(const NodeContext &context) {
+        Result<Skill> skill = readSkill(context.input(QStringLiteral("skill")).text());
+        if (!skill) {
+            Error error = skill.error();
+            error.input = QStringLiteral("skill");
+            return error;
+        }
+        return skill;
+    }
+
     // The instructions of the chosen template (data: engine/prompt_templates.h, src/prompts) and
     // the options. ComfyUI's enhancer nodes report a chatty answer ("Here is your prompt: ..."), so
     // every template asks for the prompt alone, and outputs() strips what slips through.
@@ -307,7 +365,8 @@ private:
     static QString modelName(const Selection &selection) { return selection.model.handle.value("name").toString(); }
 
     const TextMode m_mode;
-    const bool m_enhance; // reads a prompt template (Enhance Prompt, Describe Image)
+    const bool m_templated; // reads a prompt template (Enhance Prompt, Describe Image)
+    const bool m_bare;      // the answer is a bare prompt: no label, fence or quotes around it
 };
 
 } // namespace
@@ -316,6 +375,7 @@ void addTextGenerationKernels(Kernels &kernels) {
     kernels.add(QStringLiteral("fugue/text-generate"), std::make_shared<TextKernel>(TextMode::Generate));
     kernels.add(QStringLiteral("fugue/enhance-prompt"), std::make_shared<TextKernel>(TextMode::Enhance));
     kernels.add(QStringLiteral("fugue/describe-image"), std::make_shared<TextKernel>(TextMode::Describe));
+    kernels.add(QStringLiteral("fugue/prompt-skill"), std::make_shared<TextKernel>(TextMode::Skill));
 }
 
 } // namespace fugue::nodes

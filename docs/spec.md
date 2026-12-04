@@ -1423,6 +1423,7 @@ Widgets come from a fixed set. No pack ships UI code in v0.1, so every node look
 | `choice` | text with `choices` | Default when `choices` is present. |
 | `file`, `folder` | text | Opens the portal picker (`FilePicker`; Qt's own dialog when there is no portal). The value is a path. |
 | `color` | text | Value is `#rrggbb` or `#rrggbbaa`. |
+| `skill` | text | A skill ([14.2](#142-m4-the-rest-of-v01), Prompt Skill): the value is the folder's name, never a path, and means `skills/<name>` of the workflow's own folder. A drop-down of the skills there, shown by name with the description; the App view's form shows the same list. Keyed by what the folder holds, not by its name. |
 | `mask` | text | A painted mask: the value is the path of an 8-bit gray PNG in the inputs folder, empty for none. The face shows it over the picture of the input named in `over` and opens the mask editor ([14.4](#144-masking-and-inpainting-167)). |
 | `paint` | text | A painted canvas (#181): the value is the path of an OpenRaster `.ora` file in the inputs folder, empty for none; `over` names the picture input it is painted over. The mask widget's twin: it holds an input file, so a save copies it, a package carries it and its bytes key the cache ([14.4](#144-masking-and-inpainting-167)). Its row opens the paint window (the mask editor's frame with a layers panel and a color swatch: [14.4](#144-masking-and-inpainting-167)); the row reads "Painted" or "None" and the node's picture slot shows the result. |
 | `canvas` | text | A canvas of this root (#211): the value is its id, as for a `line`, so a workflow stays portable. The input is a drop-down of **Active canvas** (first; the empty value, #246) and the root's canvases (name, size, time of the last change; [14.5](#145-the-canvas-revision-store-206-208)) followed by **New canvas…** (the New canvas dialog, [14.5](#145-the-canvas-revision-store-206-208)) **Import picture…** and, on a node that also has a rectangle (Canvas Region), **Pick region…**, which opens the region picker ([14.5](#145-the-canvas-revision-store-206-208)); an id this root has none of is shown as missing, with the list still there. A canvas belongs to the store it was made in (the Default's, or a project's own). It holds no input file, so a package carries the id only. |
@@ -1956,7 +1957,7 @@ does not support and must report the values it actually used.
 | --- | --- | --- |
 | `image.generate` | `prompt`, `negative_prompt`, `width`, `height`, `steps`, `guidance`, `seed`, `image` (start image), `strength`, `mask` (an input with `image`: an 8-bit gray PNG of its size, white redrawn; only to a provider whose `inputs` property lists `mask`, [14.4](#144-masking-and-inpainting-167)), `model` | `image`; used: `seed`, `width`, `height`, `steps`, `model`, `engine` |
 | `image.edit` | `prompt` (the instruction), `images` (references), `width`, `height`, `steps`, `guidance`, `seed`, `model` | same |
-| `text.generate` | `prompt`, `system` (optional), `image` (optional, an input), `seed`, `max_tokens`, `temperature`, `thinking` (optional boolean), `model` | `text` (the answer, reasoning left out); used: `seed`, `model`, `engine` |
+| `text.generate` | `prompt`, `system` (optional), `image` (optional, an input) or `images` (several, in order: a chat provider sends each after the words "Picture N:", then the prompt; `image` alone is sent after the prompt, as before), `seed`, `max_tokens`, `temperature`, `thinking` (optional boolean), `model` | `text` (the answer, reasoning left out); used: `seed`, `model`, `engine` |
 
 | `image.upscale` | `model_path` (in `context`: the upscale model's file, or for a paired host a handle `{name, sha256, size}`), `tile_size` (pixels per tile side, tiles overlap by a quarter; an image no bigger than one is done whole), `image` (an input: an 8-bit RGB PNG), or `frames` (an input: a folder of PNGs, a video's chunk, #138) | `image` (the size times the model's scale), or `frames` (a folder `frames-out/` of the same names); `scale` |
 | `image.restore` | `model_path`, `vae_path` (in `context`: the SeedVR2 checkpoint, which must carry its own `positive_conditioning`, and its VAE; each a path or for a paired host a handle), `tile_size` (a whole number of pixels, 64 to 16384, default 512), `overlap` (whole pixels two tiles share, default 64, at most half the tile), `seed`, `image` (an input: an 8-bit RGB PNG, the picture at the size the result should have, each side at least 16 and at most 16.8 MP) | `image` (the same size) |
@@ -4376,8 +4377,8 @@ Ready-to-run workflows, listed by File > Templates… (`file.templates`) and `fu
 list`, and copied out by opening one or by `fugue workflow new <file> --template <id>` (#83).
 
 - A template is a folder: `template.json` (title, description, category, tags, and optionally `source`), `workflow.fugue`,
-  a preview (`preview.webp`, `.png` or `.jpg`) and `inputs/`, the sample pictures its Load Image
-  nodes name as `inputs/<name>`. A root of templates may hold `categories.json`, the order and
+  a preview (`preview.webp`, `.png` or `.jpg`), `inputs/`, the sample pictures its Load Image
+  nodes name as `inputs/<name>`, and `skills/`, the skills its Prompt Skill nodes name by folder name ([14.2](#142-m4-the-rest-of-v01)). A root of templates may hold `categories.json`, the order and
   titles of its categories. Nothing indexes the templates: a root's folders are its templates.
 - A template may have a **moving preview** (docs/canvas-look.md 20.19): `template.json`'s `preview` names a file of the folder, a still
   (`preview.webp`, `.png`, `.jpg`) or a WebM (`"preview": "preview.webm"`, VP9, no audio, a loop of 3 to 4 seconds, 640 by 640,
@@ -6028,7 +6029,7 @@ Codes in v0.1:
 
 | Area | Codes |
 | --- | --- |
-| Files | `file_not_found`, `invalid_json`, `invalid_document`, `unsupported_format_version`, `permission_denied`, `media_unreadable`, `download_failed` (no source, a source or name Fugue does not take, an error status, a break it gave up on, no room, a file at the name), `download_mismatch` (the file is not the handle's, by hash or size; deleted) |
+| Files | `skill_invalid` (a `skill` value that is not a name, a skill that is not there or cannot be read as one, or a link that leads out of the skill or of the workflow's folder, 14.2), `file_not_found`, `invalid_json`, `invalid_document`, `unsupported_format_version`, `permission_denied`, `media_unreadable`, `download_failed` (no source, a source or name Fugue does not take, an error status, a break it gave up on, no room, a file at the name), `download_mismatch` (the file is not the handle's, by hash or size; deleted) |
 | Graph | `unknown_node_type`, `node_version_mismatch`, `node_newer_major` (a warning), `unknown_input`, `missing_input`, `unknown_link_source`, `unknown_output`, `type_mismatch`, `value_out_of_range`, `value_not_in_choices`, `cycle`, `group_recursion`, `unknown_provider` |
 | Warnings | `not_part_of_output`, `model_missing` (an error when a run reaches the node, 8.5), `model_mismatch` (a text encoder, VAE or LoRA that does not fit its diffusion model, by the files' headers, #85, #86; an error when a run reaches a stage), `model_unsupported` (a model file in a format the helper cannot load, such as ComfyUI's mixed quantization; likewise), `frozen_result_missing`, `pack_update_available`, `workflow_not_embedded`, `node_bad_preview`, `model_unverified_on_host`, `model_other_size_on_host` and `model_hash_differs` (a host's file read by its name, 8.7 "Files by name", #814), `reference_not_linked` (Text Encode's prompt names a Picture N with fewer than N references linked, 12.6), `input_ignored` (Text Encode: Reference size or Edit format set for Ming-Image, which uses neither) |
 | Trust | `pack_untrusted`, `needs_confirmation`, `consent_needed` (a run would send data to an off-machine provider instance the person has not allowed, 8.2, #404; `fugue run --allow-remote <instance>` allows it for that run), `budget_exceeded` (a run would take a paid service past its monthly budget, 8.10, #403; `--over-budget <instance>` allows it for that run), `budget_unpriced` (a node of a service that has a monthly budget cannot be priced, so it cannot be kept to it; the same flag), `budget_near` (a warning: the run takes a service to 80% of its monthly budget or more) |
@@ -6197,6 +6198,37 @@ once and stops on close). Zoomed out, the slot is the label ("Video · 0:04") as
   model, seed; outputs the prompt as `text`, with `seed` and `model`), both on `text.generate`
   (8.1, 8.7). The templates `enhance-prompt` (Generate Image, any model) and
   `z-image-turbo-enhance` (the component nodes) are ready to open (11.10).
+- Prompt Skill (`fugue/prompt-skill` 1.0.0): `skill` (widget `skill`), `description`, `pictures` (a list, optional,
+  "Picture %1"), `model`, `seed`, and in Advanced the longest answer, temperature and thinking (off); outputs `text`,
+  `seed`, `model`; capability `text.generate`. It writes a finished prompt: the system prompt is a short preamble (follow
+  the skill, answer with the prompt alone) and then every file the skill has, each under its name; the user's text is the
+  description; the pictures go as `images`, in order, each fitted as Text Generate's one picture is and labelled
+  "Picture N:" ([8.1](#81-capabilities)). A model that says it takes no images is refused when a picture is linked
+  (`capability_unavailable` on `pictures`). The answer is cleaned and streamed as Enhance Prompt's.
+  - **A skill** is a folder `skills/<name>/` holding `SKILL.md`, with a frontmatter `name` and `description`, and an
+    optional `references/` folder of text files. Only `SKILL.md` and `references/` are read, as UTF-8 text, at most
+    128 KB and 32 files together; nothing in a skill is run, and a model is given no tool to open more. Top-level
+    `LICENSE*` and `NOTICE*` files travel with the skill and are not sent.
+  - **Where a skill may be.** A workflow, and the folder around it, may be a stranger's, so the `skill` input holds a
+    folder name (no separator, no `~`, no leading dot) and means `skills/<name>` directly inside the workflow's own
+    folder, or the template's. `skills`, the skill's folder and each file in it must resolve inside that folder (and the
+    files inside the skill's); a link that leads out is refused. This one rule is applied wherever a skill is run,
+    listed, copied or packed, whether the value was typed, linked or exposed by a group or an app. Refused as
+    `skill_invalid`, on the node before a run too: all of the above, a linked folder inside a skill, a file that is not
+    text, over the limits, and no frontmatter. The file roots ([13.6](#136-safety)) have no part in it: `skills` adds
+    no read root, and no root widens what a skill name can reach.
+  - **An unsaved workflow's folder.** Opening a template or a package copies all its skills to
+    `skills-<hash>/skills/` in the inputs folder, the hash of what they hold, and records the hash in the workflow's
+    top-level `skill_store` key. An unsaved workflow's own folder is that one; without the key it has none, and its
+    skills are `skill_invalid` until it is saved. A saved file ignores the key, and Save and export remove it.
+  - **It travels with the workflow** as the skills its nodes name, and no others: Save, Save As and
+    `fugue workflow new --template` copy them to `skills/` beside the file (a different skill already there under a name
+    keeps it, the copy takes `-2` and the node follows), and an export packs them and lists them (11.5, 11.9). One that
+    cannot be read, or a `skills` there that links out of the folder, is a warning: the workflow is written without it.
+    The feed, Get ready and Duplicate take the template folder whole. What a skill holds is part of the node's cache
+    key.
+  - **Editing the prompt before an image is made** uses the nodes there are: a [Pause](#910-waiting-for-a-person-pause-and-choose-images-784)
+    after it, and an If/Else Switch with a Text node for a prompt typed by hand.
 - Shipped (#140): Enhance Prompt's Style is a list of prompt templates, data and not code
   (`src/prompts/*.json`, compiled in; the person's own, and replacements, are files in
   `~/.local/share/fugue/prompts/*.json`, read after Fugue's, a template of the same `id` replacing it,

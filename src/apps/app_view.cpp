@@ -28,6 +28,7 @@
 #include "engine/paths.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
+#include "engine/skills.h"
 #include "workflow/image_inputs.h"
 #include "workflow/model_downloads.h"
 #include "run/run_service.h"
@@ -376,6 +377,14 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
         value = QJsonValue(value.toBool());
     } else if (kind == QLatin1String("seed") && !app::isNumber(value)) {
         value = QJsonValue::Undefined; // a seed shows a number, or none while it is Random
+    }
+    // A skill is chosen from the ones beside the workflow (engine/skills.h), shown by name.
+    if (described.spec && described.spec->holdsSkill()) {
+        QVariantList choices;
+        for (const SkillChoice &skill : skillChoices(skillHome(m_file, m_document.extra)))
+            choices << QVariantMap{{"value", skill.name}, {"text", skill.name}};
+        field.insert("kind", QStringLiteral("choice"));
+        field.insert("choices", choices);
     }
     field.insert("value", value.isUndefined() ? QVariant() : value.toVariant());
     return field;

@@ -26,6 +26,8 @@
 #include "apps/app_view_destination.h"
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
+#include "canvas/widget_edit.h"
+#include "engine/skills.h"
 #include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/file_hashes.h"
@@ -893,6 +895,65 @@ private slots:
         QCOMPARE(readFile(out.filePath("inputs/cat-2.png")), png());
         const Document third = Document::loadFile(out.filePath("third.fugue")).value();
         QCOMPARE(third.graph.nodes.value("load").inputs.value("file").literal().toString(), QString("inputs/cat-2.png"));
+    }
+
+    void copyWritesTheSkillsTheWorkflowNamesBesideIt() {
+        Fixture f;
+        makeTemplate(f.bundled.filePath("idea"), {{"title", "Idea"}},
+                     workflow({{"w", node("fugue/prompt-skill", {{"skill", "poster"}, {"description", "x"}})}}));
+        writeFile(f.bundled.filePath("idea/skills/poster/SKILL.md"), "---\nname: poster\ndescription: d\n---\n");
+        writeFile(f.bundled.filePath("idea/skills/other/SKILL.md"), "---\nname: other\ndescription: d\n---\n");
+        QVERIFY(f.library().problems().isEmpty());
+        QTemporaryDir out;
+        QVERIFY(f.library().copyTo(*f.library().find("idea"), out.filePath("mine.fugue")).isEmpty());
+        QVERIFY(QFile::exists(out.filePath("skills/poster/SKILL.md")));
+        QVERIFY(!QFileInfo::exists(out.filePath("skills/other")));
+        QCOMPARE(Document::loadFile(out.filePath("mine.fugue")).value().graph.nodes.value("w").inputs.value("skill").literal().toString(),
+                 QString("poster"));
+
+        // A skill that cannot be read is said, and the workflow is written all the same.
+        writeFile(f.bundled.filePath("idea/skills/poster/SKILL.md"), "no frontmatter");
+        QCOMPARE(f.library().problems().value(0).code, QString("skill_invalid"));
+        const Errors errors = f.library().copyTo(*f.library().find("idea"), out.filePath("again.fugue"));
+        QVERIFY(!hasErrors(errors));
+        QCOMPARE(errors.value(0).code, QString("skill_invalid"));
+        QVERIFY(QFile::exists(out.filePath("again.fugue")));
+    }
+
+    // The window keeps what an unsaved tab needs to find its template's skills: the chooser lists them, a copy of the tab
+    // and an export still have them, and Save puts the named one beside the file.
+    void anUnsavedTemplateTabFindsItsSkillsAndSavesTheNamedOne() {
+        Fixture f;
+        nodes::addBuiltinNodeTypes(f.registry);
+        makeTemplate(f.bundled.filePath("idea"), {{"title", "Idea"}},
+                     workflow({{"w", node("fugue/prompt-skill", {{"skill", "poster"}, {"description", "x"}})}}));
+        for (const char *name : {"poster", "other"})
+            writeFile(f.bundled.filePath(QStringLiteral("idea/skills/%1/SKILL.md").arg(name)),
+                      QStringLiteral("---\nname: %1\ndescription: d\n---\n").arg(name).toUtf8());
+        CanvasModel canvas(&f.registry);
+        CommandRegistry commands;
+        QTemporaryDir state, out;
+        WorkflowLocations locations;
+        locations.recoveryDir = state.filePath("recovery");
+        locations.trustPath = state.filePath("trust.json");
+        locations.templateRoots = {{f.bundled.path(), false}};
+        Workflows workflows(&canvas, &f.registry, &commands, locations);
+        const auto offered = [&canvas] {
+            QStringList names;
+            for (const QVariant &row : canvas.widgets()->skills("w", "skill"))
+                names << row.toMap().value("value").toString();
+            return names;
+        };
+        QVERIFY2(workflows.openTemplateById("idea"), qPrintable(workflows.notice()));
+        QCOMPARE(offered(), (QStringList{"other", "poster"}));
+        workflows.duplicateTab(workflows.current());
+        QCOMPARE(offered(), (QStringList{"other", "poster"}));
+        const QString zip = out.filePath("idea.fuguepack");
+        QVERIFY2(workflows.exportShare(zip, {}), qPrintable(workflows.notice()));
+        QVERIFY2(workflows.notice().contains("skills/poster"), qPrintable(workflows.notice()));
+        QVERIFY2(workflows.saveAs(out.filePath("mine.fugue")), qPrintable(workflows.notice()));
+        QCOMPARE(offered(), QStringList{"poster"});
+        QVERIFY(!Document::loadFile(out.filePath("mine.fugue")).value().extra.contains(kSkillStoreKey));
     }
 
     // The preview of a folder (11.10): template.json's `preview` may name a WebM, `poster` its still; without the keys the stills are
