@@ -157,9 +157,10 @@ QVariantList graph() {
         // Select: all, none, invert (Blender's), and the jump along a link, which selects the node at its other end.
         submenu(QT_TRANSLATE_NOOP("Menu", "&Select"),
                 {command("edit.select-all"), command("edit.select-none"), command("edit.select-invert"), separator(),
-                 command("port.jump"), command("port.back"), separator(), command("note.next"), command("note.previous")}),
+                 command("port.jump"), command("port.back"), separator(), command("note.next"), command("note.previous"), separator(),
+                 command("control-panel.next"), command("control-panel.previous")}),
         // Add: the search, and the library to browse.
-        submenu(QT_TRANSLATE_NOOP("Menu", "&Add"), {command("node.search"), command("note.add"), separator(), command("panel.nodes")}),
+        submenu(QT_TRANSLATE_NOOP("Menu", "&Add"), {command("node.search"), command("note.add"), command("control-panel.add"), separator(), command("panel.nodes")}),
         // Node, in the order of the node's context menu (node()): names, the toggles, pictures, colors, layout, image rows,
         // clone, frame and groups, version and where it runs, and Delete alone at the end.
         submenu(QT_TRANSLATE_NOOP("Menu", "&Node"),
@@ -255,7 +256,7 @@ QVariantList tab() {
 
 // Right-click on empty canvas: what adds to it, then the view.
 QVariantList canvas() {
-    return {command("node.search"), command("note.add"), command("edit.paste"), command("edit.paste-connected"), separator(),
+    return {command("node.search"), command("note.add"), command("control-panel.add"), command("edit.paste"), command("edit.paste-connected"), separator(),
             command("edit.select-all"), command("view.fit"), command("view.toggle-links"), ifOn("port.back"),
             barsMenu(), separator(),
             command("frame.make"), command("group.make"), ifOn("group.leave"), ifOn("group.interface"),
@@ -284,6 +285,16 @@ QVariantList appCorner(bool hasApp) {
     return {command(hasApp ? "app.edit" : "app.make"), command("file.export-share"), command("app.open-own-window")};
 }
 
+// Right-click on a control panel (spec 4.5.2), or its header's menu button. The view makes the section rows a submenu per section
+// when the menu was not opened on one (ContextMenu.qml).
+QVariantList controlPanel() {
+    return {command("control-panel.rename"), command("control-panel.add-section"), ifOn("control-panel.rename-section"), separator(),
+            ifOn("control-panel.delete-section"), danger("control-panel.delete")};
+}
+
+// The one row an "Add to panel" submenu is made of, once per panel and section (ContextMenu.qml).
+QVariantList controlPanelInput() { return {command("control-panel.add-input")}; }
+
 // Right-click on a note (spec 4.5): it is selected first, so each command acts on it.
 QVariantList note() {
     return {command("node.edit-text"), separator(), command("edit.delete")};
@@ -307,7 +318,8 @@ QStringList names() {
     return {QStringLiteral("bar"), QStringLiteral("graph"), QStringLiteral("canvas"), QStringLiteral("node"), QStringLiteral("frame"), QStringLiteral("note"),
             QStringLiteral("canvas+link"), QStringLiteral("frame+link"),
             QStringLiteral("tab"), QStringLiteral("colors"), QStringLiteral("run"), QStringLiteral("canvas-view"),
-            QStringLiteral("app-corner"), QStringLiteral("app-corner-edit")};
+            QStringLiteral("app-corner"), QStringLiteral("app-corner-edit"),
+            QStringLiteral("control-panel"), QStringLiteral("control-panel-input")};
 }
 
 QVariantList tree(const QString &name) {
@@ -323,6 +335,10 @@ QVariantList tree(const QString &name) {
         return frame();
     if (name == QLatin1String("note"))
         return note();
+    if (name == QLatin1String("control-panel"))
+        return controlPanel();
+    if (name == QLatin1String("control-panel-input"))
+        return controlPanelInput();
     if (name == QLatin1String("canvas+link"))
         return link() + canvas();
     if (name == QLatin1String("frame+link"))

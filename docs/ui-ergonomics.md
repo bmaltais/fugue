@@ -118,6 +118,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 Control panels on the canvas (slice 2: the box and its live inputs; owner asked for the panel; the details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `src/canvas/ControlPanel.qml`, `ControlPanelItem.qml`, `FugueCanvas.qml` (the panel layer and its hit tests), `src/menu/ContextMenu.qml` (Add to panel, the panel's menu), `menus.cpp`, `menu_commands.cpp` (`control-panel.*`).
+- Old: panels were in the file and the model only.
+- New: a titled box drawn above wires and nodes, sections as columns, each item the node's own widget (the Compact well, whatever the node style) under "node · input". Made from the canvas menu, filled from an input row's menu, moved by its header. Blender's counterpart is a node group's panel in the sidebar; Fugue's gathers inputs of any nodes and sits on the graph (one up: no group is needed, and a linked or broken input says so).
+- Why: building a workflow means going back and forth between the same few settings across the graph.
+- Rules met: Floor (header button, jump, remove and every well 24px; the title and header are 32px), Primary (none added), Destructive (Remove from panel is 8px from Go to the node and undoable; Delete panel is red, in its own chunk with Delete section; it ends the menu as the note's Delete does), Gaps (a label sits against its well, items 8px apart, columns 24px with a hairline), Calm at rest (the two item buttons show on hover or keyboard focus), Keys (F6, Shift+F6; inside, Tab, Enter, Space, arrows, Alt+Down, Delete, Menu, Escape), Keyboard (every control and menu is reached without the pointer; the 2px accent ring is for the keys only), Posture (the canvas stays sovereign: the panel is only as big as what it holds), Right-to-left (not mirrored, as node faces and Frames are not; its menus mirror).
+- Taken without the owner (each to confirm): panels are above the nodes, not only the wires, so a control is never under a node (medium-high); the wheel over a panel is swallowed, zoom included (medium); a toggle's switch sits on its label's line (medium); labels read "Add control panel" in sentence case (high); a new panel from Add to panel lands right of the node (medium); Fit does not count panels, as it does not count notes (medium).
+
 ### 2026-12-04 Load Image: the card keeps the whole picture, the part cut away dimmed (owner's request; the rest decided by the agent, the owner's to overturn)
 
 - Control: none new. The picture slot of a cropping Load Image is the whole file with the outside of the crop dimmed, as Crop's face dims it, before and after a run.

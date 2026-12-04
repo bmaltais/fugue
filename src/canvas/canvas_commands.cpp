@@ -81,6 +81,36 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("view.toggle-links", [model] { model->setLinksHidden(!model->linksHidden()); });
     commands.setHandler("link.tag", [model, &commands] { model->toggleTag(commands.target()); }); // a context menu on a link names it
     commands.setHandler("view.toggle-tagged", [model] { model->setShowTagged(!model->showTagged()); });
+    // Control panels (spec 4.5.2): a menu's target names the panel and the section; where a new one lands and which title is typed
+    // into are the view's.
+    commands.setHandler("control-panel.add", [model, &commands] { emit model->panelAddRequested(commands.target()); });
+    commands.setHandler("control-panel.next", [model] { emit model->panelStepRequested(1); });
+    commands.setHandler("control-panel.previous", [model] { emit model->panelStepRequested(-1); });
+    // `value` is the row picked: {input, panel, section}; no panel: a new one right of the node.
+    commands.setHandler("control-panel.add-input", [model, &commands] {
+        const QString node = commands.target().value("node").toString();
+        const QVariantMap value = commands.target().value("value").toMap();
+        const QString input = value.value("input").toString(), panel = value.value("panel").toString();
+        if (panel.isEmpty()) {
+            const QRectF rect = model->nodeRect(node);
+            model->addPanelWith(rect.right() + 6 * model->unit(), rect.top(), node, input);
+        } else {
+            model->addPanelItem(panel, value.value("section").toInt(), node, input);
+        }
+    });
+    commands.setHandler("control-panel.rename", [model, &commands] {
+        emit model->panelRenameRequested(commands.target().value("panel").toString(), -1);
+    });
+    commands.setHandler("control-panel.add-section", [model, &commands] {
+        model->addPanelSection(commands.target().value("panel").toString());
+    });
+    commands.setHandler("control-panel.rename-section", [model, &commands] {
+        emit model->panelRenameRequested(commands.target().value("panel").toString(), commands.target().value("section", 0).toInt());
+    });
+    commands.setHandler("control-panel.delete-section", [model, &commands] {
+        model->deletePanelSection(commands.target().value("panel").toString(), commands.target().value("section", 0).toInt());
+    });
+    commands.setHandler("control-panel.delete", [model, &commands] { model->deletePanel(commands.target().value("panel").toString()); });
     commands.setHandler("frame.make", [model] { model->frameSelection(); });
     commands.setHandler("frame.rename", [model, &commands] {
         emit model->frameRenameRequested(commands.target().value("frame").toString());

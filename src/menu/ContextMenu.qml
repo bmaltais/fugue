@@ -49,6 +49,75 @@ Item {
         menu.popupFit(root, p.x, p.y, 0, 0)
     }
 
+    // A control panel's menu (4.5.2), `section` -1 for the panel's own: then Rename section and Delete section ask which, with
+    // a row per section, when it has more than one.
+    function openPanel(panel, section, px, py, byKey) {
+        const entry = App.canvasModel.panels.find(p => p.id === panel)
+        if (!entry)
+            return
+        if (!root.menu)
+            root.menu = Qt.createComponent("CommandMenu.qml").createObject(root, {objectName: "contextMenuPopup"})
+        const menu = root.menu
+        const target = {panel: panel}
+        if (section >= 0)
+            target.section = section
+        let items = App.commands.menu("control-panel", target)
+        if (section < 0 && entry.sections.length > 1)
+            items = items.map(row => {
+                if (row.command !== "control-panel.rename-section" && row.command !== "control-panel.delete-section")
+                    return row
+                // The row opens a submenu now, so it carries no ellipsis.
+                return {title: row.label.replace("…", ""), items: entry.sections.map((s, i) => {
+                    const at = {panel: panel, section: i}
+                    const rows = App.commands.menu("control-panel", at)
+                    const found = rows.find(r => r.command === row.command)
+                    return Object.assign({}, found, {label: sectionName(s, i), value: i})
+                })}
+            })
+        root.kind = "control-panel"
+        menu.close()
+        menu.target = target
+        menu.items = items
+        const p = canvas.mapToItem(root, px, py)
+        menu.byKey = byKey
+        menu.popupFit(root, p.x, p.y, 0, 0)
+    }
+    // A title in a menu row: a typed "&" is not an access key mark.
+    function plain(title) { return title.replace(/&/g, "&&") }
+    function sectionName(section, i) { return section.title !== "" ? plain(section.title) : qsTr("Section %1").arg(i + 1) }
+    // The "Add to panel" rows of one input of a node: each panel (each of its sections, when it has more than one), then a new one.
+    // A panel that already shows the input has its rows off.
+    function panelRows(node, input) {
+        const base = App.commands.menu("control-panel-input", {node: node})[0]
+        const row = (label, panel, section, enabled) =>
+            Object.assign({}, base, {label: label, value: {input: input, panel: panel, section: section}, enabled: enabled})
+        const rows = []
+        for (const p of App.canvasModel.panels) {
+            const there = p.sections.some(s => s.items.some(i => i.node === node && i.input === input))
+            const title = p.title !== "" ? plain(p.title) : qsTr("Panel")
+            if (p.sections.length === 1)
+                rows.push(row(title, p.id, 0, !there))
+            else
+                rows.push({title: title, items: p.sections.map((s, i) => row(sectionName(s, i), p.id, i, !there))})
+        }
+        if (rows.length > 0)
+            rows.push({separator: true})
+        rows.push(row(qsTr("New panel"), "", 0, true))
+        return rows
+    }
+    // A node's menu with "Add to panel" in it: for the input row pointed at, on top, with the other rows that act on what is under
+    // the pointer; by the keys a row per input of the one node, beside Frame selection, so the menu's first rows stay where they are.
+    function withAddToPanel(items, node, input, byKey) {
+        if (input !== "")
+            return [{title: qsTr("Add to panel"), items: panelRows(node, input)}, {separator: true}].concat(items)
+        const inputs = byKey && App.canvasModel.selection.length === 1 ? App.canvasModel.panelInputs(node) : []
+        const at = items.findIndex(row => row.command === "frame.make")
+        if (inputs.length === 0 || at < 0)
+            return items
+        const row = {title: qsTr("Add to panel"), items: inputs.map(i => ({title: plain(i.label), items: panelRows(node, i.input)}))}
+        return items.slice(0, at).concat([row], items.slice(at))
+    }
+
     // Opens the menu for what is at the canvas point (px, py).
     function openAt(px, py, byKey) {
         if (!root.menu)
@@ -100,7 +169,12 @@ Item {
         }
         menu.close()
         menu.target = target
-        menu.items = App.commands.menu(name !== "" ? name : kind, target)
+        let items = App.commands.menu(name !== "" ? name : kind, target)
+        if (kind === "node") {
+            const under = byKey ? ({}) : App.canvasModel.inputRowAt(w.x, w.y)
+            items = withAddToPanel(items, target.node, under.input ?? "", byKey)
+        }
+        menu.items = items
         const p = canvas.mapToItem(root, px, py)
         menu.byKey = byKey
         menu.popupFit(root, p.x, p.y, 0, 0)

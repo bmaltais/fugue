@@ -1093,7 +1093,25 @@ How to use all this is in [docs/apps.md](apps.md).
 #### 4.5.2 Control panels
 
 A control panel is a titled box on the canvas that gathers other nodes' inputs and results while a workflow is being built. It is not a node:
-it has no ports, never runs and is no part of the graph. The data and its edits are in place; the canvas does not draw it yet.
+it has no ports, never runs and is no part of the graph.
+
+On the canvas a panel is drawn above the wires and the nodes, pans and zooms with them, and is never mirrored (as a node's face is
+not). It takes every press, hover and wheel over it, so nothing under it is reached, and a wire let go on it goes nowhere. Its header
+holds the title and the panel's menu; dragging the header moves it. Sections are columns side by side, titled when there are two or
+more, or when the one has a title.
+
+- An input item is the node's own widget for that input, live: a value set there is the node's, one undo step. A linked input, or
+  one set on a group, reads as it does on the card, read only. Each item names its node and input and offers **Go to the node** and
+  **Remove from panel**. A broken item says what is missing. A result item holds its place and shows no result yet.
+- Below the readable zoom (0.5) the controls are flat bars and the title grows as a Frame's does.
+- Made by **Add control panel** (the canvas's menu, Add in the Graph's menus) and filled by **Add to panel** on a node's input row
+  (each panel, each section of one with several, or a new panel beside the node; a panel that has the input is off). By the keys, the
+  node's menu offers it beside Frame selection, with a row per input.
+- The panel's menu (right-click, the header's button, the Menu key): Rename panel (also a double-click on the header), Add section,
+  Rename section (also a double-click on its title), Delete section (the last one stays), Delete panel.
+- Keys: F6 and Shift+F6 go to the next or previous panel and bring it into view; Tab and Shift+Tab walk its controls; Enter or Space
+  uses one, Alt+Down opens what its end opens, the arrows step a number or set a switch; Delete takes the item off the panel; Escape
+  goes back to the canvas.
 
 ```json
 {"id": "p1", "title": "Controls", "color": "blue", "pos": [820, 0],
@@ -1112,6 +1130,7 @@ it has no ports, never runs and is no part of the graph. The data and its edits 
   names is back (an undo).
 - A panel holds a node's result, or one of its inputs, once.
 - Keys Fugue does not know, on a panel, a section or an item, are kept through load, save and edits.
+- A panel has at least one section: the last cannot be deleted.
 - Every change (add, rename, move, delete; add, rename, delete a section; add, remove an item) is one undo step.
 
 ## 5. Groups
@@ -4690,6 +4709,10 @@ and the `?` overlay marks each one.
 | `note.next`, `note.previous` | Select the next or previous note and bring it into view (4.5.1; the Select menu) | Alt+], Alt+[ (Photoshop's Select Forward and Backward Layer; Ctrl+Alt+N is `canvas.new`'s) | added |
 | `note.next-link`, `note.previous-link` | The selected note's next or previous link (context `note-links`, on while the selected note has a link; Tab and Shift+Tab are the node search's otherwise) | Tab, Shift+Tab | added |
 | `note.activate` | Follow the selected note's focused link; with none focused, edit the note's text (context `note`) | Return, Enter | added |
+| `control-panel.add` | Add control panel: at the menu's point, else the pointer (4.5.2; context `canvas`) | | added |
+| `control-panel.next`, `control-panel.previous` | The keys to the next or previous control panel, brought into view (the Select menu) | F6, Shift+F6 (the desktop's next and previous pane) | added |
+| `control-panel.add-input` | Add to panel: show a node's input in a control panel (the input row's menu) | | added |
+| `control-panel.rename`, `control-panel.add-section`, `control-panel.rename-section`, `control-panel.delete-section`, `control-panel.delete` | The panel's menu (4.5.2) | | added |
 | `frame.make` | Frame the selection | Ctrl+G | same |
 | `group.make` | Make a group | Ctrl+Shift+E | same |
 | `group.ungroup` | Ungroup | Ctrl+Shift+G | added |
