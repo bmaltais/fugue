@@ -2,6 +2,7 @@
 // form with the canvas hidden, Run queues the bound copy, a result shows, Open in Graph and Show as app switch the tab, and a
 // workflow with no block is the window it was. The store's logic is test_app_view; this is only what QML wiring shows.
 
+#include <QBuffer>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QImage>
@@ -271,6 +272,53 @@ private slots:
                      qPrintable(picture->property("source").toString()));
             qDeleteAll(app.engine.rootObjects());
         }
+    }
+
+    // A picture the workflow's Load Image crops shows whole in the form, the part cut away dimmed, and a photo stored on its side
+    // (EXIF orientation 6) stands upright, as the run reads it. FUGUE_SHOT_DIR=<dir>: a picture of the form.
+    void theFormsPictureDimsWhatTheCropCutsAndStandsUpright() {
+        QTemporaryDir files;
+        QImage stored(160, 100, QImage::Format_RGB32); // seen 100 x 160: the stored left half is the top
+        for (int y = 0; y < 100; ++y)
+            for (int x = 0; x < 160; ++x)
+                stored.setPixel(x, y, x < 80 ? qRgb(220, 0, 0) : qRgb(0, 0, 220));
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        QVERIFY(buffer.open(QIODevice::WriteOnly) && stored.save(&buffer, "JPEG", 95));
+        jpeg.insert(2, QByteArray::fromHex("ffe1002245786966" "0000" "4d4d002a00000008" "0001" "011200030000000100060000" "00000000"));
+        const QString file = files.filePath("turned.jpg");
+        QFile out(file);
+        QVERIFY(out.open(QIODevice::WriteOnly) && out.write(jpeg) == jpeg.size());
+        out.close();
+        const QByteArray graph = QByteArray(lookApp)
+                                     .replace(R"("file": "inputs/sample.png")", "\"file\": \"" + file.toUtf8() + "\", \"crop\": \"0,80,100,80\"")
+                                     .replace(R"("inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"},)",
+                                              R"("inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"}, {"name": "cut", "targets": ["load.crop"]},)");
+        App app(load(graph.constData()));
+        Rig rig(app);
+        QVERIFY(app.open());
+        QQuickItem *picture = nullptr;
+        QTRY_VERIFY((picture = find(app.window, "appImageShown-image")) != nullptr);
+        QTRY_COMPARE(picture->property("status").toInt(), 1 /* Image.Ready */);
+        QVERIFY(picture->implicitWidth() < picture->implicitHeight());
+        QTRY_VERIFY(find(app.window, "appImageCrop-image"));
+        const auto light = [&](double fy) { // down the middle of the painted picture
+            const double tall = picture->property("paintedHeight").toDouble();
+            const QPointF at(picture->width() / 2, (picture->height() - tall) / 2 + tall * fy);
+            return qGray(test_support::grab(app.window).pixel(picture->mapToScene(at).toPoint()));
+        };
+        QTRY_VERIFY(light(0.25) < 55); // red (gray 72), cut away
+        QVERIFY(light(0.75) > 20 && light(0.75) < 40); // blue (gray 24), kept as it is
+        if (const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR"); !shots.isEmpty()) {
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(app.window).save(shots + "/app-picture-" + qEnvironmentVariable("FUGUE_SHOT_TAG", "dark") + ".png"));
+        }
+        // The form's own crop field moves the dim with it, and clearing it takes the dim away.
+        rig.view.setValue("cut", "0,0,100,40");
+        QTRY_COMPARE(find(app.window, "appImageCrop-image")->property("rect").toRectF(), QRectF(0, 0, 100, 40));
+        rig.view.setValue("cut", "");
+        QTRY_VERIFY(!find(app.window, "appImageCrop-image"));
+        qDeleteAll(app.engine.rootObjects());
     }
 
     // A click on the picture well only focuses it (Ctrl+V then pastes there); only the Browse button opens the file picker.

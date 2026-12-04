@@ -6,7 +6,9 @@
 #include <QSignalSpy>
 #include <QtTest>
 
+#include <QBuffer>
 #include <QImage>
+#include <QImageReader>
 #include <QMimeData>
 #include <QTemporaryDir>
 
@@ -109,9 +111,66 @@ QJsonObject saved(const QString &node, const QString &file) {
                                                              {"width", 64}, {"height", 48}}}}}};
 }
 
+// Load Image crops a photo stored on its side, then Save Image: the app's picture input goes into the Load Image itself, or (`grouped`)
+// into a group instance around it. The photo is seen 100 x 160, red over blue, and the crop keeps the blue half.
+Document croppingApp(const QString &photo, bool grouped) {
+    const QJsonObject loader{{"type", "fugue/load-image"}, {"version", "1.2.0"}, {"inputs", QJsonObject{{"file", photo}, {"crop", "0,80,100,80"}}}};
+    const QString target = grouped ? QStringLiteral("pic") : QStringLiteral("load");
+    QJsonObject nodes{{"save", QJsonObject{{"type", "fugue/save-image"}, {"version", "1.1.0"},
+                                           {"inputs", QJsonObject{{"image", QJsonObject{{"from", target + ".image"}}}, {"name", "out"}}}}}};
+    QJsonObject json{{"fugue", 1},
+                     {"app", QJsonObject{{"format", 1}, {"title", "Cut"},
+                                         {"inputs", QJsonArray{QJsonObject{{"role", "image"}, {"targets", QJsonArray{target + ".file"}}}}},
+                                         {"outputs", QJsonArray{QJsonObject{{"node", "save"}}}},
+                                         {"compare", QJsonObject{{"input", "image"}}}}}};
+    if (grouped) {
+        nodes.insert(target, QJsonObject{{"type", "local/pic"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"file", photo}}}});
+        json.insert("groups", QJsonObject{{"local/pic", QJsonObject{
+            {"version", "1.0.0"}, {"name", "Pic"},
+            {"inputs", QJsonArray{QJsonObject{{"name", "file"}, {"targets", QJsonArray{"in.file"}}}}},
+            {"outputs", QJsonArray{QJsonObject{{"name", "image"}, {"from", "in.image"}}}},
+            {"nodes", QJsonObject{{"in", loader}}}}}});
+    } else {
+        nodes.insert(target, loader);
+    }
+    json.insert("graph", QJsonObject{{"nodes", nodes}});
+    return load(json);
+}
+
+bool writeTurnedPhoto(const QString &path) {
+    QImage stored(160, 100, QImage::Format_RGB32); // EXIF orientation 6: the stored left half is the top
+    for (int y = 0; y < 100; ++y)
+        for (int x = 0; x < 160; ++x)
+            stored.setPixel(x, y, x < 80 ? qRgb(220, 0, 0) : qRgb(0, 0, 220));
+    QByteArray jpeg;
+    QBuffer buffer(&jpeg);
+    if (!buffer.open(QIODevice::WriteOnly) || !stored.save(&buffer, "JPEG", 95))
+        return false;
+    jpeg.insert(2, QByteArray::fromHex("ffe1002245786966" "0000" "4d4d002a00000008" "0001" "011200030000000100060000" "00000000"));
+    QFile out(path);
+    return out.open(QIODevice::WriteOnly) && out.write(jpeg) == jpeg.size();
+}
+
+// Side B of Compare as the viewer draws it (upright): the kept, blue half of the photo.
+void compareHasTheCut(const AppView &view) {
+    const QVariantMap b = view.takeInputPicture();
+    QImageReader reader(b.value("url").toUrl().toLocalFile());
+    reader.setAutoTransform(true);
+    const QImage image = reader.read();
+    QCOMPARE(image.size(), QSize(100, 80));
+    QCOMPARE(QSize(b.value("width").toInt(), b.value("height").toInt()), QSize(100, 80));
+    QVERIFY(qBlue(image.pixel(50, 5)) > 180 && qRed(image.pixel(50, 5)) < 60);
+    QCOMPARE(view.inputPlacement(100, 80), QRectF(0, 0, 100, 80));
+}
+
 QJsonObject evt(const char *kind, QJsonObject more = {}) {
     more.insert("event", QLatin1String(kind));
     return more;
+}
+
+// A run's Load Image giving the picture at `file`.
+QJsonObject loadedPicture(const QString &file) {
+    return evt("node.done", {{"node", "load"}, {"outputs", QJsonObject{{"image", QJsonObject{{"path", file}}}}}});
 }
 
 } // namespace
@@ -910,6 +969,7 @@ private slots:
         m_view->setValue("top", 100);
         m_view->setValue("bottom", 100);
         m_view->run();
+        m_view->onEvent("run1", loadedPicture(picture));
         m_view->onEvent("run1", saved("save", "one.png"));
         m_view->onEvent("run1", evt("run.done", {{"status", "ok"}}));
         // The square whole, the new rows above and below it; a side left out of the block is none, one left alone is the workflow's.
@@ -934,10 +994,14 @@ private slots:
         m_view->show("b", load(expandWorkflow()), {});
         m_view->setValue("image", picture);
         m_view->run();
+        m_view->onEvent("run2", loadedPicture(picture));
         m_view->onEvent("run2", saved("save", "two.png"));
         QCOMPARE(m_view->inputPlacement(100, 116), QRectF(0, 0, 100, 100));
 
         // A Load Image that resizes: the 100 square goes on as 104 (0.01 megapixels in steps of 4), the 16 rows under that.
+        const QString grown = folder.filePath("grown.png"), half = folder.filePath("half.png");
+        QVERIFY(QImage(104, 104, QImage::Format_RGB32).save(grown));
+        QVERIFY(QImage(100, 50, QImage::Format_RGB32).save(half));
         QJsonObject resizing = expandWorkflow();
         QJsonObject graph = resizing.value("graph").toObject(), nodes = graph.value("nodes").toObject(), loader = nodes.value("load").toObject();
         loader.insert("inputs", QJsonObject{{"file", "inputs/sample.png"}, {"resize", true}, {"megapixels", 0.01}, {"multiple", 4}});
@@ -947,6 +1011,7 @@ private slots:
         m_view->show("c", load(resizing), {});
         m_view->setValue("image", picture);
         m_view->run();
+        m_view->onEvent("run3", loadedPicture(grown));
         m_view->onEvent("run3", saved("save", "three.png"));
         QCOMPARE(m_view->inputPlacement(104, 120), QRectF(0, 0, 104, 104));
 
@@ -959,11 +1024,97 @@ private slots:
         m_view->setValue("image", picture);
         m_view->run();
         m_view->onEvent("run4", saved("save", "four.png"));
+        // Without what its Load Image read there is no B: the whole file would lie wrong over the result.
+        QVERIFY(m_view->takeInputPicture().isEmpty());
+        QCOMPARE(m_view->inputPlacement(100, 66), QRectF());
+        m_view->onEvent("run4", loadedPicture(half));
+        QCOMPARE(m_view->takeInputPicture().value("url").toUrl(), QUrl::fromLocalFile(half));
         QCOMPARE(m_view->inputPlacement(100, 66), QRectF(0, 0, 100, 50));
     }
 
+    // Compare's B is the picture the run took from its Load Image (cropped, upright), never the whole file: after a run, after a
+    // run that found everything cached, and for a take read back after a restart. Real runs, no models.
+    void compareShowsWhatTheLoadImageGaveTheRun_data() {
+        QTest::addColumn<bool>("grouped");
+        QTest::newRow("a Load Image") << false;
+        QTest::newRow("a group around one") << true;
+    }
+
+    void compareShowsWhatTheLoadImageGaveTheRun() {
+        QFETCH(bool, grouped);
+        QTemporaryDir folder;
+        const QString photo = folder.filePath("turned.jpg"), file = folder.filePath("cut.fugue");
+        QVERIFY(writeTurnedPhoto(photo));
+        RunSetup setup;
+        setup.runsRoot = folder.filePath("runs");
+        setup.queueDir = folder.filePath("queue");
+        setup.lockPath = folder.filePath("engine.lock");
+        setup.cacheRoot = folder.filePath("results");
+        setup.hashesPath = folder.filePath("hashes.json");
+        setup.thumbnailDir = folder.filePath("thumbnails");
+        setup.collectGarbage = false;
+        setup.addNodeTypes = [](Registry &registry) { nodes::addBuiltinNodeTypes(registry); };
+        setup.addKernels = [](Kernels &kernels) { nodes::addBuiltinKernels(kernels); };
+        RunService service(setup);
+        const auto made = [&] {
+            auto view = std::make_unique<AppView>([&service](const RunRequest &request) { return service.start(request); },
+                                                  [](const QString &) {}, &m_registry);
+            connect(&service, &RunService::event, view.get(), &AppView::onEvent);
+            view->setHistory(service.runsRoot(), [&service](const QString &run) { service.replay(run); });
+            view->show("a", croppingApp(photo, grouped), file);
+            return view;
+        };
+        {
+            const auto view = made();
+            QCOMPARE(view->inputCrop("image").value("rect").toRectF(), QRectF(0, 80, 100, 80));
+            QCOMPARE(view->inputCrop("image").value("size").toSize(), QSize(100, 160));
+            view->setValue("image", photo); // the workflow's own picture, chosen: its crop stays
+            for (int run = 1; run <= 2; ++run) { // the second finds the first's results
+                QVERIFY(!view->run().isEmpty());
+                QTRY_VERIFY(!view->busy());
+                QVERIFY2(view->status() == QLatin1String("done"), qPrintable(view->error()));
+                QCOMPARE(view->takes().size(), run);
+                compareHasTheCut(*view);
+                if (QTest::currentTestFailed())
+                    return;
+            }
+        }
+        const auto again = made(); // a restart: the take comes back from its run folder
+        QTRY_VERIFY(!again->shownResults().isEmpty());
+        compareHasTheCut(*again);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(!again->run().isEmpty()); // a form left alone: the take holds no picture, the Load Image still read one
+        QTRY_VERIFY(!again->busy());
+        QCOMPARE(again->takes().size(), 3);
+        compareHasTheCut(*again);
+    }
+
+    // A group that exposes its Load Image's crop: the form's field says what the dim shows.
+    void theFormsCropOfAGroupIsWhatItsPictureDims() {
+        QTemporaryDir folder;
+        const QString photo = folder.filePath("turned.jpg");
+        QVERIFY(writeTurnedPhoto(photo));
+        QJsonObject json = croppingApp(photo, true).toJson();
+        QJsonObject app = json.value("app").toObject(), groups = json.value("groups").toObject(), pic = groups.value("local/pic").toObject();
+        QJsonArray inputs = app.value("inputs").toArray(), exposed = pic.value("inputs").toArray();
+        inputs.append(QJsonObject{{"name", "cut"}, {"targets", QJsonArray{"pic.cut"}}});
+        exposed.append(QJsonObject{{"name", "cut"}, {"targets", QJsonArray{"in.crop"}}});
+        app.insert("inputs", inputs);
+        pic.insert("inputs", exposed);
+        groups.insert("local/pic", pic);
+        json.insert("app", app);
+        json.insert("groups", groups);
+        m_view->show("a", load(json), folder.filePath("cut.fugue"));
+        QCOMPARE(m_view->inputCrop("image").value("rect").toRectF(), QRectF(0, 80, 100, 80));
+        m_view->setValue("cut", "0,0,100,40");
+        QCOMPARE(m_view->inputCrop("image").value("rect").toRectF(), QRectF(0, 0, 100, 40));
+        m_view->setValue("cut", "");
+        QVERIFY(m_view->inputCrop("image").isEmpty());
+    }
+
     // The workflow's crop and mask belong to its own picture: a form that offers neither runs another picture without them (in
-    // the run's copy), places it uncut, and keeps them for the same content under another name.
+    // the run's copy) and keeps them for the same content under another name.
     void anotherPictureRunsWithoutTheWorkflowsCropAndMask() {
         QTemporaryDir folder;
         QVERIFY(QDir(folder.path()).mkdir("inputs"));
@@ -990,12 +1141,14 @@ private slots:
         Document bound = run(same, 1);
         QCOMPARE(inputOf(bound, "load", "crop"), QJsonValue("0,0,100,50"));
         QCOMPARE(inputOf(bound, "load", "mask"), QJsonValue("inputs/mask.png"));
-        QCOMPARE(m_view->inputPlacement(100, 66), QRectF(0, 0, 100, 50));
+        // The form's picture slot dims what a run would cut off.
+        QCOMPARE(m_view->inputCrop("image").value("rect").toRectF(), QRectF(0, 0, 100, 50));
+        QCOMPARE(m_view->inputCrop("image").value("size").toSize(), QSize(100, 100));
         m_view->onEvent("run1", evt("run.done"));
         bound = run(other, 2);
         QVERIFY(!bound.graph.nodes.value("load").inputs.contains("crop"));
         QVERIFY(!bound.graph.nodes.value("load").inputs.contains("mask"));
-        QCOMPARE(m_view->inputPlacement(100, 116), QRectF(0, 0, 100, 100));
+        QVERIFY(m_view->inputCrop("image").isEmpty());
     }
 
     void anAppWithNoCompareBlockPlacesNothing() {

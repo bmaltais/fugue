@@ -257,8 +257,8 @@ public:
     // file (Load Image) that is the file at its own size, whatever the node made of it (`crop`, `resize`); else the node's slot.
     // {reshapedLink: true} when there is none because the node crops or resizes a file that comes from a link.
     Q_INVOKABLE QVariantMap filePicture(const QString &node) const;
-    // While the slot of a cropping Load Image shows its result: the part of the file it is, {x, y, width, height, fileWidth,
-    // fileHeight}, for a mask drawn over it. Empty when the slot shows the whole file.
+    // While the slot of a group around a cropping Load Image shows a result: the part of the file it is, {x, y, width, height,
+    // fileWidth, fileHeight}, for a mask drawn over it. Empty when the slot shows the whole file, as a Load Image's always does.
     Q_INVOKABLE QVariantMap slotCrop(const QString &node) const;
     // The picture arriving at an input of a node (the paint window's, #181): {file, width, height} of the
     // full file of what the linked node shows (its result, else its file's image); empty when the input
@@ -472,6 +472,7 @@ private:
         bool compares = false;    // Compare Images: its slot is a viewer of A and B (#62)
         QString labelA, labelB;   // what produced A and B: the linked node's title
         QString imageFile;        // the image file its file input names
+        bool loadsImage = false;  // Load Image: its own result is that file, cropped and resized
         bool reshapes = false;    // Load Image with `resize` on or a crop: its file is not the picture it gives
         QString crop;             // its crop as written ("linked" when linked), for a group the one its inner Load Image gets
         QString resultFrom;       // a group instance: the path id of the inner node whose image output it shows

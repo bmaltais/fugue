@@ -56,6 +56,7 @@ Item {
     required property var action           // that row: {text, label, enabled}, else empty
     required property string thumbnailText // in the image's place (a shown text, a label)
     required property bool thumbnailDim    // half strength: a placeholder, or the last run's while running
+    required property rect thumbnailCrop   // what a cropping Load Image keeps of the picture shown; no size: all of it
     required property var compare          // Compare Images: its result's pictures (#62), else empty
     required property var compareView      // its viewer's state
     required property var media            // a video or sound result's player (#116): {type, url, label, file, ...}, else empty
@@ -828,6 +829,8 @@ Item {
             readonly property string maskFile: maskPort && !maskPort.wired && typeof maskPort.literal === "string" && App.runs
                                                ? App.runs.inputFile(maskPort.literal) : ""
             readonly property bool masked: maskFile !== "" && node.thumbnailText === ""
+            // A cropping Load Image's whole file, the part cut away dimmed, at every tier.
+            readonly property bool framed: node.thumbnailCrop.width > 0
             // A video or a sound result (Save Video, Save Audio, Preview): a player in the slot at full detail.
             readonly property bool playable: node.media.url !== undefined
             // One Loader, so a node costs the one item it always did (#5).
@@ -839,10 +842,10 @@ Item {
                 width: node.thumbnailRect.width
                 height: node.thumbnailRect.height
                 objectName: "thumbnail"
-                sourceComponent: !face.full ? (face.cropping ? cropThumbnailComponent : thumbnailComponent) : face.comparing ? compareComponent
+                sourceComponent: !face.full ? (face.cropping || face.framed ? cropThumbnailComponent : thumbnailComponent) : face.comparing ? compareComponent
                                  : face.viewing ? viewportComponent : face.making ? makeComponent
                                  : face.cropping ? cropComponent : face.masked ? maskComponent
-                                 : face.playable ? mediaComponent : thumbnailComponent
+                                 : face.playable ? mediaComponent : face.framed ? cropThumbnailComponent : thumbnailComponent
                 onItemChanged: node.compareItem = face.comparing && face.full ? item : null
                 Component {
                     id: thumbnailComponent
@@ -931,6 +934,7 @@ Item {
                     CropThumbnail {
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
+                        kept: face.framed ? node.thumbnailCrop : null
                         source: node.thumbnail
                         info: node.thumbnailInfo
                         file: node.thumbnailFile
@@ -970,6 +974,7 @@ Item {
                         text: node.thumbnailText
                         maskFile: face.maskFile
                         crop: App.runs && node.thumbnail !== "" ? App.runs.slotCrop(node.nodeId) : ({})
+                        kept: node.thumbnailCrop
                         compact: face.compact
                         opacity: node.thumbnailDim ? 0.5 : 1
                     }

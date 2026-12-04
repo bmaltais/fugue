@@ -216,6 +216,10 @@ full detail. The bar sits on the picture like the info chip: 7u (28 px) tall, bl
 seek rail in white at 30% with the accent for what has played. A sound's slot is a quarter as tall as wide (a
 picture's least is a half) and shows the file's name over `well`. Press targets are 28 px square.
 
+A Load Image that crops (spec 14.1) shows its whole file in this slot at every tier, the part cut away under
+`CropDim.qml`'s black at 55% (no frame line, handles or grid: the Crop button's window edits it), over a painted
+mask too. The same strips are on its large view and on an app form's picture field.
+
 A Crop node (#73) puts its viewer (`CropNodeView.qml`) in the same slot at full detail: the picture arriving
 at its input, the area outside the frame dimmed (black at 55%), the frame a white line on a 60% black one,
 eight 8 px square handles (white, dark edge; an edge handle only when its side is at least 24 px), a

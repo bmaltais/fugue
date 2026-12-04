@@ -2,7 +2,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Fugue
 
-// A Crop node's thumbnail at the lower zoom tiers (#73): the plain Thumbnail with the outside of the
+// A Crop node's thumbnail at the lower zoom tiers (#73), and a cropping Load Image's at every tier
+// (`kept`): the plain Thumbnail with the outside of the
 // crop frame dimmed, so what is cut away still reads when the canvas is zoomed out. Only the four
 // dim strips (CropDim) over the painted picture: no handles, no grid, no input (a press is the
 // thumbnail's). The frame is the full-zoom face's (`CropGeometry.applied` of the node's numbers on
@@ -14,7 +15,8 @@ Thumbnail {
     required property string nodeId
     property var values: canvasModel.cropRect(nodeId)
     property size pixels: canvasModel.previewSize(nodeId)
-    readonly property var rect: values.editable === false || pixels.width <= 0 ? null : CropGeometry.applied(values, pixels)
+    property var kept: null // the part kept, given: no frame is worked out from the node's numbers
+    readonly property var rect: kept ?? (values.editable === false || pixels.width <= 0 ? null : CropGeometry.applied(values, pixels))
 
     Connections {
         target: root.canvasModel
@@ -25,6 +27,7 @@ Thumbnail {
         active: root.rect !== null && root.painted.width > 0
         anchors.fill: parent
         sourceComponent: CropDim {
+            corner: root.rounded ? root.corner : 0
             imageSize: root.pixels
             originX: root.painted.x
             originY: root.painted.y

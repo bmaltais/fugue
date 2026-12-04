@@ -134,6 +134,7 @@ Item {
     Rectangle {
         id: chip
         objectName: "infoChip"
+        z: 1 // over what a user of the thumbnail lays on the picture (a crop's dim, a painted mask)
         visible: thumb.full && (thumb.info !== "" || thumb.file !== "")
         x: thumb.compact ? parent.width - width - Math.round(1.5 * thumb.look.unit) : Math.round(1.5 * thumb.look.unit)
         y: parent.height - height - Math.round(1.5 * thumb.look.unit)

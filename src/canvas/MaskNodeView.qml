@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Fugue
 
@@ -21,6 +22,7 @@ Item {
     // A cropped Load Image's result: the part of the file the picture is (CanvasRuns::slotCrop), empty for the whole of it.
     // The mask is the whole file's, so the same part of it is drawn.
     property var crop: ({})
+    property rect kept // what a cropping Load Image keeps of the whole file shown: the rest is dimmed, the paint with it
     readonly property bool cut: crop.fileWidth > 0 && pixels.width > 0
     readonly property size painted: cut ? Qt.size(crop.fileWidth, crop.fileHeight) : pixels
     readonly property alias overlayLayer: overlay
@@ -36,38 +38,50 @@ Item {
         look: root.look
         full: true
         compact: root.compact
-    }
-    Item {
-        x: root.cut ? (root.width - width) / 2 : 0
-        y: root.cut ? (root.height - height) / 2 : 0
-        width: root.cut ? root.pixels.width * root.fit : root.width
-        height: root.cut ? root.pixels.height * root.fit : root.height
-        clip: root.cut
-        MaskLayer {
-            id: overlay
-            objectName: "maskOverlay"
-            // Screen pixels of one pixel of the painted file.
-            readonly property real across: root.cut ? parent.width / root.crop.width : root.fit
-            anchors.fill: parent
-            visible: root.maskFile !== "" && root.pixels.width > 0 && root.text === ""
-            imageSize: Qt.size(Math.max(1, Math.round(root.painted.width * root.shrink)),
-                               Math.max(1, Math.round(root.painted.height * root.shrink)))
-            zoom: across / root.shrink
-            originX: root.cut ? -root.crop.x * across : (width - root.pixels.width * root.fit) / 2
-            originY: root.cut ? (height - root.crop.height * across) / 2 - root.crop.y * across
-                              : (height - root.pixels.height * root.fit) / 2
-            tint: Qt.alpha(root.look.accent, 0.5)
-            function reload() {
-                if (root.maskFile !== "" && root.pixels.width > 0)
-                    loadMask(root.maskFile)
-                else
-                    reset()
+        Item {
+            x: root.cut ? (root.width - width) / 2 : 0
+            y: root.cut ? (root.height - height) / 2 : 0
+            width: root.cut ? root.pixels.width * root.fit : root.width
+            height: root.cut ? root.pixels.height * root.fit : root.height
+            clip: root.cut
+            MaskLayer {
+                id: overlay
+                objectName: "maskOverlay"
+                // Screen pixels of one pixel of the painted file.
+                readonly property real across: root.cut ? parent.width / root.crop.width : root.fit
+                anchors.fill: parent
+                visible: root.maskFile !== "" && root.pixels.width > 0 && root.text === ""
+                imageSize: Qt.size(Math.max(1, Math.round(root.painted.width * root.shrink)),
+                                   Math.max(1, Math.round(root.painted.height * root.shrink)))
+                zoom: across / root.shrink
+                originX: root.cut ? -root.crop.x * across : (width - root.pixels.width * root.fit) / 2
+                originY: root.cut ? (height - root.crop.height * across) / 2 - root.crop.y * across
+                                  : (height - root.pixels.height * root.fit) / 2
+                tint: Qt.alpha(root.look.accent, 0.5)
+                function reload() {
+                    if (root.maskFile !== "" && root.pixels.width > 0)
+                        loadMask(root.maskFile)
+                    else
+                        reset()
+                }
+                onImageSizeChanged: reload()
+                Component.onCompleted: reload()
+                Connections {
+                    target: root
+                    function onMaskFileChanged() { overlay.reload() }
+                }
             }
-            onImageSizeChanged: reload()
-            Component.onCompleted: reload()
-            Connections {
-                target: root
-                function onMaskFileChanged() { overlay.reload() }
+        }
+        Loader {
+            active: root.kept.width > 0 && thumbnail.painted.width > 0 && root.pixels.width > 0
+            anchors.fill: parent
+            sourceComponent: CropDim {
+                corner: thumbnail.rounded ? thumbnail.corner : 0
+                imageSize: root.pixels
+                originX: thumbnail.painted.x
+                originY: thumbnail.painted.y
+                zoom: thumbnail.painted.width / root.pixels.width
+                rect: root.kept
             }
         }
     }
