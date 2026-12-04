@@ -160,7 +160,7 @@ public:
         const std::optional<QSize> size = predicted(context);
         if (!size || !ps::tooBig(*size))
             return {};
-        return {ps::tooBigError(QStringLiteral("megapixels"), QStringLiteral("This many megapixels"), *size)};
+        return {ps::megapixelsCheckError(*size)};
     }
     Result<Values> run(const NodeContext &context) override {
         const Result<Pixels> loaded = pixelsOf(context.input("image"), "image");
@@ -174,9 +174,7 @@ public:
         const int multiple = std::max(1, toInt(context.input("multiple")));
         const QSize size = ps::megapixels(QSize(in.width, in.height), megapixels, multiple);
         if (ps::tooBig(size))
-            return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("megapixels"),
-                                  QStringLiteral("%1 megapixels makes a picture of %2 x %3, above %4 on a side.")
-                                      .arg(megapixels).arg(size.width()).arg(size.height()).arg(kMaxSide));
+            return ps::megapixelsTooBigError(megapixels, size);
         const int w = size.width(), h = size.height();
         const Result<Values> image = imageOutput(resample(in, w, h, *method));
         if (!image.ok())

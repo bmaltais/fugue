@@ -35,6 +35,10 @@ bool tooBig(QSize size);
 // The error a size past kMaxSide is, on `input` (value_out_of_range); the words say what made it.
 Error tooBigError(const QString &input, const QString &what, QSize size);
 
+// The error a run gives when `megapixels` comes to a size past kMaxSide (Resize to Megapixels, Load Image), and the check's.
+Error megapixelsTooBigError(double megapixels, QSize size);
+Error megapixelsCheckError(QSize size);
+
 // The "image" output of this size, or none when it is not known or past kMaxSide: for a node that makes new pixels of a size it
 // works out (Resize, Upscale, Pad: past kMaxSide it is that node's error, and no picture exists to show a size for).
 PictureSizes imageSizes(const std::optional<QSize> &size);

@@ -22,6 +22,7 @@
 #include "engine/app_input.h"
 #include "engine/error.h"
 #include "engine/file_roots.h"
+#include "engine/hash.h"
 #include "engine/image_format.h"
 #include "engine/input_binding.h"
 #include "engine/list_map.h"
@@ -29,6 +30,7 @@
 #include "engine/port_type.h"
 #include "engine/registry.h"
 #include "engine/skills.h"
+#include "nodes/picture_sizes.h"
 #include "workflow/image_inputs.h"
 #include "workflow/model_downloads.h"
 #include "run/run_service.h"
@@ -403,6 +405,8 @@ void AppView::setValue(const QString &key, const QVariant &value) {
     const QMap<QString, QJsonValue> before = state.values;
     const QMap<QString, QString> modesBefore = state.seedModes;
     const QJsonValue typed = app::describeInput(*inputOf(key), m_document, m_registry).fromTyped(value);
+    if (kind == QLatin1String("image"))
+        maskFollowsPicture(key, typed.toString());
     if (typed.isUndefined() && (kind == QLatin1String("number") || kind == QLatin1String("seed"))) {
         state.values.remove(key); // no number: the input is left alone
     } else {
@@ -647,12 +651,45 @@ QVariantList AppView::samplesOf() const {
     return list;
 }
 
+void AppView::maskFollowsPicture(const QString &key, const QString &path) {
+    const InputBinding *image = inputOf(key);
+    if (!image)
+        return;
+    const auto hashOf = [this](const QString &text) {
+        const QString file = resolvedPath(text);
+        return QFileInfo(file).isFile() ? sha256File(file) : QString(); // never a device
+    };
+    for (const QVariant &field : std::as_const(m_fields)) {
+        const QString maskKey = field.toMap().value("key").toString();
+        const InputBinding *mask = field.toMap().value("kind").toString() == QLatin1String("mask") ? inputOf(maskKey) : nullptr;
+        if (!mask || valueOf(maskKey).toString().isEmpty()
+            || std::none_of(mask->targets.cbegin(), mask->targets.cend(), [&](const PortRef &painted) {
+                   return std::any_of(image->targets.cbegin(), image->targets.cend(),
+                                      [&](const PortRef &picture) { return picture.node == painted.node; });
+               }))
+            continue;
+        TabState &state = m_state[m_tab];
+        QString was = hashOf(valueOf(key).toString());
+        if (was.isEmpty())
+            was = state.clearedPictures.value(key);
+        const QString now = hashOf(path);
+        if (now.isEmpty()) {
+            if (!was.isEmpty())
+                state.clearedPictures.insert(key, was);
+        } else if (!was.isEmpty() && now != was) {
+            state.values.insert(maskKey, QString());
+            emit valueChanged(maskKey);
+        }
+    }
+}
+
 QString AppView::storeImages(const QStringList &paths, const QString &key) {
     if (kindOfField(key) != QLatin1String("image") || paths.isEmpty())
         return {};
     const Result<QString> stored = storeImageFile(paths.first(), inputsDir(), FileRoots::forInputs());
     if (!stored)
         return QObject::tr("Could not take the image: %1").arg(stored.error().message);
+    maskFollowsPicture(key, stored.value());
     m_state[m_tab].values.insert(key, stored.value());
     emit valueChanged(key);
     inputEdited();
@@ -682,6 +719,7 @@ QString AppView::setImageFromMime(const QString &key, const QMimeData &data) {
     const Result<QString> stored = storeImage(bytes.value(), inputsDir(), FileRoots::forInputs());
     if (!stored)
         return QObject::tr("Could not paste the image: %1").arg(stored.error().message);
+    maskFollowsPicture(key, stored.value());
     m_state[m_tab].values.insert(key, stored.value());
     emit valueChanged(key);
     return {};
@@ -759,6 +797,7 @@ void AppView::useImage(const QString &key, const QString &path) {
                          });
     if (!offered || !QFileInfo(canonical).isFile())
         return;
+    maskFollowsPicture(key, canonical);
     m_state[m_tab].values.insert(key, canonical);
     emit valueChanged(key);
     inputEdited();
@@ -835,9 +874,39 @@ QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
         return {};
     QImageReader reader(url.toLocalFile());
     reader.setAutoTransform(true);
-    const QSize size = reader.size();
+    QSize size = reader.size();
     if (!size.isValid())
         return {};
+    // A Load Image that resizes (`resize`) hands the picture on at another size, and the sides added are pixels of that one.
+    const InputBinding *picture = inputOf(place.input);
+    const PortRef target = picture && !picture->targets.isEmpty() ? picture->targets.first() : PortRef();
+    const Node loader = m_document.graph.nodes.value(target.node);
+    if (const NodeType *type = loader.type == QLatin1String("fugue/load-image") && m_registry
+                                   ? m_registry->nodeTypeFor(loader.type, loader.version.major)
+                                   : nullptr) {
+        // What the take bound there, else the workflow's own value, else the node's default.
+        const auto setting = [&](const QString &name) -> QJsonValue {
+            for (const InputBinding &input : m_app->inputs)
+                for (const PortRef &to : input.targets) {
+                    if (to.node != target.node || to.port != name)
+                        continue;
+                    const QJsonValue value = valueIn(input.key());
+                    const qsizetype word = input.choices ? input.choices->indexOf(value.toString()) : -1;
+                    if (input.choiceValues && word >= 0 && word < input.choiceValues->size())
+                        return input.choiceValues->at(word);
+                    if (!value.isUndefined())
+                        return value;
+                }
+            const InputValue written = loader.inputs.value(name);
+            if (written.kind() == InputValue::Kind::Literal)
+                return written.literal();
+            const InputSpec *spec = type->input(name);
+            return spec ? spec->defaultValue : QJsonValue();
+        };
+        if (setting(QStringLiteral("resize")).toBool())
+            size = nodes::picturesize::megapixels(size, setting(QStringLiteral("megapixels")).toDouble(),
+                                                  setting(QStringLiteral("multiple")).toInt());
+    }
     const double left = side(place.left), top = side(place.top), right = side(place.right), bottom = side(place.bottom);
     const double wide = size.width() + left + right, tall = size.height() + top + bottom;
     const double scale = resultWidth > 0 ? resultWidth / wide : resultHeight > 0 ? resultHeight / tall : 0;
@@ -1897,6 +1966,7 @@ void AppView::useSample(const QString &key) {
         const QString sample = field.value("sample").toString();
         if (sample.isEmpty())
             return;
+        maskFollowsPicture(key, sample);
         m_state[m_tab].values.insert(key, sample);
         emit valueChanged(key);
         inputEdited();

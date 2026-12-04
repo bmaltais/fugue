@@ -664,10 +664,17 @@ bool ImageInputs::take(const QStringList &files, const QString &replace, QPointF
         if (node.isEmpty())
             continue;
         Document document = m_canvas->scopeDocument();
-        if (i != 0 || fileProblem.isEmpty())
+        const bool bringsMask = i == 0 && !mask.isEmpty() && maskProblem.isEmpty()
+                                && document.graph.nodes.value(node).type == QLatin1String(loadImageType);
+        if (i != 0 || fileProblem.isEmpty()) {
+            if (!bringsMask) // another picture takes the old paint with it, in this step
+                m_canvas->maskFollowsPicture(document, node, input, files.at(i));
             document.graph.nodes[node].inputs.insert(input, InputValue::literal(files.at(i)));
-        if (i == 0 && !mask.isEmpty() && maskProblem.isEmpty() && document.graph.nodes.value(node).type == QLatin1String(loadImageType))
+        }
+        if (bringsMask) {
             document.graph.nodes[node].inputs.insert(QStringLiteral("mask"), InputValue::literal(mask));
+            m_canvas->maskFollowsPicture(document, node, QStringLiteral("mask"), mask);
+        }
         m_canvas->commit(document, {});
         nodes.append(node);
     }

@@ -67,6 +67,16 @@ Error tooBigError(const QString &input, const QString &what, QSize size) {
                               .arg(what).arg(size.width()).arg(size.height()).arg(kMaxSide));
 }
 
+Error megapixelsTooBigError(double megapixels, QSize size) {
+    return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("megapixels"),
+                          QStringLiteral("%1 megapixels makes a picture of %2 x %3, above %4 on a side.")
+                              .arg(megapixels).arg(size.width()).arg(size.height()).arg(kMaxSide));
+}
+
+Error megapixelsCheckError(QSize size) {
+    return tooBigError(QStringLiteral("megapixels"), QStringLiteral("This many megapixels"), size);
+}
+
 std::optional<int> wholeInput(const NodeContext &context, const char *name) {
     const Value value = context.input(QString::fromLatin1(name));
     return value.isEmpty() ? std::nullopt : std::optional<int>(toInt(value));

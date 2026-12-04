@@ -13,7 +13,9 @@
 #include <QtTest>
 
 #include "canvas/mask_layer.h"
+#include "canvas/widget_edit.h"
 #include "canvas_app.h"
+#include "engine/compiler.h"
 #include "run/canvas_runs.h"
 #include "run/run_service.h"
 
@@ -241,6 +243,97 @@ private slots:
         QCOMPARE(editor->property("imageSize").toSizeF(), QSizeF(160, 100));
     }
 
+    // Load Image with `resize` on (1.2): the mask is still painted on the file at its own size, before and after a run, and a
+    // Paint Mask fed by it has no stand-in picture of the file's size before a run.
+    void aResizingLoadImageIsStillPaintedOnItsFile() {
+        QTemporaryDir files;
+        QByteArray graph = graphOf(write(files.filePath("a.png"), 160, 100));
+        graph.replace(R"("inputs": {"file": )", R"("inputs": {"resize": true, "megapixels": 0.01, "file": )");
+        MaskApp r(graph);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("160 \u00d7 100"));
+        QCOMPARE(r.runs->maskPicture("load").value("width").toInt(), 160);
+        QVERIFY(r.runs->inputPicture("paint", "image").isEmpty());
+        r.run();
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("128 \u00d7 80"));
+        const QVariantMap picture = r.runs->maskPicture("load");
+        QCOMPARE(picture.value("url").toUrl().toLocalFile(), files.filePath("a.png"));
+        QCOMPARE(QSize(picture.value("width").toInt(), picture.value("height").toInt()), QSize(160, 100));
+        QCOMPARE(r.runs->inputPicture("paint", "image").value("width").toInt(), 128);
+        QCOMPARE(r.runs->maskPicture("paint").value("width").toInt(), 128);
+    }
+
+    // A painted mask belongs to its picture: another one takes it away in the step that changes the file, the same content
+    // under another name keeps it, and the file written over resets it after a run.
+    void anotherPictureTakesThePaintedMaskAway() {
+        QTemporaryDir files;
+        const QString a = write(files.filePath("a.png"), 60, 40), b = write(files.filePath("b.png"), 80, 40);
+        QVERIFY(QFile::copy(a, files.filePath("same.png")));
+        const QString painted = write(files.filePath("a-mask.png"), 60, 40);
+        MaskApp r(graphOf(a));
+        QVERIFY(r.app.open());
+        const auto mask = [&] { return r.app.model.maskState("load").value("path").toString(); };
+        const auto file = [&] { return r.app.model.widgets()->value("load", "file").toString(); };
+        QVERIFY(r.app.model.setMaskPath("load", painted).isEmpty());
+        QVERIFY(r.app.model.widgets()->setText("load", "file", files.filePath("same.png")).isEmpty());
+        QCOMPARE(mask(), painted);
+        const int before = r.steps();
+        QVERIFY(r.app.model.widgets()->setText("load", "file", b).isEmpty());
+        QCOMPARE(mask(), QString());
+        QCOMPARE(r.steps(), before + 1);
+        r.app.model.undoStack()->undo();
+        QCOMPARE(file(), files.filePath("same.png"));
+        QCOMPARE(mask(), painted);
+        r.run();
+        QCOMPARE(mask(), painted);
+        write(files.filePath("same.png"), 90, 50);
+        r.run();
+        QTRY_COMPARE(mask(), QString());
+        r.app.model.undoStack()->undo();
+        QCOMPARE(mask(), painted);
+    }
+
+    // A group that exposes a Load Image's file and mask has no `mask_source`: painting on the instance and changing its file
+    // write none, so the workflow still compiles; another picture takes the mask away as on the node itself. Its resizing inner Load Image offers no stand-in, and a linked file says why there is no paint.
+    void aGroupsLoadImageTakesAMaskAndStillCompiles() {
+        QTemporaryDir files;
+        const QString file = write(files.filePath("a.png"), 60, 40), painted = write(files.filePath("a-mask.png"), 60, 40);
+        const QByteArray graph = QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "pic": {"type": "local/pic", "version": "1.0.0", "inputs": {"file": "%1"}},
+            "paint": {"type": "fugue/paint-mask", "version": "1.0.0", "inputs": {"image": {"from": "pic.image"}}},
+            "name": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "%1"}},
+            "load": {"type": "fugue/load-image", "version": "1.2.0", "inputs": {"file": {"from": "name.text"}, "resize": true}}}},
+          "groups": {"local/pic": {"version": "1.0.0", "name": "Pic",
+            "inputs": [{"name": "file", "targets": ["in.file"]}, {"name": "mask", "targets": ["in.mask"]}],
+            "outputs": [{"name": "image", "from": "in.image"}],
+            "nodes": {"in": {"type": "fugue/load-image", "version": "1.2.0", "inputs": {"resize": true}}}}}})").arg(file).toUtf8();
+        MaskApp r(graph);
+        QVERIFY(r.app.open());
+        QVERIFY(r.app.model.setMaskPath("pic", painted).isEmpty());
+        QCOMPARE(r.app.model.maskState("pic").value("path").toString(), painted);
+        const auto compiles = [&] {
+            const fugue::Compilation compiled = fugue::compile(r.app.model.document(), r.app.registry);
+            if (!compiled.ok())
+                qWarning("%s", qPrintable(compiled.errors().first().message));
+            return compiled.ok() && !r.app.model.document().graph.nodes.value("pic").inputs.contains("mask_source");
+        };
+        QVERIFY(compiles());
+        const auto mask = [&] { return r.app.model.maskState("pic").value("path").toString(); };
+        QVERIFY(QFile::copy(file, files.filePath("same.png")));
+        QVERIFY(r.app.model.widgets()->setText("pic", "file", files.filePath("same.png")).isEmpty());
+        QCOMPARE(mask(), painted);
+        const int before = r.steps();
+        QVERIFY(r.app.model.widgets()->setText("pic", "file", write(files.filePath("b.png"), 80, 40)).isEmpty());
+        QCOMPARE(mask(), QString());
+        QCOMPARE(r.steps(), before + 1);
+        QVERIFY(compiles());
+        r.app.model.undoStack()->undo();
+        QCOMPARE(mask(), painted);
+        QTRY_COMPARE(r.runs->maskPicture("pic").value("width").toInt(), 60);
+        QVERIFY(r.runs->inputPicture("paint", "image").isEmpty());
+        QVERIFY(r.runs->maskPicture("load").value("resizedLink").toBool());
+    }
+
     // ---- the hollow port ----------------------------------------------------------------------------
 
     void aMaskPortIsAHollowSquareAndAPicturePortIsNot() {
@@ -264,6 +357,25 @@ private slots:
     }
 
     // mask-editor.png of masking.md: the editor open on the Inpaint template's own picture and mask.
+    void saveLoadImageWithTheResizeSwitchOffAndOn() {
+        if (qgetenv("FUGUE_SHOT_DIR").isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to save the node's picture");
+        QTemporaryDir files;
+        const QString file = write(files.filePath("a.png"), 1600, 1000);
+        for (const char *theme : {"", "catppuccin-latte"})
+            for (const bool on : {false, true}) {
+                QByteArray graph = graphOf(file);
+                if (on)
+                    graph.replace(R"("inputs": {"file": )", R"("inputs": {"resize": true, "file": )");
+                MaskApp r(graph, Look{QString::fromLatin1(theme), 8});
+                QVERIFY(r.app.open());
+                r.run();
+                QTRY_VERIFY(r.role("load", NodeList::Thumbnail).toString().startsWith("file://"));
+                QTest::qWait(500);
+                r.shot(QStringLiteral("load-image-%1-%2").arg(on ? "on" : "off", *theme ? "light" : "dark"));
+            }
+    }
+
     void saveTheEditorOnTheTemplatesPicture() {
         if (qgetenv("FUGUE_SHOT_DIR").isEmpty())
             QSKIP("set FUGUE_SHOT_DIR to save the editor's picture");
