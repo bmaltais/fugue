@@ -90,33 +90,28 @@ class TestCanvasSize : public QObject {
 private slots:
     void initTestCase() { nodes::addBuiltinNodeTypes(m_registry); }
 
-    void aLongTextValueWidensTheNodeUpToTheMaximum() {
+    // A node's width never depends on what it holds: a long value, a model's file name or a linked picture's file name is cut
+    // on the face (the owner, 2026-12-04). Only a resize changes it.
+    void noContentChangesANodesWidth() {
+        const QString name = QStringLiteral("pasted-20261129-202809-b0d879669f").repeated(3);
+        const QByteArray graph = QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "picture": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "/pics/%1.png"}},
+            "enc": {"type": "fugue/text-encode", "version": "1.3.0", "inputs": {"references": [{"from": "picture.image"}]}},
+            "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "picture.image"}, "name": "%1"}},
+            "load": {"type": "fugue/load-models", "version": "1.2.0", "inputs": {
+                "diffusion_model": {"resource": "fugue/diffusion-model", "name": "%1.safetensors"}}},
+            "sized": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"name": "%1"}}}},
+            "layout": {"nodes": {"picture": {"pos": [0, 0]}, "enc": {"pos": [400, 0]}, "save": {"pos": [800, 0]},
+                                 "load": {"pos": [1200, 0]}, "sized": {"pos": [1600, 0], "size": [333, 0]}}}})")
+                                     .arg(name).toUtf8();
         CanvasModel canvas(&m_registry);
-        canvas.setDocument(document(workflow(placed, "a red fox", "a quite long file name for the picture")));
-        const qreal wide = node(canvas, "save").value("nodeWidth").toDouble();
-        QVERIFY2(wide > 240.0 && wide <= 480.0, qPrintable(QString::number(wide)));
-        canvas.setDocument(document(workflow(placed, "a red fox", QString(200, 'x'))));
-        QCOMPARE(node(canvas, "save").value("nodeWidth").toDouble(), 480.0);
-    }
-
-    void aLongModelNameWidensTheNodeUpToTheMaximum() {
-        // Load Models opened at 60u cut its file names short, so the person widened it every time (2026-11-26).
-        const auto models = [](const QString &name) {
-            return QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {"load": {"type": "fugue/load-models", "version": "1.2.0", "inputs": {
-                "diffusion_model": {"resource": "fugue/diffusion-model", "name": "%1"}}}}},
-                "layout": {"nodes": {"load": {"pos": [0, 0]}}}})").arg(name).toUtf8();
-        };
-        CanvasModel canvas(&m_registry);
-        canvas.setDocument(document(models("z.gguf")));
-        QCOMPARE(node(canvas, "load").value("nodeWidth").toDouble(), 240.0);
-        canvas.setDocument(document(models("flux-2-klein-9b-distilled-Q8_0.safetensors")));
-        const qreal wide = node(canvas, "load").value("nodeWidth").toDouble();
-        QVERIFY2(wide > 240.0 && wide < 480.0, qPrintable(QString::number(wide)));
-        // The width is the shown name's, so the hidden extension takes no room (#840).
-        canvas.setDocument(document(models("flux-2-klein-9b-distilled-Q8_0.gguf")));
-        QCOMPARE(node(canvas, "load").value("nodeWidth").toDouble(), wide);
-        canvas.setDocument(document(models(QString(200, 'x'))));
-        QCOMPARE(node(canvas, "load").value("nodeWidth").toDouble(), 480.0);
+        canvas.setDocument(document(graph));
+        QVERIFY(port(node(canvas, "enc"), "inputs", "references").value("items").toList().at(0).toMap()
+                    .value("source").toString().endsWith(name + ".png"));
+        for (const char *id : {"picture", "enc", "save", "load"})
+            QVERIFY2(node(canvas, id).value("nodeWidth").toDouble() == 240.0,
+                     qPrintable(QStringLiteral("%1: %2").arg(id).arg(node(canvas, id).value("nodeWidth").toDouble())));
+        QCOMPARE(node(canvas, "sized").value("nodeWidth").toDouble(), 333.0);
     }
 
     void aMultilineValueGrowsItsRowWithItsLinesUpToTheMaximum() {
@@ -177,20 +172,22 @@ private slots:
         QVERIFY2(spent < whole, qPrintable(QStringLiteral("%1 ms, the whole text %2 ms").arg(spent).arg(whole)));
     }
 
-    void editingTheContentResizesTheNodeAndItsWiresFollow() {
+    void editingTheContentResizesTheNodesHeightAndItsWiresFollow() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(workflow(placed)));
         Document doc = canvas.document();
         doc.graph.nodes["save"].inputs.insert("name", InputValue::literal(QString(200, 'x')));
         doc.graph.nodes["gen"].inputs.insert("prompt", InputValue::literal(QString("a\n").repeated(50)));
         doc.graph.nodes["prompt"].inputs.insert("text", InputValue::literal(QString("b\n").repeated(50)));
+        const qreal height = node(canvas, "prompt").value("nodeHeight").toDouble();
         canvas.commit(doc, "edit");
-        QCOMPARE(node(canvas, "save").value("nodeWidth").toDouble(), 480.0);
+        QCOMPARE(node(canvas, "save").value("nodeWidth").toDouble(), 240.0);
+        QVERIFY(node(canvas, "prompt").value("nodeHeight").toDouble() > height);
         QCOMPARE(link(canvas, "save.image").value("x2").toDouble(), 640.0);
         QCOMPARE(link(canvas, "save.image").value("y2").toDouble(),
                  120.0 + port(node(canvas, "save"), "inputs", "image").value("y").toDouble());
         canvas.undo();
-        QCOMPARE(node(canvas, "save").value("nodeWidth").toDouble(), 240.0);
+        QCOMPARE(node(canvas, "prompt").value("nodeHeight").toDouble(), height);
     }
 
     void aResizePinsTheSizeInTheLayoutAsOneUndoStep() {
