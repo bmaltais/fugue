@@ -241,12 +241,17 @@ Rectangle {
         font.pixelSize: 12
     }
 
-    // Made only for a Load Image's file input.
+    // The button at the end of a row: Paste on a Load Image's file, Crop on its Paint mask. One Loader for both, so a widget
+    // costs the same items with or without one (the canvas's item budget).
     Loader {
         id: pasteLoader
-        active: root.pasteable
+        active: root.pasteable || root.cropButton
         z: 2
-        sourceComponent: Rectangle {
+        sourceComponent: root.pasteable ? pasteComponent : cropComponent
+    }
+    Component {
+        id: pasteComponent
+        Rectangle {
             objectName: "pasteImageButton"
             visible: !root.editingText
             x: root.mirrored ? root.pad : root.width - root.pad - width
@@ -271,12 +276,9 @@ Rectangle {
             }
         }
     }
-
-    Loader {
-        id: cropLoader
-        active: root.cropButton
-        z: 2
-        sourceComponent: Rectangle {
+    Component {
+        id: cropComponent
+        Rectangle {
             id: cropMark
             readonly property bool set: root.port.crop !== undefined && root.port.crop !== ""
             objectName: "cropImageButton"
