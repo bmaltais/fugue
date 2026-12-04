@@ -37,6 +37,17 @@ const char *sinks = R"({
              "view": {"center": [300, 200], "zoom": 1}}
 })";
 
+// Two alike nodes, to be laid over one another ("a" is before "b" in the model's rows).
+const char *twins = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "a": {"type": "fugue/pad", "version": "1.0.0", "inputs": {}},
+    "b": {"type": "fugue/pad", "version": "1.0.0", "inputs": {}}
+  }},
+  "layout": {"nodes": {"a": {"pos": [0, 0]}, "b": {"pos": [700, 0]}},
+             "view": {"center": [350, 350], "zoom": 1}}
+})";
+
 // A Frame around gen (and not save), to be resized by its edges.
 const char *framed = R"({
   "fugue": 1,
@@ -62,6 +73,24 @@ QPoint grip(App &app, const QString &id) {
     return app.screen(box.right() - 4, box.bottom() - 4);
 }
 
+void moveTo(App &app, const QString &id, const QPointF &to) {
+    const QPointF by = to - app.model.position(id);
+    app.model.beginMove(id);
+    app.model.moveBy(by.x(), by.y());
+    app.model.endMove();
+}
+
+// The two twins, "a" on top at (0, 100), below the graph's menu bar, and "b" placed so that its "left" widget's middle lies at `spot`.
+void layOverTheWidget(App &app, const QPointF &spot) {
+    const QPointF inRow = app.model.inputRowRect("b", "left").center() - app.model.position("b");
+    moveTo(app, "a", {0, 100});
+    moveTo(app, "b", spot - inRow);
+    app.model.select({"a"}, "replace");
+    app.model.select({}, "replace");
+}
+
+QJsonValue leftOf(App &app, const QString &id) { return app.model.document().graph.nodes.value(id).inputs.value("left").toJson(); }
+
 } // namespace
 
 class TestCanvasResizeWindow : public QObject {
@@ -69,6 +98,155 @@ class TestCanvasResizeWindow : public QObject {
 
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
+
+    // Where two nodes overlap, the corner that can be seen is the one that resizes: nothing of the node
+    // underneath (its body, a port, a widget) takes the press, whichever of the two came to the front.
+    void theCornerOfTheNodeOnTopResizesItOverAnother_data() {
+        QTest::addColumn<QString>("top");
+        QTest::addColumn<QString>("under");
+        QTest::addColumn<bool>("selected");
+        for (const char *top : {"a", "b"})
+            for (const char *under : {"header", "port", "widget"})
+                QTest::addRow("%s over %s's %s", top, *top == 'a' ? "b" : "a", under) << QString(top) << QString(under) << true;
+        QTest::newRow("a over b's header, no longer selected") << "a" << "header" << false;
+    }
+
+    void theCornerOfTheNodeOnTopResizesItOverAnother() {
+        QFETCH(QString, top);
+        QFETCH(QString, under);
+        QFETCH(bool, selected);
+        App app(load(twins));
+        QVERIFY(app.open());
+        const QString below = top == "a" ? "b" : "a";
+        const QRectF over(nodeItem(app, top)->position(), nodeItem(app, top)->size());
+        const QRectF other(nodeItem(app, below)->position(), nodeItem(app, below)->size());
+        // The point of the other node that goes under that corner.
+        QPointF spot(other.width() / 2, 10);
+        if (under == "port") {
+            for (qreal y = 0; y < other.height(); ++y)
+                if (const QVariantMap port = app.model.portAt(other.left(), other.top() + y, 1); !port.isEmpty()) {
+                    spot = QPointF(2, port.value("y").toReal() - other.top());
+                    break;
+                }
+        } else if (under == "widget") {
+            const QRectF row = app.model.inputRowRect(below, "left");
+            QVERIFY(!row.isEmpty());
+            spot = row.center() - other.topLeft();
+        }
+        // The one on top stands at the origin, the other so that its point lies under the corner.
+        moveTo(app, below, {1000, 0}); // out of the way
+        moveTo(app, top, {0, 0});
+        const QPointF corner = QPointF(over.width(), over.height()) - QPointF(4, 4);
+        moveTo(app, below, corner - spot);
+        app.model.select({top}, "replace"); // to the front, as a click on it does
+        if (!selected)
+            app.model.select({}, "replace"); // and it stays in front
+        const QPointF belowAt = app.model.position(below);
+        const QPoint from = app.screen(corner.x(), corner.y());
+        QQuickItem *input = item(app.window->contentItem(), "canvasInput");
+        // Off the spot first: Qt drops a move to where the pointer already was (the row before).
+        QTest::mouseMove(app.window, from - QPoint(3, 3));
+        QTest::mouseMove(app.window, from);
+        QTRY_COMPARE(input->cursor().shape(), Qt::SizeFDiagCursor);
+        const QPoint to = from + QPoint(60, 40);
+        app.drag(Qt::LeftButton, from, to);
+        QCOMPARE(nodeItem(app, top)->size(), over.size() + QSizeF(60, 40));
+        // Back, and out again from where the pointer stayed: no move of the pointer comes before that press.
+        app.drag(Qt::LeftButton, to, from);
+        app.drag(Qt::LeftButton, from, to);
+        QCOMPARE(nodeItem(app, top)->size(), over.size() + QSizeF(60, 40));
+        QCOMPARE(nodeItem(app, below)->size(), other.size());
+        QCOMPARE(app.model.position(below), belowAt);
+    }
+
+    // A widget under another card is not there to use: away from the corners too, a press, the wheel and the cursor are the
+    // canvas's, as on any card body.
+    void aWidgetUnderACardTakesNothing() {
+        App app(load(twins));
+        QVERIFY(app.open());
+        const QPointF spot(nodeItem(app, "a")->width() / 2, 110); // in a's header
+        layOverTheWidget(app, spot);
+        const QPointF belowAt = app.model.position("b");
+        const QJsonValue value = leftOf(app, "b");
+        const QPoint from = app.screen(spot.x(), spot.y());
+        QTest::mouseMove(app.window, from - QPoint(3, 3));
+        QTest::mouseMove(app.window, from);
+        QTRY_COMPARE(app.window->cursor().shape(), Qt::ArrowCursor);
+        app.drag(Qt::LeftButton, from, from + QPoint(60, 40));
+        QCOMPARE(app.model.position("a"), QPointF(60, 140));
+        QCOMPARE(app.model.position("b"), belowAt);
+        QCOMPARE(leftOf(app, "b"), value);
+        // The top card's own widget, over the lower card, is its own to use.
+        app.model.undo();
+        const QPointF own = app.model.inputRowRect("a", "left").center();
+        QVERIFY(app.model.cardUnderAt(own.x(), own.y()));
+        const QPoint widget = app.screen(own.x(), own.y());
+        const QJsonValue mine = leftOf(app, "a");
+        QTest::mouseMove(app.window, widget);
+        app.drag(Qt::LeftButton, widget, widget + QPoint(60, 0));
+        QVERIFY(leftOf(app, "a") != mine);
+        QCOMPARE(app.model.position("a"), QPointF(0, 100));
+        app.model.undo();
+        // Over the hidden widget again: the wheel is the canvas's.
+        app.model.select({}, "replace");
+        const qreal zoom = app.zoom();
+        const QPointF pan = app.pan();
+        QWheelEvent wheel(from, app.window->mapToGlobal(from), {}, {0, 120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(app.window, &wheel);
+        QVERIFY(app.zoom() != zoom || app.pan() != pan);
+        QCOMPARE(leftOf(app, "b"), value);
+        QVERIFY(app.warnings.isEmpty());
+    }
+
+    // What covers a widget may move under a still pointer (undo, a key): the next press goes by what is drawn then.
+    void aCardThatMovesUnderAStillPointerTakesTheNextPressAsDrawn() {
+        App app(load(twins));
+        QVERIFY(app.open());
+        const QPointF corner = QPointF(nodeItem(app, "a")->width(), 100 + nodeItem(app, "a")->height()) - QPointF(4, 4);
+        layOverTheWidget(app, corner);
+        const QPointF belowAt = app.model.position("b");
+        const QJsonValue value = leftOf(app, "b");
+        const QPoint from = app.screen(corner.x(), corner.y());
+        QTest::mouseMove(app.window, from - QPoint(3, 3));
+        QTest::mouseMove(app.window, from);
+        moveTo(app, "a", {-1000, 0}); // the widget lies bare
+        app.drag(Qt::LeftButton, from, from + QPoint(60, 0));
+        QCOMPARE(app.model.position("b"), belowAt);
+        QVERIFY(leftOf(app, "b") != value);
+    }
+
+    // Edge to edge, or closer than a port's reach: a press a little past a port, on the neighbour on top, is still the port's.
+    // The neighbour's resize corner there stays its own.
+    void aPortBesideACardOnTopIsStillThere() {
+        App app(load(twins));
+        QVERIFY(app.open());
+        const qreal width = nodeItem(app, "a")->width();
+        qreal y = -1;
+        for (qreal at = 0; y < 0 && at < nodeItem(app, "a")->height(); ++at)
+            if (const QVariantMap port = app.model.portAt(width, at, 1); port.value("output").toBool())
+                y = port.value("y").toReal();
+        QVERIFY(y > 0);
+        moveTo(app, "a", {0, 100});
+        y += 100;
+        moveTo(app, "b", {width, 100});
+        app.model.select({"b"}, "replace");
+        app.model.select({}, "replace");
+        for (const int past : {0, 3}) {
+            const QPoint at = app.screen(width + past, y);
+            QTest::mousePress(app.window, Qt::LeftButton, {}, at);
+            QTest::mouseMove(app.window, at + QPoint(30, 100));
+            QTest::mouseMove(app.window, at + QPoint(60, 200));
+            QCOMPARE(app.canvas->property("gesture").toString(), QStringLiteral("link"));
+            QTest::mouseRelease(app.window, Qt::LeftButton, {}, at + QPoint(60, 200));
+            app.key(Qt::Key_Escape);
+        }
+        moveTo(app, "b", {width, y - 3}); // its top left corner beside the port
+        QVERIFY(app.model.portAt(width + 3, y, 10).isEmpty());
+        const QSizeF before = nodeItem(app, "b")->size();
+        const QPoint at = app.screen(width + 3, y);
+        app.drag(Qt::LeftButton, at, at + QPoint(-30, -30));
+        QCOMPARE(nodeItem(app, "b")->size(), before + QSizeF(30, 30));
+    }
 
     void draggingTheGripResizesTheNodeAndUndoTakesItBack() {
         App app(load(sheet));

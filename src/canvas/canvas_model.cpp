@@ -2075,18 +2075,53 @@ bool CanvasModel::disconnectPort(const QString &nodeId, const QString &port, boo
 
 // --- hit tests ---------------------------------------------------------------
 
+// The row drawn on top at a point (-1: none): the highest in the stacking order, the later row between equals, as the cards are drawn.
+int CanvasModel::topRowAt(const QPointF &at) const {
+    int top = -1;
+    for (int i = 0; i < int(m_rows.size()); ++i) {
+        const NodeRow &row = m_rows[size_t(i)];
+        if (QRectF(row.pos, QSizeF(row.shownWidth(), row.height)).contains(at)
+            && (top < 0 || m_stack.value(row.id, 0) >= m_stack.value(m_rows[size_t(top)].id, 0)))
+            top = i;
+    }
+    return top;
+}
+
 QVariantMap CanvasModel::portAt(qreal x, qreal y, qreal radius) const {
     const QPointF at(x, y);
     QVariantMap best;
     qreal bestDistance = radius;
-    for (const NodeRow &row : m_rows) {
+    // The card the pointer is on, and whether it is on that card's resize corner (at full detail), a square as the canvas's.
+    const int overPointer = topRowAt(at);
+    const bool onCorner = m_itemRows && !resizeCornerAt(x, y, std::max(4 * unit(), 1.2 * radius)).isEmpty();
+    // Drawn over: the later in the stacking order, the later row between equals.
+    const auto above = [this](int a, int b) {
+        const int upper = m_stack.value(m_rows[size_t(a)].id, 0), lower = m_stack.value(m_rows[size_t(b)].id, 0);
+        return upper > lower || (upper == lower && a > b);
+    };
+    for (int i = 0; i < int(m_rows.size()); ++i) {
+        const NodeRow &row = m_rows[size_t(i)];
+        // A port is not there to find where a card on top covers it (an edge that only touches it does not), nor from the resize
+        // corner of such a card, so that the corner still resizes.
+        const auto hidden = [&](const QPointF &port) {
+            if (onCorner && above(overPointer, i))
+                return true;
+            for (int k = 0; k < int(m_rows.size()); ++k) {
+                const NodeRow &other = m_rows[size_t(k)];
+                const QRectF card(other.pos, QSizeF(other.shownWidth(), other.height));
+                if (k != i && port.x() > card.left() && port.x() < card.right() && port.y() > card.top() && port.y() < card.bottom()
+                    && above(k, i))
+                    return true;
+            }
+            return false;
+        };
         if (row.collapsed || !QRectF(row.pos, QSizeF(row.width, row.height)).adjusted(-radius, 0, radius, 0).contains(at))
             continue;
         for (const bool output : {false, true}) {
             for (const Port &port : output ? row.outputs : row.inputs) {
                 const QPointF p = row.pos + QPointF(output ? row.shownWidth() : 0, port.y);
                 const qreal d = QLineF(p, at).length();
-                if (d <= bestDistance) {
+                if (d <= bestDistance && !hidden(p)) {
                     bestDistance = d;
                     best = {{"node", row.id}, {"port", port.name}, {"output", output},
                             {"x", p.x()},       {"y", p.y()},          {"shape", shape(port.type, port.kind)}, {"role", port.role}};
@@ -2097,7 +2132,7 @@ QVariantMap CanvasModel::portAt(qreal x, qreal y, qreal radius) const {
                 for (int k = 0; k < int(port.items.size()); ++k) {
                     const QPointF q = row.pos + QPointF(0, itemY(port, k));
                     const qreal e = QLineF(q, at).length();
-                    if (port.items[size_t(k)].linked && e <= bestDistance) {
+                    if (port.items[size_t(k)].linked && e <= bestDistance && !hidden(q)) {
                         bestDistance = e;
                         best = {{"node", row.id}, {"port", port.name}, {"output", false}, {"x", q.x()}, {"y", q.y()},
                                 {"shape", shape(port.type, port.kind)}, {"role", port.role}, {"item", k}};
@@ -2111,6 +2146,30 @@ QVariantMap CanvasModel::portAt(qreal x, qreal y, qreal radius) const {
         best.insert("wired", isWired(best.value("node").toString(), best.value("port").toString(),
                                      best.value("output").toBool()));
     return best;
+}
+
+bool CanvasModel::cardUnderAt(qreal x, qreal y) const {
+    return std::count_if(m_rows.begin(), m_rows.end(), [at = QPointF(x, y)](const NodeRow &row) {
+               return QRectF(row.pos, QSizeF(row.shownWidth(), row.height)).contains(at);
+           })
+        > 1;
+}
+
+bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
+    if (!item || !item->isVisible() || !item->isEnabled())
+        return false;
+    const bool inside = item->contains(item->mapFromScene(scene));
+    if (inside) {
+        if (item->acceptedMouseButtons())
+            return true;
+        for (const QObject *child : item->children())
+            if (child->inherits("QQuickPointerHandler") && !child->inherits("QQuickHoverHandler") && child->property("enabled").toBool())
+                return true;
+    } else if (item->clip()) {
+        return false;
+    }
+    const QList<QQuickItem *> children = item->childItems();
+    return std::any_of(children.begin(), children.end(), [&](QQuickItem *child) { return takesPointer(child, scene); });
 }
 
 QVariantMap CanvasModel::inputRowAt(qreal x, qreal y) const {
@@ -2137,10 +2196,8 @@ QRectF CanvasModel::inputRowRect(const QString &node, const QString &input) cons
 }
 
 QString CanvasModel::nodeAt(qreal x, qreal y) const {
-    for (auto it = m_rows.rbegin(); it != m_rows.rend(); ++it)
-        if (QRectF(it->pos, QSizeF(it->shownWidth(), it->height)).contains(QPointF(x, y)))
-            return it->id;
-    return {};
+    const int top = topRowAt(QPointF(x, y));
+    return top < 0 ? QString() : m_rows[size_t(top)].id;
 }
 
 QVariantMap CanvasModel::linkAt(qreal x, qreal y, qreal radius) const {

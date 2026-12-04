@@ -22,7 +22,8 @@
 # 2026-11-30 (model library, #444): the side strip has one tab more (four items).
 # 2026-12-01 (the left bar, docs/ui-ergonomics.md): the App | Graph switch leaves the window bar (13 items fewer) and the side strip has a row per view, action and panel (Apps, Templates, This app, This graph, Nodes, Models, Workflows, Settings: three items a row), one lit bar, one corner arrow and two lines between groups, in place of four tabs and a rule: net 6 items fewer.
 # 2026-12-03 (tagged links): the canvas holds the tag marks' Repeater (tagMarks) beside the wires, empty on a workflow with no tagged link: one item more.
-items 262
+# 2026-12-04 (overlapping nodes): the canvas holds one MouseArea over the nodes that takes the pointer where a card lies under another: one item more.
+items 263
 ApplicationWindow 1
 ApplicationWindowContentControl 1
 areaClose-1 1

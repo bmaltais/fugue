@@ -84,6 +84,7 @@
 #include <QMap>
 #include <QObject>
 #include <QPointF>
+#include <QQuickItem>
 #include <QRectF>
 #include <QSizeF>
 #include <QSet>
@@ -572,6 +573,10 @@ public:
     // The port within `radius` of the point, nearest first: {node, port, output, x, y, shape}
     // (x and y: its center), or empty.
     Q_INVOKABLE QVariantMap portAt(qreal x, qreal y, qreal radius) const;
+    // Where cards overlap (FugueCanvas): whether a card lies under another at a point, and whether something of `item` (the
+    // card on top) takes a press at a point of the scene: a mouse area, a control, a tap handler.
+    Q_INVOKABLE bool cardUnderAt(qreal x, qreal y) const;
+    Q_INVOKABLE bool takesPointer(QQuickItem *item, const QPointF &scene) const;
     // The topmost node under the point, or empty.
     Q_INVOKABLE QString nodeAt(qreal x, qreal y) const;
     // Every node the rectangle touches, as ComfyUI's marquee selects.
@@ -1209,6 +1214,7 @@ private:
     QHash<QString, int> m_stack;
     int m_stackTop = 0;
     void raise(const QString &node);
+    int topRowAt(const QPointF &at) const;
 
     struct NodeRow {
         QString id;
