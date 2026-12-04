@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -13,8 +14,11 @@
 #include <QtTest>
 
 #include "../test_paths.h"
+#include "engine/document.h"
 #include "engine/node_kernel.h"
+#include "engine/prompt_styles.h"
 #include "engine/registry.h"
+#include "engine/sweep.h"
 #include "nodes/builtin.h"
 #include "nodes/kernels.h"
 
@@ -101,6 +105,60 @@ private slots:
         QCOMPARE(made.value().value("model").json().toObject().value("name").toString(), QString("qwen"));
     }
 
+    // A style named with an empty Description (set by a command, a sweep or an agent) is the library's text, and the key has it.
+    void aStyleAloneIsTheLibrarysText() {
+        const PromptStyle tintype = *PromptStyles::load().find("tintype");
+        const Values alone{{"prompt", "a fox"}, {"style", "tintype"}};
+        const auto node = m_kernels.node("fugue/style");
+        const Result<Values> made = node->run(context("fugue/style", alone));
+        QCOMPARE(made.value().value("text").text(), composeStyled({"a fox", tintype.description, {}}));
+        Values edit = alone;
+        edit.insert("use", "Edit a photo");
+        QCOMPARE(node->run(context("fugue/style", edit)).value().value("text").text(),
+                 composeStyled({"a fox", tintype.edit, tintype.keep, StyleUse::Edit}));
+        QVERIFY(node->keyExtra(context("fugue/style", alone).inputs).contains(tintype.description));
+        QVERIFY(node->keyExtra(context("fugue/style", alone).inputs) != node->keyExtra(context("fugue/style", edit).inputs));
+        Values typed = alone;
+        typed.insert("description", "In oils.");
+        QVERIFY(node->keyExtra(context("fugue/style", typed).inputs).isEmpty());
+
+        const auto blended = m_kernels.provider("fugue/style-blend");
+        QCOMPARE(blend(alone).params.value("prompt").toString(),
+                 QString("Idea: a fox\n\nStyle: ") + tintype.description);
+        QVERIFY(blended->keyExtra(context("fugue/style-blend", alone).inputs) != blended->keyExtra(context("fugue/style-blend", typed).inputs));
+    }
+
+    void blendWithNothingToBlendIsAnErrorNotACall() {
+        const Result<JobRequest> made = m_kernels.provider("fugue/style-blend")
+                                            ->request(context("fugue/style-blend", {{"keep", "Keep the sky."}, {"use", "Edit a photo"}}), selection());
+        QVERIFY(!made.ok());
+        QVERIFY2(made.error().message.contains("Prompt"), qPrintable(made.error().message));
+    }
+
+    // A sweep over `style` fills the boxes still holding the style's before; typed ones stay.
+    void aSweptStyleRefillsTheBoxesOfTheStyleBefore() {
+        const PromptStyles library = PromptStyles::load();
+        const PromptStyle tintype = *library.find("tintype");
+        const PromptStyle aged = *library.find("aged-1970s-print");
+        const Result<Document> document = Document::load(
+            QJsonDocument(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", QJsonObject{
+                {"s", QJsonObject{{"type", "fugue/style"}, {"version", "1.0.0"},
+                                  {"inputs", QJsonObject{{"prompt", "a fox"}, {"style", "tintype"},
+                                                         {"description", tintype.description}, {"negative", "hands"}}}}},
+                {"p", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"},
+                                  {"inputs", QJsonObject{{"value", QJsonObject{{"from", "s.text"}}}}}}}}}}}})
+                .toJson());
+        QVERIFY(document.ok());
+        const Result<SweepPlan> plan = planSweep(document.value(), {*parseSweepAxis("s.style=tintype,aged-1970s-print")}, "p", m_registry);
+        QVERIFY2(plan.ok(), plan.ok() ? "" : qPrintable(plan.error().message));
+        const auto box = [&](int cell, const char *name) {
+            return plan->cells.at(cell).bound.graph.nodes.value("s").inputs.value(name).toJson().toString();
+        };
+        QCOMPARE(box(0, "description"), tintype.description);
+        QCOMPARE(box(1, "description"), aged.description);
+        QCOMPARE(box(1, "negative"), QString("hands"));
+    }
+
     void styleRunsAndValidatesCleanWithNoProviderSetUp() {
         const QTemporaryDir dir;
         const QJsonObject nodes{
@@ -130,6 +188,17 @@ private slots:
         QVERIFY2(checked.value("warnings").toArray().isEmpty(), QJsonDocument(checked).toJson());
         const QByteArray ran = fugue({"run", flow.fileName(), "--wait", "--json"});
         QVERIFY2(ran.contains("a fox. In oils."), ran.constData());
+        // Only the style given on the command line: its text is used, over the box a style before it had filled.
+        QVERIFY(flow.open(QIODevice::ReadOnly));
+        QByteArray filled = flow.readAll();
+        flow.close();
+        const PromptStyle tintype = *PromptStyles::load().find("tintype");
+        filled.replace("not-here", "tintype").replace("In oils.", QJsonDocument(QJsonArray{tintype.description}).toJson(QJsonDocument::Compact).mid(2).chopped(2));
+        QVERIFY(flow.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        flow.write(filled);
+        flow.close();
+        const QByteArray set = fugue({"run", flow.fileName(), "--wait", "--json", "--set", "styled.style=aged-1970s-print"});
+        QVERIFY2(set.contains("kept loose for decades"), set.constData());
     }
 };
 

@@ -62,6 +62,35 @@ bool writeModel(const QString &path, const QByteArray &bytes) {
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
 }
 
+// A data folder of its own with the person's styles in it: "mine-a" has a negative and a keep of its own, "mine-b" others.
+struct OwnStyles {
+    QTemporaryDir home;
+    QByteArray was = qgetenv("XDG_DATA_HOME");
+    OwnStyles() {
+        qputenv("XDG_DATA_HOME", home.path().toUtf8());
+        if (!writeModel(dataDir() + "/styles/mine.json", R"({"prompt_styles": 1, "styles": [
+              {"id": "mine-a", "label": "Mine A", "description": "A text.", "keep": "A keep.", "negative": "a-neg"},
+              {"id": "mine-b", "label": "Mine B", "description": "B text.", "keep": "B keep.", "negative": "b-neg"}]})"))
+            qFatal("no style file");
+    }
+    ~OwnStyles() { was.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", was); }
+};
+
+// A group over a Style node that exposes its style, Description (as "look") and Negative, and one that exposes the style alone.
+const char *groupedStyles = R"({"fugue": 1,
+  "groups": {
+    "local/styled": {"version": "1.0.0", "name": "Styled",
+      "inputs": [{"name": "style", "targets": ["s.style"]}, {"name": "look", "targets": ["s.description"]},
+                 {"name": "negative", "targets": ["s.negative"]}],
+      "outputs": [{"name": "text", "from": "s.text"}],
+      "nodes": {"s": {"type": "fugue/style", "version": "1.0.0",
+                      "inputs": {"style": "mine-a", "description": "A text.", "negative": "a-neg"}}}},
+    "local/bare": {"version": "1.0.0", "name": "Bare",
+      "inputs": [{"name": "style", "targets": ["s.style"]}],
+      "outputs": [{"name": "text", "from": "s.text"}],
+      "nodes": {"s": {"type": "fugue/style", "version": "1.0.0", "inputs": {}}}}},
+  "graph": {"nodes": {"g": {"type": "local/styled", "version": "1.0.0"}, "h": {"type": "local/bare", "version": "1.0.0"}}}})";
+
 struct Fixture {
     Registry registry;
     CanvasModel canvas{&registry};
@@ -104,7 +133,7 @@ private slots:
         QCOMPARE(f.stored("s", "style"), QJsonValue("tintype"));
         QCOMPARE(f.stored("s", "description"), QJsonValue(tintype.description));
         QCOMPARE(f.stored("s", "keep"), QJsonValue(tintype.keep));
-        QVERIFY(!f.edits.value("s", "negative").isValid()); // a style with none takes the words away
+        QCOMPARE(f.stored("s", "negative"), QJsonValue("blurry")); // typed words stay
         f.canvas.undo();
         QCOMPARE(f.stored("s", "negative"), QJsonValue("blurry"));
         QVERIFY(!f.edits.value("s", "style").isValid());
@@ -131,12 +160,84 @@ private slots:
         // The picker: a broken file said first, then headings over styles that search by tag and description.
         const QVariantList rows = f.edits.styles("s", "style");
         QVERIFY(rows.at(0).toMap().value("note").toString().contains("broken.json"));
-        QCOMPARE(rows.at(1).toMap().value("heading").toBool(), true);
-        const QVariantMap row = rows.at(2).toMap();
+        QCOMPARE(rows.at(2).toMap().value("heading").toBool(), true);
+        const QVariantMap row = rows.at(3).toMap(); // after "No style" and the heading
         QVERIFY(row.value("keywords").toString().contains("vintage"));
         QCOMPARE(f.edits.styleName("tintype"), tintype.label);
         QVERIFY(f.edits.styleName("nobodys").contains("not on this machine"));
         QVERIFY(!f.edits.pickStyle("s", "style", "nobodys"));
+    }
+
+    // Negative and Keep take a picked style's text only while empty or still holding the style's before: typed words stay.
+    void aPickNeverWipesATypedNegativeOrKeep() {
+        const OwnStyles own;
+        Fixture f;
+        f.canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {"s": {"type": "fugue/style", "version": "1.0.0"}}}})"));
+        QVERIFY(f.edits.pickStyle("s", "style", "mine-a"));
+        QCOMPARE(f.stored("s", "negative"), QJsonValue("a-neg"));
+        QVERIFY(f.edits.pickStyle("s", "style", "mine-b")); // still the style's own: replaced
+        QCOMPARE(f.stored("s", "negative"), QJsonValue("b-neg"));
+        QCOMPARE(f.stored("s", "keep"), QJsonValue("B keep."));
+        QCOMPARE(f.edits.setText("s", "negative", "hands"), QString());
+        QCOMPARE(f.edits.setText("s", "keep", "The sky."), QString());
+        QVERIFY(f.edits.pickStyle("s", "style", "mine-a"));
+        QCOMPARE(f.stored("s", "description"), QJsonValue("A text."));
+        QCOMPARE(f.stored("s", "negative"), QJsonValue("hands"));
+        QCOMPARE(f.stored("s", "keep"), QJsonValue("The sky."));
+    }
+
+    // The card menu's "No style" clears the id alone.
+    void noStyleClearsTheStyleAndKeepsTheBoxes() {
+        const OwnStyles own;
+        Fixture f;
+        f.canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {"s": {"type": "fugue/style", "version": "1.0.0"}}}})"));
+        QVERIFY(f.edits.pickStyle("s", "style", "mine-a"));
+        const QVariantMap none = f.edits.styles("s", "style").at(0).toMap();
+        QCOMPARE(none.value("text").toString(), QString("No style"));
+        QCOMPARE(none.value("value").toString(), QString());
+        const int steps = f.steps();
+        QVERIFY(f.edits.pickStyle("s", "style", ""));
+        QCOMPARE(f.steps(), steps + 1);
+        QVERIFY(!f.edits.value("s", "style").isValid());
+        QCOMPARE(f.stored("s", "description"), QJsonValue("A text."));
+        QCOMPARE(f.stored("s", "negative"), QJsonValue("a-neg"));
+    }
+
+    // On a group's card the pick writes the exposed inputs that lead to the style node's boxes; without Description it is refused.
+    void aPickOnAGroupWritesItsExposedBoxesOrSaysWhyNot() {
+        const OwnStyles own;
+        Fixture f;
+        f.canvas.setDocument(document(groupedStyles));
+        QSignalSpy said(&f.edits, &WidgetEdit::notice);
+        // The boxes hold mine-a's text inside the group: it counts as the style's own, and an empty text has to be said.
+        QVERIFY(f.edits.pickStyle("g", "style", "tintype"));
+        QCOMPARE(f.steps(), 1);
+        QCOMPARE(f.stored("g", "style"), QJsonValue("tintype"));
+        QCOMPARE(f.stored("g", "look"), QJsonValue(PromptStyles::load().find("tintype")->description));
+        QCOMPARE(f.stored("g", "negative"), QJsonValue(""));
+        QVERIFY(f.edits.pickStyle("g", "style", "mine-b"));
+        QCOMPARE(f.stored("g", "look"), QJsonValue("B text."));
+        QCOMPARE(f.stored("g", "negative"), QJsonValue("b-neg"));
+        QCOMPARE(said.size(), 0);
+
+        const int steps = f.steps();
+        QVERIFY(!f.edits.pickStyle("h", "style", "mine-b"));
+        QCOMPARE(f.steps(), steps);
+        QCOMPARE(said.size(), 1);
+        QVERIFY2(said.at(0).at(0).toString().contains("Description"), qPrintable(said.at(0).at(0).toString()));
+    }
+
+    // The library is read when the picker opens, not each time a card names its style.
+    void aStylesNameIsReadAgainOnlyWhenThePickerOpens() {
+        const OwnStyles own;
+        Fixture f;
+        f.canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {"s": {"type": "fugue/style", "version": "1.0.0"}}}})"));
+        QVERIFY(f.edits.styleName("late").contains("not on this machine"));
+        QVERIFY(writeModel(dataDir() + "/styles/late.json",
+                           R"({"prompt_styles": 1, "styles": [{"id": "late", "label": "Late one", "description": "L."}]})"));
+        QVERIFY(f.edits.styleName("late").contains("not on this machine"));
+        f.edits.styles("s", "style");
+        QCOMPARE(f.edits.styleName("late"), QString("Late one"));
     }
 
     void eachInputNamesItsWidgetAndConstraints() {
