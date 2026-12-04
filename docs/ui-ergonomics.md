@@ -2799,3 +2799,17 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **A collapsed node still follows its title** (medium): the pill is never wider than the node open or 60u, so a title cannot widen anything.
 - Rules met: Floor and Primary (no new control), Words that are not Fugue's (`PlainText`, as before).
 - Not checked by a person.
+
+### 2026-12-04 The Style nodes' picker (the agent decided; each to confirm)
+
+- Control: a `style` input, on the node (`src/canvas/widgets/InputWidget.qml`, the choice widget's well and chevron; `WidgetMenu.qml`) and in the App view (`src/apps/AppChoice.qml`, spec 6.2 `style`).
+- Old: none.
+- New: the choice widget's menu, always searched, by word start across name, tags, category and description; category headings; the description as a row's tooltip. A broken style file is a line at the top of the list. The field says the style's name, "Choose a style", or "<id> (not on this machine)".
+- Decisions:
+  - **The choice widget and menu again, not a new control** (high): same chevron, keys and search field.
+  - **No ranking** (medium): the list keeps its order, so a row stays where it was learned.
+  - **Reset is picking the checked style again** (medium-high): no new button on the card; the checked row says "Edited. Pick it again to restore its text." while the Description differs.
+  - **A pick is one undo step**, id and boxes together (high).
+- Rules met: Floor (the menu's rows, 24px or more), Primary (no new accent control), Learned place (fixed order), Keyboard (the field takes the keys; Up, Down, Enter, Escape), Words that are not Fugue's (a style file's text is plain text).
+- Not checked by a person: a real pointer and keyboard, right to left by eye.
+
