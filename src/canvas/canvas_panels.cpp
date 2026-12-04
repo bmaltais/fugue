@@ -1,4 +1,4 @@
-// Control panels: the model side of `layout.panels` (spec 4.5.2, canvas/control_panel.h). An edit parses the one panel it changes
+// Control panels: the model side of `layout.panels` (spec 4.5.2, engine/control_panel.h). An edit parses the one panel it changes
 // and writes it back; every other entry stays as the file had it.
 
 #include "canvas/canvas_model.h"
@@ -8,7 +8,6 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QSet>
 
 #include <algorithm>
 
@@ -84,21 +83,14 @@ bool CanvasModel::commitPanel(const QString &id, const QString &text, const std:
 
 QString CanvasModel::addPanel(qreal x, qreal y) {
     Document document = scopeDocument();
-    QJsonArray panels = document.layout.value("panels").toArray();
-    QSet<QString> taken;
-    for (const QJsonValue &panel : std::as_const(panels))
-        taken.insert(panel.toObject().value("id").toString());
     Panel panel;
-    for (int n = 1; panel.id.isEmpty() || taken.contains(panel.id); ++n)
-        panel.id = QStringLiteral("p%1").arg(n);
     panel.title = tr("Panel");
     panel.pos = wholeUnits(x, y);
     panel.sections = {PanelSection{}};
-    panels.append(panel.toJson());
-    document.layout.insert("panels", panels);
+    const QString id = appendPanel(document.layout, panel);
     document.present.layout = true;
     commit(document, tr("Add Panel"));
-    return panel.id;
+    return id;
 }
 
 void CanvasModel::renamePanel(const QString &panel, const QString &title) {

@@ -62,7 +62,7 @@
 // - Text size: FugueCanvas binds textSize to the theme's; rows and titles follow it.
 
 #include "canvas/canvas_gesture.h"
-#include "canvas/control_panel.h"
+#include "engine/control_panel.h"
 #include "canvas/group_edit.h"
 #include "canvas/link_jump.h"
 #include "canvas/link_tags.h"

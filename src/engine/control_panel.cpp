@@ -1,4 +1,4 @@
-#include "canvas/control_panel.h"
+#include "engine/control_panel.h"
 
 #include <QJsonArray>
 
@@ -88,6 +88,61 @@ QJsonObject Panel::toJson() const {
         list.append(section.toJson());
     json.insert("sections", list);
     return json;
+}
+
+bool Panel::showsOnly(const QSet<QString> &nodes) const {
+    bool any = false;
+    for (const PanelSection &section : sections)
+        for (const PanelItem &item : section.items) {
+            if (!nodes.contains(item.node))
+                return false;
+            any = true;
+        }
+    return any;
+}
+
+QString appendPanel(QJsonObject &layout, Panel panel) {
+    QJsonArray panels = layout.value("panels").toArray();
+    QSet<QString> taken;
+    for (const QJsonValue &other : std::as_const(panels))
+        taken.insert(other.toObject().value("id").toString());
+    if (panel.id.isEmpty() || taken.contains(panel.id)) {
+        panel.id.clear();
+        for (int n = 1; panel.id.isEmpty() || taken.contains(panel.id); ++n)
+            panel.id = QStringLiteral("p%1").arg(n);
+    }
+    panels.append(panel.toJson());
+    layout.insert("panels", panels);
+    return panel.id;
+}
+
+void editPanelItems(QJsonObject &layout, const std::function<bool(PanelItem &)> &edit) {
+    QJsonArray panels = layout.value("panels").toArray();
+    bool changed = false;
+    for (qsizetype i = 0; i < panels.size(); ++i) {
+        std::optional<Panel> panel = Panel::fromJson(panels.at(i).toObject());
+        if (!panel)
+            continue;
+        bool edited = false;
+        for (PanelSection &section : panel->sections)
+            for (PanelItem &item : section.items)
+                edited = edit(item) || edited;
+        if (edited)
+            panels.replace(i, panel->toJson());
+        changed |= edited;
+    }
+    if (changed)
+        layout.insert("panels", panels);
+}
+
+void retypePanelItems(QJsonObject &layout, const QHash<QString, QString> &renamed) {
+    editPanelItems(layout, [&](PanelItem &item) {
+        const auto it = renamed.constFind(item.type);
+        if (it == renamed.cend())
+            return false;
+        item.type = *it;
+        return true;
+    });
 }
 
 QString panelItemStatusName(PanelItemStatus status) {

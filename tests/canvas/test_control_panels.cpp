@@ -9,6 +9,7 @@
 #include <QUndoStack>
 
 #include "canvas/canvas_model.h"
+#include "canvas/group_edit.h"
 #include "engine/document.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
@@ -221,6 +222,96 @@ private slots:
         f.canvas.undo();
         QCOMPARE(f.panel("p1").value("color").toString(), QString("blue"));
         QCOMPARE(f.sections("p1").value(0).toMap().value("color").toString(), QString("green"));
+    }
+
+    // A panel goes with a copy of its nodes when every item's node is in it (4.5.2), under a new id and on the new nodes, moved
+    // with them; one that shows anything else stays behind. Clone and Paste are one step each.
+    void aPanelIsCopiedWithAllTheNodesItShows() {
+        Fixture f;
+        const QString only = f.canvas.addPanelWith(40, 600, "a", "text");
+        const QString both = f.canvas.addPanelWith(400, 600, "a", "");
+        QVERIFY(f.canvas.addPanelItem(both, 0, "b", "text"));
+        f.canvas.setPanelColor(only, 0, "red");
+        const QString empty = f.canvas.addPanel(0, 900);
+        const int panels = int(f.canvas.panels().size());
+        const int steps = f.steps();
+
+        f.canvas.select({"a"});
+        const QStringList added = f.canvas.cloneSelection();
+        QCOMPARE(added.size(), 1);
+        QCOMPARE(f.canvas.panels().size(), panels + 1); // `only`: not p1 or `both` (they show b too), not `empty`
+        const QVariantMap copy = f.canvas.panels().last().toMap();
+        QVERIFY(copy.value("id") != only && copy.value("id") != both && copy.value("id") != empty);
+        const QVariantMap section = copy.value("sections").toList().value(0).toMap();
+        QCOMPARE(section.value("color").toString(), QString("red"));
+        const QVariantMap item = section.value("items").toList().value(0).toMap();
+        QCOMPARE(item.value("node").toString(), added.first());
+        QCOMPARE(item.value("status").toString(), QString("ok"));
+        const QPointF moved = f.canvas.position(added.first()) - f.canvas.position("a");
+        QVERIFY(!moved.isNull());
+        QCOMPARE(QPointF(copy.value("x").toReal(), copy.value("y").toReal()), QPointF(40, 600) + moved);
+        QCOMPARE(f.steps(), steps + 1);
+        f.canvas.undo();
+        QCOMPARE(f.canvas.panels().size(), panels);
+
+        // Both nodes: both panels, into another workflow, where they keep working.
+        f.canvas.select({"a", "b"});
+        const QString text = f.canvas.copySelection();
+        CanvasModel other{&f.registry};
+        QCOMPARE(other.paste(text).size(), 2);
+        QCOMPARE(other.panels().size(), 2);
+        for (const QVariant &panel : other.panels())
+            for (const QVariant &entry : panel.toMap().value("sections").toList().value(0).toMap().value("items").toList())
+                QCOMPARE(entry.toMap().value("status").toString(), QString("ok"));
+        other.undo();
+        QVERIFY(other.panels().isEmpty());
+
+        // A drag with Alt copies the node and no panel: it would lie hidden under the original.
+        f.canvas.beginCloneMove("a");
+        f.canvas.moveBy(50, 50);
+        f.canvas.endMove();
+        QCOMPARE(f.canvas.panels().size(), panels);
+    }
+
+    // A panel inside a group is that level's: made there, it is in the file under layout.groups and comes back as it was.
+    void aPanelInsideAGroupSavesAndLoads() {
+        Fixture f;
+        f.canvas.select({"a"});
+        const QString instance = f.canvas.groups()->makeGroup(false);
+        QVERIFY(!instance.isEmpty());
+        QVERIFY(f.canvas.groups()->enterGroup(instance));
+        QVERIFY(f.canvas.panels().isEmpty()); // the outer level's panels are not here
+        const int steps = f.steps();
+        const QString id = f.canvas.addPanelWith(20, 30, "a", "text");
+        QCOMPARE(f.items(id, 0).value(0).toMap().value("status").toString(), QString("ok"));
+        QCOMPARE(f.steps(), steps + 1);
+        f.canvas.beginPanelMove(id);
+        f.canvas.moveBy(5, 5);
+        f.canvas.endMove();
+        f.canvas.setPanelColor(id, -1, "green");
+
+        // A copy made inside is of that level too.
+        f.canvas.select({"a"});
+        f.canvas.cloneSelection();
+        QCOMPARE(f.canvas.panels().size(), 2);
+        f.canvas.undo();
+
+        const Document saved = load(f.canvas.document().save());
+        const QString group = saved.graph.nodes.value(instance).type;
+        QCOMPARE(panelsOf(saved).size(), 1); // p1 at the top
+        const QJsonArray inner = saved.layout.value("groups").toObject().value(group).toObject().value("panels").toArray();
+        QCOMPARE(inner.size(), 1);
+
+        CanvasModel again{&f.registry};
+        again.setDocument(saved);
+        QVERIFY(again.groups()->enterGroup(instance));
+        QCOMPARE(again.panels().size(), 1);
+        const QVariantMap panel = again.panels().first().toMap();
+        QCOMPARE(panel.value("color").toString(), QString("green"));
+        QCOMPARE(QPointF(panel.value("x").toReal(), panel.value("y").toReal()), QPointF(25, 35));
+        QVERIFY(again.groups()->leaveGroup());
+        QCOMPARE(again.panels().size(), 1);
+        QCOMPARE(again.panels().first().toMap().value("id").toString(), QString("p1"));
     }
 
     // A panel with no section could take no item.

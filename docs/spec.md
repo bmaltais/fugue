@@ -1150,6 +1150,9 @@ more, or when the one has a title.
 - A panel holds a node's result, or one of its inputs, once.
 - Keys Fugue does not know, on a panel, a section or an item, are kept through load, save and edits.
 - A panel has at least one section: the last cannot be deleted.
+- **Copy, cut, paste and clone** take a panel along when it has an item and every item's node is among the nodes copied, as a Frame
+  with its nodes. The copy has a new id, names the new nodes, and lies as far from them as the original. A panel that shows anything
+  else stays behind, and so does every panel in an Alt+drag clone, where the copy would be hidden under the original.
 - Every change (add, rename, move, delete, color; add, rename, delete a section; add, remove an item) is one undo step.
 
 ## 5. Groups
