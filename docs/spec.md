@@ -1154,7 +1154,7 @@ more, or when the one has a title.
 - A panel has at least one section: the last cannot be deleted.
 - **Copy, cut, paste and clone** take a panel along when it has an item and every item's node is among the nodes copied, as a Frame
   with its nodes. The copy has a new id, names the new nodes, and lies as far from them as the original. A panel that shows anything
-  else stays behind. The Frames and panels an Alt+drag clone takes follow the drag with the copied nodes.
+  else stays behind. The Frames and panels an Alt+drag clone takes follow the drag with the copied nodes. The copy of a pinned node follows it too, and is pinned where it is dropped.
 - **Groups** (5.2). A panel belongs to a level: the graph's, or a group's inside (`layout.groups.<id>.panels`), and none is ever
   removed by a group edit.
   - **Make group** leaves the panels on their level. An item on an input that went inside and that the new instance exposes shows the

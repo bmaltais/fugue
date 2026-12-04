@@ -1207,7 +1207,7 @@ private:
     // {input, over, path, editable} of that input, empty without one.
     QVariantMap fileWidgetState(const QString &node, const QString &widget) const;
     void toggleLayoutFlag(const QString &flag, const QString &text);
-    // Starts moving these nodes: all but the pinned ones (#55), which are returned.
+    // Starts moving these nodes: all but the pinned ones (#55), which are returned. A clone's drag (m_cloneOpen) moves all.
     QStringList startMoving(const QStringList &ids);
     friend class NodeList;
     friend class LinkList;
