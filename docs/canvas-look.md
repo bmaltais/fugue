@@ -685,8 +685,9 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   never `hairline`: it must read on every theme), 2u under the last row of a group, in a band 4u and a pixel tall. The groups: Apps and
   Templates (`layout-grid`, `layout-template`); This app and This graph (`app-window`, `waypoints`, the Graph view's glyph); Nodes, Models and
   Workflows (`boxes`, `hard-drive`, `workflow`) or, while the App page is the body, Results (`history`); Settings (`settings`) alone at the
-  foot, 1u from the bottom. **This app** has a corner arrow (`sideTabCorner`): a right triangle 5.5u square in the row's outer bottom
-  corner, `label`, `text` hovered, with its own target. Tooltip after 600 ms: the row's tip and its key, "Node library (N)". Hidden in
+  foot, 1u from the bottom. **This app** has a corner arrow (`sideTabCorner`): a right triangle 1.5u square, 1u inside the row's outer bottom
+  corner (Photoshop's and PhotoCraft's flyout mark), in the row's ink (`label`, `accent` while lit), `text` hovered, with a target of 6u
+  (24px at least). Tooltip after 600 ms: the row's tip and its key, "Node library (N)". Hidden in
   focus mode and by Window > Bars. A row is a `panel` (open: the same wash, bar and accent as a lit view), an `action` (never
   marked) or a `view` (exactly one lit); which end and group a row is in is a field of its table row, not a place in the QML. The bar
   works in both themes through those tokens alone.

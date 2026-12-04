@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
 import Fugue
 import "../menu"
 
@@ -273,8 +274,8 @@ Rectangle {
             color: strip.look.accent
         }
     }
-    // The corner arrow of the row that has a list (This app): a triangle in its end corner with a target of its own, so a press there
-    // opens the list and does not switch.
+    // The corner arrow of the row that has a list (This app): a small triangle inside its end corner, as Photoshop and PhotoCraft mark a
+    // tool that has a flyout, in the row's ink. Its target is larger than the mark, so a press there opens the list and does not switch.
     readonly property int cornerIndex: topRows.findIndex(p => p.corner === true)
     Item {
         id: corner
@@ -285,17 +286,29 @@ Rectangle {
         height: size
         x: strip.rightToLeft ? 1 : strip.stripWidth - 1 - width
         y: strip.cornerIndex >= 0 ? (strip.topLayout.ys[strip.cornerIndex] ?? 0) + strip.tabSize - height : 0
-        clip: true
         Accessible.role: Accessible.ButtonMenu
         Accessible.onPressAction: strip.openCorner(true)
         Accessible.name: qsTr("List for %1").arg(strip.cornerIndex >= 0 ? strip.topRows[strip.cornerIndex].word : "")
-        Rectangle {
-            width: Math.min(corner.size * 0.9, 5 * strip.u) * Math.SQRT2
+        // One shape, not a clipped square: the window's item budget (tests/workspace/data/default-window.txt) is unchanged.
+        Shape {
+            id: mark
+            readonly property real inset: strip.u
+            width: 1.5 * strip.u
             height: width
-            rotation: 45
-            x: (strip.rightToLeft ? 0 : corner.width) - width / 2
-            y: corner.height - height / 2
-            color: cornerHover.hovered ? strip.look.text : strip.look.label
+            x: strip.rightToLeft ? inset : corner.width - inset - width
+            y: corner.height - inset - height
+            preferredRendererType: Shape.CurveRenderer
+            opacity: strip.topRows[strip.cornerIndex]?.dim === true ? 0.65 : 1 // as the row's glyph
+            // The right angle sits in the mark's end bottom corner.
+            ShapePath {
+                strokeColor: "transparent"
+                fillColor: cornerHover.hovered ? strip.look.text
+                    : strip.topRows[strip.cornerIndex]?.open === true ? strip.look.accent : strip.look.label
+                startX: strip.rightToLeft ? 0 : mark.width
+                startY: 0
+                PathLine { x: strip.rightToLeft ? 0 : mark.width; y: mark.height }
+                PathLine { x: strip.rightToLeft ? mark.width : 0; y: mark.height }
+            }
         }
         HoverHandler { id: cornerHover; cursorShape: Qt.PointingHandCursor }
         TapHandler {
