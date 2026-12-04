@@ -162,8 +162,9 @@ private slots:
         QFile overrides(goldens.filePath("tolerances.json"));
         if (compare && overrides.open(QIODevice::ReadOnly)) {
             const QJsonObject own = QJsonDocument::fromJson(overrides.readAll()).object().value(id).toObject();
-            tolerance.channel = own.value("channel").toInt(tolerance.channel);
-            tolerance.fraction = own.value("fraction").toDouble(tolerance.fraction);
+            // Bounded: a checked folder's own file must not make every picture match.
+            tolerance.channel = std::min(own.value("channel").toInt(tolerance.channel), 48);
+            tolerance.fraction = std::min(own.value("fraction").toDouble(tolerance.fraction), 0.001);
         }
         QJsonObject verdict{{"channel", tolerance.channel}, {"fraction", tolerance.fraction}};
         QImage golden;
