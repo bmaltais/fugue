@@ -551,13 +551,16 @@ FocusScope {
         }
     }
 
+    // Below the canvas input and the world (z -2 to -1), all of them under the overlays (z 0 and up).
     Rectangle {
+        z: -3
         anchors.fill: parent
         color: canvas.look.canvas
     }
     // The dot grid (11): a dot every 6u in world space, a major one every fifth, in one draw.
     // Minor dots fade out between zoom 0.5 and 0.35. The software renderer has no shaders.
     Loader {
+        z: -3
         anchors.fill: parent
         active: GraphicsInfo.api !== GraphicsInfo.Software
         sourceComponent: ShaderEffect {
@@ -578,6 +581,9 @@ FocusScope {
         id: input
         objectName: "canvasInput"
         anchors.fill: parent
+        // Under the nodes, so their widgets take their own presses; over them while the pointer is on a resize corner that covers
+        // another node, whose hidden widgets would take the press otherwise.
+        z: canvas.cornerAt(canvas.toWorld(hover.point.position.x, hover.point.position.y)).covering ? -0.5 : -2
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         cursorShape: canvas.gesture === "resize" ? canvas.cornerCursor(canvas.resizeCorner)
                    : canvas.gesture === "" && canvas.hoverCorner.corner !== undefined
@@ -945,6 +951,7 @@ FocusScope {
     Item {
         id: world
         objectName: "world"
+        z: -1
         transformOrigin: Item.TopLeft
 
         // Frames (5.1, 10): flat regions in a role's tint, no shadow, no header bar.

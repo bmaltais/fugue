@@ -2757,3 +2757,11 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **With none, one dimmed row "No skills" says where to put them** (medium).
   - **The finished prompt is edited with the nodes Fugue has** (medium): Prompt Skill, a Text node and If/Else before a Pause. The App view shows the prompt in full as a result to copy, and "Use my edited prompt" takes the typed one. An editable Pause is the follow-up if copying proves clumsy.
 - Checked in a hidden session (dark and light): the node's chooser and its menu, the App view's Skill field, a run stopping at the Pause with the prompt shown. Not checked by a person.
+
+### 2026-12-04 What lies under a card takes no press from its resize corner (the agent decided; to confirm)
+
+- Control: the node's resize corner and the canvas hit tests (`CanvasModel::nodeAt`, `portAt`, `resizeCornerAt`; the `z` of `canvasInput` in `src/canvas/FugueCanvas.qml`).
+- Old: where two nodes overlapped, the hit tests took the later node of the file, not the one drawn on top, and a port or a widget hidden under the top node took the press: its corner did not resize.
+- New: what is drawn on top wins (high): the last node selected or moved, still selected or not. A port is not found where it, or the pointer, is under another card. On a resize corner that covers another node the canvas takes the press, not a widget underneath (high).
+- Rules met: Floor and Primary (no new control).
+- Not checked by a person: a real pointer (window tests drive it offscreen).

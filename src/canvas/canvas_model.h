@@ -979,7 +979,8 @@ public:
     // open node resizes it (#63): resizeCornerAt finds the node and corner ("nw", "ne",
     // "sw", "se") whose square of `size` world units, inside the node, holds the point, or
     // empty. A top or left corner moves the node too, so the opposite corner stays put. A
-    // resize, begin to end, is one undo step.
+    // resize, begin to end, is one undo step. `covering` is set where another card lies
+    // under the spot.
     Q_INVOKABLE QVariantMap resizeCornerAt(qreal x, qreal y, qreal size) const;
     Q_INVOKABLE void beginResize(const QString &node, const QString &corner = QStringLiteral("se"));
     Q_INVOKABLE void resizeBy(qreal dx, qreal dy); // the corner's travel since beginResize
@@ -1209,6 +1210,7 @@ private:
     QHash<QString, int> m_stack;
     int m_stackTop = 0;
     void raise(const QString &node);
+    int topRowAt(const QPointF &at) const;
 
     struct NodeRow {
         QString id;

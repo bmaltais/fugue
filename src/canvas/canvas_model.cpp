@@ -2075,18 +2075,40 @@ bool CanvasModel::disconnectPort(const QString &nodeId, const QString &port, boo
 
 // --- hit tests ---------------------------------------------------------------
 
+// The row drawn on top at a point (-1: none): the highest in the stacking order, the later row between equals, as the cards are drawn.
+int CanvasModel::topRowAt(const QPointF &at) const {
+    int top = -1;
+    for (int i = 0; i < int(m_rows.size()); ++i) {
+        const NodeRow &row = m_rows[size_t(i)];
+        if (QRectF(row.pos, QSizeF(row.shownWidth(), row.height)).contains(at)
+            && (top < 0 || m_stack.value(row.id, 0) >= m_stack.value(m_rows[size_t(top)].id, 0)))
+            top = i;
+    }
+    return top;
+}
+
 QVariantMap CanvasModel::portAt(qreal x, qreal y, qreal radius) const {
     const QPointF at(x, y);
     QVariantMap best;
     qreal bestDistance = radius;
-    for (const NodeRow &row : m_rows) {
+    const int overPointer = topRowAt(at);
+    for (int i = 0; i < int(m_rows.size()); ++i) {
+        const NodeRow &row = m_rows[size_t(i)];
+        // A port under another card is not there to find: neither where it lies nor where the pointer is.
+        const auto covers = [this, i](int top) {
+            if (top < 0 || top == i)
+                return false;
+            const int mine = m_stack.value(m_rows[size_t(i)].id, 0), theirs = m_stack.value(m_rows[size_t(top)].id, 0);
+            return theirs > mine || (theirs == mine && top > i);
+        };
+        const auto hidden = [&](const QPointF &port) { return covers(overPointer) || covers(topRowAt(port)); };
         if (row.collapsed || !QRectF(row.pos, QSizeF(row.width, row.height)).adjusted(-radius, 0, radius, 0).contains(at))
             continue;
         for (const bool output : {false, true}) {
             for (const Port &port : output ? row.outputs : row.inputs) {
                 const QPointF p = row.pos + QPointF(output ? row.shownWidth() : 0, port.y);
                 const qreal d = QLineF(p, at).length();
-                if (d <= bestDistance) {
+                if (d <= bestDistance && !hidden(p)) {
                     bestDistance = d;
                     best = {{"node", row.id}, {"port", port.name}, {"output", output},
                             {"x", p.x()},       {"y", p.y()},          {"shape", shape(port.type, port.kind)}, {"role", port.role}};
@@ -2097,7 +2119,7 @@ QVariantMap CanvasModel::portAt(qreal x, qreal y, qreal radius) const {
                 for (int k = 0; k < int(port.items.size()); ++k) {
                     const QPointF q = row.pos + QPointF(0, itemY(port, k));
                     const qreal e = QLineF(q, at).length();
-                    if (port.items[size_t(k)].linked && e <= bestDistance) {
+                    if (port.items[size_t(k)].linked && e <= bestDistance && !hidden(q)) {
                         bestDistance = e;
                         best = {{"node", row.id}, {"port", port.name}, {"output", false}, {"x", q.x()}, {"y", q.y()},
                                 {"shape", shape(port.type, port.kind)}, {"role", port.role}, {"item", k}};
@@ -2137,10 +2159,8 @@ QRectF CanvasModel::inputRowRect(const QString &node, const QString &input) cons
 }
 
 QString CanvasModel::nodeAt(qreal x, qreal y) const {
-    for (auto it = m_rows.rbegin(); it != m_rows.rend(); ++it)
-        if (QRectF(it->pos, QSizeF(it->shownWidth(), it->height)).contains(QPointF(x, y)))
-            return it->id;
-    return {};
+    const int top = topRowAt(QPointF(x, y));
+    return top < 0 ? QString() : m_rows[size_t(top)].id;
 }
 
 QVariantMap CanvasModel::linkAt(qreal x, qreal y, qreal radius) const {
@@ -2316,7 +2336,13 @@ QVariantMap CanvasModel::resizeCornerAt(qreal x, qreal y, qreal size) const {
     const bool north = y < row.pos.y() + reach, south = y >= row.pos.y() + row.height - reach;
     if (!(west || east) || !(north || south))
         return {};
-    return {{"node", id}, {"corner", QString(north ? "n" : "s") + (west ? "w" : "e")}};
+    QVariantMap found{{"node", id}, {"corner", QString(north ? "n" : "s") + (west ? "w" : "e")}};
+    // Another card lies under the spot: its widgets must not take the press (FugueCanvas).
+    if (std::any_of(m_rows.begin(), m_rows.end(), [&](const NodeRow &other) {
+            return other.id != id && QRectF(other.pos, QSizeF(other.shownWidth(), other.height)).contains(QPointF(x, y));
+        }))
+        found.insert("covering", true);
+    return found;
 }
 
 void CanvasModel::beginResize(const QString &node, const QString &corner) {
