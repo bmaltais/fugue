@@ -2494,7 +2494,7 @@ void CanvasModel::beginMove(const QString &node) {
 QStringList CanvasModel::startMoving(const QStringList &ids) {
     QStringList pinned;
     for (const QString &id : ids) {
-        if (m_rows[size_t(rowOf(id))].pinned) {
+        if (m_rows[size_t(rowOf(id))].pinned && !m_cloneOpen) { // a clone's drag places the copy, pinned or not
             pinned << id; // pinned in place (#55)
             continue;
         }

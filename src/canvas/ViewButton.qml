@@ -24,7 +24,7 @@ import "../kit/KitTone.js" as KitTone
 // accent focus ring (the error color on a danger button), disabled at 40%.
 // On the Drift kit (docs/canvas-look.md 20.21): a button that acts is raised (KitRaise: a light top edge, a soft shadow under) on the
 // kit's chip fill, with the kit's chip corner, and a choice that holds (`current`) inside a KitPanel is the panel's tone as
-// translucent colour, as KitChip.toned is; with no panel above, or Colour at 0, the accent or the selection colour as before. It takes Tab focus; Enter and Space press it.
+// translucent colour, as KitChip.toned is; with no panel above, or Colour at 0, the accent or the selection colour as before. It takes Tab focus; Enter and Space press it, but not with Ctrl, Alt or Meta.
 // It knows nothing of what it does: `tapped` says it was pressed.
 Rectangle {
     id: button
@@ -175,7 +175,14 @@ Rectangle {
     ToolTip.visible: tipOver && button.tip !== "" && button.visible
     ToolTip.delay: button.look.tooltipDelay
     ToolTip.text: button.tip
-    Keys.onReturnPressed: button.tapped()
-    Keys.onEnterPressed: button.tapped()
-    Keys.onSpacePressed: button.tapped()
+    // A chord no shortcut took is not a press: it goes on to what is around the button.
+    function keyPress(event) {
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            event.accepted = false
+        else
+            button.tapped()
+    }
+    Keys.onReturnPressed: event => button.keyPress(event)
+    Keys.onEnterPressed: event => button.keyPress(event)
+    Keys.onSpacePressed: event => button.keyPress(event)
 }
