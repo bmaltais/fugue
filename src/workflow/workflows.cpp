@@ -983,7 +983,7 @@ bool Workflows::exportShare(const QString &pathOrUrl, const QString &preview) {
                        : tr("Exported %1 for sharing to %2. Models are not in it: who opens it can download them.")
                              .arg(request.title, path);
     if (!included.isEmpty())
-        line += QLatin1Char(' ') + tr("Images in it: %1.").arg(included.join(QStringLiteral(", ")));
+        line += QLatin1Char(' ') + tr("In it: %1.").arg(included.join(QStringLiteral(", ")));
     if (!errors.isEmpty())
         line += QLatin1Char(' ') + withHints(errors);
     setNotice(line);
@@ -1089,7 +1089,7 @@ bool Workflows::openTemplate(const Template &chosen, bool fromPackage) {
         // Template inputs are small (fugue-workflows' bin/check caps them) and stored once by hash.
         errors = takeInputsFrom(document.value(), *m_registry, chosen.folder, true);
     }
-    if (document && fromPackage && errors.isEmpty()) {
+    if (document && fromPackage && !hasErrors(errors)) {
         const QString folder = canonicalPath(chosen.folder);
         forEachFileLiteral(document.value(), *m_registry, [&](const QString &, const QString &, InputValue &value) {
             const QString path = canonicalPath(value.literal().toString());
@@ -1119,7 +1119,7 @@ bool Workflows::openTemplate(const Template &chosen, bool fromPackage) {
         for (GroupDefinition &group : document->groups)
             takeUnknown(group.nodes);
     }
-    if (!errors.isEmpty()) {
+    if (hasErrors(errors)) {
         setNotice(tr("Could not open the template %1: %2").arg(chosen.title, firstMessage(errors)));
         return false;
     }
@@ -1142,6 +1142,8 @@ bool Workflows::openTemplate(const Template &chosen, bool fromPackage) {
         emit tabsChanged(); // addTab's came before the folder was set, and the App view's launcher reads it (#398)
     }
     analyze(document.value(), chosen.title);
+    if (!errors.isEmpty()) // what it opened without
+        setNotice(withHints(errors));
     offerReadiness();
     return true;
 }
@@ -1983,8 +1985,8 @@ bool Workflows::saveTab(int index, const QString &path, bool replace) {
     // A saved workflow stays portable: the images it takes from Fugue's inputs folder are copied
     // into an `inputs` folder beside it, and its nodes point there (Appendix A, always, no question).
     const Document before = document;
-    if (const Errors copied = relocateInputs(document, *m_registry, pathOf(index), path);
-        hasErrors(copied)) {
+    const Errors copied = relocateInputs(document, *m_registry, pathOf(index), path);
+    if (hasErrors(copied)) {
         setNotice(tr("Could not save %1: %2").arg(QFileInfo(path).fileName(), firstMessage(copied)));
         return false;
     }
@@ -2014,7 +2016,7 @@ bool Workflows::saveTab(int index, const QString &path, bool replace) {
     if (index != m_current)
         tab.document = document;
     m_recovery.remove(tab.id);
-    setNotice({});
+    setNotice(copied.isEmpty() ? QString() : withHints(copied)); // saved, and what did not come along
     refreshRegistry();
     emit tabsChanged();
     emit tabSaved(index);

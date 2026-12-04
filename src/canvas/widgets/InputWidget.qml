@@ -117,9 +117,8 @@ Rectangle {
             return qsTr("Reading model… %1%").arg(Math.floor(hashing.progress * 100))
         if (kind === "model" && (port.value === undefined || port.value === ""))
             return port.grows === true ? "" : port.required ? qsTr("Choose a model") : emptyModelText
-        // A skill is a folder: its name says it, and the choice list says the rest.
         if (kind === "skill")
-            return typeof literal === "string" && literal !== "" ? literal.replace(/\/+$/, "").split("/").pop() : qsTr("Choose a skill")
+            return typeof literal === "string" && literal !== "" ? literal : qsTr("Choose a skill")
         // A multiline well shows all its lines (the card sizes the row for them; the port's `value` is only the first, for a one-line face).
         if (tall && typeof literal === "string")
             return literal

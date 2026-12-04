@@ -381,8 +381,8 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
     // A skill is chosen from the ones beside the workflow (engine/skills.h), shown by name.
     if (described.spec && described.spec->holdsSkill()) {
         QVariantList choices;
-        for (const SkillChoice &skill : skillChoices(value.toString(), m_file))
-            choices << QVariantMap{{"value", skill.value}, {"text", skill.name}};
+        for (const SkillChoice &skill : skillChoices(skillHome(m_file, m_document.extra)))
+            choices << QVariantMap{{"value", skill.name}, {"text", skill.name}};
         field.insert("kind", QStringLiteral("choice"));
         field.insert("choices", choices);
     }

@@ -76,17 +76,20 @@ bool isPathLiteral(const InputSpec &spec, const Value &value) {
            value.kind() == Value::Kind::Json && value.json().isString();
 }
 
-Result<QString> normalisedPath(const InputSpec &spec, const QString &text, const QString &workflow) {
+// A skill's text is a name, never a path: it becomes the folder of that name beside the workflow, and nothing else can
+// be reached by it (engine/skills.h), so the read roots have no say in it.
+Result<QString> normalisedPath(const InputSpec &spec, const QString &text, const RunOptions &options) {
     if (spec.holdsSkill()) {
-        // A relative skill is inside the workflow's folder: a shared workflow cannot name one outside it by "..".
-        const QString relative = QDir::cleanPath(text.trimmed());
-        if (!QDir::isAbsolutePath(expandHome(relative)) && (relative == QLatin1String("..") || relative.startsWith(QLatin1String("../"))))
-            return makeInputError(QStringLiteral("skill_invalid"), spec.name,
-                                  QStringLiteral("%1 leads out of the workflow's folder.").arg(text.trimmed()),
-                                  QStringLiteral("Choose one of the skills in the skills folder beside the workflow."));
+        const Result<QString> folder = findSkill(skillHome(options.workflow, options.document), text);
+        if (!folder) {
+            Error error = folder.error();
+            error.input = spec.name;
+            return error;
+        }
+        return folder;
     }
-    if (spec.holdsInputFile() || spec.holdsSkill())
-        return inputFilePath(text, workflow, spec.name);
+    if (spec.holdsInputFile())
+        return inputFilePath(text, options.workflow, spec.name);
     return expandHome(text.trimmed());
 }
 
@@ -1306,11 +1309,11 @@ private:
                 Value value = item.inputs.value(name);
                 // A path in a list is read as a path written there is: placed, checked against the roots and keyed by its content.
                 if (spec && isPathLiteral(*spec, value)) {
-                    const Result<QString> located = normalisedPath(*spec, value.text(), m_options.workflow);
+                    const Result<QString> located = normalisedPath(*spec, value.text(), m_options);
                     if (!located)
                         return fail(n, located.error());
                     value = Value(located.value());
-                    if ((spec->holdsInputFile() || spec->holdsSkill()) && m_options.roots) {
+                    if (spec->holdsInputFile() && m_options.roots) {
                         const Result<QString> readable = m_options.roots->checkRead(value.text(), spec->name);
                         if (!readable)
                             return fail(n, readable.error());
@@ -2729,7 +2732,7 @@ private:
             }
             const bool pathLiteral = isPathLiteral(*spec, value);
             if (pathLiteral) {
-                const Result<QString> located = normalisedPath(*spec, value.text(), m_options.workflow);
+                const Result<QString> located = normalisedPath(*spec, value.text(), m_options);
                 if (!located) {
                     resolved.problem = located.error();
                     return resolved;
@@ -2739,7 +2742,7 @@ private:
             n.inputs.insert(spec->name, value);
             // A file read by path is keyed by its content, not its path (10.1). Hashing reads
             // it, so the read roots (13.6) are checked first, cached result or not.
-            if (pathLiteral && (spec->holdsInputFile() || spec->holdsSkill()) && m_options.roots) {
+            if (pathLiteral && spec->holdsInputFile() && m_options.roots) {
                 const Result<QString> readable = m_options.roots->checkRead(value.text(), spec->name);
                 if (!readable) {
                     resolved.problem = readable.error();
@@ -4154,7 +4157,7 @@ GraphCheck checkUnusedNodes(const CompiledGraph &graph, const RunEnvironment &en
                 continue;
             // A path is read as a run reads it; one that cannot be placed (an unsaved workflow's relative file) is the run's to report.
             if (isPathLiteral(*spec, value)) {
-                const Result<QString> located = normalisedPath(*spec, value.text(), options.workflow);
+                const Result<QString> located = normalisedPath(*spec, value.text(), options);
                 if (!located)
                     continue;
                 value = Value(located.value());

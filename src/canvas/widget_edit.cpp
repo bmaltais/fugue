@@ -171,8 +171,8 @@ QVariantList WidgetEdit::skills(const QString &node, const QString &input) const
     if (!target(node, input).spec)
         return rows;
     const QString current = value(node, input).toString();
-    for (const SkillChoice &skill : skillChoices(current, m_canvas->workflowFile()))
-        rows << QVariantMap{{"text", skill.name}, {"value", skill.value}, {"checked", skill.value == current},
+    for (const SkillChoice &skill : skillChoices(skillHome(m_canvas->workflowFile(), m_canvas->document().extra)))
+        rows << QVariantMap{{"text", skill.name}, {"value", skill.name}, {"checked", skill.name == current},
                             {"note", skill.description.left(160)}};
     return rows;
 }

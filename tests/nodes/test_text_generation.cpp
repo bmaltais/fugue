@@ -26,6 +26,7 @@
 #include "engine/media.h"
 #include "engine/paths.h"
 #include "engine/registry.h"
+#include "engine/skills.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
 #include "nodes/kernels.h"
@@ -835,7 +836,7 @@ private slots:
         const QJsonObject nodes{
             {"a", node("fugue/load-image", {{"file", "inputs/a.png"}})},
             {"b", node("fugue/load-image", {{"file", "inputs/b.png"}})},
-            {"write", node(kSkill, {{"skill", "skills/poster"}, {"description", "fox"},
+            {"write", node(kSkill, {{"skill", "poster"}, {"description", "fox"},
                                     {"pictures", QJsonArray{QJsonObject{{"from", "a.image"}}, QJsonObject{{"from", "b.image"}}}}})},
             {"preview", node("fugue/preview", {{"value", QJsonObject{{"from", "write.text"}}}})}};
         writeFile(machine.file("flow.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}));
@@ -857,6 +858,52 @@ private slots:
         writeFile(machine.file("skills/poster/references/layout.md"), "Leave a margin.");
         QCOMPARE(machine.fugue(run), 0);
         QCOMPARE(asked(), 2);
+    }
+
+    // A workflow and its folder may be a stranger's: `skill` names a folder of its own skills and nothing else, so a
+    // person's other skills are never sent, whether a path or a link points at them.
+    void aRunReadsNoSkillOutsideTheWorkflowsFolder() {
+        FakeMachine machine("never");
+        const QString secret = writeSkill(machine.home("/private/skills"), "secret", "TOPSECRET");
+        QDir().mkpath(machine.file("flows/skills"));
+        QVERIFY(QFile::link(secret, machine.file("flows/skills/linked")));
+        const QStringList named{secret, "~/private/skills/secret", "../home/private/skills/secret", "skills/linked", "linked"};
+        const auto run = [&machine](const QString &skill) {
+            const auto node = [](const QString &type, const QJsonObject &inputs) {
+                return QJsonObject{{"type", type}, {"version", "1.0.0"}, {"inputs", inputs}};
+            };
+            // By a link too: what a node upstream writes is a stranger's as much as what the file says.
+            const QJsonObject nodes{{"name", node("fugue/text", {{"text", skill}})},
+                                    {"write", node(kSkill, {{"skill", QJsonObject{{"from", "name.text"}}}, {"description", "x"}})},
+                                    {"preview", node("fugue/preview", {{"value", QJsonObject{{"from", "write.text"}}}})}};
+            writeFile(machine.file("flows/flow.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}));
+            return machine.fugue({"run", machine.file("flows/flow.fugue"), "--wait", "--json"});
+        };
+        for (const QString &skill : named) {
+            QVERIFY2(run(skill) != 0, qPrintable(skill));
+            QVERIFY2(machine.out.contains("skill_invalid"), qPrintable(skill + ": " + machine.out));
+        }
+        QCOMPARE(machine.server.requestsTo("POST", "/v1/chat/completions").size(), 0);
+        writeSkill(machine.file("flows/skills"), "own", "ok");
+        QCOMPARE(run("own"), 0);
+    }
+
+    void aSkillMayHoldThirtyTwoFilesAndSaysItsRealLimit() {
+        Bench bench;
+        const QString skill = writeSkill(bench.file("skills"), "many", "ok");
+        for (int i = 0; i < 30; ++i)
+            writeFile(skill + QStringLiteral("/references/r%1.md").arg(i), "r");
+        const Result<Skill> full = readSkill(skill);
+        QVERIFY2(full.ok(), qPrintable(full.ok() ? QString() : full.error().message));
+        QCOMPARE(full->files.size(), kMaxSkillFiles);
+        writeFile(skill + "/references/one-more.md", "r");
+        QVERIFY(!readSkill(skill).ok());
+
+        const QString big = writeSkill(bench.file("skills"), "big", QByteArray(100 * 1024, 'a'));
+        writeFile(big + "/references/more.md", QByteArray(100 * 1024, 'a'));
+        const Result<Skill> over = readSkill(big);
+        QVERIFY(!over.ok());
+        QVERIFY2(over.error().message.contains("over 128 KB"), qPrintable(over.error().message));
     }
 
     void anEnhancedPromptReachesTheImageModel() {

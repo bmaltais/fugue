@@ -509,7 +509,7 @@ Reply appExport(const Command &command, Context &context) {
                                              {"files", QJsonArray::fromStringList(included)}},
                                  QStringLiteral("Wrote %1. It carries %2 and %3; models are not in it: who opens it downloads them after one approval.")
                                      .arg(out, packs.isEmpty() ? QStringLiteral("no packs") : QStringLiteral("the pack%1 %2").arg(packs.size() == 1 ? QString() : QStringLiteral("s"), packs.join(QStringLiteral(", "))),
-                                          included.isEmpty() ? QStringLiteral("no sample files") : QStringLiteral("the sample files %1").arg(included.join(QStringLiteral(", ")))));
+                                          included.isEmpty() ? QStringLiteral("no sample files") : QStringLiteral("the files %1").arg(included.join(QStringLiteral(", ")))));
     reply.errors = errors; // warnings: what was left out
     return reply;
 }

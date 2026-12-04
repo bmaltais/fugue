@@ -15,6 +15,7 @@
 #include "canvas/canvas_commands.h"
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
+#include "engine/skills.h"
 #include "engine/embed.h"
 #include "engine/paint_document.h"
 #include "engine/paint_file.h"
@@ -70,6 +71,22 @@ struct Pictures {
     Pictures() { qputenv("XDG_PICTURES_DIR", dir.path().toUtf8()); }
     QString inputs() const { return inputsDir(); }
 };
+
+// `<folder>/skills/<name>`, its one reference file holding the name.
+void writeSkill(const QString &folder, const QString &name) {
+    const QString skill = folder + "/skills/" + name;
+    QDir().mkpath(skill + "/references");
+    write(skill + "/SKILL.md", "---\nname: " + name.toUtf8() + "\ndescription: d\n---\n");
+    write(skill + "/references/r.md", name.toUtf8());
+}
+
+Document skillFlow(const QString &skill) {
+    return Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+        "w": {"type": "fugue/prompt-skill", "version": "1.0.0", "inputs": {"skill": "%1", "description": "x"}}}}})")
+                              .arg(skill).toUtf8()).value();
+}
+
+QString skillOf(const Document &document) { return document.graph.nodes.value("w").inputs.value("skill").literal().toString(); }
 
 } // namespace
 
@@ -385,43 +402,112 @@ private slots:
         QVERIFY(names(p.inputs()).isEmpty());
     }
 
-    // A template's skills (14.2, Prompt Skill) all come into the inputs folder when it opens, and a save puts them in
-    // `skills` beside the workflow, never over another skill of the name.
+    // A template's skills (14.2, Prompt Skill) are kept in a store of the inputs folder when it opens, and a save puts the
+    // ones its nodes name into `skills` beside the workflow, never over another skill of the name. A node holds the name.
     void skillsAreTakenInWithATemplateAndSavedBesideTheWorkflow() {
         Pictures p;
         QTemporaryDir folder, place;
         const QString root = QDir(folder.path()).canonicalPath();
-        for (const char *name : {"new", "edit"}) {
-            QVERIFY(QDir().mkpath(root + "/skills/" + name + "/references"));
-            QVERIFY(write(root + "/skills/" + name + "/SKILL.md",
-                          QByteArray("---\nname: ") + name + "\ndescription: d\n---\n"));
-            QVERIFY(write(root + "/skills/" + name + "/references/r.md", name));
-        }
+        writeSkill(root, "new");
+        writeSkill(root, "edit");
         Registry registry;
         nodes::addBuiltinNodeTypes(registry);
-        Document document = Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
-            "w": {"type": "fugue/prompt-skill", "version": "1.0.0", "inputs": {"skill": "%1/skills/edit", "description": "x"}}}}})")
-                                               .arg(root).toUtf8()).value();
-        const auto skill = [&document] { return document.graph.nodes.value("w").inputs.value("skill").literal().toString(); };
+        Document document = skillFlow("edit");
         QVERIFY(!hasErrors(takeInputsFrom(document, registry, root, true)));
-        const QString taken = skill();
-        QVERIFY2(taken.startsWith(p.inputs() + "/skills-") && taken.endsWith("/edit"), qPrintable(taken));
-        QCOMPARE(read(taken + "/../new/references/r.md"), QByteArray("new"));
+        QCOMPARE(skillOf(document), QString("edit"));
+        const QString store = skillHome({}, document.extra);
+        QVERIFY2(store.startsWith(p.inputs() + "/skills-"), qPrintable(store));
+        QCOMPARE(skillNames(store), (QStringList{"edit", "new"}));
+        QCOMPARE(skillHome({}, document.toJson()), store); // as a run is told it
 
         QVERIFY(QDir().mkpath(place.filePath("skills/edit")));
         QVERIFY(write(place.filePath("skills/edit/SKILL.md"), "---\nname: mine\ndescription: d\n---\n"));
-        QVERIFY(!hasErrors(relocateInputs(document, registry, {}, place.filePath("flow.fugue"))));
-        QCOMPARE(skill(), QString("skills/edit-2"));
+        QVERIFY(relocateInputs(document, registry, {}, place.filePath("flow.fugue")).isEmpty());
+        QCOMPARE(skillOf(document), QString("edit-2"));
         QCOMPARE(read(place.filePath("skills/edit-2/references/r.md")), QByteArray("edit"));
-        QCOMPARE(read(place.filePath("skills/new/references/r.md")), QByteArray("new"));
+        QVERIFY(!QFileInfo::exists(place.filePath("skills/new"))); // no node names it
+        QVERIFY(!document.toJson().contains(kSkillStoreKey));
 
-        // Saved elsewhere again, they come along; in the same folder nothing moves.
+        // Saved elsewhere again, it comes along; in the same folder nothing moves.
         QTemporaryDir other;
-        QVERIFY(!hasErrors(relocateInputs(document, registry, place.filePath("flow.fugue"), other.filePath("copy.fugue"))));
-        QCOMPARE(skill(), QString("skills/edit-2"));
+        QVERIFY(relocateInputs(document, registry, place.filePath("flow.fugue"), other.filePath("copy.fugue")).isEmpty());
+        QCOMPARE(skillOf(document), QString("edit-2"));
         QVERIFY(QFile::exists(other.filePath("skills/edit-2/SKILL.md")));
-        QVERIFY(!hasErrors(relocateInputs(document, registry, other.filePath("copy.fugue"), other.filePath("two.fugue"))));
-        QCOMPARE(skill(), QString("skills/edit-2"));
+        QVERIFY(relocateInputs(document, registry, other.filePath("copy.fugue"), other.filePath("two.fugue")).isEmpty());
+        QCOMPARE(QDir(other.filePath("skills")).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden), QStringList{"edit-2"});
+    }
+
+    // A path in a template stays a path no one can follow: nothing outside the template's folder is taken in or resolved.
+    void aTemplateThatPointsOutsideItsFolderGetsNoSkill() {
+        Pictures p;
+        QTemporaryDir dir;
+        const QString root = QDir(dir.path()).canonicalPath();
+        writeSkill(root + "/private", "secret");
+        QVERIFY(QDir().mkpath(root + "/template/skills"));
+        QVERIFY(QFile::link(root + "/private/skills/secret", root + "/template/skills/linked"));
+        Registry registry;
+        nodes::addBuiltinNodeTypes(registry);
+        for (const QString &named : {QStringLiteral("../private/skills/secret"), QStringLiteral("linked")}) {
+            Document document = skillFlow(named);
+            makeInputsAbsolute(document, registry, root + "/template/workflow.fugue");
+            QCOMPARE(skillOf(document), named);
+            document.extra.insert(kSkillStoreKey, "0123456789"); // nor does it choose its own store
+            QVERIFY(!hasErrors(takeInputsFrom(document, registry, root + "/template", true)));
+            QCOMPARE(skillOf(document), named);
+            QVERIFY(skillHome({}, document.extra).isEmpty());
+            QVERIFY(!findSkill(root + "/template", named).ok());
+        }
+        QVERIFY(!QFileInfo::exists(p.inputs()));
+        QVERIFY(skillHome({}, QJsonObject{{kSkillStoreKey, "../../.claude"}}).isEmpty());
+    }
+
+    void aSkillThatCannotBeReadIsSaidAndTheSaveGoesOn() {
+        Pictures p;
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("old/skills/bad")));
+        QVERIFY(write(dir.filePath("old/skills/bad/SKILL.md"), "no frontmatter"));
+        QVERIFY(QDir().mkpath(dir.filePath("new")));
+        Registry registry;
+        nodes::addBuiltinNodeTypes(registry);
+        Document document = skillFlow("bad");
+        const Errors errors = relocateInputs(document, registry, dir.filePath("old/w.fugue"), dir.filePath("new/w.fugue"));
+        QVERIFY(!hasErrors(errors));
+        QCOMPARE(errors.value(0).code, QString("skill_invalid"));
+        QCOMPARE(errors.value(0).node, QString("w"));
+        QCOMPARE(skillOf(document), QString("bad"));
+    }
+
+    // Nothing a save finds beside the new file is removed or written through: neither a folder of a likely temporary
+    // name nor a `skills` that leads elsewhere.
+    void savingASkillRemovesAndWritesNothingThroughALink() {
+        Pictures p;
+        QTemporaryDir dir;
+        const QString root = QDir(dir.path()).canonicalPath();
+        writeSkill(root + "/old", "foo");
+        QVERIFY(QDir().mkpath(root + "/victim"));
+        QVERIFY(write(root + "/victim/keep.txt", "keep"));
+        QVERIFY(QDir().mkpath(root + "/new/skills"));
+        QVERIFY(QFile::link(root + "/victim", root + "/new/skills/foo.part"));
+        QVERIFY(QDir().mkpath(root + "/away"));
+        QVERIFY(QFile::link(root + "/victim", root + "/away/skills"));
+        Registry registry;
+        nodes::addBuiltinNodeTypes(registry);
+
+        Document document = skillFlow("foo");
+        QVERIFY(relocateInputs(document, registry, root + "/old/w.fugue", root + "/new/w.fugue").isEmpty());
+        QCOMPARE(read(root + "/victim/keep.txt"), QByteArray("keep"));
+        QCOMPARE(read(root + "/new/skills/foo/references/r.md"), QByteArray("foo"));
+
+        const Errors refused = relocateInputs(document, registry, root + "/old/w.fugue", root + "/away/w.fugue");
+        QCOMPARE(refused.value(0).code, QString("skill_invalid"));
+        QCOMPARE(QDir(root + "/victim").entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden), QStringList{"keep.txt"});
+    }
+
+    // `skills` beside a workflow opens no folder to the file inputs, wherever it leads.
+    void aSkillsLinkOpensNoReadRoot() {
+        QTemporaryDir dir;
+        QVERIFY(QFile::link("/", dir.filePath("skills")));
+        QVERIFY(!FileRoots::defaults(dir.path(), dir.filePath("w.fugue")).allowsRead("/etc/hostname"));
     }
 
     // A template that ships a video (or a song) keeps it where it is: only pictures are taken in.

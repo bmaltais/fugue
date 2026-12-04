@@ -144,50 +144,37 @@ Errors bundleInputs(Document &document, const Registry &registry, const QString 
 }
 
 
-// The skills the workflow names go in as `skills/<name>/`: every skill of each skills folder it takes one from. A
-// skill that is not there keeps its bare name, with a warning.
+// The skills the workflow's nodes name, from its own skills folder (engine/skills.h), as `skills/<name>/`: no other
+// skill beside them, so a workflow saved among a person's skills takes only what it uses. One that cannot be read is
+// left out with a warning, and its node keeps the bare name.
 Errors bundleSkills(Document &document, const Registry &registry, const QString &workflowPath, const QString &id,
-                    QList<ZipEntry> &entries) {
+                    QList<ZipEntry> &entries, QStringList *included) {
     Errors errors;
-    QHash<QString, QString> packed; // a skill folder -> its name in the package
-    QSet<QString> taken, folders;
+    const QString home = skillHome(workflowPath, document.extra);
+    document.extra.remove(QLatin1String(kSkillStoreKey)); // the package has its own folder
+    QSet<QString> packed;
     forEachSkillLiteral(document, registry, [&](const QString &node, const QString &input, InputValue &value) {
         const QString text = value.literal().toString().trimmed();
-        if (text.isEmpty())
+        if (text.isEmpty() || packed.contains(text))
             return;
-        const Result<QString> located = inputFilePath(text, workflowPath, input);
-        const QString path = located ? canonicalPath(located.value()) : QString();
-        if (path.isEmpty() || !readSkill(path).ok()) {
-            Error warning = makeError(QStringLiteral("skill_invalid"),
-                                      QStringLiteral("%1 is not a skill that can be read, so it is not in the package.").arg(QFileInfo(text).fileName()),
-                                      QStringLiteral("Choose the skill again, then export again."));
+        const Result<QString> folder = findSkill(home, text);
+        const Result<Skill> skill = folder ? readSkill(*folder) : Result<Skill>(folder.errors());
+        if (!skill) {
+            Error warning = skill.error();
             warning.severity = Error::Severity::Warning;
+            warning.message += QStringLiteral(" It is not in the package.");
             warning.node = node;
             warning.input = input;
             errors << warning;
-            value = InputValue::literal(QFileInfo(text).fileName());
+            value = InputValue::literal(QFileInfo(text).fileName()); // a path never leaves this machine
             return;
         }
-        const QString parent = QFileInfo(path).absolutePath();
-        if (!folders.contains(parent)) {
-            folders.insert(parent);
-            for (const QString &name : skillNames(parent)) {
-                const QString folder = parent + QLatin1Char('/') + name;
-                const Result<Skill> skill = readSkill(folder);
-                if (!skill)
-                    continue;
-                QString inside = name;
-                for (int n = 2; taken.contains(inside); ++n)
-                    inside = QStringLiteral("%1-%2").arg(name).arg(n);
-                taken.insert(inside);
-                packed.insert(folder, inside);
-                for (const QList<SkillFile> *list : {&skill->files, &skill->notices})
-                    for (const SkillFile &file : *list)
-                        entries << ZipEntry{id + QStringLiteral("/skills/") + inside + QLatin1Char('/') + file.path, file.bytes, {}};
-            }
-        }
-        if (packed.contains(path))
-            value = InputValue::literal(QStringLiteral("skills/") + packed.value(path));
+        packed.insert(text);
+        for (const QList<SkillFile> *list : {&skill->files, &skill->notices})
+            for (const SkillFile &file : *list)
+                entries << ZipEntry{id + QStringLiteral("/skills/") + text + QLatin1Char('/') + file.path, file.bytes, {}};
+        if (included)
+            *included << QStringLiteral("skills/") + text;
     });
     return errors;
 }
@@ -357,7 +344,7 @@ Errors writeSharePackage(const Document &document, const Registry &registry, con
     }
     errors << bundleInputs(packed, registry, request.workflowPath, id, entries, included,
                            request.app ? boundTargets(packed) : QSet<QString>());
-    errors << bundleSkills(packed, registry, request.workflowPath, id, entries);
+    errors << bundleSkills(packed, registry, request.workflowPath, id, entries, included);
     if (hasErrors(errors))
         return errors;
     packed.refreshRequirements(request.appVersion, &registry);

@@ -508,6 +508,7 @@ public:
         environment.registry = &m_compileRegistry;
         RunOptions options;
         options.workflow = request.workflow;
+        options.document = request.document.toJson();
         options.roots = m_setup.roots;
         CheckAbort abort;
         m_checking = true;
@@ -1642,6 +1643,7 @@ private:
             environment.registry = &m_compileRegistry;
             RunOptions options;
             options.workflow = m_check.workflow; // a relative file is its folder's (Appendix A)
+            options.document = m_check.document.toJson(); // an unsaved one names its skills' store
             options.roots = m_setup.roots;
             CheckAbort abort;
             m_checkAbort = &abort;

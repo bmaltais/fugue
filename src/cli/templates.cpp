@@ -175,7 +175,7 @@ Reply workflowFromTemplate(const Command &command, Context &context) {
         return Reply::failure(error);
     }
     const Errors errors = library.copyTo(*chosen, path);
-    if (!errors.isEmpty())
+    if (hasErrors(errors))
         return Reply::failure(errors);
     // What it still needs here, as opening it in the window says (4.3).
     FileHashes hashes(FileHashes::defaultPath());
@@ -201,9 +201,11 @@ Reply workflowFromTemplate(const Command &command, Context &context) {
         lines << QStringLiteral("The template carries the pack %1 %2, which its nodes need: run `fugue pack add %3`, then `fugue pack trust %1`.")
                      .arg(pack.id, pack.version, pack.folder);
     }
-    return Reply::success(QJsonObject{{"file", path}, {"template", chosen->id}, {"missing_models", missing},
-                                      {"carried_packs", carried}},
-                          lines.join('\n'));
+    Reply reply = Reply::success(QJsonObject{{"file", path}, {"template", chosen->id}, {"missing_models", missing},
+                                             {"carried_packs", carried}},
+                                 lines.join('\n'));
+    reply.errors = errors; // warnings: a skill that did not come along
+    return reply;
 }
 
 } // namespace fugue::cli

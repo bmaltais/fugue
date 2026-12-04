@@ -1,12 +1,18 @@
 #include "engine/skills.h"
 
+#include "engine/document.h"
+#include "engine/file_inputs.h"
 #include "engine/file_roots.h"
+#include "engine/paths.h"
 
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringDecoder>
+#include <QUuid>
 
 #include <algorithm>
 
@@ -21,8 +27,12 @@ Error unusable(const QString &message, const QString &hint = {}) {
     return makeError(QStringLiteral("skill_invalid"), message, hint);
 }
 
-// One file of the folder `root` (canonical), at most `limit` bytes of UTF-8 text.
-Result<QByteArray> textFile(const QString &root, const QString &relative, qint64 limit) {
+Error unwritten(const QString &name, const QString &why) {
+    return makeError(QStringLiteral("node_failed"), QStringLiteral("Cannot write the skill %1: %2.").arg(name, why));
+}
+
+// One file of the folder `root` (canonical) as UTF-8 text, at most `left` bytes: what remains of the `cap` it shares.
+Result<QByteArray> textFile(const QString &root, const QString &relative, qint64 left, qint64 cap) {
     const QString path = QDir(root).filePath(relative);
     const QString real = QFileInfo(path).canonicalFilePath();
     if (real.isEmpty() || !QFileInfo(real).isFile())
@@ -32,9 +42,9 @@ Result<QByteArray> textFile(const QString &root, const QString &relative, qint64
     QFile file(real);
     if (!file.open(QIODevice::ReadOnly))
         return unusable(QStringLiteral("The skill's %1 cannot be read: %2.").arg(relative, file.errorString()));
-    const QByteArray bytes = file.read(limit + 1);
-    if (bytes.size() > limit)
-        return unusable(QStringLiteral("The skill is over %1 KB at %2.").arg(limit / 1024).arg(relative),
+    const QByteArray bytes = file.read(left + 1);
+    if (bytes.size() > left)
+        return unusable(QStringLiteral("The skill is over %1 KB at %2.").arg(cap / 1024).arg(relative),
                         QStringLiteral("Shorten the skill: a model reads all of it each time."));
     QStringDecoder utf8(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
     const QString decoded = utf8(bytes);
@@ -58,7 +68,7 @@ Errors filesUnder(const QString &root, const QString &relative, QStringList *out
         } else {
             out->append(inside);
         }
-        if (out->size() >= kMaxSkillFiles)
+        if (out->size() > kMaxSkillFiles)
             return {unusable(QStringLiteral("The skill has more than %1 files.").arg(kMaxSkillFiles))};
     }
     return {};
@@ -99,6 +109,82 @@ bool sameContent(const QString &folder, const Skill &skill) {
     return there && skillHash(*there) == skillHash(skill);
 }
 
+// Writes `skill` as the folder `skills/<target>`: whole in a new folder beside it, then renamed, so a skill is there in
+// full or not at all. Only that new folder is ever removed.
+Errors writeSkillFolder(const Skill &skill, const QString &name, const QString &skills, const QString &target) {
+    const QString folder = QDir(skills).filePath(target);
+    const QString partial = QDir(skills).filePath(QStringLiteral(".part-") + QUuid::createUuid().toString(QUuid::WithoutBraces));
+    if (!QDir().mkdir(partial))
+        return {unwritten(name, QStringLiteral("no folder can be made in %1").arg(skills))};
+    for (const QList<SkillFile> *list : {&skill.files, &skill.notices})
+        for (const SkillFile &file : *list) {
+            const QString path = QDir(partial).filePath(file.path);
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QSaveFile out(path);
+            if (!out.open(QIODevice::WriteOnly) || out.write(file.bytes) != file.bytes.size() || !out.commit()) {
+                QDir(partial).removeRecursively();
+                return {unwritten(name, out.errorString())};
+            }
+        }
+    if (QDir().rename(partial, folder))
+        return {};
+    QDir(partial).removeRecursively();
+    if (sameContent(folder, skill))
+        return {}; // another save put it there meanwhile
+    return {unwritten(name, QStringLiteral("%1 cannot be made").arg(folder))};
+}
+
+// Copies skills/<name> of `from` into the skills of `to` and returns the name it has there.
+Result<QString> copySkill(const QString &from, const QString &name, const QString &to, QStringList *made) {
+    const Result<QString> source = findSkill(from, name);
+    if (!source)
+        return source.errors();
+    const Result<Skill> skill = readSkill(*source);
+    if (!skill)
+        return skill.errors();
+    const QString root = canonicalPath(to);
+    const QString skills = canonicalPath(root + QStringLiteral("/skills"));
+    if (root.isEmpty() || skills.isEmpty() || !isInside(skills, root))
+        return unusable(QStringLiteral("%1/skills is a link that leads out of its folder.").arg(to));
+    if (!QDir().mkpath(skills))
+        return unwritten(name, QStringLiteral("%1 cannot be made").arg(skills));
+    const QString wanted = name.trimmed();
+    QString target = wanted;
+    for (int n = 2;; ++n) {
+        const QFileInfo there(QDir(skills).filePath(target));
+        if (!there.isSymLink() && !there.exists())
+            break;
+        if (!there.isSymLink() && sameContent(there.filePath(), *skill))
+            return target;
+        target = QStringLiteral("%1-%2").arg(wanted).arg(n);
+    }
+    if (Errors failed = writeSkillFolder(*skill, wanted, skills, target); !failed.isEmpty())
+        return failed;
+    if (made)
+        made->append(QDir(skills).filePath(target));
+    return target;
+}
+
+// A skill that cannot be taken does not stop what takes it: the node keeps the name and says what is wrong.
+Error notTaken(Error error, const QString &node, const QString &input) {
+    if (error.code == QLatin1String("skill_invalid"))
+        error.severity = Error::Severity::Warning;
+    error.node = node;
+    error.input = input;
+    return error;
+}
+
+// What the skills of `home` hold, as 10 hex.
+QString skillsDigest(const QString &home, const QStringList &names) {
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    for (const QString &name : names) {
+        const Result<QString> folder = findSkill(home, name);
+        const Result<Skill> skill = folder ? readSkill(*folder) : Result<Skill>(folder.errors());
+        hash.addData(name.toUtf8() + '\0' + (skill ? skillHash(*skill).toLatin1() : QByteArray()) + '\0');
+    }
+    return QString::fromLatin1(hash.result().toHex().left(10));
+}
+
 } // namespace
 
 Result<Skill> readSkill(const QString &folder) {
@@ -124,14 +210,14 @@ Result<Skill> readSkill(const QString &folder) {
     Skill skill;
     qint64 left = kMaxSkillBytes;
     for (const QString &path : std::as_const(paths)) {
-        const Result<QByteArray> bytes = textFile(root, path, left);
+        const Result<QByteArray> bytes = textFile(root, path, left, kMaxSkillBytes);
         if (!bytes)
             return bytes.errors();
         left -= bytes->size();
         skill.files.append({path, bytes.value()});
     }
     for (const QString &path : std::as_const(notices)) {
-        const Result<QByteArray> bytes = textFile(root, path, kMaxNotice);
+        const Result<QByteArray> bytes = textFile(root, path, kMaxNotice, kMaxNotice);
         if (!bytes)
             return bytes.errors();
         skill.notices.append({path, bytes.value()});
@@ -154,86 +240,97 @@ QString skillHash(const Skill &skill) {
     return QString::fromLatin1(hash.result().toHex());
 }
 
-QStringList skillNames(const QString &skillsFolder) {
+QString skillHome(const QString &workflow, const QJsonObject &document) {
+    if (!workflow.isEmpty())
+        return QFileInfo(workflow).absolutePath();
+    static const QRegularExpression digest(QStringLiteral("^[0-9a-f]{10}$"));
+    const QString id = document.value(QLatin1String(kSkillStoreKey)).toString();
+    return digest.match(id).hasMatch() ? inputsDir() + QStringLiteral("/skills-") + id : QString();
+}
+
+Result<QString> findSkill(const QString &home, const QString &name) {
+    const QString wanted = name.trimmed();
+    const QString choose = QStringLiteral("Choose one of the skills in the skills folder beside the workflow.");
+    if (wanted.isEmpty())
+        return unusable(QStringLiteral("No skill is chosen."), choose);
+    if (wanted.startsWith(QLatin1Char('.')) || wanted.startsWith(QLatin1Char('~')) || wanted.contains(QLatin1Char('/'))
+        || wanted.contains(QLatin1Char('\\')) || wanted.contains(QChar(0)))
+        return unusable(QStringLiteral("%1 is not the name of a skill: a skill is named by its folder in skills, not by a path.")
+                            .arg(wanted),
+                        choose);
+    if (home.isEmpty())
+        return unusable(QStringLiteral("There is no skill %1: the workflow is not saved yet, so it has no skills folder.").arg(wanted),
+                        QStringLiteral("Save the workflow and put the skill in a skills folder beside it."));
+    const QString root = canonicalPath(home);
+    const QString skills = canonicalPath(root + QStringLiteral("/skills"));
+    const QString folder = canonicalPath(skills + QLatin1Char('/') + wanted);
+    if (root.isEmpty() || skills.isEmpty() || folder.isEmpty() || !isInside(skills, root) || !isInside(folder, root))
+        return unusable(QStringLiteral("The skill %1 is a link that leads out of the workflow's folder.").arg(wanted), choose);
+    if (!QFileInfo(folder).isDir())
+        return unusable(QStringLiteral("There is no skill %1 in %2/skills.").arg(wanted, home), choose);
+    return folder;
+}
+
+QStringList skillNames(const QString &home) {
     QStringList names;
-    for (const QFileInfo &item : QDir(skillsFolder).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name))
-        if (QFileInfo::exists(item.absoluteFilePath() + QLatin1Char('/') + kSkillFile))
-            names << item.fileName();
+    if (home.isEmpty())
+        return names;
+    for (const QString &name : QDir(home + QStringLiteral("/skills")).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        const Result<QString> folder = findSkill(home, name);
+        if (folder && QFileInfo::exists(*folder + QLatin1Char('/') + kSkillFile))
+            names << name;
+    }
     return names;
 }
 
-Errors copySkills(const QString &from, const QString &to, const QString &needed, QHash<QString, QString> *renamed) {
-    QList<std::pair<QString, Skill>> skills;
-    for (const QString &name : skillNames(from)) {
-        const Result<Skill> skill = readSkill(QDir(from).filePath(name));
-        if (skill)
-            skills.append({name, skill.value()});
-        else if (name == needed)
-            return skill.errors();
-    }
-    for (const auto &[name, skill] : std::as_const(skills)) {
-        QString target = name;
-        for (int n = 2;; ++n) {
-            const QFileInfo there(QDir(to).filePath(target));
-            if (!there.isSymLink() && (!there.exists() || sameContent(there.filePath(), skill)))
-                break;
-            target = QStringLiteral("%1-%2").arg(name).arg(n);
-        }
-        renamed->insert(name, target);
-        const QString folder = QDir(to).filePath(target);
-        if (QFileInfo::exists(folder))
-            continue; // the same content
-        // Written whole beside its place, then renamed: a skill is there in full or not at all.
-        const QString partial = folder + QStringLiteral(".part");
-        QDir(partial).removeRecursively();
-        for (const QList<SkillFile> *list : {&skill.files, &skill.notices})
-            for (const SkillFile &file : *list) {
-                const QString path = QDir(partial).filePath(file.path);
-                QDir().mkpath(QFileInfo(path).absolutePath());
-                QSaveFile out(path);
-                if (!out.open(QIODevice::WriteOnly) || out.write(file.bytes) != file.bytes.size() || !out.commit()) {
-                    QDir(partial).removeRecursively();
-                    return {makeError(QStringLiteral("node_failed"),
-                                      QStringLiteral("Cannot write the skill %1: %2.").arg(name, out.errorString()))};
-                }
-            }
-        if (!QDir().rename(partial, folder) && !sameContent(folder, skill)) {
-            QDir(partial).removeRecursively();
-            return {makeError(QStringLiteral("node_failed"), QStringLiteral("Cannot put the skill %1 at %2.").arg(name, folder))};
-        }
-    }
-    return {};
+Errors carrySkills(Document &document, const Registry &registry, const QString &from, const QString &to, QStringList *made) {
+    Errors errors;
+    forEachSkillLiteral(document, registry, [&](const QString &node, const QString &input, InputValue &value) {
+        const QString text = value.literal().toString().trimmed();
+        // An unsaved workflow with no store has nothing to copy: a name `to` already has is then simply right.
+        if (text.isEmpty() || (from.isEmpty() && findSkill(to, text)))
+            return;
+        const Result<QString> name = copySkill(from, text, to, made);
+        if (!name)
+            errors << notTaken(name.error(), node, input);
+        else if (*name != text)
+            value = InputValue::literal(*name);
+    });
+    return errors;
 }
 
-QString skillsFolderName(const QString &skillsFolder) {
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    for (const QString &name : skillNames(skillsFolder)) {
-        const Result<Skill> skill = readSkill(QDir(skillsFolder).filePath(name));
-        if (skill)
-            hash.addData(name.toUtf8() + '\0' + skillHash(*skill).toLatin1());
+Errors storeSkills(Document &document, const Registry &registry, const QString &folder, const FileRoots &roots) {
+    document.extra.remove(QLatin1String(kSkillStoreKey));
+    const QStringList names = skillNames(folder);
+    if (names.isEmpty())
+        return {};
+    const QString digest = skillsDigest(folder, names);
+    const QString store = inputsDir() + QStringLiteral("/skills-") + digest;
+    if (const Result<QString> allowed = roots.checkWrite(store, QStringLiteral("skill")); !allowed)
+        return allowed.errors();
+    Errors errors;
+    QHash<QString, QString> renamed; // only where the stored copy was changed by hand
+    for (const QString &name : names) {
+        const Result<QString> stored = copySkill(folder, name, store, nullptr);
+        if (!stored)
+            errors << notTaken(stored.error(), {}, {});
+        else if (*stored != name)
+            renamed.insert(name, *stored);
     }
-    return QStringLiteral("skills-") + QString::fromLatin1(hash.result().toHex().left(10));
+    forEachSkillLiteral(document, registry, [&](const QString &, const QString &, InputValue &value) {
+        if (const auto it = renamed.constFind(value.literal().toString().trimmed()); it != renamed.constEnd())
+            value = InputValue::literal(*it);
+    });
+    document.extra.insert(QLatin1String(kSkillStoreKey), digest);
+    return errors;
 }
 
-QList<SkillChoice> skillChoices(const QString &current, const QString &workflow) {
-    const QString beside = workflow.isEmpty() ? QString() : QFileInfo(workflow).absoluteDir().filePath(QStringLiteral("skills"));
-    QString folder = beside;
-    if (!current.trimmed().isEmpty()) {
-        const Result<QString> located = inputFilePath(current, workflow, QString());
-        if (located) {
-            const QString parent = QFileInfo(located.value()).absolutePath();
-            if (!skillNames(parent).isEmpty())
-                folder = parent;
-        }
-    }
+QList<SkillChoice> skillChoices(const QString &home) {
     QList<SkillChoice> choices;
-    if (folder.isEmpty())
-        return choices;
-    const bool relative = !beside.isEmpty() && canonicalPath(folder) == canonicalPath(beside);
-    for (const QString &name : skillNames(folder)) {
-        const Result<Skill> skill = readSkill(folder + QLatin1Char('/') + name);
-        choices.append({relative ? QStringLiteral("skills/") + name : folder + QLatin1Char('/') + name, name,
-                        skill ? skill->description : skill.error().message});
+    for (const QString &name : skillNames(home)) {
+        const Result<QString> folder = findSkill(home, name);
+        const Result<Skill> skill = folder ? readSkill(*folder) : Result<Skill>(folder.errors());
+        choices.append({name, skill ? skill->description : skill.error().message});
     }
     return choices;
 }

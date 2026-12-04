@@ -182,25 +182,54 @@ private slots:
                      .value("prompt").toObject().value("inputs").toObject().value("text").toString(), QString());
     }
 
-    void aPackageCarriesTheSkillsOfTheFolderItNamesOneOf() {
+    // A package takes the skills its nodes name from the workflow's own skills folder, and says so: a person who works
+    // among their own skills ships no other, and a path or a link out of the folder ships nothing.
+    void aPackageCarriesOnlyTheSkillsItsNodesName() {
         QTemporaryDir dir;
-        for (const char *name : {"new", "edit"})
-            writeFile(dir.filePath(QStringLiteral("skills/%1/SKILL.md").arg(name)),
-                      QByteArray("---\nname: ") + name + "\ndescription: d\n---\n");
-        writeFile(dir.filePath("skills/edit/scripts/run.sh"), "echo");
-        const Document flow = Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
-            "w": {"type": "fugue/prompt-skill", "version": "1.0.0", "inputs": {"skill": "%1", "description": "x"}}}}})")
-                                                 .arg(dir.filePath("skills/edit")).toUtf8()).value();
-        ShareRequest request;
-        request.title = "Idea";
-        request.appVersion = "0.1.0";
-        QVERIFY(!hasErrors(writeSharePackage(flow, m_registry, request, dir.filePath("idea.zip"))));
-        QTemporaryDir out;
-        const QString folder = unpackSharePackage(dir.filePath("idea.zip"), out.path()).value();
-        QVERIFY(QFile::exists(folder + "/skills/new/SKILL.md"));
+        const auto skill = [&dir](const QString &at) {
+            writeFile(dir.filePath(at + "/SKILL.md"), "---\nname: s\ndescription: d\n---\n");
+        };
+        skill("flow/skills/edit");
+        skill("flow/skills/private");
+        skill("other/skills/outside");
+        writeFile(dir.filePath("flow/skills/edit/scripts/run.sh"), "echo");
+        QVERIFY(QFile::link(dir.filePath("other/skills/outside"), dir.filePath("flow/skills/linked")));
+        const auto exported = [this, &dir](const QString &named, QStringList *included, Errors *errors) {
+            const Document flow = Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+                "w": {"type": "fugue/prompt-skill", "version": "1.0.0", "inputs": {"skill": "%1", "description": "x"}}}}})")
+                                                     .arg(named).toUtf8()).value();
+            ShareRequest request;
+            request.title = "Idea";
+            request.appVersion = "0.1.0";
+            request.workflowPath = dir.filePath("flow/w.fugue");
+            const QString zip = dir.filePath("idea.zip");
+            QFile::remove(zip);
+            *errors = writeSharePackage(flow, m_registry, request, zip, included);
+            QDir(dir.filePath("out")).removeRecursively();
+            QDir().mkpath(dir.filePath("out"));
+            return unpackSharePackage(zip, dir.filePath("out")).value();
+        };
+        const auto nameIn = [](const QString &folder) {
+            return readJson(folder + "/workflow.fugue").value("graph").toObject().value("nodes").toObject()
+                .value("w").toObject().value("inputs").toObject().value("skill").toString();
+        };
+        QStringList included;
+        Errors errors;
+        QString folder = exported("edit", &included, &errors);
+        QVERIFY(errors.isEmpty());
+        QCOMPARE(QDir(folder + "/skills").entryList(QDir::Dirs | QDir::NoDotAndDotDot), QStringList{"edit"});
+        QCOMPARE(included, QStringList{"skills/edit"});
         QVERIFY(!QFile::exists(folder + "/skills/edit/scripts"));
-        QCOMPARE(readJson(folder + "/workflow.fugue").value("graph").toObject().value("nodes").toObject()
-                     .value("w").toObject().value("inputs").toObject().value("skill").toString(), QString("skills/edit"));
+        QCOMPARE(nameIn(folder), QString("edit"));
+
+        for (const QString &named : {QStringLiteral("../other/skills/outside"), dir.filePath("other/skills/outside"), QStringLiteral("linked")}) {
+            included.clear();
+            folder = exported(named, &included, &errors);
+            QCOMPARE(errors.value(0).code, QString("skill_invalid"));
+            QVERIFY(!QFileInfo::exists(folder + "/skills"));
+            QVERIFY(included.isEmpty());
+            QVERIFY(!nameIn(folder).contains('/'));
+        }
     }
 
     // A painted mask is an input file (#174): the package carries it beside the picture, the workflow in
