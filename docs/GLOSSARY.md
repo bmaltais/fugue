@@ -181,6 +181,10 @@ _Avoid_: disable, off
 A purely visual box with a color and a label that moves and copies as one. It has no effect on how a graph runs.
 _Avoid_: group (that is a different thing), backdrop, comment box
 
+**Control panel**:
+A titled box on the canvas that gathers other nodes' inputs and results in sections, for use while building. It is not a node and has no effect on how a graph runs.
+_Avoid_: dashboard, app (the App view is a different thing)
+
 **Group**:
 A reusable unit made from selected nodes that collapses into one node. It is a node type with its own id and version, and its nodes live in its definition.
 _Avoid_: subgraph, macro, compound node

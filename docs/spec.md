@@ -814,6 +814,8 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
               "color": "muted", "nodes": ["prompt"]}],
   "links": {"save.image": {"points": [[700, 200]]}, "gen.prompt": {"tag": true}},
   "comments": [{"id": "c1", "text": "Try 8 steps", "pos": [0, 320], "size": [240, 80]}],
+  "panels": [{"id": "p1", "title": "Controls", "pos": [820, 0], "sections": [{"title": "Prompt", "items": [
+                {"node": "prompt", "type": "fugue/text", "input": "text"}]}]}],
   "view": {"center": [400, 200], "zoom": 1.0},
   "groups": {"local/two-pass": {"nodes": {}, "frames": [], "links": {}}}
 }
@@ -849,6 +851,7 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
 - `comments`: **notes** on the canvas ([4.5.1](#451-notes)): each is `id` (`c1`, `c2`...), `text` (GitHub-flavoured Markdown), `pos`
   and `size` (`[width, 0]`: the note is as tall as its text; a file written by an older Fugue with a height keeps it and the
   height is ignored).
+- `panels`: **control panels** ([4.5.2](#452-control-panels)).
 - `view`: the last viewport. A workflow with none (a template, a file written by hand) is
   fitted to its nodes as it opens, as Fit does (12.4), so it never opens at 100% with nodes cut
   off; one with a `view` keeps it.
@@ -1087,6 +1090,29 @@ there.
 The app owns no outputs and no store: a run of an app is an ordinary run of a bound copy of the workflow (`bindApp`), so its results,
 its History and its **takes** are the existing ones. The form's values live in that copy; the file is never changed by a run.
 How to use all this is in [docs/apps.md](apps.md).
+#### 4.5.2 Control panels
+
+A control panel is a titled box on the canvas that gathers other nodes' inputs and results while a workflow is being built. It is not a node:
+it has no ports, never runs and is no part of the graph. The data and its edits are in place; the canvas does not draw it yet.
+
+```json
+{"id": "p1", "title": "Controls", "color": "blue", "pos": [820, 0],
+ "sections": [{"title": "Prompt", "color": "muted",
+               "items": [{"node": "prompt", "type": "fugue/text", "input": "text"},
+                         {"node": "preview", "type": "fugue/preview"}]}]}
+```
+
+- `id` is `p1`, `p2`..., unique in its level. An entry without one is neither shown nor changed. `color` (optional, on a panel and on a
+  section) is what a node's `color` is.
+- Only `pos` is stored. A panel's size follows from what it holds.
+- An item names a node of the same level, and `type`, the node's type id when it was added. With `input` it mirrors that input; without,
+  it shows the node's result.
+- An item resolves to exactly one of, in this order: `node_missing` (no such node), `type_differs` (the node is of another type),
+  `input_missing` (`input` names no input the node has) and `ok`. A broken item is kept, never pruned, so it is whole again when what it
+  names is back (an undo).
+- A panel holds a node's result, or one of its inputs, once.
+- Keys Fugue does not know, on a panel, a section or an item, are kept through load, save and edits.
+- Every change (add, rename, move, delete; add, rename, delete a section; add, remove an item) is one undo step.
 
 ## 5. Groups
 

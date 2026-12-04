@@ -534,6 +534,34 @@ public:
                 field(n, at, "size", isPair, "a pair of numbers [width, height]");
             }
         }
+        if (o.contains("panels") && list(o.value("panels"), path + ".panels")) {
+            // Calls `check` on each object of the list `key` of `in`, and refuses what is not one.
+            const auto each = [&](const QJsonObject &in, const QString &at, const QString &key, const auto &check) {
+                if (!in.contains(key) || !list(in.value(key), at + "." + key))
+                    return;
+                const QJsonArray entries = in.value(key).toArray();
+                for (qsizetype i = 0; i < entries.size(); ++i) {
+                    const QString entry = QStringLiteral("%1.%2[%3]").arg(at, key).arg(i);
+                    if (object(entries.at(i), entry))
+                        check(entries.at(i).toObject(), entry);
+                }
+            };
+            const char *color = "a theme role name or a hex color #rrggbb";
+            each(o, path, "panels", [&](const QJsonObject &panel, const QString &at) {
+                field(panel, at, "id", isString, "a string");
+                field(panel, at, "title", isString, "a string");
+                field(panel, at, "color", isString, color);
+                field(panel, at, "pos", isPair, "a pair of numbers [x, y]");
+                each(panel, at, "sections", [&](const QJsonObject &section, const QString &in) {
+                    field(section, in, "title", isString, "a string");
+                    field(section, in, "color", isString, color);
+                    each(section, in, "items", [&](const QJsonObject &item, const QString &where) {
+                        for (const char *key : {"node", "type", "input"})
+                            field(item, where, key, isString, "a string");
+                    });
+                });
+            });
+        }
         if (!top)
             return;
         if (o.contains("view") && object(o.value("view"), path + ".view")) {
