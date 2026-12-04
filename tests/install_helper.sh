@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# install.sh against a fake release: curl, uname and the release are fixtures, HOME and XDG_DATA_HOME a scratch folder, no network, a key of
-# its own. Covers the signature, which release is chosen, switching helper backends, a repair, and zstd missing before any download.
+# install.sh against a fake release: curl, uname, pacman, sudo and the release are fixtures, HOME and XDG_DATA_HOME a scratch folder, no network, a key of
+# its own. Covers the signature, which release is chosen, a package that does not start here, switching helper backends, a repair, and zstd missing
+# before any download.
 set -euo pipefail
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -24,9 +25,10 @@ openssl genpkey -algorithm ed25519 -out "$work/key.pem" 2>/dev/null
 openssl pkey -in "$work/key.pem" -pubout -out "$work/public.pem"
 sign() { FUGUE_RELEASE_SIGNING_KEY="$(cat "$work/key.pem")" FUGUE_RELEASE_PUBLIC_KEY="$work/public.pem" "$root/packaging/sign-sums.sh" "$fix/SHA256SUMS" "$1" >/dev/null; }
 sign "$tag"
-# install.sh with the test's key in the place of Fugue's: there is no option for another key.
-script="$work/install.sh"
-sed "s|^$(sed -n 2p "$root/packaging/release-signing-public.pem")\$|$(sed -n 2p "$work/public.pem")|" "$root/install.sh" >"$script"
+# install.sh with the test's key in the place of Fugue's, and a scratch path in the place of the installed program: there is no option for either.
+script="$work/install.sh" installed="$work/installed-fugue"
+sed -e "s|^$(sed -n 2p "$root/packaging/release-signing-public.pem")\$|$(sed -n 2p "$work/public.pem")|" \
+  -e "s|^installed_bin=.*|installed_bin=$installed|" "$root/install.sh" >"$script"
 # One release of the list: release <tag> <asset name>...
 release() {
   local t=$1 sep="" f; shift
@@ -142,10 +144,67 @@ appimage --version v9.9.9-test10 || fail "--version of an older one: $(cat "$wor
 # shellcheck disable=SC2016 # the fake's own variables
 printf '#!/bin/sh\n[ "$1" = -Q ] && echo "fugue $INSTALLED"\n' >"$fakebin/pacman"; chmod +x "$fakebin/pacman"
 release v9.9.9 fugue-9.9.9-1-x86_64.pkg.tar.zst SHA256SUMS SHA256SUMS.sig >"$fix/release.json"; sign v9.9.9
+# stand_in <path> [message]: a program that prints the version, or the loader's message and exit status
+stand_in() {
+  if (($# > 1)); then printf '#!/bin/sh\ncat >&2 <<"EOF"\n%s\nEOF\nexit 127\n' "$2" >"$1"; else printf '#!/bin/sh\necho 9.9.9\n' >"$1"; fi
+  chmod +x "$1"
+}
+stand_in "$installed"
 for have in 9.9.9_test12-1:upgrading 9.9.9-1:'up to date' 9.9.10_test1-1:'up to date'; do
   INSTALLED="${have%%:*}" PATH="$fakebin:$PATH" bash "$script" --no-cuda --dry-run >"$work/out" 2>&1 || fail "pacman: $(cat "$work/out")"
   grep -q "${have#*:}" "$work/out" || fail "${have%%:*} installed, 9.9.9 released: $(cat "$work/out")"
 done
+# --- the package must start here (#931) ---
+symbol='fugue: symbol lookup error: fugue: undefined symbol: _ZN4vips6VErrorC1Ev'
+version="fugue: /usr/lib/libQt6Core.so.6: version \`Qt_6.13' not found (required by fugue)"
+library='fugue: error while loading shared libraries: libvips-cpp.so.42: cannot open shared object file: No such file or directory'
+if command -v bsdtar >/dev/null; then
+  pkg=fugue-9.9.9-1-x86_64.pkg.tar.zst
+  # shellcheck disable=SC2016 # the fake's own variables
+  printf '#!/bin/sh\necho "$*" >>"$SUDO_LOG"\nexit "${SUDO_STATUS:-0}"\n' >"$fakebin/sudo"
+  printf '#!/bin/sh\nexit 1\n' >"$fakebin/pacman" # nothing installed
+  chmod +x "$fakebin/sudo" "$fakebin/pacman"
+  export SUDO_LOG="$work/sudo.log"
+  # packaged [message]: the release's package holds a program that starts, or fails with that message
+  packaged() {
+    mkdir -p "$work/root/usr/bin"; stand_in "$work/root/usr/bin/fugue" "$@"
+    tar -C "$work/root" --zstd -cf "$fix/$pkg" usr
+    cp "$work/sums" "$fix/SHA256SUMS"; (cd "$fix" && sha256sum "$pkg" >>SHA256SUMS); sign "$tag"
+    release "$tag" "$pkg" SHA256SUMS SHA256SUMS.sig >"$fix/release.json"
+    : >"$SUDO_LOG"
+  }
+  pacman_install() { PATH="$fakebin:$PATH" bash "$script" --no-cuda >"$work/out" 2>&1; }
+  said() { grep -q -- "$1" "$work/out" || fail "$2: $(cat "$work/out")"; }
+  for why in "$symbol" "$version"; do
+    packaged "$why"
+    if pacman_install; then fail "installed a package that does not start: $why"; fi
+    [[ ! -s $SUDO_LOG ]] || fail "sudo ran for a package that does not start: $(cat "$SUDO_LOG")"
+    said '--appimage' "the refusal does not suggest the AppImage"
+    said 'Nothing was installed' "the refusal does not say that nothing was installed"
+  done
+  # A library that is not there yet is pacman's to install, so the first check lets it pass.
+  packaged "$library"; stand_in "$installed"
+  pacman_install || fail "a missing library refused the install: $(cat "$work/out")"
+  grep -q "^pacman -U .*$pkg" "$SUDO_LOG" || fail "not installed: $(cat "$SUDO_LOG")"
+  # checked again once installed
+  packaged; stand_in "$installed" "$symbol"
+  if pacman_install; then fail "called an installed program that does not start done"; fi
+  said 'pacman -R fugue' "no way out of a broken install"
+  said '--appimage' "a broken install does not suggest the AppImage"
+  packaged; stand_in "$installed"
+  pacman_install || fail "a package that starts: $(cat "$work/out")"
+  said 'done: run' "a package that starts"
+  packaged
+  if SUDO_STATUS=1 pacman_install; then fail "pacman failed and the script did not"; fi
+  said '--appimage' "pacman refusing a dependency does not suggest the AppImage"
+  # already the newest version, installed and broken: said, not "up to date" alone
+  printf '#!/bin/sh\necho "fugue 9.9.9-1"\n' >"$fakebin/pacman"; stand_in "$installed" "$symbol"
+  if pacman_install; then fail "a broken install of the newest version is called fine"; fi
+  said '--appimage' "a broken up-to-date install does not suggest the AppImage"
+  rm "$fakebin/sudo"
+else
+  echo "install_helper: bsdtar missing, the package start check is skipped"
+fi
 rm "$fakebin/pacman"
 cp "$work/release.json" "$fix/release.json"; cp "$work/sums" "$fix/SHA256SUMS"; cp "$work/sums.sig" "$fix/SHA256SUMS.sig"
 

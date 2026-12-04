@@ -11,6 +11,9 @@
 # way, and gets a launcher entry, an icon and the file types in ~/.local/share (--no-desktop to skip that).
 # --appimage chooses the AppImage on an Arch system too.
 #
+# The packages use the system's libraries, so the downloaded program is started before sudo, and the installed one afterwards. One built for
+# newer libraries than the system has fails in the loader: nothing is installed then, and the AppImage, which carries its own, is suggested.
+#
 # SHA256SUMS is signed (Ed25519, over "<tag>\n" and the file; docs/release.md) and the signature is checked with the public key below,
 # so a file replaced in the release is refused, not only a damaged download. It needs the openssl command, 3.0 or newer.
 # --allow-unsigned goes on when nothing can be checked: a release before v0.1.0-test10, which has no signature, or no such openssl.
@@ -35,6 +38,7 @@ desktop=1
 helper=auto # auto | none | cuda | vulkan | cpu: the helper tarball (x86_64, no pacman)
 helper_only=0
 allow_unsigned=0
+installed_bin=/usr/bin/fugue # what the pacman package installs (the install_helper test puts a stand-in here)
 # packaging/release-signing-public.pem, the key Fugue itself trusts (the install_helper test compares them).
 public_key='-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAgseIiYFaqyM9yyIpkgjJfcSJzZYxbqzjDES71i0DkRo=
@@ -43,6 +47,13 @@ MCowBQYDK2VwAyEAgseIiYFaqyM9yyIpkgjJfcSJzZYxbqzjDES71i0DkRo=
 usage() { echo "usage: install.sh [--dry-run] [--version TAG] [--cuda | --no-cuda] [--appimage] [--dir FOLDER] [--no-desktop] [--no-helper | --helper cuda|vulkan|cpu | --helper-only] [--allow-unsigned]"; }
 die() { echo "fugue install: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
+appimage_hint="add --appimage (curl -fsSL https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh | bash -s -- --appimage)"
+# starts <program>: it runs here. Every symbol is bound at start, so a missing one shows now; $start_out keeps what it said.
+starts() { start_out="$(LD_BIND_NOW=1 "$1" --version 2>&1)"; }
+check_installed() {
+  starts "$installed_bin" || die "fugue is installed but does not start. It said: $start_out
+Remove it with \`sudo pacman -R fugue\`, then install the AppImage, which carries its own libraries: $appimage_hint"
+}
 
 while (($#)); do
   case "$1" in
@@ -215,7 +226,10 @@ elif [[ $mode == appimage ]]; then
 else
   new_ver="$(pkgver_of "$fugue_url")"
   if old_ver="$(pacman -Q fugue 2>/dev/null | cut -d' ' -f2)" && [[ -n $old_ver ]]; then
-    if [[ -z $want ]] && ! older "$old_ver" "$new_ver"; then say "fugue $old_ver is installed and is up to date (latest: $new_ver)"; exit 0; fi
+    if [[ -z $want ]] && ! older "$old_ver" "$new_ver"; then
+      ((dry)) || check_installed
+      say "fugue $old_ver is installed and is up to date (latest: $new_ver)"; exit 0
+    fi
     say "upgrading fugue $old_ver -> $new_ver"
   else
     say "installing fugue $new_ver"
@@ -292,8 +306,19 @@ for u in "${todo[@]}"; do
   [[ $f == *.AppImage || $f == *.pkg.tar.zst ]] && files+=("$work/$f")
 done
 if [[ $mode == pacman ]]; then
-  say "checksums match; installing with sudo pacman -U"
-  sudo pacman -U --noconfirm "${files[@]}"
+  say "checksums match; checking that fugue starts here"
+  pkg="${fugue_url##*/}"
+  mkdir "$work/probe"
+  bsdtar -xf "$work/$pkg" -C "$work/probe" usr/bin/fugue || die "could not read usr/bin/fugue out of $pkg"
+  # Only a version mismatch refuses: a library that is not here at all is one pacman is about to install.
+  if ! starts "$work/probe/usr/bin/fugue" && why="$(grep -m1 -E "symbol lookup error|undefined symbol|version \`[^']*' not found" <<<"$start_out")"; then
+    die "this fugue does not start on this system: it was built for other library versions. Nothing was installed or changed. It said: $why
+Install the AppImage, which carries its own libraries: $appimage_hint
+Or, if this system is behind on updates, update it and run this again."
+  fi
+  say "installing with sudo pacman -U"
+  sudo pacman -U --noconfirm "${files[@]}" || die "pacman did not install fugue (see above). If it needs a newer library than your mirror offers, install the AppImage instead: $appimage_hint"
+  check_installed
   say "done: run \`fugue\`"
   exit 0
 fi
