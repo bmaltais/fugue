@@ -179,6 +179,7 @@ struct RunApp {
     }
 };
 
+// The Choose Images node is resized wide enough for its four pictures: at the default width the strip pages (+N).
 const QByteArray kGraph = R"({
   "fugue": 1,
   "graph": {"nodes": {
@@ -187,7 +188,7 @@ const QByteArray kGraph = R"({
     "rz": {"type": "fugue/resize", "version": "1.0.0", "inputs": {"image": {"from": "choose.images"}, "width": 32, "height": 24}},
     "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "rz.image"}}}
   }},
-  "layout": {"nodes": {"many": {"pos": [0, 0]}, "choose": {"pos": [300, 0]}, "rz": {"pos": [700, 0], "picture": "show"}, "show": {"pos": [1000, 0]}}}
+  "layout": {"nodes": {"many": {"pos": [0, 0]}, "choose": {"pos": [300, 0], "size": [320, 0]}, "rz": {"pos": [700, 0], "picture": "show"}, "show": {"pos": [1000, 0]}}}
 })";
 
 } // namespace
@@ -414,7 +415,7 @@ private slots:
     void aHiddenPictureStillShowsTheStripAndThePicks() {
         QTemporaryDir files;
         QByteArray graph = kGraph;
-        graph.replace(R"("choose": {"pos": [300, 0]})", R"("choose": {"pos": [300, 0], "picture": "hide"})");
+        graph.replace(R"("size": [320, 0]})", R"("size": [320, 0], "picture": "hide"})");
         RunApp r(graph, fourPictures(files.path()));
         QVERIFY(r.app.open());
         QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
