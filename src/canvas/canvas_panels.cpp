@@ -121,17 +121,18 @@ void CanvasModel::beginPanelMove(const QString &panel) {
             continue;
         beginEdit();
         m_moveOpen = true;
-        m_movingPanel = panel;
-        m_panelStart = found->pos;
+        m_movingPanels = {{panel, found->pos}};
         return;
     }
 }
 
-void CanvasModel::movePanelBy(qreal dx, qreal dy) {
-    const bool moved = editPanel(m_document.layout, m_movingPanel, [&](Panel &panel) {
-        panel.pos = wholeUnits(m_panelStart.x() + dx, m_panelStart.y() + dy);
-        return true;
-    });
+void CanvasModel::movePanelsBy(qreal dx, qreal dy) {
+    bool moved = false;
+    for (const auto &[id, start] : std::as_const(m_movingPanels))
+        moved |= editPanel(m_document.layout, id, [&](Panel &panel) {
+            panel.pos = wholeUnits(start.x() + dx, start.y() + dy);
+            return true;
+        });
     if (moved)
         emit panelsChanged();
 }

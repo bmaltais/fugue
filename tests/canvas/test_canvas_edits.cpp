@@ -648,6 +648,31 @@ private slots:
         QCOMPARE(bytes(canvas), before);
     }
 
+    // A Frame cloned with its nodes goes with the drag: left where it was it would lie hidden under the original.
+    void aClonedFrameFollowsAnAltDrag() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        const QByteArray before = bytes(canvas);
+        canvas.select({"prompt", "other"});
+        canvas.beginCloneMove("prompt");
+        canvas.moveBy(500, 20);
+        canvas.endMove();
+        const QJsonArray frames = canvas.document().layout.value("frames").toArray();
+        QCOMPARE(frames.size(), 2);
+        QCOMPARE(frames[0].toObject().value("rect").toArray(), (QJsonArray{0, 0, 300, 600}));
+        QCOMPARE(frames[1].toObject().value("rect").toArray(), (QJsonArray{500, 20, 300, 600}));
+        QStringList members;
+        for (const QJsonValue &id : frames[1].toObject().value("nodes").toArray())
+            members << id.toString();
+        QStringList copies = canvas.selectedIds();
+        members.sort();
+        copies.sort();
+        QCOMPARE(members, copies);
+        QCOMPARE(canvas.undoStack()->count(), 1);
+        canvas.undo();
+        QCOMPARE(bytes(canvas), before);
+    }
+
     void bypassAndMuteGoToEveryNodeUnlessAllHaveThem() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(chain));

@@ -1128,11 +1128,12 @@ void CanvasModel::beginCloneMove(const QString &node) {
     m_cloneOpen = true;
     const QScopedValueRollback<bool> own(m_gestureEditing, true);
     QHash<QString, QString> copies;
-    // No control panel: the drag moves nodes, and a panel's copy would stay hidden right under the original.
-    Document copy = copyOf(ids);
-    copy.layout.remove("panels");
-    insertCopy(copy, boundsOf(ids).topLeft(), false, tr("Clone"), &copies);
+    // Frames and control panels are added at the end: the ones past these counts are the copy's.
+    const qsizetype frames = m_document.layout.value("frames").toArray().size();
+    const qsizetype panels = m_document.layout.value("panels").toArray().size();
+    insertCopy(copyOf(ids), boundsOf(ids).topLeft(), false, tr("Clone"), &copies);
     beginMove(copies.value(node));
+    carryAdded(frames, panels);
 }
 
 QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool connected, const QString &text,

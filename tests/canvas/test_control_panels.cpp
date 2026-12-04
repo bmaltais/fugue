@@ -266,10 +266,16 @@ private slots:
         other.undo();
         QVERIFY(other.panels().isEmpty());
 
-        // A drag with Alt copies the node and no panel: it would lie hidden under the original.
+        // A drag with Alt takes the copy's panel along: left behind it would lie hidden under the original.
+        f.canvas.select({"a"});
         f.canvas.beginCloneMove("a");
         f.canvas.moveBy(50, 50);
         f.canvas.endMove();
+        QCOMPARE(f.canvas.panels().size(), panels + 1);
+        const QVariantMap dragged = f.canvas.panels().last().toMap();
+        QCOMPARE(QPointF(dragged.value("x").toReal(), dragged.value("y").toReal()), QPointF(90, 650));
+        QCOMPARE(f.panel(only).value("x").toInt(), 40);
+        f.canvas.undo(); // the clone, its panel and its drag are one step
         QCOMPARE(f.canvas.panels().size(), panels);
     }
 

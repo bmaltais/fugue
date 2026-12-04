@@ -118,6 +118,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 An Alt+drag clone takes Frames and control panels (no new control; decided by the coordinating agent for Frames and the implementing agent for panels, the owner's to overturn)
+
+- Control: none new. Alt+drag on a node (`CanvasModel::beginCloneMove`).
+- Old: a cloned Frame stayed hidden exactly under the original, and a clone took no panel for the same reason (slice 4, below).
+- New: the copy's Frames and control panels follow the drag with its nodes, in the one "Clone" step.
+- Why: what is copied is seen where it was dragged.
+- Rules met: Learned place (as Copy and Paste take them).
+- Confidence: Frames high; panels medium (replaces "Alt+drag clones no panel").
+
 ### 2026-12-04 Control panels through copy and groups (slice 4; no new control; decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: none new. Copy, Cut, Paste, Clone, Make group, Ungroup, Make unique and the renames act on panels (spec 4.5.2).
@@ -125,7 +134,7 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - New: a panel goes where all the nodes it shows go; a group edit moves or retargets items and never removes one.
 - Why: a panel is built by hand, and a command about nodes must not lose it or leave it showing nothing without a reason.
 - Rules met: Destructive (nothing is removed; each is one undo step), Learned place (copy takes a panel as it takes a Frame).
-- Taken without the owner (each to confirm): Alt+drag clones no panel, since the copy would lie hidden under the original (medium); Cut leaves the original panel, its items broken until pasted nodes get panels of their own (medium); two inner inputs on one face input give two items of that instance input (medium); a result item is not moved to or from a group's face (medium).
+- Taken without the owner (each to confirm): Alt+drag clones no panel, since the copy would lie hidden under the original (medium; replaced the same day, above); Cut leaves the original panel, its items broken until pasted nodes get panels of their own (medium); two inner inputs on one face input give two items of that instance input (medium); a result item is not moved to or from a group's face (medium).
 
 ### 2026-12-04 Control panel colors (slice 4; owner asked for coloured panels and sections; the details decided by the agent, confidence per point, the owner's to overturn)
 

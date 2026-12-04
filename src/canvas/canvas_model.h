@@ -1584,9 +1584,10 @@ private:
     std::vector<QPointF> m_noteStart;
     QHash<QString, qreal> m_noteHeights; // as drawn, reported by the window (setNoteHeight)
     std::vector<QRectF> m_frameStart;
-    QString m_movingPanel;      // the panel a move carries (beginPanelMove)
-    QPointF m_panelStart;
-    void movePanelBy(qreal dx, qreal dy);
+    QList<std::pair<QString, QPointF>> m_movingPanels; // the panels a move carries and where they started
+    void movePanelsBy(qreal dx, qreal dy);
+    // After beginMove: the Frames and panels past these counts move with it (a clone's).
+    void carryAdded(qsizetype frameCount, qsizetype panelCount);
 
     std::unique_ptr<QUndoStack> m_undo;
     QHash<QString, QString> m_cropSeen; // a Crop (of the top level) -> the picture a run showed it last, for one with no recorded source
