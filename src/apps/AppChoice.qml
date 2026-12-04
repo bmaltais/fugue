@@ -27,6 +27,7 @@ KitDropdown {
     Accessible.name: label
     onTapped: chip.show()
     function show() {
+        menu.query = "" // one menu, opened again: no old search is kept
         menu.openUnder(chip)
     }
     WidgetMenu {

@@ -116,7 +116,7 @@ PromptStyles PromptStyles::parse(const QByteArray &json, const QString &what, co
         else if (styles.find(style.id))
             why = QStringLiteral("its id is used twice");
         else if (style.hidden)
-            why.clear();
+            ; // an id is all that removing one takes
         else if (style.label.isEmpty())
             why = QStringLiteral("it has no label");
         else if (style.description.isEmpty())
