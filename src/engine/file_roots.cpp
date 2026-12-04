@@ -98,7 +98,7 @@ FileRoots FileRoots::defaults(const QString &workingDirectory, const QString &wo
     FileRoots roots;
     roots.read = {QDir::homePath(), inputsDir()};
     if (!workflowPath.isEmpty())
-        roots.read.append(inputsDirBeside(workflowPath));
+        roots.read << inputsDirBeside(workflowPath) << QFileInfo(workflowPath).absoluteDir().filePath(QStringLiteral("skills"));
     roots.write = {workingDirectory, outputDir(), documentsDir()};
     return roots;
 }

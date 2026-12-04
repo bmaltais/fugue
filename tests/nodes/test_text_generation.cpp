@@ -41,6 +41,7 @@ namespace {
 const QString kTextGenerate = QStringLiteral("fugue/text-generate");
 const QString kEnhance = QStringLiteral("fugue/enhance-prompt");
 const QString kDescribe = QStringLiteral("fugue/describe-image");
+const QString kSkill = QStringLiteral("fugue/prompt-skill");
 
 QJsonObject handle(const QString &name) { return QJsonObject{{"resource", "fugue/text-model"}, {"name", name}}; }
 
@@ -76,6 +77,14 @@ void writeFile(const QString &path, const QByteArray &bytes) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
         qFatal("cannot write %s", qPrintable(path));
+}
+
+// A skill folder `<skills>/<name>` with one reference file.
+QString writeSkill(const QString &skills, const QString &name, const QByteArray &reference) {
+    const QString folder = skills + '/' + name;
+    writeFile(folder + "/SKILL.md", "---\nname: " + name.toUtf8() + "\ndescription: Writes prompts.\n---\nBe brief.\n");
+    writeFile(folder + "/references/layout.md", reference);
+    return folder;
 }
 
 class Bench {
@@ -762,6 +771,94 @@ private slots:
     }
 
     // Enhance Prompt feeds Generate Image: the image server gets the cleaned answer.
+    // --- Prompt Skill (14.2) ---
+
+    void promptSkillSendsTheWholeSkillAndThePicturesInOrder() {
+        Bench bench;
+        const QString skill = writeSkill(bench.file("skills"), "poster", "Fill the canvas.");
+        writeFile(skill + "/scripts/run.sh", "echo never");
+        const Value one = bench.image(writePng(bench.file("one.png"), 64, 64));
+        const Value two = bench.image(writePng(bench.file("two.png"), 2048, 1024));
+        const Result<JobRequest> made = bench.request(
+            kSkill, {{"skill", skill}, {"description", "A fox."}, {"pictures", Value::list({one, two})}});
+        QVERIFY2(made.ok(), qPrintable(made.ok() ? QString() : made.error().message));
+        QCOMPARE(made->params.value("prompt").toString(), QStringLiteral("A fox."));
+        QCOMPARE(made->params.value("thinking").toBool(), false);
+        const QString system = made->params.value("system").toString();
+        QVERIFY(system.indexOf("===== SKILL.md =====") > 0);
+        QVERIFY(system.indexOf("Be brief.") > system.indexOf("===== SKILL.md ====="));
+        QVERIFY(system.indexOf("Fill the canvas.") > system.indexOf("===== references/layout.md ====="));
+        QVERIFY(!system.contains("echo never"));
+        const QJsonArray images = made->inputs.value("images").toArray();
+        QCOMPARE(images.size(), 2);
+        QCOMPARE(sizeOf(images.at(1).toObject().value("path").toString()), QSize(1024, 512));
+        QVERIFY(!made->inputs.contains("image"));
+
+        const Result<JobRequest> refused = bench.request(
+            kSkill, {{"skill", skill}, {"description", "A fox."}, {"pictures", Value::list({one})}},
+            selection({{"input", QJsonArray{"text"}}}));
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.error().input, QStringLiteral("pictures"));
+        QVERIFY(refused.error().message.contains("does not take images"));
+        QVERIFY(bench.request(kSkill, {{"skill", skill}, {"description", "A fox."}}, selection({{"input", QJsonArray{"text"}}})).ok());
+    }
+
+    void aSkillThatCannotBeReadSafelyIsRefused() {
+        Bench bench;
+        writeFile(bench.file("secret.txt"), "not part of any skill");
+        const auto refusal = [&bench](const QString &folder) {
+            const Result<JobRequest> made = bench.request(kSkill, {{"skill", folder}, {"description", "x"}});
+            return made.ok() ? QString() : made.error().code + ": " + made.error().message;
+        };
+        const QString out = writeSkill(bench.file("skills"), "linked", "ok");
+        QVERIFY(QFile::link(bench.file("secret.txt"), out + "/references/secret.txt"));
+        QVERIFY(refusal(out).startsWith("skill_invalid: "));
+        QVERIFY(refusal(out).contains("leads out"));
+        const QString binary = writeSkill(bench.file("skills"), "binary", QByteArray("a\0b", 3));
+        QVERIFY(refusal(binary).contains("not a UTF-8 text file"));
+        const QString big = writeSkill(bench.file("skills"), "big", QByteArray(200 * 1024, 'a'));
+        QVERIFY(refusal(big).contains("over"));
+        writeFile(bench.file("skills/plain/SKILL.md"), "No frontmatter.");
+        QVERIFY(refusal(bench.file("skills/plain")).contains("frontmatter"));
+        QVERIFY(refusal(bench.file("skills/none")).startsWith("skill_invalid: "));
+    }
+
+    void aRunSendsTheSkillAndPicturesAndKeepsTheResultUntilTheSkillChanges() {
+        FakeMachine machine("A red fox in deep snow.");
+        writeSkill(machine.file("skills"), "poster", "Fill the canvas.");
+        QDir().mkpath(machine.file("inputs"));
+        writePng(machine.file("inputs/a.png"), 32, 32);
+        writePng(machine.file("inputs/b.png"), 48, 48);
+        const auto node = [](const QString &type, const QJsonObject &inputs) {
+            return QJsonObject{{"type", type}, {"version", "1.0.0"}, {"inputs", inputs}};
+        };
+        const QJsonObject nodes{
+            {"a", node("fugue/load-image", {{"file", "inputs/a.png"}})},
+            {"b", node("fugue/load-image", {{"file", "inputs/b.png"}})},
+            {"write", node(kSkill, {{"skill", "skills/poster"}, {"description", "fox"},
+                                    {"pictures", QJsonArray{QJsonObject{{"from", "a.image"}}, QJsonObject{{"from", "b.image"}}}}})},
+            {"preview", node("fugue/preview", {{"value", QJsonObject{{"from", "write.text"}}}})}};
+        writeFile(machine.file("flow.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}));
+        const QStringList run{"run", machine.file("flow.fugue"), "--wait", "--json"};
+        const auto asked = [&machine] { return machine.server.requestsTo("POST", "/v1/chat/completions").size(); };
+
+        QCOMPARE(machine.fugue(run), 0);
+        const QJsonArray messages = machine.sent("/v1/chat/completions").value("messages").toArray();
+        QVERIFY(messages.first().toObject().value("content").toString().contains("Fill the canvas."));
+        const QJsonArray content = messages.last().toObject().value("content").toArray();
+        QStringList parts;
+        for (const QJsonValue &part : content)
+            parts << (part.toObject().value("type") == "text" ? part.toObject().value("text").toString() : QStringLiteral("(image)"));
+        QCOMPARE(parts, (QStringList{"Picture 1:", "(image)", "Picture 2:", "(image)", "fox"}));
+        QCOMPARE(asked(), 1);
+
+        QCOMPARE(machine.fugue(run), 0);
+        QCOMPARE(asked(), 1); // from the cache
+        writeFile(machine.file("skills/poster/references/layout.md"), "Leave a margin.");
+        QCOMPARE(machine.fugue(run), 0);
+        QCOMPARE(asked(), 2);
+    }
+
     void anEnhancedPromptReachesTheImageModel() {
         FakeMachine machine("<think>ok</think>Prompt: \"A red fox curled up in deep snow at dusk, soft blue light.\"");
         const auto node = [](const QString &type, const QJsonObject &inputs) {

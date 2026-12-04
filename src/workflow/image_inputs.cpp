@@ -7,6 +7,7 @@
 #include "engine/image_format.h"
 #include "engine/paint_file.h"
 #include "engine/paths.h"
+#include "engine/skills.h"
 #include "engine/vips.h"
 
 #include <QBuffer>
@@ -352,7 +353,32 @@ Errors relocateInputs(Document &document, const Registry &registry, const QStrin
     scan(document.graph.nodes);
     for (auto group = document.groups.begin(); group != document.groups.end(); ++group)
         scan(group->nodes);
-    if (changes.isEmpty())
+    // The skills a node names travel like its files: all of the skills folder, into `skills` beside the workflow, so
+    // that each stays to be chosen.
+    struct SkillChange {
+        InputValue *value;
+        QString from, name; // the skills folder to copy and the folder name in it, or empty
+        QString literal;    // what the input holds when nothing is copied
+    };
+    QList<SkillChange> skills;
+    const QString targetSkills = QFileInfo(to).absoluteDir().filePath(QStringLiteral("skills"));
+    const QString targetSkillsCanonical = canonicalPath(targetSkills);
+    const QString skillsFrom = from.isEmpty() ? QString() : canonicalPath(QFileInfo(from).absoluteDir().filePath(QStringLiteral("skills")));
+    forEachSkillLiteral(document, registry, [&](const QString &, const QString &input, InputValue &value) {
+        const QString text = value.literal().toString();
+        const Result<QString> located = inputFilePath(text, from, input);
+        const QString path = located && !located->isEmpty() ? canonicalPath(located.value()) : QString();
+        if (path.isEmpty())
+            return;
+        const QFileInfo folder(path);
+        if (under(path, targetSkillsCanonical))
+            skills.append({&value, {}, {}, QStringLiteral("skills/") + path.mid(targetSkillsCanonical.size() + 1)});
+        else if (folder.isDir() && (under(path, global) || under(path, skillsFrom)))
+            skills.append({&value, folder.absolutePath(), folder.fileName(), {}});
+        else if (newFolder && !QDir::isAbsolutePath(expandHome(text.trimmed())))
+            skills.append({&value, {}, {}, path});
+    });
+    if (changes.isEmpty() && skills.isEmpty())
         return {};
 
     for (const Change &change : std::as_const(changes)) {
@@ -381,6 +407,20 @@ Errors relocateInputs(Document &document, const Registry &registry, const QStrin
                               QStringLiteral("Another file appeared at %1 while the workflow's inputs were copied; "
                                              "save again.").arg(destination))};
     }
+    for (SkillChange &change : skills) {
+        if (change.from.isEmpty())
+            continue;
+        if (const Errors made = makeFolder(targetSkills); hasErrors(made))
+            return made;
+        QHash<QString, QString> renamed;
+        if (const Errors copied = copySkills(change.from, targetSkills, change.name, &renamed); hasErrors(copied))
+            return copied;
+        change.literal = renamed.contains(change.name) ? QStringLiteral("skills/") + renamed.value(change.name)
+                                                       : change.from + QLatin1Char('/') + change.name;
+    }
+    // The skill values first: the pointers are into the document the file changes below write.
+    for (const SkillChange &change : std::as_const(skills))
+        *change.value = InputValue::literal(change.literal);
     for (const Change &change : std::as_const(changes))
         (*change.nodes)[change.node].inputs.insert(change.input, InputValue::literal(change.literal));
     return {};
@@ -389,7 +429,7 @@ Errors relocateInputs(Document &document, const Registry &registry, const QStrin
 void makeInputsAbsolute(Document &document, const Registry &registry, const QString &from) {
     if (from.isEmpty())
         return;
-    forEachFileLiteral(document, registry, [&](const QString &, const QString &input, InputValue &value) {
+    const auto absolute = [&](const QString &, const QString &input, InputValue &value) {
         const QString text = value.literal().toString();
         if (text.trimmed().isEmpty() || QDir::isAbsolutePath(expandHome(text.trimmed())))
             return;
@@ -398,7 +438,9 @@ void makeInputsAbsolute(Document &document, const Registry &registry, const QStr
             return;
         const QString canonical = canonicalPath(located.value());
         value = InputValue::literal(canonical.isEmpty() ? located.value() : canonical);
-    });
+    };
+    forEachFileLiteral(document, registry, absolute);
+    forEachSkillLiteral(document, registry, absolute);
 }
 
 namespace {
@@ -479,6 +521,28 @@ Errors takeInputsFrom(Document &document, const Registry &registry, const QStrin
             value = InputValue::literal(stored.value());
         else
             errors.append(stored.errors());
+    });
+    // A skill of the folder: its whole skills folder goes into the inputs folder, under a name of its content.
+    forEachSkillLiteral(changed, registry, [&](const QString &, const QString &, InputValue &value) {
+        const QString path = canonicalPath(value.literal().toString());
+        const QFileInfo skill(path);
+        if (path.isEmpty() || path == root || !isInside(path, root) || !skill.isDir())
+            return;
+        const QString stored = inputsDir() + QLatin1Char('/') + skillsFolderName(skill.absolutePath());
+        const Result<QString> allowed = roots.checkWrite(stored, QStringLiteral("skill"));
+        if (!allowed) {
+            errors.append(allowed.errors());
+            return;
+        }
+        if (const Errors made = makeFolder(stored); hasErrors(made)) {
+            errors.append(made);
+            return;
+        }
+        QHash<QString, QString> renamed;
+        if (const Errors copied = copySkills(skill.absolutePath(), stored, skill.fileName(), &renamed); hasErrors(copied))
+            errors.append(copied);
+        else if (renamed.contains(skill.fileName()))
+            value = InputValue::literal(stored + QLatin1Char('/') + renamed.value(skill.fileName()));
     });
     if (errors.isEmpty())
         document = changed;

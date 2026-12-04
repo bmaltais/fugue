@@ -182,6 +182,27 @@ private slots:
                      .value("prompt").toObject().value("inputs").toObject().value("text").toString(), QString());
     }
 
+    void aPackageCarriesTheSkillsOfTheFolderItNamesOneOf() {
+        QTemporaryDir dir;
+        for (const char *name : {"new", "edit"})
+            writeFile(dir.filePath(QStringLiteral("skills/%1/SKILL.md").arg(name)),
+                      QByteArray("---\nname: ") + name + "\ndescription: d\n---\n");
+        writeFile(dir.filePath("skills/edit/scripts/run.sh"), "echo");
+        const Document flow = Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "w": {"type": "fugue/prompt-skill", "version": "1.0.0", "inputs": {"skill": "%1", "description": "x"}}}}})")
+                                                 .arg(dir.filePath("skills/edit")).toUtf8()).value();
+        ShareRequest request;
+        request.title = "Idea";
+        request.appVersion = "0.1.0";
+        QVERIFY(!hasErrors(writeSharePackage(flow, m_registry, request, dir.filePath("idea.zip"))));
+        QTemporaryDir out;
+        const QString folder = unpackSharePackage(dir.filePath("idea.zip"), out.path()).value();
+        QVERIFY(QFile::exists(folder + "/skills/new/SKILL.md"));
+        QVERIFY(!QFile::exists(folder + "/skills/edit/scripts"));
+        QCOMPARE(readJson(folder + "/workflow.fugue").value("graph").toObject().value("nodes").toObject()
+                     .value("w").toObject().value("inputs").toObject().value("skill").toString(), QString("skills/edit"));
+    }
+
     // A painted mask is an input file (#174): the package carries it beside the picture, the workflow in
     // it names both under `inputs/`, and opening the package takes both into the inputs folder.
     void aPaintedMaskTravelsInThePackage() {

@@ -385,6 +385,45 @@ private slots:
         QVERIFY(names(p.inputs()).isEmpty());
     }
 
+    // A template's skills (14.2, Prompt Skill) all come into the inputs folder when it opens, and a save puts them in
+    // `skills` beside the workflow, never over another skill of the name.
+    void skillsAreTakenInWithATemplateAndSavedBesideTheWorkflow() {
+        Pictures p;
+        QTemporaryDir folder, place;
+        const QString root = QDir(folder.path()).canonicalPath();
+        for (const char *name : {"new", "edit"}) {
+            QVERIFY(QDir().mkpath(root + "/skills/" + name + "/references"));
+            QVERIFY(write(root + "/skills/" + name + "/SKILL.md",
+                          QByteArray("---\nname: ") + name + "\ndescription: d\n---\n"));
+            QVERIFY(write(root + "/skills/" + name + "/references/r.md", name));
+        }
+        Registry registry;
+        nodes::addBuiltinNodeTypes(registry);
+        Document document = Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "w": {"type": "fugue/prompt-skill", "version": "1.0.0", "inputs": {"skill": "%1/skills/edit", "description": "x"}}}}})")
+                                               .arg(root).toUtf8()).value();
+        const auto skill = [&document] { return document.graph.nodes.value("w").inputs.value("skill").literal().toString(); };
+        QVERIFY(!hasErrors(takeInputsFrom(document, registry, root, true)));
+        const QString taken = skill();
+        QVERIFY2(taken.startsWith(p.inputs() + "/skills-") && taken.endsWith("/edit"), qPrintable(taken));
+        QCOMPARE(read(taken + "/../new/references/r.md"), QByteArray("new"));
+
+        QVERIFY(QDir().mkpath(place.filePath("skills/edit")));
+        QVERIFY(write(place.filePath("skills/edit/SKILL.md"), "---\nname: mine\ndescription: d\n---\n"));
+        QVERIFY(!hasErrors(relocateInputs(document, registry, {}, place.filePath("flow.fugue"))));
+        QCOMPARE(skill(), QString("skills/edit-2"));
+        QCOMPARE(read(place.filePath("skills/edit-2/references/r.md")), QByteArray("edit"));
+        QCOMPARE(read(place.filePath("skills/new/references/r.md")), QByteArray("new"));
+
+        // Saved elsewhere again, they come along; in the same folder nothing moves.
+        QTemporaryDir other;
+        QVERIFY(!hasErrors(relocateInputs(document, registry, place.filePath("flow.fugue"), other.filePath("copy.fugue"))));
+        QCOMPARE(skill(), QString("skills/edit-2"));
+        QVERIFY(QFile::exists(other.filePath("skills/edit-2/SKILL.md")));
+        QVERIFY(!hasErrors(relocateInputs(document, registry, other.filePath("copy.fugue"), other.filePath("two.fugue"))));
+        QCOMPARE(skill(), QString("skills/edit-2"));
+    }
+
     // A template that ships a video (or a song) keeps it where it is: only pictures are taken in.
     void aTemplatesVideoIsNotTakenInAsAnImage() {
         Pictures p;

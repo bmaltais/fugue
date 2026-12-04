@@ -194,19 +194,35 @@ QJsonObject chatBody(const QString &recipe, const JobRequest &request, Errors *e
     if (!system.isEmpty())
         messages.append(QJsonObject{{"role", "system"}, {"content", system}});
     const QString prompt = params.value("prompt").toString();
-    if (request.inputs.contains("image")) {
+    // The node sends a PNG, or a JPEG as it is, and says which (MediaHandle::format, from the bytes, not the name).
+    const auto picture = [errors](const QJsonValue &input) -> QJsonValue {
         QString encoded;
-        if (!encodeInput(request.inputs.value("image"), &encoded, errors))
-            return {};
-        // The node sends a PNG, or a JPEG as it is, and says which (MediaHandle::format, from
-        // the bytes, not the name).
-        const bool jpeg = request.inputs.value("image").toObject().value("format").toString() == QLatin1String("jpeg");
+        if (!encodeInput(input, &encoded, errors))
+            return QJsonValue::Undefined;
+        const bool jpeg = input.toObject().value("format").toString() == QLatin1String("jpeg");
         const QString mime = jpeg ? QStringLiteral("image/jpeg") : QStringLiteral("image/png");
-        messages.append(QJsonObject{
-            {"role", "user"},
-            {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", prompt}},
-                                   QJsonObject{{"type", "image_url"},
-                                               {"image_url", QJsonObject{{"url", QStringLiteral("data:%1;base64,%2").arg(mime, encoded)}}}}}}});
+        return QJsonObject{{"type", "image_url"},
+                           {"image_url", QJsonObject{{"url", QStringLiteral("data:%1;base64,%2").arg(mime, encoded)}}}};
+    };
+    const QJsonObject words{{"type", "text"}, {"text", prompt}};
+    if (request.inputs.contains("images")) {
+        // Several pictures, each after its label, in order; the prompt after them.
+        QJsonArray content;
+        int number = 0;
+        for (const QJsonValue &input : request.inputs.value("images").toArray()) {
+            const QJsonValue part = picture(input);
+            if (part.isUndefined())
+                return {};
+            content.append(QJsonObject{{"type", "text"}, {"text", QStringLiteral("Picture %1:").arg(++number)}});
+            content.append(part);
+        }
+        content.append(words);
+        messages.append(QJsonObject{{"role", "user"}, {"content", content}});
+    } else if (request.inputs.contains("image")) {
+        const QJsonValue part = picture(request.inputs.value("image"));
+        if (part.isUndefined())
+            return {};
+        messages.append(QJsonObject{{"role", "user"}, {"content", QJsonArray{words, part}}});
     } else {
         messages.append(QJsonObject{{"role", "user"}, {"content", prompt}});
     }

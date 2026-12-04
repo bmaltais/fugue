@@ -895,6 +895,21 @@ private slots:
         QCOMPARE(third.graph.nodes.value("load").inputs.value("file").literal().toString(), QString("inputs/cat-2.png"));
     }
 
+    void copyWritesTheTemplatesSkillsBesideTheWorkflow() {
+        Fixture f;
+        makeTemplate(f.bundled.filePath("idea"), {{"title", "Idea"}},
+                     workflow({{"w", node("fugue/prompt-skill", {{"skill", "skills/poster"}, {"description", "x"}})}}));
+        writeFile(f.bundled.filePath("idea/skills/poster/SKILL.md"), "---\nname: poster\ndescription: d\n---\n");
+        QVERIFY(f.library().problems().isEmpty());
+        QTemporaryDir out;
+        QVERIFY(f.library().copyTo(*f.library().find("idea"), out.filePath("mine.fugue")).isEmpty());
+        QVERIFY(QFile::exists(out.filePath("skills/poster/SKILL.md")));
+        QCOMPARE(Document::loadFile(out.filePath("mine.fugue")).value().graph.nodes.value("w").inputs.value("skill").literal().toString(),
+                 QString("skills/poster"));
+        QVERIFY(QFile::remove(f.bundled.filePath("idea/skills/poster/SKILL.md")));
+        QCOMPARE(f.library().problems().value(0).code, QString("skill_invalid"));
+    }
+
     // The preview of a folder (11.10): template.json's `preview` may name a WebM, `poster` its still; without the keys the stills are
     // found by name and a preview.webm beside them is the moving one; a name that leaves the folder is ignored.
     void aTemplateMayHaveAMovingPreviewWithAPoster() {

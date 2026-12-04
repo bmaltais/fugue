@@ -2747,3 +2747,13 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **No key** (high): a Frame is not selectable and no key moves one, so a resize key has no command to match.
 - Rules met: Floor (the exception above), Primary (no new control), Keys (none), Right to left (the sides are the screen's, as the node's corners are).
 - Not checked by a person: a real pointer (driven in a hidden session, docs in the PR).
+
+### 2026-12-03 The Prompt Skill node's skill chooser (the agent decided; each to confirm)
+
+- Control: a `skill` text input is a chooser on the node (`src/canvas/widgets/InputWidget.qml`, the choice widget's look and menu) and a choice field in the App view. Its rows are the skills beside the one held (else the saved workflow's `skills/` folder), each with its description under its name.
+- Decisions:
+  - **The choice widget again, not a new control** (high): same chevron, same menu, same keys.
+  - **No folder picker** (medium-high): a skill travels because it sits in the template's or the workflow's `skills/` folder; a picked folder elsewhere would not.
+  - **With none, one dimmed row "No skills" says where to put them** (medium).
+  - **The finished prompt is edited with the nodes Fugue has** (medium): Prompt Skill, a Text node and If/Else before a Pause. The App view shows the prompt in full as a result to copy, and "Use my edited prompt" takes the typed one. An editable Pause is the follow-up if copying proves clumsy.
+- Checked in a hidden session (dark and light): the node's chooser and its menu, the App view's Skill field, a run stopping at the Pause with the prompt shown. Not checked by a person.

@@ -376,6 +376,10 @@ public:
     // and the Paste button of Load Image go through it. Null without one.
     fugue::ImageInputs *images() const { return m_images; }
     void setImages(fugue::ImageInputs *images) { m_images = images; }
+    // The saved file of the document shown (empty when unsaved), told by whoever holds the tabs: what a relative path on
+    // a face is relative to.
+    void setWorkflowFileSource(std::function<QString()> source) { m_workflowFile = std::move(source); }
+    QString workflowFile() const { return m_workflowFile ? m_workflowFile() : QString(); }
 
     // The registry was filled again (#70, engine/registry_reloader.h): every node is made again
     // from the types it has now, so a placeholder whose type came shows as the node, a node whose
@@ -1383,6 +1387,7 @@ private:
     AppBuilder *m_appBuilder;
     CanvasGesture *m_gesture;
     LinkJump *m_jumps;
+    std::function<QString()> m_workflowFile;
     fugue::ImageInputs *m_images = nullptr;
     std::vector<NodeRow> m_rows;
     QHash<QString, int> m_rowOf;

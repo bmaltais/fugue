@@ -117,6 +117,9 @@ Rectangle {
             return qsTr("Reading model… %1%").arg(Math.floor(hashing.progress * 100))
         if (kind === "model" && (port.value === undefined || port.value === ""))
             return port.grows === true ? "" : port.required ? qsTr("Choose a model") : emptyModelText
+        // A skill is a folder: its name says it, and the choice list says the rest.
+        if (kind === "skill")
+            return typeof literal === "string" && literal !== "" ? literal.replace(/\/+$/, "").split("/").pop() : qsTr("Choose a skill")
         // A multiline well shows all its lines (the card sizes the row for them; the port's `value` is only the first, for a one-line face).
         if (tall && typeof literal === "string")
             return literal
@@ -126,7 +129,7 @@ Rectangle {
     }
     // The glyph after the value (a Lucide name): what a click at the right end opens.
     readonly property string glyph: !editable ? ""
-        : kind === "choice" || kind === "model" || kind === "canvas" ? "chevron-down"
+        : kind === "choice" || kind === "model" || kind === "canvas" || kind === "skill" ? "chevron-down"
         : kind === "seed" ? "dices"
         : kind === "folder" ? "folder"
         : kind === "file" ? "file"
@@ -382,6 +385,8 @@ Rectangle {
             return canvasView ? canvasView.openPaint(nodeId) : undefined
         case "choice":
             return openMenu(choiceEntries())
+        case "skill":
+            return openMenu(skillEntries())
         case "canvas":
             return openMenu(canvasEntries(), "canvases")
         case "seed":
@@ -452,6 +457,11 @@ Rectangle {
         const spec = edits.spec(nodeId, name)
         const current = typeof literal === "string" ? literal : spec["default"]
         return (spec.choices || []).map(c => ({ text: c, value: c, checked: c === current }))
+    }
+    function skillEntries() {
+        const found = edits.skills(nodeId, name)
+        return found.length > 0 ? found : [{ text: qsTr("No skills"), value: "", enabled: false,
+                                             note: qsTr("Save the workflow and put skills in a skills folder beside it.") }]
     }
     // The canvas picker (#211): this root's canvases and the two ways to make one, the rows every canvas menu has
     // (canvasMenu.js); a stored id this root has none of heads the list, checked and dimmed, and says so: the list is
@@ -641,6 +651,7 @@ Rectangle {
                 return edits.setValue(nodeId, name, "")
             return edits.setValue(nodeId, name, value.id)
         case "choice":
+        case "skill":
             return edits.setValue(nodeId, name, value)
         case "seed":
             return edits.setSeedMode(nodeId, name, value)

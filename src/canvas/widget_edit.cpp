@@ -19,6 +19,7 @@
 #include "engine/model_use.h"
 #include "engine/registry.h"
 #include "engine/settings.h"
+#include "engine/skills.h"
 #include "typed_number.h"
 
 #include <QFileInfo>
@@ -164,6 +165,17 @@ WidgetEdit::Target WidgetEdit::canvasTarget(const QString &node, const QString &
 }
 
 QVariantList WidgetEdit::canvases() { return m_canvases.rows(); }
+
+QVariantList WidgetEdit::skills(const QString &node, const QString &input) const {
+    QVariantList rows;
+    if (!target(node, input).spec)
+        return rows;
+    const QString current = value(node, input).toString();
+    for (const SkillChoice &skill : skillChoices(current, m_canvas->workflowFile()))
+        rows << QVariantMap{{"text", skill.name}, {"value", skill.value}, {"checked", skill.value == current},
+                            {"note", skill.description.left(160)}};
+    return rows;
+}
 
 QVariantMap WidgetEdit::canvasRow(const QString &id) { return id.isEmpty() ? QVariantMap() : m_canvases.row(id); }
 

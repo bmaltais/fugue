@@ -21,4 +21,8 @@ class Registry;
 void forEachFileLiteral(Document &document, const Registry &registry,
                         const std::function<void(const QString &node, const QString &input, InputValue &value)> &visit);
 
+// The same for every input that names a skill folder (InputSpec::holdsSkill, engine/skills.h).
+void forEachSkillLiteral(Document &document, const Registry &registry,
+                         const std::function<void(const QString &node, const QString &input, InputValue &value)> &visit);
+
 } // namespace fugue

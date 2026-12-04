@@ -261,6 +261,7 @@ Workflows::Workflows(CanvasModel *canvas, const Registry *registry, CommandRegis
       m_templateRoots(locations.templateRoots), m_recovery(locations.recoveryDir), m_trust(locations.trustPath),
       m_registerProviders(locations.registerProviders ? locations.registerProviders : cli::registerProviders),
       m_tabColorsPath(locations.tabColorsPath), m_sessionPath(locations.sessionPath) {
+    m_canvas->setWorkflowFileSource([this] { return m_current >= 0 && size_t(m_current) < m_tabs.size() ? pathOf(m_current) : QString(); });
     if (QFile file(m_tabColorsPath); file.open(QIODevice::ReadOnly)) {
         const QJsonObject stored = QJsonDocument::fromJson(file.readAll()).object();
         for (auto it = stored.begin(); it != stored.end(); ++it)
