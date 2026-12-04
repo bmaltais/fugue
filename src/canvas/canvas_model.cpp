@@ -2175,7 +2175,7 @@ bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
     });
 }
 
-QQuickItem *CanvasModel::textBarAt(QQuickItem *item, const QPointF &scene) const {
+QQuickItem *CanvasModel::wheelTargetAt(QQuickItem *item, const QPointF &scene) const {
     if (!item || !item->isVisible())
         return nullptr;
     const bool inside = item->contains(item->mapFromScene(scene));
@@ -2185,11 +2185,13 @@ QQuickItem *CanvasModel::textBarAt(QQuickItem *item, const QPointF &scene) const
                                       [](const QQuickItem *child) { return child->objectName() == QLatin1String("fugueScrollBar"); });
         return bar == children.end() ? nullptr : *bar;
     }
+    if (const QVariant own = item->property("ownWheel"); inside && own.isValid() && !own.toBool())
+        return item;
     if (!inside && item->clip())
         return nullptr;
     for (QQuickItem *child : children)
-        if (QQuickItem *bar = textBarAt(child, scene))
-            return bar;
+        if (QQuickItem *target = wheelTargetAt(child, scene))
+            return target;
     return nullptr;
 }
 

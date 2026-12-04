@@ -587,8 +587,9 @@ public:
     // card on top) takes a press at a point of the scene: a mouse area, a control, a tap handler.
     Q_INVOKABLE bool cardUnderAt(qreal x, qreal y) const;
     Q_INVOKABLE bool takesPointer(QQuickItem *item, const QPointF &scene) const;
-    // The scroll bar of the text that scrolls in its slot under the point on this card, or null: what a wheel there moves.
-    Q_INVOKABLE QQuickItem *textBarAt(QQuickItem *item, const QPointF &scene) const;
+    // What a wheel at the point moves on this card, or null: the scroll bar of a text that scrolls in its slot, or a viewer
+    // that leaves its wheel to the canvas (ownWheel false).
+    Q_INVOKABLE QQuickItem *wheelTargetAt(QQuickItem *item, const QPointF &scene) const;
     // The topmost node under the point, or empty.
     Q_INVOKABLE QString nodeAt(qreal x, qreal y) const;
     // Every node the rectangle touches, as ComfyUI's marquee selects.

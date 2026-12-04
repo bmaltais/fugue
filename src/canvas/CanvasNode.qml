@@ -868,6 +868,7 @@ Item {
                         overlay: node.viewport.overlay || ""
                         // Selected: the wheel and a pinch move the view; not selected, a plain wheel moves the canvas (#437)
                         wheelModifiers: node.selected ? Qt.KeyboardModifierMask : Qt.AltModifier
+                        ownWheel: false
                         cornerRadius: face.pictureCorner
                         cornerColor: face.bodyFill
                         onPressed: node.canvasModel.select([node.nodeId])
@@ -946,6 +947,7 @@ Item {
                         look: node.look
                         source: node.thumbnail
                         wheelModifiers: Qt.AltModifier // a plain wheel moves the canvas
+                        viewer.ownWheel: false
                         cornerRadius: face.pictureCorner
                         cornerColor: face.bodyFill
                         onPressed: node.canvasModel.select([node.nodeId])
@@ -999,6 +1001,7 @@ Item {
                         look: node.look
                         // Selected: the wheel zooms the picture, with or without a key; not selected, a plain wheel moves the canvas (#437)
                         wheelModifiers: node.selected ? Qt.KeyboardModifierMask : Qt.AltModifier
+                        ownWheel: false
                         zoomChips: true // Fit and 100% on hover (#420)
                         onPressed: {
                             node.canvasModel.select([node.nodeId])

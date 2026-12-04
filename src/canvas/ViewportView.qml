@@ -23,6 +23,8 @@ Item {
     property var shape: ({})
     property bool editable: true
     property int wheelModifiers: Qt.NoModifier
+    // Off on a card of the canvas: the canvas gives it the wheel (wheelBy), and only when its card is on top there.
+    property bool ownWheel: true
     property real cornerRadius: 0
     property color cornerColor: "transparent"
     // The photo over the view: shown or not (O), and how strongly.
@@ -94,6 +96,15 @@ Item {
 
     readonly property bool active: root.editable && cloudItem.status === "ready"
 
+    // A wheel, from the view's own pointer or from the canvas: whether it was this view's.
+    function wheelBy(event) {
+        const any = root.wheelModifiers === Qt.KeyboardModifierMask
+        if (!root.active || !root.enabled || (!any && (event.modifiers & root.wheelModifiers) !== root.wheelModifiers))
+            return false
+        return orbitModel.wheel(event.angleDelta.y, event.pixelDelta.x, event.pixelDelta.y, event.modifiers,
+                                event.phase !== Qt.NoScrollPhase)
+    }
+
     MouseArea {
         id: pointer
         objectName: "viewportPointer"
@@ -127,15 +138,7 @@ Item {
                 root.contextMenu(mouse.x, mouse.y)
         }
         onCanceled: orbitModel.cancel()
-        onWheel: wheel => {
-            const any = root.wheelModifiers === Qt.KeyboardModifierMask
-            if (!any && (wheel.modifiers & root.wheelModifiers) !== root.wheelModifiers) {
-                wheel.accepted = false // the canvas's wheel
-                return
-            }
-            wheel.accepted = orbitModel.wheel(wheel.angleDelta.y, wheel.pixelDelta.x, wheel.pixelDelta.y, wheel.modifiers,
-                                         wheel.phase !== Qt.NoScrollPhase)
-        }
+        onWheel: wheel => wheel.accepted = root.ownWheel && root.wheelBy(wheel)
     }
     PinchHandler {
         target: null

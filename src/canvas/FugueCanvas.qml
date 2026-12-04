@@ -130,18 +130,26 @@ FocusScope {
         }
         return null
     }
-    // A plain wheel over a card's scrolling text scrolls it while that card is selected, as a 3D view's (#437), and only on the
-    // card on top at the point. Returns whether it did; if not, the wheel goes on as if the text were not there.
-    function scrollText(wheel) {
-        if (wheel.modifiers !== Qt.NoModifier || inLens(wheel.x, wheel.y))
+    // The wheel of what a card shows (a scrolling text, a 3D view, a picture viewer) goes only to the card on top at the point.
+    // A text takes the plain wheel while its card is selected (as a 3D view's, #437); a viewer says itself which wheel is its
+    // own. Returns whether it was taken; if not, the wheel goes on as if that thing were not there.
+    function cardWheel(wheel) {
+        if (inLens(wheel.x, wheel.y))
             return false
         const card = topCard(toWorld(wheel.x, wheel.y))
-        if (!card || !card.selected)
+        if (!card)
             return false
-        const bar = model.textBarAt(card, canvas.mapToItem(null, wheel.x, wheel.y)) as FugueScrollBar
-        if (bar)
+        const at = canvas.mapToItem(null, wheel.x, wheel.y)
+        const target = model.wheelTargetAt(card, at)
+        const bar = target as FugueScrollBar
+        if (bar) {
+            if (!card.selected || wheel.modifiers !== Qt.NoModifier)
+                return false
             bar.scrollBy(wheel)
-        return bar !== null
+            return true
+        }
+        const viewer = (target as CompareView) || (target as ViewportView)
+        return viewer !== null && viewer.wheelBy(wheel, at)
     }
     // The Frame edge or corner the pointer is on, {frame, edge} (5.1): a band 8 screen px wide (at least 2u) along each edge, a
     // corner a square 1.5 bands each way; where no node or port is, at any zoom, as the gesture module takes a press.
@@ -1581,12 +1589,12 @@ FocusScope {
         onWheel: wheel => input.turn(wheel)
     }
 
-    // A card's scrolling text has no wheel handler of its own, which a wheel would reach through whatever lies over it: the
-    // wheel is given to it from here, above the cards.
+    // Nothing a card shows has a wheel handler of its own, which a wheel would reach through whatever lies over it: the wheel
+    // is given to it from here, above the cards.
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.NoButton
-        onWheel: wheel => wheel.accepted = canvas.scrollText(wheel)
+        onWheel: wheel => wheel.accepted = canvas.cardWheel(wheel)
     }
 
     // The hovered wire's cut handle at its midpoint: a click removes the link.

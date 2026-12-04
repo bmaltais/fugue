@@ -7080,7 +7080,9 @@ orbit at 0.4 degree a pixel, a 15 degree numpad step); the owner's GaussianViewe
 middle drag orbits instead of panning the canvas, and Alt+drag does not clone the node; the press selects the node and
 gives the viewport the focus. A right click that does not drag opens the node's context menu. The wheel follows Compare
 Images (#437): on a selected node it is the viewport's, with any key; on another node a plain wheel is the canvas's and
-Alt+wheel the viewport's (a pinch only on a selected node). Keys only while it has the focus (12.4): Blender sends keys
+Alt+wheel the viewport's (a pinch only on a selected node). Where cards overlap, the wheel moves only a view on the card
+on top at the point, never one under another card's field or button, here as on a Compare Images or Crop face and a
+scrolling text. Keys only while it has the focus (12.4): Blender sends keys
 to the editor under the pointer, but a node's face is a widget inside the Graph, and a pointer resting on a large node
 would then take Q (Quit), W and Home from the window. A drag is one undo step "Move view" (`CanvasModel::setViewCamera`,
 the numbers that changed, rounded to a millionth); a run of keys or wheel steps is one, written half a second after the

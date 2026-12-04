@@ -87,7 +87,7 @@ Item {
     Component {
         id: scrollComponent
         // Not interactive: a press and a drag on the words are the node's, a double-click opens the whole text (canvas_gesture). The
-        // thumb scrolls it, and the wheel by way of the canvas (FugueCanvas.scrollText).
+        // thumb scrolls it, and the wheel by way of the canvas (FugueCanvas.cardWheel).
         Flickable {
             id: view
             objectName: "textScroller"
