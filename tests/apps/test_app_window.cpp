@@ -290,8 +290,10 @@ private slots:
         QFile out(file);
         QVERIFY(out.open(QIODevice::WriteOnly) && out.write(jpeg) == jpeg.size());
         out.close();
-        const QByteArray graph = QByteArray(lookApp).replace(R"("file": "inputs/sample.png")",
-                                                           "\"file\": \"" + file.toUtf8() + "\", \"crop\": \"0,80,100,80\"");
+        const QByteArray graph = QByteArray(lookApp)
+                                     .replace(R"("file": "inputs/sample.png")", "\"file\": \"" + file.toUtf8() + "\", \"crop\": \"0,80,100,80\"")
+                                     .replace(R"("inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"},)",
+                                              R"("inputs": [{"role": "image", "targets": ["load.file"], "label": "Picture"}, {"name": "cut", "targets": ["load.crop"]},)");
         App app(load(graph.constData()));
         Rig rig(app);
         QVERIFY(app.open());
@@ -311,6 +313,11 @@ private slots:
             QTest::qWait(400);
             QVERIFY(test_support::grab(app.window).save(shots + "/app-picture-" + qEnvironmentVariable("FUGUE_SHOT_TAG", "dark") + ".png"));
         }
+        // The form's own crop field moves the dim with it, and clearing it takes the dim away.
+        rig.view.setValue("cut", "0,0,100,40");
+        QTRY_COMPARE(find(app.window, "appImageCrop-image")->property("rect").toRectF(), QRectF(0, 0, 100, 40));
+        rig.view.setValue("cut", "");
+        QTRY_VERIFY(!find(app.window, "appImageCrop-image"));
         qDeleteAll(app.engine.rootObjects());
     }
 
