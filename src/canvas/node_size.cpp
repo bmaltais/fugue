@@ -1,7 +1,6 @@
 #include "canvas/node_size.h"
 
 #include <QFont>
-#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QTextLayout>
 #include <QTextOption>
@@ -22,14 +21,6 @@ QFont labelFont(int textSize, QFont::Weight weight) {
 }
 
 } // namespace
-
-qreal lineWidgetWidth(const QString &label, const QString &value, int textSize) {
-    const qreal u = textSize / 3.0;
-    const QString first = value.section(QLatin1Char('\n'), 0, 0);
-    const qreal labelWidth = QFontMetricsF(labelFont(textSize, QFont::Normal)).horizontalAdvance(label);
-    const qreal valueWidth = QFontMetricsF(labelFont(textSize, QFont::Medium)).horizontalAdvance(first);
-    return std::ceil(labelWidth + valueWidth + 3 * u * 2 + 2 * u * 2 + 2 * u);
-}
 
 int wrappedLines(const QString &text, qreal width, int textSize, int maxLines) {
     if (text.isEmpty())

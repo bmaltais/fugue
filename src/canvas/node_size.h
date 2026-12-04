@@ -8,10 +8,6 @@
 
 namespace fugue::node_size {
 
-// The width a `line` input's well needs to show `label` and the whole `value` side by side:
-// the node's 3u margins, the well's 2u padding and 2u between the two.
-qreal lineWidgetWidth(const QString &label, const QString &value, int textSize);
-
 // How many lines `text` takes wrapped to `width` (a multiline value, at the label size). With
 // `maxLines` set, the layout stops past it and says maxLines + 1: a row shows at most so many,
 // so a long prompt is not laid out whole on every key.

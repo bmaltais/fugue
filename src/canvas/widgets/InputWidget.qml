@@ -202,10 +202,12 @@ Rectangle {
         maximumLineCount: root.tall ? Math.max(1, Math.floor(height / 16)) : 1
         lineHeightMode: root.tall ? Text.FixedHeight : Text.ProportionalHeight
         lineHeight: root.tall ? 16 : 1
-        // A path or a model's file name keeps its end (the file, Q4_K_M, fp8, .gguf) on a narrow node; the row's tooltip
-        // shows the whole text (`valueCut`).
+        // A path, a model, a linked source or any value ending in a file extension keeps its end (the file, Q4_K_M, fp8,
+        // .gguf): a node is never widened for it, and the row's tooltip shows the whole text (`valueCut`).
         // A seed keeps its end, where one seed differs from the next (a step of 1 changes only that); the tooltip has the whole number.
-        elide: root.kind === "file" || root.kind === "folder" || root.kind === "model" && root.literal !== undefined
+        elide: root.tall ? Text.ElideRight
+               : root.linked || root.kind === "file" || root.kind === "folder" || root.kind === "model" && root.literal !== undefined
+                 || /\.(?=\w*[a-z])\w{2,11}$/i.test(root.valueText)
                ? Text.ElideMiddle : root.kind === "seed" && /^[0-9]+$/.test(root.valueText) ? Text.ElideLeft : Text.ElideRight
         textFormat: Text.PlainText
         color: root.hashing.error !== undefined || root.canvasMissing ? root.look.error

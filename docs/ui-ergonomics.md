@@ -2786,3 +2786,15 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Floor and Primary (no new control).
 - Not covered: the hover help of a hidden row can still show.
 - Not checked by a person: a real pointer (window tests drive it offscreen).
+
+### 2026-12-04 A node's width never follows its content
+
+- Control: every node card (`CanvasModel::layOut`), the list item rows (`src/canvas/CanvasNode.qml`) and the value wells (`src/canvas/widgets/InputWidget.qml`).
+- Old: a node the layout did not pin widened up to 120u for its longest `line` value, model name, choice or linked item ("← Load Image · pasted-….png"), so a long file name made the node wide.
+- New (the owner: no node resizes widthwise for a long file name): the width is 60u (Compact 56u) until a resize, whatever the node holds. A file name keeps its extension: a linked source, a path, a model and a one-line value ending in a file extension are cut in the middle, other values at the right. The row's tooltip has the whole text.
+- Saved workflows: a width set by a resize is in the file and is kept. A node that was only auto-widened has none, so it opens at the default width where it was; nothing moves, the gap to its right grows. Its picture is smaller with it, and a multiline well wraps to more lines (up to 40u).
+- Decisions (the agent decided; each to confirm):
+  - **No per-type wider default** (medium): Load Models' file names are cut again at 60u (the 2026-11-26 complaint the widening answered); the middle cut keeps the quantization and the tooltip the whole name, and a resize is kept.
+  - **A collapsed node still follows its title** (medium): the pill is never wider than the node open or 60u, so a title cannot widen anything.
+- Rules met: Floor and Primary (no new control), Words that are not Fugue's (`PlainText`, as before).
+- Not checked by a person.

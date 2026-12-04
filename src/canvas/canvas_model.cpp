@@ -666,48 +666,20 @@ void CanvasModel::portsFromType(NodeRow &row, const Node &node) const {
     row.missing = true;
 }
 
-// The width of a node the layout does not pin: 60u, wider for the longest value a `line` input, a model picker, a choice or a list item (12.6)
-// shows (its label and value side by side, the whole value; a picker's chevron after it), up to 120u. A node opens wide
-// enough for its model names (flux-2-klein-4b.safetensors) instead of being widened by hand each time.
-qreal CanvasModel::autoWidth(const NodeRow &row, const Node &node) const {
-    const qreal glyph = std::round(m_textSize * 1.5) + m_textSize / 3.0; // InputWidget.qml: glyphZone, then a unit
-    qreal needed = 0;
-    for (const Port &port : row.inputs) {
-        // A list item's row: its label and "← source" side by side, as a line widget's label and value, and the grip before them (12.6).
-        for (const Port::ItemRow &item : port.items)
-            needed = std::max(needed, node_size::lineWidgetWidth(item.label, QStringLiteral("← ") + item.source, m_textSize) + 4 * unit());
-        if (!port.widget)
-            continue;
-        const bool line = port.widgetType == QLatin1String("line");
-        const bool picker = port.widgetType == QLatin1String("model") || port.widgetType == QLatin1String("choice");
-        if (!line && !picker)
-            continue;
-        const InputValue value = node.inputs.value(port.name);
-        QString text;
-        if (value.kind() == InputValue::Kind::Literal && value.literal().isString())
-            text = value.literal().toString();
-        else if (picker && value.kind() == InputValue::Kind::Resource)
-            text = modelShownName(value.handle().value(QStringLiteral("name")).toString(), m_keepExtension);
-        if (text.isEmpty())
-            continue;
-        needed = std::max(needed, node_size::lineWidgetWidth(port.label, text, m_textSize) + (picker ? glyph : 0));
-    }
-    return std::clamp(needed, m_defaultWidth, maxWidth());
-}
-
 // Outputs first, then inputs in their order, one row each, as in Blender (docs/canvas-look.md
 // 4.3): nothing shares a row, so a widget can span the node. An unlinked multiline input is a
 // tall row, taller for the lines its text wraps to (up to 40u); its port stays level with a
-// normal row's middle. The run's thumbnail goes under. Auto-size (#49): a width the layout
-// does not pin fits the longest text value; a pinned height gives what the content does not
-// need to the thumbnail, else to the last multiline input.
+// normal row's middle. The run's thumbnail goes under. Auto-size (#49): the height follows the
+// content; a pinned height gives what the content does not need to the thumbnail, else to the
+// last multiline input. The width never follows the content (the owner, 2026-12-04): a width the
+// layout does not pin is the default, and what is too long for it is cut on the face.
 // `assumed` lays the node out as if that run had happened (reservedRect), else with the run it has.
 void CanvasModel::layOut(NodeRow &row, const RunInfo *assumed) const {
     row.thumbnail = {};
     row.strip = {};
     row.action = {};
     const Node node = m_document.graph.nodes.value(row.id);
-    // A list input's items, each a row of its own on an open node (12.6); autoWidth fits them.
+    // A list input's items, each a row of its own on an open node (12.6).
     for (Port &port : row.inputs) {
         const auto spec = std::find_if(row.specs.cbegin(), row.specs.cend(), [&](const InputSpec &s) { return s.name == port.name; });
         if (row.collapsed) {
@@ -717,7 +689,7 @@ void CanvasModel::layOut(NodeRow &row, const RunInfo *assumed) const {
             listItemsOf(port, node, spec == row.specs.cend() ? nullptr : &*spec);
         }
     }
-    row.width = row.sized ? std::clamp(row.width, minWidth(), maxWidth()) : autoWidth(row, node);
+    row.width = row.sized ? std::clamp(row.width, minWidth(), maxWidth()) : m_defaultWidth;
     if (row.collapsed) {
         // The title plus room for the kind mark, the meta and the padding, at most 60u and
         // never wider than the node open (docs/canvas-look.md 9).
