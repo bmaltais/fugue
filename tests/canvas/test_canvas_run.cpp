@@ -455,8 +455,8 @@ QByteArray mediaGraph(const QString &clip, const QString &song, const QString &f
                   "inputs": {"audio": {"from": "song.audio"}, "name": "tune", "format": "flac", "folder": "%3", "embed": "none"}},
     "show-clip": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "clip.video"}}}
   }},
-  "layout": {"nodes": {"clip": {"pos": [0, 0]}, "song": {"pos": [0, 300]}, "save-clip": {"pos": [300, 0]},
-                       "save-song": {"pos": [300, 300]}, "show-clip": {"pos": [600, 0]}},
+  "layout": {"nodes": {"clip": {"pos": [0, 0]}, "song": {"pos": [0, 400]}, "save-clip": {"pos": [300, 0]},
+                       "save-song": {"pos": [300, 400]}, "show-clip": {"pos": [600, 0]}},
              "view": {"center": [400, 300], "zoom": 0.6}}
 })").arg(clip, song, folder).toUtf8();
 }
