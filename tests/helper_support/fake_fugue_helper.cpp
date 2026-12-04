@@ -17,6 +17,10 @@
 // "fake" as compact JSON, so a file differs whenever what made it does; the image is a 1x1 PNG.
 // A decode with a "video_frames" param (a video model) writes video.y4m instead, as the real
 // helper does: two 16x16 gray frames at 8 a second.
+// With FAKE_HELPER_SIZED set, the picture is a gray PNG of the size a real one would have, so that what
+// follows can use it (a whole template run, fugue-workflows' bin/verify-templates): a decode's "width" x "height",
+// 4x an upscale's input (a video upscale's "frames" folder: each frame into output_dir/frames-out), a restore's input size. A 3D
+// reconstruction ends with the error of a helper that has no such operation.
 // With FAKE_HELPER_LOG set, it appends "start <pid>", "job <capability>" and "shutdown" lines
 // to that file; a submit's "preview" is logged as "preview <mode>".
 //
@@ -51,6 +55,62 @@ namespace {
 
 // A 1x1 PNG.
 const QByteArray kPng = QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+
+QByteArray bigEndian(quint32 value) {
+    QByteArray bytes(4, 0);
+    for (int i = 0; i < 4; ++i)
+        bytes[i] = char(value >> (24 - 8 * i));
+    return bytes;
+}
+
+quint32 crc32(const QByteArray &bytes) {
+    quint32 crc = 0xffffffffu;
+    for (const char byte : bytes) {
+        crc ^= quint8(byte);
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+
+// An 8-bit RGB PNG of one gray (Core only: no image library is linked).
+QByteArray grayPng(int width, int height) {
+    const auto chunk = [](const QByteArray &type, const QByteArray &data) {
+        return bigEndian(quint32(data.size())) + type + data + bigEndian(crc32(type + data));
+    };
+    const QByteArray row = QByteArray(1, 0) + QByteArray(3 * width, char(128)); // filter 0, then the pixels
+    const QByteArray header = bigEndian(quint32(width)) + bigEndian(quint32(height)) + QByteArray("\x08\x02\x00\x00\x00", 5);
+    return QByteArray("\x89PNG\r\n\x1a\n", 8) + chunk("IHDR", header)
+           + chunk("IDAT", qCompress(row.repeated(height)).mid(4)) // qCompress puts the size before the zlib stream
+           + chunk("IEND", {});
+}
+
+// No side of a stand-in picture is longer, whatever a hostile file's header says.
+constexpr quint32 kLargest = 8192;
+
+// The picture a finished job writes: the 1x1 one, or with FAKE_HELPER_SIZED one of the size a real helper would make.
+QByteArray picture(const QJsonObject &request) {
+    if (qEnvironmentVariableIsEmpty("FAKE_HELPER_SIZED"))
+        return kPng;
+    const QJsonObject params = request.value("params").toObject();
+    int width = params.value("width").toInt(), height = params.value("height").toInt();
+    QFile input(request.value("inputs").toObject().value("image").toObject().value("path").toString());
+    if ((width <= 0 || height <= 0) && input.open(QIODevice::ReadOnly)) {
+        const QByteArray head = input.read(24); // the IHDR's width and height are at 16 and 20
+        const auto number = [&head](int at) {
+            quint32 value = 0;
+            for (int i = 0; i < 4 && at + i < head.size(); ++i)
+                value = (value << 8) | quint8(head.at(at + i));
+            return int(std::min(value, kLargest));
+        };
+        const int factor = request.value("capability").toString() == QLatin1String("image.upscale") ? 4 : 1;
+        width = number(16) * factor;
+        height = number(20) * factor;
+    }
+    width = std::min(width, int(kLargest));
+    height = std::min(height, int(kLargest));
+    return width > 0 && height > 0 ? grayPng(width, height) : kPng;
+}
 
 void log(const QByteArray &text) {
     const QByteArray path = qgetenv("FAKE_HELPER_LOG");
@@ -346,6 +406,22 @@ private:
             return over(QStringLiteral("error"),
                         {{"error", QJsonObject{{"code", fake.value("fail")}, {"message", "the fake failed as asked"}}}});
         const QString capability = job->request.value("capability").toString();
+        if (!qEnvironmentVariableIsEmpty("FAKE_HELPER_SIZED")) {
+            if (capability == QLatin1String("image.reconstruct"))
+                return over(QStringLiteral("error"), {{"error", QJsonObject{{"code", "input_invalid"}, {"message", "no capability \"image.reconstruct\""}}}});
+            if (const QString frames = job->request.value("inputs").toObject().value("frames").toObject().value("path").toString(); !frames.isEmpty()) {
+                const QDir out(QDir(job->request.value("output_dir").toString()).filePath("frames-out"));
+                out.mkpath(".");
+                for (const QString &name : QDir(frames).entryList({"*.png"}, QDir::Files)) {
+                    QJsonObject one = job->request;
+                    one.insert("inputs", QJsonObject{{"image", QJsonObject{{"path", QDir(frames).filePath(name)}}}});
+                    QFile file(out.filePath(name));
+                    if (file.open(QIODevice::WriteOnly))
+                        file.write(picture(one));
+                }
+                return over(QStringLiteral("done"));
+            }
+        }
         const bool video = capability == QLatin1String("latent.decode") && params.contains("video_frames");
         const QString name = capability == QLatin1String("text.encode") ? QStringLiteral("conditioning")
                              : video                                      ? QStringLiteral("video")
@@ -364,7 +440,7 @@ private:
                 out.write(QByteArray(16 * 16 + 2 * 8 * 8, char(128)));
             }
         } else if (name == QLatin1String("image")) {
-            out.write(kPng);
+            out.write(picture(job->request));
         } else {
             QJsonObject made = params;
             made.remove(QStringLiteral("fake"));

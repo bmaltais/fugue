@@ -667,6 +667,19 @@ private slots:
         writeFile(machine.file("flow.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}));
     }
 
+    // Whether the command line has said so far that the answer is being written (held) or shown its first words. With --json it is a
+    // node.text line: a node.progress line names the stage "writing" too, before any node.text, and the answer's end fed then left none.
+    static bool shows(const QByteArray &seen, bool asJson, bool held) {
+        if (!held)
+            return seen.contains("A red");
+        if (!asJson)
+            return seen.contains("(writing");
+        for (const QByteArray &line : seen.split('\n'))
+            if (line.contains("\"event\":\"node.text\"") && line.contains("\"stage\":\"writing\""))
+                return true;
+        return false;
+    }
+
     // `fugue run` shows the answer as it comes: node.text lines on stdout with --json (applied in order they end as the answer), words on
     // stderr without, with nothing in them that drives a terminal, and stdout the run's events as before. The run keeps no part of it. A
     // model's first answer is held (each run is a process of its own: what the answer was like is kept in the state folder).
@@ -687,7 +700,7 @@ private slots:
                 if (step == 0 && machine.server.openStreams() == 1) {
                     machine.server.push(piece(words.left(5)));
                     ++step;
-                } else if (step == 1 && seen.contains(held ? (asJson ? "\"stage\":\"writing\"" : "(writing") : "A red")) { // while the model still writes
+                } else if (step == 1 && shows(seen, asJson, held)) { // while the model still writes
                     if (held)
                         QVERIFY(!seen.contains("A red"));
                     machine.server.push(piece(words.mid(5)) + "data: [DONE]\n\n");

@@ -68,6 +68,9 @@ int runLayoutCheck(int argc, char **argv) {
     const LayoutFont font; // not the system's: the same answer on every machine
     if (const QString why = LayoutFont::error(); !why.isEmpty()) {
         std::fprintf(stderr, "%s\n", qPrintable(why));
+        if (json)
+            std::printf("%s\n", QJsonDocument(QJsonObject{{"ok", false}, {"errors", QJsonArray{QJsonObject{{"code", "internal"}, {"message", why}}}}})
+                                    .toJson(QJsonDocument::Compact).constData());
         return 2;
     }
     Registry registry;
