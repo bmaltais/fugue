@@ -190,6 +190,7 @@ need '*/share/fugue/photocraft/fugue_photocraft/__init__.py'
 need '*/share/mime/packages/fugue.xml'
 need '*/share/applications/fugue.desktop'
 need '*/share/applications/fugue-app.desktop'
+need '*/share/metainfo/io.github.bmaltais.fugue.appdata.xml'
 ((! missing)) || die "the bundle is incomplete"
 runpath=$(readelf -d "$appdir/usr/bin/fugue" | grep -E 'RUNPATH|RPATH' || true)
 [[ -n $runpath ]] || die "usr/bin/fugue has no RUNPATH: the bundled libraries would not be found"

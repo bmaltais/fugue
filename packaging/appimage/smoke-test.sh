@@ -25,10 +25,10 @@ version=$("$image" --version) || fail "--version exited with an error"
 [[ -n $version ]] || fail "--version printed nothing"
 echo "$version"
 
-say "the files inside: the example, the templates, the PhotoCraft companion, the desktop entry, the MIME types"
+say "the files inside: the example, the templates, the PhotoCraft companion, the desktop entry, the AppStream file, the MIME types"
 (cd "$work" && "$image" --appimage-extract 'usr/share/*' >/dev/null)
 share=$work/squashfs-root/usr/share
-for f in fugue/examples/demo.fugue fugue/templates/text-to-image/workflow.fugue fugue/photocraft/fugue_photocraft/__init__.py applications/fugue.desktop applications/fugue-app.desktop mime/packages/fugue.xml icons/hicolor/256x256/apps/fugue.png; do
+for f in fugue/examples/demo.fugue fugue/templates/text-to-image/workflow.fugue fugue/photocraft/fugue_photocraft/__init__.py applications/fugue.desktop applications/fugue-app.desktop metainfo/io.github.bmaltais.fugue.appdata.xml mime/packages/fugue.xml icons/hicolor/256x256/apps/fugue.png; do
   [[ -f $share/$f ]] || fail "missing from the AppImage: usr/share/$f"
 done
 
