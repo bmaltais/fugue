@@ -705,6 +705,65 @@ Window { width: 200; height: 100; visible: true
         delete window;
     }
 
+    // The kit's controls, and the ones built beside them, as aViewButtonLeavesChordsAlone: Return, Enter or Space with Ctrl, Alt or
+    // Meta is no press, and goes on to what is around the control.
+    void aControlLeavesChordsAlone_data() {
+        QTest::addColumn<QByteArray>("control"); // objectName "control" holds the focus unless `focus` names another
+        QTest::addColumn<QString>("focus");
+        QTest::addColumn<QList<int>>("keys");
+        const QList<int> all{Qt::Key_Return, Qt::Key_Enter, Qt::Key_Space};
+        const auto row = [](const char *name, const char *qml, const QList<int> &keys, const char *focus = "control") {
+            QTest::newRow(name) << QByteArray(qml) << QString::fromLatin1(focus) << keys;
+        };
+        row("KitChip", R"(KitChip { objectName: "control"; look: window.look; text: "Go"; onTapped: ++window.taps })", all);
+        row("KitDropdown", R"(KitDropdown { objectName: "control"; look: window.look; text: "Go"; onTapped: ++window.taps })", all);
+        row("KitToggle", R"(KitToggle { objectName: "control"; look: window.look; onToggled: ++window.taps })", {Qt::Key_Space});
+        row("KitHero close", R"(KitHero { width: 300; showClose: true; title: "T"; onClosed: ++window.taps })", all, "heroClose");
+        row("KitSearch", R"(KitSearch { objectName: "control"; width: 200; look: window.look; onAccepted: ++window.taps })",
+            {Qt::Key_Return, Qt::Key_Enter}, "input");
+        row("RowTrashButton", R"(RowTrashButton { objectName: "control"; look: window.look; onClicked: ++window.taps })", all);
+    }
+    void aControlLeavesChordsAlone() {
+        QFETCH(QByteArray, control);
+        QFETCH(QString, focus);
+        QFETCH(QList<int>, keys);
+        Shell shell(dir.filePath("chords"), "tokyo-night");
+        QQuickWindow *window = show(shell, R"(import QtQuick
+import Fugue
+import "qrc:/kit"
+import "qrc:/panels"
+Window { id: window; width: 400; height: 300; visible: true
+    required property CanvasLook look
+    property int taps: 0
+    property int passed: 0
+    Item { Keys.onPressed: event => { if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].indexOf(event.key) >= 0) ++window.passed }
+        )" + control + " } }",
+                                    QUrl("qrc:/test_kit_chords.qml"), {{"look", QVariant::fromValue(shell.theme.look())}});
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQuickItem *target = nullptr;
+        if (focus == "input") { // KitSearch's own TextInput
+            for (QQuickItem *item : window->findChildren<QQuickItem *>())
+                if (item->inherits("QQuickTextInput"))
+                    target = item;
+        } else {
+            target = window->findChild<QQuickItem *>(focus);
+        }
+        QVERIFY(target);
+        target->forceActiveFocus();
+        QTRY_VERIFY(target->hasActiveFocus());
+        for (const int key : keys)
+            for (const Qt::KeyboardModifier chord : {Qt::ControlModifier, Qt::AltModifier, Qt::MetaModifier})
+                QTest::keyClick(window, Qt::Key(key), chord);
+        QCOMPARE(window->property("taps").toInt(), 0);
+        QCOMPARE(window->property("passed").toInt(), 3 * keys.size());
+        for (const int key : keys)
+            QTest::keyClick(window, Qt::Key(key));
+        QCOMPARE(window->property("taps").toInt(), keys.size());
+        QCOMPARE(window->property("passed").toInt(), 3 * keys.size());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete window;
+    }
+
     void aPopupMirrorsRightToLeftWithTheWindow() {
         Shell shell(dir.filePath("popupMirror"), "tokyo-night");
         QQuickWindow *window = show(shell, R"(import QtQuick

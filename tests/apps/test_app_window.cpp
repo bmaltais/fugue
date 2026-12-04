@@ -1052,6 +1052,10 @@ private slots:
         QVERIFY2(at("appImageBrowse-image") >= 0 && at("appInput-steps") > at("appImageBrowse-image")
                  && at("appSeedRoll-seed") > at("appInput-steps") && at("appAdvanced") > at("appSeedRoll-seed")
                  && at("appRun") > at("appAdvanced"), qPrintable(order.join(',')));
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Space}) // a chord is no press of the focused Run
+            for (const Qt::KeyboardModifier chord : {Qt::AltModifier, Qt::MetaModifier})
+                QTest::keyClick(app.window, key, chord);
+        QCOMPARE(rig.started.size(), 1);
         QTest::keyClick(app.window, Qt::Key_Return); // Enter on the focused Run
         QCOMPARE(rig.started.size(), 2);
         finish("r2");

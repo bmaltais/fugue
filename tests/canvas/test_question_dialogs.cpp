@@ -134,6 +134,25 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // Return, Enter or Space with Ctrl, Alt or Meta answers nothing: not the focused answer, and not the question's default, which a
+    // chord the answer left alone would reach.
+    void aChordAnswersNoQuestion() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        QObject *ask = popup(app, "quitAsk");
+        QMetaObject::invokeMethod(ask, "open");
+        QTRY_VERIFY(opened(app, "quitAsk"));
+        QTRY_VERIFY(row(app, {"quitKeep"}).first()->hasActiveFocus());
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Space})
+            for (const Qt::KeyboardModifier chord : {Qt::ControlModifier, Qt::AltModifier, Qt::MetaModifier})
+                app.key(key, chord);
+        QTest::qWait(200);
+        QVERIFY(opened(app, "quitAsk"));
+        app.key(Qt::Key_Return);
+        QTRY_VERIFY(!ask->property("visible").toBool());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // Close a tab with unsaved changes, GNOME's order (KitDialogButtons): Cancel, Discard (danger tint, its own chunk), Save (the
     // primary, last at the right).
     void theCloseTabQuestionTintsDiscardAndEndsOnSave() {
