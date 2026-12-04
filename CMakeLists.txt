@@ -651,6 +651,7 @@ endforeach()
 include(GNUInstallDirs)
 install(TARGETS fugue RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/fugue.desktop share/fugue-app.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES share/io.github.bmaltais.fugue.appdata.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 install(FILES share/fugue-mime.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages RENAME fugue.xml)
 # The icon (one art, installed as `fugue` and `fugue-dark`), scalable and in the sizes a launcher asks for.
 install(DIRECTORY share/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
