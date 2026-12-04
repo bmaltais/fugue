@@ -252,6 +252,8 @@ Item {
                 return true
             }
             Keys.onPressed: event => {
+                if (!root.panelRoot.takes(event))
+                    return
                 if (root.preview !== null && activeFocus) {
                     event.accepted = resultKey(event.key)
                     return

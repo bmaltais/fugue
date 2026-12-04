@@ -126,14 +126,30 @@ Item {
         const focused = Window.activeFocusItem
         return items().find(entry => entry.stops().indexOf(focused) >= 0) ?? null
     }
+    readonly property int chord: Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier
     function menuKey(event) {
-        return event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier) !== 0)
+        const held = event.modifiers & chord
+        return (event.key === Qt.Key_Menu && held === 0) || (event.key === Qt.Key_F10 && held === Qt.ShiftModifier)
     }
     readonly property var ownKeys: [Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Delete,
                                     Qt.Key_Backspace, Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down]
+    // Whether a key press is the panel's: one of ownKeys alone, Shift with Tab, Alt+Down, or a menu key. Any other chord stays the
+    // window's (Ctrl+Return runs).
+    function takes(event) {
+        const held = event.modifiers & chord
+        if (menuKey(event))
+            return true
+        if (held === Qt.ShiftModifier)
+            return event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+        if (held === Qt.AltModifier)
+            return event.key === Qt.Key_Down
+        return held === 0 && ownKeys.indexOf(event.key) >= 0
+    }
     // Before the window's shortcuts: Tab is the node search's and Delete the selection's on the canvas, the panel's while it has the keys.
-    Keys.onShortcutOverride: event => event.accepted = ownKeys.indexOf(event.key) >= 0 || menuKey(event)
+    Keys.onShortcutOverride: event => event.accepted = takes(event)
     Keys.onPressed: event => {
+        if (!takes(event))
+            return
         if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
             const back = event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) !== 0
             focusStop(focusedStop() + (back ? -1 : 1))
@@ -146,8 +162,6 @@ Item {
             const entry = focusedEntry()
             if (entry)
                 removeItem(entry.section, entry.row)
-        } else if (ownKeys.indexOf(event.key) < 0) {
-            return
         }
         event.accepted = true
     }

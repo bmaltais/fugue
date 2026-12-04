@@ -289,6 +289,38 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A chord with Ctrl, Alt or Meta, or Shift beside any key but Tab, is the window's: it never works the focused control.
+    void aModifiedKeyStaysTheWindows() {
+        App app(load(board));
+        QStringList ran;
+        for (const char *id : {"run.start", "run.start-first", "run.to-here"})
+            app.commands.setHandler(id, [&ran, id] { ran << id; });
+        QVERIFY(app.open());
+        app.canvas->forceActiveFocus();
+        app.key(Qt::Key_F6);
+        QQuickItem *a = item(entry(app, "math", "a"), "controlPanelStop");
+        QTRY_COMPARE(app.window->activeFocusItem(), a);
+        app.key(Qt::Key_Return, Qt::ControlModifier);
+        app.key(Qt::Key_Up, Qt::ControlModifier);
+        app.key(Qt::Key_Up, Qt::ShiftModifier);
+        QCOMPARE(value(app, "math", "a").toDouble(), 4.0);
+        QVERIFY(!item(entry(app, "math", "a"), "widgetInput"));
+        QCOMPARE(ran, QStringList{"run.start"});
+
+        ran.clear();
+        QQuickItem *flip = item(entry(app, "flip", "value"), "controlPanelStop");
+        app.key(Qt::Key_Tab);
+        QCOMPARE(app.window->activeFocusItem(), flip);
+        app.key(Qt::Key_Return, Qt::ControlModifier);
+        app.key(Qt::Key_Return, Qt::ControlModifier | Qt::ShiftModifier);
+        app.key(Qt::Key_Return, Qt::ShiftModifier);
+        app.key(Qt::Key_Space, Qt::AltModifier);
+        QCOMPARE(value(app, "flip", "value").toBool(), false);
+        QCOMPARE(ran, (QStringList{"run.start", "run.start-first", "run.to-here"}));
+        QCOMPARE(app.window->activeFocusItem(), flip);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // The panel's own menu asks which section: the row taken is the section acted on, not the first.
     void aSectionRowOfThePanelsMenuActsOnThatSection() {
         App app(load(board));

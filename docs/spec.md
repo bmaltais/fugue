@@ -1131,6 +1131,8 @@ more, or when the one has a title.
 - Keys: F6 and Shift+F6 go to the next or previous panel and bring it into view; Tab and Shift+Tab walk its controls; Enter or Space
   uses one, Alt+Down opens what its end opens, the arrows step a number or set a switch; on a result, Enter or Space opens it and
   Left and Right step through a list; Delete takes the item off the panel; Escape goes back to the canvas.
+  A panel takes these keys alone (and Shift+Tab, Alt+Down, Shift+F10): with Ctrl, Alt, Meta or Shift they are the window's,
+  so Ctrl+Return still runs.
 
 ```json
 {"id": "p1", "title": "Controls", "color": "blue", "pos": [820, 0],
