@@ -118,6 +118,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 Load Image: a Crop button on the Paint mask row (owner's request; the rest decided by the agent, the owner's to overturn)
+
+- Control: a **Crop** button at the end of Load Image's Paint mask row, drawn as the file row's Paste is; marked (accent edge) while a crop is set, the size in its tooltip. It opens the Crop node's window on the whole file, with "Whole picture" beside Cancel and OK. A group that exposes the crop without the mask, or a linked crop, has a `crop` row.
+- Old: a Crop node after Load Image, with the mask cut by a second node.
+- New: one button, no crop by default, and the node no taller (a row of its own made shipped templates' nodes overlap). Image, mask, width and height give the cropped, then resized, picture.
+- Decisions: one text value `x,y,width,height`, so there is one undo step and one input for a group to expose (high). The window is Crop's, not a second editor; "Whole picture" sets the frame to the picture and OK then stores no crop (high). **Paint mask still paints on the whole file** (high). The node's slot has no frame of its own: before a run it shows the file, after a run the result, and a changed crop shows the file again (medium). A crop needs a file set on the node; a linked file says so (medium). Another picture takes the crop with the paint, in one undo step (owner's request, high). An app form resets a crop only where the form offers the crop, as it does for a mask (medium).
+- References: Photoshop crops the document and ComfyUI's Load Image has no crop; Fugue keeps the file and the paint whole, cuts on the way out and says the size before Run.
+- Rule: Floor is the Paste button's (the row's height); Keys: the Crop window's, the button is pointer-only as Paste and the mask row are.
+
 ### 2026-12-04 Load Image: Resize to megapixels as a switch on the node (owner's request; the rest decided by the agent, the owner's to overturn)
 
 - Control: Load Image's `resize` toggle row, then `megapixels` and the advanced `multiple`, shown while it is on (`shown_when`, spec 14.1).

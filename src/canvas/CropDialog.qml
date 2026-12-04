@@ -7,7 +7,8 @@ import "../kit"
 // handles, the four numbers editable, an aspect lock (free, the source's, 1:1, 4:3, 3:2, 16:9, and
 // the turn that makes 16:9 into 9:16), Shift for the ratio and Alt for from the center while dragging
 // (Photoshop's). OK or Enter writes the four numbers to the node, one undo step; Cancel, the close
-// button or Escape leaves the node as it was. `openFor(node)` opens it.
+// button or Escape leaves the node as it was. `openFor(node)` opens it. It also edits Load Image's crop
+// of its own file (the `crop` input), with a "Whole picture" button that takes the crop off.
 LargeViewDialog {
     id: root
     objectName: "cropDialog"
@@ -21,11 +22,14 @@ LargeViewDialog {
     readonly property real ratio: CropGeometry.ratioOf(ratioName, picture.pixels)
     readonly property alias cropView: picture
     zoomable: picture.viewer
+    property bool fileCrop: false // a Load Image's crop, not a Crop node's
 
     function openFor(node) {
         nodeId = node
-        picture.source = App.runs ? App.runs.imageUrl(node) : ""
-        picture.pixels = canvasModel.previewSize(node)
+        fileCrop = !canvasModel.isCrop(node)
+        const own = fileCrop && App.runs ? App.runs.filePicture(node) : null
+        picture.source = own ? own.url : App.runs ? App.runs.imageUrl(node) : ""
+        picture.pixels = own ? Qt.size(own.width, own.height) : canvasModel.previewSize(node)
         draft = CropGeometry.applied(canvasModel.cropRect(node), picture.pixels)
         ratioName = "free"
         picture.viewer.fit()
@@ -35,6 +39,11 @@ LargeViewDialog {
     function apply() {
         canvasModel.setCropRect(nodeId, draft)
         close()
+    }
+    // The frame round the whole picture, free: OK then stores no crop.
+    function takeWhole() {
+        ratioName = "free"
+        draft = {x: 0, y: 0, width: picture.pixels.width, height: picture.pixels.height}
     }
     function pickRatio(name) {
         ratioName = name
@@ -93,6 +102,13 @@ LargeViewDialog {
         KitDialogButtons {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
+            ViewButton {
+                objectName: "cropWhole"
+                visible: root.fileCrop
+                look: root.look
+                text: qsTr("Whole picture")
+                onTapped: root.takeWhole()
+            }
             ViewButton {
                 objectName: "cropCancel"
                 dialogRole: "cancel"

@@ -816,16 +816,16 @@ FocusScope {
         MediaDialog {}
     }
     // The mask editor of a node with a mask input (#174, spec 14.4), made on the first use: the picture
-    // is Load Image's file (also when the node resizes it), or the one arriving at Paint Mask's image, the mask the one
+    // is Load Image's file (also when the node crops or resizes it), or the one arriving at Paint Mask's image, the mask the one
     // stored; OK sets the input as one undo step. Nothing opens without a picture: a notice says why.
     function openMask(node) {
         const state = model.maskState(node)
         if (state.input === undefined || state.editable === false)
             return
-        const picture = App.runs ? App.runs.maskPicture(node) : ({})
+        const picture = App.runs ? App.runs.filePicture(node) : ({})
         if (picture.url === undefined) {
             App.workflows.notify(state.over ? qsTr("Run the node above first: there is no picture to paint on yet.")
-                                 : picture.resizedLink ? qsTr("Turn Resize off, or set the file on the node, to paint a mask.")
+                                 : picture.reshapedLink ? qsTr("Turn Resize and Crop off, or set the file on the node, to paint a mask.")
                                  : qsTr("Pick an image first: there is no picture to paint on yet."))
             return
         }
@@ -904,6 +904,17 @@ FocusScope {
         RegionDialog {}
     }
     function openCrop(node) {
+        // Load Image's crop is of its own file: there must be one, picked on the node.
+        if (!model.isCrop(node)) {
+            const state = model.cropRect(node)
+            if (state.editable !== true)
+                return
+            if (state.linkedFile || !App.runs || App.runs.filePicture(node).url === undefined) {
+                App.workflows.notify(state.linkedFile ? qsTr("Set the file on the node to crop it.")
+                                                      : qsTr("Pick an image first: there is no picture to crop yet."))
+                return
+            }
+        }
         if (!cropDialog)
             cropDialog = cropDialogComponent.createObject(canvas, {canvasModel: canvas.model})
         cropDialog.openFor(node)

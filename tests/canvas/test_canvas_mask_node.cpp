@@ -252,15 +252,15 @@ private slots:
         MaskApp r(graph);
         QVERIFY(r.app.open());
         QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("160 \u00d7 100"));
-        QCOMPARE(r.runs->maskPicture("load").value("width").toInt(), 160);
+        QCOMPARE(r.runs->filePicture("load").value("width").toInt(), 160);
         QVERIFY(r.runs->inputPicture("paint", "image").isEmpty());
         r.run();
         QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("128 \u00d7 80"));
-        const QVariantMap picture = r.runs->maskPicture("load");
+        const QVariantMap picture = r.runs->filePicture("load");
         QCOMPARE(picture.value("url").toUrl().toLocalFile(), files.filePath("a.png"));
         QCOMPARE(QSize(picture.value("width").toInt(), picture.value("height").toInt()), QSize(160, 100));
         QCOMPARE(r.runs->inputPicture("paint", "image").value("width").toInt(), 128);
-        QCOMPARE(r.runs->maskPicture("paint").value("width").toInt(), 128);
+        QCOMPARE(r.runs->filePicture("paint").value("width").toInt(), 128);
     }
 
     // A painted mask belongs to its picture: another one takes it away in the step that changes the file, the same content
@@ -329,9 +329,77 @@ private slots:
         QVERIFY(compiles());
         r.app.model.undoStack()->undo();
         QCOMPARE(mask(), painted);
-        QTRY_COMPARE(r.runs->maskPicture("pic").value("width").toInt(), 60);
+        QTRY_COMPARE(r.runs->filePicture("pic").value("width").toInt(), 60);
         QVERIFY(r.runs->inputPicture("paint", "image").isEmpty());
-        QVERIFY(r.runs->maskPicture("load").value("resizedLink").toBool());
+        QVERIFY(r.runs->filePicture("load").value("reshapedLink").toBool());
+    }
+
+    // Load Image's crop (1.3): its row opens the Crop window on the whole file, OK is one undo step, a downstream mask node has
+    // no stand-in of the whole file, the whole picture is stored as none, and another picture takes crop and mask in one step.
+    void loadImageIsCroppedInTheCropWindowAndAnotherPictureTakesItAway() {
+        QTemporaryDir files;
+        const QString a = write(files.filePath("a.png"), 160, 100), b = write(files.filePath("b.png"), 80, 40);
+        QVERIFY(QFile::copy(a, files.filePath("same.png")));
+        const QString painted = write(files.filePath("a-mask.png"), 160, 100);
+        // The other nodes out of the way: Load Image is wide with its long file name.
+        MaskApp r(graphOf(a).replace(R"("paint": {"pos": [340, 0]})", R"("paint": {"pos": [340, -700]})"));
+        QVERIFY(r.app.open());
+        QVERIFY(r.app.model.setMaskPath("load", painted).isEmpty());
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("160 \u00d7 100"));
+        const auto crop = [&] { return r.app.model.cropRect("load"); };
+        const auto text = [&] { return r.app.model.document().graph.nodes.value("load").inputs.value("crop").literal().toString(); };
+        QCOMPARE(crop().value("set").toBool(), false);
+
+        const auto openCrop = [&] {
+            QQuickItem *button = nullptr;
+            QTRY_VERIFY((button = r.byName("cropImageButton")));
+            QTest::mouseClick(r.app.window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+        };
+        openCrop();
+        QObject *dialog = nullptr;
+        QTRY_VERIFY((dialog = r.dialog("cropDialog")) && dialog->property("visible").toBool());
+        QCOMPARE(dialog->property("draft").toMap().value("width").toInt(), 160);
+        dialog->setProperty("draft", QVariantMap{{"x", 40}, {"y", 20}, {"width", 80}, {"height", 60}});
+        const int before = r.steps();
+        QVERIFY(QMetaObject::invokeMethod(dialog, "apply"));
+        QCOMPARE(text(), QStringLiteral("40,20,80,60"));
+        QCOMPARE(r.steps(), before + 1);
+        QTRY_VERIFY(r.runs->inputPicture("paint", "image").isEmpty());
+        QCOMPARE(r.runs->filePicture("load").value("width").toInt(), 160);
+        r.run();
+        QTRY_COMPARE(r.role("load", NodeList::ThumbnailInfo).toString(), QStringLiteral("80 \u00d7 60"));
+        QCOMPARE(r.runs->slotCrop("load").value("fileWidth").toInt(), 160);
+        r.shot("load-image-cropped");
+
+        // The whole picture again is no crop, and the slot goes back to the file.
+        QVERIFY(r.app.model.setCropRect("load", {{"x", 0}, {"y", 0}, {"width", 160}, {"height", 100}}));
+        QCOMPARE(text(), QString());
+        QVERIFY(r.runs->slotCrop("load").isEmpty());
+        r.app.model.undoStack()->undo();
+        QCOMPARE(text(), QStringLiteral("40,20,80,60"));
+
+        const auto mask = [&] { return r.app.model.maskState("load").value("path").toString(); };
+        QVERIFY(r.app.model.widgets()->setText("load", "file", files.filePath("same.png")).isEmpty());
+        QCOMPARE(text(), QStringLiteral("40,20,80,60"));
+        QCOMPARE(mask(), painted);
+        const int step = r.steps();
+        QVERIFY(r.app.model.widgets()->setText("load", "file", b).isEmpty());
+        QCOMPARE(text(), QString());
+        QCOMPARE(mask(), QString());
+        QCOMPARE(r.steps(), step + 1);
+        r.app.model.undoStack()->undo();
+        QCOMPARE(text(), QStringLiteral("40,20,80,60"));
+        QCOMPARE(mask(), painted);
+
+        // Written over under its own name: both go after the next run, as one step.
+        r.run();
+        write(files.filePath("same.png"), 90, 50);
+        r.run();
+        QTRY_COMPARE(text(), QString());
+        QCOMPARE(mask(), QString());
+        r.app.model.undoStack()->undo();
+        QCOMPARE(text(), QStringLiteral("40,20,80,60"));
+        QCOMPARE(mask(), painted);
     }
 
     // ---- the hollow port ----------------------------------------------------------------------------
@@ -374,6 +442,40 @@ private slots:
                 QTest::qWait(500);
                 r.shot(QStringLiteral("load-image-%1-%2").arg(on ? "on" : "off", *theme ? "light" : "dark"));
             }
+    }
+
+    void saveACroppedLoadImageAndItsCropWindow() {
+        if (qgetenv("FUGUE_SHOT_DIR").isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to save the pictures");
+        const QDir inputs(QFINDTESTDATA("../../templates/inpaint-region/inputs"));
+        const QString mask = inputs.absoluteFilePath(inputs.entryList({"reading-nook-mask-*.png"}).value(0));
+        for (const char *theme : {"", "catppuccin-latte"}) {
+            const QString name = *theme ? QStringLiteral("light") : QStringLiteral("dark");
+            QByteArray graph = graphOf(inputs.absoluteFilePath("reading-nook.jpg"), mask);
+            graph.replace(R"("paint": {"pos": [340, 0]})", R"("paint": {"pos": [560, 0]})");
+            MaskApp r(graph, Look{QString::fromLatin1(theme), 8});
+            QVERIFY(r.app.open());
+            r.app.window->resize(1600, 1000);
+            QTRY_VERIFY(r.role("load", NodeList::Thumbnail).toString().startsWith("file://"));
+            QTest::qWait(500);
+            r.shot("crop-node-none-" + name);
+            const QSize file = QImage(inputs.absoluteFilePath("reading-nook.jpg")).size();
+            QVERIFY(r.app.model.setCropRect("load", {{"x", file.width() / 5}, {"y", file.height() / 4},
+                                                     {"width", file.width() / 2}, {"height", file.height() / 2}}));
+            QTest::qWait(500);
+            r.shot("crop-node-set-before-run-" + name);
+            r.run();
+            QTRY_VERIFY(!r.runs->slotCrop("load").isEmpty());
+            QTest::qWait(1000);
+            r.shot("crop-node-after-run-" + name);
+            QQuickItem *button = r.byName("cropImageButton");
+            QVERIFY(button);
+            QTest::mouseClick(r.app.window, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+            QObject *dialog = nullptr;
+            QTRY_VERIFY((dialog = r.dialog("cropDialog")) && dialog->property("visible").toBool());
+            QTest::qWait(1500);
+            r.shot("crop-window-" + name);
+        }
     }
 
     void saveTheEditorOnTheTemplatesPicture() {

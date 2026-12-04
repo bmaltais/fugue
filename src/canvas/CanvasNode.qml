@@ -964,6 +964,7 @@ Item {
                         info: node.thumbnailInfo
                         text: node.thumbnailText
                         maskFile: face.maskFile
+                        crop: App.runs && node.thumbnail !== "" ? App.runs.slotCrop(node.nodeId) : ({})
                         compact: face.compact
                         opacity: node.thumbnailDim ? 0.5 : 1
                     }

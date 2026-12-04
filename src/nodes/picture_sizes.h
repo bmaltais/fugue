@@ -4,6 +4,7 @@
 // kernel that makes the picture and by the one that tells the canvas, before a run, what size it will be. Pure and cheap: no
 // pixel is read. A side is whole pixels; a size past kMaxSide is returned as it is, so the caller can say it is too big.
 
+#include <QRect>
 #include <QSize>
 #include <QString>
 
@@ -26,6 +27,12 @@ QSize megapixels(QSize in, double megapixels, int multiple);
 QSize upscale(QSize in, double scale);
 // Crop: the origin held inside the picture, the far edge at most its own.
 QSize crop(QSize in, int x, int y, int width, int height);
+// Load Image's `crop` input: "x,y,width,height" in pixels of the file, x and y from 0, width and height from 1; none for any
+// other text (also the empty one, which means the whole picture).
+std::optional<QRect> parseCrop(const QString &text);
+QString cropText(const QRect &rect);
+// The part of a picture of `size` that `rect` cuts, as Crop does: the origin held inside, the far edge at most the picture's.
+QRect cropped(QSize size, const QRect &rect);
 // Pad with four sides, or to a target size when both are above 0 (the picture only ever shrinks to fit it, so the result is the target).
 QSize pad(QSize in, int left, int top, int right, int bottom, int targetWidth, int targetHeight);
 

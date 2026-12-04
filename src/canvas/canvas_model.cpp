@@ -13,6 +13,7 @@
 #include "engine/model_name.h"
 #include "engine/node_type.h"
 #include "engine/registry.h"
+#include "nodes/picture_sizes.h"
 #include "search/node_search.h"
 
 #include <QFileInfo>
@@ -848,6 +849,18 @@ void CanvasModel::layOut(NodeRow &row, const RunInfo *assumed) const {
                 top += m_rowHeight;
             }
             section = portSection;
+            // A crop has no row of its own where the node's mask row carries its button (Load Image); linked, or beside a
+            // linked mask, it has one.
+            if (port.widgetType == QLatin1String("crop") && value.kind() != InputValue::Kind::Link
+                && std::any_of(row.inputs.cbegin(), row.inputs.cend(), [&](const Port &other) {
+                       return other.widgetType == QLatin1String("mask") && node.inputs.value(other.name).kind() != InputValue::Kind::Link;
+                   })) {
+                port.hidden = port.notUsed = true;
+                port.rowTop = top;
+                port.rowHeight = 0;
+                port.y = top - m_rowHeight / 2;
+                continue;
+            }
             if (port.advanced && !row.advancedOpen && linksIn(value).isEmpty()) {
                 port.hidden = true;
                 port.rowTop = top;
@@ -1154,6 +1167,14 @@ QVariantMap CanvasModel::portMap(const NodeRow &row, const Port &port) const {
             map.insert("setOnGroupLinked", value.kind() == InputValue::Kind::Link);
         }
         map.insert("value", displayValue(value, port, &isDefault));
+        // The mask row's Crop button, for a crop that has no row: its size, empty for the whole picture.
+        if (port.widgetType == QLatin1String("mask"))
+            for (const Port &other : row.inputs)
+                if (other.widgetType == QLatin1String("crop") && other.hidden) {
+                    bool whole = false;
+                    const QString size = displayValue(node.inputs.value(other.name), other, &whole);
+                    map.insert("crop", whole ? QString() : size);
+                }
         // A model file's name is shown without its extension (#840); the whole name is for the row's tooltip.
         if (value.kind() == InputValue::Kind::Resource) {
             const QString whole = value.handle().value("name").toString();
@@ -1210,6 +1231,12 @@ QString CanvasModel::displayValue(const InputValue &value, const Port &port, boo
         const bool painted = value.kind() == InputValue::Kind::Literal && !value.literal().toString().isEmpty();
         *isDefault = !painted;
         return painted ? tr("Painted") : tr("None");
+    }
+    // A crop (Load Image) shows the size it cuts, as written ("x,y,width,height").
+    if (port.widgetType == QLatin1String("crop") && value.kind() != InputValue::Kind::Link) {
+        const std::optional<QRect> rect = nodes::picturesize::parseCrop(value.kind() == InputValue::Kind::Literal ? value.literal().toString() : QString());
+        *isDefault = !rect;
+        return rect ? QStringLiteral("%1 × %2").arg(rect->width()).arg(rect->height()) : tr("None");
     }
     if (value.isEmpty()) {
         *isDefault = true;

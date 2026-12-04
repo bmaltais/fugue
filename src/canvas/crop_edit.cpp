@@ -2,6 +2,10 @@
 
 #include "canvas/canvas_model.h"
 #include "canvas/widget_edit.h"
+#include "engine/file_roots.h"
+#include "engine/media.h"
+#include "engine/paths.h"
+#include "nodes/picture_sizes.h"
 
 #include <memory>
 
@@ -9,6 +13,8 @@ using namespace fugue;
 
 namespace {
 const char *const kCropInputs[] = {"x", "y", "width", "height"};
+// Past any picture, so the frame of a node that crops nothing yet is the whole of its picture (CropGeometry holds it inside).
+constexpr int kWhole = 16384;
 }
 
 bool CanvasModel::isCrop(const QString &node) const {
@@ -16,8 +22,17 @@ bool CanvasModel::isCrop(const QString &node) const {
 }
 
 QVariantMap CanvasModel::cropRect(const QString &node) const {
-    if (!isCrop(node))
-        return {};
+    if (!isCrop(node)) {
+        // Load Image: its one `crop` input, "x,y,width,height" (empty: the whole file).
+        const QVariantMap state = fileWidgetState(node, QStringLiteral("crop"));
+        if (state.isEmpty())
+            return {};
+        const auto rect = nodes::picturesize::parseCrop(state.value("path").toString());
+        const QRect shown = rect.value_or(QRect(0, 0, kWhole, kWhole));
+        return {{"editable", state.value("editable")}, {"set", rect.has_value()},
+                {"linkedFile", !linkedFrom(node, widgetInput(node, QStringLiteral("file"))).isEmpty()}, {"x", shown.x()}, {"y", shown.y()},
+                {"width", shown.width()}, {"height", shown.height()}};
+    }
     QVariantMap rect{{"editable", true}};
     for (const char *name : kCropInputs) {
         const InputValue value = m_document.graph.nodes.value(node).inputs.value(QLatin1String(name));
@@ -35,6 +50,9 @@ bool CanvasModel::setCropRect(const QString &node, const QVariantMap &rect) {
     const QVariantMap now = cropRect(node);
     if (now.isEmpty() || !now.value("editable").toBool())
         return false;
+    if (!isCrop(node))
+        return setFileCrop(node, QRect(rect.value("x").toInt(), rect.value("y").toInt(), rect.value("width").toInt(),
+                                       rect.value("height").toInt()));
     const QString id = m_run.value(node).thumbnailId;
     QStringList changed;
     for (const char *name : kCropInputs)
@@ -50,6 +68,19 @@ bool CanvasModel::setCropRect(const QString &node, const QVariantMap &rect) {
         widgets()->setText(node, QStringLiteral("source"), id);
     endEdit(tr("Crop"));
     return true;
+}
+
+// Load Image's crop of its file, one undo step; the whole picture is stored as no crop.
+bool CanvasModel::setFileCrop(const QString &node, const QRect &rect) {
+    const QString input = widgetInput(node, QStringLiteral("crop"));
+    const QString was = fileWidgetState(node, QStringLiteral("crop")).value("path").toString();
+    const QString file = m_document.graph.nodes.value(node).inputs.value(widgetInput(node, QStringLiteral("file"))).literal().toString();
+    const Result<QString> located = inputFilePath(expandHome(file), workflowFile(), QStringLiteral("file"));
+    const std::optional<QSize> size = file.isEmpty() || !located ? std::nullopt : MediaHandle::imageHeaderSize(located.value());
+    QString text = nodes::picturesize::cropText(rect);
+    if (rect.width() < 1 || rect.height() < 1 || (size && nodes::picturesize::cropped(*size, rect) == QRect(QPoint(0, 0), *size)))
+        text.clear();
+    return text != was && widgets()->setText(node, input, text).isEmpty();
 }
 
 bool CanvasModel::pictureAt(const QString &node, qreal x, qreal y) const {

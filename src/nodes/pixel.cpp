@@ -48,16 +48,6 @@ constexpr int kMaxBlur = 512; // Pad's blur, as its manifest's `max`
 
 using ps::scaled;
 
-// The width x height part of `in` whose top left corner is (x, y); it lies inside `in`.
-Pixels region(const Pixels &in, int x, int y, int width, int height) {
-    Pixels out(width, height, in.channels);
-    for (int j = 0; j < height; ++j)
-        for (int i = 0; i < width; ++i)
-            for (int ch = 0; ch < in.channels; ++ch)
-                out.at(i, j, ch) = in.at(i + x, j + y, ch);
-    return out;
-}
-
 // A choice input (the compiler has already checked it is one of the manifest's) as its enum.
 template <typename Enum, size_t N>
 Result<Enum> choice(const NodeContext &context, const QString &input, const std::pair<const char *, Enum> (&names)[N]) {

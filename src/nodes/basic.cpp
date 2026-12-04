@@ -48,21 +48,27 @@ public:
         if (m_type == MediaType::Image) {
             if (const std::optional<Error> missing = missingPaintedMask(context))
                 errors << *missing;
-            if (resizes(context))
+            if (!cropText(context).isEmpty() && !ps::parseCrop(cropText(context)))
+                errors << badCrop(cropText(context));
+            else if (resizes(context))
                 if (const std::optional<QSize> size = headerSize(context))
-                    if (const std::optional<QSize> target = resizedSize(context, *size); target && ps::tooBig(*target))
+                    if (const std::optional<QSize> target = resizedSize(context, croppedRect(context, *size).size());
+                        target && ps::tooBig(*target))
                         errors << ps::megapixelsCheckError(*target);
         }
         return errors;
     }
 
-    // The picture's size from the file's header (#601), resized when the node resizes: nothing is decoded or hashed. A file
+    // The picture's size from the file's header (#601), cropped and then resized as the node does: nothing is decoded or hashed. A file
     // that is not there, or not a picture, has none (check() says so), and neither has a size past the limit or one that
     // depends on a link not known yet. Load Image only: a video's size is for ffprobe, which a check does not start.
     PictureSizes outputSizes(const NodeContext &context) const override {
-        if (m_type != MediaType::Image || unknown(context, QStringLiteral("resize")))
+        if (m_type != MediaType::Image || unknown(context, QStringLiteral("resize")) || unknown(context, QStringLiteral("crop"))
+            || (!cropText(context).isEmpty() && !ps::parseCrop(cropText(context))))
             return {};
         std::optional<QSize> size = headerSize(context);
+        if (size)
+            size = croppedRect(context, *size).size();
         if (size && resizes(context)) {
             size = resizedSize(context, *size);
             if (size && ps::tooBig(*size))
@@ -92,8 +98,10 @@ public:
         case MediaType::Image:
             values.insert("width", Value(media->width()));
             values.insert("height", Value(media->height()));
-            if (resizes(context))
-                return resized(context, media.value(), std::move(values));
+            if (!cropText(context).isEmpty() && !ps::parseCrop(cropText(context)))
+                return badCrop(cropText(context));
+            if (resizes(context) || croppedRect(context, QSize(media->width(), media->height())).size() != QSize(media->width(), media->height()))
+                return shaped(context, media.value(), std::move(values));
             return withMask(context, media.value(), std::move(values));
         case MediaType::Video:
             values.insert("width", Value(media->width()));
@@ -120,6 +128,23 @@ private:
         return !value.isEmpty() && value.json().toBool();
     }
 
+    // Load Image 1.3's `crop`: empty for the whole picture.
+    static QString cropText(const NodeContext &context) {
+        return context.input(QStringLiteral("crop")).text().trimmed();
+    }
+
+    // The part of a file of `size` the node keeps: all of it without a crop.
+    static QRect croppedRect(const NodeContext &context, QSize size) {
+        const std::optional<QRect> rect = ps::parseCrop(cropText(context));
+        return rect ? ps::cropped(size, *rect) : QRect(QPoint(0, 0), size);
+    }
+
+    static Error badCrop(const QString &text) {
+        return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("crop"),
+                              QStringLiteral("\"%1\" is not a crop: write x,y,width,height in pixels.").arg(text),
+                              QStringLiteral("Crop again in the node, or clear it for the whole picture."));
+    }
+
     // Resize to Megapixels' size for a picture of `size`; none while a number is not known.
     static std::optional<QSize> resizedSize(const NodeContext &context, QSize size) {
         const std::optional<double> megapixels = ps::numberInput(context, "megapixels");
@@ -144,30 +169,45 @@ private:
         return MediaHandle::imageHeaderSize(path);
     }
 
-    // The outputs with the switch on: the mask is made for the file as without it (a painted mask belongs to the file, so
-    // `mask_resized` is about the file's size), then picture and mask are scaled to one size. The picture is Resize to
-    // Megapixels' (lanczos). The mask is averaged when it shrinks (no aliasing) and bilinear otherwise: both stay in 0..1.
-    static Result<Values> resized(const NodeContext &context, const MediaHandle &picture, Values values) {
-        const std::optional<QSize> size = resizedSize(context, QSize(picture.width(), picture.height()));
-        if (!size)
-            return makeInputError(QStringLiteral("missing_input"), QStringLiteral("megapixels"),
-                                  QStringLiteral("Resizing needs Megapixels and Multiple of."));
-        if (ps::tooBig(*size))
-            return ps::megapixelsTooBigError(context.input("megapixels").number(), *size);
+    // The outputs of a node that crops, resizes or both: the mask is made for the whole file as without them (a painted mask
+    // belongs to the file, so `mask_resized` is about the file's size), then picture and mask get the same cut and, with the
+    // switch on, one size. The picture is Resize to Megapixels' (lanczos). The mask is averaged when it shrinks (no aliasing)
+    // and bilinear otherwise: both stay in 0..1.
+    static Result<Values> shaped(const NodeContext &context, const MediaHandle &picture, Values values) {
+        const QSize file(picture.width(), picture.height());
+        const QRect rect = croppedRect(context, file);
+        std::optional<QSize> target;
+        if (resizes(context)) {
+            target = resizedSize(context, rect.size());
+            if (!target)
+                return makeInputError(QStringLiteral("missing_input"), QStringLiteral("megapixels"),
+                                      QStringLiteral("Resizing needs Megapixels and Multiple of."));
+            if (ps::tooBig(*target))
+                return ps::megapixelsTooBigError(context.input("megapixels").number(), *target);
+        }
         Errors warnings;
-        const Result<Pixels> mask = loadImageMask(context, picture, warnings);
+        Result<Pixels> mask = loadImageMask(context, picture, warnings);
         if (!mask.ok())
             return Result<Values>(mask.errors());
-        const Result<Pixels> pixels = pixelsOf(Value(picture), QStringLiteral("file"));
+        Result<Pixels> pixels = pixelsOf(Value(picture), QStringLiteral("file"));
         if (!pixels.ok())
             return Result<Values>(pixels.errors());
-        const int w = size->width(), h = size->height();
-        const Result<Values> image = imageOutput(resample(pixels.value(), w, h, ResizeMethod::Lanczos));
+        Pixels cut = std::move(pixels.value()), cutMask = std::move(mask.value());
+        if (rect.size() != file) {
+            cut = region(cut, rect.x(), rect.y(), rect.width(), rect.height());
+            cutMask = region(cutMask, rect.x(), rect.y(), rect.width(), rect.height());
+        }
+        const QSize size = target.value_or(rect.size());
+        const int w = size.width(), h = size.height();
+        if (target) {
+            cut = resample(cut, w, h, ResizeMethod::Lanczos);
+            const bool shrinks = w <= cutMask.width && h <= cutMask.height;
+            cutMask = resample(cutMask, w, h, shrinks ? ResizeMethod::Area : ResizeMethod::Bilinear);
+        }
+        const Result<Values> image = imageOutput(std::move(cut));
         if (!image.ok())
             return image;
-        const Pixels &in = mask.value();
-        const bool shrinks = w <= in.width && h <= in.height;
-        const Result<Values> made = namedOutput(resample(in, w, h, shrinks ? ResizeMethod::Area : ResizeMethod::Bilinear), "mask");
+        const Result<Values> made = namedOutput(std::move(cutMask), "mask");
         if (!made.ok())
             return made;
         values.insert("image", image.value().value("image"));

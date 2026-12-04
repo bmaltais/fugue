@@ -406,7 +406,7 @@ void AppView::setValue(const QString &key, const QVariant &value) {
     const QMap<QString, QString> modesBefore = state.seedModes;
     const QJsonValue typed = app::describeInput(*inputOf(key), m_document, m_registry).fromTyped(value);
     if (kind == QLatin1String("image"))
-        maskFollowsPicture(key, typed.toString());
+        followPicture(key, typed.toString());
     if (typed.isUndefined() && (kind == QLatin1String("number") || kind == QLatin1String("seed"))) {
         state.values.remove(key); // no number: the input is left alone
     } else {
@@ -651,7 +651,7 @@ QVariantList AppView::samplesOf() const {
     return list;
 }
 
-void AppView::maskFollowsPicture(const QString &key, const QString &path) {
+void AppView::followPicture(const QString &key, const QString &path) {
     const InputBinding *image = inputOf(key);
     if (!image)
         return;
@@ -661,8 +661,12 @@ void AppView::maskFollowsPicture(const QString &key, const QString &path) {
     };
     for (const QVariant &field : std::as_const(m_fields)) {
         const QString maskKey = field.toMap().value("key").toString();
-        const InputBinding *mask = field.toMap().value("kind").toString() == QLatin1String("mask") ? inputOf(maskKey) : nullptr;
-        if (!mask || valueOf(maskKey).toString().isEmpty()
+        const InputBinding *mask = inputOf(maskKey);
+        // A painted mask, or a crop the form offers (Load Image's `crop`).
+        const bool bound = mask && (field.toMap().value("kind").toString() == QLatin1String("mask")
+                                    || std::any_of(mask->targets.cbegin(), mask->targets.cend(),
+                                                   [](const PortRef &to) { return to.port == QLatin1String("crop"); }));
+        if (!bound || valueOf(maskKey).toString().isEmpty()
             || std::none_of(mask->targets.cbegin(), mask->targets.cend(), [&](const PortRef &painted) {
                    return std::any_of(image->targets.cbegin(), image->targets.cend(),
                                       [&](const PortRef &picture) { return picture.node == painted.node; });
@@ -689,7 +693,7 @@ QString AppView::storeImages(const QStringList &paths, const QString &key) {
     const Result<QString> stored = storeImageFile(paths.first(), inputsDir(), FileRoots::forInputs());
     if (!stored)
         return QObject::tr("Could not take the image: %1").arg(stored.error().message);
-    maskFollowsPicture(key, stored.value());
+    followPicture(key, stored.value());
     m_state[m_tab].values.insert(key, stored.value());
     emit valueChanged(key);
     inputEdited();
@@ -719,7 +723,7 @@ QString AppView::setImageFromMime(const QString &key, const QMimeData &data) {
     const Result<QString> stored = storeImage(bytes.value(), inputsDir(), FileRoots::forInputs());
     if (!stored)
         return QObject::tr("Could not paste the image: %1").arg(stored.error().message);
-    maskFollowsPicture(key, stored.value());
+    followPicture(key, stored.value());
     m_state[m_tab].values.insert(key, stored.value());
     emit valueChanged(key);
     return {};
@@ -797,7 +801,7 @@ void AppView::useImage(const QString &key, const QString &path) {
                          });
     if (!offered || !QFileInfo(canonical).isFile())
         return;
-    maskFollowsPicture(key, canonical);
+    followPicture(key, canonical);
     m_state[m_tab].values.insert(key, canonical);
     emit valueChanged(key);
     inputEdited();
@@ -877,7 +881,7 @@ QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
     QSize size = reader.size();
     if (!size.isValid())
         return {};
-    // A Load Image that resizes (`resize`) hands the picture on at another size, and the sides added are pixels of that one.
+    // A Load Image that crops or resizes hands the picture on at another size, and the sides added are pixels of that one.
     const InputBinding *picture = inputOf(place.input);
     const PortRef target = picture && !picture->targets.isEmpty() ? picture->targets.first() : PortRef();
     const Node loader = m_document.graph.nodes.value(target.node);
@@ -903,6 +907,8 @@ QRectF AppView::inputPlacement(int resultWidth, int resultHeight) const {
             const InputSpec *spec = type->input(name);
             return spec ? spec->defaultValue : QJsonValue();
         };
+        if (const auto rect = nodes::picturesize::parseCrop(setting(QStringLiteral("crop")).toString()))
+            size = nodes::picturesize::cropped(size, *rect).size();
         if (setting(QStringLiteral("resize")).toBool())
             size = nodes::picturesize::megapixels(size, setting(QStringLiteral("megapixels")).toDouble(),
                                                   setting(QStringLiteral("multiple")).toInt());
@@ -1966,7 +1972,7 @@ void AppView::useSample(const QString &key) {
         const QString sample = field.value("sample").toString();
         if (sample.isEmpty())
             return;
-        maskFollowsPicture(key, sample);
+        followPicture(key, sample);
         m_state[m_tab].values.insert(key, sample);
         emit valueChanged(key);
         inputEdited();

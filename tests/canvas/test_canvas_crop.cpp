@@ -111,7 +111,7 @@ private slots:
         QCOMPARE(app.model.cropRect("crop").value("x").toInt(), 20);
         QCOMPARE(app.model.cropRect("crop").value("width").toInt(), 40);
         QVERIFY(app.model.cropRect("crop").value("editable").toBool());
-        QVERIFY(app.model.cropRect("load").isEmpty()); // not a Crop
+        QCOMPARE(app.model.cropRect("load").value("set").toBool(), false); // Load Image's own crop, none set
 
         // Two numbers change: one step, named for the node, and only those two are written.
         QVERIFY(app.model.setCropRect("crop", {{"x", 25}, {"y", 10}, {"width", 50}, {"height", 30}}));

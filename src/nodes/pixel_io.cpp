@@ -137,6 +137,15 @@ int toInt(const Value &value) {
 }
 
 // A mask input as one channel: an image's first channel (a gray mask is its own).
+Pixels region(const Pixels &in, int x, int y, int width, int height) {
+    Pixels out(width, height, in.channels);
+    for (int j = 0; j < height; ++j)
+        for (int i = 0; i < width; ++i)
+            for (int ch = 0; ch < in.channels; ++ch)
+                out.at(i, j, ch) = in.at(i + x, j + y, ch);
+    return out;
+}
+
 Result<Pixels> maskOf(const Value &value, const QString &input) {
     Result<Pixels> loaded = pixelsOf(value, input);
     if (!loaded.ok())

@@ -949,6 +949,17 @@ private slots:
         m_view->run();
         m_view->onEvent("run3", saved("save", "three.png"));
         QCOMPARE(m_view->inputPlacement(104, 120), QRectF(0, 0, 104, 104));
+
+        // And one that crops: the part kept (the top half, 100 x 50) is what goes on.
+        loader.insert("inputs", QJsonObject{{"file", "inputs/sample.png"}, {"crop", "0,0,100,50"}});
+        nodes.insert("load", loader);
+        graph.insert("nodes", nodes);
+        resizing.insert("graph", graph);
+        m_view->show("d", load(resizing), {});
+        m_view->setValue("image", picture);
+        m_view->run();
+        m_view->onEvent("run4", saved("save", "four.png"));
+        QCOMPARE(m_view->inputPlacement(100, 66), QRectF(0, 0, 100, 50));
     }
 
     void anAppWithNoCompareBlockPlacesNothing() {

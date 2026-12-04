@@ -53,6 +53,30 @@ QSize crop(QSize in, int x, int y, int width, int height) {
     return {std::min(std::max(width, 1), in.width() - x), std::min(std::max(height, 1), in.height() - y)};
 }
 
+std::optional<QRect> parseCrop(const QString &text) {
+    const QStringList parts = text.split(QLatin1Char(','));
+    if (parts.size() != 4)
+        return std::nullopt;
+    int numbers[4];
+    for (int i = 0; i < 4; ++i) {
+        bool ok = false;
+        numbers[i] = parts.at(i).trimmed().toInt(&ok);
+        if (!ok || numbers[i] < (i < 2 ? 0 : 1))
+            return std::nullopt;
+    }
+    return QRect(numbers[0], numbers[1], numbers[2], numbers[3]);
+}
+
+QString cropText(const QRect &rect) {
+    return QStringLiteral("%1,%2,%3,%4").arg(rect.x()).arg(rect.y()).arg(rect.width()).arg(rect.height());
+}
+
+QRect cropped(QSize size, const QRect &rect) {
+    const int x = std::clamp(rect.x(), 0, size.width() - 1);
+    const int y = std::clamp(rect.y(), 0, size.height() - 1);
+    return QRect(QPoint(x, y), crop(size, x, y, rect.width(), rect.height()));
+}
+
 QSize pad(QSize in, int left, int top, int right, int bottom, int targetWidth, int targetHeight) {
     if (targetWidth > 0 && targetHeight > 0)
         return {targetWidth, targetHeight};
