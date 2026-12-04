@@ -1,5 +1,7 @@
 #include "engine/app_binding.h"
 
+#include "engine/prompt_styles.h"
+
 #include <QJsonArray>
 #include <QPair>
 #include <QSet>
@@ -228,6 +230,57 @@ QList<SwitchReport> switchReports(const App &app, const Document &document, cons
     return checkSwitches(reader(), app.inputs, document, registry);
 }
 
+namespace {
+
+QString literalText(const Document &document, const QString &node, const QString &port) {
+    const InputValue value = document.graph.nodes.value(node).inputs.value(port);
+    return value.kind() == InputValue::Kind::Literal ? value.literal().toString() : QString();
+}
+
+// A style node whose `style` or `use` a form changed: the boxes the form gave no value follow, as a pick on the node's card does.
+void followStyles(const Document &document, Document &bound, const App &app, const QMap<QString, QJsonValue> &values) {
+    QStringList nodes;
+    for (const InputBinding &input : app.inputs)
+        for (const PortRef &to : input.targets)
+            if ((to.port == QLatin1String("style") || to.port == QLatin1String("use")) && !nodes.contains(to.node)
+                && isStyleNode(document.graph.nodes.value(to.node).type))
+                nodes << to.node;
+    std::optional<PromptStyles> styles;
+    for (const QString &node : std::as_const(nodes)) {
+        const QString id = literalText(bound, node, QStringLiteral("style"));
+        const bool picked = id != literalText(document, node, QStringLiteral("style"));
+        const StyleUse from = styleUseOf(literalText(document, node, QStringLiteral("use")));
+        const StyleUse use = styleUseOf(literalText(bound, node, QStringLiteral("use")));
+        if (!picked && use == from)
+            continue;
+        if (!styles)
+            styles = PromptStyles::load();
+        const PromptStyle *style = styles->find(id);
+        if (!style)
+            continue;
+        const auto write = [&](const QString &port, const QString &text) {
+            const bool given = std::any_of(app.inputs.cbegin(), app.inputs.cend(), [&](const InputBinding &input) {
+                return values.contains(input.key()) && std::any_of(input.targets.cbegin(), input.targets.cend(), [&](const PortRef &to) {
+                           return to.node == node && to.port == port;
+                       });
+            });
+            Node &target = bound.graph.nodes[node];
+            if (!given && target.inputs.value(port).kind() != InputValue::Kind::Link)
+                target.inputs.insert(port, InputValue::literal(text));
+        };
+        const QString description = QStringLiteral("description");
+        if (picked) {
+            write(description, styleText(*style, use));
+            write(QStringLiteral("keep"), style->keep);
+            write(QStringLiteral("negative"), style->negative);
+        } else if (const auto swapped = swappedStyleText(*style, literalText(document, node, description), from, use)) {
+            write(description, *swapped);
+        }
+    }
+}
+
+} // namespace
+
 Result<Document> bindApp(const Document &document, const App &app, const QMap<QString, QJsonValue> &values) {
     Document bound = document;
     // The nodes the run takes out and puts back: an optional picture's branch (left empty it is out, filled it is back in, whatever the file
@@ -251,6 +304,7 @@ Result<Document> bindApp(const Document &document, const App &app, const QMap<QS
                 node != bound.graph.nodes.end() && pictureBoundInputs(node->type).contains(target.port))
                 node->inputs.remove(QStringLiteral("source"));
     }
+    followStyles(document, bound, app, values);
     return bound;
 }
 

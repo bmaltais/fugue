@@ -12,6 +12,7 @@
 
 #include "apps/app_models.h"
 #include "apps/app_view.h"
+#include "engine/prompt_styles.h"
 #include "engine/file_hashes.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
@@ -132,6 +133,50 @@ class TestAppView : public QObject {
 
 private slots:
     void initTestCase() { nodes::addBuiltinNodeTypes(m_registry); }
+
+    // A style field is the library's picker, and picking writes what a pick on the node does: into the fields the form shows
+    // at once, into the other boxes of the run's copy.
+    void aStylePickedInTheFormFillsTheNodesBoxes() {
+        const QJsonObject json = QJsonDocument::fromJson(R"({
+          "fugue": 1,
+          "app": {"format": 1, "title": "Styled",
+                  "inputs": [{"name": "style", "targets": ["s.style"]}, {"name": "use", "targets": ["s.use"]},
+                             {"name": "description", "targets": ["s.description"]}],
+                  "outputs": [{"node": "save"}]},
+          "graph": {"nodes": {
+            "s": {"type": "fugue/style", "version": "1.0.0", "inputs": {"prompt": "a fox"}},
+            "save": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "s.text"}}}
+          }}
+        })").object();
+        m_view->show("styled", load(json), {});
+        const PromptStyles library = PromptStyles::load();
+        const PromptStyle tintype = *library.find("tintype");
+        const QVariantMap style = field("style");
+        QCOMPARE(style.value("kind").toString(), QString("choice"));
+        QCOMPARE(style.value("searchable").toBool(), true);
+        QVERIFY(style.value("choices").toList().size() > library.all().size());
+
+        m_view->setValue("style", "tintype");
+        QCOMPARE(m_view->valueOf("description").toString(), tintype.description);
+        m_view->setValue("use", kUseEdit);
+        QCOMPARE(m_view->valueOf("description").toString(), tintype.edit);
+        m_view->setValue("description", "My own.");
+        m_view->setValue("use", kUseNewPicture);
+        QCOMPARE(m_view->valueOf("description").toString(), QString("My own."));
+
+        // The run's copy, as the form binds it: `keep` is not a field.
+        const Result<app::App> block = [&] {
+            const Result<std::optional<app::App>> read = app::appOf(load(json));
+            return Result<app::App>(**read);
+        }();
+        const Result<Document> bound = app::bindApp(load(json), block.value(), m_view->values());
+        QVERIFY(bound.ok());
+        QCOMPARE(inputOf(bound.value(), "s", "description"), QJsonValue("My own."));
+        QCOMPARE(inputOf(bound.value(), "s", "keep"), QJsonValue(tintype.keep));
+        // From the command line only the style is given: the boxes follow it.
+        const Result<Document> cli = app::bindApp(load(json), block.value(), {{"style", "tintype"}});
+        QCOMPARE(inputOf(cli.value(), "s", "description"), QJsonValue(tintype.description));
+    }
 
     void init() {
         m_started.clear();

@@ -90,4 +90,9 @@ QString styleText(const PromptStyle &style, StyleUse use);
 // box still holds the one it was given, else nothing (what was typed stays).
 std::optional<QString> swappedStyleText(const PromptStyle &style, const QString &box, StyleUse from, StyleUse to);
 
+// The two nodes with the boxes a style fills (`style`, `use`, `description`, `keep`, `negative`).
+inline bool isStyleNode(const QString &type) {
+    return type == QLatin1String("fugue/style") || type == QLatin1String("fugue/style-blend");
+}
+
 } // namespace fugue

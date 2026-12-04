@@ -11,6 +11,8 @@ KitDropdown {
     property var options: []
     property var value
     property string label // the screen reader's name
+    // A long list of headed options (the styles): searched by word start; an option's `keywords` and `tip` are the menu's.
+    property bool searchable: false
     signal picked(var value)
 
     readonly property string shownText: {
@@ -33,7 +35,9 @@ KitDropdown {
         look: chip.look
         parent: Overlay.overlay
         anchorWidth: Math.max(chip.width, 24 * chip.look.unit)
-        entries: chip.options.map(o => ({text: o.text, value: o.value, checked: o.value === chip.value}))
+        searchable: chip.searchable
+        wordStart: chip.searchable
+        entries: chip.options.map(o => Object.assign({}, o, {checked: o.value !== undefined && o.value === chip.value}))
         onPicked: v => { chip.picked(v); chip.forceActiveFocus() }
     }
 }

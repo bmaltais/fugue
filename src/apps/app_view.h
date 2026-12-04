@@ -513,6 +513,8 @@ private:
     std::optional<SeedAt> seedAt(const QString &key) const;
     QString imageTarget() const; // the focused picture input, else the form's first; empty for none
     QString storeImages(const QStringList &paths, const QString &key);
+    // The boxes of a style node the form shows, after its `style` or `use` changed from `was`.
+    void followStyle(const QString &key, const QString &was);
     // Before the image `key` takes the picture `path`: the mask painted for it, and a crop the form offers (the same node's),
     // go when the content differs.
     void followPicture(const QString &key, const QString &path);
