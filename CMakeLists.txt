@@ -166,6 +166,9 @@ foreach(look ${fugue_look_files})
   list(APPEND fugue_look_sources share/looks/${look})
 endforeach()
 qt_add_resources(fugue_core fugue_looks PREFIX /fugue/looks FILES ${fugue_look_sources})
+# The font a layout is measured with (src/canvas/layout_font.h): a renamed Noto Sans subset, SIL OFL 1.1 (share/fonts/LICENSE.notosans).
+set_source_files_properties(share/fonts/FugueTestSans-Regular.ttf PROPERTIES QT_RESOURCE_ALIAS FugueTestSans-Regular.ttf)
+qt_add_resources(fugue_core fugue_layout_font PREFIX /fugue/layout FILES share/fonts/FugueTestSans-Regular.ttf)
 
 # The starter wildcards (#556): share/wildcards/*.txt compiled in under :/fugue/wildcards, the last folder Dynamic Prompt searches.
 file(GLOB fugue_wildcard_files CONFIGURE_DEPENDS RELATIVE ${CMAKE_SOURCE_DIR}/share/wildcards share/wildcards/*.txt)

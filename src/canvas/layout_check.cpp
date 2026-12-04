@@ -1,6 +1,7 @@
 #include "canvas/layout_check.h"
 
 #include "canvas/canvas_model.h"
+#include "canvas/layout_font.h"
 #include "engine/document.h"
 #include "engine/pack_loader.h"
 #include "engine/registry.h"
@@ -48,9 +49,9 @@ QString line(const CanvasModel &canvas, const CanvasModel::LayoutProblem &proble
 } // namespace
 
 int runLayoutCheck(int argc, char **argv) {
-    // The card's size follows the font: a GUI application, but never a display (a command line has none).
-    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
-        qputenv("QT_QPA_PLATFORM", "offscreen");
+    // The card's size follows the font: a GUI application, but never a display (a command line has none). Offscreen whatever the
+    // session says (a Wayland session sets QT_QPA_PLATFORM), so every machine measures alike.
+    qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     bool json = false;
     QStringList files;
@@ -62,6 +63,11 @@ int runLayoutCheck(int argc, char **argv) {
     }
     if (files.isEmpty()) {
         std::fprintf(stderr, "usage: fugue layout check [--json] <workflow.fugue>...\n");
+        return 2;
+    }
+    const LayoutFont font; // not the system's: the same answer on every machine
+    if (const QString why = LayoutFont::error(); !why.isEmpty()) {
+        std::fprintf(stderr, "%s\n", qPrintable(why));
         return 2;
     }
     Registry registry;

@@ -40,9 +40,9 @@ class TestCliLayoutCheck : public QObject {
     QString path(const QString &name) const { return m_dir.filePath(name); }
 
     // Exit code, and the JSON it printed (empty when it printed none).
-    int run(const QStringList &args, QJsonObject *json = nullptr) const {
+    int run(const QStringList &args, QJsonObject *json = nullptr, const QString &fontconfig = {}) const {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        for (const char *variable : {"FUGUE_HOME", "FUGUE_PROJECT", "QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"})
+        for (const char *variable : {"FUGUE_HOME", "FUGUE_PROJECT", "FONTCONFIG_FILE", "QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"})
             env.remove(QString::fromLatin1(variable));
         QDir().mkpath(path("home"));
         env.insert("HOME", path("home"));
@@ -50,6 +50,8 @@ class TestCliLayoutCheck : public QObject {
             env.insert(QString::fromLatin1(variable), path(QString::fromLatin1(variable)));
         QDir().mkpath(path("XDG_RUNTIME_DIR"));
         QFile::setPermissions(path("XDG_RUNTIME_DIR"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        if (!fontconfig.isEmpty())
+            env.insert("FONTCONFIG_FILE", fontconfig);
         QProcess process;
         process.setProcessEnvironment(env);
         process.start(fugueBinary(), QStringList{"layout", "check"} + args);
@@ -92,6 +94,38 @@ private slots:
         write("broken.fugue", "not a workflow");
         QCOMPARE(run({path("broken.fugue")}), 2);
         QCOMPARE(run({}), 2); // no file
+    }
+
+    // A container has no font at all, and with the system font every text there measured far wider: CI failed templates that
+    // passed on a desktop. The bundled templates with every node moved to one point, so each overlap prints measured sizes.
+    void theAnswerIsTheSameWithNoFontsAtAll() {
+        const QDir root(QFINDTESTDATA("../../templates"));
+        QStringList files{"--json"};
+        for (const QString &name : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            QFile source(root.filePath(name + "/workflow.fugue"));
+            if (!source.open(QIODevice::ReadOnly))
+                continue;
+            QJsonObject flow = QJsonDocument::fromJson(source.readAll()).object();
+            QJsonObject layout = flow.value("layout").toObject();
+            QJsonObject nodes = layout.value("nodes").toObject();
+            for (auto node = nodes.begin(); node != nodes.end(); ++node) {
+                QJsonObject place = node.value().toObject();
+                place.insert("pos", QJsonArray{0, 0});
+                node.value() = place;
+            }
+            layout.insert("nodes", nodes);
+            layout.remove("frames");
+            flow.insert("layout", layout);
+            write(name + ".fugue", QJsonDocument(flow).toJson());
+            files << path(name + ".fugue");
+        }
+        QVERIFY2(files.size() > 1, "the templates submodule is empty; run: git submodule update --init templates");
+        QVERIFY(QDir().mkpath(path("no-fonts")));
+        write("no-fonts.conf", QStringLiteral("<fontconfig><dir>%1</dir><cachedir>%1</cachedir></fontconfig>").arg(path("no-fonts")).toUtf8());
+        QJsonObject desktop, none;
+        QCOMPARE(run(files, &desktop), 1);
+        QCOMPARE(run(files, &none, path("no-fonts.conf")), 1);
+        QVERIFY(desktop == none);
     }
 };
 
