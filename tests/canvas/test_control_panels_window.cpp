@@ -307,6 +307,26 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A panel with two sections is a submenu in "Add to panel", a third level: its rows still know the node.
+    void anInputIsAddedToASecondSectionFromTheNodesMenu() {
+        App app(load(board));
+        QVERIFY(app.open());
+        app.model.addPanelSection("p1", "Words");
+        const QRectF row = app.model.inputRowRect("math", "b");
+        click(app, app.screen(row.x() + 20, row.center().y()), Qt::RightButton);
+        for (const QString &name : {QStringLiteral("subMenu-Add to panel"), QStringLiteral("subMenu-Controls")}) {
+            QQuickItem *sub = nullptr;
+            QTRY_VERIFY((sub = menuRow(app, name)) != nullptr && sub->isVisible() && sub->width() > 0);
+            click(app, middle(sub));
+        }
+        QQuickItem *words = nullptr;
+        QTRY_VERIFY((words = rowReading(app.window->contentItem(), "menuItem-control-panel.add-input", "Words")) != nullptr
+                    && words->isVisible() && words->width() > 0);
+        click(app, middle(words));
+        QTRY_COMPARE(panel(app).value("sections").toList().value(1).toMap().value("items").toList().size(), 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void theCanvasMenuAddsAPanelAndItsHeaderRenamesIt() {
         App app(load(board));
         QVERIFY(app.open());

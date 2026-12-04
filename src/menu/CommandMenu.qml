@@ -148,9 +148,11 @@ Menu {
                 // Made from the file at run time: a type cannot hold itself.
                 if (!menu.subMenuComponent)
                     menu.subMenuComponent = Qt.createComponent("CommandMenu.qml")
-                const sub = menu.subMenuComponent.createObject(menu, {title: entry.title, items: entry.items,
-                                                                      target: menu.target, sub: true,
-                                                                      cascade: true, overlap: menu.u}) as Menu
+                list.push(menu.subMenuComponent.createObject(menu, {title: entry.title, items: entry.items, sub: true,
+                                                                    cascade: true, overlap: menu.u}))
+                // A binding: the items above made the submenu's own submenus before a value given with them would be set.
+                list[list.length - 1].target = Qt.binding(() => menu.target)
+                const sub = list[list.length - 1] as Menu
                 sub.aboutToShow.connect(() => menu.subOpen = true)
                 sub.aboutToHide.connect(() => menu.subOpen = false)
                 menu.addMenu(sub)
@@ -158,7 +160,6 @@ Menu {
                 const subRow = menu.itemAt(menu.count - 1) as CommandMenuItem
                 if (subRow)
                     subRow.submenuAccess = entry.access ?? ""
-                list.push(sub)
             } else {
                 const item = itemComponent.createObject(menu.contentItem, {entry: entry, target: Qt.binding(() => menu.target)})
                 menu.addItem(item)
