@@ -18,10 +18,14 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
 #include <optional>
+
+#include "engine/document.h"
+#include "engine/result.h"
 
 namespace fugue {
 
@@ -89,6 +93,49 @@ QString styleText(const PromptStyle &style, StyleUse use);
 // The Description box when `use` changes from `from` to `to`: the style's other text while the
 // box still holds the one it was given, else nothing (what was typed stays).
 std::optional<QString> swappedStyleText(const PromptStyle &style, const QString &box, StyleUse from, StyleUse to);
+
+// A Description left empty with a style this machine has (a command, a sweep or an agent set `style` alone): the
+// library's text for `use`, with its keep and negative where those are empty. Else `boxes` as given.
+struct StyleTexts {
+    QString description;
+    QString keep;
+    QString negative;
+};
+StyleTexts resolvedStyle(const QString &id, StyleUse use, StyleTexts boxes);
+
+// One box of a style node as a card shows it: the node's own input, or on a group instance's card the exposed
+// input that leads to it.
+struct StyleSlot {
+    QString port;    // the card's input that writes it; empty: none does
+    InputValue held; // what it holds now: the card's value, else the group's default, else the inner node's
+    QString text() const;
+};
+struct StyleCard {
+    StyleSlot style, use, description, keep, negative;
+};
+// The style nodes that `port` of the node `node` of graph.nodes is the `style` or `use` of: the node itself, or
+// those inside it when it is a group instance. None for any other input.
+QList<StyleCard> styleCards(const Document &document, const QString &node, const QString &port);
+
+enum class StyleChange {
+    Picked,     // from a picker or a form: Description always takes the style's text
+    Set,        // by a command or a sweep: Description only while it holds no typed words
+    UseSwitched // the style stays: Description follows `use` while it is the style's own
+};
+// What the boxes of `before` (the card as it was) take when its style is now `id` and its use `use`: the card's
+// input and the text. Every writer of a style asks this. Keep and Negative are replaced only while empty or still
+// holding the text of the style before; a linked box, or one the card has no input for, is left alone.
+QList<std::pair<QString, QString>> styleWrites(const StyleCard &before, const QString &id, StyleUse use,
+                                               const PromptStyles &styles, StyleChange change);
+
+// Why `id` cannot be picked on this card (a group that does not expose Description would take the id alone and
+// send the old text); empty when it can.
+QString styleRefusal(const StyleCard &card, const QString &id);
+
+// `bound` has its values in: where a `style` or `use` among `changed` differs from `before`'s, the boxes follow.
+// `given` names ("node.input") what the caller set itself, which stays.
+Errors followStyles(const Document &before, Document &bound, const QList<PortRef> &changed, const QSet<QString> &given,
+                    StyleChange change);
 
 // The two nodes with the boxes a style fills (`style`, `use`, `description`, `keep`, `negative`).
 inline bool isStyleNode(const QString &type) {

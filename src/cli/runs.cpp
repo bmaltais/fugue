@@ -28,6 +28,7 @@
 #include "engine/input_binding.h"
 #include "engine/json.h"
 #include "engine/host_models.h"
+#include "engine/prompt_styles.h"
 #include "engine/remote_consent.h"
 #include "engine/run_targets.h"
 #include "engine/sweep.h"
@@ -46,6 +47,9 @@ void onSignal(int) { g_cancel.store(true); }
 // "text"), else plain text (parseSetValue). The input then holds that literal, replacing a link.
 Errors applySetOverrides(Document &document, const QStringList &overrides) {
     Errors errors;
+    const Document before = document;
+    QList<PortRef> changed;
+    QSet<QString> given;
     for (const QString &text : overrides) {
         const int dot = text.indexOf('.');
         const int equals = text.indexOf('=');
@@ -61,7 +65,11 @@ Errors applySetOverrides(Document &document, const QStringList &overrides) {
             continue;
         }
         setNodeInput(*found, input, parseSetValue(text.mid(equals + 1)));
+        changed << PortRef{node, input};
+        given.insert(changed.last().toString());
     }
+    // A style set here takes the boxes still holding the one before.
+    errors += followStyles(before, document, changed, given, StyleChange::Set);
     return errors;
 }
 

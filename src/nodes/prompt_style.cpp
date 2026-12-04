@@ -8,14 +8,30 @@
 
 namespace fugue::nodes {
 
+QString libraryKey(const Values &inputs) {
+    const auto text = [&inputs](const char *name) { return inputs.value(QLatin1String(name)).text(); };
+    const StyleTexts boxes = resolvedStyle(text("style"), styleUseOf(text("use")), {text("description"), text("keep"), text("negative")});
+    if (boxes.description == text("description"))
+        return {};
+    return boxes.description + QChar(0x1f) + boxes.keep + QChar(0x1f) + boxes.negative;
+}
+
 namespace {
 
 class StyleKernel : public NodeKernel {
 public:
     Result<Values> run(const NodeContext &context) override {
         const auto text = [&context](const char *name) { return context.input(QLatin1String(name)).text(); };
-        const QString made = composeStyled({text("prompt"), text("description"), text("keep"), styleUseOf(text("use"))});
-        return Values{{QStringLiteral("text"), Value(made)}, {QStringLiteral("negative"), Value(text("negative"))}};
+        const StyleTexts boxes = textsOf(context.inputs);
+        const QString made = composeStyled({text("prompt"), boxes.description, boxes.keep, styleUseOf(text("use"))});
+        return Values{{QStringLiteral("text"), Value(made)}, {QStringLiteral("negative"), Value(boxes.negative)}};
+    }
+    QString keyExtra(const Values &inputs) const override { return libraryKey(inputs); }
+
+private:
+    static StyleTexts textsOf(const Values &inputs) {
+        const auto text = [&inputs](const char *name) { return inputs.value(QLatin1String(name)).text(); };
+        return resolvedStyle(text("style"), styleUseOf(text("use")), {text("description"), text("keep"), text("negative")});
     }
 };
 

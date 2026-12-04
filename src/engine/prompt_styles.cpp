@@ -1,5 +1,6 @@
 #include "engine/prompt_styles.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -65,7 +66,149 @@ QString withoutPlaceholder(QString text) {
     return text;
 }
 
+constexpr int kDeepestGroup = 16;
+
+// The style nodes in `node` (itself, or inside it when it is a group instance), each box named by the input of
+// `node` that writes it.
+QList<StyleCard> cardsIn(const Document &document, const Node &node, int depth) {
+    static constexpr std::pair<const char *, StyleSlot StyleCard::*> kBoxes[] = {{"style", &StyleCard::style},
+                                                                               {"use", &StyleCard::use},
+                                                                               {"description", &StyleCard::description},
+                                                                               {"keep", &StyleCard::keep},
+                                                                               {"negative", &StyleCard::negative}};
+    if (isStyleNode(node.type)) {
+        StyleCard card;
+        for (const auto &[name, box] : kBoxes)
+            card.*box = {QLatin1String(name), node.inputs.value(QLatin1String(name))};
+        return {card};
+    }
+    const GroupDefinition *group = document.group(node.type);
+    if (!group || depth >= kDeepestGroup)
+        return {};
+    QList<StyleCard> cards;
+    for (auto inner = group->nodes.cbegin(); inner != group->nodes.cend(); ++inner)
+        for (StyleCard card : cardsIn(document, inner.value(), depth + 1)) {
+            for (const auto &each : kBoxes) {
+                StyleSlot &slot = card.*each.second;
+                const PortRef here{inner.key(), slot.port};
+                const auto exposed = std::find_if(group->inputs.cbegin(), group->inputs.cend(), [&](const GroupInput &input) {
+                    return !slot.port.isEmpty() && input.targets.contains(here);
+                });
+                if (exposed == group->inputs.cend()) {
+                    slot.port.clear();
+                    continue;
+                }
+                slot.port = exposed->name;
+                const InputValue own = node.inputs.value(exposed->name);
+                if (!own.isEmpty())
+                    slot.held = own;
+                else if (exposed->defaultValue)
+                    slot.held = *exposed->defaultValue;
+            }
+            cards << card;
+        }
+    return cards;
+}
+
 } // namespace
+
+QString StyleSlot::text() const { return held.kind() == InputValue::Kind::Literal ? held.literal().toString() : QString(); }
+
+StyleTexts resolvedStyle(const QString &id, StyleUse use, StyleTexts boxes) {
+    if (id.isEmpty() || !boxes.description.trimmed().isEmpty())
+        return boxes;
+    const PromptStyles styles = PromptStyles::load();
+    const PromptStyle *style = styles.find(id);
+    if (!style)
+        return boxes;
+    boxes.description = styleText(*style, use);
+    if (boxes.keep.trimmed().isEmpty())
+        boxes.keep = style->keep;
+    if (boxes.negative.trimmed().isEmpty())
+        boxes.negative = style->negative;
+    return boxes;
+}
+
+QList<StyleCard> styleCards(const Document &document, const QString &node, const QString &port) {
+    QList<StyleCard> cards = cardsIn(document, document.graph.nodes.value(node), 0);
+    cards.removeIf([&port](const StyleCard &card) { return port.isEmpty() || (card.style.port != port && card.use.port != port); });
+    return cards;
+}
+
+QList<std::pair<QString, QString>> styleWrites(const StyleCard &before, const QString &id, StyleUse use,
+                                               const PromptStyles &styles, StyleChange change) {
+    QList<std::pair<QString, QString>> writes;
+    const PromptStyle *style = styles.find(id);
+    if (!style)
+        return writes;
+    const auto write = [&writes](const StyleSlot &box, const QString &text) {
+        if (!box.port.isEmpty() && box.held.kind() != InputValue::Kind::Link)
+            writes << std::pair{box.port, text};
+    };
+    const StyleUse was = styleUseOf(before.use.text());
+    if (change == StyleChange::UseSwitched) {
+        if (const auto swapped = swappedStyleText(*style, before.description.text(), was, use))
+            write(before.description, *swapped);
+        return writes;
+    }
+    const PromptStyle *previous = styles.find(before.style.text());
+    // Empty, or still what the style before put there.
+    const auto untyped = [previous](const StyleSlot &box, const QString &theirs) {
+        return box.text().isEmpty() || (previous && box.text() == theirs);
+    };
+    if (change == StyleChange::Picked || untyped(before.description, previous ? styleText(*previous, was) : QString()))
+        write(before.description, styleText(*style, use));
+    if (untyped(before.keep, previous ? previous->keep : QString()))
+        write(before.keep, style->keep);
+    if (untyped(before.negative, previous ? previous->negative : QString()))
+        write(before.negative, style->negative);
+    return writes;
+}
+
+QString styleRefusal(const StyleCard &card, const QString &id) {
+    if (id.isEmpty() || !card.description.port.isEmpty())
+        return {};
+    return QCoreApplication::translate("PromptStyles",
+                                       "This group does not expose the style's Description, so a style cannot be picked on it. "
+                                       "Expose Description inside the group.");
+}
+
+Errors followStyles(const Document &before, Document &bound, const QList<PortRef> &changed, const QSet<QString> &given,
+                    StyleChange change) {
+    Errors errors;
+    std::optional<PromptStyles> styles;
+    QSet<QString> done;
+    for (const PortRef &port : changed) {
+        const QList<StyleCard> was = styleCards(before, port.node, port.port);
+        const QList<StyleCard> now = styleCards(bound, port.node, port.port);
+        for (qsizetype i = 0; i < was.size() && i < now.size(); ++i) {
+            // A node whose style and use both changed is followed once.
+            const QString key = port.node + QLatin1Char('\n') + was.at(i).style.port + QLatin1Char('\n') + was.at(i).use.port
+                                + QLatin1Char('\n') + was.at(i).description.port;
+            if (done.contains(key))
+                continue;
+            done.insert(key);
+            const QString id = now.at(i).style.text();
+            const StyleUse use = styleUseOf(now.at(i).use.text());
+            const bool picked = id != was.at(i).style.text();
+            if (!picked && use == styleUseOf(was.at(i).use.text()))
+                continue;
+            if (!styles)
+                styles = PromptStyles::load();
+            if (picked && styles->find(id))
+                if (const QString why = styleRefusal(was.at(i), id); !why.isEmpty()) {
+                    errors << makeError(QStringLiteral("usage"), why, QStringLiteral("Expose Description on the group."));
+                    continue;
+                }
+            for (const auto &[input, text] : styleWrites(was.at(i), id, use, *styles, picked ? change : StyleChange::UseSwitched)) {
+                Node &node = bound.graph.nodes[port.node];
+                if (!given.contains(PortRef{port.node, input}.toString()))
+                    node.inputs.insert(input, InputValue::literal(text));
+            }
+        }
+    }
+    return errors;
+}
 
 PromptStyles PromptStyles::parse(const QByteArray &json, const QString &what, const QString &keep) {
     PromptStyles styles;

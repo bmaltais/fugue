@@ -2,6 +2,7 @@
   " and ": " and ",
   " at %1": " at %1",
   " or ": " or ",
+  "This group does not expose the style's Description, so a style cannot be picked on it. Expose Description inside the group.": "This group does not expose the style's Description, so a style cannot be picked on it. Expose Description inside the group.",
   "\"%1\" is not a key (one chord such as Ctrl+S)": "\"%1\" is not a key (one chord such as Ctrl+S)",
   "%1\nRuns as: %2\nDeclares: %3%4\n%5": "%1\nRuns as: %2\nDeclares: %3%4\n%5",
   "%1 (not on this machine)": "%1 (not on this machine)",

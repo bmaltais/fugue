@@ -66,6 +66,7 @@
 #include "engine/app_binding.h"
 #include "engine/document.h"
 #include "engine/live_text.h"
+#include "engine/prompt_styles.h"
 #include "engine/model_use.h"
 #include "run/run_clock.h"
 
@@ -513,8 +514,11 @@ private:
     std::optional<SeedAt> seedAt(const QString &key) const;
     QString imageTarget() const; // the focused picture input, else the form's first; empty for none
     QString storeImages(const QStringList &paths, const QString &key);
-    // The boxes of a style node the form shows, after its `style` or `use` changed from `was`.
-    void followStyle(const QString &key, const QString &was);
+    // The style library as the form was last built with it.
+    std::optional<fugue::PromptStyles> m_styles;
+    // The boxes of a style node the form shows, after its `style` or `use` changed from `was`. False when the style
+    // cannot be picked there (said): the change is to be taken back.
+    bool followStyle(const QString &key, const QString &was);
     // Before the image `key` takes the picture `path`: the mask painted for it, and a crop the form offers (the same node's),
     // go when the content differs.
     void followPicture(const QString &key, const QString &path);

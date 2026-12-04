@@ -2810,6 +2810,9 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **No ranking** (medium): the list keeps its order, so a row stays where it was learned.
   - **Reset is picking the checked style again** (medium-high): no new button on the card; the checked row says "Edited. Pick it again to restore its text." while the Description differs.
   - **A pick is one undo step**, id and boxes together (high).
+  - **Typed Keep and Negative survive a pick** (high): they take the style's text only while empty or still the previous style's.
+  - **"No style" is the first row, on the card as in the App view** (high): it clears the id and leaves the boxes.
+  - **A group that does not expose Description refuses the pick** (medium-high): the window's notice line says to expose it.
 - Rules met: Floor (the menu's rows, 24px or more), Primary (no new accent control), Learned place (fixed order), Keyboard (the field takes the keys; Up, Down, Enter, Escape), Words that are not Fugue's (a style file's text is plain text).
 - Not checked by a person: a real pointer and keyboard, right to left by eye.
 

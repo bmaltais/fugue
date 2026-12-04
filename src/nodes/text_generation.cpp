@@ -141,12 +141,19 @@ QString blendSystem(const Values &inputs) {
     return styleUseOf(inputs.value(QStringLiteral("use")).text()) == StyleUse::Edit ? kBlendEdit : kBlendNew;
 }
 
+// The node's boxes, from the library when only the style is named.
+StyleTexts blendTexts(const Values &inputs) {
+    const auto text = [&inputs](const char *name) { return inputs.value(QLatin1String(name)).text(); };
+    return resolvedStyle(text("style"), styleUseOf(text("use")), {text("description"), text("keep"), text("negative")});
+}
+
 // The idea and the style under their own names, an empty one left out.
 QString blendRequest(const Values &inputs) {
     const auto text = [&inputs](const char *name) { return inputs.value(QLatin1String(name)).text().trimmed(); };
     const bool edit = styleUseOf(text("use")) == StyleUse::Edit;
     const QString prompt = text("prompt");
-    QString description = text("description");
+    const StyleTexts boxes = blendTexts(inputs);
+    QString description = boxes.description.trimmed();
     const bool placed = description.contains(QLatin1String("{prompt}"));
     if (placed) // the idea sits in the style's own sentence
         description = composeStyled({prompt, description, {}, StyleUse::NewPicture});
@@ -157,7 +164,7 @@ QString blendRequest(const Values &inputs) {
     };
     if (edit) {
         add("Style instruction", description);
-        add("Keep", text("keep"));
+        add("Keep", boxes.keep.trimmed());
         add("Further wishes", placed ? QString() : prompt);
     } else {
         add("Idea", placed && !description.isEmpty() ? QString() : prompt);
@@ -205,7 +212,7 @@ public:
     // part of the key: editing a template (or the person's file replacing one) is a new result.
     QString keyExtra(const Values &inputs) const override {
         if (m_mode == TextMode::Blend)
-            return hashOf(blendSystem(inputs));
+            return hashOf(blendSystem(inputs) + libraryKey(inputs));
         if (!m_templated)
             return {};
         const QString style = inputs.value(QStringLiteral("style")).text();
@@ -225,6 +232,11 @@ public:
     }
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        if (m_mode == TextMode::Blend && context.input(QStringLiteral("prompt")).text().trimmed().isEmpty()
+            && blendTexts(context.inputs).description.trimmed().isEmpty())
+            return makeError(QStringLiteral("node_failed"),
+                             QStringLiteral("Style Blend has nothing to work on: Prompt and Description are both empty."),
+                             QStringLiteral("Type a prompt, or pick a style."));
         JobRequest request;
         request.capability = kTextGenerate;
         request.model = selection.model.handle;
@@ -319,7 +331,7 @@ public:
                       {QStringLiteral("seed"), seed.isDouble() ? Value(seed) : context.input(QStringLiteral("seed"))},
                       {QStringLiteral("model"), Value(model.isEmpty() ? selection.model.handle : model)}};
         if (m_mode == TextMode::Blend)
-            values.insert(QStringLiteral("negative"), Value(context.input(QStringLiteral("negative")).text()));
+            values.insert(QStringLiteral("negative"), Value(blendTexts(context.inputs).negative));
         return values;
     }
 

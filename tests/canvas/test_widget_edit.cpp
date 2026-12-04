@@ -15,6 +15,7 @@
 #include <QUndoStack>
 
 #include "canvas/canvas_model.h"
+#include "canvas/group_edit.h"
 #include "canvas/widget_edit.h"
 #include "engine/document.h"
 #include "engine/file_hashes.h"
@@ -225,6 +226,17 @@ private slots:
         QCOMPARE(f.steps(), steps);
         QCOMPARE(said.size(), 1);
         QVERIFY2(said.at(0).at(0).toString().contains("Description"), qPrintable(said.at(0).at(0).toString()));
+
+        // Inside the group, a Description its card gives would not take the text either: refused too.
+        f.canvas.setDocument(document(R"({"fugue": 1,
+          "groups": {"local/half": {"version": "1.0.0", "name": "Half", "inputs": [{"name": "look", "targets": ["s.description"]}],
+            "outputs": [{"name": "text", "from": "s.text"}],
+            "nodes": {"s": {"type": "fugue/style", "version": "1.0.0", "inputs": {}}}}},
+          "graph": {"nodes": {"i": {"type": "local/half", "version": "1.0.0", "inputs": {"look": "Set outside."}}}}})"));
+        QVERIFY(f.canvas.groups()->enterGroup("i"));
+        QVERIFY(!f.edits.pickStyle("s", "style", "mine-b"));
+        QCOMPARE(said.size(), 2);
+        QVERIFY2(said.at(1).at(0).toString().contains("card of this group"), qPrintable(said.at(1).at(0).toString()));
     }
 
     // The library is read when the picker opens, not each time a card names its style.
