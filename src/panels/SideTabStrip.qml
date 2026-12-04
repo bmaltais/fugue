@@ -3,7 +3,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
 import Fugue
-import "../menu"
 
 // The left bar (docs/ui-ergonomics.md, 2026-12-01; #159 for its first form; ComfyUI's sidebar rail, VS Code's Activity Bar, Blender's
 // workspace tabs): one icon over a short word per row of the side panels table (App.sidePanels.panels), in groups with a line between
