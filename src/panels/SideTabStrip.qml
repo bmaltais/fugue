@@ -298,6 +298,7 @@ Rectangle {
             x: strip.rightToLeft ? inset : corner.width - inset - width
             y: corner.height - inset - height
             preferredRendererType: Shape.CurveRenderer
+            opacity: strip.topRows[strip.cornerIndex]?.dim === true ? 0.65 : 1 // as the row's glyph
             // The right angle sits in the mark's end bottom corner.
             ShapePath {
                 strokeColor: "transparent"
