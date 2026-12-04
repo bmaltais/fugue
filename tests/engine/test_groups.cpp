@@ -11,6 +11,7 @@
 #include <QtTest>
 
 #include "engine/compiler.h"
+#include "engine/control_panel.h"
 #include "engine/document.h"
 #include "engine/groups.h"
 #include "engine/registry.h"
@@ -58,6 +59,20 @@ Document document(const QByteArray &text) {
         qFatal("bad test document: %s", qPrintable(dump(doc.errors())));
     return *doc;
 }
+
+// The items of the layout's control panels, "node type input" each ('-' for a result).
+QStringList shown(const QJsonObject &layout) {
+    QStringList items;
+    for (const QJsonValue &value : layout.value("panels").toArray()) {
+        const std::optional<Panel> panel = Panel::fromJson(value.toObject());
+        for (const PanelSection &section : panel->sections)
+            for (const PanelItem &item : section.items)
+                items << item.node + ' ' + item.type + ' ' + item.input.value_or(QStringLiteral("-"));
+    }
+    return items;
+}
+
+QJsonArray array(const QString &text) { return json("{'a': " + text.toUtf8() + "}").value("a").toArray(); }
 
 // prompt -> gen -> save, and a second generate fed by the same prompt.
 const char *graph =
@@ -286,6 +301,108 @@ private slots:
         // A text input cannot join a number input.
         const Result<Document> wrong = exposeInput(one, made->group, {"gen2", "negative"}, r, "seed");
         QCOMPARE(wrong.error().code, QStringLiteral("type_mismatch"));
+    }
+
+    // Control panels (4.5.2). Make group leaves a panel on its level: an item on an input the group exposes shows the instance's
+    // input, any other of a node that went inside is kept as it was. Ungroup takes the item back.
+    void makeGroupAndUngroupCarryAPanelsItems() {
+        const Registry r = registry();
+        Document doc = document(graph);
+        const auto item = [&doc](const QString &node, const QString &input) {
+            PanelItem added;
+            added.node = node;
+            added.type = doc.graph.nodes.value(node).type;
+            if (!input.isEmpty())
+                added.input = input;
+            return added;
+        };
+        Panel panel;
+        panel.sections = {PanelSection{}};
+        panel.sections[0].items = {item("gen", "prompt"), item("gen", "seed"), item("gen", ""), item("prompt", "text")};
+        appendPanel(doc.layout, panel);
+
+        const Result<GroupMade> made = makeGroup(doc, {"gen"}, r);
+        QVERIFY(made.ok());
+        // gen.prompt was fed from outside, so it is on the face (one input with gen.negative, same source); seed was not.
+        QCOMPARE(shown(made->document.layout), (QStringList{made->instance + " local/group negative", "gen fugue/generate seed",
+                                                            "gen fugue/generate -", "prompt fugue/text text"}));
+        const Result<Ungrouped> back = ungroup(made->document, made->instance);
+        QVERIFY(back.ok());
+        // Back on the first input that face input drove.
+        QCOMPARE(shown(back->document.layout),
+                 (QStringList{"gen fugue/generate negative", "gen fugue/generate seed", "gen fugue/generate -", "prompt fugue/text text"}));
+    }
+
+    // Ungroup brings out the panels kept inside the group, as it does Frames: on the nodes' new ids, moved to where the instance
+    // was, under an id the level has not got. An item on the instance's exposed input goes to the node inside.
+    void ungroupBringsThePanelsOut() {
+        const Registry r = registry();
+        Result<GroupMade> made = makeGroup(document(graph), {"gen"}, r);
+        QVERIFY(made.ok());
+        Document doc = made->document;
+        // A node on the level takes the inner id, so the inner node comes out under another.
+        doc.graph.nodes.insert("gen", doc.graph.nodes.value("prompt"));
+        const auto panels = [](const QString &node, const QString &type, const QString &input) {
+            return array(QStringLiteral("[{'id':'p1','title':'T','pos':[10,20],'mine':1,'sections':[{'items':[{'node':'%1',"
+                                        "'type':'%2','input':'%3'}]}]}]")
+                             .arg(node, type, input));
+        };
+        doc.layout.insert("panels", panels(made->instance, made->group, "negative"));
+        doc.layout.insert("nodes", QJsonObject{{made->instance, QJsonObject{{"pos", QJsonArray{100, 200}}}}});
+        QJsonObject groups = doc.layout.value("groups").toObject();
+        QJsonObject inner = groups.value(made->group).toObject();
+        inner.insert("panels", panels("gen", "fugue/generate", "seed"));
+        groups.insert(made->group, inner);
+        doc.layout.insert("groups", groups);
+
+        const Result<Ungrouped> back = ungroup(doc, made->instance);
+        QVERIFY(back.ok());
+        const QString gen = back->ids.value("gen");
+        QVERIFY(gen != "gen");
+        QCOMPARE(shown(back->document.layout), (QStringList{gen + " fugue/generate negative", gen + " fugue/generate seed"}));
+        const QJsonObject out = back->document.layout.value("panels").toArray().at(1).toObject();
+        QCOMPARE(out.value("id").toString(), QStringLiteral("p2"));
+        QCOMPARE(out.value("pos").toArray(), (QJsonArray{110, 220}));
+        QCOMPARE(out.value("mine").toInt(), 1);
+    }
+
+    // What changes the type or an input name of an instance changes it in the panels that show it, at every level.
+    void panelsFollowARenamedGroupAndItsRenamedInput() {
+        const Registry r = registry();
+        Result<GroupMade> made = makeGroup(document(graph), {"gen"}, r);
+        QVERIFY(made.ok());
+        // A second instance inside another group, with a panel on that level too.
+        Result<GroupMade> holder = makeGroup(made->document, {"save2"}, r);
+        QVERIFY(holder.ok());
+        Document doc = holder->document;
+        doc.groups[holder->group].nodes.insert("copy", Node{made->group, Version{1, 0, 0}, {}, {}, {}, {}, {}});
+        Panel panel;
+        panel.sections = {PanelSection{}};
+        PanelItem item;
+        item.node = made->instance;
+        item.type = made->group;
+        item.input = "negative";
+        panel.sections[0].items = {item};
+        appendPanel(doc.layout, panel);
+        QJsonObject groups = doc.layout.value("groups").toObject();
+        QJsonObject inner = groups.value(holder->group).toObject();
+        panel.sections[0].items[0].node = "copy";
+        appendPanel(inner, panel);
+        groups.insert(holder->group, inner);
+        doc.layout.insert("groups", groups);
+        const auto held = [&holder](const Document &of) {
+            return shown(of.layout) + shown(of.layout.value("groups").toObject().value(holder->group).toObject());
+        };
+
+        const Result<Document> renamed = editExposedInput(doc, made->group, "negative", {"words", {}, {}, {}, {}, {}, {}}, r);
+        QVERIFY(renamed.ok());
+        doc = *renamed;
+        QCOMPARE(held(doc), (QStringList{made->instance + " local/group words", "copy local/group words"}));
+        doc = *renameGroup(doc, made->group, "Painter", r);
+        QCOMPARE(held(doc), (QStringList{made->instance + " local/painter words", "copy local/painter words"}));
+        const Result<GroupMade> alone = makeUnique(doc, made->instance, r);
+        QVERIFY(alone.ok());
+        QCOMPARE(held(alone->document), (QStringList{made->instance + ' ' + alone->group + " words", "copy local/painter words"}));
     }
 
     void faceEditsReachEveryInstance() {

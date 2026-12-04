@@ -118,6 +118,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 Control panels through copy and groups (slice 4; no new control; decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: none new. Copy, Cut, Paste, Clone, Make group, Ungroup, Make unique and the renames act on panels (spec 4.5.2).
+- Old: a copy left panels behind, Ungroup dropped the ones inside a group, and a renamed group's items said the node was of another type.
+- New: a panel goes where all the nodes it shows go; a group edit moves or retargets items and never removes one.
+- Why: a panel is built by hand, and a command about nodes must not lose it or leave it showing nothing without a reason.
+- Rules met: Destructive (nothing is removed; each is one undo step), Learned place (copy takes a panel as it takes a Frame).
+- Taken without the owner (each to confirm): Alt+drag clones no panel, since the copy would lie hidden under the original (medium); Cut leaves the original panel, its items broken until pasted nodes get panels of their own (medium); two inner inputs on one face input give two items of that instance input (medium); a result item is not moved to or from a group's face (medium).
+
 ### 2026-12-04 Control panel colors (slice 4; owner asked for coloured panels and sections; the details decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: `src/menu/menus.cpp` (`controlPanel`), `ContextMenu.qml` (`openPanel`), `menu_commands.cpp` (`applyLayoutColor`), `LayoutColorPicker.qml`, `ControlPanel.qml`.

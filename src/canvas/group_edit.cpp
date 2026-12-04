@@ -202,12 +202,23 @@ QString GroupEdit::makeGroup(bool leaveSinks) {
         }
         level.groups[outer].inputs = face.inputs;
         level.groups[outer].outputs = face.outputs;
+        repointPanelsToFace(level, made->instance); // the inputs just exposed
     }
     setProblem({});
     sayThawed(int(made->thawed.size()));
     m_canvas->commit(level, tr("Make group"));
     m_canvas->select({made->instance}, QStringLiteral("replace"));
     return made->instance;
+}
+
+// A level inside a group has its own layout alone; Ungroup and Make unique read the inner layout of the groups on it too, or its
+// positions, Frames and control panels would be lost. The commit keeps only what the workflow does not have (merged()).
+Document GroupEdit::levelWithGroupLayouts() const {
+    Document level = m_canvas->scopeDocument();
+    if (m_canvas->inGroup())
+        if (const QJsonValue layouts = m_canvas->document().layout.value("groups"); layouts.isObject())
+            level.layout.insert("groups", layouts);
+    return level;
 }
 
 QStringList GroupEdit::ungroupSelection() {
@@ -217,7 +228,7 @@ QStringList GroupEdit::ungroupSelection() {
             instances << id;
     if (instances.isEmpty())
         return {};
-    Document level = m_canvas->scopeDocument();
+    Document level = levelWithGroupLayouts();
     const QString outer = m_canvas->scopeGroup();
     QStringList added, groups;
     for (const QString &id : instances) {
@@ -273,7 +284,7 @@ QString GroupEdit::makeUnique() {
     const QStringList ids = m_canvas->selectedIds();
     if (ids.size() != 1 || !m_canvas->isGroup(ids.first()))
         return {};
-    const Result<GroupMade> made = fugue::makeUnique(m_canvas->scopeDocument(), ids.first(), registryOr(m_registry));
+    const Result<GroupMade> made = fugue::makeUnique(levelWithGroupLayouts(), ids.first(), registryOr(m_registry));
     if (!made) {
         setProblem(problemText(made.error()));
         return {};

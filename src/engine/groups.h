@@ -67,8 +67,12 @@ struct GroupMade {
 // and those links read from the instance. A list input fed from outside becomes an exposed list
 // input; one fed from both sides cannot be split (group_invalid). Inner positions and reroute
 // points move into layout.groups.<id>, relative to the group's top left; the nodes leave their
-// Frames.
+// Frames. Control panels stay on the level.
 Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, const Registry &registry);
+// Make group's part for the control panels of the level (4.5.2), which stay on it: an item on an input that went inside and that
+// the group of `instance` exposes now shows the instance's input. makeGroup does it; a caller that exposes more calls it again.
+// Other items of nodes that went inside are left as they are, broken.
+void repointPanelsToFace(Document &level, const QString &instance);
 
 struct Ungrouped {
     Document document;
@@ -80,7 +84,8 @@ struct Ungrouped {
 // the level has none of them, with their links and values. Each exposed input's value on the
 // instance (else the group's default) goes to every input it drives; links from the instance's
 // outputs come from the inner node instead. A muted instance's nodes come back muted. The
-// definition is dropped when nothing else uses it.
+// definition is dropped when nothing else uses it. The control panels inside come out with the nodes, and an item on an exposed
+// input of the instance goes to the first inner input it drove.
 Result<Ungrouped> ungroup(const Document &document, const QString &instance);
 
 // Make unique (5.3): the instance gets a copy of its definition under a new id

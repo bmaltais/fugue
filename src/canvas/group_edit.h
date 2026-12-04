@@ -177,6 +177,8 @@ private:
     QString libraryPath() const;
     // The sinks among the selected nodes, for the question Make group asks first.
     QStringList selectedSinks() const;
+    // The level shown, with the inner layout of every group (layout.groups), which a level inside a group does not hold.
+    fugue::Document levelWithGroupLayouts() const;
     // A change of the group shown's face, committed as one step named `text`, or refused.
     bool applyFaceEdit(const std::function<fugue::Result<fugue::Document>(const fugue::Document &, const QString &)> &edit,
                        const QString &text);

@@ -1,6 +1,7 @@
 #include "engine/group_library.h"
 
 #include "engine/atomic_file.h"
+#include "engine/control_panel.h"
 #include "engine/groups.h"
 #include "engine/ids.h"
 #include "engine/json.h"
@@ -356,9 +357,11 @@ Document updateGroup(const Document &workflow, const Document &library, const QS
         for (Node &node : definition.nodes)
             node.type = renamed.value(node.type, node.type);
         doc.groups.insert(key, definition);
-        if (theirLayouts.contains(id))
-            layouts.insert(key, theirLayouts.value(id));
-        else if (id == group)
+        if (theirLayouts.contains(id)) {
+            QJsonObject layout = theirLayouts.value(id).toObject();
+            retypePanelItems(layout, renamed);
+            layouts.insert(key, layout);
+        } else if (id == group)
             layouts.remove(key);
     }
     if (layouts.isEmpty())

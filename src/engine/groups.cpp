@@ -1,6 +1,7 @@
 #include "engine/groups.h"
 
 #include "engine/compiler.h"
+#include "engine/control_panel.h"
 #include "engine/ids.h"
 #include "engine/links.h"
 #include "engine/picture_identity.h"
@@ -279,18 +280,27 @@ void renameInstanceInputs(Document &document, const QString &group, const QStrin
                 if (instances.contains(target.node) && target.port == from)
                     target.port = to;
     }
+    // The link keys and the control panels' items of a level name the input too.
+    const auto follow = [&](QJsonObject &level, const Nodes &nodes) {
+        const QSet<QString> instances = instancesIn(nodes, group);
+        if (level.contains("links"))
+            level.insert("links", renamedLinkKeys(level.value("links").toObject(), instances, from, to));
+        editPanelItems(level, [&](PanelItem &item) {
+            if (!instances.contains(item.node) || item.type != group || item.input != from)
+                return false;
+            item.input = to;
+            return true;
+        });
+    };
     QJsonObject layout = document.layout;
-    if (layout.contains("links"))
-        layout.insert("links", renamedLinkKeys(layout.value("links").toObject(),
-                                               instancesIn(document.graph.nodes, group), from, to));
+    follow(layout, document.graph.nodes);
     QJsonObject groupLayouts = layout.value("groups").toObject();
     for (auto it = groupLayouts.begin(); it != groupLayouts.end(); ++it) {
         const GroupDefinition *definition = document.group(it.key());
-        QJsonObject inner = it.value().toObject();
-        if (!definition || !inner.contains("links"))
+        if (!definition)
             continue;
-        inner.insert("links", renamedLinkKeys(inner.value("links").toObject(), instancesIn(definition->nodes, group),
-                                              from, to));
+        QJsonObject inner = it.value().toObject();
+        follow(inner, definition->nodes);
         it.value() = inner;
     }
     if (!groupLayouts.isEmpty())
@@ -298,8 +308,6 @@ void renameInstanceInputs(Document &document, const QString &group, const QStrin
     document.layout = layout;
 }
 
-// Drops instance values of these exposed inputs and links from these exposed outputs, on
-// every instance of the group.
 // Drops instance values of these exposed inputs and links from these exposed outputs, on
 // every instance of the group; and an outer group's face that led to them (B exposing the
 // instance's port a1.x) loses that target or output, which cascades outwards.
@@ -600,8 +608,31 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
     setGroupLayout(doc, groupId, inner);
     if (!doc.layout.isEmpty())
         doc.present.layout = true;
+    repointPanelsToFace(doc, instanceId);
 
     return GroupMade{doc, instanceId, groupId, thawed};
+}
+
+void repointPanelsToFace(Document &level, const QString &instanceId) {
+    const Node instance = level.graph.nodes.value(instanceId);
+    const GroupDefinition *group = level.group(instance.type);
+    if (!group)
+        return;
+    editPanelItems(level.layout, [&](PanelItem &item) {
+        const auto inner = group->nodes.constFind(item.node);
+        if (!item.input || level.graph.nodes.contains(item.node) || inner == group->nodes.cend() || inner->type != item.type)
+            return false;
+        const PortRef target{item.node, *item.input};
+        for (const GroupInput &exposed : group->inputs) {
+            if (!exposed.targets.contains(target))
+                continue;
+            item.node = instanceId;
+            item.type = instance.type;
+            item.input = exposed.name;
+            return true;
+        }
+        return false;
+    });
 }
 
 Result<Ungrouped> ungroup(const Document &document, const QString &instanceId) {
@@ -713,6 +744,39 @@ Result<Ungrouped> ungroup(const Document &document, const QString &instanceId) {
         setOrRemove(layout, QStringLiteral("links"), links);
     }
     leaveFrames(layout, {instanceId});
+    // A control panel's item on an exposed input of the instance goes to the first inner input it drove (4.5.2).
+    editPanelItems(layout, [&](PanelItem &item) {
+        if (!item.input || item.node != instanceId || item.type != instance.type)
+            return false;
+        for (const GroupInput &exposed : group.inputs) {
+            if (exposed.name != *item.input)
+                continue;
+            for (const PortRef &target : exposed.targets) {
+                if (!ids.contains(target.node))
+                    continue;
+                item.node = ids.value(target.node);
+                item.type = group.nodes.value(target.node).type;
+                item.input = target.port;
+                return true;
+            }
+        }
+        return false;
+    });
+    // The control panels inside come out as the Frames do, on the inner nodes' new ids.
+    for (const QJsonValue &value : inner.value("panels").toArray()) {
+        std::optional<Panel> panel = Panel::fromJson(value.toObject());
+        if (!panel) { // no id: nothing here can read it, so it comes out as it is
+            QJsonArray panels = layout.value("panels").toArray();
+            panels.append(value);
+            layout.insert("panels", panels);
+            continue;
+        }
+        for (PanelSection &section : panel->sections)
+            for (PanelItem &item : section.items)
+                item.node = ids.value(item.node, item.node);
+        panel->pos += base;
+        appendPanel(layout, *panel);
+    }
     const QJsonArray innerFrames = inner.value("frames").toArray();
     if (!innerFrames.isEmpty()) {
         QJsonArray frames = layout.value("frames").toArray();
@@ -757,6 +821,12 @@ Result<GroupMade> makeUnique(const Document &document, const QString &instanceId
     const QJsonObject inner = groupLayout(doc, from);
     if (!inner.isEmpty())
         setGroupLayout(doc, id, inner);
+    editPanelItems(doc.layout, [&](PanelItem &item) {
+        if (item.node != instanceId || item.type != from)
+            return false;
+        item.type = id;
+        return true;
+    });
     return GroupMade{doc, instanceId, id};
 }
 
@@ -1010,6 +1080,15 @@ Document renameGroupId(const Document &document, const QString &from, const QStr
     setGroupLayout(doc, from, {});
     if (!inner.isEmpty())
         setGroupLayout(doc, to, inner);
+    // A control panel's items name the type of the node they show: at every level.
+    const QHash<QString, QString> renamed{{from, to}};
+    retypePanelItems(doc.layout, renamed);
+    const QStringList levels = doc.layout.value("groups").toObject().keys();
+    for (const QString &level : levels) {
+        QJsonObject layout = groupLayout(doc, level);
+        retypePanelItems(layout, renamed);
+        setGroupLayout(doc, level, layout);
+    }
     return doc;
 }
 

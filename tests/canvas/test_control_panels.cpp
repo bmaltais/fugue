@@ -314,6 +314,63 @@ private slots:
         QCOMPARE(again.panels().first().toMap().value("id").toString(), QString("p1"));
     }
 
+    // Make group and Ungroup are one undo step each, panels and all.
+    void groupingAndUngroupingUndoThePanelsInOneStep() {
+        Fixture f;
+        const QString id = f.canvas.addPanelWith(40, 600, "a", "text");
+        const QJsonArray before = panelsOf(f.canvas.document());
+        f.canvas.select({"a"});
+        const int steps = f.steps();
+        const QString instance = f.canvas.groups()->makeGroup(false);
+        QCOMPARE(f.steps(), steps + 1);
+        // `text` was not on the face: the item is kept, broken.
+        QCOMPARE(f.items(id, 0).value(0).toMap().value("status").toString(), QString("node_missing"));
+        QCOMPARE(panelsOf(f.canvas.document()), before);
+
+        // A panel made inside comes out with the nodes.
+        QVERIFY(f.canvas.groups()->enterGroup(instance));
+        const QString inside = f.canvas.addPanelWith(10, 10, "a", "text");
+        QVERIFY(!inside.isEmpty());
+        QVERIFY(f.canvas.groups()->leaveGroup());
+        const QJsonArray grouped = panelsOf(f.canvas.document());
+        f.canvas.select({instance});
+        const int again = f.steps();
+        QCOMPARE(f.canvas.groups()->ungroupSelection().size(), 1);
+        QCOMPARE(f.steps(), again + 1);
+        QCOMPARE(f.canvas.panels().size(), 3); // p1, ours, and the one from inside under another id
+        for (const QString &panel : {id, f.canvas.panels().last().toMap().value("id").toString()})
+            QCOMPARE(f.items(panel, 0).value(0).toMap().value("status").toString(), QString("ok"));
+        f.canvas.undo();
+        QCOMPARE(panelsOf(f.canvas.document()), grouped);
+        QCOMPARE(f.canvas.document().layout.value("groups").toObject().size(), 1);
+    }
+
+    // Ungroup and Make unique inside a group keep what the inner group's layout holds: the level shown does not carry it itself.
+    void ungroupingInsideAGroupKeepsTheInnerPanels() {
+        Fixture f;
+        f.canvas.select({"a"});
+        const QString inner = f.canvas.groups()->makeGroup(false);
+        QVERIFY(f.canvas.groups()->enterGroup(inner));
+        QVERIFY(!f.canvas.addPanelWith(10, 10, "a", "text").isEmpty());
+        QVERIFY(f.canvas.groups()->leaveGroup());
+        f.canvas.select({inner});
+        const QString outer = f.canvas.groups()->makeGroup(false);
+        QVERIFY(f.canvas.groups()->enterGroup(outer));
+        QVERIFY(f.canvas.panels().isEmpty());
+
+        f.canvas.select({inner});
+        const int steps = f.steps();
+        QVERIFY(!f.canvas.groups()->makeUnique().isEmpty());
+        f.canvas.select({inner});
+        QCOMPARE(f.canvas.groups()->ungroupSelection().size(), 1);
+        QCOMPARE(f.steps(), steps + 2);
+        QCOMPARE(f.canvas.panels().size(), 1);
+        QCOMPARE(f.items(f.canvas.panels().first().toMap().value("id").toString(), 0).value(0).toMap().value("status").toString(),
+                 QString("ok"));
+        f.canvas.undo();
+        QVERIFY(f.canvas.panels().isEmpty());
+    }
+
     // A panel with no section could take no item.
     void theLastSectionStays() {
         Fixture f;

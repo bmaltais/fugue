@@ -1153,6 +1153,14 @@ more, or when the one has a title.
 - **Copy, cut, paste and clone** take a panel along when it has an item and every item's node is among the nodes copied, as a Frame
   with its nodes. The copy has a new id, names the new nodes, and lies as far from them as the original. A panel that shows anything
   else stays behind, and so does every panel in an Alt+drag clone, where the copy would be hidden under the original.
+- **Groups** (5.2). A panel belongs to a level: the graph's, or a group's inside (`layout.groups.<id>.panels`), and none is ever
+  removed by a group edit.
+  - **Make group** leaves the panels on their level. An item on an input that went inside and that the new instance exposes shows the
+    instance's input. Any other item of a node that went inside is kept, broken; Ungroup or Undo makes it whole.
+  - **Ungroup** brings out the panels kept inside the group, as its Frames: moved to the instance's place, on the nodes' ids on the
+    level, under a new panel id if theirs is taken. An item on an exposed input of the instance shows the inner input; one that drove
+    several, the first. An item on the instance's result is kept, broken.
+  - **Renaming a group, Make unique and renaming an exposed input** change the items that show the instance with it.
 - Every change (add, rename, move, delete, color; add, rename, delete a section; add, remove an item) is one undo step.
 
 ## 5. Groups
