@@ -49,7 +49,8 @@ curl -fsSL https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh | ba
 
 It checks your system, picks the packages (adding the CUDA helper on an x86_64 NVIDIA machine), verifies them against the
 release's `SHA256SUMS` and installs them with `sudo pacman -U`, so it asks for your password. Read it first at
-[install.sh](install.sh).
+[install.sh](install.sh). It starts the downloaded program before that: if it does not run against your system's
+libraries, nothing is installed and `--appimage` (below) is the way in.
 
 On another Linux (Ubuntu, Fedora, Debian and others, x86_64, glibc 2.35 or newer), the same command installs the
 AppImage to `~/.local/bin/fugue`, with a launcher entry and the file types, plus the generation helper for your GPU

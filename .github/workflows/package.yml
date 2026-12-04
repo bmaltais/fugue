@@ -6,6 +6,10 @@ name: Package
 # the package and its checksum, and by hand. Not on pull requests: it is slow. Tests are test.yml's job,
 # so makepkg skips them here (and does not compile them).
 #
+# Both packages are built against Omarchy's stable mirrors, not the newest Arch: a program built against a newer libvips than a
+# system's mirror offers does not start there (#931). A newer library (Omarchy edge, Arch) runs what was built on an older one.
+# test.yml keeps testing against the newest packages.
+#
 # One more job runs on an arm runner: the aarch64 package (`package-aarch64`, built in an Arch Linux ARM container like test.yml's
 # test-aarch64; its file name carries the arch, fugue-*-aarch64.pkg.tar.zst, so it cannot collide with the x86 one).
 # The release gets both packages and a checksum file for each; release-sums.yml writes the one SHA256SUMS from them and every
@@ -83,8 +87,11 @@ jobs:
       - name: Point ccache at the cached folder
         run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
 
-      - name: Install git for the checkout
-        run: pacman -Syu --noconfirm --needed git
+      - name: Use Omarchy's stable mirror, and install git for the checkout
+        # -Syyuu moves the image's newer packages back to the mirror's versions, so nothing is built against what a user cannot have.
+        run: |
+          echo 'Server = https://stable-mirror.omarchy.org/$repo/os/$arch' > /etc/pacman.d/mirrorlist
+          pacman -Syyuu --noconfirm --needed git
 
       - uses: actions/checkout@v7
         with:
@@ -145,6 +152,9 @@ jobs:
           ls -l
           sha256sum -- *.pkg.tar.zst | tee SHA256SUMS
           for pkg in *.pkg.tar.zst; do pacman -Qip "$pkg" | grep -E '^(Name|Version|Depends On|Optional Deps)'; done
+          pacman -Q libvips qt6-base qt6-declarative glibc
+          bsdtar -xOf fugue-[0-9]*-x86_64.pkg.tar.zst .PKGINFO | grep '^depend = libvips>=' ||
+            { echo "::error::the package does not say which libvips it needs"; exit 1; }
           pacman -Qlp -- *.pkg.tar.zst | grep -E 'bin/fugue|applications/fugue.desktop|icons/.*fugue|fugue-helper' | head
           # The Vulkan helper has image.reconstruct (the 3D View): built with ONNX Runtime's headers, it names the function it opens the library by.
           bsdtar -xOf fugue-[0-9]*-x86_64.pkg.tar.zst usr/lib/fugue/fugue-helper-vulkan >"$RUNNER_TEMP/helper" # a file: grep -q on a pipe would fail it under pipefail
@@ -204,7 +214,9 @@ jobs:
             export FUGUE_SKIP_CUDA=1
             sed -i "s/^CheckSpace/#CheckSpace/; s/^\[options\]/[options]\nDisableSandbox/" /etc/pacman.conf
             pacman-key --init && pacman-key --populate archlinuxarm
-            pacman -Syu --noconfirm --needed git
+            # The stable mirror Omarchy keeps of Arch Linux ARM; newer packages of the image go back to the versions there (#931).
+            echo "Server = https://arm-stable-mirror.omarchy.org/\$arch/\$repo" > /etc/pacman.d/mirrorlist
+            pacman -Syyuu --noconfirm --needed git
             source packaging/PKGBUILD
             deps=("${depends[@]}" "${makedepends[@]}")
             pacman -S --noconfirm --needed base-devel ccache sudo "${deps[@]%%[<>=]*}"
