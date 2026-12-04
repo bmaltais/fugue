@@ -55,7 +55,10 @@ Item {
             Accessible.name: step.direction < 0 ? qsTr("Lower %1 by 1").arg(step.host.port.label)
                                                 : qsTr("Raise %1 by 1").arg(step.host.port.label)
             Accessible.onPressAction: step.press()
-            onPressed: step.host.giveFocusBack()
+            onPressed: {
+                step.host.keyHome = null
+                step.host.giveFocusBack()
+            }
             onClicked: step.press()
         }
         function press() {

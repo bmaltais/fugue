@@ -217,6 +217,7 @@ void CanvasModel::refreshNodeTypes() {
         emitNodeChanged(r, {});
     }
     relink(all);
+    emit panelsChanged(); // an item's input may have come or gone with its type
     m_search->refresh();
 }
 
@@ -260,6 +261,7 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     }
     const Nodes oldNodes = m_document.graph.nodes;
     const QJsonObject oldLayout = m_document.layout;
+    const QVariantList oldPanels = panels(); // with what each item resolves to, which an edit of a node changes too
     const QJsonObject oldEntries = oldLayout.value("nodes").toObject();
     const QJsonObject newEntries = doc.layout.value("nodes").toObject();
     QSet<QString> affected, moved;
@@ -423,6 +425,8 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
         emit framesChanged();
         checkNoteSelection();
     }
+    if (panels() != oldPanels)
+        emit panelsChanged();
     if (selectAdded && !added.isEmpty())
         select(added, QStringLiteral("replace"));
     else if (selectionLost)
@@ -1059,7 +1063,15 @@ Document CanvasModel::copyOf(const QStringList &ids) const {
     }
     if (!copiedFrames.isEmpty())
         copy.layout.insert("frames", copiedFrames);
-    const QJsonObject groupLayouts = all.layout.value("groups").toObject();
+    // So does a control panel that shows these nodes and no other (4.5.2).
+    QJsonArray copiedPanels;
+    for (const QJsonValue &value : all.layout.value("panels").toArray())
+        if (const std::optional<Panel> panel = Panel::fromJson(value.toObject()); panel && panel->showsOnly(inCopy))
+            copiedPanels.append(value);
+    if (!copiedPanels.isEmpty())
+        copy.layout.insert("panels", copiedPanels);
+    // The whole workflow's: a level inside a group does not hold the inner layout of the groups it uses.
+    const QJsonObject groupLayouts = document().layout.value("groups").toObject();
     QJsonObject copiedGroups;
     for (const QString &id : copy.groups.keys())
         if (groupLayouts.contains(id))
@@ -1116,8 +1128,12 @@ void CanvasModel::beginCloneMove(const QString &node) {
     m_cloneOpen = true;
     const QScopedValueRollback<bool> own(m_gestureEditing, true);
     QHash<QString, QString> copies;
+    // Frames and control panels are added at the end: the ones past these counts are the copy's.
+    const qsizetype frames = m_document.layout.value("frames").toArray().size();
+    const qsizetype panels = m_document.layout.value("panels").toArray().size();
     insertCopy(copyOf(ids), boundsOf(ids).topLeft(), false, tr("Clone"), &copies);
     beginMove(copies.value(node));
+    carryAdded(frames, panels);
 }
 
 QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool connected, const QString &text,
@@ -1225,8 +1241,11 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
             inner.type = typeOf(inner.type);
         document.groups.insert(id, group);
         document.present.groups = true;
-        if (copiedLayouts.contains(it.key()) && !groupLayouts.contains(id))
-            groupLayouts.insert(id, copiedLayouts.value(it.key()));
+        if (copiedLayouts.contains(it.key()) && !groupLayouts.contains(id)) {
+            QJsonObject inner = copiedLayouts.value(it.key()).toObject();
+            retypePanelItems(inner, renamed);
+            groupLayouts.insert(id, inner);
+        }
     }
     if (!groupLayouts.isEmpty())
         document.layout.insert("groups", groupLayouts);
@@ -1258,6 +1277,24 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
             frames.append(frame);
         }
         document.layout.insert("frames", frames);
+    }
+    // The copy's control panels, on its new ids, moved with its nodes. One that shows anything else (a clipboard text written by
+    // hand) is left out, as it would show whatever has that id here.
+    const QList<QString> copiedIds = copy.graph.nodes.keys();
+    const QSet<QString> copied(copiedIds.cbegin(), copiedIds.cend());
+    for (const QJsonValue &value : copy.layout.value("panels").toArray()) {
+        std::optional<Panel> panel = Panel::fromJson(value.toObject());
+        if (!panel || !panel->showsOnly(copied))
+            continue;
+        for (PanelSection &section : panel->sections)
+            for (PanelItem &item : section.items) {
+                item.node = ids.value(item.node);
+                item.type = typeOf(item.type);
+            }
+        const QPointF at = panel->pos + topLeft - corner;
+        panel->pos = QPointF(qRound64(at.x()), qRound64(at.y()));
+        panel->id.clear();
+        appendPanel(document.layout, *panel);
     }
     // The copy's reroute points, on its new ids, moved with its nodes.
     const QJsonObject copiedLinks = copy.layout.value("links").toObject();

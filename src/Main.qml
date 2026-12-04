@@ -235,6 +235,7 @@ ApplicationWindow {
                 onLinkReleased: (from, x, y) => App.canvasModel.search.openFromLink(from, x, y)
                 onContextMenuRequested: (x, y) => contextMenu.openAt(x, y, false)
                 onMenuRequested: (kind, x, y) => contextMenu.openMenu(kind, x, y)
+                onPanelMenuRequested: (panel, section, x, y, byKey) => contextMenu.openPanel(panel, section, x, y, byKey)
 
                 // Tab and Shift+A (`node.search`) open search where the pointer is; Add node
                 // in the context menu, where it was opened.

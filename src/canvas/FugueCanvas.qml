@@ -30,7 +30,7 @@ import "widgets"
 // The look is docs/canvas-look.md, from theme.look (look.h). Layers, back to front: the dot
 // grid (one shader), frames, comments, wires, the highlighted wires' casings, reroute points,
 // node shadows (one shared 9-slice texture, its own Repeater so it batches), nodes, frame
-// titles when zoomed out, the dragged link; then, in screen space, the cut handle, the
+// titles when zoomed out, control panels (ControlPanel.qml, 4.5.2), the dragged link; then, in screen space, the cut handle, the
 // marquee, the reason chip and the zoom pill. Detail follows the zoom tier (`tier`), never
 // the zoom itself, so a wheel step wakes nothing until a tier changes.
 FocusScope {
@@ -68,6 +68,8 @@ FocusScope {
     signal contextMenuRequested(real x, real y)
     // A named menu (menus.h) for the selection at a canvas point: the selection toolbar's (#74).
     signal menuRequested(string kind, real x, real y)
+    // A control panel's menu (4.5.2) at a canvas point: `section` -1 the panel's, else that section's.
+    signal panelMenuRequested(string panel, int section, real x, real y, bool byKey)
 
     property bool spaceHeld: false
     // What a press, a drag and a release mean is the gesture module's (canvas_gesture.h, model.gesture): this
@@ -110,7 +112,7 @@ FocusScope {
     }
     // Whether the canvas takes the pointer at a point where a card lies over another (the cover over the nodes).
     function covers(px, py) {
-        if (inLens(px, py))
+        if (inLens(px, py) || panelAt(px, py))
             return false
         const w = toWorld(px, py)
         if (!model.cardUnderAt(w.x, w.y))
@@ -134,7 +136,7 @@ FocusScope {
     // A text takes the plain wheel while its card is selected (as a 3D view's, #437); a viewer says itself which wheel is its
     // own. Returns whether it was taken; if not, the wheel goes on as if that thing were not there.
     function cardWheel(wheel) {
-        if (inLens(wheel.x, wheel.y))
+        if (inLens(wheel.x, wheel.y) || panelAt(wheel.x, wheel.y))
             return false
         const card = topCard(toWorld(wheel.x, wheel.y))
         if (!card)
@@ -170,6 +172,14 @@ FocusScope {
     // `wiresChanged`: the wires changed under a still pointer, so the hovered one is looked up
     // again even when its row number is the same (that row may hold another link now).
     function updateHover(px, py, wiresChanged) {
+        // Over a control panel nothing under it is pointed at (a link being dragged finds no port there either).
+        if (panelAt(px, py) && !inLens(px, py)) {
+            closeLens()
+            lensTimer.stop()
+            lensCandidate = ""
+            clearHover()
+            return
+        }
         followLens(px, py)
         const w = toWorld(px, py)
         const n = gesture === "" ? model.nodeAt(w.x, w.y) : ""
@@ -512,7 +522,7 @@ FocusScope {
     }
     // The reach of a port at a screen point in world units there, or 0 where none can be hit (the overview).
     function portTolerance(px, py) {
-        return tier > 1 && !inLens(px, py) ? 0 : Math.max(8, 10 / scaleAt(px, py))
+        return !inLens(px, py) && (tier > 1 || panelAt(px, py)) ? 0 : Math.max(8, 10 / scaleAt(px, py))
     }
 
     clip: true
@@ -521,7 +531,10 @@ FocusScope {
     // so the canvas is never mirrored (the window around it is).
     LayoutMirroring.enabled: false
     LayoutMirroring.childrenInherit: true
-    Component.onCompleted: applyView()
+    Component.onCompleted: {
+        applyView()
+        placePanels()
+    }
     Connections {
         target: canvas.model
         // A workflow put in (opened, or a tab switched to) with no saved view is fitted, as View > Fit
@@ -677,6 +690,11 @@ FocusScope {
         }
 
         function release(mouse) {
+            // A link let go over a control panel goes nowhere: the node under it is not what the person sees there.
+            if (canvas.gesture === "link" && canvas.panelAt(mouse.x, mouse.y)) {
+                canvas.model.gesture.cancel()
+                return
+            }
             canvas.model.gesture.release(Qt.point(mouse.x, mouse.y), canvas.toWorld(mouse.x, mouse.y),
                                          mouse.button, mouse.modifiers, canvas.portTolerance(mouse.x, mouse.y))
         }
@@ -746,27 +764,33 @@ FocusScope {
         function onSearchRequested(at) { canvas.searchRequested(at.x, at.y) }
         function onContextMenuRequested(at) { canvas.contextMenuRequested(at.x, at.y) }
         // A double click on a picture: the viewer of its kind, when the node has a picture to show (#62, #73).
-        function onViewerRequested(kind, node) {
-            if (kind === "text") { // a text result's excerpt: the whole result, read-only, in the text window (#715)
-                canvas.model.endMove()
-                canvas.openTextResult(node)
-                return
-            }
-            if (kind !== "compare" && kind !== "paint" && !(App.runs && App.runs.imageFile(node) !== ""))
-                return
-            canvas.model.endMove()
-            if (kind === "compare")
-                canvas.openCompare(node)
-            else if (kind === "crop")
-                canvas.openCrop(node)
-            else if (kind === "paint")
-                canvas.openPaint(node) // Paint: its layers over the input picture, or a blank canvas
-            else if (kind === "mask")
-                canvas.openMask(node) // Paint Mask: its picture is the editor's; Load Image's is the large view
-            else
-                canvas.openImage(node)
-        }
+        function onViewerRequested(kind, node) { canvas.openViewer(kind, node, null) }
     }
+
+    // The viewer of a node's result, of the kind a double-click on it opens (CanvasModel::pictureViewer, resultPreview), from the
+    // card or from a control panel. `from`: what has the keys again when the text window closes (the large views, which are
+    // popups, give them back themselves).
+    function openViewer(kind, node, from) {
+        if (["compare", "paint", "text", "media"].indexOf(kind) < 0 && !(App.runs && App.runs.imageFile(node) !== ""))
+            return
+        model.endMove()
+        if (kind === "text") // a text result's excerpt: the whole result, read-only, in the text window (#715)
+            openTextResult(node)
+        else if (kind === "media")
+            openMedia(node)
+        else if (kind === "compare")
+            openCompare(node)
+        else if (kind === "crop")
+            openCrop(node)
+        else if (kind === "paint")
+            openPaint(node) // Paint: its layers over the input picture, or a blank canvas
+        else if (kind === "mask")
+            openMask(node) // Paint Mask: its picture is the editor's; Load Image's is the large view
+        else
+            openImage(node)
+        textReturn = kind === "text" ? from : null
+    }
+    property Item textReturn: null
 
     // The large view of a Compare Images node (#62): its viewer on the full files.
     function openCompare(node) {
@@ -834,7 +858,14 @@ FocusScope {
     property var textDialog: null
     Component {
         id: textDialogComponent
-        TextDialog { onClosed: if (canvas.visible) canvas.forceActiveFocus() }
+        TextDialog {
+            onClosed: {
+                const back = canvas.textReturn
+                canvas.textReturn = null
+                if (canvas.visible)
+                    (back && back.visible ? back : canvas).forceActiveFocus()
+            }
+        }
     }
     property var mediaDialog: null
     Component {
@@ -1486,10 +1517,37 @@ FocusScope {
             }
         }
 
+        // Control panels (4.5.2): above the wires and the nodes (whose z is their stacking order), panned and zoomed with them.
+        // Each takes its own presses, hover and wheel; the one taken last is in front. A move changes places only, so the panels
+        // stay through it. An Instantiator, not a Repeater: with no panel the window has no item for them (its item budget, #5).
+        // A place per panel, keyed by its id (placePanels), so the panels there stay as they are (their keys, a field being typed
+        // into) when another comes or goes.
+        ListModel { id: panelPlaces }
+        Connections {
+            target: canvas.model.nodes
+            enabled: canvas.panelList.length > 0
+            function onDataChanged() { Qt.callLater(canvas.readPanelValues) }
+        }
+        Instantiator {
+            id: panelObjects
+            model: panelPlaces
+            delegate: ControlPanel {
+                required property int index
+                required property string key
+                parent: world
+                panel: canvas.panelList.find(entry => entry.id === key) ?? ({id: key, title: "", x: 0, y: 0, sections: []})
+                canvasView: canvas
+                values: canvas.panelValues
+                // Under a node's live frame; in the file's order, which a panel back from an undo is not made in.
+                z: canvas.frontPanel === panelId ? 500001 : 500000 + index / (panelObjects.count + 1)
+            }
+        }
+
         // The valid target under a dragged link: a 2 px accent ring outside a 2 px body gap
         // around the port's grown mark (docs/canvas-look.md 5), 14 px filled or 10 hollow.
         Rectangle {
             id: targetRing
+            z: 600000 // over the nodes and a control panel
             readonly property string shape: canvas.hoverPort.shape || "circle"
             readonly property bool round: shape === "circle" || shape === "ring"
             readonly property int mark: canvas.hoverPort.wired && shape !== "ring" && canvas.hoverPort.role !== "mask" ? 14 : 10
@@ -1518,6 +1576,7 @@ FocusScope {
         // the port under it when that can take it; dashed in the error color when it cannot.
         Shape {
             id: draggedLink
+            z: 600000
             objectName: "draggedLink"
             // The default (geometry) renderer drew this wire as only its casing after a frame
             // had been drawn with the pointer still on the start port (a degenerate curve).
@@ -1947,6 +2006,92 @@ FocusScope {
                     }
                 }
             }
+        }
+    }
+
+    // --- control panels (4.5.2) ---
+
+    // The panel taken last (drawn in front), and the title edited in place: `renamingSection` -1 is the panel's own.
+    property string frontPanel: ""
+    readonly property var panelList: model.panels
+    // Bumps, once per event loop pass, when a node's data changes: the items read their node's value again.
+    property int panelValues: 0
+    function readPanelValues() { ++panelValues }
+    function placePanels() {
+        const ids = panelList.map(entry => entry.id)
+        for (let i = panelPlaces.count - 1; i >= 0; --i)
+            if (ids.indexOf(panelPlaces.get(i).key) < 0)
+                panelPlaces.remove(i)
+        for (let i = 0; i < ids.length; ++i)
+            if (i >= panelPlaces.count || panelPlaces.get(i).key !== ids[i])
+                panelPlaces.insert(i, {key: ids[i]})
+        while (panelPlaces.count > ids.length)
+            panelPlaces.remove(panelPlaces.count - 1)
+    }
+    onPanelListChanged: placePanels()
+    property string renamingPanel: ""
+    property int renamingSection: -1
+    function panelItem(id) {
+        for (let i = 0; i < panelObjects.count; ++i) {
+            const panel = panelObjects.objectAt(i) as ControlPanel
+            if (panel && panel.panelId === id)
+                return panel
+        }
+        return null
+    }
+    // The control panel drawn on top at a canvas point, or null: the canvas's own hit tests do not look under it.
+    function panelAt(px, py) {
+        let found = null
+        for (let i = 0; i < panelObjects.count; ++i) {
+            const panel = panelObjects.objectAt(i) as ControlPanel
+            if (panel && panel.contains(panel.mapFromItem(canvas, px, py)) && (!found || panel.z >= found.z))
+                found = panel
+        }
+        return found
+    }
+    // A panel the keys go to is shown whole (as near as it fits) and at a zoom its controls are drawn at.
+    function showPanel(panel) {
+        if (tier !== 0)
+            zoomAt(width / 2, height / 2, 1 / world.scale)
+        const at = panel.mapToItem(canvas, 0, 0), w = panel.width * world.scale, h = panel.height * world.scale
+        const margin = 6 * look.unit
+        const shift = (from, size, room) => from < margin || size > room - 2 * margin ? margin - from
+                                          : from + size > room - margin ? room - margin - from - size : 0
+        const dx = shift(at.x, w, width), dy = shift(at.y, h, height)
+        if (dx !== 0 || dy !== 0)
+            panBy(dx, dy)
+    }
+    // F6 and Shift+F6: the keys to the next or the previous panel.
+    function stepPanel(step) {
+        const count = panelObjects.count
+        if (count === 0)
+            return
+        let at = -1
+        for (let i = 0; i < count; ++i)
+            if ((panelObjects.objectAt(i) as ControlPanel).holdsFocus())
+                at = i
+        const next = panelObjects.objectAt(at < 0 ? (step > 0 ? 0 : count - 1) : (at + step + count) % count) as ControlPanel
+        frontPanel = next.panelId
+        showPanel(next)
+        next.focusFirst()
+    }
+    function focusPanelStop(id, at) {
+        const panel = panelItem(id)
+        if (panel)
+            panel.focusStop(at)
+    }
+    // Add control panel: at the menu's point, else under the pointer when it is over the canvas, else in the middle of the view.
+    function addPanelAt(target) {
+        const at = target.x !== undefined ? Qt.point(target.x, target.y) : pointerWorld()
+        frontPanel = model.addPanel(at.x, at.y)
+    }
+    Connections {
+        target: canvas.model
+        function onPanelAddRequested(target) { canvas.addPanelAt(target) }
+        function onPanelStepRequested(step) { canvas.stepPanel(step) }
+        function onPanelRenameRequested(panel, section) {
+            canvas.renamingSection = section
+            canvas.renamingPanel = panel
         }
     }
 

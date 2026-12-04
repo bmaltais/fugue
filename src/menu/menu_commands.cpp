@@ -176,6 +176,25 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "Expose on the group"), {}, "group", "same"},
         {"group.unexpose", QT_TRANSLATE_NOOP("Command", "Stop exposing the port on the group's face"),
          QT_TRANSLATE_NOOP("Command", "Stop exposing"), {}, "group", "same"},
+        // Control panels (spec 4.5.2). F6 and Shift+F6 are the desktop's keys for the next and the previous pane; neither was bound.
+        {"control-panel.add", QT_TRANSLATE_NOOP("Command", "Add a control panel: a box on the canvas that gathers inputs of other nodes"),
+         QT_TRANSLATE_NOOP("Command", "Add control panel"), {}, "canvas", "added"},
+        {"control-panel.next", QT_TRANSLATE_NOOP("Command", "Move the keys to the next control panel and bring it into view"),
+         QT_TRANSLATE_NOOP("Command", "Next control panel"), {"F6"}, "canvas", "added"},
+        {"control-panel.previous", QT_TRANSLATE_NOOP("Command", "Move the keys to the previous control panel and bring it into view"),
+         QT_TRANSLATE_NOOP("Command", "Previous control panel"), {"Shift+F6"}, "canvas", "added"},
+        {"control-panel.add-input", QT_TRANSLATE_NOOP("Command", "Show a node's input or result in a control panel"),
+         QT_TRANSLATE_NOOP("Command", "Add to panel"), {}, "canvas", "added"},
+        {"control-panel.rename", QT_TRANSLATE_NOOP("Command", "Rename the control panel"),
+         QT_TRANSLATE_NOOP("Command", "Rename panel…"), {}, "canvas", "added"},
+        {"control-panel.add-section", QT_TRANSLATE_NOOP("Command", "Add a section, a column, to the control panel"),
+         QT_TRANSLATE_NOOP("Command", "Add section"), {}, "canvas", "added"},
+        {"control-panel.rename-section", QT_TRANSLATE_NOOP("Command", "Rename a section of the control panel"),
+         QT_TRANSLATE_NOOP("Command", "Rename section…"), {}, "canvas", "added"},
+        {"control-panel.delete-section", QT_TRANSLATE_NOOP("Command", "Delete a section of the control panel and what it shows"),
+         QT_TRANSLATE_NOOP("Command", "Delete section"), {}, "canvas", "added"},
+        {"control-panel.delete", QT_TRANSLATE_NOOP("Command", "Delete the control panel (its nodes stay)"),
+         QT_TRANSLATE_NOOP("Command", "Delete panel"), {}, "canvas", "added"},
         {"frame.rename", QT_TRANSLATE_NOOP("Command", "Rename the Frame"), QT_TRANSLATE_NOOP("Command", "Rename Frame…"), {}, "canvas", "same"},
         {"frame.delete", QT_TRANSLATE_NOOP("Command", "Delete the Frame (its nodes stay)"),
          QT_TRANSLATE_NOOP("Command", "Delete Frame"), {}, "canvas", "same"},
@@ -267,11 +286,11 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     });
     for (const QString &role : menus::colorRoles())
         registry.setHandler(QStringLiteral("node.color.") + role, [model, &registry, role] {
-            applyLayoutColor(*model, role, registry.target().value("frame").toString());
+            applyLayoutColor(*model, role, registry.target());
         });
 
     registry.setHandler("node.color.custom", [model, &registry] {
-        emit model->colorPickRequested(registry.target().value("frame").toString());
+        emit model->colorPickRequested(registry.target());
     });
 
     const auto selected = [model] { return !model->selectedIds().isEmpty(); };
@@ -398,13 +417,28 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     const auto onFrame = [&registry] { return !registry.target().value("frame").toString().isEmpty(); };
     registry.setEnabledWhen("frame.rename", onFrame);
     registry.setEnabledWhen("frame.delete", onFrame);
+    // The panel a menu was opened on, as panels() reports it.
+    const auto targetPanel = [model, &registry] {
+        const QString id = registry.target().value("panel").toString();
+        for (const QVariant &panel : model->panels())
+            if (!id.isEmpty() && panel.toMap().value("id").toString() == id)
+                return panel.toMap();
+        return QVariantMap();
+    };
+    for (const char *id : {"control-panel.rename", "control-panel.add-section", "control-panel.rename-section", "control-panel.delete"})
+        registry.setEnabledWhen(QString::fromLatin1(id), [targetPanel] { return !targetPanel().isEmpty(); });
+    registry.setEnabledWhen("control-panel.delete-section", [targetPanel] { return targetPanel().value("sections").toList().size() > 1; });
+    registry.setEnabledWhen("control-panel.add-input", [&registry] { return !registry.target().value("node").toString().isEmpty(); });
+    for (const char *id : {"control-panel.next", "control-panel.previous"})
+        registry.setEnabledWhen(QString::fromLatin1(id), [model] { return !model->panels().isEmpty(); });
     registry.setEnabledWhen("group.ungroup", [model] {
         const QStringList ids = model->selectedIds();
         return std::any_of(ids.begin(), ids.end(), [model](const QString &id) { return model->isGroup(id); });
     });
     for (const QString &role : menus::colorRoles() + QStringList{QStringLiteral("custom")})
         registry.setEnabledWhen(QStringLiteral("node.color.") + role, [model, &registry] {
-            return !model->selectedIds().isEmpty() || !registry.target().value("frame").toString().isEmpty();
+            const QVariantMap target = registry.target();
+            return !model->selectedIds().isEmpty() || !target.value("frame").toString().isEmpty() || !target.value("panel").toString().isEmpty();
         });
     // A toggle names what it will do to the selection: it undoes the state only when every
     // selected node has it, as the command itself does (spec 12.4).
@@ -427,7 +461,13 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     registry.setCheckedWhen("view.toggle-tagged", [model] { return model->showTagged(); });
 }
 
-void applyLayoutColor(CanvasModel &canvas, const QString &role, const QString &frame) {
+void applyLayoutColor(CanvasModel &canvas, const QString &role, const QVariantMap &target) {
+    // From a control panel's menu (4.5.2) the color is the panel's, or with a row of Section colors that section's.
+    if (const QString panel = target.value("panel").toString(); !panel.isEmpty()) {
+        canvas.setPanelColor(panel, target.value("value", -1).toInt(), role == QLatin1String("none") ? QString() : role);
+        return;
+    }
+    const QString frame = target.value("frame").toString();
     Document document = canvas.scopeDocument();
     QJsonObject nodes = document.layout.value("nodes").toObject();
     const auto paint = [&role](QJsonObject entry) {

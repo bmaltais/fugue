@@ -332,6 +332,21 @@ void CanvasModel::beginFrameMove(const QString &frameId) {
     }
 }
 
+// The drag of a clone takes the copy's Frames and control panels with its nodes: left where they were made, they would lie hidden
+// under the originals.
+void CanvasModel::carryAdded(qsizetype frameCount, qsizetype panelCount) {
+    const QJsonArray frames = m_document.layout.value("frames").toArray();
+    for (qsizetype i = frameCount; i < frames.size(); ++i)
+        if (const std::optional<QRectF> rect = rectOf(frames.at(i).toObject())) {
+            m_movingFrames << frames.at(i).toObject().value("id").toString();
+            m_frameStart.push_back(*rect);
+        }
+    const QJsonArray panels = m_document.layout.value("panels").toArray();
+    for (qsizetype i = panelCount; i < panels.size(); ++i)
+        if (const std::optional<Panel> panel = Panel::fromJson(panels.at(i).toObject()))
+            m_movingPanels.append({panel->id, panel->pos});
+}
+
 QVariantMap CanvasModel::frameEdgeAt(qreal x, qreal y, qreal band) const {
     const qreal half = band / 2;
     const QJsonArray frames = m_document.layout.value("frames").toArray();

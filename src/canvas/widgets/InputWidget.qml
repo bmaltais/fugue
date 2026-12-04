@@ -27,6 +27,10 @@ Rectangle {
     property var canvasView     // the FugueCanvas: takes the focus back when an edit ends, opens the mask editor
     property Item nodeItem      // its rows, for Tab
     property Item row           // raised while the multiline editor covers the rows below
+    // A control panel's (ControlPanelItem.qml): the item that held the keys when they opened this widget, which gets them back
+    // instead of the canvas (a press of the pointer forgets it), and where Tab goes from a field typed into (-1 or 1).
+    property Item keyHome
+    property var tabTo
     // The Compact node style (docs/canvas-look.md 20.14, set by CanvasNode.qml, never by a form that borrows this widget): the well is
     // the kit's recessed KitWell, 20px high at the right of its row with the value inside it, a toggle is a pill with no well, a
     // slider fills with the tone, text is the 12px interface size. The model, the gestures and the edits are the Flat widget's.
@@ -314,6 +318,7 @@ Rectangle {
                 onExited: cropMark.opened = false
                 onClicked: {
                     cropMark.opened = true
+                    root.keyHome = null
                     root.giveFocusBack()
                     if (root.canvasView)
                         root.canvasView.openCrop(root.nodeId)
@@ -378,6 +383,7 @@ Rectangle {
         }
         onPressed: event => {
             // Any edit in progress ends first, as a press on the canvas would end it.
+            root.keyHome = null
             root.giveFocusBack()
             pressX = event.x
             startNumber = root.number
@@ -485,6 +491,8 @@ Rectangle {
     }
     // Tab and Shift+Tab: the next or previous typed field of this node.
     function focusNeighbour(step) {
+        if (tabTo)
+            return tabTo(step)
         if (!nodeItem)
             return false
         const fields = []
@@ -504,8 +512,9 @@ Rectangle {
     function giveFocusBack() {
         if (Window.activeFocusItem)
             Window.activeFocusItem.focus = false
-        if (canvasView)
-            canvasView.forceActiveFocus()
+        const home = keyHome ?? canvasView
+        if (home)
+            home.forceActiveFocus()
     }
 
     // --- menus ---

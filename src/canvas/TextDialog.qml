@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import Fugue
-import "../kit"
 
 // The text window (#715, spec 6.2): a node's text input in a larger, movable and resizable window, for reading and editing a long
 // prompt at a comfortable size at any canvas zoom. A pop-up in LargeViewDialog's family (the same surface and bar button) but not

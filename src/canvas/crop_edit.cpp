@@ -92,13 +92,30 @@ bool CanvasModel::pictureAt(const QString &node, qreal x, qreal y) const {
     return r.thumbnail.translated(r.pos).contains(x, y);
 }
 
+bool CanvasModel::textResultOpens(const QString &node) const {
+    const auto run = m_run.constFind(node);
+    return run != m_run.constEnd() && !run->thumbnailText.isEmpty() && !run->thumbnailDim && run->media.isEmpty()
+           && resultText(node).value(QStringLiteral("has")).toBool();
+}
+
 bool CanvasModel::textResultAt(const QString &node, qreal x, qreal y) const {
+    return textResultOpens(node) && resultSlotAt(node, x, y);
+}
+
+bool CanvasModel::resultSlotAt(const QString &node, qreal x, qreal y) const {
     const int row = rowOf(node);
     const auto run = m_run.constFind(node);
-    if (row < 0 || run == m_run.constEnd() || run->thumbnailText.isEmpty() || run->thumbnailDim || !run->media.isEmpty())
+    if (row < 0 || run == m_run.constEnd() || run->thumbnail.isEmpty())
         return false;
     const NodeRow &r = m_rows[size_t(row)];
-    return !r.collapsed && r.thumbnail.translated(r.pos).contains(x, y) && resultText(node).value(QStringLiteral("has")).toBool();
+    return !r.collapsed && r.thumbnail.translated(r.pos).contains(x, y);
+}
+
+QString CanvasModel::pictureViewer(const QString &node) const {
+    return isCrop(node)                                          ? QStringLiteral("crop")
+           : !paintInput(node).isEmpty()                         ? QStringLiteral("paint")
+           : maskState(node).value(QStringLiteral("over")).toBool() ? QStringLiteral("mask")
+                                                                    : QStringLiteral("image");
 }
 
 QVariantMap CanvasModel::resultText(const QString &node) const {

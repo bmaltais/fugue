@@ -281,6 +281,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_resizeFrame.clear();
     m_movingFrames.clear();
     m_frameStart.clear();
+    m_movingPanels.clear();
     m_editDepth = 0;
 
     const QJsonObject layoutNodes = m_document.layout.value("nodes").toObject();
@@ -312,6 +313,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     m_linkList->endResetModel();
     clearLinkSelection(); // another document or level: its links are others
     emit framesChanged();
+    emit panelsChanged();
     emit reroutesChanged();
     emit linkDragChanged();
     emit selectionChanged();
@@ -2550,13 +2552,16 @@ void CanvasModel::moveBy(qreal dx, qreal dy) {
         m_document.layout.insert("comments", comments);
         emit framesChanged();
     }
+    if (!m_movingPanels.isEmpty())
+        movePanelsBy(dx, dy);
 }
 
 void CanvasModel::endMove() {
+    m_movingPanels.clear();
     m_movingNotes.clear();
     m_noteStart.clear();
-    if (!m_movingFrames.isEmpty()) {
-        // Each Frame moved holds the moved nodes that are in it now.
+    if (!m_movingFrames.isEmpty() && !m_cloneOpen) {
+        // Each Frame moved holds the moved nodes that are in it now. A cloned one keeps the members it was copied with.
         QJsonArray frames = m_document.layout.value("frames").toArray();
         for (qsizetype i = 0; i < frames.size(); ++i) {
             QJsonObject frame = frames.at(i).toObject();
@@ -2574,10 +2579,10 @@ void CanvasModel::endMove() {
             frames.replace(i, frame);
         }
         m_document.layout.insert("frames", frames);
-        m_movingFrames.clear();
-        m_frameStart.clear();
-        m_pinnedMembers.clear();
     }
+    m_movingFrames.clear();
+    m_frameStart.clear();
+    m_pinnedMembers.clear();
     m_moving.clear();
     m_moveStart.clear();
     if (m_moveOpen) {

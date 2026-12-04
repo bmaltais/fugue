@@ -1203,7 +1203,7 @@ private slots:
         App app(load(framed));
         QVERIFY(app.open());
         app.model.select({"a"});
-        QVERIFY(app.layoutColors.apply("#336699", ""));
+        QVERIFY(app.layoutColors.apply("#336699"));
         app.commands.triggerOn("node.color.custom", {});
         QTRY_VERIFY(isOpen(app.window, "colorPickerPopup"));
         QCOMPARE(NEED("colorPreview")->property("color").value<QColor>(), QColor("#336699"));
@@ -1228,13 +1228,13 @@ private slots:
         app.model.select({});
         QVERIFY(!app.commands.entry("node.color.custom").value("enabled").toBool());
         app.model.select({"c"});
-        QVERIFY(app.layoutColors.apply("#336699", "f1"));
+        QVERIFY(app.layoutColors.apply("#336699", {{"frame", "f1"}}));
         QCOMPARE(app.model.frames().first().toMap().value("color").toString(), QString("#336699"));
         QCOMPARE(app.model.document().layout.value("nodes").toObject().value("c").toObject().value("color").toString(),
                  QString());
-        QCOMPARE(app.layoutColors.current("f1"), QString("#336699"));
+        QCOMPARE(app.layoutColors.current({{"frame", "f1"}}), QString("#336699"));
         QCOMPARE(app.layoutColors.current(), QString());
-        QVERIFY(!app.layoutColors.apply("blue", "f1")); // a role goes through its own commands
+        QVERIFY(!app.layoutColors.apply("blue", {{"frame", "f1"}})); // a role goes through its own commands
         QCOMPARE(app.model.frames().first().toMap().value("color").toString(), QString("#336699"));
         // The saved file keeps the one string.
         QVERIFY(QString::fromUtf8(app.model.document().save()).contains("\"color\": \"#336699\""));
@@ -1280,7 +1280,7 @@ private slots:
         QTRY_COMPARE(app.model.frames().first().toMap().value("color").toString(), QString("blue"));
         QCOMPARE(color("c"), QString());
         // "No color" takes it off again.
-        applyLayoutColor(app.model, "none", "f1");
+        applyLayoutColor(app.model, "none", {{"frame", "f1"}});
         QCOMPARE(app.model.frames().first().toMap().value("color").toString(), QString());
 
         // Each color is a command, so a key can be bound to it.

@@ -118,6 +118,51 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-04 An Alt+drag clone takes Frames and control panels (no new control; decided by the coordinating agent for Frames and the implementing agent for panels, the owner's to overturn)
+
+- Control: none new. Alt+drag on a node (`CanvasModel::beginCloneMove`).
+- Old: a cloned Frame stayed hidden exactly under the original, and a clone took no panel for the same reason (slice 4, below).
+- New: the copy's Frames and control panels follow the drag with its nodes, in the one "Clone" step.
+- Why: what is copied is seen where it was dragged.
+- Rules met: Learned place (as Copy and Paste take them).
+- Confidence: Frames high; panels medium (replaces "Alt+drag clones no panel").
+
+### 2026-12-04 Control panels through copy and groups (slice 4; no new control; decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: none new. Copy, Cut, Paste, Clone, Make group, Ungroup, Make unique and the renames act on panels (spec 4.5.2).
+- Old: a copy left panels behind, Ungroup dropped the ones inside a group, and a renamed group's items said the node was of another type.
+- New: a panel goes where all the nodes it shows go; a group edit moves or retargets items and never removes one.
+- Why: a panel is built by hand, and a command about nodes must not lose it or leave it showing nothing without a reason.
+- Rules met: Destructive (nothing is removed; each is one undo step), Learned place (copy takes a panel as it takes a Frame).
+- Taken without the owner (each to confirm): Alt+drag clones no panel, since the copy would lie hidden under the original (medium; replaced the same day, above); Cut leaves the original panel, its items broken until pasted nodes get panels of their own (medium); two inner inputs on one face input give two items of that instance input (medium); a result item is not moved to or from a group's face (medium).
+
+### 2026-12-04 Control panel colors (slice 4; owner asked for coloured panels and sections; the details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `src/menu/menus.cpp` (`controlPanel`), `ContextMenu.qml` (`openPanel`), `menu_commands.cpp` (`applyLayoutColor`), `LayoutColorPicker.qml`, `ControlPanel.qml`.
+- Old: a panel's and a section's `color` were in the file and not drawn; no menu set them.
+- New: the panel's menu has Colors (the panel) and Section colors, in their own chunk above Delete. Both are the Frame's submenu, color wheel included, and are drawn with a Frame's fill, edge and title ink. Blender colors a Frame node from its properties, one color a frame; Fugue's colors the box and each column in it.
+- Why: a color finds a column at a glance, and a user who colors Frames knows the menu and what comes out.
+- Rules met: Learned place (the Colors submenu of nodes and Frames), Gaps (a separator above Delete), Keyboard (the Menu key reaches both), Calm (no new control on the panel).
+- Taken without the owner (each to confirm): a colored panel's fill is the Frame's fill rather than a tinted node body (medium); no Section colors button on a section's title, only the menu (medium); the section submenu is offered on a panel with one untitled section too (medium).
+
+### 2026-12-04 Control panels show results (slice 3; owner asked for results in the panel; the details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `src/canvas/ControlPanelResult.qml`, `ControlPanelItem.qml` (Open), `src/menu/ContextMenu.qml` (Add to panel on a result), `FugueCanvas.qml` (`openViewer`, shared with the card's double-click).
+- Old: a result item said "Results are not shown here yet.", and no menu made one.
+- New: the item mirrors the card's slot: picture, text, player bar, list strip, or words in an outlined box. Open, a double-click and Enter open what the card's double-click opens. Right-click on a node's result offers Add to panel; the node menu's Add to panel has a Result row. Blender's counterpart is an Image Editor kept beside the node editor, one image at a time; Fugue's gathers several results beside their settings (one up: no area to give away, and the states say what is happening).
+- Why: building a workflow is changing a value and looking at what comes out, often far apart on the graph.
+- Rules met: Floor (Open and the strip's cells are 24px; the picture is its own target), Primary (none), Gaps (Open, Go to the node, then 8px, Remove), Calm at rest (Open shows with the item's other buttons on hover or focus), Keys (Enter, Space, Left, Right on the result; the text window gives the keys back to it), Learned place (the card's double-click, strip and scroll bar), Right-to-left (not mirrored, as the panel).
+- Taken without the owner (each to confirm): the wheel scrolls a cut text with nothing selected, unlike a card, since a panel passes no wheel to the canvas (high); a picture is 48 to 240px high (medium); a node whose picture is hidden is still offered and its item says so, rather than making a picture the card does not show (medium); a video or sound is a bar that opens the large view, not a player in the panel (medium); a node with a text output but no slot on its card is not offered (medium); Open is not a Tab stop of its own, Enter on the result is its key (medium).
+
+### 2026-12-04 Control panels on the canvas (slice 2: the box and its live inputs; owner asked for the panel; the details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `src/canvas/ControlPanel.qml`, `ControlPanelItem.qml`, `FugueCanvas.qml` (the panel layer and its hit tests), `src/menu/ContextMenu.qml` (Add to panel, the panel's menu), `menus.cpp`, `menu_commands.cpp` (`control-panel.*`).
+- Old: panels were in the file and the model only.
+- New: a titled box drawn above wires and nodes, sections as columns, each item the node's own widget (the Compact well, whatever the node style) under "node · input". Made from the canvas menu, filled from an input row's menu, moved by its header. Blender's counterpart is a node group's panel in the sidebar; Fugue's gathers inputs of any nodes and sits on the graph (one up: no group is needed, and a linked or broken input says so).
+- Why: building a workflow means going back and forth between the same few settings across the graph.
+- Rules met: Floor (header button, jump, remove and every well 24px; the title and header are 32px), Primary (none added), Destructive (Remove from panel is 8px from Go to the node and undoable; Delete panel is red, in its own chunk with Delete section; it ends the menu as the note's Delete does), Gaps (a label sits against its well, items 8px apart, columns 24px with a hairline), Calm at rest (the two item buttons show on hover or keyboard focus), Keys (F6, Shift+F6; inside, Tab, Enter, Space, arrows, Alt+Down, Delete, Menu, Escape), Keyboard (every control and menu is reached without the pointer; the 2px accent ring is for the keys only), Posture (the canvas stays sovereign: the panel is only as big as what it holds), Right-to-left (not mirrored, as node faces and Frames are not; its menus mirror).
+- Taken without the owner (each to confirm): panels are above the nodes, not only the wires, so a control is never under a node (medium-high); the wheel over a panel is swallowed, zoom included (medium); a toggle's switch sits on its label's line (medium); labels read "Add control panel" in sentence case (high); a new panel from Add to panel lands right of the node (medium); Fit does not count panels, as it does not count notes (medium).
+
 ### 2026-12-04 Load Image: the card keeps the whole picture, the part cut away dimmed (owner's request; the rest decided by the agent, the owner's to overturn)
 
 - Control: none new. The picture slot of a cropping Load Image is the whole file with the outside of the crop dimmed, as Crop's face dims it, before and after a run.

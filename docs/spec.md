@@ -814,6 +814,8 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
               "color": "muted", "nodes": ["prompt"]}],
   "links": {"save.image": {"points": [[700, 200]]}, "gen.prompt": {"tag": true}},
   "comments": [{"id": "c1", "text": "Try 8 steps", "pos": [0, 320], "size": [240, 80]}],
+  "panels": [{"id": "p1", "title": "Controls", "pos": [820, 0], "sections": [{"title": "Prompt", "items": [
+                {"node": "prompt", "type": "fugue/text", "input": "text"}]}]}],
   "view": {"center": [400, 200], "zoom": 1.0},
   "groups": {"local/two-pass": {"nodes": {}, "frames": [], "links": {}}}
 }
@@ -849,6 +851,7 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
 - `comments`: **notes** on the canvas ([4.5.1](#451-notes)): each is `id` (`c1`, `c2`...), `text` (GitHub-flavoured Markdown), `pos`
   and `size` (`[width, 0]`: the note is as tall as its text; a file written by an older Fugue with a height keeps it and the
   height is ignored).
+- `panels`: **control panels** ([4.5.2](#452-control-panels)).
 - `view`: the last viewport. A workflow with none (a template, a file written by hand) is
   fitted to its nodes as it opens, as Fit does (12.4), so it never opens at 100% with nodes cut
   off; one with a `view` keeps it.
@@ -1087,6 +1090,80 @@ there.
 The app owns no outputs and no store: a run of an app is an ordinary run of a bound copy of the workflow (`bindApp`), so its results,
 its History and its **takes** are the existing ones. The form's values live in that copy; the file is never changed by a run.
 How to use all this is in [docs/apps.md](apps.md).
+#### 4.5.2 Control panels
+
+A control panel is a titled box on the canvas that gathers other nodes' inputs and results while a workflow is being built. It is not a node:
+it has no ports, never runs and is no part of the graph.
+
+On the canvas a panel is drawn above the wires and the nodes, pans and zooms with them, and is never mirrored (as a node's face is
+not). It takes every press, hover and wheel over it, so nothing under it is reached, and a wire let go on it goes nowhere. Its header
+holds the title and the panel's menu; dragging the header moves it. Sections are columns side by side, titled when there are two or
+more, or when the one has a title.
+
+- An input item is the node's own widget for that input, live: a value set there is the node's, one undo step. A linked input, or
+  one set on a group, reads as it does on the card, read only. Each item names its node and input and offers **Go to the node** and
+  **Remove from panel**. A broken item says what is missing.
+- A result item shows what the node card's slot shows, live:
+  - **A picture** keeps its aspect, 48 to 240 px high at the default text size, with the card's size chip; a cropping Load Image and
+    a Crop dim what is cut. A Compare Images shows A.
+  - **A text** (the card's excerpt) scrolls with the wheel when it is cut, with nothing selected: over a panel the wheel reaches
+    nothing else.
+  - **A video or a sound** is a play glyph and its name; the large view plays it.
+  - **A list** shows the item the card has selected, with the card's strip under it. A click on a cell selects it on the card too.
+  - **Otherwise words in an outlined box**: "No result yet" (or the card's own words), "Running…", "The node failed." (a red edge),
+    "The node hides its picture." While the node runs the last result stays, at half strength, with a progress line under it.
+  - **Open** (the item's button, a double-click, or Enter on the result) opens what a double-click on the card opens: the large view,
+    the crop, mask, paint or compare window, the player, or the whole text in the text window.
+  - A Load Image's file shows whether or not its card was ever in view.
+  - Not in a panel: a painted mask over a picture, Compare's wipe, a 3D viewport, a text model's answer while it is written, and
+    Choose Images' pick and Continue.
+- Below the readable zoom (0.5) the controls are flat bars and the title grows as a Frame's does; a result picture stays.
+- Made by **Add control panel** (the canvas's menu, Add in the Graph's menus) and filled by **Add to panel** on a node's input row
+  or on its result slot (each panel, each section of one with several, or a new panel beside the node; a panel that has the item
+  is off). By the keys, the node's menu offers it beside Frame selection, with a row for the result and one per input.
+- A result is offered for a node whose card has a slot for one: a sink (Preview, Save, Compare, Pause, Choose), a node with an
+  image, video or audio output, a Load node, or a group with an image output or a Load node on its face.
+- The panel's menu (right-click, the header's button, the Menu key): Rename panel (also a double-click on the header), Add section,
+  Rename section (also a double-click on its title), Colors, Section colors, Delete section (the last one stays), Delete panel.
+  With more than one section the menu asks which; opened on a section's title it acts on that one.
+- **Colors** are a Frame's: the same roles and color wheel, and `color` is drawn with the same fill, edge and title ink
+  (canvas-look 6.1), on the whole panel, or behind a section's column. From a panel's menu they never touch the selected nodes.
+- Keys: F6 and Shift+F6 go to the next or previous panel and bring it into view; Tab and Shift+Tab walk its controls; Enter or Space
+  uses one, Alt+Down opens what its end opens, the arrows step a number or set a switch; on a result, Enter or Space opens it and
+  Left and Right step through a list; Delete takes the item off the panel; Escape goes back to the canvas.
+  A panel takes these keys alone (and Shift+Tab, Alt+Down, Shift+F10): with Ctrl, Alt, Meta or Shift they are the window's,
+  so Ctrl+Return still runs.
+
+```json
+{"id": "p1", "title": "Controls", "color": "blue", "pos": [820, 0],
+ "sections": [{"title": "Prompt", "color": "muted",
+               "items": [{"node": "prompt", "type": "fugue/text", "input": "text"},
+                         {"node": "preview", "type": "fugue/preview"}]}]}
+```
+
+- `id` is `p1`, `p2`..., unique in its level. An entry without one is neither shown nor changed. `color` (optional, on a panel and on a
+  section) is what a node's `color` is.
+- Only `pos` is stored. A panel's size follows from what it holds.
+- An item names a node of the same level, and `type`, the node's type id when it was added. With `input` it mirrors that input; without,
+  it shows the node's result.
+- An item resolves to exactly one of, in this order: `node_missing` (no such node), `type_differs` (the node is of another type),
+  `input_missing` (`input` names no input the node has) and `ok`. A broken item is kept, never pruned, so it is whole again when what it
+  names is back (an undo).
+- A panel holds a node's result, or one of its inputs, once.
+- Keys Fugue does not know, on a panel, a section or an item, are kept through load, save and edits.
+- A panel has at least one section: the last cannot be deleted.
+- **Copy, cut, paste and clone** take a panel along when it has an item and every item's node is among the nodes copied, as a Frame
+  with its nodes. The copy has a new id, names the new nodes, and lies as far from them as the original. A panel that shows anything
+  else stays behind. The Frames and panels an Alt+drag clone takes follow the drag with the copied nodes.
+- **Groups** (5.2). A panel belongs to a level: the graph's, or a group's inside (`layout.groups.<id>.panels`), and none is ever
+  removed by a group edit.
+  - **Make group** leaves the panels on their level. An item on an input that went inside and that the new instance exposes shows the
+    instance's input. Any other item of a node that went inside is kept, broken; Ungroup or Undo makes it whole.
+  - **Ungroup** brings out the panels kept inside the group, as its Frames: moved to the instance's place, on the nodes' ids on the
+    level, under a new panel id if theirs is taken. An item on an exposed input of the instance shows the inner input; one that drove
+    several, the first. An item on the instance's result is kept, broken.
+  - **Renaming a group, Make unique and renaming an exposed input** change the items that show the instance with it.
+- Every change (add, rename, move, delete, color; add, rename, delete a section; add, remove an item) is one undo step.
 
 ## 5. Groups
 
@@ -4664,6 +4741,10 @@ and the `?` overlay marks each one.
 | `note.next`, `note.previous` | Select the next or previous note and bring it into view (4.5.1; the Select menu) | Alt+], Alt+[ (Photoshop's Select Forward and Backward Layer; Ctrl+Alt+N is `canvas.new`'s) | added |
 | `note.next-link`, `note.previous-link` | The selected note's next or previous link (context `note-links`, on while the selected note has a link; Tab and Shift+Tab are the node search's otherwise) | Tab, Shift+Tab | added |
 | `note.activate` | Follow the selected note's focused link; with none focused, edit the note's text (context `note`) | Return, Enter | added |
+| `control-panel.add` | Add control panel: at the menu's point, else the pointer (4.5.2; context `canvas`) | | added |
+| `control-panel.next`, `control-panel.previous` | The keys to the next or previous control panel, brought into view (the Select menu) | F6, Shift+F6 (the desktop's next and previous pane) | added |
+| `control-panel.add-input` | Add to panel: show a node's input in a control panel (the input row's menu) | | added |
+| `control-panel.rename`, `control-panel.add-section`, `control-panel.rename-section`, `control-panel.delete-section`, `control-panel.delete` | The panel's menu (4.5.2) | | added |
 | `frame.make` | Frame the selection | Ctrl+G | same |
 | `group.make` | Make a group | Ctrl+Shift+E | same |
 | `group.ungroup` | Ungroup | Ctrl+Shift+G | added |
