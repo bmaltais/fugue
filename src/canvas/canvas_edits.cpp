@@ -217,6 +217,7 @@ void CanvasModel::refreshNodeTypes() {
         emitNodeChanged(r, {});
     }
     relink(all);
+    emit panelsChanged(); // an item's input may have come or gone with its type
     m_search->refresh();
 }
 
@@ -260,6 +261,7 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
     }
     const Nodes oldNodes = m_document.graph.nodes;
     const QJsonObject oldLayout = m_document.layout;
+    const QVariantList oldPanels = panels(); // with what each item resolves to, which an edit of a node changes too
     const QJsonObject oldEntries = oldLayout.value("nodes").toObject();
     const QJsonObject newEntries = doc.layout.value("nodes").toObject();
     QSet<QString> affected, moved;
@@ -423,6 +425,8 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
         emit framesChanged();
         checkNoteSelection();
     }
+    if (panels() != oldPanels)
+        emit panelsChanged();
     if (selectAdded && !added.isEmpty())
         select(added, QStringLiteral("replace"));
     else if (selectionLost)

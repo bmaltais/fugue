@@ -1,0 +1,234 @@
+// Control panels (spec 4.5.2): the layout.panels data round-tripping through the document, what each item resolves to, and the model's
+// edits with their undo steps, with no window.
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QtTest>
+#include <QUndoStack>
+
+#include "canvas/canvas_model.h"
+#include "engine/document.h"
+#include "engine/registry.h"
+#include "nodes/builtin.h"
+
+using namespace fugue;
+
+namespace {
+
+// Two Text nodes, a and b. The panel p1 holds one item of each kind: a result, a mirrored input, a node that is not there, a node
+// of another type than it was added as, and an input the node has not got. Keys Fugue does not know sit at every level.
+const char *graph = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "a": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a red fox"}},
+    "b": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "snow"}}
+  }},
+  "layout": {"nodes": {"a": {"pos": [0, 0]}, "b": {"pos": [0, 300]}},
+             "panels": [{"id": "p1", "title": "Controls", "color": "blue", "pos": [500, 40], "note": "kept",
+                         "sections": [{"title": "Prompt", "color": "green", "wide": true, "items": [
+                           {"node": "a", "type": "fugue/text", "slider": 3},
+                           {"node": "b", "type": "fugue/text", "input": "text"},
+                           {"node": "gone", "type": "fugue/text"},
+                           {"node": "a", "type": "fugue/other"},
+                           {"node": "a", "type": "fugue/text", "input": "nothing"}]}]}]}
+})";
+
+Document load(const QByteArray &json) {
+    const Result<Document> loaded = Document::load(json);
+    if (!loaded.ok())
+        qFatal("fixture does not load: %s", qPrintable(loaded.error().message));
+    return loaded.value();
+}
+
+QJsonArray panelsOf(const Document &document) { return document.layout.value("panels").toArray(); }
+QJsonArray filePanels() { return panelsOf(load(QByteArray(graph))); }
+
+struct Fixture {
+    Registry registry;
+    CanvasModel canvas{&registry};
+
+    Fixture() {
+        nodes::addBuiltinNodeTypes(registry);
+        canvas.setDocument(load(QByteArray(graph)));
+    }
+
+    QVariantMap panel(const QString &id) const {
+        for (const QVariant &value : canvas.panels())
+            if (value.toMap().value("id").toString() == id)
+                return value.toMap();
+        return {};
+    }
+    QVariantList sections(const QString &id) const { return panel(id).value("sections").toList(); }
+    QVariantList items(const QString &id, int section) const { return sections(id).value(section).toMap().value("items").toList(); }
+    QStringList statuses() const {
+        QStringList statuses;
+        for (const QVariant &item : items("p1", 0))
+            statuses << item.toMap().value("status").toString();
+        return statuses;
+    }
+    int steps() const { return canvas.undoStack()->count(); }
+};
+
+} // namespace
+
+class TestControlPanels : public QObject {
+    Q_OBJECT
+
+private slots:
+    void theFileKeepsEveryKeyThroughLoadSaveAndEdit() {
+        Fixture f;
+        QCOMPARE(panelsOf(load(f.canvas.document().save())), filePanels());
+
+        f.canvas.renamePanel("p1", "  Knobs ");
+        QJsonObject expected = filePanels().at(0).toObject();
+        expected.insert("title", "Knobs");
+        QCOMPARE(panelsOf(load(f.canvas.document().save())), QJsonArray{expected});
+    }
+
+    void aPanelOfTheWrongShapeIsRefused_data() {
+        QTest::addColumn<QByteArray>("panels");
+        QTest::newRow("not a list") << QByteArray(R"({})");
+        QTest::newRow("title") << QByteArray(R"([{"id": "p1", "title": 3}])");
+        QTest::newRow("pos") << QByteArray(R"([{"id": "p1", "pos": [1]}])");
+        QTest::newRow("sections") << QByteArray(R"([{"id": "p1", "sections": 2}])");
+        QTest::newRow("items") << QByteArray(R"([{"id": "p1", "sections": [{"items": [4]}]}])");
+        QTest::newRow("input") << QByteArray(R"([{"id": "p1", "sections": [{"items": [{"input": false}]}]}])");
+    }
+    void aPanelOfTheWrongShapeIsRefused() {
+        QFETCH(QByteArray, panels);
+        const QByteArray file = R"({"fugue": 1, "graph": {"nodes": {}}, "layout": {"panels": )" + panels + "}}";
+        QVERIFY(!Document::load(file).ok());
+    }
+
+    void thePanelsSayWhatEachItemResolvesTo() {
+        Fixture f;
+        const QVariantMap panel = f.panel("p1");
+        QCOMPARE(panel.value("title").toString(), QStringLiteral("Controls"));
+        QCOMPARE(panel.value("color").toString(), QStringLiteral("blue"));
+        QCOMPARE(QPointF(panel.value("x").toReal(), panel.value("y").toReal()), QPointF(500, 40));
+        QCOMPARE(f.sections("p1").value(0).toMap().value("color").toString(), QStringLiteral("green"));
+        QCOMPARE(f.statuses(), QStringList({"ok", "ok", "node_missing", "type_differs", "input_missing"}));
+        QCOMPARE(f.items("p1", 0).value(0).toMap().value("input").toString(), QString());
+        QCOMPARE(f.items("p1", 0).value(1).toMap().value("input").toString(), QStringLiteral("text"));
+    }
+
+    void deletingANodeBreaksItsItemsAndUndoMendsThem() {
+        Fixture f;
+        QSignalSpy changed(&f.canvas, &CanvasModel::panelsChanged);
+        f.canvas.select({"b"});
+        f.canvas.deleteSelection();
+        QCOMPARE(f.statuses().value(1), QStringLiteral("node_missing"));
+        QCOMPARE(panelsOf(f.canvas.document()), filePanels()); // kept, never pruned
+        QVERIFY(changed.count() > 0);
+
+        changed.clear();
+        f.canvas.undo();
+        QCOMPARE(f.statuses().value(1), QStringLiteral("ok"));
+        QVERIFY(changed.count() > 0);
+    }
+
+    void eachEditIsOneUndoStep() {
+        Fixture f;
+        QSignalSpy changed(&f.canvas, &CanvasModel::panelsChanged);
+        // Runs one edit: it must be one step, named `text`, that undo takes back and redo returns, each told to the view.
+        const auto step = [&](const QString &text, const std::function<void()> &edit) {
+            const QJsonArray before = panelsOf(f.canvas.document());
+            const int steps = f.steps();
+            changed.clear();
+            edit();
+            const QJsonArray after = panelsOf(f.canvas.document());
+            QVERIFY2(after != before, qPrintable(text));
+            QCOMPARE(f.steps(), steps + 1);
+            QCOMPARE(f.canvas.undoText(), text);
+            QVERIFY2(changed.count() > 0, qPrintable(text));
+            changed.clear();
+            f.canvas.undo();
+            QCOMPARE(panelsOf(f.canvas.document()), before);
+            QVERIFY2(changed.count() > 0, qPrintable(text + " undone"));
+            f.canvas.redo();
+            QCOMPARE(panelsOf(f.canvas.document()), after);
+        };
+
+        QString id;
+        step("Add Panel", [&] { id = f.canvas.addPanel(100.4, 200.6); });
+        QCOMPARE(id, QStringLiteral("p2"));
+        QCOMPARE(QPointF(f.panel(id).value("x").toReal(), f.panel(id).value("y").toReal()), QPointF(100, 201));
+        QCOMPARE(f.sections(id).size(), 1);
+
+        step("Rename Panel", [&] { f.canvas.renamePanel(id, "Mine"); });
+        int section = -1;
+        step("Add Section", [&] { section = f.canvas.addPanelSection(id, "Out"); });
+        QCOMPARE(section, 1);
+        step("Rename Section", [&] { f.canvas.renamePanelSection(id, 1, "Pictures"); });
+        QCOMPARE(f.sections(id).value(1).toMap().value("title").toString(), QStringLiteral("Pictures"));
+        step("Add to Panel", [&] { QVERIFY(f.canvas.addPanelItem(id, 1, "a")); });
+        step("Add to Panel", [&] { QVERIFY(f.canvas.addPanelItem(id, 1, "a", "text")); });
+        const QJsonArray added = panelsOf(f.canvas.document()).at(1).toObject().value("sections").toArray().at(1).toObject()
+                                     .value("items").toArray();
+        QCOMPARE(added, QJsonArray({QJsonObject{{"node", "a"}, {"type", "fugue/text"}},
+                                    QJsonObject{{"node", "a"}, {"type", "fugue/text"}, {"input", "text"}}}));
+        step("Remove from Panel", [&] { f.canvas.removePanelItem(id, 1, 0); });
+        QCOMPARE(f.items(id, 1).size(), 1);
+        step("Delete Section", [&] { f.canvas.deletePanelSection(id, 0); });
+        QCOMPARE(f.sections(id).size(), 1);
+        step("Delete Panel", [&] { f.canvas.deletePanel(id); });
+        QVERIFY(f.panel(id).isEmpty());
+
+        f.canvas.deletePanel("p1"); // the last one takes the key with it
+        QVERIFY(!f.canvas.document().layout.contains("panels"));
+    }
+
+    void whatCannotBeAddedAddsNothing() {
+        Fixture f;
+        QCOMPARE(f.canvas.addPanelSection("p1"), 1);
+        const int steps = f.steps();
+        // The same node and input twice in one panel, whatever the section.
+        QVERIFY(!f.canvas.addPanelItem("p1", 1, "a"));
+        QVERIFY(!f.canvas.addPanelItem("p1", 1, "b", "text"));
+        QVERIFY(!f.canvas.addPanelItem("p1", 1, "gone2"));
+        QVERIFY(!f.canvas.addPanelItem("p1", 1, "a", "nothing2"));
+        QVERIFY(!f.canvas.addPanelItem("p1", 2, "b"));
+        QVERIFY(!f.canvas.addPanelItem("p9", 0, "b"));
+        QCOMPARE(f.canvas.addPanelSection("p9"), -1);
+        f.canvas.renamePanel("p1", "Controls");
+        f.canvas.renamePanelSection("p1", 7, "x");
+        f.canvas.deletePanelSection("p1", -1);
+        f.canvas.removePanelItem("p1", 0, 9);
+        QCOMPARE(f.steps(), steps);
+        // Another input, or the result, of a node already there is another item.
+        QVERIFY(f.canvas.addPanelItem("p1", 1, "b"));
+    }
+
+    void aWholeMoveIsOneUndoStep() {
+        Fixture f;
+        QSignalSpy changed(&f.canvas, &CanvasModel::panelsChanged);
+        const auto pos = [&] { return QPointF(f.panel("p1").value("x").toReal(), f.panel("p1").value("y").toReal()); };
+        f.canvas.beginPanelMove("p1");
+        f.canvas.moveBy(10, 5);
+        QCOMPARE(pos(), QPointF(510, 45)); // live
+        QCOMPARE(changed.count(), 1);
+        f.canvas.moveBy(30.4, -20);
+        f.canvas.endMove();
+        QCOMPARE(pos(), QPointF(530, 20));
+        QCOMPARE(f.steps(), 1);
+        QCOMPARE(f.canvas.undoText(), QStringLiteral("Move"));
+        changed.clear();
+        f.canvas.undo();
+        QCOMPARE(pos(), QPointF(500, 40));
+        QVERIFY(changed.count() > 0);
+
+        f.canvas.redo();
+        f.canvas.beginPanelMove("p1"); // back where it started: nothing to undo
+        f.canvas.moveBy(5, 5);
+        f.canvas.moveBy(0, 0);
+        f.canvas.endMove();
+        QCOMPARE(f.steps(), 1);
+        f.canvas.moveBy(99, 99); // the move is over
+        QCOMPARE(pos(), QPointF(530, 20));
+    }
+};
+
+QTEST_MAIN(TestControlPanels)
+#include "test_control_panels.moc"

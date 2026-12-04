@@ -1,0 +1,207 @@
+// Control panels: the model side of `layout.panels` (spec 4.5.2, canvas/control_panel.h). An edit parses the one panel it changes
+// and writes it back; every other entry stays as the file had it.
+
+#include "canvas/canvas_model.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSet>
+
+#include <algorithm>
+
+using namespace fugue;
+
+namespace {
+
+// Applies `edit` to the panel `id` of `layout`; false, and nothing written, when there is none or `edit` returns false.
+bool editPanel(QJsonObject &layout, const QString &id, const std::function<bool(Panel &)> &edit) {
+    QJsonArray panels = layout.value("panels").toArray();
+    for (qsizetype i = 0; i < panels.size(); ++i) {
+        std::optional<Panel> panel = Panel::fromJson(panels.at(i).toObject());
+        if (!panel || panel->id != id)
+            continue;
+        if (!edit(*panel))
+            return false;
+        panels.replace(i, panel->toJson());
+        layout.insert("panels", panels);
+        return true;
+    }
+    return false;
+}
+
+bool holds(const QList<PanelSection> &sections, int section) { return section >= 0 && section < sections.size(); }
+
+QPointF wholeUnits(qreal x, qreal y) { return QPointF(qRound64(x), qRound64(y)); }
+
+} // namespace
+
+QVariantList CanvasModel::panels() const {
+    QVariantList panels;
+    for (const QJsonValue &value : m_document.layout.value("panels").toArray()) {
+        const std::optional<Panel> panel = Panel::fromJson(value.toObject());
+        if (!panel)
+            continue;
+        QVariantList sections;
+        for (const PanelSection &section : panel->sections) {
+            QVariantList items;
+            for (const PanelItem &item : section.items)
+                items.append(QVariantMap{{"node", item.node},
+                                         {"type", item.type},
+                                         {"input", item.input.value_or(QString())},
+                                         {"status", panelItemStatusName(panelItemStatus(item))}});
+            sections.append(QVariantMap{{"title", section.title}, {"color", section.color}, {"items", items}});
+        }
+        panels.append(QVariantMap{{"id", panel->id},
+                                  {"title", panel->title},
+                                  {"color", panel->color},
+                                  {"x", panel->pos.x()},
+                                  {"y", panel->pos.y()},
+                                  {"sections", sections}});
+    }
+    return panels;
+}
+
+PanelItemStatus CanvasModel::panelItemStatus(const PanelItem &item) const {
+    if (rowOf(item.node) < 0)
+        return PanelItemStatus::NodeMissing;
+    if (m_document.graph.nodes.value(item.node).type != item.type)
+        return PanelItemStatus::TypeDiffers;
+    if (item.input && !findPort(item.node, *item.input, false))
+        return PanelItemStatus::InputMissing;
+    return PanelItemStatus::Ok;
+}
+
+bool CanvasModel::commitPanel(const QString &id, const QString &text, const std::function<bool(Panel &)> &edit) {
+    Document document = scopeDocument();
+    if (!editPanel(document.layout, id, edit))
+        return false;
+    commit(document, text);
+    return true;
+}
+
+QString CanvasModel::addPanel(qreal x, qreal y) {
+    Document document = scopeDocument();
+    QJsonArray panels = document.layout.value("panels").toArray();
+    QSet<QString> taken;
+    for (const QJsonValue &panel : std::as_const(panels))
+        taken.insert(panel.toObject().value("id").toString());
+    Panel panel;
+    for (int n = 1; panel.id.isEmpty() || taken.contains(panel.id); ++n)
+        panel.id = QStringLiteral("p%1").arg(n);
+    panel.title = tr("Panel");
+    panel.pos = wholeUnits(x, y);
+    panel.sections = {PanelSection{}};
+    panels.append(panel.toJson());
+    document.layout.insert("panels", panels);
+    document.present.layout = true;
+    commit(document, tr("Add Panel"));
+    return panel.id;
+}
+
+void CanvasModel::renamePanel(const QString &panel, const QString &title) {
+    commitPanel(panel, tr("Rename Panel"), [&](Panel &edited) {
+        edited.title = title.trimmed();
+        return true;
+    });
+}
+
+void CanvasModel::beginPanelMove(const QString &panel) {
+    if (m_moveOpen)
+        endMove();
+    for (const QJsonValue &value : m_document.layout.value("panels").toArray()) {
+        const std::optional<Panel> found = Panel::fromJson(value.toObject());
+        if (!found || found->id != panel)
+            continue;
+        beginEdit();
+        m_moveOpen = true;
+        m_movingPanel = panel;
+        m_panelStart = found->pos;
+        return;
+    }
+}
+
+void CanvasModel::movePanelBy(qreal dx, qreal dy) {
+    const bool moved = editPanel(m_document.layout, m_movingPanel, [&](Panel &panel) {
+        panel.pos = wholeUnits(m_panelStart.x() + dx, m_panelStart.y() + dy);
+        return true;
+    });
+    if (moved)
+        emit panelsChanged();
+}
+
+void CanvasModel::deletePanel(const QString &panel) {
+    Document document = scopeDocument();
+    QJsonArray panels = document.layout.value("panels").toArray();
+    const auto named = [&](const QJsonValue &value) {
+        const std::optional<Panel> found = Panel::fromJson(value.toObject());
+        return found && found->id == panel;
+    };
+    const auto at = std::find_if(panels.begin(), panels.end(), named);
+    if (at == panels.end())
+        return;
+    panels.erase(at);
+    if (panels.isEmpty())
+        document.layout.remove("panels");
+    else
+        document.layout.insert("panels", panels);
+    commit(document, tr("Delete Panel"));
+}
+
+int CanvasModel::addPanelSection(const QString &panel, const QString &title) {
+    int added = -1;
+    commitPanel(panel, tr("Add Section"), [&](Panel &edited) {
+        PanelSection section;
+        section.title = title.trimmed();
+        edited.sections << section;
+        added = int(edited.sections.size()) - 1;
+        return true;
+    });
+    return added;
+}
+
+void CanvasModel::renamePanelSection(const QString &panel, int section, const QString &title) {
+    commitPanel(panel, tr("Rename Section"), [&](Panel &edited) {
+        if (!holds(edited.sections, section))
+            return false;
+        edited.sections[section].title = title.trimmed();
+        return true;
+    });
+}
+
+void CanvasModel::deletePanelSection(const QString &panel, int section) {
+    commitPanel(panel, tr("Delete Section"), [&](Panel &edited) {
+        if (!holds(edited.sections, section))
+            return false;
+        edited.sections.removeAt(section);
+        return true;
+    });
+}
+
+bool CanvasModel::addPanelItem(const QString &panel, int section, const QString &node, const QString &input) {
+    PanelItem added;
+    added.node = node;
+    added.type = m_document.graph.nodes.value(node).type;
+    if (!input.isEmpty())
+        added.input = input;
+    if (panelItemStatus(added) != PanelItemStatus::Ok)
+        return false;
+    return commitPanel(panel, tr("Add to Panel"), [&](Panel &edited) {
+        const auto same = [&](const PanelItem &item) { return item.node == added.node && item.input == added.input; };
+        const bool there = std::any_of(edited.sections.cbegin(), edited.sections.cend(), [&](const PanelSection &each) {
+            return std::any_of(each.items.cbegin(), each.items.cend(), same);
+        });
+        if (there || !holds(edited.sections, section))
+            return false;
+        edited.sections[section].items << added;
+        return true;
+    });
+}
+
+void CanvasModel::removePanelItem(const QString &panel, int section, int item) {
+    commitPanel(panel, tr("Remove from Panel"), [&](Panel &edited) {
+        if (!holds(edited.sections, section) || item < 0 || item >= edited.sections[section].items.size())
+            return false;
+        edited.sections[section].items.removeAt(item);
+        return true;
+    });
+}

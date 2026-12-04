@@ -62,6 +62,7 @@
 // - Text size: FugueCanvas binds textSize to the theme's; rows and titles follow it.
 
 #include "canvas/canvas_gesture.h"
+#include "canvas/control_panel.h"
 #include "canvas/group_edit.h"
 #include "canvas/link_jump.h"
 #include "canvas/link_tags.h"
@@ -295,6 +296,8 @@ class CanvasModel : public QObject {
     Q_PROPERTY(QAbstractItemModel *lensNodes READ lensNodes CONSTANT)
     Q_PROPERTY(LinkList *links READ links CONSTANT)
     Q_PROPERTY(QVariantList frames READ frames NOTIFY framesChanged)
+    // Control panels ({id, title, color, x, y, sections: [{title, color, items: [{node, type, input, status}]}]}), see panels().
+    Q_PROPERTY(QVariantList panels READ panels NOTIFY panelsChanged)
     // Comments ({id, text, x, y, width}) and reroute points ({x, y, color}) from the layout.
     Q_PROPERTY(QVariantList comments READ comments NOTIFY framesChanged)
     Q_PROPERTY(QVariantList reroutes READ reroutes NOTIFY reroutesChanged)
@@ -475,6 +478,22 @@ public:
     Q_INVOKABLE void renameFrame(const QString &frame, const QString &title);
     Q_INVOKABLE void deleteFrame(const QString &frame);
 
+    // Control panels (spec 4.5.2) of the level shown; canvas_panels.cpp. Each edit is one undo step. Sections and items are named by
+    // their place in panels(). addPanel makes a panel with one untitled section and returns its id.
+    Q_INVOKABLE QString addPanel(qreal x, qreal y);
+    Q_INVOKABLE void renamePanel(const QString &panel, const QString &title);
+    // Moving a panel: beginPanelMove, then moveBy and endMove as for nodes.
+    Q_INVOKABLE void beginPanelMove(const QString &panel);
+    Q_INVOKABLE void deletePanel(const QString &panel);
+    // The new section's place, or -1 when there is no such panel.
+    Q_INVOKABLE int addPanelSection(const QString &panel, const QString &title = QString());
+    Q_INVOKABLE void renamePanelSection(const QString &panel, int section, const QString &title);
+    Q_INVOKABLE void deletePanelSection(const QString &panel, int section);
+    // Adds the node's result, or with `input` that input of it. False when nothing was added: no such panel, section, node or input,
+    // or the panel already has that node and input.
+    Q_INVOKABLE bool addPanelItem(const QString &panel, int section, const QString &node, const QString &input = QString());
+    Q_INVOKABLE void removePanelItem(const QString &panel, int section, int item);
+
     // Notes (spec 4.5 `comments`, docs/canvas-look.md 10): a comment is a Markdown note. One note at a time is selected, with the nodes
     // unselected (a click on it, Select next note, Add note); Tab then walks its links, Enter follows one or edits the note.
     Q_PROPERTY(QString selectedNote READ selectedNote NOTIFY noteSelectionChanged)
@@ -554,6 +573,8 @@ public:
     // The node.run-on command: runOnAsked(the nodes it acts on) for the window to show the menu of targets.
     void requestRunOn(const QString &node);
     QVariantList frames() const;
+    // `input` is empty for a result item, `status` is panelItemStatusName's.
+    QVariantList panels() const;
     QVariantList comments() const;
     QVariantList reroutes() const;
     // {center: [x, y], zoom} from layout.view, or empty when the file has none.
@@ -1123,6 +1144,8 @@ signals:
     // nodes, packs to trust) are asked of it (Workflows).
     void pasted(const fugue::Document &document);
     void framesChanged();
+    // The panels changed, or what one of their items resolves to did.
+    void panelsChanged();
     void noteSelectionChanged();
     // The selected note's text window is asked for (Enter, Alt+T, a double-click): the window opens it.
     void noteEditRequested(const QString &note);
@@ -1391,6 +1414,11 @@ private:
     QVariantList portMaps(const NodeRow &row, bool outputs) const;
     QVariantMap portMap(const NodeRow &row, const Port &port) const;
     const Port *findPort(const QString &node, const QString &port, bool output) const;
+    // The one place an item's state is decided.
+    fugue::PanelItemStatus panelItemStatus(const fugue::PanelItem &item) const;
+    // Applies `edit` to the panel `id` as one undo step named `text`; false, and nothing done, when there is no such panel or
+    // `edit` returns false.
+    bool commitPanel(const QString &id, const QString &text, const std::function<bool(fugue::Panel &)> &edit);
     // portType() over one walk of the links: `active` are the ports being resolved (a cycle ends there), `done` the ports resolved, so
     // a chain of Switches with both sides linked is walked once.
     struct Resolving {
@@ -1530,6 +1558,9 @@ private:
     std::vector<QPointF> m_noteStart;
     QHash<QString, qreal> m_noteHeights; // as drawn, reported by the window (setNoteHeight)
     std::vector<QRectF> m_frameStart;
+    QString m_movingPanel;      // the panel a move carries (beginPanelMove)
+    QPointF m_panelStart;
+    void movePanelBy(qreal dx, qreal dy);
 
     std::unique_ptr<QUndoStack> m_undo;
     QHash<QString, QString> m_cropSeen; // a Crop (of the top level) -> the picture a run showed it last, for one with no recorded source
