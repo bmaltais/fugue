@@ -159,6 +159,10 @@ export LINUXDEPLOY_OUTPUT_VERSION=$version
   --desktop-file "$appdir/usr/share/applications/fugue.desktop" \
   --icon-file "$root/share/icons/hicolor/256x256/apps/fugue.png" --icon-filename fugue \
   --custom-apprun "$here/AppRun"
+# The Qt plugin wraps AppRun in a script that sources its hook, which exports QT_QPA_PLATFORMTHEME on GNOME and XFCE
+# to every program Fugue starts (docs/appimage.md, "Environment"): put ours back as the entry point.
+rm -rf "$appdir/apprun-hooks" "$appdir/AppRun.wrapped" "$appdir/AppRun"
+install -m 755 "$here/AppRun" "$appdir/AppRun"
 
 # --- what must not be inside --------------------------------------------------------------------------------------
 # The GPU stack comes from the host: a bundled libGL, Vulkan loader or Mesa driver breaks on a machine whose driver
