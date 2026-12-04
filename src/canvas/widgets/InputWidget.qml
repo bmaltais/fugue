@@ -99,7 +99,8 @@ Rectangle {
                                      ? edits.canvasRow(canvasId) : ({})
     readonly property bool canvasMissing: kind === "canvas" && canvasId !== "" && !linked && canvasRow.id === undefined
     // A file's row shows its name, not the folders before it: at the default width a path leaves no room for either.
-    readonly property bool nameOnly: kind === "file" && !linked && valueText.indexOf("/") >= 0
+    // Not a group-set value ("Group: /pics/x.png" keeps its prefix), nor a path that ends in "/".
+    readonly property bool nameOnly: kind === "file" && !linked && !onGroup && valueText.indexOf("/") >= 0 && !valueText.endsWith("/")
     // The value shown is cut short (the node is narrow, or only a file's name): the row's tooltip says it whole (CanvasNode.qml).
     readonly property bool valueCut: valueLabel.visible && (valueLabel.truncated || nameOnly)
     // What an empty optional model picker says: a provider's model is "any ready" one, but a model part (Load Models' CLIP-L,
