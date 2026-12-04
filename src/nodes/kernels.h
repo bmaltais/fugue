@@ -30,6 +30,7 @@ void addPixelKernels(Kernels &kernels);           // pixel.cpp
 void addSaveMediaKernels(Kernels &kernels);       // save_media.cpp
 void addDynamicPromptKernels(Kernels &kernels);  // dynamic_prompt.cpp
 void addTextTemplateKernels(Kernels &kernels);   // text_template.cpp
+void addPromptStyleKernels(Kernels &kernels);    // prompt_style.cpp
 // Text Template's check of a template alone (the text editors name its first problem as it is typed): empty when it fills.
 Errors checkTextTemplate(const QString &text);   // text_template.cpp
 // Text Encode's prompt check (12.6): the highest item a prompt names by its list input's item label ("Picture 3",
