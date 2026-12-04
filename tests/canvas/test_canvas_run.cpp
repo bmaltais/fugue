@@ -542,6 +542,11 @@ private slots:
         QTRY_VERIFY(!shown());
         r.app.model.undo();
         QTRY_VERIFY(shown() && shown()->property("source").toUrl().isLocalFile());
+        // Another tab with a node of the same id: the panel asks again, for that tab's file.
+        const QString other = pictures.filePath("other.png");
+        QVERIFY(picture.copy(0, 0, 48, 32).save(other));
+        r.app.workflows.openText(QString::fromUtf8(withResultPanel(graph, {"far"}, {200, 100}).replace(file.toUtf8(), other.toUtf8())));
+        QTRY_VERIFY(shown() && shown()->property("info").toString() == QStringLiteral("48 \u00d7 32"));
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
