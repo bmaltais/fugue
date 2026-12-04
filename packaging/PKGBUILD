@@ -125,7 +125,13 @@ check() {
   QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --no-tests=error
 }
 
+# The major.minor a pkg-config module has here, so what the build ran against.
+_minor() { local v; v=$(pkg-config --modversion "$1") || return 1; printf '%s' "${v%.*}"; }
+
 package_fugue() {
+  # libvips and Qt add symbols in a new minor version, and the program then does not load against an older one (#931):
+  # pacman is told the versions built against, beside the plain names above (CI reads those to install the build dependencies).
+  depends+=("libvips>=$(_minor vips-cpp)" "qt6-base>=$(_minor Qt6Core)" "qt6-declarative>=$(_minor Qt6Qml)")
   # The helpers find ONNX Runtime at run time (its headers are a makedepend); without it the 3D View has no helper to run it.
   optdepends_x86_64=('onnxruntime-cuda: the 3D View node reconstructs a photo on an NVIDIA card'
                      'onnxruntime-cpu: the 3D View node reconstructs a photo on the processor, slower')

@@ -65,6 +65,27 @@ AppImage; a workflow whose paths the commit did not touch has no run). Then tag.
 `tests/release_sums.sh` (CTest `release_sums`) runs the script against a fake asset folder: complete, missing, upload not
 finished, disagreeing and malformed parts. The workflows themselves can only be exercised by a tag.
 
+## What the packages are built against
+
+The `fugue` packages (x86_64 and aarch64, `package.yml`) are built in containers whose mirror list is Omarchy's stable one
+(`stable-mirror.omarchy.org`, `arm-stable-mirror.omarchy.org`), after `pacman -Syyuu`. Omarchy's stable and rc mirrors trail
+Arch, and a program built against a newer libvips does not load against an older one: v0.1.0-test16, built on the newest Arch
+(libvips 8.19), failed at start with `undefined symbol` on the mirrors' 8.18 (#931). The other direction works: libvips 8.19
+removed old calls (the `vips7` `im_*` set and some deprecated `vips_*`), none of which Fugue imports.
+
+Three things guard it:
+
+- `packaging/PKGBUILD` records the major.minor of libvips, `qt6-base` and `qt6-declarative` it built against, so pacman refuses
+  to install over older ones.
+- `install.sh` starts the downloaded program before `sudo` and the installed one afterwards, and suggests `--appimage` when the
+  loader refuses it.
+- `package.yml` fails if the x86_64 package names no libvips version.
+
+Limits: Fugue uses Qt's private API, which Qt does not keep between minor versions, so when Arch or Omarchy edge moves to a new
+Qt minor before stable does, the package may not start there until stable follows and a release is made. `install.sh` says so
+before installing. If Fugue ever needs a library newer than stable offers, the build fails at configure time. `test.yml`, the
+AppImage and the helper tarballs are not built from these mirrors.
+
 ## The x86_64 CUDA pacman package
 
 `fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst` is made by the `cuda-package` job of `helper-tarballs.yml`: it repackages the CUDA
@@ -76,7 +97,8 @@ package, so `pacman -Syu` upgrades both.
 It installs `/usr/lib/fugue/fugue-helper-cuda` (where the app looks, `<app>/../lib/fugue`) and the tarball's `lib/` (libcudart,
 libcublas, libcublasLt, libgomp, unmodified: the CUDA licence forbids stripping them) next to it in `/usr/lib/fugue/lib/`, where the
 binary's RUNPATH `$ORIGIN/lib` finds them; the CUDA EULA notes and libgomp's copyright are in `/usr/share/licenses/fugue-helper-cuda/`.
-It depends on `fugue`, `nvidia-utils` (libcuda.so.1), `openssl` and `gcc-libs`, not on Arch's `cuda`. The source `packaging/PKGBUILD`
+It depends on `fugue`, `nvidia-utils` (libcuda.so.1), `gcc-libs` and `ca-certificates`, not on Arch's `cuda` or OpenSSL (linked
+into the binary). Its binary is built on Ubuntu 22.04 and nothing of it links to the build mirror's libraries. The source `packaging/PKGBUILD`
 still builds a `fugue-helper-cuda` from source against Arch's `cuda` for people who build themselves.
 
 By hand (a lost job, or a check on a changed PKGBUILD), from a release's tarball:
