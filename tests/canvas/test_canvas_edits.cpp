@@ -673,6 +673,25 @@ private slots:
         QCOMPARE(bytes(canvas), before);
     }
 
+    // A pinned node's copy follows the drag too, and is pinned where it is dropped; the original stays.
+    void aPinnedNodesCopyFollowsAnAltDrag() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(chain));
+        canvas.select({"other"});
+        canvas.togglePinned();
+        canvas.beginCloneMove("other");
+        const QString clone = canvas.selectedIds().value(0);
+        canvas.moveBy(0, 200);
+        canvas.endMove();
+        QCOMPARE(canvas.position(clone), QPointF(0, 600));
+        QCOMPARE(canvas.position("other"), QPointF(0, 400));
+        QVERIFY(canvas.document().layout.value("nodes").toObject().value(clone).toObject().value("pinned").toBool());
+        canvas.beginMove(clone);
+        canvas.moveBy(10, 10);
+        canvas.endMove();
+        QCOMPARE(canvas.position(clone), QPointF(0, 600));
+    }
+
     void bypassAndMuteGoToEveryNodeUnlessAllHaveThem() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(chain));
