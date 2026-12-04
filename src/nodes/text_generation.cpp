@@ -1,4 +1,4 @@
-// Text Generate, Enhance Prompt, Describe Image and Prompt Skill (spec 14.2): the text nodes, served by a provider's
+// Text Generate, Enhance Prompt, Describe Image, Prompt Skill and Style Blend (spec 14.2): the text nodes, served by a provider's
 // text.generate (8.1). The kernels only translate (node_kernel.h): inputs to a JobRequest,
 // and the JobResult's answer, cleaned, to outputs with the values actually used (3.3).
 
@@ -14,6 +14,7 @@
 #include <vips/vips8>
 
 #include "engine/media.h"
+#include "engine/prompt_styles.h"
 #include "engine/prompt_templates.h"
 #include "engine/skills.h"
 #include "engine/vips.h"
@@ -121,7 +122,56 @@ QString barePrompt(QString text) {
 // Which node a TextKernel serves. Enhance Prompt and Describe Image share everything but the
 // templates they read (a family each) and where the words come from: the person's idea, or the
 // picture with a fixed question. Prompt Skill's instructions are a skill folder, and it takes several pictures.
-enum class TextMode { Generate, Enhance, Describe, Skill };
+enum class TextMode { Generate, Enhance, Describe, Skill, Blend };
+
+// Style Blend's instructions: what the model does with the idea and the style's text (blendRequest).
+const QString kBlendNew = QStringLiteral(
+    "You write one prompt for an image model from an idea and a style. Describe the idea in that style, working the "
+    "style into the description of the scene rather than adding it at the end. Keep every subject, how many there are "
+    "of each, what they are doing, and any quoted text word for word. Add no subject, action or text of your own. "
+    "Answer with the prompt alone: no preamble, no explanation, no quotes around it, no code fence.");
+const QString kBlendEdit = QStringLiteral(
+    "You write one instruction for an image editing model from a style instruction, what the edit must keep, and any "
+    "further wishes. Say how to change the photo into the style, work the further wishes into it, and end with what "
+    "stays unchanged. Keep every subject, how many there are of each, what they are doing, and any quoted text word "
+    "for word. Add no change of your own. Answer with the instruction alone: no preamble, no explanation, no quotes "
+    "around it, no code fence.");
+
+QString blendSystem(const Values &inputs) {
+    return styleUseOf(inputs.value(QStringLiteral("use")).text()) == StyleUse::Edit ? kBlendEdit : kBlendNew;
+}
+
+// The node's boxes, from the library when only the style is named.
+StyleTexts blendTexts(const Values &inputs) {
+    const auto text = [&inputs](const char *name) { return inputs.value(QLatin1String(name)).text(); };
+    return resolvedStyle(text("style"), styleUseOf(text("use")), {text("description"), text("keep"), text("negative")});
+}
+
+// The idea and the style under their own names, an empty one left out.
+QString blendRequest(const Values &inputs) {
+    const auto text = [&inputs](const char *name) { return inputs.value(QLatin1String(name)).text().trimmed(); };
+    const bool edit = styleUseOf(text("use")) == StyleUse::Edit;
+    const QString prompt = text("prompt");
+    const StyleTexts boxes = blendTexts(inputs);
+    QString description = boxes.description.trimmed();
+    const bool placed = description.contains(QLatin1String("{prompt}"));
+    if (placed) // the idea sits in the style's own sentence
+        description = composeStyled({prompt, description, {}, StyleUse::NewPicture});
+    QStringList parts;
+    const auto add = [&parts](const char *label, const QString &said) {
+        if (!said.isEmpty())
+            parts << QLatin1String(label) + QStringLiteral(": ") + said;
+    };
+    if (edit) {
+        add("Style instruction", description);
+        add("Keep", boxes.keep.trimmed());
+        add("Further wishes", placed ? QString() : prompt);
+    } else {
+        add("Idea", placed && !description.isEmpty() ? QString() : prompt);
+        add("Style", description);
+    }
+    return parts.join(QStringLiteral("\n\n"));
+}
 
 // What goes ahead of a skill's files in the system prompt.
 const QString kSkillPreamble = QStringLiteral(
@@ -161,6 +211,8 @@ public:
     // The template's instructions decide Enhance Prompt's answer and are read from files, so they are
     // part of the key: editing a template (or the person's file replacing one) is a new result.
     QString keyExtra(const Values &inputs) const override {
+        if (m_mode == TextMode::Blend)
+            return hashOf(blendSystem(inputs) + libraryKey(inputs));
         if (!m_templated)
             return {};
         const QString style = inputs.value(QStringLiteral("style")).text();
@@ -168,7 +220,7 @@ public:
         const PromptTemplate *chosen = templates.find(style);
         if (!chosen || !familiesOf(m_mode).contains(chosen->family))
             return {};
-        return QString::fromLatin1(QCryptographicHash::hash(systemPrompt(*chosen, {}).toUtf8(), QCryptographicHash::Sha256).toHex());
+        return hashOf(systemPrompt(*chosen, {}));
     }
 
     // A skill that cannot be read shows on the node before a run.
@@ -180,14 +232,25 @@ public:
     }
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        if (const std::optional<Error> unknown = m_mode == TextMode::Blend ? unknownStyle(context.inputs) : std::nullopt)
+            return *unknown;
+        if (m_mode == TextMode::Blend && context.input(QStringLiteral("prompt")).text().trimmed().isEmpty()
+            && blendTexts(context.inputs).description.trimmed().isEmpty())
+            return makeError(QStringLiteral("node_failed"),
+                             QStringLiteral("Style Blend has nothing to work on: Prompt and Description are both empty."),
+                             QStringLiteral("Type a prompt, or pick a style."));
         JobRequest request;
         request.capability = kTextGenerate;
         request.model = selection.model.handle;
         QJsonObject &params = request.params;
         const QString words = m_mode == TextMode::Skill ? QStringLiteral("description") : QStringLiteral("prompt");
-        params.insert(QStringLiteral("prompt"), m_mode == TextMode::Describe ? kDescribeQuestion : context.input(words).text());
+        params.insert(QStringLiteral("prompt"), m_mode == TextMode::Describe ? kDescribeQuestion
+                                                : m_mode == TextMode::Blend  ? blendRequest(context.inputs)
+                                                                             : context.input(words).text());
         QString system;
-        if (m_mode == TextMode::Skill) {
+        if (m_mode == TextMode::Blend) {
+            system = blendSystem(context.inputs);
+        } else if (m_mode == TextMode::Skill) {
             const Result<Skill> skill = skillOf(context);
             if (!skill)
                 return skill.errors();
@@ -207,9 +270,10 @@ public:
             if (!given.isEmpty())
                 params.insert(key, given.json());
         }
-        // Enhance Prompt never thinks: Qwen3.5 2B on the DGX spent its whole default answer
+        // Enhance Prompt and Style Blend never think: Qwen3.5 2B on the DGX spent its whole default answer
         // (4096 tokens) reasoning about a fox and wrote nothing; without it, 41 tokens.
-        params.insert(QStringLiteral("thinking"), !m_templated && context.input(QStringLiteral("thinking")).json().toBool());
+        params.insert(QStringLiteral("thinking"),
+                      !m_templated && m_mode != TextMode::Blend && context.input(QStringLiteral("thinking")).json().toBool());
 
         const int longest = selection.model.limits.value(QStringLiteral("max_tokens")).toInt(0);
         if (longest > 0 && params.value(QStringLiteral("max_tokens")).toInt(0) > longest)
@@ -265,9 +329,12 @@ public:
                              QStringLiteral("Run it again, or allow a longer answer: a thinking model can use it all up."));
         const QJsonValue seed = result.used.value(QStringLiteral("seed"));
         const QJsonObject model = result.used.value(QStringLiteral("model")).toObject();
-        return Values{{QStringLiteral("text"), Value(text)},
+        Values values{{QStringLiteral("text"), Value(text)},
                       {QStringLiteral("seed"), seed.isDouble() ? Value(seed) : context.input(QStringLiteral("seed"))},
                       {QStringLiteral("model"), Value(model.isEmpty() ? selection.model.handle : model)}};
+        if (m_mode == TextMode::Blend)
+            values.insert(QStringLiteral("negative"), Value(blendTexts(context.inputs).negative));
+        return values;
     }
 
     std::optional<Writing> writing(const JobRequest &request, const JobStatus &status, const QList<double> &seen) const override {
@@ -298,6 +365,10 @@ public:
     }
 
 private:
+    static QString hashOf(const QString &text) {
+        return QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex());
+    }
+
     static QList<Value> itemsOf(const Value &value) {
         if (value.isList())
             return value.items();
@@ -376,6 +447,7 @@ void addTextGenerationKernels(Kernels &kernels) {
     kernels.add(QStringLiteral("fugue/enhance-prompt"), std::make_shared<TextKernel>(TextMode::Enhance));
     kernels.add(QStringLiteral("fugue/describe-image"), std::make_shared<TextKernel>(TextMode::Describe));
     kernels.add(QStringLiteral("fugue/prompt-skill"), std::make_shared<TextKernel>(TextMode::Skill));
+    kernels.add(QStringLiteral("fugue/style-blend"), std::make_shared<TextKernel>(TextMode::Blend));
 }
 
 } // namespace fugue::nodes

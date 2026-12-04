@@ -541,6 +541,37 @@ private slots:
         qDeleteAll(app.engine.rootObjects());
     }
 
+    // A style input of an app is the same searched list as on the node: a pick fills the field of its description.
+    void theFormsStyleFieldIsTheSearchedStyleList() {
+        App app(load(R"({"fugue": 1,
+          "app": {"format": 1, "title": "Styled", "inputs": [{"name": "style", "targets": ["s.style"], "label": "Style"},
+                  {"name": "description", "targets": ["s.description"], "label": "Description"}], "outputs": [{"node": "p"}]},
+          "graph": {"nodes": {"s": {"type": "fugue/style", "version": "1.0.0", "inputs": {"prompt": "a fox"}},
+                              "p": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "s.text"}}}}}})"));
+        Rig rig(app);
+        QVERIFY(app.open());
+        rig.view.showApp();
+        QTRY_VERIFY(find(app.window, "appInput-style"));
+        QTest::qWait(100);
+        tap(app.window, find(app.window, "appInput-style"));
+        QTRY_VERIFY(find(app.window, "widgetMenuSearch"));
+        for (const char c : std::string("tintype"))
+            QTest::keyClick(app.window, c);
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_VERIFY(rig.view.valueOf("description").toString().contains("wet-plate"));
+        QCOMPARE(rig.view.valueOf("style").toString(), QString("tintype"));
+        QTRY_VERIFY(find(app.window, "appInput-description")->property("text").toString().contains("wet-plate"));
+        // Opened again, the list is whole: the last search is not kept.
+        tap(app.window, find(app.window, "appInput-style"));
+        QTRY_VERIFY(find(app.window, "widgetMenuSearch"));
+        QTRY_COMPARE(find(app.window, "widgetMenuSearch")->property("text").toString(), QString());
+        if (const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR"); !shots.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(app.window).save(shots + "/style-app-view-dark.png"));
+        }
+        qDeleteAll(app.engine.rootObjects());
+    }
+
     // FUGUE_SHOT_DIR=<folder> (#715 slice 5): the form at a narrow width with the expand button on a hovered field, and the text window
     // over it. Pictures only.
     void theFormsTextWindowLook() {

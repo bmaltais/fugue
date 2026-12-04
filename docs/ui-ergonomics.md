@@ -2825,3 +2825,20 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **No keys for the slot** (medium): the keys' way to the whole text is unchanged (the text window).
 - Rules met: Floor (the bar is the app's own gutter, below 24 px on purpose, `FugueScrollBar`), Components (`FugueScrollBar`), Stable layout (the node's size does not change), Words that are not Fugue's (`PlainText`), Right-to-left (the bar mirrors and the words keep clear of it).
 - Checked by `test_canvas_widgets` (`aLongTextResultScrollsInItsNode`, `aWheelNeverScrollsATextUnderAnotherCard`) and `test_pause_choose_window` (`aHeldTextTooLongForItsSlotScrollsInTheNode`), offscreen. Not checked by a person: a real wheel, touchpad or pointer.
+
+### 2026-12-04 The Style nodes' picker (the agent decided; each to confirm)
+
+- Control: a `style` input, on the node (`src/canvas/widgets/InputWidget.qml`, the choice widget's well and chevron; `WidgetMenu.qml`) and in the App view (`src/apps/AppChoice.qml`, spec 6.2 `style`).
+- Old: none.
+- New: the choice widget's menu, always searched, by word start across name, tags, category and description; category headings; the description as a row's tooltip. A broken style file is a line at the top of the list. The field says the style's name, "Choose a style", or "<id> (not on this machine)".
+- Decisions:
+  - **The choice widget and menu again, not a new control** (high): same chevron, keys and search field.
+  - **No ranking** (medium): the list keeps its order, so a row stays where it was learned.
+  - **Reset is picking the checked style again** (medium-high): no new button on the card; the checked row says "Edited. Pick it again to restore its text." while the Description differs.
+  - **A pick is one undo step**, id and boxes together (high).
+  - **Typed Keep and Negative survive a pick** (high): they take the style's text only while empty or still the previous style's.
+  - **"No style" is the first row, on the card as in the App view** (high): it clears the id and leaves the boxes.
+  - **A group that does not expose Description refuses the pick** (medium-high): the window's notice line says to expose it.
+- Rules met: Floor (the menu's rows, 24px or more), Primary (no new accent control), Learned place (fixed order), Keyboard (the field takes the keys; Up, Down, Enter, Escape), Words that are not Fugue's (a style file's text is plain text).
+- Not checked by a person: a real pointer and keyboard, right to left by eye.
+

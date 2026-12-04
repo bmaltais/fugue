@@ -14,6 +14,7 @@
 
 #include "apps/app_models.h"
 #include "apps/app_view.h"
+#include "engine/prompt_styles.h"
 #include "engine/file_hashes.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
@@ -191,6 +192,100 @@ class TestAppView : public QObject {
 
 private slots:
     void initTestCase() { nodes::addBuiltinNodeTypes(m_registry); }
+
+    // A style field is the library's picker, and picking writes what a pick on the node does: into the fields the form shows
+    // at once, into the other boxes of the run's copy.
+    void aStylePickedInTheFormFillsTheNodesBoxes() {
+        const QJsonObject json = QJsonDocument::fromJson(R"({
+          "fugue": 1,
+          "app": {"format": 1, "title": "Styled",
+                  "inputs": [{"name": "style", "targets": ["s.style"]}, {"name": "use", "targets": ["s.use"]},
+                             {"name": "description", "targets": ["s.description"]}],
+                  "outputs": [{"node": "save"}]},
+          "graph": {"nodes": {
+            "s": {"type": "fugue/style", "version": "1.0.0", "inputs": {"prompt": "a fox"}},
+            "save": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "s.text"}}}
+          }}
+        })").object();
+        m_view->show("styled", load(json), {});
+        const PromptStyles library = PromptStyles::load();
+        const PromptStyle tintype = *library.find("tintype");
+        const QVariantMap style = field("style");
+        QCOMPARE(style.value("kind").toString(), QString("choice"));
+        QCOMPARE(style.value("searchable").toBool(), true);
+        QVERIFY(style.value("choices").toList().size() > library.all().size());
+
+        m_view->setValue("style", "tintype");
+        QCOMPARE(m_view->valueOf("description").toString(), tintype.description);
+        m_view->setValue("use", kUseEdit);
+        QCOMPARE(m_view->valueOf("description").toString(), tintype.edit);
+        m_view->setValue("description", "My own.");
+        m_view->setValue("use", kUseNewPicture);
+        QCOMPARE(m_view->valueOf("description").toString(), QString("My own."));
+
+        // The run's copy, as the form binds it: `keep` is not a field.
+        const Result<app::App> block = [&] {
+            const Result<std::optional<app::App>> read = app::appOf(load(json));
+            return Result<app::App>(**read);
+        }();
+        const Result<Document> bound = app::bindApp(load(json), block.value(), m_view->values());
+        QVERIFY(bound.ok());
+        QCOMPARE(inputOf(bound.value(), "s", "description"), QJsonValue("My own."));
+        QCOMPARE(inputOf(bound.value(), "s", "keep"), QJsonValue(tintype.keep));
+        // From the command line only the style is given: the boxes follow it.
+        const Result<Document> cli = app::bindApp(load(json), block.value(), {{"style", "tintype"}});
+        QCOMPARE(inputOf(cli.value(), "s", "description"), QJsonValue(tintype.description));
+    }
+
+    // A typed Negative stays through a pick, in the form and in the boxes the form does not show; a group's style is written
+    // through its exposed inputs, and refused with a reason when the group does not expose Description.
+    void aStylePickKeepsTypedWordsAndReachesThroughAGroup() {
+        const QJsonObject json = QJsonDocument::fromJson(R"({
+          "fugue": 1,
+          "app": {"format": 1, "title": "Styled",
+                  "inputs": [{"name": "style", "targets": ["s.style"]}, {"name": "negative", "targets": ["s.negative"]},
+                             {"name": "grouped", "targets": ["g.style"]}, {"name": "bare", "targets": ["h.style"]}],
+                  "outputs": [{"node": "save"}]},
+          "groups": {
+            "local/styled": {"version": "1.0.0", "name": "Styled",
+              "inputs": [{"name": "style", "targets": ["s.style"]}, {"name": "look", "targets": ["s.description"]}],
+              "outputs": [{"name": "text", "from": "s.text"}],
+              "nodes": {"s": {"type": "fugue/style", "version": "1.0.0", "inputs": {}}}},
+            "local/bare": {"version": "1.0.0", "name": "Bare",
+              "inputs": [{"name": "style", "targets": ["s.style"]}],
+              "outputs": [{"name": "text", "from": "s.text"}],
+              "nodes": {"s": {"type": "fugue/style", "version": "1.0.0", "inputs": {}}}}},
+          "graph": {"nodes": {
+            "s": {"type": "fugue/style", "version": "1.0.0", "inputs": {"keep": "The sky."}},
+            "g": {"type": "local/styled", "version": "1.0.0"},
+            "h": {"type": "local/bare", "version": "1.0.0"},
+            "save": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "s.text"}}}
+          }}
+        })").object();
+        m_view->show("kept", load(json), {});
+        const PromptStyles library = PromptStyles::load();
+        const PromptStyle tintype = *library.find("tintype");
+        QSignalSpy said(m_view.get(), &AppView::notice);
+        m_view->setValue("negative", "hands");
+        m_view->setValue("style", "tintype");
+        QCOMPARE(m_view->valueOf("negative").toString(), QString("hands"));
+        m_view->setValue("grouped", "tintype");
+        QCOMPARE(said.size(), 0);
+        m_view->setValue("bare", "tintype");
+        QCOMPARE(m_view->valueOf("bare").toString(), QString());
+        QCOMPARE(said.size(), 1);
+        QVERIFY2(said.at(0).at(0).toString().contains("Description"), qPrintable(said.at(0).at(0).toString()));
+
+        const app::App block = **app::appOf(load(json));
+        const Result<Document> bound = app::bindApp(load(json), block, m_view->values());
+        QVERIFY2(bound.ok(), bound.ok() ? "" : qPrintable(bound.error().message));
+        QCOMPARE(inputOf(bound.value(), "s", "keep"), QJsonValue("The sky."));
+        QCOMPARE(inputOf(bound.value(), "g", "look"), QJsonValue(tintype.description));
+        // From the command line, the same.
+        const Result<Document> refused = app::bindApp(load(json), block, {{"bare", "tintype"}});
+        QVERIFY(!refused.ok());
+        QVERIFY(refused.error().message.contains("Description"));
+    }
 
     void init() {
         m_started.clear();

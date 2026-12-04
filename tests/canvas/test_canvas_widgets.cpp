@@ -55,6 +55,17 @@ const char *promptGraph = R"({
              "view": {"center": [480, 340], "zoom": 1}}
 })";
 
+const char *styleGraph = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "s": {"type": "fugue/style", "version": "1.0.0", "inputs": {"prompt": "a red fox in the snow"}},
+    "b": {"type": "fugue/style-blend", "version": "1.0.0", "inputs": {"prompt": "two old friends on a bench", "style": "someones-own",
+          "use": "Edit a photo", "description": "Repaint this photo as my own style.", "keep": "Keep the faces."}}
+  }},
+  "layout": {"nodes": {"s": {"pos": [20, 20], "size": [300, 0]}, "b": {"pos": [360, 20], "size": [300, 0]}},
+             "view": {"center": [400, 300], "zoom": 1}}
+})";
+
 // A Text Template whose template is unset (its default is two lines), and a second node with text inputs.
 // A one-pixel picture for a node's thumbnail (an undecodable URL warns).
 const char *kPixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC";
@@ -1270,6 +1281,49 @@ private slots:
             QTRY_VERIFY2(app.menuOpen(), qPrintable(app.warnings.join('\n')));
             QTest::qWait(150);
             QVERIFY(test_support::grab(app.window).save(QString("%1/narrow-model-list-%2.png").arg(out, zoom)));
+        }
+    }
+
+    // The Style node's picker: searched at once, by a tag and the start of a word of the description; Enter picks the match
+    // and the node's boxes take its text.
+    void theStylePickerSearchesAndFillsTheBoxes() {
+        WidgetApp app(styleGraph);
+        QVERIFY(app.open());
+        app.window->resize(1100, 900);
+        app.click(app.in("s", "style"));
+        QTRY_VERIFY2(app.menuOpen(), qPrintable(app.warnings.join('\n')));
+        QCOMPARE(app.popup("widgetMenu")->property("searchable").toBool(), true);
+        app.type("1860s iro"); // Tintype: its tag, and "iron" of its description
+        app.key(Qt::Key_Return);
+        QTRY_VERIFY(!app.menuOpen());
+        QCOMPARE(app.stored("s", "style"), QJsonValue("tintype"));
+        QVERIFY(app.stored("s", "description").toString().contains("wet-plate"));
+        QCOMPARE(app.steps(), 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // FUGUE_SHOT_DIR=<folder>: both Style nodes, and the picker open and searched, dark and light. Pictures only.
+    void theStyleNodesLook() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
+        QDir().mkpath(out);
+        for (const auto &[theme, name] : {std::pair{"catppuccin", "dark"}, std::pair{"catppuccin-latte", "light"}}) {
+            WidgetApp app(styleGraph, canvas_test::Look{theme, 8, "compact"});
+            QVERIFY(app.open());
+            app.window->resize(1100, 900);
+            QVERIFY(app.model.widgets()->pickStyle("s", "style", "aged-1970s-print"));
+            const auto shot = [&](const char *what) {
+                QTest::qWait(300);
+                return test_support::grab(app.window).save(QString("%1/style-%2-%3.png").arg(out, what, name));
+            };
+            QVERIFY(shot("nodes"));
+            app.click(app.in("s", "style"));
+            QTRY_VERIFY2(app.menuOpen(), qPrintable(app.warnings.join('\n')));
+            QVERIFY(shot("picker"));
+            app.type("vint");
+            QVERIFY(shot("picker-search"));
+            QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
         }
     }
 

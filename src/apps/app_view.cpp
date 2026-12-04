@@ -19,7 +19,9 @@
 
 #include "apps/app_models.h"
 #include "apps/app_takes.h"
+#include "canvas/widget_edit.h"
 #include "engine/app_input.h"
+#include "engine/prompt_styles.h"
 #include "engine/error.h"
 #include "engine/file_roots.h"
 #include "engine/hash.h"
@@ -274,6 +276,7 @@ void AppView::buildFields() {
     if (!m_app)
         return;
     TabState &state = m_state[m_tab];
+    m_styles.reset(); // a form built again reads the library again
     // A value kept for an input the block no longer has goes; one whose node is gone for now (pruned from m_app) stays, for an undo.
     const Result<std::optional<app::App>> block = app::appOf(m_document);
     QStringList keys;
@@ -288,6 +291,8 @@ void AppView::buildFields() {
             headed.insert(input.section);
     for (const InputBinding &input : m_app->inputs) {
         const app::AppInput described = app::describeInput(input, m_document, m_registry);
+        if (!m_styles && described.spec && described.spec->widget() == QLatin1String("style"))
+            m_styles = PromptStyles::load();
         startValue(described, state);
         QVariantMap field = fieldFor(described, state);
         if (headed.contains(input.section)) {
@@ -390,6 +395,19 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
         field.insert("kind", QStringLiteral("choice"));
         field.insert("choices", choices);
     }
+    // A style is picked from the library as on the node's card: searched, by category.
+    if (described.spec && described.spec->widget() == QLatin1String("style")) {
+        const PromptStyles styles = m_styles.value_or(PromptStyles());
+        const QString held = value.toString();
+        QVariantList choices{WidgetEdit::noStyleRow(held)};
+        if (!held.isEmpty() && !styles.find(held))
+            choices << QVariantMap{{"value", held}, {"text", tr("%1 (not on this machine)").arg(held)}};
+        choices += WidgetEdit::styleRows(styles, held);
+        value = held;
+        field.insert("kind", QStringLiteral("choice"));
+        field.insert("searchable", true);
+        field.insert("choices", choices);
+    }
     field.insert("value", value.isUndefined() ? QVariant() : value.toVariant());
     return field;
 }
@@ -406,6 +424,7 @@ void AppView::setValue(const QString &key, const QVariant &value) {
         return;
     const QMap<QString, QJsonValue> before = state.values;
     const QMap<QString, QString> modesBefore = state.seedModes;
+    const QVariant was = valueOf(key);
     const QJsonValue typed = app::describeInput(*inputOf(key), m_document, m_registry).fromTyped(value);
     if (kind == QLatin1String("image"))
         followPicture(key, typed.toString());
@@ -416,10 +435,58 @@ void AppView::setValue(const QString &key, const QVariant &value) {
         if (kind == QLatin1String("seed") && seedMode(key) == QLatin1String("random"))
             state.seedModes.insert(key, QStringLiteral("fixed")); // a number typed is the number to use
     }
+    if (state.values != before && !followStyle(key, was.toString())) {
+        state.values = before;
+        emit valueChanged(key);
+        return;
+    }
     if (state.values != before || state.seedModes != modesBefore)
         inputEdited();
     if (state.values != before)
         emit valueTyped(key);
+}
+
+// A style picked in the form, or its `use` switched, rewrites the node's text boxes as on its card (styleWrites): those
+// the form shows change here, the others when the run is bound (app::bindApp). A group that does not expose Description
+// cannot take a style: said, and the caller takes the pick back.
+bool AppView::followStyle(const QString &key, const QString &was) {
+    const InputBinding *changed = inputOf(key);
+    if (!changed)
+        return true;
+    const auto fieldAt = [this](const QString &node, const QString &port) {
+        for (const InputBinding &input : std::as_const(m_app->inputs))
+            for (const PortRef &to : input.targets)
+                if (to.node == node && to.port == port)
+                    return input.key();
+        return QString();
+    };
+    for (const PortRef &target : changed->targets)
+        for (StyleCard card : styleCards(m_document, target.node, target.port)) {
+            // The values in force: the form's, else the workflow's own.
+            for (StyleSlot *slot : {&card.style, &card.use, &card.description, &card.keep, &card.negative})
+                if (const QString field = fieldAt(target.node, slot->port); !field.isEmpty() && slot->held.kind() != InputValue::Kind::Link)
+                    slot->held = InputValue::literal(valueOf(field).toString());
+            const bool picked = card.style.port == target.port;
+            // `card` is the card as it was: the changed input held `was`.
+            const QString now = valueOf(key).toString();
+            (picked ? card.style : card.use).held = InputValue::literal(was);
+            const QString id = picked ? now : card.style.text();
+            if (!m_styles)
+                m_styles = PromptStyles::load();
+            if (picked && m_styles->find(id))
+                if (const QString why = styleRefusal(card, id); !why.isEmpty()) {
+                    emit notice(why);
+                    return false;
+                }
+            const StyleUse use = styleUseOf(picked ? card.use.text() : now);
+            for (const auto &[port, text] : styleWrites(card, id, use, *m_styles,
+                                                        picked ? StyleChange::Picked : StyleChange::UseSwitched))
+                if (const QString field = fieldAt(target.node, port); !field.isEmpty()) {
+                    m_state[m_tab].values.insert(field, text);
+                    emit valueChanged(field);
+                }
+        }
+    return true;
 }
 
 QMap<QString, QJsonValue> AppView::values() const { return m_state.value(m_tab).values; }

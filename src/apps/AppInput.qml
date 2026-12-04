@@ -93,6 +93,7 @@ Item {
                 objectName: "appInput-" + root.field.key
                 look: root.look
                 options: root.field.choices
+                searchable: root.field.searchable === true
                 value: root.current
                 label: root.field.label
                 onPicked: v => {

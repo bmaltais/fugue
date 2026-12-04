@@ -9,6 +9,7 @@
 
 #include "engine/input_binding.h"
 #include "engine/node_type.h"
+#include "engine/prompt_styles.h"
 #include "engine/registry.h"
 
 namespace fugue {
@@ -245,12 +246,19 @@ Result<SweepPlan> planSweep(const Document &document, const QList<SweepAxis> &ax
             SweepCell cell;
             cell.bound = document;
             QStringList cellWords;
+            QList<PortRef> changed;
+            QSet<QString> given;
             for (qsizetype a = 0; a < axes.size(); ++a) {
                 const SweepAxis &axis = axes.at(a);
                 const qsizetype at = a == 0 ? column : row;
                 setNodeInput(cell.bound.graph.nodes[axis.node], axis.input, axis.values.at(at));
+                changed << PortRef{axis.node, axis.input};
+                given.insert(changed.last().toString());
                 cellWords << names.at(a) + QLatin1Char('=') + words.at(a).at(at);
             }
+            // A swept style takes the boxes still holding the one before.
+            if (const Errors refused = followStyles(document, cell.bound, changed, given, StyleChange::Set); !refused.isEmpty())
+                return refused;
             cell.label = cellWords.join(QStringLiteral(", "));
             plan.labels.cells << (axes.size() == 1 ? cell.label : QString());
             plan.cells << cell;
