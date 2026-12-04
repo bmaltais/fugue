@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import Fugue
 import ".."
 import "../canvasMenu.js" as CanvasMenu
@@ -68,7 +69,9 @@ Rectangle {
     readonly property bool pasteable: editable && kind === "file" && edits.canPasteImage(nodeId, name)
     readonly property int pasteWidth: Math.round(look.textSize * 3.6)
     readonly property int decorWidth: !editable ? 0 : kind === "toggle" ? (compact ? 0 : 26) : kind === "color" ? glyphZone
-                                      : pasteable ? pasteWidth + pad : 0
+                                      : pasteable || cropButton ? pasteWidth + pad : 0
+    // Load Image's crop has its button at the end of the Paint mask row (the port's `crop`: the size kept, empty for none).
+    readonly property bool cropButton: editable && kind === "mask" && port.crop !== undefined
     // A Fixed seed's − and + (SeedSteps.qml): what the model says of them (WidgetEdit::seedSteps, in the port, so a change of mode or
     // value comes with the row), kept off a seed that is linked, set on a group, random, incrementing or no whole number, and off a
     // node too narrow to keep six digits of the number beside them.
@@ -132,7 +135,8 @@ Rectangle {
         : kind === "seed" ? "dices"
         : kind === "folder" ? "folder"
         : kind === "file" ? "file"
-        : kind === "mask" || kind === "paint" ? "brush" : ""
+        : kind === "mask" || kind === "paint" ? "brush"
+        : kind === "crop" ? "square-dashed" : ""
     // A 6.2 color (#rrggbb, #rrggbbaa) as QML reads one (#aarrggbb), or `otherwise`.
     function colorOf(text, otherwise) {
         if (!/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(text))
@@ -237,12 +241,17 @@ Rectangle {
         font.pixelSize: 12
     }
 
-    // Made only for a Load Image's file input.
+    // The button at the end of a row: Paste on a Load Image's file, Crop on its Paint mask. One Loader for both, so a widget
+    // costs the same items with or without one (the canvas's item budget).
     Loader {
         id: pasteLoader
-        active: root.pasteable
+        active: root.pasteable || root.cropButton
         z: 2
-        sourceComponent: Rectangle {
+        sourceComponent: root.pasteable ? pasteComponent : cropComponent
+    }
+    Component {
+        id: pasteComponent
+        Rectangle {
             objectName: "pasteImageButton"
             visible: !root.editingText
             x: root.mirrored ? root.pad : root.width - root.pad - width
@@ -264,6 +273,44 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 onClicked: root.edits.pasteImage(root.nodeId)
+            }
+        }
+    }
+    Component {
+        id: cropComponent
+        Rectangle {
+            id: cropMark
+            readonly property bool set: root.port.crop !== undefined && root.port.crop !== ""
+            objectName: "cropImageButton"
+            x: root.mirrored ? root.pad : root.width - root.pad - width
+            y: 2
+            width: root.pasteWidth
+            height: root.height - 4
+            radius: root.smallCorner
+            color: cropArea.containsMouse || set ? root.look.selectedRow : "transparent"
+            border.color: set ? root.look.accent : root.look.hairline
+            property bool opened: false // the tip is not left over the window a click opened
+            ToolTip.visible: cropArea.containsMouse && !opened
+            ToolTip.delay: root.look.tooltipDelay
+            ToolTip.text: set ? qsTr("Cropped to %1").arg(root.port.crop) : qsTr("Crop the picture")
+            Text {
+                textFormat: Text.PlainText
+                anchors.centerIn: parent
+                text: qsTr("Crop")
+                color: cropMark.set ? root.look.text : root.look.label
+                font.pixelSize: root.labelPx
+            }
+            MouseArea {
+                id: cropArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onExited: cropMark.opened = false
+                onClicked: {
+                    cropMark.opened = true
+                    root.giveFocusBack()
+                    if (root.canvasView)
+                        root.canvasView.openCrop(root.nodeId)
+                }
             }
         }
     }
@@ -380,6 +427,8 @@ Rectangle {
             return edits.setValue(nodeId, name, !on)
         case "mask": // the whole row is the Paint mask button (spec 14.4): the editor opens on the node's picture
             return canvasView ? canvasView.openMask(nodeId) : undefined
+        case "crop": // Load Image's crop: the Crop node's window on the file (spec 14.1)
+            return canvasView ? canvasView.openCrop(nodeId) : undefined
         case "paint": // likewise (#181): the paint window, on the node's picture or a blank canvas
             return canvasView ? canvasView.openPaint(nodeId) : undefined
         case "choice":

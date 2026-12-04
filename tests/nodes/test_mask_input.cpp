@@ -280,6 +280,60 @@ private slots:
         QCOMPARE(refused.errors().first().code, QStringLiteral("value_out_of_range"));
     }
 
+    // ---- crop (Load Image 1.3) ----
+
+    // The crop is cut first and the resize is of what is left: picture, mask (painted on the whole file), width, height and the
+    // sizes known before a run all say the same. A rectangle past the edge stops there, and text that is none is refused.
+    void loadImageCropsPictureAndMaskBeforeItResizes() {
+        const QString file = writePng(dir(), "crop.png", 400, 200, 3, [](int x, int, int) { return x < 300 ? 10 : 200; });
+        const QString painted = writePng(dir(), "crop-mask.png", 400, 200, 1, [](int x, int, int) { return x >= 300 ? 255 : 0; });
+        Values inputs{{"file", Value(file)}, {"mask", Value(painted)}, {"crop", Value(QStringLiteral("200,50,200,100"))}};
+        const Result<Values> cut = run("fugue/load-image", inputs);
+        QVERIFY2(cut.ok(), qPrintable(cut.errors().value(0).message));
+        QVERIFY(!hasWarning(cut, "mask_resized"));
+        QCOMPARE(cut.value().value("width").number(), 200.0);
+        QCOMPARE(cut.value().value("height").number(), 100.0);
+        const Mask mask = maskOf(cut.value().value("mask"));
+        QCOMPARE(QSize(mask.w, mask.h), QSize(200, 100));
+        QCOMPARE(mask.at(99, 0), 0);
+        QCOMPARE(mask.at(100, 0), 255);
+        QCOMPARE(maskOf(cut.value().value("image")).at(100, 0), 200);
+
+        inputs.insert("resize", Value(true));
+        inputs.insert("megapixels", Value(0.01));
+        inputs.insert("multiple", Value(8.0));
+        const Result<Values> both = run("fugue/load-image", inputs);
+        QVERIFY(both.ok());
+        const QSize size(144, 72); // 0.01 megapixels of the 2:1 part, in steps of 8
+        const Mask resized = maskOf(both.value().value("mask"));
+        QCOMPARE(QSize(resized.w, resized.h), size);
+        QCOMPARE(both.value().value("width").number(), 144.0);
+        NodeContext context;
+        context.node = "n";
+        context.inputs = inputs;
+        const std::shared_ptr<NodeKernel> kernel = m_kernels.node("fugue/load-image");
+        QCOMPARE(kernel->outputSizes(context).value("image"), size);
+        QCOMPARE(kernel->outputSizes(context).value("mask"), size);
+
+        context.inputs = {{"file", Value(file)}, {"crop", Value(QStringLiteral("300,150,900,900"))}};
+        QCOMPARE(kernel->outputSizes(context).value("image"), QSize(100, 50));
+        QCOMPARE(run("fugue/load-image", context.inputs).value().value("width").number(), 100.0);
+        QVERIFY(kernel->check(context).isEmpty());
+        // Wholly outside: the run keeps the edge pixel, and the check says so on `crop`.
+        context.inputs = {{"file", Value(file)}, {"crop", Value(QStringLiteral("400,0,10,10"))}};
+        QCOMPARE(kernel->check(context).value(0).input, QStringLiteral("crop"));
+        // The whole picture, written or not, is the file itself.
+        context.inputs = {{"file", Value(file)}, {"crop", Value(QStringLiteral("0,0,16384,16384"))}};
+        QCOMPARE(run("fugue/load-image", context.inputs).value().value("image").media().path(), file);
+
+        context.inputs = {{"file", Value(file)}, {"crop", Value(QStringLiteral("1,2,0,4"))}};
+        QVERIFY(kernel->outputSizes(context).isEmpty());
+        QCOMPARE(kernel->check(context).value(0).input, QStringLiteral("crop"));
+        const Result<Values> refused = run("fugue/load-image", context.inputs);
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.errors().first().code, QStringLiteral("value_out_of_range"));
+    }
+
     // ---- the manifests ----
 
     void theMaskOutputsCarryTheRole() {

@@ -610,6 +610,8 @@ Result<MaskPaint> MaskPaint::fromPicture(const QByteArray &bytes, qint64 maxPixe
         vips::VImage image = vips::VImage::new_from_buffer(bytes.constData(), size_t(bytes.size()), "");
         if (image.width() < 1 || image.height() < 1 || double(image.width()) * image.height() > double(std::min<qint64>(maxPixels, 268435456)))
             return makeError(QStringLiteral("media_unreadable"), QStringLiteral("This picture is empty or too large."));
+        if (image.get_typeof(VIPS_META_ORIENTATION) != 0 && image.get_int(VIPS_META_ORIENTATION) != 1)
+            image = image.autorot(); // a photo as it is seen, as the kernels read it (MediaHandle::image)
         if (image.format() == VIPS_FORMAT_USHORT)
             image = image.linear(1.0 / 257.0, 0.5);
         image = image.cast(VIPS_FORMAT_UCHAR);

@@ -253,10 +253,13 @@ public:
     Q_INVOKABLE QString imageFile(const QString &node) const;
     // The same as a file URL, for QML (empty without one).
     Q_INVOKABLE QUrl imageUrl(const QString &node) const;
-    // What the mask editor of a node paints on: {url, width, height}, empty when there is nothing. A mask over the node's own
-    // file (Load Image) is painted on the file at its own size, whatever the node made of it (`resize`); else the node's slot.
-    // {resizedLink: true} when there is none because the node resizes a file that comes from a link.
-    Q_INVOKABLE QVariantMap maskPicture(const QString &node) const;
+    // What the mask and crop editors of a node work on: {url, width, height}, empty when there is nothing. Over the node's own
+    // file (Load Image) that is the file at its own size, whatever the node made of it (`crop`, `resize`); else the node's slot.
+    // {reshapedLink: true} when there is none because the node crops or resizes a file that comes from a link.
+    Q_INVOKABLE QVariantMap filePicture(const QString &node) const;
+    // While the slot of a cropping Load Image shows its result: the part of the file it is, {x, y, width, height, fileWidth,
+    // fileHeight}, for a mask drawn over it. Empty when the slot shows the whole file.
+    Q_INVOKABLE QVariantMap slotCrop(const QString &node) const;
     // The picture arriving at an input of a node (the paint window's, #181): {file, width, height} of the
     // full file of what the linked node shows (its result, else its file's image); empty when the input
     // is not linked, the node has not run, or the file is gone.
@@ -469,7 +472,8 @@ private:
         bool compares = false;    // Compare Images: its slot is a viewer of A and B (#62)
         QString labelA, labelB;   // what produced A and B: the linked node's title
         QString imageFile;        // the image file its file input names
-        bool resizes = false;     // Load Image with `resize` on: its file is not the picture it gives
+        bool reshapes = false;    // Load Image with `resize` on or a crop: its file is not the picture it gives
+        QString crop;             // its crop as written ("linked" when linked), for a group the one its inner Load Image gets
         QString resultFrom;       // a group instance: the path id of the inner node whose image output it shows
         QString waits;            // Pause ("pause") or Choose Images ("choose"): the run can end at it (#784)
         bool crops = false;       // Crop: its slot shows the picture arriving at its input, under the frame (#73)

@@ -448,7 +448,7 @@ void WidgetEdit::write(const QString &node, const QString &input, const QJsonVal
         ++m_hashRevision;
         emit hashingChanged();
     }
-    m_canvas->maskFollowsPicture(document, node, input, value.toString());
+    m_canvas->followPicture(document, node, input, value.toString());
     Node &n = document.graph.nodes[node];
     if (value.isUndefined())
         n.inputs.remove(input);

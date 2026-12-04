@@ -30,6 +30,9 @@ Result<Values> imageOutput(Pixels pixels);
 // wrap around; not a number is 0.
 int toInt(const Value &value);
 
+// The width x height part of `in` whose top left corner is (x, y); it lies inside `in`.
+Pixels region(const Pixels &in, int x, int y, int width, int height);
+
 // A mask input as one channel: an image's first channel (a gray mask is its own).
 Result<Pixels> maskOf(const Value &value, const QString &input);
 

@@ -6,6 +6,7 @@
 #include "engine/file_roots.h"
 #include "engine/hash.h"
 #include "engine/paths.h"
+#include "engine/picture_identity.h"
 
 #include <QFileInfo>
 
@@ -14,7 +15,12 @@ using namespace fugue;
 namespace {
 const char *const kMaskWidget = "mask";
 const char *const kPaintWidget = "paint";
-const QLatin1String kMaskSource("mask_source");
+// The inputs of Load Image that belong to its picture, by widget, each with the internal input that records which picture.
+struct Bound {
+    const char *widget;
+    const char *record;
+};
+const Bound kBound[] = {{kMaskWidget, "mask_source"}, {"crop", "crop_source"}};
 
 QString literalText(const Node &node, const QString &input) {
     const InputValue value = node.inputs.value(input);
@@ -29,14 +35,6 @@ QString hashOfLiteral(const QString &literal, const QString &workflow) {
     return located && QFileInfo(located.value()).isFile() ? sha256File(located.value()) : QString(); // never a device
 }
 
-// `mask_source` is "<picture hash>|<mask file name>": it speaks only for the mask it names, so a mask set from outside (the
-// CLI, a hand edit) is not judged by an older record. The name, not the path: saving moves the file beside the workflow.
-QString recordFor(const QString &hash, const QString &mask) { return hash + QLatin1Char('|') + QFileInfo(mask).fileName(); }
-
-QString recordedPicture(const Node &node, const QString &mask) {
-    const QString record = literalText(node, kMaskSource);
-    return record.section(QLatin1Char('|'), 1) == QFileInfo(mask).fileName() ? record.section(QLatin1Char('|'), 0, 0) : QString();
-}
 } // namespace
 
 QString CanvasModel::widgetInput(const QString &node, const QString &widget) const {
@@ -77,101 +75,119 @@ QString CanvasModel::setMaskPath(const QString &node, const QString &path) {
     return widgets()->setText(node, input, path);
 }
 
-bool CanvasModel::recordsMaskSource(const Node &node) const {
-    const NodeType *type = m_registry ? m_registry->nodeTypeFor(node.type, node.version.major) : nullptr;
-    return type && type->input(kMaskSource);
-}
-
-QStringList CanvasModel::ownMaskInputs(const QString &node) const {
-    const QString mask = maskInput(node);
-    if (mask.isEmpty() || !maskState(node).value("over").toString().isEmpty())
-        return {};
+CanvasModel::PictureBound CanvasModel::pictureBound(const QString &node) const {
+    PictureBound out;
     const QString file = widgetInput(node, QStringLiteral("file"));
     if (file.isEmpty())
-        return {};
+        return out;
     const Node found = m_document.graph.nodes.value(node);
-    if (recordsMaskSource(found))
-        return {file, mask};
-    // A group instance counts when both ports lead to one inner Load Image, never for an unrelated pair.
+    const NodeType *type = m_registry ? m_registry->nodeTypeFor(found.type, found.version.major) : nullptr;
     const GroupDefinition *group = m_document.group(found.type);
-    if (!group)
-        return {};
     const auto targets = [group](const QString &name) {
         for (const GroupInput &input : group->inputs)
             if (input.name == name)
                 return input.targets;
         return QList<PortRef>();
     };
-    const QList<PortRef> files = targets(file);
-    for (const PortRef &painted : targets(mask))
-        if (painted.port == QLatin1String("mask") && group->nodes.value(painted.node).type == QLatin1String("fugue/load-image")
-            && std::any_of(files.cbegin(), files.cend(), [&](const PortRef &picture) {
-                   return picture.node == painted.node && picture.port == QLatin1String("file");
-               }))
-            return {file, mask};
-    return {};
+    for (const Bound &bound : kBound) {
+        const QString input = widgetInput(node, QLatin1String(bound.widget));
+        if (input.isEmpty() || !fileWidgetState(node, QLatin1String(bound.widget)).value("over").toString().isEmpty())
+            continue;
+        const QString record = QLatin1String(bound.record);
+        bool own = type && type->input(record);
+        // A group instance counts when both ports lead to one inner Load Image, never for an unrelated pair.
+        if (!own && group) {
+            const QList<PortRef> files = targets(file);
+            for (const PortRef &to : targets(input))
+                own = own
+                      || (to.port == QLatin1String(bound.widget) && group->nodes.value(to.node).type == QLatin1String("fugue/load-image")
+                          && std::any_of(files.cbegin(), files.cend(), [&](const PortRef &picture) {
+                                 return picture.node == to.node && picture.port == QLatin1String("file");
+                             }));
+        }
+        if (own) // a group instance has no record input: a value there does not compile
+            out.inputs.append({input, record, type != nullptr});
+    }
+    if (!out.inputs.isEmpty())
+        out.file = file;
+    return out;
 }
 
-void CanvasModel::maskFollowsPicture(Document &document, const QString &node, const QString &input, const QString &value) const {
-    const QStringList ports = ownMaskInputs(node);
-    if (!ports.contains(input) || !document.graph.nodes.contains(node))
+void CanvasModel::followPicture(Document &document, const QString &node, const QString &input, const QString &value) const {
+    const PictureBound bound = pictureBound(node);
+    if (bound.inputs.isEmpty() || !document.graph.nodes.contains(node))
         return;
-    const QString file = ports.at(0), mask = ports.at(1);
     Node &n = document.graph.nodes[node];
-    if (input == mask) {
-        if (!recordsMaskSource(n))
-            return;
-        const QString hash = value.isEmpty() ? QString() : hashOfLiteral(literalText(n, file), workflowFile());
-        if (hash.isEmpty())
-            n.inputs.remove(kMaskSource);
-        else
-            n.inputs.insert(kMaskSource, InputValue::literal(recordFor(hash, value)));
+    if (input != bound.file) {
+        for (const PictureBound::Input &owned : bound.inputs) {
+            if (owned.name != input || !owned.records)
+                continue;
+            const QString hash = value.isEmpty() ? QString() : hashOfLiteral(literalText(n, bound.file), workflowFile());
+            if (hash.isEmpty())
+                n.inputs.remove(owned.record);
+            else
+                n.inputs.insert(owned.record, InputValue::literal(pictureRecord(hash, value)));
+        }
         return;
     }
-    const QString painted = literalText(n, mask);
-    if (painted.isEmpty())
-        return;
-    QString was = recordedPicture(n, painted);
-    if (was.isEmpty())
-        was = hashOfLiteral(literalText(n, file), workflowFile());
-    if (was.isEmpty())
-        return; // nothing says what it was painted on
-    const QString now = hashOfLiteral(value, workflowFile());
-    if (now.isEmpty()) { // cleared, or not a file yet: remember whose mask it is for the next one
-        if (recordsMaskSource(n))
-            n.inputs.insert(kMaskSource, InputValue::literal(recordFor(was, painted)));
-    } else if (now != was) {
-        n.inputs.remove(mask);
-        n.inputs.remove(kMaskSource);
+    for (const PictureBound::Input &owned : bound.inputs) {
+        const QString set = literalText(n, owned.name);
+        if (set.isEmpty())
+            continue;
+        QString was = recordedPictureHash(literalText(n, owned.record), set);
+        if (was.isEmpty())
+            was = hashOfLiteral(literalText(n, bound.file), workflowFile());
+        if (was.isEmpty())
+            continue; // nothing says what it was set on
+        const QString now = hashOfLiteral(value, workflowFile());
+        if (now.isEmpty()) { // cleared, or not a file yet: remember whose it is for the next one
+            if (owned.records)
+                n.inputs.insert(owned.record, InputValue::literal(pictureRecord(was, set)));
+        } else if (now != was) {
+            n.inputs.remove(owned.name);
+            n.inputs.remove(owned.record);
+        }
     }
 }
 
 void CanvasModel::pictureRan(const QString &node) {
-    // The picture the file holds now, when it is not the one the mask's record names; else empty.
-    const auto other = [this, node]() -> QString {
-        const QStringList ports = ownMaskInputs(node);
-        if (!m_scope.isEmpty() || ports.isEmpty())
+    // The inputs whose record names another picture than the one the file holds now, and that picture's hash.
+    const auto other = [this, node]() -> QPair<QString, QList<PictureBound::Input>> {
+        const PictureBound bound = pictureBound(node);
+        if (!m_scope.isEmpty() || bound.inputs.isEmpty())
             return {};
         const Node n = m_document.graph.nodes.value(node);
-        const QString mask = literalText(n, ports.at(1));
-        const QString was = mask.isEmpty() ? QString() : recordedPicture(n, mask);
-        const QString now = was.isEmpty() ? QString() : hashOfLiteral(literalText(n, ports.at(0)), workflowFile());
-        return now == was ? QString() : now;
+        QString now;
+        QList<PictureBound::Input> stale;
+        for (const PictureBound::Input &owned : bound.inputs) {
+            const QString set = literalText(n, owned.name);
+            const QString was = set.isEmpty() ? QString() : recordedPictureHash(literalText(n, owned.record), set);
+            if (was.isEmpty())
+                continue;
+            if (now.isEmpty())
+                now = hashOfLiteral(literalText(n, bound.file), workflowFile());
+            if (!now.isEmpty() && now != was)
+                stale.append(owned);
+        }
+        return {now, stale};
     };
-    if (other().isEmpty())
+    if (other().second.isEmpty())
         return;
     onNextPass(node, [this, node, other] {
         finishGestures();
-        const QString now = other();
-        if (now.isEmpty())
+        const auto [now, stale] = other();
+        if (stale.isEmpty())
             return;
-        const QString mask = maskInput(node);
-        // Recorded before the step, so its undo gives the old mask to this picture and it stays (as Crop's reset).
+        // Recorded before the step, so its undo gives the old values to this picture and they stay (as Crop's reset).
         Node &n = m_document.graph.nodes[node];
-        n.inputs.insert(kMaskSource, InputValue::literal(recordFor(now, literalText(n, mask))));
+        for (const PictureBound::Input &owned : stale)
+            n.inputs.insert(owned.record, InputValue::literal(pictureRecord(now, literalText(n, owned.name))));
+        const QString crop = widgetInput(node, QStringLiteral("crop"));
+        const bool crops = std::any_of(stale.cbegin(), stale.cend(), [&](const PictureBound::Input &owned) { return owned.name == crop; });
         beginEdit();
-        widgets()->setText(node, mask, QString());
-        endEdit(tr("Reset mask"));
+        for (const PictureBound::Input &owned : stale)
+            widgets()->setText(node, owned.name, QString());
+        endEdit(!crops ? tr("Reset mask") : stale.size() == 1 ? tr("Reset crop") : tr("Reset mask and crop"));
     });
 }
 

@@ -949,6 +949,53 @@ private slots:
         m_view->run();
         m_view->onEvent("run3", saved("save", "three.png"));
         QCOMPARE(m_view->inputPlacement(104, 120), QRectF(0, 0, 104, 104));
+
+        // And one that crops: the part kept (the top half, 100 x 50) is what goes on.
+        loader.insert("inputs", QJsonObject{{"file", "inputs/sample.png"}, {"crop", "0,0,100,50"}});
+        nodes.insert("load", loader);
+        graph.insert("nodes", nodes);
+        resizing.insert("graph", graph);
+        m_view->show("d", load(resizing), {});
+        m_view->setValue("image", picture);
+        m_view->run();
+        m_view->onEvent("run4", saved("save", "four.png"));
+        QCOMPARE(m_view->inputPlacement(100, 66), QRectF(0, 0, 100, 50));
+    }
+
+    // The workflow's crop and mask belong to its own picture: a form that offers neither runs another picture without them (in
+    // the run's copy), places it uncut, and keeps them for the same content under another name.
+    void anotherPictureRunsWithoutTheWorkflowsCropAndMask() {
+        QTemporaryDir folder;
+        QVERIFY(QDir(folder.path()).mkdir("inputs"));
+        const QString own = folder.filePath("inputs/sample.png"), same = folder.filePath("same.png"), other = folder.filePath("other.png");
+        QImage image(100, 100, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(own));
+        QVERIFY(QFile::copy(own, same));
+        image.fill(Qt::blue);
+        QVERIFY(image.save(other));
+        QJsonObject workflow = expandWorkflow();
+        QJsonObject graph = workflow.value("graph").toObject(), nodes = graph.value("nodes").toObject(), loader = nodes.value("load").toObject();
+        loader.insert("inputs", QJsonObject{{"file", "inputs/sample.png"}, {"crop", "0,0,100,50"}, {"mask", "inputs/mask.png"}});
+        nodes.insert("load", loader);
+        graph.insert("nodes", nodes);
+        workflow.insert("graph", graph);
+        m_view->show("a", load(workflow), folder.filePath("a.fugue"));
+        const auto run = [&](const QString &picture, int index) {
+            m_view->setValue("image", picture);
+            m_view->run();
+            m_view->onEvent(QStringLiteral("run%1").arg(index), saved("save", "out.png"));
+            return m_started.last().document;
+        };
+        Document bound = run(same, 1);
+        QCOMPARE(inputOf(bound, "load", "crop"), QJsonValue("0,0,100,50"));
+        QCOMPARE(inputOf(bound, "load", "mask"), QJsonValue("inputs/mask.png"));
+        QCOMPARE(m_view->inputPlacement(100, 66), QRectF(0, 0, 100, 50));
+        m_view->onEvent("run1", evt("run.done"));
+        bound = run(other, 2);
+        QVERIFY(!bound.graph.nodes.value("load").inputs.contains("crop"));
+        QVERIFY(!bound.graph.nodes.value("load").inputs.contains("mask"));
+        QCOMPARE(m_view->inputPlacement(100, 116), QRectF(0, 0, 100, 100));
     }
 
     void anAppWithNoCompareBlockPlacesNothing() {

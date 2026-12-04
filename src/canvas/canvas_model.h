@@ -382,14 +382,14 @@ public:
     void setWorkflowFileSource(std::function<QString()> source) { m_workflowFile = std::move(source); }
     QString workflowFile() const { return m_workflowFile ? m_workflowFile() : QString(); }
 
-    // The painted mask of a node that paints over its own file (Load Image, spec 14.4) belongs to that picture. Called for a
+    // The painted mask and the crop of a node's own file (Load Image, spec 14.1, 14.4) belong to that picture. Called for a
     // window edit that is about to set `input` of `node` to `value` in `document` (the level shown), before it is inserted: a
-    // file holding other content takes the mask away in the same edit (the same content keeps it); a mask painted or brought
-    // records, in the node's `mask_source`, which picture it belongs to. A document opened or run from outside is not edited
-    // here, so what it sets together stays.
-    void maskFollowsPicture(fugue::Document &document, const QString &node, const QString &input, const QString &value) const;
-    // A live run took the node's file: when it is no longer the picture `mask_source` names (the file was written over), the
-    // mask goes, as one undo step "Reset mask", on the next pass of the event loop. The top level only.
+    // file holding other content takes mask and crop away in the same edit (the same content keeps them); a mask or crop set
+    // records, in `mask_source` or `crop_source`, which picture it belongs to. A document opened or run from outside is not
+    // edited here, so what it sets together stays.
+    void followPicture(fugue::Document &document, const QString &node, const QString &input, const QString &value) const;
+    // A live run took the node's file: when it is no longer the picture a record names (the file was written over), that mask
+    // or crop goes, as one undo step "Reset mask", "Reset crop" or both, on the next pass of the event loop. The top level only.
     void pictureRan(const QString &node);
 
     // The registry was filled again (#70, engine/registry_reloader.h): every node is made again
@@ -826,6 +826,8 @@ public:
     // The Crop node's frame (#73): its x, y, width and height as the node cuts them (the values the
     // node holds, the defaults for one never set), {x, y, width, height, editable}; `editable` is false
     // when any of the four is linked, whose value is not known before a run. Empty for another node.
+    // cropRect and setCropRect also serve a node with a `crop` input over its own file (Load Image): the rectangle is that
+    // text, {set: false} and larger than any picture without one; the whole picture is written as no crop.
     Q_INVOKABLE bool isCrop(const QString &node) const;
     Q_INVOKABLE QVariantMap cropRect(const QString &node) const;
     // Writes the four numbers as one undo step (named "Crop"), only those that changed; false when
@@ -852,11 +854,18 @@ private:
     // camera number goes neutral, as one undo step "Reset view". Nothing while a number is linked, the camera is
     // neutral or the level shown is a group's.
     void viewSees(const QString &node, const QString &id);
-    // Whether the node's type declares `mask_source`; a group instance has none, and a value there does not compile.
-    bool recordsMaskSource(const fugue::Node &node) const;
-    // {file input, mask input} of a node whose mask is painted over its own file: one that records `mask_source`, or a group
-    // instance whose two ports lead to one inner Load Image. Empty for any other.
-    QStringList ownMaskInputs(const QString &node) const;
+    // The inputs of a node that belong to the picture of its own file input: those of a Load Image (its type records them), or
+    // of a group instance whose ports lead to one inner Load Image with its file. `file` is empty when there are none.
+    struct PictureBound {
+        struct Input {
+            QString name, record;
+            bool records = false; // the node has the record input (a group instance has none)
+        };
+        QString file;
+        QList<Input> inputs;
+    };
+    PictureBound pictureBound(const QString &node) const;
+    bool setFileCrop(const QString &node, const QRect &rect);
     // The edit `reset` on the next pass of the event loop (onNextPass), when `stands` still says so and `source` is another picture's. The step before it already holds the new `source`, so an undo gives the old values to this picture.
     void resetForPicture(const QString &node, const QString &id, const QString &text, const std::function<bool()> &stands, const std::function<void()> &reset);
     void onNextPass(const QString &node, const std::function<void()> &act);
