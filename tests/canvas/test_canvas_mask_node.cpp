@@ -293,8 +293,8 @@ private slots:
         QCOMPARE(mask(), painted);
     }
 
-    // A group that exposes a Load Image's file and mask has no `mask_source`: painting on the instance writes none, so the
-    // workflow still compiles. Its resizing inner Load Image offers no stand-in, and a linked file says why there is no paint.
+    // A group that exposes a Load Image's file and mask has no `mask_source`: painting on the instance and changing its file
+    // write none, so the workflow still compiles; another picture takes the mask away as on the node itself. Its resizing inner Load Image offers no stand-in, and a linked file says why there is no paint.
     void aGroupsLoadImageTakesAMaskAndStillCompiles() {
         QTemporaryDir files;
         const QString file = write(files.filePath("a.png"), 60, 40), painted = write(files.filePath("a-mask.png"), 60, 40);
@@ -311,9 +311,24 @@ private slots:
         QVERIFY(r.app.open());
         QVERIFY(r.app.model.setMaskPath("pic", painted).isEmpty());
         QCOMPARE(r.app.model.maskState("pic").value("path").toString(), painted);
-        QVERIFY(!r.app.model.document().graph.nodes.value("pic").inputs.contains("mask_source"));
-        const fugue::Compilation compiled = fugue::compile(r.app.model.document(), r.app.registry);
-        QVERIFY2(compiled.ok(), compiled.ok() ? "" : qPrintable(compiled.errors().first().message));
+        const auto compiles = [&] {
+            const fugue::Compilation compiled = fugue::compile(r.app.model.document(), r.app.registry);
+            if (!compiled.ok())
+                qWarning("%s", qPrintable(compiled.errors().first().message));
+            return compiled.ok() && !r.app.model.document().graph.nodes.value("pic").inputs.contains("mask_source");
+        };
+        QVERIFY(compiles());
+        const auto mask = [&] { return r.app.model.maskState("pic").value("path").toString(); };
+        QVERIFY(QFile::copy(file, files.filePath("same.png")));
+        QVERIFY(r.app.model.widgets()->setText("pic", "file", files.filePath("same.png")).isEmpty());
+        QCOMPARE(mask(), painted);
+        const int before = r.steps();
+        QVERIFY(r.app.model.widgets()->setText("pic", "file", write(files.filePath("b.png"), 80, 40)).isEmpty());
+        QCOMPARE(mask(), QString());
+        QCOMPARE(r.steps(), before + 1);
+        QVERIFY(compiles());
+        r.app.model.undoStack()->undo();
+        QCOMPARE(mask(), painted);
         QTRY_COMPARE(r.runs->maskPicture("pic").value("width").toInt(), 60);
         QVERIFY(r.runs->inputPicture("paint", "image").isEmpty());
         QVERIFY(r.runs->maskPicture("load").value("resizedLink").toBool());

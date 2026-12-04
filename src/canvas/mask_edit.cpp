@@ -77,17 +77,39 @@ QString CanvasModel::setMaskPath(const QString &node, const QString &path) {
     return widgets()->setText(node, input, path);
 }
 
+bool CanvasModel::recordsMaskSource(const Node &node) const {
+    const NodeType *type = m_registry ? m_registry->nodeTypeFor(node.type, node.version.major) : nullptr;
+    return type && type->input(kMaskSource);
+}
+
 QStringList CanvasModel::ownMaskInputs(const QString &node) const {
-    // Only a node that can hold the record: a group instance has no `mask_source`, and a value there does not compile.
-    const Node found = m_document.graph.nodes.value(node);
-    const NodeType *type = m_registry ? m_registry->nodeTypeFor(found.type, found.version.major) : nullptr;
-    if (!type || !type->input(kMaskSource))
-        return {};
     const QString mask = maskInput(node);
     if (mask.isEmpty() || !maskState(node).value("over").toString().isEmpty())
         return {};
     const QString file = widgetInput(node, QStringLiteral("file"));
-    return file.isEmpty() ? QStringList() : QStringList{file, mask};
+    if (file.isEmpty())
+        return {};
+    const Node found = m_document.graph.nodes.value(node);
+    if (recordsMaskSource(found))
+        return {file, mask};
+    // A group instance counts when both ports lead to one inner Load Image, never for an unrelated pair.
+    const GroupDefinition *group = m_document.group(found.type);
+    if (!group)
+        return {};
+    const auto targets = [group](const QString &name) {
+        for (const GroupInput &input : group->inputs)
+            if (input.name == name)
+                return input.targets;
+        return QList<PortRef>();
+    };
+    const QList<PortRef> files = targets(file);
+    for (const PortRef &painted : targets(mask))
+        if (painted.port == QLatin1String("mask") && group->nodes.value(painted.node).type == QLatin1String("fugue/load-image")
+            && std::any_of(files.cbegin(), files.cend(), [&](const PortRef &picture) {
+                   return picture.node == painted.node && picture.port == QLatin1String("file");
+               }))
+            return {file, mask};
+    return {};
 }
 
 void CanvasModel::maskFollowsPicture(Document &document, const QString &node, const QString &input, const QString &value) const {
@@ -97,6 +119,8 @@ void CanvasModel::maskFollowsPicture(Document &document, const QString &node, co
     const QString file = ports.at(0), mask = ports.at(1);
     Node &n = document.graph.nodes[node];
     if (input == mask) {
+        if (!recordsMaskSource(n))
+            return;
         const QString hash = value.isEmpty() ? QString() : hashOfLiteral(literalText(n, file), workflowFile());
         if (hash.isEmpty())
             n.inputs.remove(kMaskSource);
@@ -114,7 +138,8 @@ void CanvasModel::maskFollowsPicture(Document &document, const QString &node, co
         return; // nothing says what it was painted on
     const QString now = hashOfLiteral(value, workflowFile());
     if (now.isEmpty()) { // cleared, or not a file yet: remember whose mask it is for the next one
-        n.inputs.insert(kMaskSource, InputValue::literal(recordFor(was, painted)));
+        if (recordsMaskSource(n))
+            n.inputs.insert(kMaskSource, InputValue::literal(recordFor(was, painted)));
     } else if (now != was) {
         n.inputs.remove(mask);
         n.inputs.remove(kMaskSource);
