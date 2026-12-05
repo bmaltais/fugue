@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "widgets"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 
 // The layers of the canvas a Canvas view shows (#226, spec 14.5), as an outliner: compact rows top first, each with a
 // thumbnail, a second one for its layer mask, the name and the eye at the right; under the list the selected layer's
@@ -259,7 +260,7 @@ Rectangle {
                     glyph: "undo-2"
                     accented: false
                     enabled: root.model.undoTakes !== ""
-                    tip: qsTr("Undo the last change to this canvas (%1)").arg(root.keysOf("canvas-layers.undo"))
+                    tip: KitKeys.withKeys(qsTr("Undo the last change to this canvas (%1)"), root.keysOf("canvas-layers.undo"))
                     onTapped: root.model.undoLast()
                 }
                 ViewButton {
@@ -268,7 +269,7 @@ Rectangle {
                     glyph: "redo-2"
                     accented: false
                     enabled: root.model.redoTakes !== ""
-                    tip: qsTr("Redo the change to this canvas (%1)").arg(root.keysOf("canvas-layers.redo"))
+                    tip: KitKeys.withKeys(qsTr("Redo the change to this canvas (%1)"), root.keysOf("canvas-layers.redo"))
                     onTapped: root.model.redoNext()
                 }
             }
@@ -573,8 +574,8 @@ Rectangle {
                     current: row.modelData.locked === true || row.modelData.lockedAbove === true
                     opacity: row.modelData.locked === true ? 1 : row.modelData.lockedAbove === true ? 0.7 : 0.4
                     tip: row.modelData.lockedAbove === true && row.modelData.locked !== true ? qsTr("Locked by its group: its layers cannot be added, removed or moved while the group is locked. Click to lock this layer too")
-                       : row.modelData.locked === true ? qsTr("Locked: it cannot be deleted, merged, transformed or have its mask changed. Click to unlock (%1)").arg(root.keysOf("canvas-layers.lock"))
-                                                       : qsTr("Lock the layer so it cannot be deleted, merged, transformed or have its mask changed (%1)").arg(root.keysOf("canvas-layers.lock"))
+                       : row.modelData.locked === true ? KitKeys.withKeys(qsTr("Locked: it cannot be deleted, merged, transformed or have its mask changed. Click to unlock (%1)"), root.keysOf("canvas-layers.lock"))
+                                                       : KitKeys.withKeys(qsTr("Lock the layer so it cannot be deleted, merged, transformed or have its mask changed (%1)"), root.keysOf("canvas-layers.lock"))
                     onTapped: if (root.editable) root.model.setLocked(root.targetsFor(row.position), row.modelData.locked !== true)
                 }
                 // The eye, at the right as an outliner's toggles are. A hidden layer's is flat and dim (the font has no
@@ -711,7 +712,7 @@ Rectangle {
                 accented: false
                 enabled: root.editable && root.chosen.length === 1
                 text: qsTr("Add mask")
-                tip: qsTr("Give the layer a mask that shows it all, and paint it to hide parts (%1)").arg(root.keysOf("canvas-view.add-mask"))
+                tip: KitKeys.withKeys(qsTr("Give the layer a mask that shows it all, and paint it to hide parts (%1)"), root.keysOf("canvas-view.add-mask"))
                 onTapped: root.addMask(root.current.position)
             }
             // The layer mask of the selected layer, when it has one.
@@ -761,7 +762,7 @@ Rectangle {
                     accented: false
                     enabled: root.editable && root.chosen.length > 0
                     text: qsTr("Duplicate")
-                    tip: qsTr("Duplicate the selected layers (%1)").arg(root.keysOf("canvas-layers.duplicate"))
+                    tip: KitKeys.withKeys(qsTr("Duplicate the selected layers (%1)"), root.keysOf("canvas-layers.duplicate"))
                     onTapped: root.model.duplicate(root.chosen)
                 }
                 ViewButton {
@@ -770,7 +771,7 @@ Rectangle {
                     glyph: "arrow-up"
                     accented: false
                     enabled: root.editable && root.chosen.length > 0
-                    tip: qsTr("Move the selected layers up (%1)").arg(root.keysOf("canvas-layers.raise"))
+                    tip: KitKeys.withKeys(qsTr("Move the selected layers up (%1)"), root.keysOf("canvas-layers.raise"))
                     onTapped: root.model.raise(root.chosen)
                 }
                 ViewButton {
@@ -779,7 +780,7 @@ Rectangle {
                     glyph: "arrow-down"
                     accented: false
                     enabled: root.editable && root.chosen.length > 0
-                    tip: qsTr("Move the selected layers down (%1)").arg(root.keysOf("canvas-layers.lower"))
+                    tip: KitKeys.withKeys(qsTr("Move the selected layers down (%1)"), root.keysOf("canvas-layers.lower"))
                     onTapped: root.model.lower(root.chosen)
                 }
                 // The destructive one, apart by a gap twice the others; Undo brings it back.
@@ -790,7 +791,7 @@ Rectangle {
                     glyph: "trash-2"
                     danger: true
                     enabled: root.editable && root.chosen.length > 0 && !root.lockedIn(root.chosen)
-                    tip: qsTr("Delete the selected layers (%1); Undo brings them back").arg(root.keysOf("canvas-layers.delete"))
+                    tip: KitKeys.withKeys(qsTr("Delete the selected layers (%1); Undo brings them back"), root.keysOf("canvas-layers.delete"))
                     onTapped: root.model.removeLayers(root.chosen)
                 }
             }

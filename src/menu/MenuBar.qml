@@ -196,7 +196,7 @@ Rectangle {
         TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: App.commands.trigger("app.show-all") }
         ToolTip.visible: markHover.hovered
         ToolTip.delay: bar.look.tooltipDelay
-        ToolTip.text: qsTr("All apps (%1)").arg((App.commands.entry("app.show-all").keys ?? [])[0] ?? "")
+        ToolTip.text: KitKeys.withKeys(qsTr("All apps (%1)"), (App.commands.entry("app.show-all").keys ?? [])[0])
     }
 
     Row {

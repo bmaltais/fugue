@@ -204,7 +204,7 @@ LargeViewDialog {
             objectName: "maskUndo"
             look: root.look
             glyph: "undo-2"
-            tip: qsTr("Undo (%1)").arg(root.keysOf("canvas-view.undo"))
+            tip: KitKeys.withKeys(qsTr("Undo (%1)"), root.keysOf("canvas-view.undo"))
             enabled: root.canvasLayer.canUndo
             onTapped: root.runCommand("canvas-view.undo")
         }
@@ -212,7 +212,7 @@ LargeViewDialog {
             objectName: "maskRedo"
             look: root.look
             glyph: "redo-2"
-            tip: qsTr("Redo (%1)").arg(root.keysOf("canvas-view.redo"))
+            tip: KitKeys.withKeys(qsTr("Redo (%1)"), root.keysOf("canvas-view.redo"))
             enabled: root.canvasLayer.canRedo
             onTapped: root.runCommand("canvas-view.redo")
         }
@@ -221,7 +221,7 @@ LargeViewDialog {
             objectName: "maskInvert"
             look: root.look
             glyph: "contrast"
-            tip: qsTr("Invert (%1)").arg(root.keysOf("canvas-view.mask-invert"))
+            tip: KitKeys.withKeys(qsTr("Invert (%1)"), root.keysOf("canvas-view.mask-invert"))
             onTapped: root.runCommand("canvas-view.mask-invert")
         }
         ViewButton {
@@ -237,7 +237,7 @@ LargeViewDialog {
             objectName: "maskClear"
             look: root.look
             glyph: "trash-2"
-            tip: (root.layers ? qsTr("Clear the layer (%1)") : qsTr("Clear the mask (%1)")).arg(root.keysOf("canvas-view.mask-reveal"))
+            tip: KitKeys.withKeys(root.layers ? qsTr("Clear the layer (%1)") : qsTr("Clear the mask (%1)"), root.keysOf("canvas-view.mask-reveal"))
             danger: true
             onTapped: root.runCommand("canvas-view.mask-reveal")
         }
@@ -260,11 +260,11 @@ LargeViewDialog {
             targetGlyph: root.activeLayer && root.activeLayer.kind === "mask" ? "square-dashed" : "brush" // as PaintLayersPanel's
             paintable: !root.layers || colorLayer.canPaint
             overlay: root.overlay
-            overlayTip: root.layers ? qsTr("Show the mask layers over the picture (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
-                                    : qsTr("Show the mask over the picture (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
+            overlayTip: root.layers ? KitKeys.withKeys(qsTr("Show the mask layers over the picture (%1)"), root.keysOf("canvas-view.mask-overlay"))
+                                    : KitKeys.withKeys(qsTr("Show the mask over the picture (%1)"), root.keysOf("canvas-view.mask-overlay"))
             alone: root.maskAlone
-            aloneTip: root.layers ? qsTr("Show the mask layers alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
-                                  : qsTr("Show the mask alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
+            aloneTip: root.layers ? KitKeys.withKeys(qsTr("Show the mask layers alone, white on black (%1)"), root.keysOf("canvas-view.mask-alone"))
+                                  : KitKeys.withKeys(qsTr("Show the mask alone, white on black (%1)"), root.keysOf("canvas-view.mask-alone"))
             onOverlayToggled: root.overlay = !root.overlay
             onAloneToggled: root.maskAlone = !root.maskAlone
             onSettled: pictureViewer.forceActiveFocus()

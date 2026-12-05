@@ -14,3 +14,9 @@ function press(event, action) {
     else
         action()
 }
+
+// A tooltip that names its command's keys: `text` is the translated sentence with its key marker still in brackets ("Undo (%1)"). A command
+// with no key (none by default, or the user removed it) drops the brackets, never "Undo ()".
+function withKeys(text, keys) {
+    return keys ? text.arg(keys) : text.replace(/\s*[(（]%[0-9]+[)）]/, "")
+}

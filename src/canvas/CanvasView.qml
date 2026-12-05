@@ -6,6 +6,7 @@ import Fugue
 import "../menu"
 import "widgets"
 import "../kit"
+import "../kit/KitKeys.js" as KitKeys
 import "canvasMenu.js" as CanvasMenu
 
 // The Canvas view (#221, epics #216 and #217, spec 14.5): one canvas as a picture you can look at, choose a revision of,
@@ -1225,7 +1226,7 @@ Item {
                 look: root.look
                 enabled: canvasData.layersEditable && root.layersPanel.current !== null && root.layersPanel.current.kind !== "mask"
                 text: qsTr("Add mask")
-                tip: root.layersPanel.current ? qsTr("Give %1 a layer mask and paint it (%2)").arg(root.layersPanel.current.name).arg(root.keysOf("canvas-view.add-mask"))
+                tip: root.layersPanel.current ? KitKeys.withKeys(qsTr("Give %1 a layer mask and paint it (%2)").arg(root.layersPanel.current.name), root.keysOf("canvas-view.add-mask"))
                                          : qsTr("Select a layer to give it a mask")
                 onTapped: root.addMaskToCurrent()
             }
@@ -1234,18 +1235,18 @@ Item {
                 look: root.look
                 glyph: "circle-dashed"
                 text: qsTr("Quick Mask")
-                tip: qsTr("Paint the part to change as a selection (%1)").arg(root.keysOf("canvas-view.quick-mask"))
+                tip: KitKeys.withKeys(qsTr("Paint the part to change as a selection (%1)"), root.keysOf("canvas-view.quick-mask"))
                 onTapped: root.toggleQuickMask()
             }
         }
         maskOptions: root.brushing && root.paintTarget !== null
         hasOverlay: root.paintsMask || root.quickMask
         overlay: root.quickMask ? root.selectionOverlay : root.maskOverlay
-        overlayTip: root.quickMask ? qsTr("Show the selection in red (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
-                                   : qsTr("Show the hidden part of the mask in red (%1)").arg(root.keysOf("canvas-view.mask-overlay"))
+        overlayTip: root.quickMask ? KitKeys.withKeys(qsTr("Show the selection in red (%1)"), root.keysOf("canvas-view.mask-overlay"))
+                                   : KitKeys.withKeys(qsTr("Show the hidden part of the mask in red (%1)"), root.keysOf("canvas-view.mask-overlay"))
         alone: root.maskAlone
-        aloneTip: root.selectionPainted ? qsTr("Show the selection alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
-                                        : qsTr("Show the mask alone, white on black (%1)").arg(root.keysOf("canvas-view.mask-alone"))
+        aloneTip: root.selectionPainted ? KitKeys.withKeys(qsTr("Show the selection alone, white on black (%1)"), root.keysOf("canvas-view.mask-alone"))
+                                        : KitKeys.withKeys(qsTr("Show the mask alone, white on black (%1)"), root.keysOf("canvas-view.mask-alone"))
         operations: root.maskOperations
         operationsTip: root.selectionPainted ? qsTr("Invert or select all") : qsTr("Invert, reveal or hide the whole mask")
         altSizes: root.tool !== "selbrush"
@@ -1274,7 +1275,7 @@ Item {
             width: 30 * root.u
             look: root.look
             label: qsTr("Grid")
-            tip: qsTr("The grid's spacing in canvas pixels (%1)").arg(root.keysOf("canvas-view.grid"))
+            tip: KitKeys.withKeys(qsTr("The grid's spacing in canvas pixels (%1)"), root.keysOf("canvas-view.grid"))
             value: guidesData.gridSpacing
             from: guidesData.minGrid
             to: 512
@@ -1494,7 +1495,7 @@ Item {
             accented: false
             checkable: true
             current: root.quickMask
-            tip: qsTr("Quick Mask: paint the part to change, in red (%1)").arg(root.keysOf("canvas-view.quick-mask"))
+            tip: KitKeys.withKeys(qsTr("Quick Mask: paint the part to change, in red (%1)"), root.keysOf("canvas-view.quick-mask"))
             onTapped: root.toggleQuickMask()
         }
     }
@@ -2117,7 +2118,7 @@ Item {
                 glyph: "undo-2"
                 text: qsTr("Undo")
                 enabled: canvasData.canUndo
-                tip: qsTr("Take the canvas back one step (%1)").arg((App.commands.entry("canvas-layers.undo").keys ?? []).join(", "))
+                tip: KitKeys.withKeys(qsTr("Take the canvas back one step (%1)"), root.keysOf("canvas-layers.undo"))
                 onTapped: canvasData.undo()
             }
         }

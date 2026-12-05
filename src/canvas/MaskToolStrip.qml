@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Fugue
+import "../kit/KitKeys.js" as KitKeys
 
 // The tool strip of every surface that paints a mask (#230, #511): the Canvas view and the mask and paint windows. A narrow
 // column at the start of the picture (Photoshop's toolbar, Blender's), one 28px glyph button per tool with its name and key in
@@ -40,7 +41,7 @@ Flickable {
                     accented: false
                     checkable: true
                     current: strip.model.tool === slot.modelData.tool
-                    tip: qsTr("%1 (%2)").arg(slot.modelData.tip).arg((App.commands.entry(slot.modelData.command).keys ?? []).join(", "))
+                    tip: KitKeys.withKeys(qsTr("%1 (%2)").arg(slot.modelData.tip), (App.commands.entry(slot.modelData.command).keys ?? []).join(", "))
                     Accessible.name: slot.modelData.name
                     Accessible.description: tip
                     onTapped: strip.picked(slot.modelData.tool)

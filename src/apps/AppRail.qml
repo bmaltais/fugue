@@ -76,7 +76,7 @@ KitPanel {
             objectName: "appRailApps"
             glyph: "layout-grid"
             label: qsTr("Apps")
-            tip: qsTr("All apps (%1)").arg((App.commands.entry("app.show-all").keys ?? [])[0] ?? "")
+            tip: KitKeys.withKeys(qsTr("All apps (%1)"), (App.commands.entry("app.show-all").keys ?? [])[0])
             onTapped: rail.appsRequested()
         }
         RailItem {
