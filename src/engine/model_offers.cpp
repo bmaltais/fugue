@@ -105,6 +105,7 @@ QList<ListedModel> listHostModels(const QList<ProviderInstance> &instances, cons
     QList<ListedModel> out;
     if (folders.isEmpty())
         return out;
+    const QSet<QString> typeFolders = library.allHostFolderNames();
     for (const ProviderInstance &instance : instances) {
         if (!instance.enabled || !isPairedHelper(instance))
             continue;
@@ -112,13 +113,14 @@ QList<ListedModel> listHostModels(const QList<ProviderInstance> &instances, cons
         if (!list.supported)
             continue;
         for (const HostModel &model : list.models) {
-            if (!folders.contains(model.folder) || !library.takesFile(type, model.name)) // as the files here are told
+            const HostPlacing placed = model.placing(typeFolders);
+            if (!folders.contains(placed.folder) || !library.takesFile(type, model.name)) // as the files here are told
                 continue;
             if (!model.handleHash().isEmpty() && localHashes.contains(model.handleHash()))
                 continue; // the same weights are here: the local file wins
             ListedModel entry;
-            entry.name = model.handleName();
-            entry.folder = model.folder;
+            entry.name = placed.name;
+            entry.folder = placed.folder;
             entry.handle = diskHandle(type.toString(), entry.name, model.handleHash());
             entry.status = QStringLiteral("ready");
             entry.provider = instance.name;

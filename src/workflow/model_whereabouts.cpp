@@ -286,12 +286,14 @@ HostPlace hostPlaceOf(const ProviderInstance &instance, const HostModelList &lis
     if (!list.supported)
         return place;
     place.files.reserve(list.models.size());
+    const QSet<QString> typeFolders(typesOfFolder.keyBegin(), typesOfFolder.keyEnd());
     for (int i = 0; i < int(list.models.size()); ++i) {
         const HostModel &model = list.models.at(i);
         const FolderSaid folder{model.root.isEmpty() ? QString() : QDir::cleanPath(model.root + QLatin1Char('/') + model.name + QStringLiteral("/..")),
                                 model.rootRefused};
-        for (const QString &type : typesOfFolder.value(model.folder))
-            place.files.append({type, model.handleName(), model.size, model.handleHash(), model.family, i, folder});
+        const HostPlacing placed = model.placing(typeFolders);
+        for (const QString &type : typesOfFolder.value(placed.folder))
+            place.files.append({type, placed.name, model.size, model.handleHash(), model.family, i, folder});
     }
     return place;
 }

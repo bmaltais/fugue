@@ -115,7 +115,7 @@ private slots:
         HostModelCache again = cache();
         const HostModelList read = again.cached(instance());
         QCOMPARE(read.models.size(), 2);
-        QCOMPARE(read.models.at(0).handleName(), QStringLiteral("z.gguf")); // relative to the type folder
+        QCOMPARE(read.models.at(0).placing({"diffusion_models"}).name, QStringLiteral("z.gguf")); // relative to the type folder
         QCOMPARE(read.models.at(0).handleHash(), "sha256:" + kHash);
         QCOMPARE(read.models.at(0).family, QStringLiteral("Z-Image"));
         QVERIFY(read.models.at(1).sha256.isEmpty()); // not hashed yet: unknown, not wrong
@@ -816,6 +816,51 @@ private slots:
         QCOMPARE(vaes.size(), 1);
         QVERIFY(!vaes.first().handle.contains("hash")); // not hashed on the host yet
         QVERIFY(vaes.first().note.contains("hashed"));
+    }
+
+    // #940: a root that is itself a type folder ("/mnt/windows/lora" holding family folders) gives its files their type; the name stays
+    // whole, so the handle of a pick is the name the host lists and finds.
+    void aRootThatIsATypeFolderGivesItsFilesTheirType() {
+        const auto at = [](const QString &root, const QString &name, qint64 size, const QString &sha) {
+            QJsonObject made = entry(name, size, sha);
+            made.insert("folder", name.contains('/') ? name.section('/', 0, 0) : QString());
+            made.insert("root", root);
+            return made;
+        };
+        const QString lora = QStringLiteral("/mnt/windows/lora/"); // a trailing slash as typed in --models
+        const QString models = QStringLiteral("/mnt/windows/models");
+        QJsonObject noRoot = entry("krea/old-helper.safetensors", 7, QString(64, '7')); // a helper that says no root: as before
+        answer(reply(QJsonArray{at(lora, "flux.1/x.safetensors", 11, kHash), at(lora, "loose.safetensors", 12, QString(64, 'b')),
+                                at(lora, "vae/ae.safetensors", 13, QString(64, 'c')), at(models, "lora/own.safetensors", 14, QString(64, 'd')),
+                                at(models, "flux1/other.safetensors", 15, QString(64, 'e')), noRoot}));
+        HostModelCache kept = cache();
+        refreshed(kept);
+        Registry registry;
+        for (const auto &[id, folders] : {std::pair{"fugue/lora", QStringList{"lora", "loras"}}, std::pair{"fugue/vae", QStringList{"vae"}}}) {
+            DeclaredPortType declared;
+            declared.type = *PortType::parse(QString::fromLatin1(id));
+            declared.kind = PortKind::Resource;
+            declared.name = QStringLiteral("A model");
+            declared.folders = folders;
+            QVERIFY(registry.add(declared).isEmpty());
+        }
+        const ModelLibrary library({m_dir.filePath("models")}, &registry);
+        const HostModelCache reread = cache(); // from the kept file: the root survives
+        const QList<ListedModel> loras = listHostModels({instance()}, reread, library, *PortType::parse("fugue/lora"));
+        QStringList names;
+        for (const ListedModel &model : loras)
+            names << model.name;
+        QCOMPARE(names, (QStringList{"flux.1/x.safetensors", "loose.safetensors", "own.safetensors"}));
+        const QList<ListedModel> vaes = listHostModels({instance()}, reread, library, *PortType::parse("fugue/vae"));
+        QCOMPARE(vaes.size(), 1); // a known first folder wins over the root's name
+        QCOMPARE(vaes.first().name, QStringLiteral("ae.safetensors"));
+
+        // The picked handle on that host: found by hash, and by name and size as the helper's own exact-name rule reads it.
+        const HostModelList list = reread.cached(instance());
+        const QJsonObject handle = loras.first().handle;
+        QCOMPARE(list.match(handle, 11).kind, HostFileMatch::Hash);
+        QCOMPARE(list.match(handle, 11).file.name, handle.value("name").toString());
+        QCOMPARE(reread.hasFunction({instance()})(QStringLiteral("gx10"), handle), HostHas::Has);
     }
 
     // #814: a file of the workflow's name and exact size that the host has not hashed is there (used at once, not verified); another size is

@@ -24,6 +24,12 @@
 
 namespace fugue {
 
+// The type folder a host's file counts under, and its name as a handle has it there (HostModel::placing).
+struct HostPlacing {
+    QString folder;
+    QString name;
+};
+
 struct HostModel {
     QString name;   // relative to the host's model root, "diffusion_models/z-image.gguf"
     qint64 size = 0;
@@ -35,8 +41,10 @@ struct HostModel {
 
     // "sha256:<hex>" as a model handle's `hash` has it; empty while the host has not hashed the file.
     QString handleHash() const { return sha256.isEmpty() ? QString() : QStringLiteral("sha256:") + sha256; }
-    // The name as a handle has it: relative to the type's folder, which is the first part.
-    QString handleName() const { return folder.isEmpty() ? name : name.mid(folder.size() + 1); }
+    // Where the file counts among the type folders (`typeFolders`: ModelLibrary::allHostFolderNames()). The first part of `name` when it is
+    // one, the name then relative to it. Else the root's own folder name when that is one (#940: a root that is a type folder,
+    // "/models/lora" holding "flux.1/x.safetensors"), the name kept whole so the host finds it. Else the first part, which no type has.
+    HostPlacing placing(const QSet<QString> &typeFolders) const;
     QJsonObject toJson() const;
     static HostModel fromJson(const QJsonObject &object);
 };

@@ -366,6 +366,15 @@ private slots:
         QVERIFY(!place.off);
         QCOMPARE(place.kind, PlaceKind::Helper);
 
+        // #940: a root that is a type folder types what its first folder does not, the name kept whole.
+        HostModelList rooted = list;
+        rooted.models = {model("flux.1/y.safetensors", 2)};
+        rooted.models.first().root = QStringLiteral("/mnt/windows/vae");
+        const HostPlace inRoot = hostPlaceOf(instance, rooted, types);
+        QCOMPARE(inRoot.files.size(), 1);
+        QCOMPARE(inRoot.files.first().type, kOther);
+        QCOMPARE(inRoot.files.first().name, QString("flux.1/y.safetensors"));
+
         list.error = QStringLiteral("connection refused");
         QVERIFY(hostPlaceOf(instance, list, types).off); // the last list stays, dimmed
         QCOMPARE(hostPlaceOf(instance, list, types).files.size(), 2);

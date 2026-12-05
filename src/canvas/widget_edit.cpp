@@ -1587,8 +1587,9 @@ QString WidgetEdit::setRemoteModel(const QString &node, const QString &input, co
         // The host has not hashed the file: ask it to (in the background, on its side), and learn the hash as it comes.
         const QString name = picked.value("name").toString();
         QStringList names;
+        const QSet<QString> typeFolders = library().allHostFolderNames();
         for (const HostModel &model : hostCache().cached(*instance).models)
-            if (model.handleName() == name)
+            if (model.placing(typeFolders).name == name)
                 names << model.name;
         const ProviderInstance asked = *instance;
         QPointer<WidgetEdit> self(this);

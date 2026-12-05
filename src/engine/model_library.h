@@ -29,6 +29,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -153,6 +154,8 @@ public:
     // Every folder name a host's files of `type` are under (the model pickers' and the model library's one list): the layout's names for
     // it, and those of the type's folders under the roots. Reads no folder of models.
     QStringList hostFolderNames(const PortType &type) const;
+    // hostFolderNames() of every resource type: what tells a type folder in a host's list (HostModel::placing).
+    QSet<QString> allHostFolderNames() const;
     // The roots a download of all of `types` may go in, in order: those in the layout, and a
     // root of one kind when every type is that kind.
     QStringList downloadRoots(const QList<PortType> &types) const;

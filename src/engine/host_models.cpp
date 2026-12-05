@@ -31,6 +31,15 @@ bool isHex64(const QString &text) {
 }
 } // namespace
 
+HostPlacing HostModel::placing(const QSet<QString> &typeFolders) const {
+    if (!typeFolders.contains(folder) && !root.isEmpty()) {
+        const QString rootName = QDir::cleanPath(root).section(QLatin1Char('/'), -1);
+        if (typeFolders.contains(rootName))
+            return {rootName, name};
+    }
+    return {folder, folder.isEmpty() ? name : name.mid(folder.size() + 1)};
+}
+
 QJsonObject HostModel::toJson() const {
     return QJsonObject{{"name", name}, {"size", double(size)}, {"sha256", sha256.isEmpty() ? QJsonValue() : QJsonValue(sha256)},
                        {"folder", folder}, {"family", family.isEmpty() ? QJsonValue() : QJsonValue(family)},

@@ -348,6 +348,16 @@ QStringList ModelLibrary::hostFolderNames(const PortType &type) const {
     return names;
 }
 
+QSet<QString> ModelLibrary::allHostFolderNames() const {
+    QSet<QString> all;
+    if (m_registry)
+        for (const DeclaredPortType *declared : m_registry->portTypes())
+            if (declared->kind == PortKind::Resource)
+                for (const QString &name : hostFolderNames(declared->type))
+                    all.insert(name);
+    return all;
+}
+
 QStringList ModelLibrary::downloadRoots(const QList<PortType> &types) const {
     QStringList out;
     for (const QString &root : m_roots) {

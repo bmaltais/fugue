@@ -28,6 +28,8 @@ and key you set up yourself ([helper/README.md](../../helper/README.md#paired-ho
 - Only the AI nodes follow the choice: Text Encode, Sampler, VAE Decode, VAE Encode, Upscale with Model and
   Restore Image. Loading a picture, previews, saves and text nodes stay on this computer.
 - A machine reads models from its own model folders. One it lacks can be downloaded there when you run (below).
+- A paired or SSH host's model folders may be laid out like ComfyUI's `models` (`loras/`, `vae/`, ...), or be a
+  folder of one type named after it (`.../lora`, `.../loras`, `.../vae`), with any folders inside.
 - Between two nodes on the same machine, the intermediate data (conditioning, latents) stays on that machine. When
   the next node runs somewhere else, the data is downloaded or uploaded as needed, on every run. Large inputs go up
   in parts.
