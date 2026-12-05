@@ -265,7 +265,7 @@ QVariantList canvas() {
 
 // Right-click on a node: it is selected first, so each command acts on the selection.
 QVariantList node() {
-    return {ifOn("port.go-source"), ifOn("port.go-target"), ifOn("node.item-up"), ifOn("node.item-down"), ifOn("node.item-disconnect"), separator(), ifOn("group.expose"), ifOn("group.unexpose"), command("edit.rename"), ifOn("node.edit-text"), ifOn("node.view-skill"), ifOn("node.open-skill-folder"), separator(), command("node.bypass"),
+    return {ifOn("port.go-source"), ifOn("port.go-target"), ifOn("node.item-up"), ifOn("node.item-down"), ifOn("node.item-disconnect"), separator(), ifOn("group.expose"), ifOn("group.unexpose"), command("edit.rename"), ifOn("node.edit-text"), ifOn("node.view-skill"), ifOn("node.open-skill-folder"), ifOn("node.help"), separator(), command("node.bypass"),
             command("node.mute"), command("node.freeze"), command("node.collapse"), command("node.pin"), separator(),
             ifOn("node.picture-show"), ifOn("node.picture-hide"), ifOn("node.picture-default"), separator(),
             colors(), separator(),

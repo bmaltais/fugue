@@ -21,6 +21,7 @@
 #include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/json.h"
+#include "engine/node_help.h"
 #include "engine/pack_loader.h"
 #include "engine/run_folder.h"
 
@@ -128,6 +129,7 @@ Reply nodeList(const Command &command, Context &context) {
 
 Reply nodeDescribe(const Command &command, Context &context) {
     QJsonArray nodes;
+    QJsonArray help; // each node's help page (12.15), in the order of `nodes`
     Errors errors;
     for (const QString &id : command.positionals) {
         // `<id>@<major>` is that major of the type (3.6); a bare id is the newest.
@@ -139,11 +141,12 @@ Reply nodeDescribe(const Command &command, Context &context) {
             errors << error;
         } else {
             nodes.append(type->toJson());
+            help.append(nodeHelpPage(*type));
         }
     }
     if (!errors.isEmpty())
         return Reply::failure(errors);
-    return Reply::success(QJsonObject{{"nodes", nodes}}, QString::fromUtf8(writeJson(nodes)));
+    return Reply::success(QJsonObject{{"nodes", nodes}, {"help", help}}, QString::fromUtf8(writeJson(nodes)));
 }
 
 namespace {

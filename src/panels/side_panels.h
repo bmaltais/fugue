@@ -1,7 +1,7 @@
 #pragma once
 
 // What the side panels (#56, ComfyUI's sidebar tabs) remember and answer to: which one is open
-// (none, the node library, the workflows panel or the model library), on which side of the canvas it docks, and how
+// (none, the node library, the workflows panel, the model library or node help), on which side of the canvas it docks, and how
 // wide it is. One panel is open at a time, as ComfyUI's sidebar shows one tab at a time; opening
 // the other replaces it. The dock container (src/panels/SidePanel.qml) and the panels'
 // contents (NodeLibraryPanel.qml, WorkflowsPanel.qml, ModelLibraryPanel.qml) are QML that know nothing of this;
@@ -43,7 +43,7 @@ class SidePanels : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("made in C++, read through App")
-    // "", "nodes", "workflows" or "models".
+    // "", "nodes", "workflows", "models" or "help".
     Q_PROPERTY(QString tab READ tab WRITE setTab NOTIFY tabChanged)
     // "left" or "right": the side of the window it sits on (the canvas never mirrors, so neither does this).
     Q_PROPERTY(QString dock READ dock WRITE setDock NOTIFY dockChanged)

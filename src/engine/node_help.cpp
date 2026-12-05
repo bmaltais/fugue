@@ -1,0 +1,161 @@
+#include "engine/node_help.h"
+
+#include "engine/note_text.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonValue>
+#include <QRegularExpression>
+
+namespace fugue {
+namespace {
+
+constexpr qsizetype maxDeclaredText = 600; // a purpose or a description
+constexpr qsizetype maxShownChoices = 40;
+constexpr double anyInteger = 9007199254740991.0; // 2^53 - 1: a seed's "no limit", not said
+
+QString tr(const char *text) { return QCoreApplication::translate("NodeHelp", text); }
+
+// A manifest's string as one line of plain words in Markdown: no break, no hidden character, and every character that could start
+// markup (a link, a picture, code, emphasis, HTML, an entity, a table, a heading or a list) escaped.
+QString words(const QString &text, qsizetype limit = maxDeclaredText) {
+    QString line = cleanNoteText(text).simplified();
+    if (line.size() > limit)
+        line = cutAtGrapheme(line, limit) + QStringLiteral("…");
+    static const QRegularExpression markup(QStringLiteral("([\\\\`*_\\[\\]<>&|~])"));
+    line.replace(markup, QStringLiteral("\\\\1"));
+    static const QRegularExpression blockStart(QStringLiteral("^(?:([#+=-])|(\\d{1,9})([.)]))"));
+    const QRegularExpressionMatch match = blockStart.match(line);
+    if (match.hasMatch())
+        line.insert(match.hasCaptured(1) ? 0 : match.capturedLength(2), QLatin1Char('\\'));
+    return line;
+}
+
+// A value or a name in a code span, where nothing is markup; one that holds a backtick is written as words.
+QString code(const QString &text) {
+    const QString line = cleanNoteText(text).simplified();
+    if (line.isEmpty() || line.contains(QLatin1Char('`')) || line.size() > 80)
+        return words(line, 80);
+    return QLatin1Char('`') + line + QLatin1Char('`');
+}
+
+QString number(double value) { return QString::number(value, 'g', 16); }
+
+QString valueText(const QJsonValue &value) {
+    if (value.isBool())
+        return value.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+    if (value.isDouble())
+        return number(value.toDouble());
+    return value.toString();
+}
+
+QString typeText(const PortSpec &spec) {
+    const QString name = spec.type.toString();
+    return spec.list ? tr("list of %1").arg(code(name)) : code(name);
+}
+
+// "- **Label** `name`: type, facts. Description"
+QString portLine(const QString &name, const QString &label, const QStringList &facts, const QString &description) {
+    QString line = QStringLiteral("- ");
+    if (!label.isEmpty())
+        line += QStringLiteral("**%1** ").arg(words(label, 80));
+    line += code(name) + QStringLiteral(": ") + facts.join(QStringLiteral(", "));
+    if (!description.isEmpty())
+        line += QStringLiteral(". ") + words(description);
+    return line + QLatin1Char('\n');
+}
+
+QString inputLine(const InputSpec &input, const QString &name) {
+    QStringList facts{typeText(input.type)};
+    if (!input.defaultValue.isUndefined()) {
+        const QString value = valueText(input.defaultValue);
+        facts << (value.isEmpty() ? tr("default empty") : tr("default %1").arg(code(value)));
+    } else {
+        facts << (input.optional ? tr("optional") : tr("required"));
+    }
+    if (input.min && input.max && *input.max < anyInteger)
+        facts << tr("%1 to %2").arg(number(*input.min), number(*input.max));
+    else if (input.min)
+        facts << tr("at least %1").arg(number(*input.min));
+    else if (input.max && *input.max < anyInteger)
+        facts << tr("at most %1").arg(number(*input.max));
+    if (input.choices && !input.choices->isEmpty()) {
+        QStringList shown;
+        for (const QString &choice : input.choices->mid(0, maxShownChoices))
+            shown << code(choice);
+        if (input.choices->size() > maxShownChoices)
+            shown << tr("and %1 more").arg(input.choices->size() - maxShownChoices);
+        facts << tr("one of %1").arg(shown.join(QStringLiteral(" ")));
+    }
+    return portLine(name, input.label, facts, input.description);
+}
+
+} // namespace
+
+QString nodeHelpGuide(const NodeType &type) {
+    if (type.dir.isEmpty())
+        return {};
+    const QFileInfo info(type.dir + QStringLiteral("/help.md"));
+    if (info.isSymLink() || !info.isFile())
+        return {};
+    QFile file(info.filePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray bytes = file.read(kMaxNodeHelpBytes + 1);
+    QString text = cleanNoteText(QString::fromUtf8(bytes.left(kMaxNodeHelpBytes))).trimmed();
+    if (bytes.size() > kMaxNodeHelpBytes)
+        text += QStringLiteral("\n\n…");
+    return text;
+}
+
+QString nodeHelpPage(const NodeType &type) {
+    QString page = QStringLiteral("# %1\n\n").arg(words(type.name, 120));
+    if (!type.description.isEmpty())
+        page += words(type.description, 2000) + QStringLiteral("\n\n");
+    const qsizetype slash = type.id.indexOf(QLatin1Char('/'));
+    QStringList about{code(type.id)};
+    if (type.version.major || type.version.minor || type.version.patch) { // a group's face has none
+        about << tr("version %1").arg(type.version.toString());
+        QString pack = type.id.left(slash);
+        if (!type.packVersion.isEmpty())
+            pack += QLatin1Char(' ') + type.packVersion;
+        about << tr("pack %1").arg(code(pack));
+    }
+    page += about.join(QStringLiteral(" · ")) + QStringLiteral("\n\n");
+
+    page += QStringLiteral("## %1\n\n").arg(tr("Inputs"));
+    QString inputs;
+    const auto addRepeats = [&](qsizetype position) {
+        for (const RepeatSpec &repeat : type.repeats) {
+            if (repeat.position != position)
+                continue;
+            for (const InputSpec &item : repeat.items)
+                inputs += inputLine(item, NodeType::rowInputName(item.name, 1));
+            inputs += QStringLiteral("- ") + tr("The rows repeat: filling one adds the next, up to %1.").arg(repeat.max) + QLatin1Char('\n');
+        }
+    };
+    for (qsizetype at = 0; at < type.inputs.size(); ++at) {
+        addRepeats(at);
+        if (!type.inputs.at(at).internal)
+            inputs += inputLine(type.inputs.at(at), type.inputs.at(at).name);
+    }
+    addRepeats(type.inputs.size());
+    page += inputs.isEmpty() ? tr("None.") + QLatin1Char('\n') : inputs;
+
+    page += QStringLiteral("\n## %1\n\n").arg(tr("Outputs"));
+    for (const OutputSpec &output : type.outputs) {
+        QStringList facts{typeText(output.type)};
+        if (output.optional)
+            facts << tr("may be empty");
+        page += portLine(output.name, output.label, facts, output.description);
+    }
+    if (type.outputs.isEmpty())
+        page += tr("None.") + QLatin1Char('\n');
+
+    if (const QString guide = nodeHelpGuide(type); !guide.isEmpty())
+        page += QStringLiteral("\n## %1\n\n").arg(tr("Guide")) + guide + QLatin1Char('\n');
+    return page;
+}
+
+} // namespace fugue

@@ -325,6 +325,13 @@ foreach(manifest ${fugue_node_manifests})
   set_source_files_properties(src/nodes/manifests/${manifest} PROPERTIES QT_RESOURCE_ALIAS ${manifest})
   list(APPEND fugue_node_manifest_files src/nodes/manifests/${manifest})
 endforeach()
+# The guide a node ships beside its node.json (help.md, spec 12.15): the second half of its help page.
+file(GLOB fugue_node_help CONFIGURE_DEPENDS RELATIVE ${CMAKE_SOURCE_DIR}/src/nodes/manifests
+     src/nodes/manifests/*/help.md)
+foreach(help ${fugue_node_help})
+  set_source_files_properties(src/nodes/manifests/${help} PROPERTIES QT_RESOURCE_ALIAS ${help})
+  list(APPEND fugue_node_manifest_files src/nodes/manifests/${help})
+endforeach()
 # A group the pack ships (runtime.kind "group") keeps its definition beside its node.json.
 file(GLOB fugue_group_definitions CONFIGURE_DEPENDS RELATIVE ${CMAKE_SOURCE_DIR}/src/nodes/manifests
      src/nodes/manifests/*/group.fugue)

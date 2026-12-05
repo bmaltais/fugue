@@ -325,7 +325,7 @@ private slots:
             app.key(Qt::Key_L);
         };
 
-        app.key(Qt::Key_F1);
+        app.key('?'); // F1 on a selected node is its help page (#946)
         QTRY_VERIFY(help->property("opened").toBool());
         tryEdits();
         app.key('?');

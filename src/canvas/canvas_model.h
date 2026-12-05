@@ -874,6 +874,14 @@ public:
     Q_INVOKABLE void comparePeekEnd(const QString &node, double heldMs);
     // The one selected node when it is a Compare Images, else empty.
     Q_INVOKABLE QString selectedCompare() const;
+    // Node help (12.15, canvas_help.cpp): the page of a node of this level, empty for none; and of a node type as the search lists it.
+    Q_INVOKABLE QString nodeHelpPage(const QString &node) const;
+    Q_INVOKABLE QString typeHelpPage(const QString &typeId) const;
+    // F1, a node's Help and the search's Help ask for the help panel: on a node, else on a type. `toggle` (the key) closes the panel
+    // when it shows that node already.
+    Q_INVOKABLE void requestHelp(const QString &node, const QString &typeId, bool toggle = false) {
+        emit nodeHelpRequested(node, typeId, toggle);
+    }
 signals:
     void compareViewChanged(const QString &node);
 public:
@@ -1186,6 +1194,7 @@ signals:
     void runStateChanged(const QString &node);
     // The node.view-skill command: the window shows the node's skill, read-only.
     void skillViewRequested(const QString &node);
+    void nodeHelpRequested(const QString &node, const QString &typeId, bool toggle);
     void portRenameRequested(const QString &node, const QString &port, bool output);
     // A paste added nodes from this document: the same questions as for opening it (missing
     // nodes, packs to trust) are asked of it (Workflows).

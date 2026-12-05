@@ -18,10 +18,10 @@ namespace {
 // the window's three views (Apps, This app, This graph): exactly one is lit (apps/window_view.h), its command does the switching
 // (apps/app_window.cpp). Rows of one `group` sit together and a divider is drawn where the group changes; Settings is the foot, alone
 // at the bottom. `where` says which bodies a row shows in: the panels (Body) are Nodes, Models and Workflows, beside any body but the App
-// page and No app yet; Results (App) is there with the App, also beside the panels in a split whose active area shows it. The table is the one place that says what the bar holds and where.
+// page and No app yet; a NoRow panel (node help) has no row at all; Results (App) is there with the App, also beside the panels in a split whose active area shows it. The table is the one place that says what the bar holds and where.
 enum class Kind { Panel, Action, View };
 enum class Group { Start, This, Tools, Foot };
-enum class Where { Always, Body, App };
+enum class Where { Always, Body, App, NoRow };
 struct Panel {
     Kind kind;
     Group group;
@@ -54,6 +54,9 @@ constexpr Panel panelTable[] = {
      QT_TRANSLATE_NOOP("Panel", "Model library"), QT_TRANSLATE_NOOP("Panel", "Models"), View::None},
     {Kind::Panel, Group::Tools, Where::Body, "workflows", "workflows-panel", "panel.workflows", nullptr, "workflow",
      QT_TRANSLATE_NOOP("Panel", "Workflows"), QT_TRANSLATE_NOOP("Panel", "Workflows"), View::None},
+    // Node help (12.15): a docked panel with no row in the bar; F1 and a node's Help open it (canvas_commands.cpp, Main.qml).
+    {Kind::Panel, Group::Tools, Where::NoRow, "help", "node-help", "node.help", nullptr, "",
+     "", "", View::None},
     {Kind::Action, Group::Tools, Where::App, "results", "", "app.results", nullptr, "history",
      QT_TRANSLATE_NOOP("Panel", "Results and pictures"), QT_TRANSLATE_NOOP("Panel", "Results"), View::None, nullptr, QT_TRANSLATE_NOOP("Panel", "Results: no app yet")},
     {Kind::Action, Group::Foot, Where::Always, "settings", "", "app.settings", nullptr, "settings",
@@ -118,7 +121,7 @@ QVariantList SidePanels::panels() const {
     const View lit = litView(m_facts);
     const bool page = pageShown(m_facts);
     for (const Panel &panel : panelTable) {
-        if ((panel.where == Where::Body && page) || (panel.where == Where::App && lit != View::App))
+        if (panel.where == Where::NoRow || (panel.where == Where::Body && page) || (panel.where == Where::App && lit != View::App))
             continue;
         const QString command = QString::fromLatin1(panel.command);
         const QString keyCommand = panel.keyCommand ? QString::fromLatin1(panel.keyCommand) : command;
@@ -215,7 +218,7 @@ void SidePanels::save() const {
 void SidePanels::registerCommands(CommandRegistry &commands) {
     m_commands = &commands;
     for (const Panel &panel : panelTable) {
-        if (panel.kind != Kind::Panel)
+        if (panel.kind != Kind::Panel || panel.where == Where::NoRow)
             continue;
         const QString tab = QString::fromLatin1(panel.tab);
         const QString command = QString::fromLatin1(panel.command);

@@ -837,6 +837,36 @@ ApplicationWindow {
     readonly property real sidePanelWidth: Math.max(0, Math.min(App.sidePanels ? App.sidePanels.width : 0, windowRoot.width - stripWidth - 160))
     property Item sidePanelContent: null
     property string sidePanelShown: ""
+    // Node help (12.15): the node the help panel is on, which follows the selection while one node is selected, or a type from the
+    // node search until a node is selected again.
+    property string helpNode: ""
+    property string helpType: ""
+    Connections {
+        target: App.canvasModel
+        function onSelectionChanged() {
+            const selected = App.canvasModel.selection
+            if (selected.length === 1) {
+                win.helpNode = selected[0]
+                win.helpType = ""
+            }
+        }
+        function onNodeHelpRequested(node, typeId, toggle) {
+            if (!win.sidePanelsWanted)
+                return
+            if (toggle && App.sidePanels.tab === "help" && win.helpType === "" && win.helpNode === node) {
+                App.sidePanels.tab = ""
+                return
+            }
+            win.helpNode = node
+            win.helpType = typeId
+            App.sidePanels.tab = "help"
+            // Later: a popup that asked (the node search) gives the keys back as it closes.
+            Qt.callLater(() => {
+                win.syncSidePanel()
+                ;(win.sidePanelItem as SidePanel)?.focusFirst()
+            })
+        }
+    }
     readonly property bool sidePanelsWanted: App.sidePanels !== null && App.nodeLibrary !== null && App.recentFiles !== null && App.modelBrowser !== null
     // The width the body gives up on `side` ("left" or "right") to the strip and the panel, which keep the window's sides. The layout
     // mirrors its margins in a right-to-left window, so each is asked for on the side it will be drawn on.
@@ -870,9 +900,11 @@ ApplicationWindow {
         }
         if (!sidePanelContent) {
             const area = (sidePanelItem as SidePanel).contentArea
-            sidePanelContent = (tab === "nodes" ? nodeLibraryComponent : tab === "models" ? modelLibraryComponent : workflowsPanelComponent).createObject(area) as Item
+            sidePanelContent = (tab === "nodes" ? nodeLibraryComponent : tab === "models" ? modelLibraryComponent
+                                : tab === "help" ? nodeHelpComponent : workflowsPanelComponent).createObject(area) as Item
             ;(sidePanelItem as SidePanel).focusTarget = tab === "nodes" ? (sidePanelContent as NodeLibraryPanel).focusTarget
                                                       : tab === "models" ? (sidePanelContent as ModelLibraryPanel).focusTarget
+                                                      : tab === "help" ? (sidePanelContent as NodeHelpPanel).focusTarget
                                                                          : (sidePanelContent as WorkflowsPanel).focusTarget
         }
         sidePanelShown = tab
@@ -904,7 +936,8 @@ ApplicationWindow {
         id: sidePanelComponent
         SidePanel {
                 look: App.theme.look
-            title: App.sidePanels.tab === "nodes" ? qsTr("Node library") : App.sidePanels.tab === "models" ? qsTr("Model library") : qsTr("Workflows")
+            title: App.sidePanels.tab === "nodes" ? qsTr("Node library") : App.sidePanels.tab === "models" ? qsTr("Model library")
+                   : App.sidePanels.tab === "help" ? qsTr("Help") : qsTr("Workflows")
             // The window's tone; the results browser is ember (docs/canvas-look.md 20.1, 4).
             tone: App.sidePanels.tab === "workflows" && (win.sidePanelContent as WorkflowsPanel)?.view === "results" ? "ember" : "dusk"
             dock: App.sidePanels.dock
@@ -991,6 +1024,17 @@ ApplicationWindow {
             onFolderRequested: path => App.mediaLibrary.openFolder(path)
             onFoldersRequested: win.openSettings("folders")
             onCloseRequested: App.sidePanels.tab = ""
+        }
+    }
+    Component {
+        id: nodeHelpComponent
+        NodeHelpPanel {
+            anchors.fill: parent
+            look: App.theme.look
+            model: App.canvasModel
+            node: win.helpNode
+            typeId: win.helpType
+            onReturnRequested: if (win.graphOnScreen) fugueCanvas.forceActiveFocus()
         }
     }
     Component {

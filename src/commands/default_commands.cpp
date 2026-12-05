@@ -57,6 +57,8 @@ QList<Row> defaultRows() {
         {"edit.rename", QT_TRANSLATE_NOOP("Command", "Rename"), {"F2"}, {"Double-click a node's title"}, "canvas", "F2 added"},
         {"node.edit-text", QT_TRANSLATE_NOOP("Command", "Edit the node's text in a larger window"), {"Alt+T"}, {"The expand button on a text field"}, "canvas", "added",
          QT_TRANSLATE_NOOP("Command", "Edit text…")},
+        {"node.help", QT_TRANSLATE_NOOP("Command", "Help for the selected node: what it does, its inputs and outputs, and how to use it"), {"F1"}, {}, "node-selected", "added",
+         QT_TRANSLATE_NOOP("Command", "Help")},
         {"node.view-skill", QT_TRANSLATE_NOOP("Command", "Read the skill the node follows"), {}, {"View skill… in the Skill box's list"}, "canvas", "added",
          QT_TRANSLATE_NOOP("Command", "View skill…")},
         {"node.open-skill-folder", QT_TRANSLATE_NOOP("Command", "Open the folder of the node's skill"), {}, {"Open skill folder in the Skill box's list"}, "canvas", "added",

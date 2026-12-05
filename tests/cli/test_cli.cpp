@@ -461,6 +461,11 @@ private slots:
         QCOMPARE(nodes.at(0).toObject().value("inputs").toArray().at(0).toObject().value("name").toString(),
                  QString("in"));
         QCOMPARE(nodes.at(1).toObject().value("id").toString(), QString("fugue/shout"));
+        // Each node's help page (#946), in the same order.
+        const QJsonArray help = o.json().value("data").toObject().value("help").toArray();
+        QCOMPARE(help.size(), 2);
+        QVERIFY(help.at(0).toString().contains("`io.github.alice.tools/sharpen`"));
+        QVERIFY(help.at(0).toString().contains("## "));
     }
 
     void nodeDescribeUnknownTypeNamesIt() {

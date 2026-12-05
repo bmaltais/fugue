@@ -158,6 +158,15 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         if (!node.isEmpty() || commands.textFieldFocus())
             emit model->textEditRequested(node);
     });
+    // Help (12.15): the node the menu was opened on, else the one selected. The key closes what it opened; the menu always shows.
+    commands.setHandler("node.help", [model, &commands] {
+        const QString asked = commands.target().value("node").toString();
+        const QStringList selected = model->selectedIds();
+        if (!asked.isEmpty())
+            model->requestHelp(asked, {});
+        else if (selected.size() == 1)
+            model->requestHelp(selected.first(), {}, true);
+    });
     // The skill of the node the menu was opened on, else the selected one (#945).
     commands.setHandler("node.view-skill", [model, &commands] {
         const QString node = model->widgets()->skillNode(commands.target().value("node").toString());
@@ -232,6 +241,7 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     // group-selected: one group instance is selected (Tab enters it); group: one is entered.
     auto contexts = [model, &commands] {
         const QStringList selected = model->selectedIds();
+        commands.setContextActive(QStringLiteral("node-selected"), selected.size() == 1);
         commands.setContextActive(QStringLiteral("group-selected"), selected.size() == 1 && model->isGroup(selected.first()));
         commands.setContextActive(QStringLiteral("group"), model->inGroup());
         commands.setContextActive(QStringLiteral("note"), !model->selectedNote().isEmpty());

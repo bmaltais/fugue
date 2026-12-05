@@ -58,12 +58,18 @@ Popup {
 
     // The search's state is the model's; the popup follows it.
     onAboutToShow: place()
-    onHeightChanged: if (opened) place()
+    onHeightChanged: if (visible) place() // while it fades in too: a low point would leave its foot outside the window
     onOpened: {
         field.forceActiveFocus()
         list.currentIndex = 0
     }
-    onClosed: root.search.close()
+    onClosed: {
+        root.search.close()
+        if (helpAfter !== "") {
+            App.canvasModel.requestHelp("", helpAfter)
+            helpAfter = ""
+        }
+    }
     Connections {
         target: root.search
         function onActiveChanged() {
@@ -81,6 +87,17 @@ Popup {
         if (row >= 0)
             root.search.accept(row)
     }
+
+    // Help (12.15, F1): the search closes without adding, and the help panel shows the type of the current row.
+    function help() {
+        const item = list.currentItem
+        if (!item)
+            return
+        helpAfter = item.typeId
+        root.close()
+    }
+    // Asked once the popup is gone: closing gives the keys back to the Graph, and would take them from the panel.
+    property string helpAfter
 
     // The query's words, for underlining what matched in a name.
     readonly property var words: search.query.toLowerCase().split(/\s+/).filter(w => w.length > 0)
@@ -164,6 +181,12 @@ Popup {
                     Keys.onUpPressed: list.currentIndex = Math.max(list.currentIndex - 1, 0)
                     Keys.onReturnPressed: event => KitKeys.press(event, () => root.accept(list.currentIndex))
                     Keys.onEnterPressed: event => KitKeys.press(event, () => root.accept(list.currentIndex))
+                    Keys.onPressed: event => {
+                        if (event.key === Qt.Key_F1) {
+                            event.accepted = true
+                            KitKeys.press(event, () => root.help())
+                        }
+                    }
                     Text {
                         textFormat: Text.PlainText
                         objectName: "searchHint"
@@ -448,9 +471,28 @@ Popup {
                     Text {
                         textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
+                        rightPadding: 2 * root.u
                         text: qsTr("Add")
                         color: root.look.label
                         font.pixelSize: root.look.labelSize
+                    }
+                    // Pressable, so Help needs no key.
+                    Row {
+                        objectName: "searchHelp"
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: root.u
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Help")
+                        Accessible.onPressAction: root.help()
+                        Keycap { look: root.look; text: "F1" }
+                        Text {
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Help")
+                            color: root.look.label
+                            font.pixelSize: root.look.labelSize
+                        }
+                        TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: root.help() }
                     }
                 }
                 Text {

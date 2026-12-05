@@ -26,7 +26,7 @@ struct CommandSpec {
     QString label;       // the menu's shorter name ("Quit"); empty: the description
     QStringList keys;    // default key bindings, as QKeySequence portable text ("Ctrl+S")
     QStringList gestures; // bindings that are not keys, shown but not rebindable ("Alt+drag")
-    // Where the keys apply: app (everywhere), canvas, note (a note is selected), note-links (a note with a link is selected), group-selected, compare, group (inside one),
+    // Where the keys apply: app (everywhere), canvas, node-selected (one node is selected), note (a note is selected), note-links (a note with a link is selected), group-selected, compare, group (inside one),
     // run (a run is in progress), cover (No app yet is the body), canvas-view (over a Canvas view or while it has the focus: its tools, #230) or
     // canvas-layers (over a Canvas view's layers panel, #226). The
     // more specific context owns a key (12.4).
@@ -144,7 +144,7 @@ public:
     // `app` is always active. A ticket that owns a context turns it on and off (QML too: the Canvas view's layers
     // panel turns `canvas-layers` on while the pointer is over it, #226).
     Q_INVOKABLE void setContextActive(const QString &context, bool active);
-    // A context is on when it was turned on; the group-selected, group and compare contexts are the Graph's selection, so they
+    // A context is on when it was turned on; the node-selected, group-selected, group and compare contexts are the Graph's selection, so they
     // are off while `canvas` is (no area shows the Graph).
     bool contextActive(const QString &context) const;
     static QStringList contexts();
