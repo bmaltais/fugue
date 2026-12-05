@@ -101,3 +101,11 @@ Widgets come from a fixed set: no pack ships UI code, so every node looks alike.
 Outputs have `name`, `type`, `label`, `description`, `list`, `optional` and `role` (`"mask"` on an `image` output that holds a mask). A built-in node's output of type `any` has `follows`, a list of its `any` inputs: it takes the type of the first of them that is linked (the If/Else Switch's `value`).
 
 Unknown fields are a warning, not an error. `ui` must be absent.
+
+## `help.md`
+
+Every node has a help page (F1 on the node, **Help** in its menu, `fugue node describe`), made from the
+`name`, `description` and each input's and output's `label`, `type`, `default` and `description`, so write
+those. An optional `help.md` beside `node.json` is added under **Guide**: when to use the node, common
+wiring, pitfalls. Keep it short and use `###` headings. It is Markdown as in a canvas note: no HTML, no
+pictures, only web links. At most 16 KB; a symbolic link is ignored.

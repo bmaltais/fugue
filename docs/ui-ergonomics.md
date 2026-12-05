@@ -1733,6 +1733,16 @@ The ranked review, its sources (Microsoft's menu guidelines, GNOME's and KDE's H
 - Keys: Tab reaches each can (it shows a 1px accent ring); Enter or Space on it asks. Delete on a library group's row in the list asks too, and does not delete canvas nodes then (the row's `onShortcutOverride`). Focus returns to the list when the question closes.
 - Not checked by a person: the can's look on a light theme and a hover on a real pointer; a panel at its narrowest width with a long group name (the name elides before the can).
 
+### 2026-12-05 Node help (#946; owner-approved, the details decided by the agent)
+- Control: `src/panels/NodeHelpPanel.qml` in the side panel; `node.help` (F1) in the node's menu after the skill rows; a pressable **F1 Help** in the node search's footer.
+- Old: nothing on a node said what it does beyond its tooltips and the search's description.
+- New: a docked **Help** panel with the node's page, following the selection. F1 with one node selected is Help; with none or several it stays the shortcuts overlay (`?` and Ctrl+? always are). No row in the left bar or View menu, and none in the header's Node menu, which is at its 24 rows. From the search, Help closes it without adding.
+- Why: a docked panel stays while the node is edited, which a popup or dialog cannot (recognition, not memory). F1 is the platform's help key. A bar row would be a fourth tool few use all day (Hick).
+- Rule: Learned place (a new menu row after the rename and skill rows; nothing else moved but the rows below by one). Floor (the menu row; the footer's Help is a 24px keycap row). Keyboard (F1 opens and closes; arrows, Page, Home, End scroll; Tab walks links; Enter follows or returns to the graph; Escape closes).
+- Convention: Blender's F1 / Online Manual from the item under the pointer; deviation: shown in the app, on the selected node, offline.
+- One-up over ComfyUI, whose help pages are separate files that can lag the node, allow sanitised HTML and remote images, and fall back to a bare description with tables: here every node's page comes from its own definition (nothing to go stale), a pack's text is the note renderer's (no HTML, nothing fetched), and the CLI gives agents the same page. Read from ComfyUI's frontend source (`nodeHelpService.ts`, `useNodeHelpContent.ts`, `markdownRendererUtil.ts`); how ComfyUI opens its help (button, key, menu) could not be read there. Parity not reached: translated help pages.
+- Not checked by a person: the panel on a real screen and a hover over a pack's web link.
+
 ## Components
 
 Reusable controls other surfaces may call. A component names its input and output here, knows nothing of its caller, and a caller's glue lives in its own file.

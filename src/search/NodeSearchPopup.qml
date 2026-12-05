@@ -58,7 +58,7 @@ Popup {
 
     // The search's state is the model's; the popup follows it.
     onAboutToShow: place()
-    onHeightChanged: if (visible) place() // while it fades in too: a low point would leave its foot outside the window
+    onHeightChanged: if (opened) place()
     onOpened: {
         field.forceActiveFocus()
         list.currentIndex = 0
@@ -90,10 +90,10 @@ Popup {
 
     // Help (12.15, F1): the search closes without adding, and the help panel shows the type of the current row.
     function help() {
-        const item = list.currentItem
-        if (!item)
+        const typeId = root.search.typeAt(list.currentIndex)
+        if (typeId === "")
             return
-        helpAfter = item.typeId
+        helpAfter = typeId
         root.close()
     }
     // Asked once the popup is gone: closing gives the keys back to the Graph, and would take them from the panel.

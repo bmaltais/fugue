@@ -155,6 +155,8 @@ public:
     // Adds the node of the result at `row` at the search point and, for a dragged link,
     // links it to the dragged port. Closes the search; returns the new node's id, or empty
     // when the row does not exist. A link the canvas then refuses leaves the node unlinked.
+    // The node type of a row, empty for none (the search's Help, 12.15).
+    Q_INVOKABLE QString typeAt(int row) const;
     Q_INVOKABLE QString accept(int row);
 
     // Makes `node.search` open search at the pointer: the canvas answers

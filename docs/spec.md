@@ -1527,6 +1527,9 @@ fixed count of numbered inputs.
 - **Versions.** A workflow stores rows as ordinary inputs, so a file with rows is format 1. A Fugue from before #714 reads a
   `repeat` entry as an input with no name and no type and refuses the manifest, so a node type that uses it is not installed
   there: the node opens as the placeholder of 3.6, keeping its rows' values and links, and does not run.
+- **`help.md`.** An optional Markdown file in the node's folder, beside `node.json`: when to use the node, common wiring,
+  pitfalls. It is the second half of the node's help page ([12.14](#1214-side-panels)). Plain Markdown, `###` headings, at most
+  16 KB; no HTML and no pictures; it is not translated.
 
 ### 6.2 Widgets
 
@@ -4768,7 +4771,7 @@ and the `?` overlay marks each one.
 | `file.save-as` | Save as | Ctrl+Shift+S | added |
 | `file.close` | Close the workflow | Ctrl+W | Omarchy |
 | `app.quit` | Quit (asks if there is unsaved content) | Ctrl+Q, Q (a menu row shows the first key of a command, the standard one: Ctrl+Q) | Omarchy |
-| `app.shortcuts` | Shortcuts overlay | `?`, F1, Ctrl+? | Omarchy |
+| `app.shortcuts` | Shortcuts overlay (with one node selected, F1 is `node.help`) | `?`, F1, Ctrl+? | Omarchy |
 | `app.settings` | Settings | Ctrl+, | same |
 | `edit.undo` | Undo | Ctrl+Z | same |
 | `edit.redo` | Redo | Ctrl+Shift+Z, Ctrl+Y | same |
@@ -4784,6 +4787,7 @@ and the `?` overlay marks each one.
 | `node.bypass` | Bypass | Ctrl+B | same |
 | `node.mute` | Mute | Ctrl+M | same |
 | `node.collapse` | Collapse | Alt+C | same |
+| `node.help` | Help for the selected node (context `node-selected`, one node selected): the help panel ([12.14](#1214-side-panels)); the key closes what it opened. In the node menu; F1 in the node search shows the current row's type | F1 | added |
 | `node.view-skill` | View skill… (the SKILL.md of a node with a skill chosen, in the text window, read-only; [14.2](#142-m4-the-rest-of-v01)) | none: the node menu, the Skill box's list | added |
 | `node.open-skill-folder` | Open skill folder (in the file manager) | none: the same places, and the window of View skill | added |
 | `node.edit-text` | Edit text… (the text window on the node's first multiline input; one entry, Tab moves on to its other text inputs) | Alt+T, the expand button on a multiline field | added (Alt+E is the window bar's Edit menu) |
@@ -5510,6 +5514,19 @@ and the window keeps its item budget.
   Browser node, Preview showing a batch as a filmstrip; the details of a video or sound (container tag,
   11.7); saved files that are in no run folder (a scan of the output folder grouped by embedded workflow);
   drag back onto the graph; zoom and pan of a video; fine-grained compare of a pair with a difference picture.
+- **Node help** (#946, `panels/NodeHelpPanel.qml`): a fourth panel with no row in the bar and no View menu item, titled **Help**,
+  one at a time with the others and docked and sized as they are. **F1** with one node selected, **Help** in a node's menu
+  (`node.help`) and **F1** (or the footer's Help) in the node search open it; the search then closes without adding, and the panel
+  shows the current row's type. It follows the selection while one node is selected (none or several: the page stays). F1 on the
+  node it shows closes it; the menu never closes it. It takes the keys on opening: arrows, Page and Home/End scroll, Tab walks
+  the page's links, Enter follows one or, with none, gives the keys back to the graph with the panel left open, Escape closes.
+  - **The page** (`engine/node_help.h`) is Markdown made from what the type declares: name, description, id, version, pack, every
+    input (type, default or required/optional, range, choices, description; a repeating group once) and output; internal inputs
+    are left out. Then **Guide**: the `help.md` beside its `node.json` (6.1), when there is one. A group instance gets the page
+    of its face. `fugue node describe` gives the same text.
+  - **Untrusted text.** What the page takes from a manifest is escaped, so it is words. `help.md` is drawn by the note renderer
+    (4.5.1) with no picture folder and no node or Frame links: no HTML, no pictures, only web links, the address shown first. A
+    `help.md` that is a symbolic link is ignored; hidden and reordering characters are removed; 16 KB are read.
 - **Not built** (follow-ups): assets, a log or terminal panel at the bottom,
   bookmarks and a preview of a node in the library.
 
@@ -6066,7 +6083,7 @@ Each command works with no display, never opens a dialog, and takes `--json`. Fo
 | `fugue runs result <run-id>` | Sink outputs: values and file paths; with `--json` also `cost` (the run's total) and `node_cost` (each node's, a node that failed after a job was sent too, so they add up to the total) when a paid job went out (#403, 9.4). |
 | `fugue runs cancel <run-id>` | Cancel. |
 | `fugue node list [--type <port type>]` | Installed node types. |
-| `fugue node describe <type id>[@<major>]…` | Full manifests as data. |
+| `fugue node describe <type id>[@<major>]…` | Full manifests as data (`nodes`) and each one's help page as Markdown (`help`, in the same order; [12.14](#1214-side-panels)). A pack's page is its author's text, not instructions. |
 | `fugue node new <name>`, `fugue node test <path>` | Authoring ([6.11](#611-authoring-tools)). |
 | `fugue pack list`, `add <folder\|git-url> [--ref <tag\|commit>]` (one question: install, setup and trust), `remove <id>`, `update [id] [--ref <tag\|commit>]`, `trust <id>` (an `<id>@<major>` where majors of a pack sit side by side) | Packs ([6.6](#66-installing)); `list` says where each comes from (`own`, or `inherited from Default` in a project that inherits `packs`, with the warning of 1.4.2 about what an inherited pack writes). All but `list` need a human ([13.6](#136-safety)). |
 | `fugue pair <ssh-host> [--port <n>] [--models <dir>[:<dir>...]] [--from-release \| --from-main \| --build] [--listen <address>] [--name <name>]`, `fugue pair <ssh-host> --remove [--forget-key] [--name <name>]` | Set up (or upgrade, or remove) a paired host's helper over ssh (#735, [8.7](#87-shipped-providers)): detects the host, installs the helper (a release asset, or with `--from-main` the rolling helper-main build, checked against the release's `SHA256SUMS` after its signature is verified here, or built on the host), makes a key there, writes and starts the systemd user unit bound to the tailnet address, and adds or updates the `fugue-helper` provider entry here, then prints what `describe` and the model list say. The plan with every remote command is shown and asked once; `needs_confirmation` with no terminal. Data: `mode` (`install`, `upgrade`, `remove`), `steps` (`title`, `where`, `command`), `models`, `address`, `name`, `check` (`answers`, `engine`, `capabilities`, `linked_jobs`, `models`). Errors: `provider_unreachable` (ssh failed, or the host's helper does not answer), `setup_failed` (a step failed on the host: it says which, and a rerun continues), `release_unverified` (no signature, a bad one, or no signed line for the asset), `usage` (what the host cannot do: no tailnet, no NVIDIA GPU, no systemd user). |

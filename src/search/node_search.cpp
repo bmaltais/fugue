@@ -373,6 +373,11 @@ void NodeSearch::close() {
     emit activeChanged();
 }
 
+QString NodeSearch::typeAt(int row) const {
+    const SearchResults::Row *chosen = m_results.row(row);
+    return chosen ? chosen->type->id : QString();
+}
+
 QString NodeSearch::accept(int row) {
     const SearchResults::Row *chosen = m_results.row(row);
     if (!chosen || !m_canvas)

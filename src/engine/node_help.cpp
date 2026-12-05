@@ -15,7 +15,9 @@ constexpr qsizetype maxDeclaredText = 600; // a purpose or a description
 constexpr qsizetype maxShownChoices = 40;
 constexpr double anyInteger = 9007199254740991.0; // 2^53 - 1: a seed's "no limit", not said
 
-QString tr(const char *text) { return QCoreApplication::translate("NodeHelp", text); }
+struct NodeHelp {
+    Q_DECLARE_TR_FUNCTIONS(NodeHelp)
+};
 
 // A manifest's string as one line of plain words in Markdown: no break, no hidden character, and every character that could start
 // markup (a link, a picture, code, emphasis, HTML, an entity, a table, a heading or a list) escaped.
@@ -52,7 +54,7 @@ QString valueText(const QJsonValue &value) {
 
 QString typeText(const PortSpec &spec) {
     const QString name = spec.type.toString();
-    return spec.list ? tr("list of %1").arg(code(name)) : code(name);
+    return spec.list ? NodeHelp::tr("list of %1").arg(code(name)) : code(name);
 }
 
 // "- **Label** `name`: type, facts. Description"
@@ -70,23 +72,23 @@ QString inputLine(const InputSpec &input, const QString &name) {
     QStringList facts{typeText(input.type)};
     if (!input.defaultValue.isUndefined()) {
         const QString value = valueText(input.defaultValue);
-        facts << (value.isEmpty() ? tr("default empty") : tr("default %1").arg(code(value)));
+        facts << (value.isEmpty() ? NodeHelp::tr("default empty") : NodeHelp::tr("default %1").arg(code(value)));
     } else {
-        facts << (input.optional ? tr("optional") : tr("required"));
+        facts << (input.optional ? NodeHelp::tr("optional") : NodeHelp::tr("required"));
     }
     if (input.min && input.max && *input.max < anyInteger)
-        facts << tr("%1 to %2").arg(number(*input.min), number(*input.max));
+        facts << NodeHelp::tr("%1 to %2").arg(number(*input.min), number(*input.max));
     else if (input.min)
-        facts << tr("at least %1").arg(number(*input.min));
+        facts << NodeHelp::tr("at least %1").arg(number(*input.min));
     else if (input.max && *input.max < anyInteger)
-        facts << tr("at most %1").arg(number(*input.max));
+        facts << NodeHelp::tr("at most %1").arg(number(*input.max));
     if (input.choices && !input.choices->isEmpty()) {
         QStringList shown;
         for (const QString &choice : input.choices->mid(0, maxShownChoices))
             shown << code(choice);
         if (input.choices->size() > maxShownChoices)
-            shown << tr("and %1 more").arg(input.choices->size() - maxShownChoices);
-        facts << tr("one of %1").arg(shown.join(QStringLiteral(" ")));
+            shown << NodeHelp::tr("and %1 more").arg(input.choices->size() - maxShownChoices);
+        facts << NodeHelp::tr("one of %1").arg(shown.join(QStringLiteral(" ")));
     }
     return portLine(name, input.label, facts, input.description);
 }
@@ -116,15 +118,15 @@ QString nodeHelpPage(const NodeType &type) {
     const qsizetype slash = type.id.indexOf(QLatin1Char('/'));
     QStringList about{code(type.id)};
     if (type.version.major || type.version.minor || type.version.patch) { // a group's face has none
-        about << tr("version %1").arg(type.version.toString());
+        about << NodeHelp::tr("version %1").arg(type.version.toString());
         QString pack = type.id.left(slash);
         if (!type.packVersion.isEmpty())
             pack += QLatin1Char(' ') + type.packVersion;
-        about << tr("pack %1").arg(code(pack));
+        about << NodeHelp::tr("pack %1").arg(code(pack));
     }
     page += about.join(QStringLiteral(" · ")) + QStringLiteral("\n\n");
 
-    page += QStringLiteral("## %1\n\n").arg(tr("Inputs"));
+    page += QStringLiteral("## %1\n\n").arg(NodeHelp::tr("Inputs"));
     QString inputs;
     const auto addRepeats = [&](qsizetype position) {
         for (const RepeatSpec &repeat : type.repeats) {
@@ -132,7 +134,7 @@ QString nodeHelpPage(const NodeType &type) {
                 continue;
             for (const InputSpec &item : repeat.items)
                 inputs += inputLine(item, NodeType::rowInputName(item.name, 1));
-            inputs += QStringLiteral("- ") + tr("The rows repeat: filling one adds the next, up to %1.").arg(repeat.max) + QLatin1Char('\n');
+            inputs += QStringLiteral("- ") + NodeHelp::tr("The rows repeat: filling one adds the next, up to %1.").arg(repeat.max) + QLatin1Char('\n');
         }
     };
     for (qsizetype at = 0; at < type.inputs.size(); ++at) {
@@ -141,20 +143,20 @@ QString nodeHelpPage(const NodeType &type) {
             inputs += inputLine(type.inputs.at(at), type.inputs.at(at).name);
     }
     addRepeats(type.inputs.size());
-    page += inputs.isEmpty() ? tr("None.") + QLatin1Char('\n') : inputs;
+    page += inputs.isEmpty() ? NodeHelp::tr("None.") + QLatin1Char('\n') : inputs;
 
-    page += QStringLiteral("\n## %1\n\n").arg(tr("Outputs"));
+    page += QStringLiteral("\n## %1\n\n").arg(NodeHelp::tr("Outputs"));
     for (const OutputSpec &output : type.outputs) {
         QStringList facts{typeText(output.type)};
         if (output.optional)
-            facts << tr("may be empty");
+            facts << NodeHelp::tr("may be empty");
         page += portLine(output.name, output.label, facts, output.description);
     }
     if (type.outputs.isEmpty())
-        page += tr("None.") + QLatin1Char('\n');
+        page += NodeHelp::tr("None.") + QLatin1Char('\n');
 
     if (const QString guide = nodeHelpGuide(type); !guide.isEmpty())
-        page += QStringLiteral("\n## %1\n\n").arg(tr("Guide")) + guide + QLatin1Char('\n');
+        page += QStringLiteral("\n## %1\n\n").arg(NodeHelp::tr("Guide")) + guide + QLatin1Char('\n');
     return page;
 }
 
