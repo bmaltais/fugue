@@ -210,6 +210,9 @@ CanvasModel::CanvasModel(const Registry *registry, QObject *parent)
       m_jumps(new LinkJump(this, this)), m_undo(makeUndoStack()) {
     watchUndoStack();
     connectTags();
+    connect(this, &CanvasModel::framesChanged, this, &CanvasModel::switchesDue);
+    connect(this, &CanvasModel::undoChanged, this, &CanvasModel::switchesDue);
+    connect(this, &CanvasModel::documentReset, this, &CanvasModel::switchesDue);
     connect(this, &CanvasModel::scopeChanged, this, &CanvasModel::inheritedPinChanged);
     m_lensNodes = new QSortFilterProxyModel(this);
     m_lensNodes->setSourceModel(m_nodeList);

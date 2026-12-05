@@ -738,6 +738,9 @@ FocusScope {
         }
     }
 
+    // Each Frame's switch (5.1), by id: state, title and the check's warning.
+    readonly property var switches: model.frameSwitches
+
     // A Frame title's size in world units (#72): it zooms with the canvas, as ComfyUI's group
     // titles do, down to 10 px on screen, where it stops so it still reads.
     readonly property real frameTitleWorld: Math.max(look.frameTitleSize, Math.ceil(10 / world.scale))
@@ -1067,8 +1070,17 @@ FocusScope {
         Repeater {
             model: canvas.model.frames
             delegate: Rectangle {
+                id: frameBox
                 required property var modelData
                 readonly property var role: canvas.look.role(modelData.color || "muted")
+                readonly property var info: canvas.switches[modelData.id]
+                // The switch sits at the title's end, clear of the corner's resize square (12 screen px). A Frame too narrow
+                // for it beside a title has none: its menu and keys switch it.
+                readonly property bool switchShown: canvas.tier === 0 && modelData.width >= 40 * canvas.look.unit
+                readonly property real switchRight: Math.max(3 * canvas.look.unit, 14 / world.scale)
+                // What the title leaves free at the end: the switch (11u), its warning sign (6u) and a gap.
+                readonly property real titleEnd: !switchShown ? 3 * canvas.look.unit
+                    : switchRight + (12 + (info && info.warning !== "" ? 6 : 0)) * canvas.look.unit
                 x: modelData.x
                 y: modelData.y
                 width: modelData.width
@@ -1109,9 +1121,10 @@ FocusScope {
                 Text {
                     // Zoomed out, the title is drawn above the nodes instead (below).
                     visible: canvas.tier === 0 && canvas.renamingFrame !== parent.modelData.id
+                    id: frameTitle
                     x: 3 * canvas.look.unit
                     y: 2 * canvas.look.unit
-                    width: parent.width - 6 * canvas.look.unit
+                    width: parent.width - x - frameBox.titleEnd
                     text: parent.modelData.title
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
@@ -1119,6 +1132,45 @@ FocusScope {
                     color: parent.role.frameTitle
                     font.pixelSize: canvas.frameTitleWorld
                     font.weight: Font.DemiBold
+                }
+                // The switch (5.1), with the compile check's warning before it when switching off would starve a node outside.
+                Loader {
+                    id: frameSwitch
+                    active: frameBox.switchShown
+                    anchors.fill: parent
+                    sourceComponent: Item {
+                        Item {
+                            id: warningSign
+                            visible: toggle.warning !== ""
+                            objectName: "frameSwitchWarning-" + frameBox.modelData.id
+                            width: 6 * canvas.look.unit
+                            height: toggle.height
+                            x: toggle.x - width
+                            y: toggle.y
+                            Glyph {
+                                anchors.centerIn: parent
+                                look: canvas.look
+                                name: "triangle-alert"
+                                color: canvas.look.error
+                                font.pixelSize: canvas.frameTitleWorld
+                            }
+                            HoverHandler { id: warningHover }
+                            ToolTip.visible: warningHover.hovered
+                            ToolTip.delay: canvas.look.tooltipDelay
+                            ToolTip.text: toggle.warning
+                        }
+                        FrameSwitch {
+                            id: toggle
+                            objectName: "frameSwitch-" + frameBox.modelData.id
+                            activeFocusOnTab: false // the keys switch it by command (frame.switch)
+                            look: canvas.look
+                            model: canvas.model
+                            frame: frameBox.modelData.id
+                            info: frameBox.info
+                            x: frameBox.width - frameBox.switchRight - width
+                            y: Math.round(2 * canvas.look.unit + (frameTitle.implicitHeight - height) / 2)
+                        }
+                    }
                 }
                 // The title edited in place (a double-click on it, Rename Frame; #74).
                 Loader {
@@ -1128,7 +1180,7 @@ FocusScope {
                     active: canvas.renamingFrame === frame.id
                     x: 3 * canvas.look.unit
                     y: 2 * canvas.look.unit
-                    width: parent.width - 6 * canvas.look.unit
+                    width: parent.width - x - frameBox.titleEnd
                     sourceComponent: TitleEditor {
                         initial: frameTitleEdit.frame.title
                         color: frameTitleEdit.ink

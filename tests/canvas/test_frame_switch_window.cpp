@@ -39,6 +39,18 @@ const char *board = R"({
              "view": {"center": [610, 340], "zoom": 1}}
 })";
 
+QQuickItem *find(App &app, const QString &name) { return item(app.window->contentItem(), name); }
+QPoint center(QQuickItem *of) { return of->mapToScene(QPointF(of->width() / 2, of->height() / 2)).toPoint(); }
+QString state(App &app, const QString &frame) { return app.model.frameSwitch(frame).value("state").toString(); }
+
+// A window that holds the whole board, in its middle.
+void showAll(App &app) {
+    app.window->resize(1500, 1000);
+    QTest::qWait(300);
+    const QPoint middle = app.at(app.canvas->width() / 2, app.canvas->height() / 2), now = app.screen(620, 340);
+    QMetaObject::invokeMethod(app.canvas, "panBy", Q_ARG(QVariant, middle.x() - now.x()), Q_ARG(QVariant, middle.y() - now.y()));
+}
+
 } // namespace
 
 class TestFrameSwitchWindow : public QObject {
@@ -80,6 +92,60 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // The switch on the title and the one in the panel are the same switch; the keys and the menu reach it too.
+    void theSwitchWorksOnTheFrameInThePanelAndByKeys() {
+        App app(load(board));
+        QVERIFY(app.open());
+        showAll(app);
+        QQuickItem *head = nullptr;
+        QTRY_VERIFY((head = find(app, "frameSwitch-f2")) != nullptr);
+        QQuickItem *panelled = nullptr;
+        QTRY_VERIFY((panelled = item(find(app, "controlPanelItem-frame-f2"), "controlPanelFrameSwitch")) != nullptr);
+        QTRY_VERIFY(find(app, "frameSwitchWarning-f1")->isVisible());
+        QVERIFY(!find(app, "frameSwitchWarning-f2")->isVisible());
+        QTRY_VERIFY(item(find(app, "controlPanelItem-frame-f1"), "controlPanelFrameWarning")->isVisible());
+        QTRY_VERIFY(find(app, "frameSwitch-f4")->property("mixed").toBool());
+        const QRectF frame = QRectF(640, 0, 300, 360);
+
+        // A press on it switches and does not move the Frame.
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(head));
+        QTRY_COMPARE(state(app, "f2"), QString("off"));
+        QCOMPARE(app.model.frames().value(1).toMap().value("x").toReal(), frame.x());
+        QTRY_VERIFY(!head->property("checked").toBool() && !panelled->property("checked").toBool());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(panelled));
+        QTRY_COMPARE(state(app, "f2"), QString("on"));
+        QTRY_VERIFY(head->property("checked").toBool() && panelled->property("checked").toBool());
+        app.model.undo();
+        QTRY_VERIFY(!panelled->property("checked").toBool());
+        app.model.renameFrame("f2", "Sharpen");
+        QTRY_VERIFY(item(find(app, "controlPanelItem-frame-f2"), "controlPanelItemLabel")->property("text").toString().startsWith("Sharpen"));
+
+        // The keys: the Frame of the selected node.
+        app.model.select({"one"}, "replace");
+        app.canvas->forceActiveFocus();
+        app.key(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(state(app, "f2"), QString("on"));
+        // The Frame's menu offers it, and Add to panel.
+        app.model.selectNone();
+        QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(frame.x() + 60, frame.y() + 14));
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = find(app, "menuItem-frame.switch")) != nullptr);
+        QVERIFY(find(app, "subMenu-Add to panel"));
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(row));
+        QTRY_COMPARE(state(app, "f2"), QString("off"));
+        // In the panel by the keys: F6 in, Tab to Polish's switch, Space.
+        app.canvas->forceActiveFocus();
+        app.key(Qt::Key_F6);
+        for (int i = 0; i < 12 && !(app.window->activeFocusItem()->objectName() == "controlPanelStop"
+                                    && app.window->activeFocusItem()->mapToItem(find(app, "controlPanelItem-frame-f2"), QPointF()).y() > -1); ++i)
+            app.key(Qt::Key_Tab);
+        app.key(Qt::Key_Space);
+        QTRY_COMPARE(state(app, "f2"), QString("on"));
+        app.key(Qt::Key_Left);
+        QTRY_COMPARE(state(app, "f2"), QString("off"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // FUGUE_SHOT_DIR: every state of the switch, the panel's items, and a Frame's resize marks beside a node's.
     void pictures() {
         const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
@@ -88,17 +154,33 @@ private slots:
         const QString tag = qEnvironmentVariable("FUGUE_SHOT_TAG", "dark");
         App app(load(board), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("catppuccin")), 12, "compact"});
         QVERIFY(app.open());
-        app.window->resize(1500, 1000);
+        showAll(app);
         app.canvas->setProperty("selectionToolbarShown", false);
-        QTest::qWait(200);
-        QTest::qWait(400);
-        // The whole board in the middle.
-        const QPoint middle = app.at(app.canvas->width() / 2, app.canvas->height() / 2), now = app.screen(620, 340);
-        QMetaObject::invokeMethod(app.canvas, "panBy", Q_ARG(QVariant, middle.x() - now.x()), Q_ARG(QVariant, middle.y() - now.y()));
         QTest::qWait(200);
         QTest::mouseMove(app.window, app.screen(-40, -40));
         QTest::qWait(200);
         QVERIFY(test_support::grab(app.window).save(out + "/frames-" + tag + ".png"));
+        // The warning's words, and the Frame's menu.
+        if (QQuickItem *sign = find(app, "frameSwitchWarning-f1")) {
+            QTest::mouseMove(app.window, center(sign));
+            QTest::qWait(1200);
+            QVERIFY(test_support::grab(app.window).save(out + "/warning-" + tag + ".png"));
+            QTest::mouseMove(app.window, app.screen(-40, -40));
+            QTest::qWait(300);
+        }
+        QTest::mouseClick(app.window, Qt::RightButton, {}, app.screen(700, 16));
+        QTest::qWait(300);
+        if (QQuickItem *sub = find(app, "subMenu-Add to panel"))
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, center(sub));
+        QTest::qWait(300);
+        QVERIFY(test_support::grab(app.window).save(out + "/menu-" + tag + ".png"));
+        app.key(Qt::Key_Escape);
+        app.key(Qt::Key_Escape);
+        app.canvas->forceActiveFocus();
+        app.key(Qt::Key_F6);
+        QTest::qWait(300);
+        QVERIFY(test_support::grab(app.window).save(out + "/panel-keys-" + tag + ".png"));
+        app.key(Qt::Key_Escape);
         // A node selected shows its marks; the pointer on a Frame's bottom right corner, its own.
         app.model.select({"three"}, "replace");
         QTest::mouseMove(app.window, app.screen(937, 677));
@@ -114,7 +196,7 @@ private slots:
         QMetaObject::invokeMethod(app.canvas, "zoomAt", Q_ARG(QVariant, 500), Q_ARG(QVariant, 300), Q_ARG(QVariant, 0.4));
         QTest::mouseMove(app.window, app.screen(-80, -80));
         QTest::qWait(300);
-        QTest::mouseMove(app.window, app.screen(150, 200));
+        QTest::mouseMove(app.window, app.screen(150, 330));
         QTest::qWait(300);
         QVERIFY(test_support::grab(app.window).save(out + "/frames-far-" + tag + ".png"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));

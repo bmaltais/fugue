@@ -14,6 +14,9 @@ Item {
     id: control
     property CanvasLook look: App.theme.look // App.theme.look unless a host gives another
     property bool checked: false
+    // Neither: some of what it stands for is on and some off (a Frame's switch). The knob rests in the middle on a half-toned
+    // track, and a flip asks for the other of `checked` as always.
+    property bool mixed: false
     property string text // the name assistive tools say; a KitRow with a label names its own switch
     property string tone: KitTone.nearest(control) // the panel's tone; "" is the accent
     signal toggled(bool value)
@@ -38,6 +41,7 @@ Item {
     Accessible.name: text
     Accessible.checkable: true
     Accessible.checked: checked
+    Accessible.checkStateMixed: mixed
     Accessible.onPressAction: control.toggle()
     Accessible.onToggleAction: control.toggle()
 
@@ -60,6 +64,12 @@ Item {
             GradientStop { position: 1; color: control.checked ? (control.glass ? Qt.alpha(control.toneColor, control.pm.toggleOnBottom) : Qt.tint(control.look.kitGroup, Qt.alpha(control.toneColor, 0.75)))
                                                          : (control.glass ? Qt.rgba(0, 0, 0, control.look.light ? control.pm.glassTrackAlphaLight : control.pm.glassTrackAlpha) : control.look.kitTrack) }
         }
+        Rectangle { // mixed: the tone over half of its strength
+            visible: control.mixed
+            anchors.fill: parent
+            radius: parent.radius
+            color: Qt.alpha(control.toneColor, 0.4)
+        }
         border.width: control.activeFocus && FocusInput.keyboard ? 2 : control.glass ? 1 : 0
         border.color: control.activeFocus && FocusInput.keyboard ? control.look.accent : Qt.rgba(0, 0, 0, control.pm.trackEdge * (control.look.light ? 0.64 : 1))
         Rectangle { // the inner shadow along the top edge
@@ -77,7 +87,7 @@ Item {
             height: width
             radius: width / 2
             anchors.verticalCenter: parent.verticalCenter
-            x: control.checked ? track.width - width - gap : gap
+            x: control.mixed ? (track.width - width) / 2 : control.checked ? track.width - width - gap : gap
             Behavior on x { NumberAnimation { duration: control.pm.durToggle; easing.type: Easing.InOutQuad } }
             Rectangle { // the knob's drop shadow
                 anchors { fill: parent; topMargin: control.pm.raiseShadowOffset; bottomMargin: -control.pm.raiseShadowOffset }

@@ -2838,6 +2838,24 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - **M with a Compare Images node selected** (high, taken without the owner): the compare context is specialised on purpose (#62, #228: M steps the modes in the Graph's compare and in the Canvas view's, `\` flips, so one key does one thing in every compare), and a more specific context wins a key by design (the jump key's entry above says the same). Moving compare's key would break that one-key-per-meaning rule in two surfaces to give one panel a second way in; the model library has its menu row (Window > Model library) and its rail button. The shadow is now recorded: `noGraphKeyTakesAWindowKey` (tests/canvas/test_new_canvas_window.cpp) covers the compare context and lists M as the one known clash with its reason, so a new clash fails and a removed one is noticed.
 - Rules met: Keys (above), Destructive (no cut handle where a click could cut a link by surprise), Keyboard (the tags are reached by J from the selected node's list, and are named and pressable for assistive tools), Right to left (unchanged).
 
+### 2026-12-05 A Frame's switch, on its title and in control panels (#944; owner-approved design, the details decided by the agent)
+
+- Control: `src/canvas/FrameSwitch.qml` (the kit's `KitToggle`, which gains `mixed`), on the Frame's title (`FugueCanvas.qml`) and in a control panel (`ControlPanelItem.qml`); `frame.switch` in the Frame's menu and the Node menu; Add to panel in the Frame's menu.
+- Old: to skip a stage, select its nodes and press Ctrl+B, then remember which had been bypassed before.
+- New: one switch, one undo step, that gives back only what it took (spec 5.1.1).
+- Convention and one-up: as far as the agent knows (not checked against their sources for this change), ComfyUI has no switch on a group: its users add a custom node (rgthree's Fast Groups Bypasser) or use the group menu's bypass row, which does not remember what was bypassed before; Blender's Frame has no mute. Fugue's one-up: it remembers, follows nodes in and out, says before a run which node would starve (known before Run), and sits in control panels.
+- Decisions:
+  - **At the title's end, 14 screen px from the right** (high): clear of the corner's 12 px resize square and its mark.
+  - **Mixed is the knob in the middle** (medium-high): a third state of the kit's switch, not another control; a press bypasses the rest.
+  - **Ctrl+Shift+B** (medium): beside Bypass (Ctrl+B). A Frame is not selectable, so it acts on the smallest Frame holding the selection.
+  - **A press that would find nothing listed gives every bypassed node back** (medium-high): the switch never does nothing.
+  - **What is in the Frame is what lies in it** (medium-high), so a Frame moved or resized over a node takes it when off.
+  - **A deleted Frame's panel items go with it** (medium): a node's broken item is kept, but a Frame's id is reused by the next Frame, which a kept item would silently switch.
+  - **No switch zoomed out or on a Frame under 40u wide** (medium): as panel controls; the menu and key still work.
+  - **The warning is a sign with the words in its tooltip on the Frame, and the words under the item in a panel** (medium-high).
+  - **Not in the App view or the CLI** (high): an app has its own switches (spec 4.9); the file's modes are all a run needs.
+- Rules met: Floor (the kit switch's 11u by 7u press area), Primary (one control), Keyboard (command, menus, Tab in a panel), Learned place (the panel's toggle line), Right to left (the title's right end, as the canvas is not mirrored; panel items as every panel item).
+
 ### 2026-12-05 A Frame shows that it resizes (owner request; the details decided by the agent)
 
 - Control: the Frame on the canvas (`src/canvas/FugueCanvas.qml`, `ResizeMark.qml`).

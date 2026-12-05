@@ -358,19 +358,8 @@ bool CanvasModel::followNoteLink(const QString &href, bool graphLinks) {
         reveal(link.target);
         return true;
     case NoteLink::Kind::Frame:
-        for (const QJsonValue &value : m_document.layout.value("frames").toArray()) {
-            const QJsonObject frame = value.toObject();
-            if (frame.value("id").toString() != link.target)
-                continue;
-            QStringList members;
-            for (const QJsonValue &node : frame.value("nodes").toArray())
-                if (rowOf(node.toString()) >= 0)
-                    members << node.toString();
-            select(members, QStringLiteral("replace"));
-            const QJsonArray rect = frame.value("rect").toArray();
-            if (rect.size() == 4)
-                moveView(rect[0].toDouble() + rect[2].toDouble() / 2, rect[1].toDouble() + rect[3].toDouble() / 2,
-                         view().value("zoom", 1).toReal());
+        if (frameRect(link.target)) {
+            revealFrame(link.target);
             return true;
         }
         return false;

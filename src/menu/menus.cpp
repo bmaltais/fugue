@@ -171,7 +171,7 @@ QVariantList graph() {
                  command("node.tidy"), align(false), distribute(false), separator(),
                  command("node.open-image"), command("node.copy-image"), command("node.save-image"), separator(),
                  command("edit.clone"), separator(),
-                 command("frame.make"), groupMenu(), separator(),
+                 command("frame.make"), command("frame.switch"), groupMenu(), separator(),
                  command("node.move-version"), command("node.run-on"), separator(),
                  command("edit.delete")}),
     };
@@ -273,7 +273,7 @@ QVariantList node() {
             ifOn("node.open-image"), ifOn("node.copy-image"), ifOn("node.save-image"), ifOn("compare.copy-a"), ifOn("compare.copy-b"),
             ifOn("compare.copy-view"), separator(),
             command("edit.cut"), command("edit.copy"),
-            command("edit.clone"), separator(), command("frame.make"), command("group.make"),
+            command("edit.clone"), separator(), command("frame.make"), ifOn("frame.switch"), command("group.make"),
             ifOn("group.ungroup"), ifOn("group.enter"), ifOn("group.interface"), ifOn("group.make-unique"),
             ifOn("group.save-to-library"), ifOn("group.update"), ifOn("node.move-version"), separator(),
             ifOn("node.run-on"), command("run.to-here"), command("run.from-here"), separator(),
@@ -312,7 +312,7 @@ QVariantList link() {
 
 // Right-click on a Frame (spec 5.1); its colors apply to that Frame.
 QVariantList frame() {
-    return {command("frame.rename"), colors(), command("frame.delete"), separator(), command("node.search"),
+    return {command("frame.switch"), command("frame.rename"), colors(), command("frame.delete"), separator(), command("node.search"),
             command("edit.paste")};
 }
 

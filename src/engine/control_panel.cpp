@@ -24,16 +24,21 @@ void insertUnlessEmpty(QJsonObject &json, const QString &key, const QString &val
 
 PanelItem PanelItem::fromJson(const QJsonObject &json) {
     PanelItem item;
+    item.frame = json.value("frame").toString();
     item.node = json.value("node").toString();
     item.type = json.value("type").toString();
     if (json.contains("input"))
         item.input = json.value("input").toString();
-    item.extra = unknownKeys(json, {"node", "type", "input"});
+    item.extra = unknownKeys(json, {"frame", "node", "type", "input"});
     return item;
 }
 
 QJsonObject PanelItem::toJson() const {
     QJsonObject json = extra;
+    if (!frame.isEmpty()) {
+        json.insert("frame", frame);
+        return json;
+    }
     json.insert("node", node);
     json.insert("type", type);
     if (input)
@@ -90,11 +95,11 @@ QJsonObject Panel::toJson() const {
     return json;
 }
 
-bool Panel::showsOnly(const QSet<QString> &nodes) const {
+bool Panel::showsOnly(const QSet<QString> &nodes, const QSet<QString> &frames) const {
     bool any = false;
     for (const PanelSection &section : sections)
         for (const PanelItem &item : section.items) {
-            if (!nodes.contains(item.node))
+            if (item.frame.isEmpty() ? !nodes.contains(item.node) : !frames.contains(item.frame))
                 return false;
             any = true;
         }
@@ -135,6 +140,25 @@ void editPanelItems(QJsonObject &layout, const std::function<bool(PanelItem &)> 
         layout.insert("panels", panels);
 }
 
+void removeFramePanelItems(QJsonObject &layout, const QString &frame) {
+    QJsonArray panels = layout.value("panels").toArray();
+    bool changed = false;
+    for (qsizetype i = 0; i < panels.size(); ++i) {
+        std::optional<Panel> panel = Panel::fromJson(panels.at(i).toObject());
+        if (!panel)
+            continue;
+        qsizetype removed = 0;
+        for (PanelSection &section : panel->sections)
+            removed += section.items.removeIf([&](const PanelItem &item) { return item.frame == frame; });
+        if (removed == 0)
+            continue;
+        panels.replace(i, panel->toJson());
+        changed = true;
+    }
+    if (changed)
+        layout.insert("panels", panels);
+}
+
 void retypePanelItems(QJsonObject &layout, const QHash<QString, QString> &renamed) {
     editPanelItems(layout, [&](PanelItem &item) {
         const auto it = renamed.constFind(item.type);
@@ -155,6 +179,8 @@ QString panelItemStatusName(PanelItemStatus status) {
         return QStringLiteral("type_differs");
     case PanelItemStatus::InputMissing:
         return QStringLiteral("input_missing");
+    case PanelItemStatus::FrameMissing:
+        return QStringLiteral("frame_missing");
     }
     Q_UNREACHABLE_RETURN({});
 }

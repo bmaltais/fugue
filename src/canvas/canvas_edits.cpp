@@ -572,8 +572,10 @@ void CanvasModel::beginEdit() {
     // So does a drag (a key during it, a run's seeds), unless it is the drag's own edit.
     if (!m_gestureEditing && (m_moveOpen || m_cloneOpen || m_resizeOpen || m_dragOpen))
         endMouseGestures();
-    if (m_editDepth++ == 0)
+    if (m_editDepth++ == 0) {
         m_editBefore = snapshot();
+        m_framesBefore = captureFrames();
+    }
 }
 
 void CanvasModel::endEdit(const QString &text) {
@@ -585,6 +587,8 @@ void CanvasModel::endEdit(const QString &text) {
     // "Changed" is what "unsaved" means (workflow/content_hash.h): the viewport is not content.
     if (contentHash(m_editBefore.document) == contentHash(after.document))
         return;
+    if (settleFrames()) // what moved into or out of a Frame that is off, in the same step
+        after = snapshot();
     const Document before = m_editBefore.document;
     const Document now = after.document;
     m_undo->push(new EditCommand(this, std::move(m_editBefore), std::move(after), text));
@@ -1053,20 +1057,37 @@ Document CanvasModel::copyOf(const QStringList &ids) const {
     }
     if (!copiedLinks.isEmpty())
         copy.layout.insert("links", copiedLinks);
-    // A Frame whose nodes are all copied comes with them (5.1: it copies as one).
+    // A Frame whose nodes are all copied comes with them (5.1: it copies as one). A node its switch bypassed that is copied
+    // without it goes Normal in the copy, as one moved out of the Frame does: no Frame there would give it back.
     QJsonArray copiedFrames;
+    QSet<QString> frameIds, kept, taken;
     for (const QJsonValue &value : all.layout.value("frames").toArray()) {
-        const QJsonArray members = value.toObject().value("nodes").toArray();
-        if (!members.isEmpty()
-            && std::all_of(members.begin(), members.end(), [&](const QJsonValue &id) { return inCopy.contains(id.toString()); }))
-            copiedFrames.append(value);
+        QJsonObject frame = value.toObject();
+        const QJsonArray members = frame.value("nodes").toArray();
+        const bool whole = !members.isEmpty()
+            && std::all_of(members.begin(), members.end(), [&](const QJsonValue &id) { return inCopy.contains(id.toString()); });
+        QJsonArray bypassed;
+        for (const QJsonValue &id : frame.value("bypassed").toArray())
+            if (inCopy.contains(id.toString())) {
+                (whole ? kept : taken).insert(id.toString());
+                bypassed.append(id);
+            }
+        if (!whole)
+            continue;
+        if (frame.contains("bypassed"))
+            frame.insert("bypassed", bypassed);
+        copiedFrames.append(frame);
+        frameIds.insert(frame.value("id").toString());
     }
+    for (const QString &id : taken - kept)
+        if (copy.graph.nodes.value(id).mode == NodeMode::Bypass)
+            copy.graph.nodes[id].mode = NodeMode::Normal;
     if (!copiedFrames.isEmpty())
         copy.layout.insert("frames", copiedFrames);
     // So does a control panel that shows these nodes and no other (4.5.2).
     QJsonArray copiedPanels;
     for (const QJsonValue &value : all.layout.value("panels").toArray())
-        if (const std::optional<Panel> panel = Panel::fromJson(value.toObject()); panel && panel->showsOnly(inCopy))
+        if (const std::optional<Panel> panel = Panel::fromJson(value.toObject()); panel && panel->showsOnly(inCopy, frameIds))
             copiedPanels.append(value);
     if (!copiedPanels.isEmpty())
         copy.layout.insert("panels", copiedPanels);
@@ -1250,6 +1271,7 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
     if (!groupLayouts.isEmpty())
         document.layout.insert("groups", groupLayouts);
     // The copy's Frames, on its new ids, moved with its nodes.
+    QHash<QString, QString> frameIds; // a copied Frame's id -> its new one
     const QJsonArray copiedFrames = copy.layout.value("frames").toArray();
     if (!copiedFrames.isEmpty()) {
         QJsonArray frames = document.layout.value("frames").toArray();
@@ -1269,10 +1291,18 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
                 if (ids.contains(id.toString()))
                     members.append(ids.value(id.toString()));
             frame.insert("nodes", members);
+            if (frame.contains("bypassed")) {
+                QJsonArray bypassed;
+                for (const QJsonValue &id : frame.value("bypassed").toArray())
+                    if (ids.contains(id.toString()))
+                        bypassed.append(ids.value(id.toString()));
+                frame.insert("bypassed", bypassed);
+            }
             QString id;
             for (int n = 1; id.isEmpty() || taken.contains(id); ++n)
                 id = QStringLiteral("f%1").arg(n);
             taken.insert(id);
+            frameIds.insert(frame.value("id").toString(), id);
             frame.insert("id", id);
             frames.append(frame);
         }
@@ -1284,10 +1314,11 @@ QStringList CanvasModel::insertCopy(const Document &copy, QPointF topLeft, bool 
     const QSet<QString> copied(copiedIds.cbegin(), copiedIds.cend());
     for (const QJsonValue &value : copy.layout.value("panels").toArray()) {
         std::optional<Panel> panel = Panel::fromJson(value.toObject());
-        if (!panel || !panel->showsOnly(copied))
+        if (!panel || !panel->showsOnly(copied, QSet<QString>(frameIds.keyBegin(), frameIds.keyEnd())))
             continue;
         for (PanelSection &section : panel->sections)
             for (PanelItem &item : section.items) {
+                item.frame = frameIds.value(item.frame);
                 item.node = ids.value(item.node);
                 item.type = typeOf(item.type);
             }

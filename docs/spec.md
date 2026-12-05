@@ -827,7 +827,7 @@ the group's `default`, then to the inner input's own value. Behavior is specifie
   reads on light and dark themes, and the file stores only the string), a display title, pinned, `advanced` (true: the node's Advanced section is open,
   [5.4](#54-exposed-inputs-and-outputs)), and `increment`: the seed inputs the canvas adds one to
   after each run it starts ([6.2](#62-widgets)), and `picture` (`show` or `hide`: the node's own choice of showing its picture, over the picture mode, [12.7](#127-inspection)).
-- `frames`: Frames ([5.1](#51-frame)). A Frame's `rect` is what is stored and what is drawn: it never changes with a run. It must hold, with 8 units to
+- `frames`: Frames ([5.1](#51-frame)), with `bypassed`, what the Frame's switch took ([5.1.1](#511-the-frames-switch)). A Frame's `rect` is what is stored and what is drawn: it never changes with a run. It must hold, with 8 units to
   spare right and below, the **reserved bounds** of each node whose middle is in it (the nodes it lists, [5.1](#51-frame)): the node's card, the footer band
   a run gives it (3u) and the largest picture a run can put on it. A node that can show a result or a live preview (a picture slot, or a latent in and a latent out, as a Sampler)
   reserves a square at the card's width (the picture is 0.5 to 1 of it, [12.7](#127-inspection)), whether it shows one now or not, so a Frame
@@ -1149,7 +1149,12 @@ more, or when the one has a title.
 - An item resolves to exactly one of, in this order: `node_missing` (no such node), `type_differs` (the node is of another type),
   `input_missing` (`input` names no input the node has) and `ok`. A broken item is kept, never pruned, so it is whole again when what it
   names is back (an undo).
-- A panel holds a node's result, or one of its inputs, once.
+- A panel holds a node's result, one of its inputs, or a Frame's switch, once.
+- An item with `frame` (a Frame's id of the same level) in place of `node` is that Frame's switch ([5.1.1](#511-the-frames-switch)):
+  `{"frame": "f1"}`. It shows the Frame's title, live, the same switch (in the keys: Enter or Space presses it, Left and Right set it),
+  the check's warning and **Go to the Frame**. Made by **Add to panel** in the Frame's menu. Deleting the Frame removes the item in the
+  same step (its id is free for the next Frame); a dangling one is `frame_missing`. A copy takes it when the Frame is copied. A Fugue
+  from before this item shows it as a broken item ("The node is gone.") and keeps it.
 - Keys Fugue does not know, on a panel, a section or an item, are kept through load, save and edits.
 - A panel has at least one section: the last cannot be deleted.
 - **Copy, cut, paste and clone** take a panel along when it has an item and every item's node is among the nodes copied, as a Frame
@@ -1171,8 +1176,8 @@ Two separate things, as in every mature node tool.
 
 ### 5.1 Frame
 
-A purely visual box with a color and a title. It moves and copies as one. It lives only in
-`layout` and has no effect on a run. Made with Ctrl+G around the selection.
+A box with a color and a title. It moves and copies as one. It lives only in
+`layout`, which has no effect on a run (its switch, below, edits the nodes' own mode). Made with Ctrl+G around the selection.
 
 - Dragging its title band moves it with what lies in it: the nodes whose middle is inside it and
   the Frames inside it. Its `nodes` list is rewritten to those nodes after the move. The notes ([4.5.1](#451-notes)) whose middle is inside it at the press move with it by the same delta, in the same undo step (computed, not stored; the nodes' rule, and selecting nothing); a resize keeps them inside as it keeps the nodes, and moves none.
@@ -1183,8 +1188,41 @@ A purely visual box with a color and a title. It moves and copies as one. It liv
   than that may grow but not shrink further, and never jumps. The nodes it holds afterwards are the ones whose middle lies in it, as after a
   move: its `nodes` list is rewritten to them when the drag ends, so a node it grew over joins it. At any zoom, as a move is; a node or a port under the
   pointer wins. A Frame has no resize key: no key moves a Frame either (it is not selectable).
-- Its context menu renames it, colors it and deletes it (the nodes stay); a double-click on the
-  title renames it too.
+- Its context menu switches it, renames it, colors it, adds its switch to a control panel and deletes it (the nodes stay); a
+  double-click on the title renames it too.
+
+#### 5.1.1 The Frame's switch
+
+A switch at the end of a Frame's title turns the stage the Frame boxes off and on. Off, every node in the Frame is **bypassed**
+([3.5](#35-bypass-and-mute)). It edits the nodes' own `mode` and nothing else about a run, so an older Fugue and the CLI run the saved
+file the same.
+
+- **What it holds**: the nodes whose middle is in the Frame now (as a move takes them), so a Frame inside another by rectangle is
+  switched with the outer one; also what it took that no longer lies in it for a reason that is not a move (a node that was collapsed).
+- **The file**: `layout.frames[].bypassed`, the node ids the switch bypassed. An older Fugue keeps the key through its edits and
+  ignores it. Absent: nothing was taken.
+- **Position**: *on* (nothing it holds is bypassed), *off* (something is, and nothing is in Normal), *mixed* (both), or none (it holds no
+  node in Normal or Bypass: the switch is disabled). A muted node is no part of it.
+- **A press**: *on* and *mixed* go off: every node in Normal is bypassed and listed. *Off* goes on: the listed nodes go back to Normal,
+  so a node the person had bypassed or muted stays so (the switch then shows mixed). With nothing listed (all bypassed by hand) every
+  bypassed node goes back, so a press always does something. One undo step.
+- **The list stays true**: an edit that ends with a listed node deleted, or not bypassed (changed by hand), takes it off the list. One
+  bypassed again by hand is the person's.
+- **Into and out of a Frame that is off**, in the same undo step as the edit: a node that moves, is added or is pasted into it, or that
+  an edit of the Frame (move, resize) takes in, is bypassed and listed. A listed node that moves out, or that a resize or move leaves
+  out, goes back to Normal, unless it is in another Frame that was off, which lists it then. A node whose size alone changed goes nowhere.
+- **Delete the Frame**: what it listed goes back to Normal (or to an outer Frame that is off), and its switch leaves the control panels.
+- **Delete a node**: it leaves the list. **Copy, cut, paste, clone**: a Frame copied with its nodes keeps its list, on the new ids. A
+  listed node copied without its Frame is in Normal in the copy (and is taken again if it lands in a Frame that is off).
+- **Make group**: a listed node goes into the group in Normal, since nothing inside would give it back; the instance, if it stands in
+  the Frame that is off, is bypassed and listed. **Ungroup** brings inner Frames out with their lists, and the inner nodes that land in
+  a Frame that is off are taken.
+- **Before a run**: when switching off would leave a node outside with nothing on a strict input, or a Switch asking for a side that is
+  gone, a warning sign beside the switch says which node, on and off alike. It is the check of an app's switch
+  ([4.9](#49-app), `engine/stage_check.h`); a workflow that does not compile is not checked.
+- **Keys**: Ctrl+Shift+B (`frame.switch`) switches the smallest Frame that holds every selected node; the Frame's menu and the Graph's
+  Node menu have the row, and by the keys the node's menu offers the Frame switch under Add to panel.
+- Zoomed out below the readable zoom, and on a Frame narrower than 40u, there is no switch on the title.
 
 ### 5.2 Group
 
@@ -4759,7 +4797,8 @@ and the `?` overlay marks each one.
 | `note.activate` | Follow the selected note's focused link; with none focused, edit the note's text (context `note`) | Return, Enter | added |
 | `control-panel.add` | Add control panel: at the menu's point, else the pointer (4.5.2; context `canvas`) | | added |
 | `control-panel.next`, `control-panel.previous` | The keys to the next or previous control panel, brought into view (the Select menu) | F6, Shift+F6 (the desktop's next and previous pane) | added |
-| `control-panel.add-input` | Add to panel: show a node's input in a control panel (the input row's menu) | | added |
+| `control-panel.add-input` | Add to panel: show a node's input or result, or a Frame's switch, in a control panel (the input row's or Frame's menu) | | added |
+| `frame.switch` | Switch Frame off / on ([5.1.1](#511-the-frames-switch)) | Ctrl+Shift+B | added |
 | `control-panel.rename`, `control-panel.add-section`, `control-panel.rename-section`, `control-panel.delete-section`, `control-panel.delete` | The panel's menu (4.5.2) | | added |
 | `frame.make` | Frame the selection | Ctrl+G | same |
 | `group.make` | Make a group | Ctrl+Shift+E | same |

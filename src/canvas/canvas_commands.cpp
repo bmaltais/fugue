@@ -93,6 +93,18 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         const QString node = commands.target().value("node").toString();
         const QVariantMap value = commands.target().value("value").toMap();
         const QString input = value.value("input").toString(), panel = value.value("panel").toString();
+        // A Frame's switch (5.1): the row names the Frame; no panel: a new one right of the selection or at the menu's point.
+        if (const QString frame = value.value("frame").toString(); !frame.isEmpty()) {
+            if (!panel.isEmpty()) {
+                model->addPanelFrame(panel, value.value("section").toInt(), frame);
+                return;
+            }
+            for (const QVariant &entry : model->frames())
+                if (const QVariantMap rect = entry.toMap(); rect.value("id").toString() == frame)
+                    model->addPanelWithFrame(rect.value("x").toReal() + rect.value("width").toReal() + 6 * model->unit(),
+                                             rect.value("y").toReal(), frame);
+            return;
+        }
         if (panel.isEmpty()) {
             const QRectF rect = model->nodeRect(node);
             model->addPanelWith(rect.right() + 6 * model->unit(), rect.top(), node, input);
@@ -114,6 +126,10 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     });
     commands.setHandler("control-panel.delete", [model, &commands] { model->deletePanel(commands.target().value("panel").toString()); });
     commands.setHandler("frame.make", [model] { model->frameSelection(); });
+    commands.setHandler("frame.switch", [model, &commands] {
+        const QString frame = commands.target().value("frame").toString();
+        model->toggleFrameSwitch(frame.isEmpty() ? model->frameOfSelection() : frame);
+    });
     commands.setHandler("frame.rename", [model, &commands] {
         emit model->frameRenameRequested(commands.target().value("frame").toString());
     });

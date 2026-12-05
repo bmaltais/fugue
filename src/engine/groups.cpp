@@ -223,19 +223,33 @@ void setOrRemove(QJsonObject &object, const QString &key, const QJsonObject &val
         object.insert(key, value);
 }
 
-// Every Frame of the layout loses these nodes from its list.
+// What a Frame's switch took (its `bypassed`, spec 5.1) of `nodes` goes back to Normal: they are leaving the level, and
+// nothing in a group would ever give it back.
+void releaseSwitched(Document &document, const QSet<QString> &nodes) {
+    for (const QJsonValue &value : document.layout.value("frames").toArray())
+        for (const QJsonValue &id : value.toObject().value("bypassed").toArray())
+            if (const QString node = id.toString(); nodes.contains(node) && document.graph.nodes.value(node).mode == NodeMode::Bypass)
+                document.graph.nodes[node].mode = NodeMode::Normal;
+}
+
+// Every Frame of the layout loses these nodes from its lists.
 void leaveFrames(QJsonObject &layout, const QSet<QString> &nodes) {
     if (!layout.contains("frames"))
         return;
     QJsonArray frames;
     for (const QJsonValue &value : layout.value("frames").toArray()) {
         QJsonObject frame = value.toObject();
-        if (frame.contains("nodes")) {
+        for (const QString &key : {QStringLiteral("nodes"), QStringLiteral("bypassed")}) {
+            if (!frame.contains(key))
+                continue;
             QJsonArray kept;
-            for (const QJsonValue &id : frame.value("nodes").toArray())
+            for (const QJsonValue &id : frame.value(key).toArray())
                 if (!nodes.contains(id.toString()))
                     kept.append(id);
-            frame.insert("nodes", kept);
+            if (kept.isEmpty() && key == QLatin1String("bypassed"))
+                frame.remove(key);
+            else
+                frame.insert(key, kept);
         }
         frames.append(frame);
     }
@@ -435,6 +449,7 @@ Result<GroupMade> makeGroup(const Document &document, const QStringList &nodes, 
     if (order.isEmpty())
         return groupError(QStringLiteral("Select the nodes to put in a group first."));
     const QSet<QString> inside(order.begin(), order.end());
+    releaseSwitched(doc, inside);
 
     const QString groupId = uniqueGroupId(doc, registry, QStringLiteral("group"));
     GroupDefinition group;
@@ -762,21 +777,7 @@ Result<Ungrouped> ungroup(const Document &document, const QString &instanceId) {
         }
         return false;
     });
-    // The control panels inside come out as the Frames do, on the inner nodes' new ids.
-    for (const QJsonValue &value : inner.value("panels").toArray()) {
-        std::optional<Panel> panel = Panel::fromJson(value.toObject());
-        if (!panel) { // no id: nothing here can read it, so it comes out as it is
-            QJsonArray panels = layout.value("panels").toArray();
-            panels.append(value);
-            layout.insert("panels", panels);
-            continue;
-        }
-        for (PanelSection &section : panel->sections)
-            for (PanelItem &item : section.items)
-                item.node = ids.value(item.node, item.node);
-        panel->pos += base;
-        appendPanel(layout, *panel);
-    }
+    QHash<QString, QString> renamedFrames; // an inner Frame's id -> its id out here
     const QJsonArray innerFrames = inner.value("frames").toArray();
     if (!innerFrames.isEmpty()) {
         QJsonArray frames = layout.value("frames").toArray();
@@ -796,14 +797,40 @@ Result<Ungrouped> ungroup(const Document &document, const QString &instanceId) {
                 if (ids.contains(id.toString()))
                     members.append(ids.value(id.toString()));
             frame.insert("nodes", members);
-            QString id = frame.value("id").toString();
+            if (frame.contains("bypassed")) {
+                QJsonArray taken;
+                for (const QJsonValue &id : frame.value("bypassed").toArray())
+                    if (ids.contains(id.toString()))
+                        taken.append(ids.value(id.toString()));
+                frame.insert("bypassed", taken);
+            }
+            const QString was = frame.value("id").toString();
+            QString id = was;
             for (int n = 2; id.isEmpty() || frameIds.contains(id); ++n)
                 id = QStringLiteral("f%1").arg(n);
             frameIds.insert(id);
             frame.insert("id", id);
+            renamedFrames.insert(was, id);
             frames.append(frame);
         }
         layout.insert("frames", frames);
+    }
+    // The control panels inside come out as the Frames do, on the inner nodes' new ids.
+    for (const QJsonValue &value : inner.value("panels").toArray()) {
+        std::optional<Panel> panel = Panel::fromJson(value.toObject());
+        if (!panel) { // no id: nothing here can read it, so it comes out as it is
+            QJsonArray panels = layout.value("panels").toArray();
+            panels.append(value);
+            layout.insert("panels", panels);
+            continue;
+        }
+        for (PanelSection &section : panel->sections)
+            for (PanelItem &item : section.items) {
+                item.node = ids.value(item.node, item.node);
+                item.frame = renamedFrames.value(item.frame, item.frame);
+            }
+        panel->pos += base;
+        appendPanel(layout, *panel);
     }
     doc.layout = layout;
     return Ungrouped{doc, added, ids};

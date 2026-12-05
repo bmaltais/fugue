@@ -3634,5 +3634,21 @@
   "This is this computer's default.": "This is this computer's default.",
   "Where AI nodes run on this computer, for every workflow left on Automatic. A workflow's own choice and a node's own setting still win. It is never saved into a workflow.": "Where AI nodes run on this computer, for every workflow left on Automatic. A workflow's own choice and a node's own setting still win. It is never saved into a workflow.",
   "Your default place, “%1”, is not set up here: Automatic is used.": "Your default place, “%1”, is not set up here: Automatic is used.",
-  "“%1” is not set up here: Automatic is used.": "“%1” is not set up here: Automatic is used."
+  "“%1” is not set up here: Automatic is used.": "“%1” is not set up here: Automatic is used.",
+  "Bypass the nodes in this Frame": "Bypass the nodes in this Frame",
+  "Turn the nodes in this Frame back on": "Turn the nodes in this Frame back on",
+  "Some nodes here are bypassed. Press to bypass the rest.": "Some nodes here are bypassed. Press to bypass the rest.",
+  "There is no node here to switch off": "There is no node here to switch off",
+  "Switch of Frame %1": "Switch of Frame %1",
+  "While this Frame is off: %1": "While this Frame is off: %1",
+  "If this Frame is switched off: %1": "If this Frame is switched off: %1",
+  "Frame switch": "Frame switch",
+  "Frame, some bypassed": "Frame, some bypassed",
+  "The Frame is gone.": "The Frame is gone.",
+  "Go to the Frame": "Go to the Frame",
+  "Turn Frame on": "Turn Frame on",
+  "Turn Frame off": "Turn Frame off",
+  "Switch the Frame off or on: bypass its nodes, or give them back": "Switch the Frame off or on: bypass its nodes, or give them back",
+  "Switch Frame off": "Switch Frame off",
+  "Switch Frame on": "Switch Frame on"
 }

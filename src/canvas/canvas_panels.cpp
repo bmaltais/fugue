@@ -47,7 +47,8 @@ QVariantList CanvasModel::panels() const {
         for (const PanelSection &section : panel->sections) {
             QVariantList items;
             for (const PanelItem &item : section.items)
-                items.append(QVariantMap{{"node", item.node},
+                items.append(QVariantMap{{"frame", item.frame},
+                                         {"node", item.node},
                                          {"type", item.type},
                                          {"input", item.input.value_or(QString())},
                                          {"status", panelItemStatusName(panelItemStatus(item))}});
@@ -64,6 +65,8 @@ QVariantList CanvasModel::panels() const {
 }
 
 PanelItemStatus CanvasModel::panelItemStatus(const PanelItem &item) const {
+    if (!item.frame.isEmpty())
+        return frameRect(item.frame) ? PanelItemStatus::Ok : PanelItemStatus::FrameMissing;
     if (rowOf(item.node) < 0)
         return PanelItemStatus::NodeMissing;
     if (m_document.graph.nodes.value(item.node).type != item.type)
@@ -191,10 +194,20 @@ bool CanvasModel::addPanelItem(const QString &panel, int section, const QString 
     added.type = m_document.graph.nodes.value(node).type;
     if (!input.isEmpty())
         added.input = input;
+    return appendPanelItem(panel, section, added);
+}
+
+bool CanvasModel::addPanelFrame(const QString &panel, int section, const QString &frame) {
+    PanelItem added;
+    added.frame = frame;
+    return appendPanelItem(panel, section, added);
+}
+
+bool CanvasModel::appendPanelItem(const QString &panel, int section, const PanelItem &added) {
     if (panelItemStatus(added) != PanelItemStatus::Ok)
         return false;
     return commitPanel(panel, tr("Add to Panel"), [&](Panel &edited) {
-        const auto same = [&](const PanelItem &item) { return item.node == added.node && item.input == added.input; };
+        const auto same = [&](const PanelItem &item) { return item.frame == added.frame && item.node == added.node && item.input == added.input; };
         const bool there = std::any_of(edited.sections.cbegin(), edited.sections.cend(), [&](const PanelSection &each) {
             return std::any_of(each.items.cbegin(), each.items.cend(), same);
         });
@@ -269,6 +282,16 @@ QString CanvasModel::addPanelWith(qreal x, qreal y, const QString &node, const Q
     beginEdit();
     const QString id = addPanel(x, y);
     addPanelItem(id, 0, node, input);
+    endEdit(tr("Add to Panel"));
+    return id;
+}
+
+QString CanvasModel::addPanelWithFrame(qreal x, qreal y, const QString &frame) {
+    if (!frameRect(frame))
+        return {};
+    beginEdit();
+    const QString id = addPanel(x, y);
+    addPanelFrame(id, 0, frame);
     endEdit(tr("Add to Panel"));
     return id;
 }

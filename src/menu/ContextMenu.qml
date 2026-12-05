@@ -91,15 +91,16 @@ Item {
     // A title in a menu row: a typed "&" is not an access key mark.
     function plain(title) { return title.replace(/&/g, "&&") }
     function sectionName(section, i) { return section.title !== "" ? plain(section.title) : qsTr("Section %1").arg(i + 1) }
-    // The "Add to panel" rows of one input of a node, or of its result (`input` empty): each panel (each of its sections, when
-    // it has more than one), then a new one. A panel that already shows it has its rows off.
-    function panelRows(node, input) {
-        const base = App.commands.menu("control-panel-input", {node: node})[0]
+    // The "Add to panel" rows of one input of a node, of its result (`input` empty), or of a Frame's switch (`frame`): each
+    // panel (each of its sections, when it has more than one), then a new one. A panel that already shows it has its rows off.
+    function panelRows(node, input, frame = "") {
+        const base = App.commands.menu("control-panel-input", frame !== "" ? {frame: frame} : {node: node})[0]
         const row = (label, panel, section, enabled) =>
-            Object.assign({}, base, {label: label, value: {input: input, panel: panel, section: section}, enabled: enabled})
+            Object.assign({}, base, {label: label, value: {input: input, frame: frame, panel: panel, section: section}, enabled: enabled})
         const rows = []
         for (const p of App.canvasModel.panels) {
-            const there = p.sections.some(s => s.items.some(i => i.node === node && i.input === input))
+            const there = p.sections.some(s => s.items.some(i => frame !== "" ? i.frame === frame
+                                                                              : i.frame === "" && i.node === node && i.input === input))
             const title = p.title !== "" ? plain(p.title) : qsTr("Panel")
             if (p.sections.length === 1)
                 rows.push(row(title, p.id, 0, !there))
@@ -123,6 +124,13 @@ Item {
             if (rows.length > 0)
                 rows.unshift({separator: true})
             rows.unshift({title: qsTr("Result"), items: panelRows(node, "")})
+        }
+        // By the keys, the switch of the Frame the selection is in: a Frame takes no keys of its own.
+        const frame = byKey ? App.canvasModel.frameOfSelection() : ""
+        if (frame !== "") {
+            if (rows.length > 0)
+                rows.push({separator: true})
+            rows.push({title: qsTr("Frame switch"), items: panelRows("", "", frame)})
         }
         const at = items.findIndex(row => row.command === "frame.make")
         if (rows.length === 0 || at < 0)
@@ -186,6 +194,11 @@ Item {
             const under = byKey ? ({}) : App.canvasModel.inputRowAt(w.x, w.y)
             const onResult = !byKey && App.canvasModel.resultSlotAt(target.node, w.x, w.y) && App.canvasModel.canShowResult(target.node)
             items = withAddToPanel(items, target.node, under.input ?? "", onResult, byKey)
+        }
+        if (kind === "frame") {
+            const at = items.findIndex(row => row.command === "frame.delete")
+            if (at >= 0)
+                items = items.slice(0, at).concat([{title: qsTr("Add to panel"), items: panelRows("", "", target.frame)}], items.slice(at))
         }
         menu.items = items
         const p = canvas.mapToItem(root, px, py)

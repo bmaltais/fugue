@@ -16,8 +16,10 @@
 
 namespace fugue {
 
-// With no `input`, the item shows the node's result; with one, it mirrors that input of the node.
+// With no `input`, the item shows the node's result; with one, it mirrors that input of the node. With a `frame` it is that
+// Frame's switch (5.1) and names no node.
 struct PanelItem {
+    QString frame;
     QString node;
     QString type; // the node's type id when the item was added
     std::optional<QString> input;
@@ -48,8 +50,8 @@ struct Panel {
     // Nothing for an entry with no id: no command could name it, so it is neither shown nor touched.
     static std::optional<Panel> fromJson(const QJsonObject &json);
     QJsonObject toJson() const;
-    // It has an item, and every item names a node of `nodes`: a copy of those nodes takes the panel with it.
-    bool showsOnly(const QSet<QString> &nodes) const;
+    // It has an item, and every item names a node of `nodes` or a Frame of `frames`: a copy of those takes the panel with it.
+    bool showsOnly(const QSet<QString> &nodes, const QSet<QString> &frames = {}) const;
 };
 
 // Adds `panel` to the layout, under its id when it has one no panel there has, else under the first free p1, p2...; the id it got.
@@ -59,10 +61,13 @@ void editPanelItems(QJsonObject &layout, const std::function<bool(PanelItem &)> 
 // The items on nodes of a type in `renamed` (old id -> new) take the new type id, as the nodes did.
 void retypePanelItems(QJsonObject &layout, const QHash<QString, QString> &renamed);
 
-// What an item resolves to in the graph as it is now. A broken item is shown as broken and kept.
-enum class PanelItemStatus { Ok, NodeMissing, TypeDiffers, InputMissing };
+// Takes the switches of the Frame `frame` off every panel (a deleted Frame: its id is free for the next one).
+void removeFramePanelItems(QJsonObject &layout, const QString &frame);
 
-// "ok", "node_missing", "type_differs", "input_missing".
+// What an item resolves to in the graph as it is now. A broken item is shown as broken and kept.
+enum class PanelItemStatus { Ok, NodeMissing, TypeDiffers, InputMissing, FrameMissing };
+
+// "ok", "node_missing", "type_differs", "input_missing", "frame_missing".
 QString panelItemStatusName(PanelItemStatus status);
 
 } // namespace fugue

@@ -195,6 +195,8 @@ QList<Row> menuRows() {
          QT_TRANSLATE_NOOP("Command", "Delete section"), {}, "canvas", "added"},
         {"control-panel.delete", QT_TRANSLATE_NOOP("Command", "Delete the control panel (its nodes stay)"),
          QT_TRANSLATE_NOOP("Command", "Delete panel"), {}, "canvas", "added"},
+        {"frame.switch", QT_TRANSLATE_NOOP("Command", "Switch the Frame off or on: bypass its nodes, or give them back"),
+         QT_TRANSLATE_NOOP("Command", "Switch Frame off"), {"Ctrl+Shift+B"}, "canvas", "added"},
         {"frame.rename", QT_TRANSLATE_NOOP("Command", "Rename the Frame"), QT_TRANSLATE_NOOP("Command", "Rename Frame…"), {}, "canvas", "same"},
         {"frame.delete", QT_TRANSLATE_NOOP("Command", "Delete the Frame (its nodes stay)"),
          QT_TRANSLATE_NOOP("Command", "Delete Frame"), {}, "canvas", "same"},
@@ -415,6 +417,15 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
         return ids.size() == 1 && !model->updateAvailable(ids.first()).isEmpty();
     });
     const auto onFrame = [&registry] { return !registry.target().value("frame").toString().isEmpty(); };
+    // The Frame the switch acts on: the menu's, else the smallest one holding the selection (the keys).
+    const auto switched = [model, &registry] {
+        const QString frame = registry.target().value("frame").toString();
+        return model->frameSwitch(frame.isEmpty() ? model->frameOfSelection() : frame);
+    };
+    registry.setEnabledWhen("frame.switch", [switched] { return switched().value("state", "none").toString() != QLatin1String("none"); });
+    registry.setLabelWhen("frame.switch", [switched] {
+        return switched().value("state").toString() == QLatin1String("off") ? QString::fromUtf8(QT_TRANSLATE_NOOP("Command", "Switch Frame on")) : QString();
+    });
     registry.setEnabledWhen("frame.rename", onFrame);
     registry.setEnabledWhen("frame.delete", onFrame);
     // The panel a menu was opened on, as panels() reports it.
@@ -428,7 +439,9 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
     for (const char *id : {"control-panel.rename", "control-panel.add-section", "control-panel.rename-section", "control-panel.delete"})
         registry.setEnabledWhen(QString::fromLatin1(id), [targetPanel] { return !targetPanel().isEmpty(); });
     registry.setEnabledWhen("control-panel.delete-section", [targetPanel] { return targetPanel().value("sections").toList().size() > 1; });
-    registry.setEnabledWhen("control-panel.add-input", [&registry] { return !registry.target().value("node").toString().isEmpty(); });
+    registry.setEnabledWhen("control-panel.add-input", [&registry] {
+        return !registry.target().value("node").toString().isEmpty() || !registry.target().value("frame").toString().isEmpty();
+    });
     for (const char *id : {"control-panel.next", "control-panel.previous"})
         registry.setEnabledWhen(QString::fromLatin1(id), [model] { return !model->panels().isEmpty(); });
     registry.setEnabledWhen("group.ungroup", [model] {

@@ -501,5 +501,6 @@ void CanvasModel::deleteFrame(const QString &frameId) {
         document.layout.remove("frames");
     else
         document.layout.insert("frames", frames);
+    removeFramePanelItems(document.layout, frameId); // what its switch bypassed goes back at the end of the edit
     commit(document, tr("Delete Frame"));
 }

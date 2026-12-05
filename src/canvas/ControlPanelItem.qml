@@ -7,7 +7,8 @@ import "widgets"
 // One item of a control panel (ControlPanel.qml): "node · input" with the jump to its node and the way off the panel, and under it
 // the node's own widget for that input (widgets/InputWidget.qml), live: a value set here is the node's, and a linked input reads
 // where its value comes from, as on the card. A toggle's switch sits on the label's line. A result item shows what the node
-// card shows (ControlPanelResult.qml). A broken item says what is gone.
+// card shows (ControlPanelResult.qml). A Frame's item is its switch (FrameSwitch.qml, 5.1) under the Frame's title, with the
+// check's warning below it. A broken item says what is gone.
 Item {
     id: root
 
@@ -17,14 +18,18 @@ Item {
     required property int values     // the canvas's: bumps when a node's data changes
     required property int section
     required property int row
-    required property var item      // {node, type, input, status}, see CanvasModel::panels
+    required property var item      // {frame, node, type, input, status}, see CanvasModel::panels
     readonly property CanvasLook look: canvasView.look
     readonly property var model: canvasView.model
     readonly property real u: look.unit
     readonly property bool full: canvasView.tier === 0
-    readonly property bool isResult: item.input === ""
+    readonly property bool isFrame: (item.frame ?? "") !== ""
+    readonly property bool isResult: !isFrame && item.input === ""
     readonly property bool ok: item.status === "ok"
-    readonly property bool live: ok && !isResult
+    readonly property bool live: ok && !isResult && !isFrame
+    // A Frame's switch as the canvas has it; its warning's words, empty for none.
+    readonly property var frameInfo: isFrame && ok ? canvasView.switches[item.frame] : undefined
+    readonly property bool frameToggle: isFrame && ok
     // A result item's data, read again when the graph or a node's data changes, as the rest.
     readonly property var preview: {
         const changes = [model.widgets.graphRevision, values]
@@ -50,7 +55,7 @@ Item {
     readonly property var read: {
         const changes = [model.widgets.graphRevision, values]
         return {
-            title: item.status === "node_missing" ? item.node : model.nodeTitle(item.node),
+            title: isFrame ? "" : item.status === "node_missing" ? item.node : model.nodeTitle(item.node),
             port: live ? model.inputPort(item.node, item.input) : ({})
         }
     }
@@ -64,20 +69,23 @@ Item {
     }
 
     readonly property bool hasPort: port.name !== undefined
-    readonly property bool toggle: live && hasPort && port.widgetType === "toggle" && !port.wired && port.setOnGroup !== true
+    readonly property bool toggle: frameToggle || (live && hasPort && port.widgetType === "toggle" && !port.wired && port.setOnGroup !== true)
     readonly property bool tall: live && hasPort && port.widgetType === "multiline" && !port.wired
     // What InputWidget makes its parts from once: the widget is made again when one of these changes.
     readonly property string face: hasPort ? [item.node, item.input, port.widgetType, port.wired, port.setOnGroup === true].join("|") : ""
     readonly property real line: 6 * u
     readonly property string inputName: isResult ? qsTr("Result") : hasPort ? port.label : item.input
-    readonly property string problem: item.status === "node_missing" ? qsTr("The node is gone.")
+    readonly property string frameName: frameInfo?.title || qsTr("Frame")
+    readonly property string frameWarning: (frameSwitch.item as FrameSwitch)?.warning ?? ""
+    readonly property string problem: item.status === "frame_missing" ? qsTr("The Frame is gone.")
+                                    : item.status === "node_missing" ? qsTr("The node is gone.")
                                     : item.status === "type_differs" ? qsTr("The node is of another type now.")
                                     : item.status === "input_missing" ? qsTr("The node has no input “%1” any more.").arg(item.input)
                                     : ""
 
     // The widget's focus stop, null when there is nothing to set; a result's is there whatever it holds, so the keys stay on it
     // through a run.
-    readonly property Item control: full && (preview !== null || (live && hasPort && !port.wired && port.setOnGroup !== true)) ? stop : null
+    readonly property Item control: full && (preview !== null || frameToggle || (live && hasPort && !port.wired && port.setOnGroup !== true)) ? stop : null
     // Opens what a double click on the node's card would; `from` has the keys again after.
     function openResult(from) {
         if (opens)
@@ -90,8 +98,8 @@ Item {
         return control === null ? buttons : toggle ? [control].concat(buttons) : buttons.concat([control])
     }
 
-    objectName: "controlPanelItem-" + item.node + "-" + (isResult ? "result" : item.input)
-    height: line + (toggle ? 0 : slot.height)
+    objectName: "controlPanelItem-" + (isFrame ? "frame-" + item.frame : item.node + "-" + (isResult ? "result" : item.input))
+    height: line + (toggle ? 0 : slot.height) + (warningText.visible ? warningText.implicitHeight + u : 0)
 
     HoverHandler { id: hover }
     // The jump and the remove show for the pointer or the keys over the item; a broken item always offers them.
@@ -104,7 +112,8 @@ Item {
         height: root.line
         verticalAlignment: Text.AlignVCenter
         horizontalAlignment: Text.AlignLeft
-        text: qsTr("%1 · %2").arg(root.read.title).arg(root.inputName)
+        text: root.isFrame ? qsTr("%1 · %2").arg(root.frameName).arg(root.frameInfo?.state === "mixed" ? qsTr("Frame, some bypassed") : qsTr("Frame"))
+                           : qsTr("%1 · %2").arg(root.read.title).arg(root.inputName)
         elide: Text.ElideRight
         textFormat: Text.PlainText
         color: root.look.label
@@ -134,19 +143,22 @@ Item {
         id: jumpButton
         objectName: "controlPanelJump"
         activeFocusOnTab: false
-        visible: root.full && root.item.status !== "node_missing"
+        visible: root.full && root.item.status !== "node_missing" && root.item.status !== "frame_missing"
         opacity: root.aimed ? 1 : 0
         // The remove is apart from it, twice the gap of the rest (docs/ui-ergonomics.md, Destructive).
         x: root.width - 2 * root.line - 2 * root.u
         width: root.line
         look: root.look
         glyph: "corner-down-right"
-        tip: qsTr("Go to the node")
+        tip: root.isFrame ? qsTr("Go to the Frame") : qsTr("Go to the node")
         compact: true
         flat: true
         onTapped: {
             root.panelRoot.leave()
-            root.model.reveal(root.item.node)
+            if (root.isFrame)
+                root.model.revealFrame(root.item.frame)
+            else
+                root.model.reveal(root.item.node)
         }
     }
     ViewButton {
@@ -170,7 +182,7 @@ Item {
         // A toggle's switch at the end of the label's line, before the two buttons; anything else across the line under it.
         x: root.toggle ? root.width - 2 * root.line - 4 * root.u - width : 0
         y: root.toggle ? 0 : root.line
-        width: root.toggle ? 32 : root.width
+        width: root.frameToggle ? 11 * root.u : root.toggle ? 32 : root.width
         height: root.toggle ? root.line : root.tall ? 19 * root.u : root.problem !== "" ? Math.max(root.line, problemText.implicitHeight + 2 * root.u)
               : result.item ? (result.item as ControlPanelResult).implicitHeight : root.line
         z: root.widget()?.editingText ? 1 : 0
@@ -192,6 +204,20 @@ Item {
                         root.panelRoot.openMenu(-1, from, x, y, false)
                 }
                 onActivated: root.openResult(null)
+            }
+        }
+        Loader {
+            id: frameSwitch
+            active: root.frameToggle
+            y: Math.round((slot.height - height) / 2)
+            sourceComponent: FrameSwitch {
+                objectName: "controlPanelFrameSwitch"
+                activeFocusOnTab: false
+                visible: root.full
+                look: root.look
+                model: root.model
+                frame: root.item.frame
+                info: root.frameInfo
             }
         }
         Repeater {
@@ -254,6 +280,19 @@ Item {
             Keys.onPressed: event => {
                 if (!root.panelRoot.takes(event))
                     return
+                if (root.frameToggle && activeFocus) {
+                    // Enter or Space presses the switch; Left and Down turn the Frame off, Right and Up on.
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)
+                        root.model.toggleFrameSwitch(root.item.frame)
+                    else if (event.key === Qt.Key_Right || event.key === Qt.Key_Up)
+                        root.model.setFrameSwitch(root.item.frame, true)
+                    else if (event.key === Qt.Key_Left || event.key === Qt.Key_Down)
+                        root.model.setFrameSwitch(root.item.frame, false)
+                    else
+                        return
+                    event.accepted = true
+                    return
+                }
                 if (root.preview !== null && activeFocus) {
                     event.accepted = resultKey(event.key)
                     return
@@ -325,12 +364,27 @@ Item {
             }
         }
     }
+    // What the compile check says of switching the Frame off (4.5.2).
+    Text {
+        id: warningText
+        objectName: "controlPanelFrameWarning"
+        visible: root.full && root.frameWarning !== ""
+        y: root.line
+        width: root.width
+        horizontalAlignment: Text.AlignLeft
+        wrapMode: Text.Wrap
+        text: root.frameWarning
+        textFormat: Text.PlainText
+        color: root.look.error
+        font.pixelSize: root.look.captionSize
+    }
     // Far out: a bar where the control is; a picture stays, as on a card.
     Rectangle {
         visible: !root.full && !root.picture
-        y: root.line
+        // A switch sits on the label's line, so its item is no taller than that: the bar stays inside it.
+        y: root.toggle ? root.u : root.line
         width: root.width
-        height: Math.max(root.line, root.height - root.line)
+        height: root.toggle ? root.height - 2 * root.u : Math.max(root.line, root.height - root.line)
         radius: root.look.smallCorner
         color: root.look.hairlineStrong
     }

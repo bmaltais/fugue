@@ -296,6 +296,7 @@ class CanvasModel : public QObject {
     Q_PROPERTY(QAbstractItemModel *lensNodes READ lensNodes CONSTANT)
     Q_PROPERTY(LinkList *links READ links CONSTANT)
     Q_PROPERTY(QVariantList frames READ frames NOTIFY framesChanged)
+    Q_PROPERTY(QVariantMap frameSwitches READ frameSwitches NOTIFY frameSwitchesChanged)
     // Control panels ({id, title, color, x, y, sections: [{title, color, items: [{node, type, input, status}]}]}), see panels().
     Q_PROPERTY(QVariantList panels READ panels NOTIFY panelsChanged)
     // Comments ({id, text, x, y, width}) and reroute points ({x, y, color}) from the layout.
@@ -476,6 +477,20 @@ public:
     Q_INVOKABLE QVariantMap frameEdgeAt(qreal x, qreal y, qreal band) const;
     // The topmost Frame whose rectangle, grown by half the `band`, holds the point: the one that shows its resize marks.
     Q_INVOKABLE QString frameUnder(qreal x, qreal y, qreal band) const;
+    // A Frame's switch (5.1, canvas/canvas_frame_switch.cpp): {state, title, warning}. `state` is "on", "off", "mixed" or
+    // "none" (nothing in it to switch); `warning` is the compile check's words when switching off would starve a node outside.
+    Q_INVOKABLE QVariantMap frameSwitch(const QString &frame) const;
+    // The same for every Frame of the level, by id, for the window.
+    QVariantMap frameSwitches() const;
+    // Off bypasses the nodes in the Frame that run; on gives back the ones it took, or, when it took none of those that are
+    // bypassed, all of them. One undo step. False when there is nothing to change.
+    Q_INVOKABLE bool setFrameSwitch(const QString &frame, bool on);
+    // On when off, else off.
+    Q_INVOKABLE bool toggleFrameSwitch(const QString &frame);
+    // The smallest Frame holding every selected node, empty when none: what the keys switch.
+    Q_INVOKABLE QString frameOfSelection() const;
+    // Selects the nodes in the Frame and brings it to the middle of the view.
+    Q_INVOKABLE void revealFrame(const QString &frame);
     Q_INVOKABLE void beginFrameResize(const QString &frame, const QString &edge);
     Q_INVOKABLE void renameFrame(const QString &frame, const QString &title);
     Q_INVOKABLE void deleteFrame(const QString &frame);
@@ -500,6 +515,9 @@ public:
     Q_INVOKABLE void removePanelItem(const QString &panel, int section, int item);
     // A new panel holding that input of the node, in one undo step; its id, empty when the node has no such input.
     Q_INVOKABLE QString addPanelWith(qreal x, qreal y, const QString &node, const QString &input);
+    // The same for a Frame's switch.
+    Q_INVOKABLE bool addPanelFrame(const QString &panel, int section, const QString &frame);
+    Q_INVOKABLE QString addPanelWithFrame(qreal x, qreal y, const QString &frame);
     // The node's inputs a panel can mirror, those with a control on its card: {input, label}.
     Q_INVOKABLE QVariantList panelInputs(const QString &node) const;
 
@@ -1167,6 +1185,7 @@ signals:
     // nodes, packs to trust) are asked of it (Workflows).
     void pasted(const fugue::Document &document);
     void framesChanged();
+    void frameSwitchesChanged(); // once per turn of the event loop, however many changes there were
     // The panels changed, or what one of their items resolves to did.
     void panelsChanged();
     // What the panel commands ask of the view: a new panel at the menu's point (`target` {x, y}) or where the view says, a title
@@ -1599,6 +1618,26 @@ private:
     QHash<QString, QString> m_cropSeen; // a Crop (of the top level) -> the picture a run showed it last, for one with no recorded source
     int m_editDepth = 0;
     Snapshot m_editBefore;
+    // The Frames as an edit found them, to tell at its end what went into or out of one (canvas_frame_switch.cpp).
+    struct FrameHeld {
+        QRectF rect;
+        QSet<QString> members;  // the nodes whose middle was in it
+        QSet<QString> bypassed; // what its switch had taken
+        bool off = false;
+    };
+    struct FramesBefore {
+        QStringList scope;
+        QHash<QString, FrameHeld> frames;
+        QHash<QString, QPointF> nodes; // where each was
+    };
+    FramesBefore m_framesBefore;
+    FramesBefore captureFrames() const;
+    bool settleFrames(); // true when it changed the document
+    std::optional<QRectF> frameRect(const QString &frame) const;
+    QSet<QString> nodesMiddleIn(const QRectF &area) const;
+    bool appendPanelItem(const QString &panel, int section, const fugue::PanelItem &item);
+    bool m_switchesDue = false;
+    void switchesDue();
     std::optional<QPointF> m_pointer;
     bool m_linksHidden = false;
     bool m_showTagged = false;

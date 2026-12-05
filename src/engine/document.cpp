@@ -499,6 +499,7 @@ public:
                 field(f, at, "rect", [](const QJsonValue &v) { return isNumbers(v, 4); },
                       "four numbers [x, y, width, height]");
                 field(f, at, "nodes", isStrings, "a list of node ids");
+                field(f, at, "bypassed", isStrings, "a list of node ids");
             }
         }
         if (o.contains("links") && object(o.value("links"), path + ".links")) {
@@ -556,7 +557,7 @@ public:
                     field(section, in, "title", isString, "a string");
                     field(section, in, "color", isString, color);
                     each(section, in, "items", [&](const QJsonObject &item, const QString &where) {
-                        for (const char *key : {"node", "type", "input"})
+                        for (const char *key : {"frame", "node", "type", "input"})
                             field(item, where, key, isString, "a string");
                     });
                 });
