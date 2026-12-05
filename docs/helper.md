@@ -124,6 +124,8 @@ deleted; with every CA bundle removed the fetch fails with the message above.
 
 `image.reconstruct` (VGGT, [helper/README.md](../helper/README.md#reconstruct-imagereconstruct-vggt)) runs through ONNX Runtime, which the
 helper opens at run time (`FUGUE_ONNXRUNTIME`, then beside the binary, then `lib/`, then the system's). Where each target gets it:
+`image.object3d` (TripoSplat, [helper/README.md](../helper/README.md#object-to-3d-imageobject3d-triposplat)) uses the same library, only
+where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cuda` and the RunPod image.
 
 | Target | Build (headers) | Run time |
 |---|---|---|

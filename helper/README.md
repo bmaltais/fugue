@@ -121,6 +121,21 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
   the CUDA 12 build of 1.26.0 on NVIDIA's cuDNN runtime image, so a pod runs it on its card. 1.26 is the oldest library any target
   loads (the last CUDA 12 build on NuGet); a newer one (Arch's 1.29, pip's 1.32) loads too.
 
+## Object to 3D (`image.object3d`, TripoSplat)
+
+A cut-out of one object (a PNG with alpha) to a Gaussian splat PLY with the predicted camera in its header (spec 8.1 and 14.7),
+through the same ONNX Runtime as reconstruct, CUDA only (listed in `describe` where the library has its CUDA provider; the portable
+tarballs' CPU library has none). The request: `{"op": "object3d", "image": IN, "output": OUT, "context": {"dinov3_path",
+"vae_path", "flow_path", "octree_path", "gs_path"}, "params": {"seed", "steps", "guidance", "gaussians"}}`; the capability over
+`--serve` is `image.object3d`, its output `splat.ply`. No background removal. One session at a time.
+
+- `src/object3d.h` holds the parts with no ONNX Runtime (the preprocessing to Pillow's bytes, the seeded draws, the sampler,
+  the octree, the splat's frame and camera, the `.onnx` checks); `test/object3d_test.cpp` tests them (`cmake --build
+  build-helper-<backend> --target fugue-helper-object3d-test && ctest --test-dir build-helper-<backend> -R object3d`; CI runs it).
+- `src/pil_resize.h` (Pillow's resampler) and `src/onnx_file.h` (the graph read from the protobuf) are shared with reconstruct.
+- The splat is written by the app's `src/engine/splat_file.cpp`, compiled into the helper.
+- Not done here: the framing refit and pose search against the matte, the catalog entries and the node (#952).
+
 ## The seam
 
 Since upstream's Diffusion Graph Language (6cd0ef1) a generation is a DGL program: C++ renders one from

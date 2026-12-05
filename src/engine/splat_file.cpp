@@ -187,11 +187,19 @@ Cloud read(const std::string &path, std::string *error) {
     }
 }
 
-bool write(const std::string &path, const Cloud &cloud, std::string *error) {
+bool write(const std::string &path, const Cloud &cloud, std::string *error, const std::vector<std::string> &comments) {
     const std::size_t count = cloud.count();
     if (!cloud.whole() || count > kMaxSplats)
         return fail(error, "The splat to write is not whole.");
-    std::string head = "ply\nformat binary_little_endian 1.0\nelement vertex " + std::to_string(count) + "\n";
+    std::string head = "ply\nformat binary_little_endian 1.0\n";
+    for (const std::string &comment : comments) {
+        if (comment.size() >= 16384 || comment.find_first_of("\r\n") != std::string::npos)
+            return fail(error, "A comment of the splat to write is not one short line.");
+        head += "comment " + comment + "\n";
+    }
+    if (head.size() > 60000)
+        return fail(error, "The comments of the splat to write are too long.");
+    head += "element vertex " + std::to_string(count) + "\n";
     for (int p = 0; p < kRead; ++p) {
         head += "property float " + std::string(kNames[p]) + "\n";
         if (p == 2)
