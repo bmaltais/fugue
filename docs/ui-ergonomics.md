@@ -2856,6 +2856,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **Not in the App view or the CLI** (high): an app has its own switches (spec 4.9); the file's modes are all a run needs.
 - Rules met: Floor (the kit switch's 11u by 7u press area), Primary (one control), Keyboard (command, menus, Tab in a panel), Learned place (the panel's toggle line), Right to left (the title's right end, as the canvas is not mirrored; panel items as every panel item).
 
+### 2026-12-05 Where a prompt skill comes from (#945; owner request, the details decided by the agent)
+- New: the skill chooser's rows stand under headings in the lookup order (**This workflow**, **Your skills**, **Default project**, **Built in**); a name appears once, where a run takes it from. When the chosen skill is not the workflow's own, a last row, **Copy to this workflow**, copies it beside the file; unsaved, it is off and says to save first. The App view's choice says the place after the name.
+- Why: headings keep the names short and the rows scannable (Gestalt, one group per place) and say the origin without a tag on every row. The copy is in the menu where the skill is chosen, last and apart from the choices, so no row moves under the pointer. Convention: Blender's asset libraries group by library, and its linked data offers Make Local.
+- Rule: Learned place (the chooser and its rows stay; the action is at the end). Keyboard (the menu's arrows and Enter). Floor (the menu's rows).
+- One-up over ComfyUI, whose prompt enhancers hold their instructions inside the node or template: one list across workflows, an origin per entry, and an export that carries what it uses.
+
 ### 2026-12-05 A Frame shows that it resizes (owner request; the details decided by the agent)
 
 - Control: the Frame on the canvas (`src/canvas/FugueCanvas.qml`, `ResizeMark.qml`).
@@ -2882,10 +2888,10 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 
 ### 2026-12-03 The Prompt Skill node's skill chooser (the agent decided; each to confirm)
 
-- Control: a `skill` text input is a chooser on the node (`src/canvas/widgets/InputWidget.qml`, the choice widget's look and menu) and a choice field in the App view. Its rows are the skills of the workflow's own `skills/` folder (spec 14.2), each with its description under its name.
+- Control: a `skill` text input is a chooser on the node (`src/canvas/widgets/InputWidget.qml`, the choice widget's look and menu) and a choice field in the App view. Its rows are the skills the workflow can use (spec 14.2), each with its description under its name; see 2026-12-05 for where they come from.
 - Decisions:
   - **The choice widget again, not a new control** (high): same chevron, same menu, same keys.
-  - **No folder picker** (medium-high): a skill is only ever read from the template's or the workflow's own `skills/` folder (spec 14.2), so there is nowhere else to pick from.
+  - **No folder picker** (medium-high): a skill is only ever read from the places of spec 14.2, so there is nowhere else to pick from.
   - **With none, one dimmed row "No skills" says where to put them** (medium).
   - **The finished prompt is edited with the nodes Fugue has** (medium): Prompt Skill, a Text node and If/Else before a Pause. The App view shows the prompt in full as a result to copy, and "Use my edited prompt" takes the typed one. An editable Pause is the follow-up if copying proves clumsy.
 - Checked in a hidden session (dark and light): the node's chooser and its menu, the App view's Skill field, a run stopping at the Pause with the prompt shown. Not checked by a person.

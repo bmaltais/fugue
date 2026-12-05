@@ -87,7 +87,7 @@ QVariantList ProjectModel::inheritChoices() const {
          {tr("Packs"), tr("The Default project's node packs, with the trust you gave them, read-only. A pack still runs from the Default's folder.")}},
         {QStringLiteral("templates"), {tr("Templates"), tr("The templates you saved in the Default project, read-only.")}},
         {QStringLiteral("prompts"),
-         {tr("Prompts"), tr("The Default project's prompt templates. They can hold text of other clients, so this is off unless you choose it.")}},
+         {tr("Prompts"), tr("The Default project's prompt templates, wildcards and prompt skills. They can hold text of other clients, so this is off unless you choose it.")}},
         {QStringLiteral("preferences"),
          {tr("Preferences"), tr("Graph navigation, language, corner radius, hover magnifier, new seeds, embedded workflow, reopening tabs and your keys.")}},
     };

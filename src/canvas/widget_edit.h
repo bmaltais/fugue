@@ -319,6 +319,8 @@ public:
     Q_INVOKABLE QVariantList canvases();
     // The rows of a `skill` input's menu (engine/skills.h): {text, value, checked, note}.
     Q_INVOKABLE QVariantList skills(const QString &node, const QString &input) const;
+    // Copies the chosen person's or built-in skill into the saved workflow's skills folder; the error, or empty.
+    Q_INVOKABLE QString copySkill(const QString &node, const QString &input);
 
     // --- the style picker (spec 6.2 `style`, engine/prompt_styles.h) ---
     // The rows of a `style` input's menu, the library read again: what could not be loaded first, then each category as a heading

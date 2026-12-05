@@ -873,6 +873,27 @@ private slots:
         QCOMPARE(asked(), 2);
     }
 
+    // The result is keyed by what the skill holds, not by where it is: a copy of a built-in one runs from the cache.
+    void aCopyOfABuiltInSkillKeepsTheResultUntilItChanges() {
+        FakeMachine machine("A red fox.");
+        const auto node = [](const QString &type, const QJsonObject &inputs) {
+            return QJsonObject{{"type", type}, {"version", "1.0.0"}, {"inputs", inputs}};
+        };
+        const QJsonObject nodes{{"write", node(kSkill, {{"skill", "h3-image-new-picture"}, {"description", "fox"}})},
+                                {"preview", node("fugue/preview", {{"value", QJsonObject{{"from", "write.text"}}}})}};
+        writeFile(machine.file("flow.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}));
+        const QStringList run{"run", machine.file("flow.fugue"), "--wait", "--json"};
+        const auto asked = [&machine] { return machine.server.requestsTo("POST", "/v1/chat/completions").size(); };
+
+        QCOMPARE(machine.fugue(run), 0);
+        QVERIFY(copySkillHere(machine.file(""), "h3-image-new-picture").isEmpty());
+        QCOMPARE(machine.fugue(run), 0);
+        QCOMPARE(asked(), 1);
+        writeFile(machine.file("skills/h3-image-new-picture/SKILL.md"), "---\nname: n\ndescription: d\n---\nShorter.");
+        QCOMPARE(machine.fugue(run), 0);
+        QCOMPARE(asked(), 2);
+    }
+
     // A workflow and its folder may be a stranger's: `skill` names a folder of its own skills and nothing else, so a
     // person's other skills are never sent, whether a path or a link points at them.
     void aRunReadsNoSkillOutsideTheWorkflowsFolder() {

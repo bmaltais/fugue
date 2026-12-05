@@ -222,6 +222,14 @@ private slots:
         QVERIFY(!QFile::exists(folder + "/skills/edit/scripts"));
         QCOMPARE(nameIn(folder), QString("edit"));
 
+        // One of Fugue's own goes into the package too, so it means the same wherever it is opened.
+        included.clear();
+        folder = exported("ming-image-new-picture", &included, &errors);
+        QVERIFY(errors.isEmpty());
+        QCOMPARE(included, QStringList{"skills/ming-image-new-picture"});
+        QVERIFY(QFile::exists(folder + "/skills/ming-image-new-picture/SKILL.md"));
+        QVERIFY(QFile::exists(folder + "/skills/ming-image-new-picture/LICENSE"));
+
         for (const QString &named : {QStringLiteral("../other/skills/outside"), dir.filePath("other/skills/outside"), QStringLiteral("linked")}) {
             included.clear();
             folder = exported(named, &included, &errors);

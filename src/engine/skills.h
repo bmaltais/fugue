@@ -4,8 +4,10 @@
 // references/ folder of text files. The text goes to a language model; nothing in the folder is run.
 //
 // A workflow and the folder around it may be a stranger's, so a node's `skill` input (widget "skill") holds a name and
-// nothing else, and the one folder it can mean is `skills/<name>` of the workflow's own folder (skillHome, findSkill).
-// Whatever runs, lists, copies or packs a skill finds it through those two.
+// nothing else. The name means the first of: `skills/<name>` of the workflow's own folder (skillHome), the person's
+// `prompt-skills/<name>` in Fugue's data folder (then the Default's, in a project that inherits `prompts`), and the
+// skill of that name built into Fugue (share/prompt-skills). Whatever runs, lists, copies or packs a skill finds it
+// through locateSkill.
 
 #include "engine/result.h"
 
@@ -46,8 +48,24 @@ struct Skill {
 // store its `document` (its JSON, or its unknown top-level keys) names by kSkillStoreKey; empty when it has neither.
 QString skillHome(const QString &workflow, const QJsonObject &document);
 
-// The canonical folder `skills/<name>` of `home`. Refused (skill_invalid): a name with a separator, `~` or a leading dot,
-// no such folder, and a `skills` or `skills/<name>` that is a link leading out of `home`.
+// Where a name was found, in the order they are looked at.
+enum class SkillSource { Workflow, Person, Default, BuiltIn };
+
+struct FoundSkill {
+    QString folder; // canonical; a Qt resource path (":/...") for a built-in one
+    SkillSource source = SkillSource::Workflow;
+};
+
+// The person's skills folder: <dataDir>/prompt-skills.
+QString userSkillsDir();
+
+// The skill `name` means to a workflow whose folder is `home` (empty: it has none). The first source that has anything
+// of the name decides: one that is refused there is never passed over for a later one. Refused (skill_invalid): a name
+// with a separator, `~` or a leading dot, no such skill, and a skills folder or skill that is a link leading out of
+// the folder that holds it (`home`, Fugue's data folder).
+Result<FoundSkill> locateSkill(const QString &home, const QString &name);
+
+// locateSkill's folder.
 Result<QString> findSkill(const QString &home, const QString &name);
 
 // Reads the skill in `folder` (one findSkill gave). Refused, naming the file: a folder with no SKILL.md, a frontmatter
@@ -57,10 +75,15 @@ Result<Skill> readSkill(const QString &folder);
 // A hex SHA-256 of every file's path and bytes: what a result made with the skill is keyed by, wherever the folder is.
 QString skillHash(const Skill &skill);
 
-// The names of `home` that findSkill takes and that hold a SKILL.md, sorted.
+// The names of `home`'s own skills folder that findSkill takes and that hold a SKILL.md, sorted.
 QStringList skillNames(const QString &home);
 
-// Copies each skill the document's nodes name from `from`'s skills into `to`'s, and no other. A skill already there with
+// Copies the skill `name` means to `home` into `home`'s own skills folder under that name, so it can be edited, or stays
+// as it is when Fugue is updated. Nothing is written when the folder's own is already the one meant.
+Errors copySkillHere(const QString &home, const QString &name);
+
+// Copies each skill the document's nodes name from `from`'s own skills into `to`'s, and no other. A person's or built-in
+// skill stays by name, unless `to` has a different one of that name, which would take its place. A skill already there with
 // the same content is reused; another one under the name keeps it, the copy takes `-2`, `-3`... and the node's value
 // follows. One that cannot be taken is a skill_invalid warning and its node keeps the name; a failed write is an error.
 // `made` gets the folders written, for a caller that has to undo.
@@ -75,8 +98,13 @@ Errors storeSkills(Document &document, const Registry &registry, const QString &
 struct SkillChoice {
     QString name;        // the folder's name, which the input then holds
     QString description; // its SKILL.md's, or why it cannot be read
+    SkillSource source = SkillSource::Workflow;
 };
 
+// A source as the window names it: "This workflow", "Your skills", "Default project", "Built in".
+QString skillSourceName(SkillSource source);
+
+// Every name any source has, once each: by source in the lookup order, then by name.
 QList<SkillChoice> skillChoices(const QString &home);
 
 } // namespace fugue

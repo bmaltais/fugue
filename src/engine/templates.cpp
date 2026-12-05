@@ -579,10 +579,12 @@ void TemplateLibrary::scan(QList<Template> *out, Errors *problems) const {
             if (m_registry && problems)
                 forEachSkillLiteral(visited, *m_registry, [&](const QString &node, const QString &, InputValue &value) {
                     const QString text = value.literal().toString().trimmed();
-                    const Result<QString> folder = findSkill(t.folder, text);
-                    if (!text.isEmpty() && !(folder && readSkill(*folder).ok()))
+                    // Its own or a built-in one; the person's own template may also lean on the person's skills.
+                    const Result<FoundSkill> found = locateSkill(t.folder, text);
+                    const bool travels = found && (t.own || found->source == SkillSource::Workflow || found->source == SkillSource::BuiltIn);
+                    if (!text.isEmpty() && !(travels && readSkill(found->folder).ok()))
                         problems->append(makeError(QStringLiteral("skill_invalid"),
-                            QStringLiteral("Template %1: node %2 names %3, which is not a skill in the template's folder.")
+                            QStringLiteral("Template %1: node %2 names %3, which is neither a skill in the template's folder nor a built-in one.")
                                 .arg(t.id, node, text),
                             QStringLiteral("Put the skill in the template's skills folder and give the node its name.")));
                 });

@@ -387,11 +387,14 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
     } else if (kind == QLatin1String("seed") && !app::isNumber(value)) {
         value = QJsonValue::Undefined; // a seed shows a number, or none while it is Random
     }
-    // A skill is chosen from the ones beside the workflow (engine/skills.h), shown by name.
+    // A skill is chosen from the ones the workflow can use (engine/skills.h): by name, and where one is from elsewhere.
     if (described.spec && described.spec->holdsSkill()) {
         QVariantList choices;
         for (const SkillChoice &skill : skillChoices(skillHome(m_file, m_document.extra)))
-            choices << QVariantMap{{"value", skill.name}, {"text", skill.name}};
+            choices << QVariantMap{{"value", skill.name},
+                                   {"text", skill.source == SkillSource::Workflow
+                                                ? skill.name
+                                                : tr("%1 (%2)").arg(skill.name, skillSourceName(skill.source))}};
         field.insert("kind", QStringLiteral("choice"));
         field.insert("choices", choices);
     }

@@ -549,7 +549,8 @@ Item {
                     // when the widget had to cut it short (a narrow node).
                     HoverHandler { id: inputHover }
                     readonly property bool valueCut: widgetLoader.item !== null && (widgetLoader.item as InputWidget).valueCut
-                    ToolTip.visible: (overMe || under) && !face.dragging && face.full && shown && !hasItems
+                    readonly property bool choosing: widgetLoader.item !== null && (widgetLoader.item as InputWidget).menusOpen > 0
+                    ToolTip.visible: (overMe || under) && !face.dragging && !choosing && face.full && shown && !hasItems
                                      && ((modelData.description || "") !== "" || valueCut || modelData.fullName !== undefined || modelData.setOnGroup === true)
                     ToolTip.delay: node.look.tooltipDelay
                     ToolTip.text: node.portTip(modelData) + (modelData.setOnGroup === true ? "\n" + qsTr("Set on the group, not here. Click to go to its card.") + (modelData.wired ? " " + qsTr("The wire into it is not used while the group sets it.") : "") : "") + (modelData.fullName !== undefined ? "\n" + node.cutTip(modelData.fullName, 12)

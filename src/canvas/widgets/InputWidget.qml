@@ -525,9 +525,7 @@ Rectangle {
         return (spec.choices || []).map(c => ({ text: c, value: c, checked: c === current }))
     }
     function skillEntries() {
-        const found = edits.skills(nodeId, name)
-        return found.length > 0 ? found : [{ text: qsTr("No skills"), value: "", enabled: false,
-                                             note: qsTr("Save the workflow and put skills in a skills folder beside it.") }]
+        return edits.skills(nodeId, name) // never empty: Fugue has its own
     }
     // The canvas picker (#211): this root's canvases and the two ways to make one, the rows every canvas menu has
     // (canvasMenu.js); a stored id this root has none of heads the list, checked and dimmed, and says so: the list is
@@ -716,8 +714,11 @@ Rectangle {
             if (value.active)
                 return edits.setValue(nodeId, name, "")
             return edits.setValue(nodeId, name, value.id)
-        case "choice":
         case "skill":
+            if (value.copy)
+                return error = edits.copySkill(nodeId, name)
+            return edits.setValue(nodeId, name, value)
+        case "choice":
             return edits.setValue(nodeId, name, value)
         case "style":
             return edits.pickStyle(nodeId, name, value)
@@ -747,6 +748,8 @@ Rectangle {
     // Menus and pickers live in WidgetPicker.qml, loaded on the first use: they need Qt Quick
     // Controls and Dialogs, which a widget at rest should not pay for.
     property Item pickers: null
+    // Menus of this widget that are open: the row's tooltip stays away (CanvasNode.qml).
+    property int menusOpen: 0
     function picker() {
         if (!pickers)
             pickers = Qt.createComponent("WidgetPicker.qml").createObject(root, { host: root })

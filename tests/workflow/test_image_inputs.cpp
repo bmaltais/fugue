@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QMimeData>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QtTest>
@@ -475,6 +476,70 @@ private slots:
         QCOMPARE(errors.value(0).code, QString("skill_invalid"));
         QCOMPARE(errors.value(0).node, QString("w"));
         QCOMPARE(skillOf(document), QString("bad"));
+    }
+
+    // A name means the workflow's own skill, else the person's, else the built-in one. One that is refused where it is
+    // found is not passed over. A save leaves the last two by name unless the new folder has another of the name.
+    void aSkillIsFoundBesideTheWorkflowThenAmongThePersonsThenBuiltIn() {
+        Pictures p;
+        QTemporaryDir dir, data;
+        const QByteArray before = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        const auto restore = qScopeGuard([&before] { qputenv("XDG_DATA_HOME", before); });
+        const QString root = QDir(dir.path()).canonicalPath();
+        const QString home = root + "/flow";
+        const QString mine = userSkillsDir();
+        QVERIFY(QDir().mkpath(home));
+        const auto source = [&home](const QString &name) {
+            const Result<FoundSkill> found = locateSkill(home, name);
+            return found ? int(found->source) : -1;
+        };
+        const QString name = "h3-image-edit";
+        QCOMPARE(source(name), int(SkillSource::BuiltIn));
+        for (const SkillChoice &choice : skillChoices(QString())) {
+            QCOMPARE(choice.source, SkillSource::BuiltIn);
+            const Result<Skill> skill = readSkill(*findSkill({}, choice.name));
+            QVERIFY2(skill.ok(), qPrintable(choice.name));
+            QCOMPARE(skill->name, choice.name);
+        }
+        QCOMPARE(skillChoices(QString()).size(), 6);
+
+        // The person's: a link out of Fugue's data folder is refused, and the built-in one does not stand in.
+        writeSkill(root + "/elsewhere", name);
+        QVERIFY(QDir().mkpath(mine));
+        QVERIFY(QFile::link(root + "/elsewhere/skills/" + name, mine + "/" + name));
+        QCOMPARE(source(name), -1);
+        QCOMPARE(skillChoices(home).size(), 5);
+        QVERIFY(QFile::remove(mine + "/" + name));
+        writeSkill(QFileInfo(mine).path() + "/x", name);
+        QVERIFY(QDir().rename(QFileInfo(mine).path() + "/x/skills/" + name, mine + "/" + name));
+        QCOMPARE(source(name), int(SkillSource::Person));
+        // The workflow's own comes first, and a broken or linked one is not passed over either.
+        QVERIFY(QDir().mkpath(home + "/skills"));
+        QVERIFY(QFile::link(root + "/elsewhere/skills/" + name, home + "/skills/" + name));
+        QCOMPARE(source(name), -1);
+        QVERIFY(QFile::remove(home + "/skills/" + name));
+
+        // A save into a folder with nothing of the name copies nothing; "Copy to this workflow" does.
+        Registry registry;
+        nodes::addBuiltinNodeTypes(registry);
+        Document document = skillFlow(name);
+        QVERIFY(relocateInputs(document, registry, home + "/w.fugue", root + "/to/w.fugue").isEmpty());
+        QVERIFY(!QFileInfo::exists(root + "/to/skills"));
+        QVERIFY(copySkillHere(home, name).isEmpty());
+        QCOMPARE(source(name), int(SkillSource::Workflow));
+        QCOMPARE(read(home + "/skills/" + name + "/references/r.md"), name.toUtf8());
+        // A built-in one meant, another of its name already there: the built-in one comes along under a new name.
+        Document builtIn = skillFlow("h3-image-new-picture");
+        writeSkill(root + "/other", "h3-image-new-picture");
+        QVERIFY(relocateInputs(builtIn, registry, home + "/w.fugue", root + "/other/w.fugue").isEmpty());
+        QCOMPARE(skillOf(builtIn), QString("h3-image-new-picture-2"));
+        QVERIFY(read(root + "/other/skills/h3-image-new-picture-2/SKILL.md").contains("MiniMax-H3-Image"));
+        // No copy is written through a `skills` that leads elsewhere.
+        QVERIFY(QDir().mkpath(root + "/away"));
+        QVERIFY(QFile::link(root + "/elsewhere", root + "/away/skills"));
+        QVERIFY(!copySkillHere(root + "/away", "h3-image-new-picture").isEmpty());
+        QVERIFY(!QFileInfo::exists(root + "/elsewhere/h3-image-new-picture"));
     }
 
     // Nothing a save finds beside the new file is removed or written through: neither a folder of a likely temporary

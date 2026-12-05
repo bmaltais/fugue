@@ -42,6 +42,8 @@ Item {
             parent: Overlay.overlay
             onPicked: value => picker.host.picked(value)
             onClosed: m.destroy()
+            Component.onCompleted: picker.host.menusOpen += 1
+            Component.onDestruction: picker.host.menusOpen -= 1
             Connections {
                 target: picker.host.edits
                 enabled: m.followModels

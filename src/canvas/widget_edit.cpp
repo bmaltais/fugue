@@ -170,11 +170,36 @@ QVariantList WidgetEdit::skills(const QString &node, const QString &input) const
     QVariantList rows;
     if (!target(node, input).spec)
         return rows;
-    const QString current = value(node, input).toString();
-    for (const SkillChoice &skill : skillChoices(skillHome(m_canvas->workflowFile(), m_canvas->document().extra)))
-        rows << QVariantMap{{"text", skill.name}, {"value", skill.name}, {"checked", skill.name == current},
+    const QString current = value(node, input).toString().trimmed();
+    const QString home = skillHome(m_canvas->workflowFile(), m_canvas->document().extra);
+    std::optional<SkillSource> group;
+    bool canCopy = false;
+    for (const SkillChoice &skill : skillChoices(home)) {
+        // A heading wherever the place the skills come from changes.
+        if (group != skill.source) {
+            group = skill.source;
+            rows << QVariantMap{{"text", skillSourceName(skill.source)}, {"heading", true}, {"enabled", false}};
+        }
+        const bool checked = skill.name == current;
+        canCopy = canCopy || (checked && skill.source != SkillSource::Workflow);
+        rows << QVariantMap{{"text", skill.name}, {"value", skill.name}, {"checked", checked},
                             {"note", skill.description.left(160)}};
+    }
+    if (canCopy) {
+        const bool saved = !m_canvas->workflowFile().isEmpty();
+        rows << QVariantMap{{"text", tr("Copy to this workflow")}, {"value", QVariantMap{{"copy", true}}}, {"enabled", saved},
+                            {"note", saved ? tr("Into skills beside the workflow, to edit it or keep it as it is now.")
+                                           : tr("Save the workflow first.")}};
+    }
     return rows;
+}
+
+QString WidgetEdit::copySkill(const QString &node, const QString &input) {
+    if (!target(node, input).spec)
+        return {};
+    const QString file = m_canvas->workflowFile();
+    const Errors errors = copySkillHere(file.isEmpty() ? QString() : skillHome(file, {}), value(node, input).toString());
+    return errors.isEmpty() ? QString() : errors.first().message;
 }
 
 namespace {

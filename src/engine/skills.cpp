@@ -4,7 +4,9 @@
 #include "engine/file_inputs.h"
 #include "engine/file_roots.h"
 #include "engine/paths.h"
+#include "engine/project.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
@@ -21,6 +23,37 @@ namespace fugue {
 namespace {
 
 const QString kSkillFile = QStringLiteral("SKILL.md");
+const QString kOwnFolder = QStringLiteral("skills");           // beside a workflow
+const QString kPersonFolder = QStringLiteral("prompt-skills"); // in Fugue's data folder
+const QString kBuiltIn = QStringLiteral(":/fugue/prompt-skills");
+
+// One folder that may hold skills: `<home>/<folder>/<name>`.
+struct Place {
+    QString home;
+    QString folder;
+    SkillSource source;
+};
+
+// The sources a name is looked for in, in order, but for the built-in ones.
+QList<Place> places(const QString &home) {
+    QList<Place> list;
+    if (!home.isEmpty())
+        list.append({home, kOwnFolder, SkillSource::Workflow});
+    list.append({dataDir(), kPersonFolder, SkillSource::Person});
+    // A project that inherits `prompts` (spec 1.4.2) also reads the Default's, after its own.
+    if (sessionInherits().contains(QStringLiteral("prompts")) && QDir::cleanPath(baseDataDir()) != QDir::cleanPath(dataDir()))
+        list.append({baseDataDir(), kPersonFolder, SkillSource::Default});
+    return list;
+}
+
+bool hasEntry(const Place &place, const QString &name) {
+    const QFileInfo entry(place.home + QLatin1Char('/') + place.folder + QLatin1Char('/') + name);
+    return entry.exists() || entry.isSymLink();
+}
+
+QStringList foldersIn(const QString &folder) {
+    return QDir(folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name);
+}
 constexpr qint64 kMaxNotice = 64 * 1024;
 
 Error unusable(const QString &message, const QString &hint = {}) {
@@ -191,7 +224,7 @@ Result<Skill> readSkill(const QString &folder) {
     const QString root = QFileInfo(folder).canonicalFilePath();
     if (root.isEmpty() || !QFileInfo(root).isDir())
         return unusable(QStringLiteral("There is no skill folder %1.").arg(folder),
-                        QStringLiteral("Choose a skill, or put one in the skills folder beside the workflow."));
+                        QStringLiteral("Choose a skill in the list."));
     if (!QFileInfo::exists(QDir(root).filePath(kSkillFile)))
         return unusable(QStringLiteral("%1 has no SKILL.md.").arg(folder));
     QStringList paths{kSkillFile};
@@ -248,34 +281,51 @@ QString skillHome(const QString &workflow, const QJsonObject &document) {
     return digest.match(id).hasMatch() ? inputsDir() + QStringLiteral("/skills-") + id : QString();
 }
 
-Result<QString> findSkill(const QString &home, const QString &name) {
+QString userSkillsDir() { return dataDir() + QLatin1Char('/') + kPersonFolder; }
+
+Result<FoundSkill> locateSkill(const QString &home, const QString &name) {
     const QString wanted = name.trimmed();
-    const QString choose = QStringLiteral("Choose one of the skills in the skills folder beside the workflow.");
+    const QString choose = QStringLiteral("Choose one of the skills in the list.");
     if (wanted.isEmpty())
         return unusable(QStringLiteral("No skill is chosen."), choose);
-    if (wanted.startsWith(QLatin1Char('.')) || wanted.startsWith(QLatin1Char('~')) || wanted.contains(QLatin1Char('/'))
-        || wanted.contains(QLatin1Char('\\')) || wanted.contains(QChar(0)))
-        return unusable(QStringLiteral("%1 is not the name of a skill: a skill is named by its folder in skills, not by a path.")
-                            .arg(wanted),
+    if (wanted.startsWith(QLatin1Char('.')) || wanted.startsWith(QLatin1Char('~')) || wanted.startsWith(QLatin1Char(':'))
+        || wanted.contains(QLatin1Char('/')) || wanted.contains(QLatin1Char('\\')) || wanted.contains(QChar(0)))
+        return unusable(QStringLiteral("%1 is not the name of a skill: a skill is named by its folder, not by a path.").arg(wanted),
                         choose);
-    if (home.isEmpty())
-        return unusable(QStringLiteral("There is no skill %1: the workflow is not saved yet, so it has no skills folder.").arg(wanted),
-                        QStringLiteral("Save the workflow and put the skill in a skills folder beside it."));
-    const QString root = canonicalPath(home);
-    const QString skills = canonicalPath(root + QStringLiteral("/skills"));
-    const QString folder = canonicalPath(skills + QLatin1Char('/') + wanted);
-    if (root.isEmpty() || skills.isEmpty() || folder.isEmpty() || !isInside(skills, root) || !isInside(folder, root))
-        return unusable(QStringLiteral("The skill %1 is a link that leads out of the workflow's folder.").arg(wanted), choose);
-    if (!QFileInfo(folder).isDir())
-        return unusable(QStringLiteral("There is no skill %1 in %2/skills.").arg(wanted, home), choose);
-    return folder;
+    for (const Place &place : places(home)) {
+        if (!hasEntry(place, wanted))
+            continue;
+        const QString root = canonicalPath(place.home);
+        const QString skills = canonicalPath(root + QLatin1Char('/') + place.folder);
+        const QString folder = canonicalPath(skills + QLatin1Char('/') + wanted);
+        if (root.isEmpty() || skills.isEmpty() || folder.isEmpty() || !isInside(skills, root) || !isInside(folder, root))
+            return unusable(QStringLiteral("The skill %1 in %2 is a link that leads out of %3.")
+                                .arg(wanted, place.home + QLatin1Char('/') + place.folder, place.home),
+                            choose);
+        if (!QFileInfo(folder).isDir())
+            return unusable(QStringLiteral("%1/%2/%3 is not a skill folder.").arg(place.home, place.folder, wanted), choose);
+        return FoundSkill{folder, place.source};
+    }
+    const QString builtIn = kBuiltIn + QLatin1Char('/') + wanted;
+    if (QFileInfo(builtIn).isDir())
+        return FoundSkill{builtIn, SkillSource::BuiltIn};
+    return unusable(QStringLiteral("There is no skill %1.").arg(wanted),
+                    QStringLiteral("Choose one in the list, or put one in a skills folder beside the workflow or in %1.")
+                        .arg(userSkillsDir()));
+}
+
+Result<QString> findSkill(const QString &home, const QString &name) {
+    const Result<FoundSkill> found = locateSkill(home, name);
+    if (!found)
+        return found.errors();
+    return found->folder;
 }
 
 QStringList skillNames(const QString &home) {
     QStringList names;
     if (home.isEmpty())
         return names;
-    for (const QString &name : QDir(home + QStringLiteral("/skills")).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+    for (const QString &name : foldersIn(home + QLatin1Char('/') + kOwnFolder)) {
         const Result<QString> folder = findSkill(home, name);
         if (folder && QFileInfo::exists(*folder + QLatin1Char('/') + kSkillFile))
             names << name;
@@ -283,12 +333,44 @@ QStringList skillNames(const QString &home) {
     return names;
 }
 
+namespace {
+
+// Whether `to` has something of its own under `name` that is not the skill in `folder`.
+bool shadows(const QString &to, const QString &name, const QString &folder) {
+    const Place own{to, kOwnFolder, SkillSource::Workflow};
+    if (to.isEmpty() || !hasEntry(own, name))
+        return false;
+    const Result<Skill> skill = readSkill(folder);
+    return skill && !sameContent(to + QLatin1Char('/') + kOwnFolder + QLatin1Char('/') + name, *skill);
+}
+
+} // namespace
+
+Errors copySkillHere(const QString &home, const QString &name) {
+    if (home.isEmpty())
+        return {unusable(QStringLiteral("The workflow is not saved yet, so it has no skills folder."),
+                         QStringLiteral("Save the workflow first."))};
+    const Result<FoundSkill> found = locateSkill(home, name);
+    if (!found)
+        return found.errors();
+    if (found->source == SkillSource::Workflow)
+        return {};
+    const Result<QString> copied = copySkill(home, name, home, nullptr);
+    return copied ? Errors() : copied.errors();
+}
+
 Errors carrySkills(Document &document, const Registry &registry, const QString &from, const QString &to, QStringList *made) {
     Errors errors;
     forEachSkillLiteral(document, registry, [&](const QString &node, const QString &input, InputValue &value) {
         const QString text = value.literal().toString().trimmed();
+        if (text.isEmpty())
+            return;
+        const Result<FoundSkill> found = locateSkill(from, text);
+        // A person's or built-in skill is found from anywhere, unless the new folder has another of that name.
+        if (found && found->source != SkillSource::Workflow && !shadows(to, text, found->folder))
+            return;
         // An unsaved workflow with no store has nothing to copy: a name `to` already has is then simply right.
-        if (text.isEmpty() || (from.isEmpty() && findSkill(to, text)))
+        if (!found && from.isEmpty() && findSkill(to, text))
             return;
         const Result<QString> name = copySkill(from, text, to, made);
         if (!name)
@@ -325,13 +407,42 @@ Errors storeSkills(Document &document, const Registry &registry, const QString &
     return errors;
 }
 
+QString skillSourceName(SkillSource source) {
+    switch (source) {
+    case SkillSource::Workflow:
+        return QCoreApplication::translate("Skills", "This workflow");
+    case SkillSource::Person:
+        return QCoreApplication::translate("Skills", "Your skills");
+    case SkillSource::Default:
+        return QCoreApplication::translate("Skills", "Default project");
+    case SkillSource::BuiltIn:
+        return QCoreApplication::translate("Skills", "Built in");
+    }
+    return {};
+}
+
 QList<SkillChoice> skillChoices(const QString &home) {
     QList<SkillChoice> choices;
-    for (const QString &name : skillNames(home)) {
-        const Result<QString> folder = findSkill(home, name);
-        const Result<Skill> skill = folder ? readSkill(*folder) : Result<Skill>(folder.errors());
-        choices.append({name, skill ? skill->description : skill.error().message});
-    }
+    QStringList seen;
+    const auto add = [&](const QString &name) {
+        if (seen.contains(name))
+            return;
+        seen << name;
+        // The source a run would take it from: one refused there lists nothing, no later one stands in.
+        const Result<FoundSkill> found = locateSkill(home, name);
+        if (!found || !QFileInfo::exists(found->folder + QLatin1Char('/') + kSkillFile))
+            return;
+        const Result<Skill> skill = readSkill(found->folder);
+        choices.append({name, skill ? skill->description : skill.error().message, found->source});
+    };
+    for (const Place &place : places(home))
+        for (const QString &name : foldersIn(place.home + QLatin1Char('/') + place.folder))
+            add(name);
+    for (const QString &name : foldersIn(kBuiltIn))
+        add(name);
+    // A name a later source listed may have been found in an earlier one (a link there is not a folder): keep the order.
+    std::stable_sort(choices.begin(), choices.end(),
+                     [](const SkillChoice &a, const SkillChoice &b) { return a.source < b.source; });
     return choices;
 }
 

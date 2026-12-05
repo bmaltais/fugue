@@ -18,6 +18,7 @@
 #include "engine/hash.h"
 #include "engine/model_catalog.h"
 #include "canvas_app.h"
+#include "engine/skills.h"
 #include "widget_fixture.h"
 #include "../engine/fake_http.h"
 #include "../engine/omarchy_fixture.h"
@@ -64,6 +65,13 @@ const char *styleGraph = R"({
   }},
   "layout": {"nodes": {"s": {"pos": [20, 20], "size": [300, 0]}, "b": {"pos": [360, 20], "size": [300, 0]}},
              "view": {"center": [400, 300], "zoom": 1}}
+})";
+
+const char *skillGraph = R"({
+  "fugue": 1,
+  "graph": {"nodes": {"w": {"type": "fugue/prompt-skill", "version": "1.0.0",
+    "inputs": {"skill": "h3-image-edit", "description": "make the car pink"}}}},
+  "layout": {"nodes": {"w": {"pos": [40, 40], "size": [320, 0]}}, "view": {"center": [450, 350], "zoom": 1}}
 })";
 
 // A Text Template whose template is unset (its default is two lines), and a second node with text inputs.
@@ -1300,6 +1308,41 @@ private slots:
         QVERIFY(app.stored("s", "description").toString().contains("wet-plate"));
         QCOMPARE(app.steps(), 1);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // FUGUE_SHOT_DIR=<folder> (#945): the Skill box, closed and with its list open, dark and light. Pictures only.
+    void theSkillBoxLook() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("set FUGUE_SHOT_DIR to take the pictures");
+        QDir().mkpath(out);
+        QDir().mkpath(userSkillsDir() + "/my-posters");
+        QFile mine(userSkillsDir() + "/my-posters/SKILL.md");
+        QVERIFY(mine.open(QIODevice::WriteOnly));
+        mine.write("---\nname: my-posters\ndescription: How I like my posters described.\n---\n");
+        mine.close();
+        for (const auto &[theme, name] : {std::pair{"catppuccin", "dark"}, std::pair{"catppuccin-latte", "light"}}) {
+            WidgetApp app(skillGraph, canvas_test::Look{theme, 8, "compact"});
+            QVERIFY(app.open());
+            app.window->resize(900, 760);
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/skill-node-%2.png").arg(out, name)));
+            app.click(app.in("w", "skill"));
+            QTRY_VERIFY(app.menuOpen());
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/skill-menu-%2.png").arg(out, name)));
+            // Scrolled to the end: Copy to this workflow, off while unsaved.
+            const QPoint over = app.in("w", "skill") + QPoint(0, 150);
+            for (int i = 0; i < 12; ++i) {
+                QWheelEvent wheel(over, app.window->mapToGlobal(over), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(app.window, &wheel);
+                QTest::qWait(30);
+            }
+            QTest::qWait(500);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/skill-menu-end-%2.png").arg(out, name)));
+            app.key(Qt::Key_Escape);
+        }
+        QVERIFY(QDir(userSkillsDir() + "/my-posters").removeRecursively());
     }
 
     // FUGUE_SHOT_DIR=<folder>: both Style nodes, and the picker open and searched, dark and light. Pictures only.
