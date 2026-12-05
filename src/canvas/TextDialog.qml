@@ -19,7 +19,8 @@ import Fugue
 // result (`openForResult`: a double-click on its excerpt; the whole text, read-only, following the node's runs), and an App form's text
 // field (`openForField`: the form's own value, `AppView.setValue` as it is typed; the form has no undo, so there is no step to keep and
 // nothing to end, and Escape keeps the text as everywhere). The fourth is a note's Markdown (`openForNote`, spec 4.5): written to the
-// comment as it is typed, one undo step for the visit, with the note drawn as it will be in a preview under the text.
+// comment as it is typed, one undo step for the visit, with the note drawn as it will be in a preview under the text. The fifth is the
+// skill a node follows (`openForSkill`, #945): its SKILL.md as plain text, read-only, with where it is from, its other files and its folder.
 Popup {
     id: root
     objectName: "textDialog"
@@ -27,7 +28,8 @@ Popup {
     property WidgetEdit edits: null
     property CanvasModel canvasModel: null
     property AppView appView: null
-    // "input" (a node's text input), "result" (a node's text result, read-only), "form" (an App form's field) or "note" (a canvas note).
+    // "input" (a node's text input), "result" (a node's text result, read-only), "form" (an App form's field), "note" (a canvas note) or
+    // "skill" (the skill of a node's `skill` input, read-only).
     property string mode: ""
     property string nodeId
     property string inputName
@@ -47,7 +49,8 @@ Popup {
     readonly property var current: index >= 0 ? inputs[index] : ({ name: "", label: "", widget: "line", linked: false, syntax: "" })
     readonly property bool linked: current.linked
     // Nothing is typed: a linked input shows its source's text, and a result is only read.
-    readonly property bool readOnly: linked || mode === "result"
+    readonly property bool readOnly: linked || mode === "result" || mode === "skill"
+    readonly property var skill: stamp >= 0 && root.opened && mode === "skill" ? edits.skillView(nodeId, inputName) : ({ canOpen: false })
     // Re-read the linked input's source when the run state or the document changes.
     property int stamp: 0
     readonly property var source: stamp >= 0 && root.opened && linked ? edits.linkedText(nodeId, inputName) : ({ linked: false })
@@ -94,6 +97,11 @@ Popup {
             return [{ name: formField.key, label: formField.label, widget: "multiline", linked: false, syntax: "" }]
         if (m === "note")
             return canvasModel.hasNote(node) ? [{ name: node, label: qsTr("Note"), widget: "multiline", linked: false, syntax: "" }] : []
+        if (m === "skill") {
+            const input = formField.key || edits.skillInput(node)
+            const name = input ? String(edits.value(node, input) ?? "") : ""
+            return name !== "" ? [{ name: input, label: name, widget: "multiline", linked: false, syntax: "" }] : []
+        }
         if (m === "result") {
             const result = canvasModel.resultText(node)
             return result.has ? [{ name: result.output, label: result.label, widget: "multiline", linked: false, syntax: "" }] : []
@@ -106,6 +114,8 @@ Popup {
     function openFor(node, input) { show("input", node, input, null, {}) }
     // ... on the whole text a node's last run made (read-only).
     function openForResult(node) { show("result", node, "", null, {}) }
+    // ... on the skill a node's `skill` input names (read-only).
+    function openForSkill(node, input) { show("skill", node, input, null, { key: input }) }
     // ... on a canvas note's Markdown.
     function openForNote(note) { show("note", note, note, null, {}) }
     // ... on an App form's text field, `field` being the form's own ({key, label, multiline}).
@@ -143,6 +153,10 @@ Popup {
             const kept = appView.valueOf(inputName)
             return kept === undefined || kept === null ? "" : String(kept)
         }
+        if (mode === "skill") {
+            const view = edits.skillView(nodeId, inputName)
+            return view.has ? view.text : view.error
+        }
         if (mode === "result")
             return canvasModel.resultText(nodeId).text ?? ""
         if (mode === "note")
@@ -158,7 +172,7 @@ Popup {
         typedError = ""
         edit.text = linked ? (source.has ? source.text : "") : startText()
         TextLines.setLineHeight(edit.textDocument, lineRatio)
-        edit.cursorPosition = edit.length
+        edit.cursorPosition = mode === "skill" ? 0 : edit.length // instructions are read from the top
         known = edit.text
         busy = false
     }
@@ -199,7 +213,7 @@ Popup {
     }
     // The window's buttons in Tab order, and Tab on one: the next button; past the last (or before the first) the text again.
     function buttons() {
-        return [goButton, closeButton].filter(b => b.visible)
+        return [goButton, folderButton, closeButton].filter(b => b.visible && b.enabled)
     }
     function walkButtons(forward) {
         const list = buttons()
@@ -342,11 +356,11 @@ Popup {
             }
         }
 
-        // What a linked input is: where the text comes from, with Go to source.
+        // What a linked input is: where the text comes from, with Go to source. A skill: where it is from, its other files, its folder.
         Item {
             id: linkLine
             objectName: "textLinkLine"
-            visible: root.linked
+            visible: root.linked || root.mode === "skill"
             anchors.top: bar.bottom
             anchors.topMargin: root.u
             width: parent.width
@@ -356,6 +370,7 @@ Popup {
             ViewButton {
                 id: goButton
                 objectName: "textGoToSource"
+                visible: root.linked
                 anchors.right: parent.right
                 look: root.look
                 text: qsTr("Go to source")
@@ -363,18 +378,32 @@ Popup {
                 accented: false
                 onTapped: root.canvasModel.reveal(root.source.source)
             }
+            ViewButton {
+                id: folderButton
+                objectName: "textOpenFolder"
+                visible: root.mode === "skill"
+                enabled: root.skill.canOpen === true
+                anchors.right: parent.right
+                look: root.look
+                text: qsTr("Open skill folder")
+                accented: false
+                onTapped: root.typedError = root.edits.openSkillFolder(root.nodeId, root.inputName)
+            }
             Text {
                 textFormat: Text.PlainText
                 objectName: "textLinkNote"
                 anchors.left: parent.left
                 anchors.leftMargin: root.u
-                anchors.right: goButton.left
+                anchors.right: root.mode === "skill" ? folderButton.left : goButton.left
                 anchors.rightMargin: 2 * root.u
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
                 color: root.look.label
                 font.pixelSize: root.look.labelSize
-                text: root.source.has
+                readonly property string about: [root.skill.source || "",
+                    root.skill.canOpen === true || !root.skill.source ? "" : qsTr("A built-in skill has no folder."),
+                    (root.skill.files || []).length > 0 ? qsTr("Also: %1").arg(root.skill.files.join(", ")) : ""].filter(s => s !== "").join(" · ")
+                text: root.mode === "skill" ? about : root.source.has
                       ? qsTr("From %1 · %2, as it made it in its last run. Take the link out to type here.").arg(root.source.sourceTitle).arg(root.source.output)
                       : qsTr("%1 · %2 has not made any text yet: run the workflow and it shows here.").arg(root.source.sourceTitle).arg(root.source.output)
             }
@@ -383,7 +412,7 @@ Popup {
         Rectangle {
             id: well
             objectName: "textWell"
-            anchors.top: root.linked ? linkLine.bottom : bar.bottom
+            anchors.top: linkLine.visible ? linkLine.bottom : bar.bottom
             anchors.topMargin: root.u
             anchors.bottom: preview.visible ? preview.top : footer.top
             anchors.bottomMargin: root.u

@@ -158,6 +158,17 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         if (!node.isEmpty() || commands.textFieldFocus())
             emit model->textEditRequested(node);
     });
+    // The skill of the node the menu was opened on, else the selected one (#945).
+    commands.setHandler("node.view-skill", [model, &commands] {
+        const QString node = model->widgets()->skillNode(commands.target().value("node").toString());
+        if (!node.isEmpty())
+            emit model->skillViewRequested(node);
+    });
+    commands.setHandler("node.open-skill-folder", [model, &commands] {
+        const QString node = model->widgets()->skillNode(commands.target().value("node").toString());
+        if (!node.isEmpty())
+            model->widgets()->openSkillFolder(node, model->widgets()->skillInput(node)); // off unless it has a folder
+    });
     commands.setHandler("node.pin", [model] { model->togglePinned(); });
     // A node whose result is a list shows one item of it; these step through them (12.7). The keys are [ and ], free in the Graph.
     commands.setHandler("graph.item-previous", [model] { model->stepItem(-1); });

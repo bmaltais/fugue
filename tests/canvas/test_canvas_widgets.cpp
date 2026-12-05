@@ -1310,6 +1310,46 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // View skill (#945): the SKILL.md in the text window, read-only; the folder of a skill that has one opens, a built-in
+    // one's does not, and a link out of the person's folder is refused.
+    void aSkillIsReadAndItsFolderOpened() {
+        WidgetApp app(skillGraph);
+        QList<QUrl> opened;
+        app.model.setOpenUrl([&opened](const QUrl &url) { opened << url; });
+        QVERIFY(app.open());
+        app.window->resize(1000, 760);
+        WidgetEdit *edits = app.model.widgets();
+        app.model.select({"w"});
+        QVERIFY(app.commands.isEnabled("node.view-skill"));
+        QVERIFY(!app.commands.isEnabled("node.open-skill-folder"));
+        QVERIFY(!edits->openSkillFolder("w", "skill").isEmpty());
+        app.commands.trigger("node.view-skill");
+        const auto find = [&app](const char *name) { return canvas_test::item(app.window->contentItem(), name); };
+        QTRY_VERIFY(find("textArea"));
+        QTRY_VERIFY(find("textArea")->property("text").toString().contains("<Subject 1>"));
+        QCOMPARE(find("textArea")->property("readOnly").toBool(), true);
+        QVERIFY(!find("textOpenFolder")->isEnabled());
+        app.key(Qt::Key_Escape);
+
+        const QString mine = userSkillsDir() + "/h3-image-edit";
+        QDir().mkpath(mine);
+        QFile file(mine + "/SKILL.md");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("---\nname: mine\ndescription: d\n---\n<b>mine</b>\n");
+        file.close();
+        QVERIFY(app.commands.isEnabled("node.open-skill-folder"));
+        app.commands.trigger("node.open-skill-folder");
+        QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(QFileInfo(mine).canonicalFilePath())});
+        QVERIFY(edits->skillView("w", "skill").value("text").toString().contains("<b>mine</b>"));
+        QVERIFY(QDir(mine).removeRecursively());
+        QTemporaryDir away;
+        QVERIFY(QFile::link(away.path(), mine));
+        QVERIFY(!edits->openSkillFolder("w", "skill").isEmpty());
+        QCOMPARE(opened.size(), 1);
+        QVERIFY(QFile::remove(mine));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // FUGUE_SHOT_DIR=<folder> (#945): the Skill box, closed and with its list open, dark and light. Pictures only.
     void theSkillBoxLook() {
         const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
@@ -1341,6 +1381,12 @@ private slots:
             QTest::qWait(500);
             QVERIFY(test_support::grab(app.window).save(QString("%1/skill-menu-end-%2.png").arg(out, name)));
             app.key(Qt::Key_Escape);
+            QTRY_VERIFY(!app.menuOpen());
+            app.model.select({"w"});
+            app.commands.trigger("node.view-skill");
+            QTRY_VERIFY(canvas_test::item(app.window->contentItem(), "textArea"));
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/skill-view-%2.png").arg(out, name)));
         }
         QVERIFY(QDir(userSkillsDir() + "/my-posters").removeRecursively());
     }

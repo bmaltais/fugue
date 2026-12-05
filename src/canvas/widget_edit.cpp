@@ -20,6 +20,8 @@
 #include "engine/registry.h"
 #include "engine/settings.h"
 #include "engine/skills.h"
+
+#include <QDesktopServices>
 #include "typed_number.h"
 
 #include <QFileInfo>
@@ -185,6 +187,13 @@ QVariantList WidgetEdit::skills(const QString &node, const QString &input) const
         rows << QVariantMap{{"text", skill.name}, {"value", skill.name}, {"checked", checked},
                             {"note", skill.description.left(160)}};
     }
+    if (!current.isEmpty()) {
+        rows << QVariantMap{{"separator", true}};
+        const bool hasFolder = skillView(node, input).value("canOpen").toBool();
+        rows << QVariantMap{{"text", tr("View skill…")}, {"value", QVariantMap{{"view", true}}}};
+        rows << QVariantMap{{"text", tr("Open skill folder")}, {"value", QVariantMap{{"folder", true}}}, {"enabled", hasFolder},
+                            {"note", hasFolder ? QString() : tr("A built-in skill has no folder.")}};
+    }
     if (canCopy) {
         const bool saved = !m_canvas->workflowFile().isEmpty();
         rows << QVariantMap{{"text", tr("Copy to this workflow")}, {"value", QVariantMap{{"copy", true}}}, {"enabled", saved},
@@ -200,6 +209,64 @@ QString WidgetEdit::copySkill(const QString &node, const QString &input) {
     const QString file = m_canvas->workflowFile();
     const Errors errors = copySkillHere(file.isEmpty() ? QString() : skillHome(file, {}), value(node, input).toString());
     return errors.isEmpty() ? QString() : errors.first().message;
+}
+
+QString WidgetEdit::skillInput(const QString &node) const {
+    const int row = m_canvas->rowOf(node);
+    if (row < 0)
+        return {};
+    for (const CanvasModel::Port &port : m_canvas->m_rows[size_t(row)].inputs)
+        if (port.widgetType == QLatin1String("skill") && !value(node, port.name).toString().trimmed().isEmpty()
+            && m_canvas->m_document.graph.nodes.value(node).inputs.value(port.name).kind() != InputValue::Kind::Link)
+            return port.name;
+    return {};
+}
+
+QString WidgetEdit::skillNode(const QString &target) const {
+    const QStringList selected = m_canvas->selectedIds();
+    const QString node = !target.isEmpty() ? target : selected.size() == 1 ? selected.first() : QString();
+    return !node.isEmpty() && !skillInput(node).isEmpty() ? node : QString();
+}
+
+QVariantMap WidgetEdit::skillView(const QString &node, const QString &input) const {
+    const QString name = value(node, input).toString().trimmed();
+    const Result<FoundSkill> found = locateSkill(skillHome(m_canvas->workflowFile(), m_canvas->document().extra), name);
+    QVariantMap view{{"has", false}, {"name", name}, {"canOpen", false}};
+    if (!found) {
+        view.insert("error", found.error().message);
+        return view;
+    }
+    view.insert("source", skillSourceName(found->source));
+    view.insert("canOpen", found->source != SkillSource::BuiltIn);
+    const Result<Skill> skill = readSkill(found->folder);
+    if (!skill) {
+        view.insert("error", skill.error().message);
+        return view;
+    }
+    QStringList files;
+    for (const QList<SkillFile> *list : {&skill->files, &skill->notices})
+        for (const SkillFile &file : *list)
+            files << file.path;
+    files.removeFirst(); // SKILL.md, the text shown
+    view.insert("has", true);
+    view.insert("text", QString::fromUtf8(skill->files.first().bytes));
+    view.insert("files", files);
+    return view;
+}
+
+QString WidgetEdit::openSkillFolder(const QString &node, const QString &input) {
+    const Result<FoundSkill> found =
+        locateSkill(skillHome(m_canvas->workflowFile(), m_canvas->document().extra), value(node, input).toString());
+    if (!found)
+        return found.error().message;
+    if (found->source == SkillSource::BuiltIn)
+        return tr("A built-in skill has no folder.");
+    const QUrl url = QUrl::fromLocalFile(found->folder);
+    if (m_canvas->m_openUrl)
+        m_canvas->m_openUrl(url);
+    else
+        QDesktopServices::openUrl(url);
+    return {};
 }
 
 namespace {

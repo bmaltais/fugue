@@ -864,6 +864,14 @@ FocusScope {
             textDialog = textDialogComponent.createObject(canvas, {edits: model.widgets, canvasModel: model})
         textDialog.openForResult(node)
     }
+    // ... read-only on the skill a node follows (#945).
+    function openSkill(node, input) {
+        if (!visible)
+            return
+        if (!textDialog)
+            textDialog = textDialogComponent.createObject(canvas, {edits: model.widgets, canvasModel: model})
+        textDialog.openForSkill(node, input)
+    }
     // The text input (a line or multiline widget) whose inline editor holds the focus: its InputWidget, else null.
     function focusedTextField() {
         for (let item = Window.activeFocusItem; item; item = item.parent) {
@@ -2206,6 +2214,7 @@ FocusScope {
             else if (node !== "")
                 canvas.openText(node, "")
         }
+        function onSkillViewRequested(node) { canvas.openSkill(node, canvas.model.widgets.skillInput(node)) }
         function onFrameRenameRequested(frame) { canvas.renamingFrame = frame }
         function onNoteEditRequested(note) { canvas.openNoteText(note) }
         function onNoteAddRequested(target) { canvas.addNoteAt(target) }

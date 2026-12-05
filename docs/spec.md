@@ -4784,6 +4784,8 @@ and the `?` overlay marks each one.
 | `node.bypass` | Bypass | Ctrl+B | same |
 | `node.mute` | Mute | Ctrl+M | same |
 | `node.collapse` | Collapse | Alt+C | same |
+| `node.view-skill` | View skill… (the SKILL.md of a node with a skill chosen, in the text window, read-only; [14.2](#142-m4-the-rest-of-v01)) | none: the node menu, the Node menu, the Skill box's list | added |
+| `node.open-skill-folder` | Open skill folder (in the file manager; off for a built-in skill) | none: the same places, and the window of View skill | added |
 | `node.edit-text` | Edit text… (the text window on the node's first multiline input; one entry, Tab moves on to its other text inputs) | Alt+T, the expand button on a multiline field | added (Alt+E is the window bar's Edit menu) |
 | `node.freeze` | Freeze, Unfreeze when every selected node is frozen: keep the result a node shows ([10.4](#104-freeze); the Node menu and the node's menu, right after Mute; one undo step) | none | added (#845) |
 | `node.pin` | Pin in place | P | same |
@@ -6385,6 +6387,11 @@ once and stops on close). Zoomed out, the slot is the label ("Video · 0:04") as
     the same ones): `ming-image-new-picture`, `ming-image-edit-references`, `ming-image-character-swap`,
     `h3-image-character-swap`, `h3-image-edit`, `h3-image-new-picture`. The swap skill of Ming-Image and the three of
     MiniMax-H3-Image are untested on a real run, and say so in their description.
+  - **Looking at a skill.** **View skill…** (the Skill box's list, the node menu, the Node menu) opens the text window
+    on its `SKILL.md`, read-only and as plain text, with where it is from and the names of its other files, for every
+    source; a skill that cannot be read shows why. **Open skill folder** (the same places and a button of that window)
+    opens the folder of a workflow's, the person's or the Default's skill in the file manager, under the same link rule
+    as a run; a built-in skill has none, and says so.
   - **Copy to this workflow**, in the node's list when the chosen skill is the person's or a built-in one, copies it to
     `skills/<name>` beside a saved workflow, to edit it or keep it as it is when Fugue is updated.
   - **An unsaved workflow's folder.** Opening a template or a package copies all its skills to

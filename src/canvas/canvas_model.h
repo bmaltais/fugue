@@ -1182,6 +1182,8 @@ signals:
     void nodeRenameRequested(const QString &node);
     // The node.edit-text command (#715): the window opens the text window on the node's first multiline input.
     void textEditRequested(const QString &node);
+    // The node.view-skill command: the window shows the node's skill, read-only.
+    void skillViewRequested(const QString &node);
     void portRenameRequested(const QString &node, const QString &port, bool output);
     // A paste added nodes from this document: the same questions as for opening it (missing
     // nodes, packs to trust) are asked of it (Workflows).

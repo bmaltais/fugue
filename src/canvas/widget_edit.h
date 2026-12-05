@@ -321,6 +321,15 @@ public:
     Q_INVOKABLE QVariantList skills(const QString &node, const QString &input) const;
     // Copies the chosen person's or built-in skill into the saved workflow's skills folder; the error, or empty.
     Q_INVOKABLE QString copySkill(const QString &node, const QString &input);
+    // The node a skill command acts on (`target`, else the one selected node) when it has a `skill` input with a name, else empty.
+    QString skillNode(const QString &target) const;
+    // That input's name, or empty.
+    Q_INVOKABLE QString skillInput(const QString &node) const;
+    // The chosen skill to look at: {has, name, source, text (SKILL.md), files (its others), canOpen (it has a folder)}, or with
+    // `has` false and `error` why it cannot be read.
+    Q_INVOKABLE QVariantMap skillView(const QString &node, const QString &input) const;
+    // Opens its folder in the file manager; the reason it did not (built in, or refused as a run would), or empty.
+    Q_INVOKABLE QString openSkillFolder(const QString &node, const QString &input);
 
     // --- the style picker (spec 6.2 `style`, engine/prompt_styles.h) ---
     // The rows of a `style` input's menu, the library read again: what could not be loaded first, then each category as a heading

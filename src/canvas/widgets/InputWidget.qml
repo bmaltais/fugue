@@ -717,6 +717,10 @@ Rectangle {
         case "skill":
             if (value.copy)
                 return error = edits.copySkill(nodeId, name)
+            if (value.view)
+                return canvasView ? canvasView.openSkill(nodeId, name) : undefined
+            if (value.folder)
+                return error = edits.openSkillFolder(nodeId, name)
             return edits.setValue(nodeId, name, value)
         case "choice":
             return edits.setValue(nodeId, name, value)
