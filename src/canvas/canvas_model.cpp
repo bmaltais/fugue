@@ -2617,6 +2617,7 @@ void CanvasModel::endMove(bool splice) {
         m_cloneOpen = false;
         endEdit(tr("Clone"));
     }
+    emit moveEnded();
 }
 
 QPointF CanvasModel::position(const QString &node) const {

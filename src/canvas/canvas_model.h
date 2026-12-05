@@ -659,11 +659,12 @@ public:
     // input, output (the node's ports it would use), segment}, or empty. A node that holds a wire of that type already,
     // that would close a loop, or that has no fitting input and output does not fit.
     Q_INVOKABLE QVariantMap spliceAt(const QString &node) const;
-    // The same for a node of `type` not yet added, with its top left at the point (a drag out of the node library).
+    // The same for a node of `type` not yet added, held at the point by the middle of its title bar (a drag out of the
+    // node library; dropCorner()).
     Q_INVOKABLE QVariantMap spliceTypeAt(const QString &type, qreal x, qreal y) const;
     // spliceAt() for the node being moved; empty unless exactly one node is.
     QVariantMap spliceForMove() const;
-    // addNode(), and with `splice` the new node goes into the wire it lies on: one undo step.
+    // A drop of the library's drag: addNode() at dropCorner(), and with `splice` into the wire it lies on, one undo step.
     Q_INVOKABLE QString addNodeOnWire(const QString &type, qreal x, qreal y, bool splice = true);
 
     // --- links ---
@@ -1234,6 +1235,8 @@ signals:
     void arrangeGapRequested(); // the Gap… command: the view asks for a number (#839)
     void metricsChanged();
     void linkDragChanged();
+    // endMove() ran: the gesture's own release, or an edit, undo or redo that took the move away mid-drag.
+    void moveEnded();
     void selectionChanged();
     void linksHiddenChanged();
     void showTaggedChanged();
@@ -1491,6 +1494,7 @@ private:
     // The input and output a node would take the link through; `placed` false for a face of a node not yet added.
     std::optional<std::pair<QString, QString>> splicePorts(const NodeRow &node, bool placed, const LinkRow &link) const;
     QVariantMap spliceInto(const NodeRow &node, bool placed) const;
+    QPointF dropCorner(qreal x, qreal y) const;
     bool applySplice(const QString &node, const QVariantMap &splice);
     void portsFromType(NodeRow &row, const fugue::Node &node) const;
     void refreshPorts(const QString &nodeId); // after a link change: wired flags

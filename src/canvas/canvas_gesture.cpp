@@ -3,6 +3,7 @@
 #include "canvas/canvas_model.h"
 
 #include <QGuiApplication>
+#include <QKeyEvent>
 #include <QStyleHints>
 #include <QtMath>
 
@@ -18,7 +19,29 @@ qreal distance(const QPointF &a, const QPointF &b) { return qHypot(a.x() - b.x()
 
 } // namespace
 
-CanvasGesture::CanvasGesture(CanvasModel *canvas, QObject *parent) : QObject(parent), m_canvas(canvas) {}
+CanvasGesture::CanvasGesture(CanvasModel *canvas, QObject *parent) : QObject(parent), m_canvas(canvas) {
+    if (QCoreApplication::instance())
+        QCoreApplication::instance()->installEventFilter(this);
+    // What can change the wire a held node would go into with the pointer still.
+    const auto again = [this] { updateSplice(altDown()); };
+    connect(canvas, &CanvasModel::moveEnded, this, again);
+    connect(canvas, &CanvasModel::linksHiddenChanged, this, again);
+    connect(canvas, &CanvasModel::showTaggedChanged, this, again);
+}
+
+bool CanvasGesture::altDown() const { return (QGuiApplication::keyboardModifiers() & Qt::AltModifier) != 0; }
+
+bool CanvasGesture::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Alt && !key->isAutoRepeat()) {
+            const bool held = event->type() == QEvent::KeyPress;
+            altChanged(held);
+            emit altKeyChanged(held);
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
 
 #define FUGUE_VIEW_SETTER(Name, member, Type)                                                                          \
     void CanvasGesture::set##Name(Type value) {                                                                        \

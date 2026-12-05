@@ -601,8 +601,6 @@ FocusScope {
             event.accepted = true
             return
         }
-        if (event.key === Qt.Key_Alt) // held, a node being moved is not inserted into a wire (#949)
-            canvas.model.gesture.altChanged(true)
         if (event.key === Qt.Key_Space) {
             // A Space press alone does nothing; held, a drag pans (12.3).
             if (!event.isAutoRepeat)
@@ -611,8 +609,6 @@ FocusScope {
         }
     }
     Keys.onReleased: event => {
-        if (event.key === Qt.Key_Alt)
-            canvas.model.gesture.altChanged(false)
         if (event.key === Qt.Key_Z && canvas.peekItem) {
             if (!event.isAutoRepeat)
                 canvas.peekCompare(false)

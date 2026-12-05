@@ -3,6 +3,7 @@
 
 #include "canvas/canvas_model.h"
 
+#include "canvas/input_links.h"
 #include "engine/port_type.h"
 #include "engine/registry.h"
 
@@ -162,8 +163,12 @@ QVariantMap CanvasModel::spliceAt(const QString &node) const {
 }
 
 QVariantMap CanvasModel::spliceForMove() const {
-    return m_moving.size() == 1 ? spliceAt(m_moving.first()) : QVariantMap();
+    // One node, and no other selected with it: a pinned one among them stays put, but it is still a drag of several.
+    return m_moving.size() == 1 && m_selected.size() <= 1 ? spliceAt(m_moving.first()) : QVariantMap();
 }
+
+// A node dragged out of the library is held by the middle of its title bar.
+QPointF CanvasModel::dropCorner(qreal x, qreal y) const { return {x - m_defaultWidth / 2, y - m_headerHeight / 2}; }
 
 QVariantMap CanvasModel::spliceTypeAt(const QString &typeId, qreal x, qreal y) const {
     // The face a new node of this type would have, made as a row is but never added.
@@ -180,7 +185,7 @@ QVariantMap CanvasModel::spliceTypeAt(const QString &typeId, qreal x, qreal y) c
     }
     NodeRow row;
     portsFromType(row, node);
-    row.pos = QPointF(x, y);
+    row.pos = dropCorner(x, y);
     row.width = m_defaultWidth;
     layOut(row);
     return spliceInto(row, false);
@@ -228,16 +233,21 @@ bool CanvasModel::applySplice(const QString &node, const QVariantMap &splice) {
 
     // The wire's reroute points are split where the node lies, one under the node goes; its tag stays with the target.
     QJsonObject links = document.layout.value("links").toObject();
-    const QString key = linkKey(link);
+    const QString key = linkKey(link), into = entryKey(node, input, item);
+    links.remove(into); // an entry the file held for a link that was not there: the new link does not take it
     if (links.contains(key)) {
         QJsonObject kept = links.value(key).toObject();
-        const QJsonArray points = kept.value("points").toArray();
         const int segment = splice.value("segment").toInt();
         QJsonArray before, after;
-        for (int i = 0; i < points.size(); ++i) {
-            const QJsonArray p = points.at(i).toArray();
-            if (!box.contains(QPointF(p.at(0).toDouble(), p.at(1).toDouble())))
-                (i < segment ? before : after).append(p);
+        // Counted as the wire is drawn (refreshLinkEnds): a point that does not parse is no corner of it, and goes.
+        int corner = 0;
+        for (const QJsonValue &value : kept.value("points").toArray()) {
+            const auto p = canvas_detail::point(value);
+            if (!p)
+                continue;
+            if (!box.contains(*p))
+                (corner < segment ? before : after).append(value);
+            ++corner;
         }
         if (after.isEmpty())
             kept.remove("points");
@@ -248,12 +258,12 @@ bool CanvasModel::applySplice(const QString &node, const QVariantMap &splice) {
         else
             links.insert(key, kept);
         if (!before.isEmpty())
-            links.insert(entryKey(node, input, item), QJsonObject{{"points", before}});
-        if (links.isEmpty())
-            document.layout.remove("links");
-        else
-            document.layout.insert("links", links);
+            links.insert(into, QJsonObject{{"points", before}});
     }
+    if (links.isEmpty())
+        document.layout.remove("links");
+    else
+        document.layout.insert("links", links);
     // The entries are as they should be: commit must not drop the target's for its new source.
     const QScopedValueRollback<bool> own(m_gestureEditing, true);
     commit(document, tr("Insert node"), false);
@@ -262,7 +272,8 @@ bool CanvasModel::applySplice(const QString &node, const QVariantMap &splice) {
 
 QString CanvasModel::addNodeOnWire(const QString &type, qreal x, qreal y, bool splice) {
     beginEdit();
-    const QString id = addNode(type, x, y);
+    const QPointF corner = dropCorner(x, y);
+    const QString id = addNode(type, corner.x(), corner.y());
     const bool spliced = splice && !id.isEmpty() && applySplice(id, spliceAt(id));
     endEdit(spliced ? tr("Insert node") : tr("Add node"));
     return id;

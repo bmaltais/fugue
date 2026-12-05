@@ -4942,12 +4942,15 @@ Mouse:
 - Double-click on empty graph opens node search.
 - Releasing a dragged link on empty graph opens search filtered to nodes with a compatible port.
 - Shift+drag an output moves all its links. Ctrl+Alt+click on a port disconnects it.
+- A node dragged out of the node library is held by the middle of its title bar: the drag's chip is centred on the pointer,
+  and the node is added with that point there, onto a wire or not. A drag whose pointer is taken away, or whose panel closes,
+  adds nothing.
 - **Drop a node on a wire** to insert it (#949): a node dragged out of the node library, or one node (or its Alt+drag clone)
   dragged on the canvas, whose box lies on a drawn wire. The wire is lit while a drop would insert it. Of several wires under the
   box, the one nearest its middle that the node fits. The node takes the wire on its first input, in node order, the wire's source
   can feed, and gives it on from its first output the wire's target accepts (the same place of a list input). Only that wire
   changes; the output's other wires stay, as do the node's other links. No light and a plain drop: when no input and output fit,
-  when it would make a loop, when several nodes are dragged, when an input or output of the wire's type is linked on the node
+  when it would make a loop, when several nodes are dragged or selected (a pinned one counts), when an input or output of the wire's type is linked on the node
   already, with links hidden, and for a tagged link at rest. An input the shown group's face drives is not used. Reroute points
   before the node stay with its input and those after with the target; one under the node goes; a tag stays with the target.
   Alt held as the node moves or is let go turns it off (Alt at the press clones: let it go and the clone can be inserted). One
@@ -5396,7 +5399,8 @@ and the window keeps its item budget.
   Right open and close one, with the count of nodes under it). The filter is node search's own
   ranking ([12.8](#128-node-search)), so a word finds the same nodes in both, and a query opens every
   category on the way to a match. A **click or Enter adds the node** in the middle of the view; **dragging
-  a row onto the graph** adds it where it is let go (a drop over the panel adds nothing); one undo step
+  a row onto the graph** adds it where it is let go, the pointer at the middle of its title bar, and into a
+  wire it lies on there (12.4) (a drop over the panel adds nothing); one undo step
   either way, as with search. A node's tooltip is its description. Groups of the library
   (`local/<name>`) are listed with the other nodes, and each has a **trash can** at the far end of
   its row (a built-in node and another pack's node have none; a pack is removed from Settings >

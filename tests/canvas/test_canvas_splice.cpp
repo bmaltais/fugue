@@ -142,7 +142,7 @@ private slots:
         document.layout.insert("nodes", layout);
         f.canvas.setDocument(document);
         const QPointF level = f.onWire("preview", "image");
-        QCOMPARE(f.canvas.spliceTypeAt("fugue/crop", level.x() - 60, level.y() - 40).value("toNode").toString(), QString("preview"));
+        QCOMPARE(f.canvas.spliceTypeAt("fugue/crop", level.x(), level.y() - 40).value("toNode").toString(), QString("preview"));
     }
 
     void altTurnsItOff() {
@@ -245,8 +245,8 @@ private slots:
 
     void aNewNodeFromTheLibrary() {
         Fixture f;
-        // Its top left where the pointer lets go: a little up and left of the wire.
-        const QPointF at = f.onWire("save", "image") - QPointF(60, 40);
+        // The pointer holds it by the middle of its title bar: a little above the wire, its box lies on it.
+        const QPointF at = f.onWire("save", "image") - QPointF(0, 40);
         const QVariantMap lit = f.canvas.spliceTypeAt("fugue/crop", at.x(), at.y());
         QCOMPARE(lit.value("toNode").toString(), QString("save"));
         QVERIFY(f.canvas.spliceTypeAt("fugue/text", at.x(), at.y()).isEmpty());
@@ -264,6 +264,9 @@ private slots:
 
         const QString plain = f.canvas.addNodeOnWire("fugue/crop", at.x(), at.y(), false); // Alt
         QCOMPARE(f.source(plain, "image"), QString());
+        const QRectF box = f.canvas.nodeRect(plain); // the same place with or without the wire
+        QVERIFY(qAbs(box.center().x() - at.x()) <= 1);
+        QVERIFY(qAbs(box.top() + f.canvas.headerHeight() / 2 - at.y()) <= 1);
         QCOMPARE(f.canvas.undoStack()->undoText(), QString("Add node"));
     }
 
@@ -274,19 +277,19 @@ private slots:
         document.graph.nodes["text"].inputs.clear();
         document.graph.nodes.insert("other", document.graph.nodes.value("save"));
         QJsonObject layout = document.layout.value("nodes").toObject();
-        layout.insert("other", QJsonObject{{"pos", QJsonArray{1800, 600}}});
+        layout.insert("other", QJsonObject{{"pos", QJsonArray{1800, -900}}});
         document.layout.insert("nodes", layout);
-        document.layout.insert("links", QJsonObject{{"save.image", QJsonObject{{"points", QJsonArray{QJsonArray{1300, 400},
+        // The new node will be "n1": an entry already there for its input is no one's.
+        document.layout.insert("links", QJsonObject{{"save.image", QJsonObject{{"points", QJsonArray{"nowhere", QJsonArray{1300, 400},
                                                                                                     QJsonArray{1700, 400}}},
                                                                              {"tag", true}}}});
         f.canvas.setDocument(document);
         const QPointF between(1500, 400);
-        const QPointF top = between - QPointF(60, 40);
         // A tagged link at rest is a stub, not a wire: nothing to drop on.
-        QVERIFY(f.canvas.spliceTypeAt("fugue/invert", top.x(), top.y()).value("toNode").toString() != QString("save"));
+        QVERIFY(f.canvas.spliceTypeAt("fugue/invert", between.x(), between.y()).value("toNode").toString() != QString("save"));
         f.canvas.setShowTagged(true);
-        QCOMPARE(f.canvas.spliceTypeAt("fugue/invert", top.x(), top.y()).value("segment").toInt(), 1);
-        const QString id = f.canvas.addNodeOnWire("fugue/invert", top.x(), top.y());
+        QCOMPARE(f.canvas.spliceTypeAt("fugue/invert", between.x(), between.y()).value("segment").toInt(), 1);
+        const QString id = f.canvas.addNodeOnWire("fugue/invert", between.x(), between.y());
         QCOMPARE(f.source("save", "image"), id + ".image");
         QCOMPARE(f.source("other", "image"), QString("blur.image"));
         const QJsonObject links = f.canvas.document().layout.value("links").toObject();
@@ -294,6 +297,41 @@ private slots:
         QCOMPARE(links.value("save.image").toObject().value("points").toArray(), (QJsonArray{QJsonArray{1700, 400}}));
         QVERIFY(links.value("save.image").toObject().value("tag").toBool());
         QVERIFY(!links.value(id + ".image").toObject().contains("tag"));
+    }
+
+    // An entry the file holds for the node's unlinked input is not taken by the link the insert makes.
+    void aStaleEntryIsNotInherited() {
+        Fixture f;
+        Document document = f.canvas.document();
+        document.layout.insert("links", QJsonObject{{"crop.image", QJsonObject{{"points", QJsonArray{QJsonArray{1, 2}}}, {"tag", true}}}});
+        f.canvas.setDocument(document);
+        f.drop(f.dragOnto("crop", f.onWire("blur", "image")));
+        QCOMPARE(f.source("crop", "image"), QString("load.image"));
+        QVERIFY(!f.canvas.document().layout.value("links").toObject().contains("crop.image"));
+    }
+
+    void aPinnedNodeSelectedWithItIsStillSeveral() {
+        Fixture f;
+        Document document = f.canvas.document();
+        QJsonObject layout = document.layout.value("nodes").toObject();
+        layout.insert("text", QJsonObject{{"pos", QJsonArray{1000, 900}}, {"pinned", true}});
+        document.layout.insert("nodes", layout);
+        f.canvas.setDocument(document);
+        f.canvas.select({"crop", "text"}, "replace");
+        const QPointF at = f.dragOnto("crop", f.onWire("blur", "image"));
+        QVERIFY(f.g.spliceAt().isEmpty());
+        f.drop(at);
+        QCOMPARE(f.source("blur", "image"), QString("load.image"));
+    }
+
+    // An undo from a key ends the move: nothing stays lit.
+    void anUndoMidDragPutsTheLightOut() {
+        Fixture f;
+        QVERIFY(f.canvas.connectPorts("text", "text", f.canvas.addNode("fugue/text-concat", 0, 2000), "a"));
+        f.dragOnto("crop", f.onWire("blur", "image"));
+        QVERIFY(!f.g.spliceAt().isEmpty());
+        f.canvas.undo();
+        QVERIFY(f.g.spliceAt().isEmpty());
     }
 
     // A wire into a list input's item: that item alone now comes through the node.
@@ -356,16 +394,49 @@ private slots:
             for (int step = 1; step <= 8; ++step)
                 QTest::mouseMove(app.window, from + (to - from) * step / 8);
             QTest::mouseEvent(QTest::MouseMove, app.window, Qt::NoButton, held, to + QPoint(1, 1));
-            if (held)
+            if (held) {
                 QCOMPARE(canvas->property("spliceRow").toInt(), -1);
-            else
+            } else {
                 QTRY_VERIFY(canvas->property("spliceRow").toInt() >= 0);
+                // Alt with the pointer still, wherever the focus is.
+                QTest::keyPress(app.window, Qt::Key_Alt, Qt::AltModifier);
+                QCOMPARE(canvas->property("spliceRow").toInt(), -1);
+                QTest::keyRelease(app.window, Qt::Key_Alt, Qt::NoModifier);
+                QTRY_VERIFY(canvas->property("spliceRow").toInt() >= 0);
+            }
             QTest::mouseRelease(app.window, Qt::LeftButton, held, to);
             QCOMPARE(canvas->property("spliceRow").toInt(), -1);
             QTRY_COMPARE(int(app.model.document().graph.nodes.size()), nodes + 1);
             const InputValue into = app.model.document().graph.nodes.value("blur").inputs.value("image");
             QCOMPARE(into.from().node == QLatin1String("load"), bool(held));
             app.model.undoStack()->undo();
+        }
+        // A cancelled drag adds nothing; one whose panel closes leaves nothing lit and adds nothing.
+        for (const bool closed : {false, true}) {
+            const QPoint to = onScreen() - QPoint(8, 8);
+            QTest::mousePress(app.window, Qt::LeftButton, {}, from);
+            for (int step = 1; step <= 8; ++step)
+                QTest::mouseMove(app.window, from + (to - from) * step / 8);
+            QTest::mouseMove(app.window, to + QPoint(1, 1));
+            QTRY_VERIFY(canvas->property("spliceRow").toInt() >= 0);
+            if (closed) {
+                app.commands.run("panel.nodes");
+                QTRY_COMPARE(canvas->property("spliceRow").toInt(), -1);
+            } else {
+                // The handler's own signal, which Qt sends before it goes inactive when its grab is cancelled.
+                QObject *handler = nullptr;
+                for (QObject *child : row->findChildren<QObject *>())
+                    if (QByteArray(child->metaObject()->className()).contains("DragHandler"))
+                        handler = child;
+                QVERIFY(handler);
+                const QMetaObject *meta = handler->metaObject();
+                const QMetaMethod canceled = meta->method(meta->indexOfSignal("canceled(QEventPoint)"));
+                QVERIFY(canceled.invoke(handler, Qt::DirectConnection, QEventPoint()));
+            }
+            QTest::mouseRelease(app.window, Qt::LeftButton, {}, to);
+            QTRY_COMPARE(canvas->property("spliceRow").toInt(), -1);
+            QTest::qWait(50);
+            QCOMPARE(int(app.model.document().graph.nodes.size()), nodes);
         }
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }

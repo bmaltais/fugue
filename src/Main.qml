@@ -1002,19 +1002,45 @@ ApplicationWindow {
                     done ? "" : (packs && packs.failure !== "" ? packs.failure
                                  : qsTr("%1 could not be deleted from the library.").arg(name)))
             }
-            // A click adds the node in the middle of the view; a drop, where it was let go, and into the wire it lies on
-            // there unless Alt is held (#949); the wire is lit while the drag is over it.
+            // A click adds the node in the middle of the view; a drop, where it was let go (the pointer at the middle of
+            // its title bar), and into the wire it lies on there unless Alt is held (#949); the wire is lit meanwhile.
             // With the Graph not on screen (an area, No app yet), a click brings it first; a drop there does nothing.
             onNodeActivated: typeId => win.atGraphCentre(p => App.canvasModel.addNode(typeId, p.x, p.y))
-            onNodeDragged: (typeId, sceneX, sceneY, alt) => {
-                const p = alt ? null : win.graphPoint(sceneX, sceneY)
-                fugueCanvas.paletteSplice = p ? App.canvasModel.spliceTypeAt(typeId, p.x, p.y) : ({})
+            onNodeDragged: (typeId, sceneX, sceneY) => {
+                win.libraryDrag = { type: typeId, x: sceneX, y: sceneY }
+                win.lightDrop(App.canvasModel.gesture.altDown())
             }
-            onNodeDropped: (typeId, sceneX, sceneY, alt) => {
-                fugueCanvas.paletteSplice = ({})
-                win.atGraphPoint(sceneX, sceneY, p => App.canvasModel.addNodeOnWire(typeId, p.x, p.y, !alt))
+            onNodeDropped: (typeId, sceneX, sceneY) => {
+                const splice = !App.canvasModel.gesture.altDown()
+                win.endLibraryDrag()
+                win.atGraphPoint(sceneX, sceneY, p => App.canvasModel.addNodeOnWire(typeId, p.x, p.y, splice))
             }
+            onNodeDragEnded: win.endLibraryDrag()
+            Component.onDestruction: win.endLibraryDrag() // the panel closed mid-drag (N)
         }
+    }
+    // The drag out of the node library, {type, x, y} in the scene, or null; and the wire its drop would insert into.
+    property var libraryDrag: null
+    function lightDrop(alt) {
+        const p = libraryDrag && !alt ? graphPoint(libraryDrag.x, libraryDrag.y) : null
+        fugueCanvas.paletteSplice = p ? App.canvasModel.spliceTypeAt(libraryDrag.type, p.x, p.y) : ({})
+    }
+    function endLibraryDrag() {
+        libraryDrag = null
+        fugueCanvas.paletteSplice = ({})
+    }
+    // What changes the light with the pointer still: Alt, an edit or an undo from a key, wires hidden or shown.
+    Connections {
+        target: App.canvasModel.gesture
+        enabled: win.libraryDrag !== null
+        function onAltKeyChanged(held) { win.lightDrop(held) }
+    }
+    Connections {
+        target: App.canvasModel
+        enabled: win.libraryDrag !== null
+        function onEdited() { win.lightDrop(App.canvasModel.gesture.altDown()) }
+        function onLinksHiddenChanged() { win.lightDrop(App.canvasModel.gesture.altDown()) }
+        function onShowTaggedChanged() { win.lightDrop(App.canvasModel.gesture.altDown()) }
     }
     // Where a panel's row lands: the middle of the view, the Graph brought on screen when it is not...
     function atGraphCentre(add) {

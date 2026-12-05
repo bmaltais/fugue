@@ -32,9 +32,10 @@ Item {
     signal queryEdited(string query)
     signal categoryToggled(string key)
     signal nodeActivated(string typeId)
-    // Where a row dragged out is now, and where it was let go; `alt`: Alt is held (no insert into a wire, #949).
-    signal nodeDragged(string typeId, real sceneX, real sceneY, bool alt)
-    signal nodeDropped(string typeId, real sceneX, real sceneY, bool alt)
+    // Where a row dragged out is now, and where it was let go; nodeDragEnded: no drag is on any more, dropped or not.
+    signal nodeDragged(string typeId, real sceneX, real sceneY)
+    signal nodeDropped(string typeId, real sceneX, real sceneY)
+    signal nodeDragEnded
     signal groupDeleted(string typeId, string name)
     signal closeRequested
 
@@ -290,8 +291,11 @@ Item {
                 enabled: !row.category
                 // The press was on the trash can: a drag from there takes nothing out.
                 property bool fromTrash: false
-                // Alt as of the pointer's last move: the centroid is reset by the time the drag ends.
-                property bool alt: false
+                // The pointer was taken from the drag: it ends and drops nothing.
+                property bool cancelled: false
+                onCanceled: cancelled = true
+                // A filter typed mid-drag takes the row away with its drag.
+                Component.onDestruction: if (active) root.nodeDragEnded()
                 onActiveChanged: {
                     if (active)
                         fromTrash = row.inTrash(centroid.pressPosition)
@@ -300,17 +304,20 @@ Item {
                         return
                     }
                     ghost.visible = active
-                    if (active)
+                    if (active) {
+                        cancelled = false
                         ghost.text = row.modelData.label
-                    else
-                        root.nodeDropped(row.modelData.key, centroid.scenePosition.x, centroid.scenePosition.y, drag.alt)
+                        return
+                    }
+                    if (!cancelled)
+                        root.nodeDropped(row.modelData.key, centroid.scenePosition.x, centroid.scenePosition.y)
+                    root.nodeDragEnded()
                 }
                 onCentroidChanged: {
                     if (!active || fromTrash)
                         return
-                    drag.alt = (centroid.modifiers & Qt.AltModifier) !== 0
                     ghost.follow(centroid.scenePosition)
-                    root.nodeDragged(row.modelData.key, centroid.scenePosition.x, centroid.scenePosition.y, drag.alt)
+                    root.nodeDragged(row.modelData.key, centroid.scenePosition.x, centroid.scenePosition.y)
                 }
             }
             ToolTip.visible: hover.hovered && tipGate.open && !row.category && row.modelData.description !== ""
@@ -348,8 +355,9 @@ Item {
         border.color: root.look.accent
         opacity: 0.92
         function follow(scene) {
-            x = scene.x + root.u
-            y = scene.y + root.u
+            // On the pointer, which holds the node by the middle of its title bar.
+            x = scene.x - width / 2
+            y = scene.y - height / 2
         }
         Text {
             textFormat: Text.PlainText

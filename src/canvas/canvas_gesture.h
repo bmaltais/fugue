@@ -30,7 +30,8 @@
 // `insertAt` is where a link dragged over a list input's item rows, or an item dragged by its grip, would go (CanvasModel::listDropAt
 // and listMoveAt): the window draws the insertion line and its hint from it.
 // `spliceAt` is the wire a node being moved would be inserted into (CanvasModel::spliceAt, #949): the window lights it.
-// Alt held turns that off: `modifiers` of move() and release(), and altChanged() for the key with a still pointer.
+// Alt held turns that off: `modifiers` of move() and release(), and the Alt key itself with a still pointer, which the
+// module watches the application for, wherever the focus is (`altKeyChanged`, for the window's own drag out of the library).
 
 #include <QList>
 #include <QObject>
@@ -102,6 +103,9 @@ public:
     Q_INVOKABLE void move(const QPointF &screen, const QPointF &world, qreal portTolerance, int modifiers = 0);
     // Alt went down or up.
     Q_INVOKABLE void altChanged(bool held);
+    // Whether Alt is down as of the input event being handled.
+    Q_INVOKABLE bool altDown() const;
+    bool eventFilter(QObject *watched, QEvent *event) override;
     Q_INVOKABLE void release(const QPointF &screen, const QPointF &world, int button, int modifiers,
                              qreal portTolerance);
     // The window lost the pointer: the gesture ends where it was.
@@ -118,6 +122,7 @@ signals:
     void pointerChanged();
     void insertAtChanged();
     void spliceAtChanged();
+    void altKeyChanged(bool held);
     // The pan began (the window keeps the world's position then) and ended (it remembers the view).
     void panStarted();
     void panFinished();

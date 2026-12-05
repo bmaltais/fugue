@@ -640,12 +640,11 @@ private slots:
         const QPoint to = app.at(app.canvas->width() * 0.6, app.canvas->height() * 0.6);
         app.drag(Qt::LeftButton, from, to);
         QTRY_COMPARE(app.model.nodes()->rowCount(), before + 1);
-        // The new node's corner is at the drop point (in world coordinates).
+        // The drop point is at the middle of the new node's title bar (#949), in world coordinates.
         const QString id = app.model.nodes()->data(app.model.nodes()->index(before), NodeList::NodeId).toString();
         const QPointF dropped = app.canvas->mapFromScene(to);
         const QPointF world = QPointF((dropped.x() - app.pan().x()) / app.zoom(), (dropped.y() - app.pan().y()) / app.zoom());
-        const QPointF got(app.model.nodes()->data(app.model.nodes()->index(before), NodeList::X).toReal(),
-                          app.model.nodes()->data(app.model.nodes()->index(before), NodeList::Y).toReal());
+        const QPointF got(app.model.nodeRect(id).center().x(), app.model.nodeRect(id).top() + app.model.headerHeight() / 2);
         QVERIFY2(qAbs(got.x() - world.x()) < 2 && qAbs(got.y() - world.y()) < 2, qPrintable(id));
         // Let go over the panel itself: nothing is added.
         app.drag(Qt::LeftButton, from, from + QPoint(5, 40));
