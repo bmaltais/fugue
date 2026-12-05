@@ -101,7 +101,7 @@ private slots:
         // The scratch home: the finder and the settings both see this one, never the owner's.
         qputenv("HOME", m_tree.filePath("home").toLocal8Bit());
         // The sheet reads the settings and the own model folder from the XDG folders (currentSettings(), dataDir()), not from the
-        // App's settings path. ctest's are folders that last between runs (build/test-config/<test>), so a settings.json left there
+        // App's settings path. ctest's are the whole program's, so a settings.json left there
         // (model_paths) made maybeOffer() false and added in-use rows (22 for 20, 2026-11-28). Scratch ones, and no project.
         for (const char *variable : {"FUGUE_HOME", "FUGUE_PROJECT", "FUGUE_BASE_XDG_CONFIG_HOME", "FUGUE_BASE_XDG_DATA_HOME",
                                      "FUGUE_BASE_XDG_STATE_HOME", "FUGUE_BASE_XDG_CACHE_HOME", "FUGUE_BASE_XDG_RUNTIME_DIR"})

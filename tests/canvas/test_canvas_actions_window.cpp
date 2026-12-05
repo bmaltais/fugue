@@ -100,6 +100,9 @@ class TestCanvasActionsWindow : public QObject {
             const qreal k = picture->property("imageScale").toReal();
             return picture->mapToScene(QPointF(picture->property("imageX").toReal() + px * k, picture->property("imageY").toReal() + py * k)).toPoint();
         };
+        // The picture's place has stopped moving: a bar laid out late (the dialog just opened) shifts it, and the drag with it.
+        QPoint place(-1, -1);
+        QTRY_VERIFY(std::exchange(place, at(0, 0)) == at(0, 0));
         const QPoint from = at(160, 120), to = at(160 + size, 120 + size);
         QTest::mouseMove(app.window, from);
         QTest::mousePress(app.window, Qt::LeftButton, {}, from);
@@ -168,6 +171,12 @@ class TestCanvasActionsWindow : public QObject {
     }
 
     MaskLayer *selectionOf(App &app) const { return view(app)->property("selectionMask").value<MaskLayer *>(); }
+    // The run's result is in the selection. The run ends before that (canvas/selection_landing.h lands it a pass later): a rectangle drawn
+    // in between had the result added into it, and the next request said another area (#951).
+    bool landed(App &app) const {
+        const QObject *landing = view(app)->findChild<QObject *>("canvasViewSelectionLanding");
+        return landing && !landing->property("pending").toBool();
+    }
     // What the model answers a select action: the left half of the canvas is red.
     static QByteArray leftHalf() {
         QImage image(512, 384, QImage::Format_RGB32);
@@ -641,7 +650,7 @@ private slots:
         QTRY_COMPARE(r.jobs().size(), 1);
         QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 0).run)), QRect()); // the whole picture
         r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", leftHalf()}}); });
-        QTRY_VERIFY(!r.actions->selecting());
+        QTRY_VERIFY(landed(r.app));
         // Select subject, with a rectangle drawn: nothing sent.
         drawRectangle(r.app);
         viaMenu(r.app, "Select", "canvas-view.select-subject");
@@ -650,7 +659,7 @@ private slots:
         QTRY_COMPARE(r.jobs().size(), 2);
         QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 1).run)), QRect());
         r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(1), {{"image.png", leftHalf()}}); });
-        QTRY_VERIFY(!r.actions->selecting());
+        QTRY_VERIFY(landed(r.app));
         // An action that needs a selection takes it as it always did, in any mode, with no toggle.
         drawRectangle(r.app);
         taskBar(r.app)->setProperty("chosen", "select-in-box");
@@ -661,7 +670,7 @@ private slots:
         QTRY_COMPARE(r.jobs().size(), 3);
         QCOMPARE(regionRect(regionOf(r.app, askedAt(asked, 2).run)), QRect(160, 120, 100, 100));
         r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(2), {{"image.png", leftHalf()}}); });
-        QTRY_VERIFY(!r.actions->selecting());
+        QTRY_VERIFY(landed(r.app));
         // A result made in an area, tried again in Add: the same area.
         QMetaObject::invokeMethod(view(r.app), "deselect"); // a drag from the old frame's corner would size it
         QTRY_VERIFY(!taskBar(r.app) || !taskBar(r.app)->property("selection").isValid() || taskBar(r.app)->property("selection").isNull());
@@ -673,7 +682,7 @@ private slots:
         QCOMPARE(areaRect(askedAt(asked, 3).area).size(), QSize(90, 90));
         QTRY_COMPARE(r.jobs().size(), 4);
         r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(3), {{"image.png", leftHalf()}}); });
-        QTRY_VERIFY(!r.actions->selecting());
+        QTRY_VERIFY(landed(r.app));
         QTRY_VERIFY(taskBar(r.app)->property("resultShown").toBool());
         click(r.app, "canvasTaskSelectMode-add");
         QVERIFY(find(r.app.window, "canvasTaskSelectInArea")); // the result's area, in every mode

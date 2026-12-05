@@ -13,8 +13,9 @@
 // test gets a home of its own (a temporary folder, removed at exit) and XDG folders in it,
 // so Omarchy's state (~/.local/state/omarchy), the queue, caches and settings are the
 // test's. Run with a HOME of the caller's, an XDG folder still naming the owner's own goes
-// under that HOME. Under ctest HOME and the XDG folders are the test's already and nothing
-// changes here.
+// under that HOME. Under ctest HOME and the XDG folders are the test's already and are kept
+// as named, but emptied first: they stay in build/ between runs, so a test found what an
+// earlier run (or an earlier set of shards) had left there.
 //
 // A test that is killed never removes its home, so each home names its owner (.owner: pid and start time) and the next
 // test to start removes the homes of dead owners (test_home_sweep.h).
@@ -56,6 +57,36 @@ std::filesystem::path normal(const std::string &path) {
 }
 
 bool samePath(const std::string &a, const std::string &b) { return normal(a) == normal(b); }
+
+#ifdef FUGUE_TEST_BUILD_DIR
+// Empties a folder, keeping the folder itself (and so its permissions).
+void emptyFolder(const std::filesystem::path &folder) {
+    std::error_code ignored;
+    for (const auto &entry : std::filesystem::directory_iterator(folder, ignored))
+        std::filesystem::remove_all(entry.path(), ignored);
+}
+
+// ctest's HOME (build/test-home/<test>) and XDG_CONFIG_HOME (build/test-config/<test>) start each run empty, as in a fresh
+// checkout. Only those two places, and once: a test binary that a test starts inherits the mark and leaves its parent's
+// files alone. `run` stays: CMakeLists.txt made it 0700, as a runtime folder must be.
+void emptyTheFoldersOfTheLastRun() {
+    const char *home = std::getenv("HOME");
+    const std::filesystem::path build = normal(FUGUE_TEST_BUILD_DIR);
+    if (!home || normal(home).parent_path() != build / "test-home" || qgetenv("FUGUE_TEST_HOME_EMPTIED") == home)
+        return;
+    std::error_code ignored;
+    for (const auto &entry : std::filesystem::directory_iterator(home, ignored)) {
+        if (entry.path().filename() == "run")
+            emptyFolder(entry.path());
+        else
+            std::filesystem::remove_all(entry.path(), ignored);
+    }
+    const char *config = std::getenv("XDG_CONFIG_HOME");
+    if (config && normal(config).parent_path() == build / "test-config")
+        emptyFolder(config);
+    qputenv("FUGUE_TEST_HOME_EMPTIED", home);
+}
+#endif
 
 void isolateFromTheOwnersFiles() {
     const passwd *owner = ::getpwuid(::getuid());
@@ -127,6 +158,9 @@ void isolateFromTheDesktop() {
     // A command-line call leaves its helper running for the next call (spec 8.10, engine/shared_helper.h). No test leaves one behind:
     // the helper of a call stays its child, as it was. The tests of the shared helper itself clear this.
     qputenv("FUGUE_HELPER_PER_PROCESS", "1");
+#ifdef FUGUE_TEST_BUILD_DIR
+    emptyTheFoldersOfTheLastRun();
+#endif
     isolateFromTheOwnersFiles();
 }
 

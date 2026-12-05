@@ -78,9 +78,9 @@ class TestSidePanelsWindow : public QObject {
 
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
-    // The test's home lasts between runs (build/test-home/), so groups an earlier run saved to the
-    // library would still be there: a group's key would be local/group-10, and the tests that count
-    // library rows would see more than their own. Each test starts with an empty library.
+    // The functions share the process's HOME, so groups an earlier one saved to the library would still
+    // be there: a group's key would be local/group-10, and the tests that count library rows would see
+    // more than their own. Each test starts with an empty library.
     void init() {
         FUGUE_REQUIRE_TEST_HOME(fugue::libraryDir());
         QDir library(fugue::libraryDir());

@@ -98,6 +98,9 @@ FocusScope {
     property string hoveredNode: ""
     property var hoverPort: ({})
     property var hoverLink: ({})
+    // Where a tag was clicked, until the pointer leaves that spot: the click draws the wire in full, and a short wire's cut handle
+    // would appear under the pointer, so a second click would remove the link (8.4).
+    property var tagPressedAt: null
     // The list item row under the pointer (CanvasModel::listItemAt, 12.6): its wire is lit and so is the node it comes from.
     property var hoverItem: ({})
     // Where a link or a list item being dragged would go into a list (CanvasGesture::insertAt): the insertion line and its hint.
@@ -414,6 +417,9 @@ FocusScope {
         onPointChanged: {
             if (point.position !== lastPlace) {
                 lastPlace = point.position
+                const tag = canvas.tagPressedAt
+                if (tag && Math.hypot(point.position.x - tag.x, point.position.y - tag.y) > cutHandle.width)
+                    canvas.tagPressedAt = null
                 canvas.model.jumps.pointerMoved()
             }
             if (canvas.gesture === "")
@@ -701,6 +707,8 @@ FocusScope {
             if (canvas.inLens(mouse.x, mouse.y) && canvas.portUnder(mouse.x, mouse.y).node === undefined)
                 canvas.closeLens()
             const onCut = cutHandle.visible && Math.hypot(mouse.x - cutHandle.cx, mouse.y - cutHandle.cy) <= cutHandle.width / 2
+            if (canvas.hoverLink.mark !== undefined)
+                canvas.tagPressedAt = Qt.point(mouse.x, mouse.y)
             // A press on a Frame's edge resizes it: which one is asked before the gesture clears the hover.
             const at = canvas.toWorld(mouse.x, mouse.y)
             const edge = canvas.frameEdgeAt(at, canvas.model.nodeAt(at.x, at.y) !== "", false)
@@ -1944,7 +1952,11 @@ FocusScope {
         readonly property real cy: world.y + (canvas.hoverLink.midY || 0) * world.scale
         // Not on a tag (a tagged link drawn as a stub): its wire is not drawn, the handle would sit in the tag's own click area, and a source's tag
         // stands for several links.
-        visible: canvas.hoverLink.row !== undefined && canvas.hoverLink.mark === undefined && canvas.gesture === "" && canvas.tier === 0
+        // Nor under the pointer right after a click on a tag (tagPressedAt).
+        readonly property bool underTagClick: canvas.tagPressedAt !== null
+            && Math.hypot(cx - canvas.tagPressedAt.x, cy - canvas.tagPressedAt.y) <= width
+        visible: canvas.hoverLink.row !== undefined && canvas.hoverLink.mark === undefined && !underTagClick && canvas.gesture === ""
+                 && canvas.tier === 0
         x: cx - width / 2
         y: cy - height / 2
         width: 18

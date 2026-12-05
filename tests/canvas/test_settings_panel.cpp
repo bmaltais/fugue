@@ -336,7 +336,9 @@ private slots:
     // Clear all (spec 10.6): one button beside the total, off while there is nothing to clear;
     // it asks first, with the total and what is lost, and the yes clears every kind.
     void clearAllAsksFirstAndClearsEveryKind() {
-        QDir(fugue::thumbnailsDir()).removeRecursively();
+        // Nothing to clear of any kind: the functions before this one in the same process share its cache.
+        FUGUE_REQUIRE_TEST_HOME(fugue::cacheDir());
+        QDir(fugue::cacheDir()).removeRecursively();
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.commands.trigger("cache.clear-previews");
