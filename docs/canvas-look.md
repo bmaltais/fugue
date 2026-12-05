@@ -1048,6 +1048,8 @@ Built differs from the board in two places, the tint (built `kit-frost` alpha x 
 0.18; accept, it is the same at the default) and the blur (built: a small texture scaled up, not a radius in pixels; the board's
 radius is the target and is matched by the scale). The default Frost slider is the setting (`frost`, 0 to 1, 0.6).
 
+`KitChip.outlined` (#941): no fill and no raise until hovered, a 1px edge of the text colour at 45%: a button that stands among raised choosers (**Always use on this computer** under **Default for AI nodes**), where the raised chip read as a second dropdown or a disabled one in light themes.
+
 ### 20.8 KitToggle: tone glass (Built; no backdrop blur: the track is translucent colour)
 
 Built: pill, white knob, `toggled(value)`, Space, 10u x 7u press area, 100 ms. **To change** (owner: toggles are glass in the

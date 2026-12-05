@@ -359,7 +359,7 @@ class CanvasModel : public QObject {
     Q_PROPERTY(bool inGroup READ inGroup NOTIFY scopeChanged)
     // The pin the level on screen's nodes inherit (#405): the nearest pin of the instances entered, else the workflow's own `provider`.
     // Empty at the top without one. A node's own pin wins over it; the compiler resolves it the same way.
-    Q_PROPERTY(QString inheritedPin READ inheritedPin NOTIFY scopeChanged)
+    Q_PROPERTY(QString inheritedPin READ inheritedPin NOTIFY inheritedPinChanged)
 
 public:
     explicit CanvasModel(const fugue::Registry *registry, QObject *parent = nullptr);
@@ -1144,6 +1144,8 @@ signals:
     void documentReplaced();
     // The level shown changed: a group was entered or left (the rows were reset just before).
     void scopeChanged();
+    // With the scope, and when this computer's Run AI nodes on changes (a model pick's pin gives way to it, #941).
+    void inheritedPinChanged();
     void nodeMoveAsked(const QString &node, const QVariantMap &changes);
     void runOnAsked(const QStringList &nodes);
     // The group.interface command: the window opens the interface editor of the group shown.

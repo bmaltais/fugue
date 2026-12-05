@@ -948,7 +948,10 @@ Reply canvasPlaces(const Command &command, Context &context) {
         QJsonObject place{{"name", target.name}, {"kind", target.kind}, {"state", target.state}, {"billed", target.kind == QLatin1String("runpod")}};
         // Automatic follows the action's Run on, else this computer's "Run AI nodes on" (#941): say where, when it is not left to the run.
         if (const QString applies = effectiveRunOn({}, bound.document.graph.runOn); target.kind == QLatin1String("auto") && !applies.isEmpty())
+        {
             place.insert("default", applies);
+            place.insert("default_by", bound.document.graph.runOn.isEmpty() ? QStringLiteral("computer") : QStringLiteral("action"));
+        }
         const Candidate *candidate = nullptr;
         for (const Candidate &each : candidates)
             if (each.instance.name == target.name)

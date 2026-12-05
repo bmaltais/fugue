@@ -1390,7 +1390,7 @@ private:
     // into the registry runs do not use, so a run under way keeps its providers.
     Compilation compileRequest(const RunRequest &request) {
         refill(m_compileRegistry, m_compileTypes);
-        return compileForRun(request.document, m_compileRegistry, {request.target, {}, request.entered, request.from, request.overrides, {}, request.pauses},
+        return compileForRun(request.document, m_compileRegistry, {request.target, {}, request.entered, request.from, request.overrides, {}, request.pauses, request.computer},
                              runCompileSetup(m_setup.registerProviders, m_trust, m_setup.activeCanvas));
     }
 
@@ -1957,7 +1957,10 @@ void RunService::runFirst(const QString &run) {
 QString RunService::start(const RunRequest &request) {
     const QString id = request.id.isEmpty() ? newRunId() : request.id;
     m_started.insert(id);
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, id, request] { w->start(id, request); }, Qt::QueuedConnection);
+    RunRequest held = request;
+    if (!held.computer)
+        held.computer = computerRunOn();
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, id, held] { w->start(id, held); }, Qt::QueuedConnection);
     return id;
 }
 

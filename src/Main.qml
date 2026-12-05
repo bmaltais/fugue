@@ -725,6 +725,8 @@ ApplicationWindow {
                 const problem = App.settings.set("run_on", App.runOn.workflow)
                 if (problem !== "")
                     App.workflows.notify(problem)
+                else
+                    App.runOn.setWorkflow("auto") // it follows the setting now: one step Undo takes back
             }
             onRunOnOpening: App.runOn.refresh()
             onRunOnPicked: value => App.runOn.setWorkflow(value)

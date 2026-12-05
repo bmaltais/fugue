@@ -445,6 +445,11 @@ private slots:
         QMetaObject::invokeMethod(always, "tapped");
         QTRY_COMPARE(r.runOn->computerDefault(), QStringLiteral("gx10"));
         QVERIFY(!r.runOn->canSetDefault());
+        // The workflow went back to Automatic with it, as one step Undo takes back (the setting stays).
+        QCOMPARE(r.app.model.document().graph.runOn, QString());
+        r.app.model.undo();
+        QCOMPARE(r.app.model.document().graph.runOn, QStringLiteral("gx10"));
+        QCOMPARE(r.runOn->computerDefault(), QStringLiteral("gx10"));
         QTRY_COMPARE(r.itemNamed("runOnDefaultNote")->property("text").toString(), QStringLiteral("This is this computer's default."));
 
         r.runOn->setWorkflow("auto");
@@ -493,6 +498,7 @@ private slots:
         popover(true);
         shot("a-popover-always");
         popover(false);
+        r.runOn->setWorkflow("gx10");
         QCOMPARE(r.app.settings.set("run_on", "gx10"), QString());
         popover(true);
         shot("b-popover-is-default");

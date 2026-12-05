@@ -30,6 +30,9 @@ Rectangle {
     property int textElide: Text.ElideRight
     property bool round: false // as wide as tall, fully round (a glyph button in a corner)
     property bool bordered: false // a hairline edge, for a chip that stands on its own (Cancel)
+    // A button among raised choosers: no fill and no raise until hovered, a 1px edge of the text colour, so it never reads as another
+    // dropdown or a disabled one, in light themes too (#941).
+    property bool outlined: false
     // A filter that is on takes the window's tone (the KitPanel above, KitTone.js) as translucent colour, as a toggle does, instead of
     // the quiet selection color; with the Colour slider at 0, or no panel above, the selection color.
     property bool toned: false
@@ -83,14 +86,15 @@ Rectangle {
          : alarmed ? (hovered || pressed ? look.dangerHover : look.dangerFill)
          : glass ? "transparent" : pressed ? look.menuRow
          : success ? Qt.tint(look.kitChip, Qt.alpha(successColor, hovered ? 0.32 : 0.24))
-         : current ? currentFill : hovered ? look.kitChipHover : look.kitChip
+         : current ? currentFill : hovered ? look.kitChipHover : outlined ? "transparent" : look.kitChip
     readonly property bool ring: activeFocus && FocusInput.keyboard // the accent ring is for the keyboard only (owner, 2026-11-25)
     // In a dialog's row the primary and the solid red answer have no ring of their own: the row draws one 3px outside them
     // (KitDialogButtons; review, 2026-11-27).
     readonly property bool ringOutside: dialogRow && (primary || solidDanger)
     readonly property bool successEdge: success && !glass && !primary && !alarmed
-    border.width: ring && !ringOutside ? 2 : successEdge || (bordered && !solidDanger) ? 1 : 0
-    border.color: ring ? (primary ? look.accentForeground : alarmed ? look.error : look.accent) : successEdge ? successColor : look.hairlineStrong
+    border.width: ring && !ringOutside ? 2 : successEdge || outlined || (bordered && !solidDanger) ? 1 : 0
+    border.color: ring ? (primary ? look.accentForeground : alarmed ? look.error : look.accent) : successEdge ? successColor
+                  : outlined ? Qt.alpha(look.text, 0.45) : look.hairlineStrong
     activeFocusOnTab: enabled && interactive
     opacity: enabled && !dimmed ? 1 : 0.4
     Accessible.role: Accessible.Button
@@ -98,7 +102,7 @@ Rectangle {
     Accessible.onPressAction: chip.tapped()
     Behavior on color { ColorAnimation { duration: chip.look.params.durColor; easing.type: Easing.OutCubic } }
 
-    KitRaise { look: chip.look; radius: chip.radius; visible: !chip.glass; under: chip.primary || chip.solidDanger }
+    KitRaise { look: chip.look; radius: chip.radius; visible: !chip.glass && !chip.outlined; under: chip.primary || chip.solidDanger }
     Loader {
         id: glassLoader
         anchors.fill: parent

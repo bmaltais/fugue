@@ -26,6 +26,7 @@
 #include "canvas_app.h"
 #include "../disk_pack.h"
 #include "../test_home_guard.h"
+#include "engine/settings.h"
 #include "engine/points_file.h"
 #include "engine/fake_provider.h"
 #include "engine/freeze.h"
@@ -1328,6 +1329,32 @@ private slots:
         for (const QString &id : ids)
             r.service->cancel(id);
         QTRY_COMPARE(cancelled.size(), 3);
+    }
+
+    // This computer's Run AI nodes on is read when Run is pressed (#941): changed while the question is open, the yes still starts the run
+    // as it was asked.
+    void aSettingChangedWhileTheQuestionIsOpenMovesNoRun() {
+        QTemporaryDir config;
+        const QByteArray before = qgetenv("XDG_CONFIG_HOME");
+        const auto restore = qScopeGuard([before] { qputenv("XDG_CONFIG_HOME", before); });
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        QVERIFY(fugue::changeSetting(fugue::settingsPath(), "run_on", "local").isEmpty());
+        RunApp r(kGraph, false, imageDescription(), {}, "https://api.example.com/v1");
+        QVERIFY(r.app.open());
+        QSignalSpy asked(r.service.get(), &RunService::remoteConsentNeeded);
+        fugue::RunRequest request;
+        request.document = r.app.model.document();
+        const QString id = r.service->start(request);
+        QTRY_COMPARE(asked.size(), 1);
+        QVERIFY(fugue::changeSetting(fugue::settingsPath(), "run_on", "auto").isEmpty());
+        r.service->answerRemote(id, true, asked.first().at(2).toInt());
+        const QString compiled = r.app.dir.path() + "/runs/" + id + "/compiled.json";
+        QTRY_VERIFY(QFile::exists(compiled));
+        QFile file(compiled);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray bytes = file.readAll();
+        QVERIFY2(bytes.contains("\"run_on\": \"local\""), bytes.constData());
+        r.service->cancel(id);
     }
 
     // The window closes while the check that precedes the question is under way: nothing is queued or written, and nothing crashes.

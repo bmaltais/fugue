@@ -1,6 +1,8 @@
 #include "engine/run_targets.h"
 
 #include <QEventLoop>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
@@ -15,6 +17,7 @@
 #include "engine/model_family.h"
 #include "engine/model_library.h"
 #include "engine/host_models.h"
+#include "engine/json.h"
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
 #include "engine/settings.h"
@@ -627,10 +630,23 @@ ComputerRunOn computerRunOn() {
     const QString setting = currentSettings().runOn;
     if (setting.isEmpty() || setting == QLatin1String("auto"))
         return {};
-    const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath());
-    if (!loaded.ok())
+    if (setting == QLatin1String("local"))
         return {setting, {}};
-    return computerRunOn(setting, loaded.value());
+    // The names alone: loading the instances also reads the pods' state and the keys, and the window asks this while it paints.
+    QStringList names;
+    const Result<QJsonObject> file = readJsonObject(providersPath());
+    if (file.ok()) {
+        for (const QJsonValue &entry : file->value(QStringLiteral("providers")).toArray())
+            names << entry.toObject().value(QStringLiteral("name")).toString();
+    } else if (QFileInfo::exists(providersPath())) {
+        return {setting, {}};
+    } else {
+        for (const ProviderInstance &instance : defaultProviderInstances())
+            names << instance.name;
+    }
+    if (names.contains(setting))
+        return {setting, {}};
+    return {{}, setting};
 }
 
 QString effectiveRunOn(const QString &asked, const QString &workflow) {
@@ -643,7 +659,7 @@ QString effectiveRunOn(const QString &asked, const QString &workflow) {
 Error missingRunOnDefault(const QString &name) {
     Error warning = makeError(
         QStringLiteral("unknown_provider"),
-        QStringLiteral("Run AI nodes on names %1, which is not set up on this computer: Automatic is used.").arg(name),
+        QStringLiteral("Run AI nodes on names \u201c%1\u201d, which is not set up here: Automatic is used.").arg(name),
         QStringLiteral("Choose another place in Settings > General, or add %1 back.").arg(name));
     warning.severity = Error::Severity::Warning;
     return warning;

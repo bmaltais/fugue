@@ -73,6 +73,7 @@ struct CompiledNode {
     // The Run on that applies (`fugue run --on`, else Graph::runOn, else this computer's setting: effectiveRunOn): empty for auto, "local", or an instance name. The scheduler
     // applies it to the stage nodes a helper can run, after the node's own pin (#405).
     QString runOn;
+    bool runOnByDefault = false; // `runOn` is this computer's setting, not --on or the workflow's: what a refusal says
     QString frozen;   // a result-cache key, or empty (10.4)
     // Lazy inputs (3.2) that lost their value because what feeds them is muted or came out empty, by name, with the
     // reason: upstream_muted or upstream_empty. They are left out of `inputs`. The node is skipped with that reason when
@@ -144,6 +145,12 @@ struct InputOverride {
     InputValue value;
 };
 
+// This computer's "Run AI nodes on" (settings.json's run_on, #941) as it can be used (computerRunOn, run_targets.h).
+struct ComputerRunOn {
+    QString target;  // "local" or an instance's name; empty: Automatic
+    QString missing; // the name the setting holds that is no configured instance: `target` is then empty
+};
+
 struct CompileOptions {
     // "Run to here" (3.4): the path id to stop at. Only it and what it needs
     // are kept, and no sink is added. A group instance's path id stands for every live node inside it (a group card); any other path id that is not a node of the
@@ -161,6 +168,9 @@ struct CompileOptions {
     QString provider;
     // `fugue run --on <name|local|auto>`: replaces the workflow's `graph.run_on` for this compile ("auto" clears it).
     QString runOn;
+    // This computer's setting as the caller read it, so a run compiled again (after a consent) goes where it was when Run was pressed. Unset:
+    // read now.
+    std::optional<ComputerRunOn> computer;
     // The configured provider instance names (providers.json). When set,
     // every pin must be one of them (unknown_provider); when not, pins are
     // not checked.

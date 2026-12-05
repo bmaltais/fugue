@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 
 using namespace fugue;
 
@@ -203,17 +204,23 @@ QString LinkJump::portLabel(const QStringList &scope, const QString &node, const
 QString LinkJump::pinOf(const QStringList &scope, const QString &node) const {
     // As the compiler resolves it: a top-level node's pin that a model pick made on its own gives way to the workflow's Run on.
     const Document &top = m_canvas->m_scope.isEmpty() ? m_canvas->m_document : m_canvas->m_root;
-    const QString runOn = effectiveRunOn({}, top.graph.runOn);
-    if (const Node *found = nodeAt(scope, node); found && !found->provider.isEmpty() && !(scope.isEmpty() && !runOn.isEmpty() && top.hasAutomaticPin(node)))
+    // Asked only where it decides: effectiveRunOn reads the settings files, and a tooltip asks this for every link.
+    std::optional<QString> applies;
+    const auto runOn = [&] {
+        if (!applies)
+            applies = effectiveRunOn({}, top.graph.runOn);
+        return *applies;
+    };
+    if (const Node *found = nodeAt(scope, node); found && !found->provider.isEmpty() && !(scope.isEmpty() && top.hasAutomaticPin(node) && !runOn().isEmpty()))
         return found->provider;
     // A group's pin reaches the nodes inside it: the nearest instance entered that has one.
     for (int depth = int(scope.size()); depth > 0; --depth)
         if (const Node *instance = nodeAt(scope.mid(0, depth - 1), scope[depth - 1]);
-            instance && !instance->provider.isEmpty() && !(depth == 1 && !runOn.isEmpty() && top.hasAutomaticPin(scope[0])))
+            instance && !instance->provider.isEmpty() && !(depth == 1 && top.hasAutomaticPin(scope[0]) && !runOn().isEmpty()))
             return instance->provider;
     if (!top.graph.provider.isEmpty())
         return top.graph.provider;
-    return runOn;
+    return runOn();
 }
 
 QString LinkJump::itemWords(const QStringList &scope, const QString &node, const QString &input, int item) const {

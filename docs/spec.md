@@ -2167,7 +2167,7 @@ A provider instance is a configured use of a provider module, stored in
   node's own pin (or `graph.provider`) wins over it, but only the person's own pin: a pin a model pick made on its
   own (the `host_pin` marker, [8.7](#87-shipped-providers) pins) gives way to the workflow's Run on, `local` included. With a host, those nodes go there whatever
   files are on this machine, and a host that is down refuses the run with the reason
-  (`provider_unreachable`: "<host> is not answering, and this workflow runs on it", or "Start the
+  (`provider_unreachable`: "<host> is not answering, and this workflow runs on it" (for this computer's default, below: "and this computer runs AI nodes there (Run AI nodes on)"), or "Start the
   RunPod pod first"): there is no fallback to this machine. `local` never uses a paired host or a
   pod. `fugue run <file> --on <name|local|auto>` replaces it for one run, and so does `fugue canvas act <canvas> <action> --on <name|local|auto>`
   (#847: the PhotoCraft panel's Run on; with `--provider`, `--fetch-missing`, `--use-host-files`, `--allow-remote` and `--over-budget` as `run` takes them; placed on a host the models it
@@ -2183,11 +2183,13 @@ A provider instance is a configured use of a provider module, stored in
   run, lanes, Get ready, `canvas act` and `canvas places`) it does for the setting too. `--on auto` is Automatic itself,
   whatever the setting says. In the window a workflow's **Automatic** means "follow this computer", and reads
   "gx10 (your default)"; the run bar's popover has **Always use on this computer**, which sets the setting from the
-  workflow's own choice and leaves the workflow as it was. The setting is never written into a workflow or an export.
+  workflow's own choice and puts the workflow back on Automatic (one undo step, which leaves the setting; node pins
+  stay). A run reads the setting when Run is pressed and keeps that answer through its consent, budget and download
+  questions (`RunRequest::computer`). The setting is never written into a workflow or an export.
   A setting that names no configured instance is Automatic, with a warning (`unknown_provider`, severity warning) on a
-  check, a run and `settings list`, and a line in Settings and in the popover; a disabled instance is still the
+  check or a run of a workflow with a provider node and on `settings list`, and a line in Settings and in the popover; a disabled instance is still the
   choice, and refuses as a workflow's would. `canvas places` gives its Automatic place a `default` (where it goes, by
-  the action's Run on or the setting) when there is one, and the PhotoCraft panel names it and reads that place's
+  the action's Run on or the setting) and a `default_by` (`action` or `computer`) when there is one, and the PhotoCraft panel names it and reads that place's
   models, cost and consent for Automatic. It is a `preferences` setting ([1.4.2](#142-projects)).
 - **Download on run (owner request, 2026-11-28).** A run placed on a host (Run on, or a node's pin) that lacks models it reads is not refused when
   Fugue can say where to get them: after the privacy question of [8.2](#82-provider-instances), if one is needed, the window asks one `Question` that lists

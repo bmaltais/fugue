@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 
+#include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/error.h"
 #include "engine/host_models.h"
@@ -88,11 +89,7 @@ bool applyRunOn(Requirement &requirement, const QString &runOn, const QList<Cand
 using MakeProvider = std::function<Result<std::shared_ptr<Provider>>(const ProviderInstance &)>;
 void describeCandidates(const QList<ProviderInstance> &instances, std::function<void(QList<Candidate>)> done, const MakeProvider &make = {});
 
-// This computer's "Run AI nodes on" (settings.json's run_on, #941) as it can be used now.
-struct ComputerRunOn {
-    QString target;  // "local" or an instance's name; empty: Automatic
-    QString missing; // the name the setting holds that is no configured instance: `target` is then empty
-};
+// This computer's "Run AI nodes on" (settings.json's run_on, #941; ComputerRunOn, compiler.h) as it can be used now.
 ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances);
 // Over settings.json and providers.json as they are now. A providers.json that cannot be read calls nothing missing: the run says why.
 ComputerRunOn computerRunOn();

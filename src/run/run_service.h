@@ -151,6 +151,9 @@ struct RunRequest {
     // together (`batchRuns` of them). A run that is not of one leaves it empty.
     QString batch;
     int batchRuns = 1;
+    // This computer's Run AI nodes on as it was at Run (#941): start() reads it when unset, and every compile of the run uses it, so a
+    // setting changed while a question is open moves no run the person said yes to.
+    std::optional<ComputerRunOn> computer;
 };
 
 // A copy of the image a result handle names (its "path", "hash"), at most 512 wide, in `dir`, made once per content: {"url", "width", "height",

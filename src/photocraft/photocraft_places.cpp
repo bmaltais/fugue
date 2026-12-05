@@ -145,7 +145,7 @@ std::optional<PlaceList> parsePlaces(const QByteArray &output, QString *why) {
             return fail(QStringLiteral("a place has no name"));
         place.name = json.value(QStringLiteral("name")).toString();
         if (!text(json, "kind", &place.kind, &problem, true) || !text(json, "state", &place.state, &problem, true) ||
-            !text(json, "reason", &place.reason, &problem) || !text(json, "default", &place.defaultPlace, &problem) || !flag(json, "billed", &place.billed, &problem) ||
+            !text(json, "reason", &place.reason, &problem) || !text(json, "default", &place.defaultPlace, &problem) || !text(json, "default_by", &place.defaultBy, &problem) || !flag(json, "billed", &place.billed, &problem) ||
             !flag(json, "off_machine", &place.offMachine, &problem) || !flag(json, "allowed", &place.allowed, &problem))
             return fail(problem);
         if (json.contains(QStringLiteral("models"))) {
@@ -194,7 +194,7 @@ QString sizeText(double bytes) {
 QString fileSizeText(double bytes) { return bytes > 0 ? sizeText(bytes) : QCoreApplication::translate("fugue::PhotoCraftPlaces", "size unknown"); }
 
 const Place &automatic() {
-    static const Place place{{}, QStringLiteral("auto"), QStringLiteral("unknown"), {}, false, false, true, std::nullopt, {}, {}, {}, {}};
+    static const Place place{{}, QStringLiteral("auto"), QStringLiteral("unknown"), {}, false, false, true, std::nullopt, {}, {}, {}, {}, {}};
     return place;
 }
 
@@ -342,9 +342,12 @@ bool PhotoCraftPlaces::shown() const {
 }
 
 QString PhotoCraftPlaces::placeText(const Place &place) const {
-    if (place.kind == QLatin1String("auto"))
-        return place.defaultPlace.isEmpty() ? tr("Automatic")
-                                            : tr("%1 (your default)").arg(place.defaultPlace == QLatin1String("local") ? tr("This computer") : place.defaultPlace);
+    if (place.kind == QLatin1String("auto")) {
+        if (place.defaultPlace.isEmpty())
+            return tr("Automatic");
+        const QString where = place.defaultPlace == QLatin1String("local") ? tr("This computer") : place.defaultPlace;
+        return place.defaultBy == QLatin1String("action") ? tr("%1 (the action's choice)").arg(where) : tr("%1 (your default)").arg(where);
+    }
     if (place.kind == QLatin1String("local"))
         return tr("This computer");
     return place.name;
@@ -434,7 +437,8 @@ QString PhotoCraftPlaces::generateText() const {
 }
 
 QString PhotoCraftPlaces::blocker() const {
-    if (m_process && m_wanted != QLatin1String("auto") && (m_list.action != m_action || m_listSets != m_sets))
+    // Automatic with a default is a place too: its lines and questions are that place's.
+    if (m_process && (m_wanted != QLatin1String("auto") || !chosen().defaultPlace.isEmpty()) && (m_list.action != m_action || m_listSets != m_sets))
         return tr("Fugue is checking where this can run."); // the place chosen is not yet known for this action or model
     const Place &place = runsOn();
     if (!shown())

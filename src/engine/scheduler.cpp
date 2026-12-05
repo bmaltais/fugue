@@ -1104,7 +1104,9 @@ private:
             if (!selection && runOnStage && runOn != QLatin1String("local") && selection.errors().first().code == QLatin1String("provider_unreachable")) {
                 Errors refused = selection.errors();
                 if (!refused.first().message.contains(QLatin1String("no pod running")))
-                    refused.first().message = QStringLiteral("%1 is not answering, and this workflow runs on it. %2").arg(runOn, refused.first().message);
+                    refused.first().message = (n.node->runOnByDefault ? QStringLiteral("%1 is not answering, and this computer runs AI nodes there (Run AI nodes on). %2")
+                                                                      : QStringLiteral("%1 is not answering, and this workflow runs on it. %2"))
+                                                  .arg(runOn, refused.first().message);
                 selection = Result<Selection>(refused);
             }
             // A paired host that is not answering may still have made this node's result already (#492): the cache is asked with the

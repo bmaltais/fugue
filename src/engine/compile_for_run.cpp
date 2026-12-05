@@ -27,6 +27,7 @@ Compilation compileForRun(const Document &document, Registry &registry, const Ru
     options.from = request.from;
     options.provider = request.provider;
     options.runOn = request.runOn;
+    options.computer = request.computer;
     options.entered = request.entered;
     options.pauses = request.pauses;
     options.overrides = request.overrides;

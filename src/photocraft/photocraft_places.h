@@ -70,6 +70,7 @@ struct Place {
     QString costAmount; // "$0.042"
     QList<PlaceBudget> budget;
     QString defaultPlace; // Automatic only: where it goes by the action's Run on or this computer's setting (#941); empty: Fugue picks
+    QString defaultBy;    // who says so: "computer" (this computer's setting) or "action" (its own Run on)
 
     QString value() const { return name.isEmpty() ? QStringLiteral("auto") : name; } // what the chooser and the choice file say
     bool away() const { return kind == QLatin1String("host") || kind == QLatin1String("runpod"); }

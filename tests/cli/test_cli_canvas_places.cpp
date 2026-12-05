@@ -221,6 +221,7 @@ private slots:
         QVERIFY2(away.error().value("message").toString().contains("gx10"), away.out.constData());
         QCOMPARE(fugue(act + QStringList{"--on", "auto"}).errorCode(), QString("model_missing"));
         QCOMPARE(fugue({"canvas", "places", "generative-fill", "--json"}).place("").value("default").toString(), QString("gx10"));
+        QCOMPARE(fugue({"canvas", "places", "generative-fill", "--json"}).place("").value("default_by").toString(), QString("computer"));
         write(path("config/fugue/settings.json"), R"({"run_on": "gone"})");
         QCOMPARE(fugue(act).errorCode(), QString("model_missing"));
         QVERIFY(!fugue({"canvas", "places", "generative-fill", "--json"}).place("").contains("default"));

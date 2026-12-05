@@ -3,12 +3,13 @@ set -euo pipefail
 
 # Cheap source checks that run in well under a second (no build); bin/test runs them first.
 #
-# 1. moc trap (#617): moc reads a raw string as code. In a file it parses, a raw string that spans lines and has a line
-#    with `//` followed by a `"` (typically a URL in JSON, `"source": "https://..."`) makes moc treat the rest
-#    of the line as a comment and stop: it prints nothing ("No relevant classes found") and the link then
-#    fails with "undefined reference to vtable". Put the URL on the string's last line, build it in pieces
-#    (QStringLiteral("https:") + "//..."), or move the text to a file. (A `//` with no `"` after it on the line,
-#    or on the last line, is fine; checked with moc 6.)
+# 1. moc trap (#617): moc reads a raw string as code. In a file it parses, a raw string line with `//` followed by a `"` (typically
+#    a URL in JSON, `"source": "https://..."`) makes moc treat the rest of that line as a comment and stop: it prints nothing ("No
+#    relevant classes found") and the link then fails with "undefined reference to vtable". Two checks: such a line before the
+#    string's last line is flagged from the text; and, because the last line or a one-line string does the same inside a class body
+#    (a test's slots) when the braces moc then sees do not balance, each file with such a string and a Q_OBJECT is run through moc,
+#    which must give every Q_OBJECT its meta object (about 1 s; skipped where moc is not installed, and the link says it there).
+#    Escape the string, build it in pieces (QStringLiteral("https:") + "//..."), define it outside the class, or move the text to a file.
 # 2. templates submodule (#641): a branch must not move the `templates` gitlink to a commit that does not
 #    contain the one on the base (origin/main): a stale submodule checkout committed with `git commit -a`
 #    rolled it back once (#622). A deliberate rollback says so with "templates rollback" in a commit message.
@@ -52,6 +53,23 @@ if ((${#files[@]})); then
     echo "  ${hits//$'\n'/$'\n'  }" >&2
     echo "  Move the // to the string's last line or build it in pieces; see docs/testing.md." >&2
     failed=1
+  fi
+  moc=$(command -v /usr/lib/qt6/moc /usr/lib/qt6/libexec/moc | head -n 1 || true)
+  if [[ -n $moc ]]; then
+    lost=()
+    while IFS= read -r file; do
+      grep -qE 'R"[^(]{0,16}\(' "$file" && grep -qE '//.*"' "$file" || continue
+      want=$(grep -cE '^[[:space:]]*Q_OBJECT\b' "$file" || true)
+      ((want)) || continue
+      got=$("$moc" "$file" 2>/dev/null | grep -cE 'QMetaObject [A-Za-z0-9_:]+::staticMetaObject = ' || true)
+      ((got >= want)) || lost+=("$file")
+    done < <(printf '%s\n' "${files[@]}")
+    if ((${#lost[@]})); then
+      echo "bin/check-quick: moc loses a Q_OBJECT class in these files, which have a raw string with // before a double quote (#617):" >&2
+      printf '  %s\n' "${lost[@]}" >&2
+      echo "  Escape that string, build it in pieces or define it outside the class; see docs/testing.md." >&2
+      failed=1
+    fi
   fi
 fi
 

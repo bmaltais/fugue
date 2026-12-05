@@ -1239,6 +1239,20 @@ private slots:
         QVERIFY2(errors.first().message.contains("gx10 is not answering"), qPrintable(errors.first().message));
     }
 
+    // The same refusal for this computer's default (#941) names the setting, not the workflow.
+    void aDefaultPlaceThatIsDownSaysItIsThisComputers() {
+        RunOnWorld w;
+        w.host->setDescribeErrors({makeError("provider_unreachable", "gx10 (http://gx10.example.ts.net:8787): timed out.")});
+        auto graph = w.graph("gx10");
+        for (auto node = graph.nodes.begin(); node != graph.nodes.end(); ++node)
+            node->runOnByDefault = true;
+        Run run(graph, w.world.folder(), w.world.environment());
+        run.start();
+        QTRY_VERIFY(run.isFinished());
+        const QString message = run.outcome().errors.value(0).message;
+        QVERIFY2(message.contains("this computer runs AI nodes there") && !message.contains("this workflow"), qPrintable(message));
+    }
+
     void runOnAnUnknownNameIsUnknownProvider() {
         RunOnWorld w;
         Run run(w.graph("nowhere"), w.world.folder(), w.world.environment());

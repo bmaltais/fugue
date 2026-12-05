@@ -57,7 +57,8 @@ on every place its nodes run.
 A computer with no GPU, or one that should always use your other machine, does not need the choice made in every
 workflow. **Settings > General > Run AI nodes on** sets it for this computer: **Automatic** (the default), **This
 computer**, or one of your SSH hosts, paired helpers or RunPod services. **Always use on this computer** in **Where this
-workflow runs** sets it from the workflow's current choice.
+workflow runs** sets it from the workflow's current choice and puts the workflow back on **Automatic**, so it
+follows the setting (Undo brings the workflow's choice back; the setting stays). Nodes set to run elsewhere keep it.
 
 - A workflow left on **Automatic** follows it, and the run bar says so: "gx10 (your default)". Choosing a place in a
   workflow, or on a node, still wins.
@@ -338,7 +339,7 @@ start`.
 **"release_unverified" from `fugue pair`.** The release's `SHA256SUMS` has no valid signature for the key your
 Fugue carries, or lists no helper for that host. Nothing was changed. Use `--build`, or another release.
 
-**"<host> is not answering, and this workflow runs on it".** Check that the machine is on and that `ssh <host>`
+**"<host> is not answering, and this workflow runs on it"** (or "and this computer runs AI nodes there"). Check that the machine is on and that `ssh <host>`
 works, or choose **This computer** in **Where this workflow runs**.
 
 **A model will not download on the host.** The helper sends no credentials, so a gated Hugging Face model cannot be

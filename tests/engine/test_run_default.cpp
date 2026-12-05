@@ -31,7 +31,7 @@ void setComputer(const QString &runOn) { QVERIFY(changeSetting(settingsPath(), "
 
 Registry makeRegistry() {
     Registry registry;
-    QByteArray manifest = "{'manifest': 1, 'id': 'fugue/note', 'version': '1.0.0', 'name': 'Note', 'sink': true, 'runtime': {'kind': 'builtin'},"
+    QByteArray manifest = "{'manifest': 1, 'id': 'fugue/note', 'version': '1.0.0', 'name': 'Note', 'sink': true, 'capabilities': 'latent.sample', 'runtime': {'kind': 'builtin'},"
                           " 'inputs': [{'name': 'text', 'type': 'text', 'default': 'x'}], 'outputs': [{'name': 'text', 'type': 'text'}]}";
     manifest.replace('\'', '"');
     if (hasErrors(registry.addManifest(QJsonDocument::fromJson(manifest).object())))
@@ -114,6 +114,14 @@ private slots:
         QCOMPARE(problems.size(), 1);
         QCOMPARE(problems.first().severity, Error::Severity::Warning);
         QVERIFY2(problems.first().message.contains("gone"), qPrintable(problems.first().message));
+        // Nothing is said where no node asks a provider, and a run keeps the answer it was given.
+        QVERIFY(compile(Document::load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}").value(), registry, {}).problems().isEmpty());
+        CompileOptions held;
+        held.computer = ComputerRunOn{"local", {}};
+        const Compilation kept = compile(workflow({}), registry, held);
+        QCOMPARE(kept->nodes.value("a").runOn, QString("local"));
+        QVERIFY(kept->nodes.value("a").runOnByDefault);
+        QVERIFY(kept.problems().isEmpty());
         // A workflow with its own Run on never asks the setting, so nothing is said.
         QVERIFY(compile(workflow("local"), registry, {}).problems().isEmpty());
     }

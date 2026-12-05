@@ -45,6 +45,7 @@ QString markOf(const QString &kind) {
 
 RunOnModel::RunOnModel(CanvasModel *canvas, InstancesFn instances, MakeProvider make, QObject *parent)
     : QObject(parent), m_canvas(canvas), m_instances(std::move(instances)), m_make(std::move(make)) {
+    connect(this, &RunOnModel::defaultChanged, canvas, &CanvasModel::inheritedPinChanged);
     connect(canvas, &CanvasModel::edited, this, &RunOnModel::syncWorkflow);
     connect(canvas, &CanvasModel::documentReset, this, &RunOnModel::syncWorkflow);
     m_workflow = canvas->document().graph.runOn;

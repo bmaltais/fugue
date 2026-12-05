@@ -221,6 +221,7 @@ private:
     const Registry &m_registry;
     const CompileOptions &m_options;
     QString m_runOn; // the Run on that applies (effectiveRunOn: --on, the workflow's, this computer's); empty: Automatic
+    bool m_runOnByDefault = false;
     Errors m_errors;
 
     std::deque<Scope> m_scopes;
@@ -1378,6 +1379,7 @@ CompiledGraph Compiler::shape() {
         node.sink = flat.spec().sink && !quiet(flat);
         node.provider = flat.provider;
         node.runOn = m_runOn;
+        node.runOnByDefault = m_runOnByDefault;
         node.frozen = flat.frozen;
         node.lazyDropped = flat.lazyDropped;
         node.overridden = flat.overridden;
@@ -1392,10 +1394,14 @@ CompiledGraph Compiler::shape() {
 }
 
 Compilation Compiler::run() {
-    m_runOn = effectiveRunOn(m_options.runOn, m_doc.graph.runOn);
-    if (m_options.runOn.isEmpty() && m_doc.graph.runOn.isEmpty())
-        if (const QString missing = computerRunOn().missing; !missing.isEmpty())
-            warn(missingRunOnDefault(missing));
+    ComputerRunOn computer; // read only when neither --on nor the workflow says
+    if (m_options.runOn.isEmpty() && m_doc.graph.runOn.isEmpty()) {
+        computer = m_options.computer ? *m_options.computer : computerRunOn();
+        m_runOn = computer.target;
+        m_runOnByDefault = !m_runOn.isEmpty();
+    } else {
+        m_runOn = effectiveRunOn(m_options.runOn, m_doc.graph.runOn);
+    }
     checkRecursion();
     m_scopes.push_back(Scope{});
     Scope *top = &m_scopes.back();
@@ -1403,6 +1409,10 @@ Compilation Compiler::run() {
     top->provider = m_options.provider.isEmpty() ? m_doc.graph.provider : m_options.provider;
     build(top);
     check(top);
+    // Said only where it matters: a workflow with a node a provider serves.
+    if (!computer.missing.isEmpty()
+        && std::any_of(m_types.cbegin(), m_types.cend(), [](const NodeType *type) { return type && !type->capabilities.isUndefined(); }))
+        warn(missingRunOnDefault(computer.missing));
     checkProviders();
     checkTarget();
     checkOverrides();
@@ -1542,6 +1552,8 @@ QJsonObject CompiledGraph::toJson() const {
             node["provider"] = it->provider;
         if (!it->runOn.isEmpty())
             node["run_on"] = it->runOn;
+        if (it->runOnByDefault)
+            node["run_on_default"] = true;
         if (!it->frozen.isEmpty())
             node["frozen"] = it->frozen;
         if (!it->lazyDropped.isEmpty()) {
@@ -1635,6 +1647,7 @@ std::optional<CompiledGraph> readCompiled(const QJsonObject &json, Errors &error
         node.sink = o.value("sink").toBool();
         node.provider = o.value("provider").toString();
         node.runOn = o.value("run_on").toString();
+        node.runOnByDefault = o.value("run_on_default").toBool();
         node.frozen = o.value("frozen").toString();
         if (!o.value("lazy_dropped").isUndefined() && !o.value("lazy_dropped").isObject())
             fail(QStringLiteral("Node %1: \"lazy_dropped\" must be an object.").arg(path), path);

@@ -117,15 +117,15 @@ Item {
                     onPicked: value => summary.picked(value)
                 }
             }
-            // The workflow's choice made this computer's setting (#941); the workflow itself is not changed.
+            // The workflow's choice made this computer's setting (#941), and the workflow back on Automatic, which follows it (Undo takes that back).
             KitChip {
                 objectName: "runOnAlways"
                 visible: summary.canSetDefault
                 look: summary.look
                 pill: true
-                bordered: true
+                outlined: true
                 text: qsTr("Always use on this computer")
-                tip: qsTr("Workflows left on Automatic run their AI nodes there too (Settings > General > Run AI nodes on). Nothing is saved into a workflow.")
+                tip: qsTr("Sets Settings > General > Run AI nodes on. This workflow goes back to Automatic and follows it; nodes set to run elsewhere stay.")
                 Layout.alignment: Qt.AlignRight
                 onTapped: {
                     choice.forceActiveFocus() // the chip goes with the press: focus stays in the panel
@@ -136,7 +136,7 @@ Item {
                 objectName: "runOnDefaultNote"
                 textFormat: Text.PlainText
                 visible: text !== ""
-                text: summary.missingDefault !== "" ? qsTr("Your default, %1, is not set up on this computer: Automatic is used.").arg(summary.missingDefault)
+                text: summary.missingDefault !== "" ? qsTr("Your default place, \u201c%1\u201d, is not set up here: Automatic is used.").arg(summary.missingDefault)
                       : summary.isDefault ? qsTr("This is this computer's default.") : ""
                 color: summary.look.label
                 font.pixelSize: summary.look.labelSize
