@@ -6,9 +6,10 @@ import "../kit"
 // A 3D view's viewport (spec 14.6): the point cloud drawn live from a camera that the mouse, the wheel and the keys
 // move (ViewOrbit: Blender's navigation and the old GaussianViewer's keys), framed exactly as the node renders (the
 // photo's aspect or the shape asked for, letterboxed), with the photo over it at an opacity the person sets. It knows nothing of nodes or
-// the canvas: give it a cloud, the camera numbers and their limits; it announces the camera a person settles on.
+// the canvas: give it a cloud or a splat, the camera numbers and their limits; it announces the camera a person settles on.
 //
-// Input:  points (a fugue/points file), overlay (the photo's picture url), camera ({azimuth, ...}), limits
+// Input:  points (a fugue/points file) or splat (a Gaussian splat and its photo's camera, canvas/splat_data.h's
+//         SplatSpec map), overlay (the photo's picture url), camera ({azimuth, ...}), limits
 //         ({name: [min, max]}), shape ({aspect, width, height}; empty: the photo's), editable, wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any).
 // Output: committed(camera) once per gesture (one undo step), pressed, leave (Escape: the keys go back to the
 //         Graph), contextMenu(x, y) (a right click that did not drag).
@@ -17,6 +18,7 @@ Item {
     id: root
     required property CanvasLook look
     property string points
+    property var splat: ({})
     property string overlay
     property var camera: ({})
     property var limits: ({})
@@ -65,6 +67,7 @@ Item {
             objectName: "pointCloud"
             anchors.fill: parent
             source: root.points
+            splat: root.splat
             camera: orbitModel.camera
             shape: root.shape
             smooth: orbitModel.stepped
@@ -196,6 +199,23 @@ Item {
         text: cloudItem.status === "loading" ? qsTr("Reading the 3D…")
               : cloudItem.status === "error" ? cloudItem.errorString
               : GraphicsInfo.api === GraphicsInfo.Software ? qsTr("The 3D view needs a GPU.") : ""
+    }
+    // Not over the middle: the view is still there to move.
+    Text {
+        textFormat: Text.PlainText
+        objectName: "viewportPartial"
+        anchors.top: parent.top
+        anchors.topMargin: root.look.unit
+        x: root.look.unit
+        width: parent.width - 2 * root.look.unit
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        visible: cloudItem.partial
+        color: "white"
+        style: Text.Outline
+        styleColor: "black"
+        font.pixelSize: root.look.captionSize
+        text: qsTr("Too heavy to draw whole: the furthest parts are left out.")
     }
 
     component Chip: Rectangle {

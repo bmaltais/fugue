@@ -146,10 +146,7 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
     const int threads = std::clamp(options.threads > 0 ? options.threads : int(std::thread::hardware_concurrency()), 1, 256);
     const auto cancelled = [&] { return options.cancelled && options.cancelled->load(std::memory_order_relaxed); };
     const view3d::Pose pose = view3d::pose(camera, source);
-    // The source's pinhole in the frame's pixels, centres on whole numbers in both.
-    view3d::Intrinsics view = view3d::intrinsics(camera, source);
-    const double scaleX = double(width) / source.width, scaleY = double(height) / source.height;
-    view = {width, height, view.fx * scaleX, view.fy * scaleY, (view.cx + 0.5) * scaleX - 0.5, (view.cy + 0.5) * scaleY - 0.5};
+    const view3d::Intrinsics view = frameIntrinsics(camera, source, width, height);
     const double nearest = view3d::kNear * source.pivot, furthest = view3d::kFar * source.pivot;
 
     // Project, in chunks that keep the cloud's order.
@@ -299,6 +296,12 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
 }
 
 } // namespace
+
+view3d::Intrinsics frameIntrinsics(const view3d::Camera &camera, const view3d::Source &source, int width, int height) {
+    const view3d::Intrinsics own = view3d::intrinsics(camera, source);
+    const double scaleX = double(width) / source.width, scaleY = double(height) / source.height;
+    return {width, height, own.fx * scaleX, own.fy * scaleY, (own.cx + 0.5) * scaleX - 0.5, (own.cy + 0.5) * scaleY - 0.5};
+}
 
 Frame render(const Cloud &cloud, const view3d::Source &source, const view3d::Camera &camera, int width, int height,
              const Options &options) {

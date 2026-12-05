@@ -7379,7 +7379,7 @@ viewer's focal slider is the `lens` input row, and its free roll is kept (it los
 
 An object photo can become a 3D Gaussian splat (TripoSplat): a few hundred thousand soft ellipsoids that are seen from
 any side. The helper makes that file (`image.object3d`, 8.1), and the engine reads it and draws it through the 3D
-View's camera (14.6). No node or viewport uses it yet.
+View's camera (14.6), on the processor and in the viewport on the GPU. No node makes one in a graph yet.
 
 **The file** (`engine/splat_file.h`, which reads and writes it; plain C++17, and the helper is built with the same
 source). The PLY that TripoSplat saves and 3DGS tools read: `format binary_little_endian 1.0`, one element `vertex`, and
@@ -7445,7 +7445,28 @@ from six cameras each: PSNR 51 to 70 dB, mean difference under 0.03 of an 8-bit 
 formulas were compared with the 3DGS and Mip-Splatting rasterizers' source, not with their pictures. A render takes 40 to
 85 ms on a Ryzen 5 5600X (12 threads), 245 ms on one thread; reading the file 20 to 40 ms.
 
-Tests: `tests/engine/test_splat_render.cpp`.
+**The viewport** (#952 slice 4). The 3D view's viewport (14.6: the same item, camera controls, keys, frame shape, photo
+overlay and easing) draws a splat live when it is given one instead of a point cloud:
+`ViewportView { splat: {file, yaw, distance, width, height, fx, fy, cx, cy} }` (`canvas/splat_data.h`, `SplatSpec`):
+the PLY, the turn `upright` takes, and the photo's pinhole with the orbit's pivot at `distance`; `fy` defaults to `fx`,
+`cx` and `cy` to the middle. A node's viewport state carries it as `splat` beside `overlay`. No node sets it yet (slice 5).
+
+- Each Gaussian is one instanced quad over its ellipse; the vertex shader is `project()` in floats and the fragment
+  shader the same alpha, with the render's constants passed in. They are blended back to front in half floats over black,
+  in the render's order. On an RTX 3090 the picture is within 0.1 of an 8-bit step of the render's on average (OpenGL
+  and Vulkan, the trial's teacup and made-up splats).
+- The file is read, and its Gaussians sorted by depth for each camera, on worker threads; one sort runs at a time and a
+  frame drawn meanwhile keeps the last order. 262,112 Gaussians sort in 7 ms (Ryzen 5 5600X) and draw in about 3 ms at
+  800 x 800 (RTX 3090).
+- Bounds: the viewport takes 4 million Gaussians (the file is refused from its header beyond that), leaves out a
+  deviation over 10,000 pivot depths, and draws on average at most 1024 Gaussians over a pixel, by an estimate made with
+  the sort: beyond that the furthest are left out and the view says so. The render instead refuses such a file.
+- With the software scene graph (no GPU) the file is read and the view says that it needs a GPU, as for a point cloud. A
+  GPU without instancing or float textures says that it cannot draw the splat.
+
+Tests: `tests/engine/test_splat_render.cpp`, `tests/canvas/test_viewport_splat.cpp` (what the shader is given, the
+order, the bounds, the item); on a GPU, `bin/gpu-shot test_viewport_gpu` (the GPU's picture against the render's;
+`FUGUE_GPU_SHOT_SPLAT=<folder with splat.ply and camera.json>` adds a real one and its timings).
 
 ## 15. Milestones
 

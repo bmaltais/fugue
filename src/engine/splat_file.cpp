@@ -79,7 +79,7 @@ void putFloat(unsigned char *b, float value) {
 
 namespace {
 
-Cloud readFile(const std::string &path, std::string *error) {
+Cloud readFile(const std::string &path, std::string *error, std::uint64_t most) {
     Cloud cloud;
     std::error_code ignored;
     if (!std::filesystem::is_regular_file(path, ignored)) // a pipe or a device would block or never end
@@ -113,8 +113,10 @@ Cloud readFile(const std::string &path, std::string *error) {
             if (vertex || first != "vertex" || !digits || more) // the splats must be the file's only element
                 return fail(error, bad + ": it must have one element, the vertices."), cloud;
             count = std::stoull(second);
-            if (count > kMaxSplats)
-                return fail(error, "The splat " + path + " has more than 16 million Gaussians."), cloud;
+            if (count > std::min(most, kMaxSplats))
+                return fail(error, "The splat " + path + " has more than " + std::to_string(std::min(most, kMaxSplats) >> 20)
+                                       + " million Gaussians."),
+                       cloud;
             vertex = true;
         } else if (key == "property" && vertex) {
             const int bytes = scalarBytes(first);
@@ -176,11 +178,11 @@ Cloud readFile(const std::string &path, std::string *error) {
 
 } // namespace
 
-Cloud read(const std::string &path, std::string *error) {
+Cloud read(const std::string &path, std::string *error, std::uint64_t most) {
     if (error)
         error->clear();
     try {
-        return readFile(path, error);
+        return readFile(path, error, most);
     } catch (const std::bad_alloc &) {
         fail(error, "Not enough memory to read the splat " + path + ".");
         return {};

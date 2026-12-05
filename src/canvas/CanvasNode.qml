@@ -822,9 +822,10 @@ Item {
             // Crop (#73): the picture arriving at its input, with the frame over it, at full detail.
             readonly property bool cropping: node.canvasModel.isCrop(node.nodeId) && node.thumbnailText === ""
             // A 3D view (spec 14.6): its viewport, once the node made a point cloud, at full detail.
-            readonly property bool viewing: node.viewport.points !== undefined && node.thumbnailText === ""
+            readonly property bool viewing: (node.viewport.points !== undefined || node.viewport.splat !== undefined)
+                                            && node.thumbnailText === ""
             // A 3D view with no cloud yet (never run, or reopened): Make 3D in the slot, at full detail, unless it runs now.
-            readonly property bool making: node.viewport.points === undefined && node.runState !== "running"
+            readonly property bool making: node.viewport.points === undefined && node.viewport.splat === undefined && node.runState !== "running"
                                            && node.canvasModel.isViewport(node.nodeId)
             // A node with a painted mask (Load Image, Paint Mask, #174): its picture with the mask over it, at full detail.
             readonly property var maskPort: node.inputs.find(p => p.widgetType === "mask")
@@ -872,7 +873,8 @@ Item {
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
                         look: node.look
-                        points: node.viewport.points
+                        points: node.viewport.points || ""
+                        splat: node.viewport.splat || ({})
                         overlay: node.viewport.overlay || ""
                         // Selected: the wheel and a pinch move the view; not selected, a plain wheel moves the canvas (#437)
                         wheelModifiers: node.selected ? Qt.KeyboardModifierMask : Qt.AltModifier

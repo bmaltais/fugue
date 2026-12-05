@@ -2999,3 +2999,16 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - One-up over ComfyUI, which has no per-computer place for nodes: the bar says where the run will go before Run, and the setting never travels in the file.
 - Taken without the owner: **the button also puts the workflow on Automatic** (review of the first version: a workflow left naming the place would carry it to other computers; Undo restores it); **the setting is in the `preferences` class** (medium-high: a project that inherits preferences keeps the computer's place); **no button on Automatic** (high: there is nothing to set from; Settings sets it back to Automatic).
 - Rule: Learned place (a new row at the end of the hosts group; nothing moved). Floor (24px or more). Primary (no new accent control). Keyboard (the chip is in the popover's Tab order after the choice, Enter and Space press it, and focus goes to the choice when it leaves; the General row is `Choices`).
+
+### 2026-12-05 Gaussian splats in the 3D viewport (#952 slice 4; the agent decided, each to confirm)
+
+- Control: none new. The viewport of 14.6 (`ViewportView.qml`) also draws a splat (spec 14.7), with the same pointer, wheel and keys, Reset and Photo chips and focus ring.
+- Old: the viewport drew point clouds only.
+- New: a splat in the same view; one note along the top, "Too heavy to draw whole: the furthest parts are left out.", for a file over the viewport's work budget.
+- Convention: Blender's viewport navigation, as 14.6. Deviation: none new.
+- Decisions:
+  - **The same item and controls, not a second viewer** (high): one camera model, and nothing new to learn.
+  - **A heavy splat is drawn in part, with a note, instead of refused as the render refuses it** (medium): the view stays movable, and moving out of the cloud usually brings the whole of it back. The note is at the top, not over the middle, so it does not hide what is being turned.
+  - **Without a GPU it says "The 3D view needs a GPU."** (high), as for a point cloud, instead of drawing on the processor: a render takes 40 to 250 ms, too slow to orbit.
+- Rules met: Feedback ("Reading the 3D…" while it is read and first sorted, errors as sentences), Stable layout.
+

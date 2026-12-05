@@ -45,8 +45,9 @@ struct Cloud {
     }
 };
 
-// Empty `error` on success; else a plain sentence for a person.
-Cloud read(const std::string &path, std::string *error);
+// Empty `error` on success; else a plain sentence for a person. A file of more than `most` Gaussians (at most kMaxSplats)
+// is refused before anything is allocated for it.
+Cloud read(const std::string &path, std::string *error, std::uint64_t most = kMaxSplats);
 // Opacity 0 and 1 and scale 0 have no finite logarithm: they are written as the nearest value that has one. Each of
 // `comments` is a `comment ` line of the header (one line of ASCII or UTF-8, under 16 KB; the header is 64 KB at most).
 bool write(const std::string &path, const Cloud &cloud, std::string *error, const std::vector<std::string> &comments = {});
