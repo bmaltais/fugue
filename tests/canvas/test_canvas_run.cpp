@@ -3053,11 +3053,8 @@ echo '{"outputs": {"text": "painted"}}'
         QFile saved(r.app.dir.path() + "/run-bar.json");
         QVERIFY(saved.open(QIODevice::ReadOnly));
         QCOMPARE(QJsonDocument::fromJson(saved.readAll()).object().value("batch").toInt(), 3);
-        for (int i = 0; i < 3 && r.runs->busy(); ++i) {
-            r.runs->cancel();
-            QTest::qWait(100);
-        }
-        QTRY_VERIFY(!r.runs->busy());
+        // Cancel until nothing is left: each cancel stops one run, and the next starts when the machine gets to it.
+        QTRY_VERIFY((r.runs->cancel(), !r.runs->busy()));
 
         // Up to the one node, each run has its own seed, in the order they were asked for.
         r.app.model.widgets()->setSeedMode("gen", "seed", "increment");
