@@ -104,6 +104,8 @@ FocusScope {
     // page allows: a service just added, below the fold, shows from its title and no sliver of the group before it.
     function reveal(item) {
         Qt.callLater(() => {
+            if (!item || typeof item.mapToItem !== "function") // rebuilt before this ran
+                return
             const r = item.mapToItem(scroller.contentItem, 0, 0)
             scroller.contentY = Math.max(0, Math.min(r.y + 2 * u, scroller.contentHeight - scroller.height))
         })
@@ -116,6 +118,8 @@ FocusScope {
     // Scrolls the page as little as it takes to show `item` whole; one taller than the page shows from its top, 2u below the page's edge.
     function showAll(item, height) {
         Qt.callLater(() => {
+            if (!item || typeof item.mapToItem !== "function")
+                return
             const h = height ?? item.height // a row that is still growing says how tall it will be
             const r = item.mapToItem(scroller.contentItem, 0, 0)
             if (h > scroller.height - 4 * u || r.y < scroller.contentY)
