@@ -39,19 +39,46 @@ FocusScope {
     signal popOutRequested()
     // Ctrl+F: the page that has a search puts the keyboard in it.
     signal findRequested()
+    // The service row open on the Providers page: it goes with the page to the other host (Main.qml), so a start question asked in it
+    // is not left in a closed row.
+    readonly property string openService: providers.expandedName
+    function openServiceRow(name: string) {
+        if (name === "")
+            providers.expandedName = ""
+        else
+            providers.setExpanded(name, true)
+    }
+
+    // Closing and popping out. A field commits as the keyboard leaves it, so that happens here, while the page is still seen: false when
+    // the model refuses what was typed there and then (or it starts the check of a held pod's new key), and Settings stays with the
+    // words. Asked again it goes: the field has the stored value back.
+    function settle(): bool {
+        if (!(Window.activeFocusItem instanceof TextInput))
+            return true
+        const checking = model.runpod.keyChecking
+        error = ""
+        const tab = pageTabs.itemAt(Math.max(0, pages.findIndex(p => p.id === page)))
+        if (tab)
+            tab.forceActiveFocus()
+        return error === "" && (checking || !model.runpod.keyChecking)
+    }
+    function requestClose() {
+        if (settle())
+            closeRequested()
+    }
 
     // Escape closes from any page and from a text field. Ctrl+W, the key of app.settings and the quit command's are taken as key presses:
     // the window host keeps its keys (`ownKeys`, modal_guard.h) and the sheet is modal, which puts the main window's shortcuts to sleep.
-    Keys.onEscapePressed: closeRequested()
+    Keys.onEscapePressed: requestClose()
     Keys.onPressed: event => {
         if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_W) {
-            closeRequested()
+            requestClose()
         } else if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_F) {
             findRequested()
         } else if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) { // never a bare letter: a field owns it
             const id = App.commands.ownerOfPress(event.key, event.modifiers)
             if (id === "app.settings")
-                closeRequested()
+                requestClose()
             else if (id === "app.quit")
                 App.commands.trigger("app.quit") // its question, if it asks one, opens over the sheet or closes the window first
             else
@@ -155,7 +182,7 @@ FocusScope {
             title: qsTr("Settings")
             subtitle: qsTr("How Fugue looks, where it keeps things and how it runs.")
             showClose: true
-            onClosed: panel.closeRequested()
+            onClosed: panel.requestClose()
             KitChip {
                 objectName: "settingsPopOut"
                 visible: panel.inSheet
@@ -166,7 +193,7 @@ FocusScope {
                 glyph: "app-window"
                 text: qsTr("Open in its own window")
                 tip: qsTr("Keep Settings beside the graph while you work")
-                onTapped: panel.popOutRequested()
+                onTapped: if (panel.settle()) panel.popOutRequested()
             }
         }
 
@@ -481,6 +508,7 @@ FocusScope {
 
                     // Providers
                     ProvidersPage {
+                        id: providers
                         visible: panel.page === "providers"
                         Layout.fillWidth: true
                         host: panel

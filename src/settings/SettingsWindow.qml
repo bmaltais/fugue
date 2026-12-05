@@ -23,6 +23,8 @@ ApplicationWindow {
     objectName: "settingsWindow"
     required property SettingsModel model
     property alias page: panel.page
+    readonly property string openService: panel.openService
+    function openServiceRow(name: string) { panel.openServiceRow(name) }
 
     readonly property CanvasLook look: App.theme.look
     readonly property real u: look.unit

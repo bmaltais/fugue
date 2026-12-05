@@ -8,6 +8,7 @@
 
 #include "canvas_app.h"
 #include "engine/paths.h"
+#include "engine/providers.h"
 #include "settings/model_setup.h"
 #include "tour_probe.h"
 #include "../test_shard.h"
@@ -132,8 +133,9 @@ private slots:
         QFETCH(bool, inWindow);
         QFETCH(int, key);
         QFETCH(int, modifiers);
-        App app(load(emptyDoc));
+        App app(load(oneNode));
         QVERIFY(app.open());
+        const QString title = app.workflows.windowTitle();
         app.canvas->forceActiveFocus();
         inWindow ? app.openSettingsWindow() : openSheet(app);
         QTRY_VERIFY(inWindow ? shown(app) : sheetOpened(app));
@@ -147,8 +149,55 @@ private slots:
             clickItem(host, close);
         }
         QTRY_VERIFY(inWindow ? !host->isVisible() : sheetGone(app));
+        QCOMPARE(app.model.nodes()->rowCount(), 1); // Ctrl+W closed Settings, not the workflow behind it
+        QCOMPARE(app.workflows.windowTitle(), title);
         if (!inWindow)
             QTRY_VERIFY(app.canvas->hasActiveFocus());
+    }
+
+    // A field saves as the keyboard leaves it, so only the keys and the close button close the sheet; Escape puts a typed key back,
+    // closing commits, and a refused value keeps the sheet with its words. The open service row goes to the window and back.
+    void typedFieldsAndTheOpenRowSurviveTheSheet() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("fal"), QString());
+        const int fal = app.settings.providers().size() - 1;
+        QCOMPARE(app.settings.setProviderField(fal, "key", "good-key"), QString());
+        const auto stored = [&] { return fugue::loadProviderInstances(app.settings.providersPath()).value().at(fal).key; };
+        openSheet(app, "providers");
+        QObject *panel = sheet(app)->findChild<QObject *>("settingsPanel");
+        QVERIFY(QMetaObject::invokeMethod(panel, "openServiceRow", Q_ARG(QString, "fal.ai")));
+        const auto input = [&](const QString &name) {
+            QQuickItem *field = find(app.window, QStringLiteral("%1-%2").arg(name).arg(fal));
+            return field ? field->property("input").value<QQuickItem *>() : nullptr;
+        };
+        QTRY_VERIFY(input("providerKey"));
+        input("providerKey")->forceActiveFocus();
+        QTest::keyClick(app.window, Qt::Key_X);
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, QPoint(4, app.window->height() / 2)); // the scrim
+        QTest::qWait(100);
+        QVERIFY(sheetOpened(app));
+        QCOMPARE(stored(), QString("good-key"));
+        QTest::keyClick(app.window, Qt::Key_Escape); // the typed text goes, the sheet stays
+        QVERIFY(sheetOpened(app));
+        QCOMPARE(input("providerKey")->property("text").toString(), QString());
+        QCOMPARE(stored(), QString("good-key"));
+
+        QQuickItem *budget = nullptr;
+        QTRY_VERIFY((budget = find(app.window, QStringLiteral("providerBudget-%1").arg(fal))));
+        budget->property("input").value<QQuickItem *>()->forceActiveFocus();
+        QTest::keyClick(app.window, Qt::Key_X); // refused: not an amount
+        QTest::keyClick(app.window, Qt::Key_W, Qt::ControlModifier);
+        QTest::qWait(100);
+        QVERIFY(sheetOpened(app));
+        QTRY_VERIFY(find(app.window, "settingsError"));
+
+        clickItem(app.window, find(app.window, "settingsPopOut"));
+        QTRY_VERIFY(shown(app));
+        QCOMPARE(app.settingsWindow()->property("openService").toString(), QString("fal.ai"));
+        app.settingsWindow()->close();
+        openSheet(app);
+        QCOMPARE(sheet(app)->property("openService").toString(), QString("fal.ai"));
     }
 
     // Escape in a popup of either host closes the popup and not Settings. The sheet's model folder setup is the main window's, over it.

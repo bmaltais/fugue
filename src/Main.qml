@@ -605,11 +605,14 @@ ApplicationWindow {
         if (!win.settingsWindow) {
             win.settingsWindow = settingsComponent.createObject(win.contentItem, {transientParent: win})
             win.settingsWindow.visibleChanged.connect(() => {
-                if (!win.settingsWindow.visible)
-                    sheet.page = win.settingsWindow.page // the next ask, the sheet's, is where the window was left
+                if (!win.settingsWindow.visible) { // the next ask, the sheet's, is where the window was left
+                    sheet.page = win.settingsWindow.page
+                    sheet.openServiceRow(win.settingsWindow.openService)
+                }
             })
         }
         win.settingsWindow.present(sheet.page)
+        win.settingsWindow.openServiceRow(sheet.openService)
     }
     Component {
         id: settingsSheetComponent
