@@ -45,6 +45,7 @@
 namespace fugue {
 
 class FileHashes;
+class ModelCatalog;
 class Registry;
 struct DeclaredPortType;
 struct Settings;
@@ -73,10 +74,13 @@ struct MissingModel {
 // empty object.
 QJsonObject companionTokenizer(const QString &diffusionFile);
 
-// The file a catalog model needs beside it (CatalogModel::companion: the weights of VGGT's ONNX graph), for the model
-// `handle` names: the companion's handle with its `source` and `size` from the catalog, or an empty object when the
-// catalog has no entry of that hash with a companion. Read from the catalog alone: no file is read.
-QJsonObject catalogCompanion(const QJsonObject &handle);
+// The files a catalog model needs and a person never picks (CatalogModel::companions: the weights of an ONNX graph,
+// the other graphs of a model in several), for the model `handle` names: each one's handle with its `source` and `size`
+// from the catalog, or nothing when the catalog has no entry of that hash with companions. Read from the catalog alone:
+// no file is read.
+QList<QJsonObject> catalogCompanions(const QJsonObject &handle);
+// The same from a catalog already read, for a caller with several handles.
+QList<QJsonObject> catalogCompanions(const QJsonObject &handle, const ModelCatalog &catalog);
 
 class ModelLibrary {
 public:

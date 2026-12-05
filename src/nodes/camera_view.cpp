@@ -1,0 +1,161 @@
+#include "nodes/camera_view.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+
+#include <vips/vips8>
+
+#include <algorithm>
+#include <cmath>
+
+#include "engine/file_hashes.h"
+#include "engine/media.h"
+#include "engine/model_library.h"
+#include "engine/picture_identity.h"
+#include "engine/vips.h"
+#include "nodes/pixel_io.h"
+
+namespace fugue::nodes {
+
+Values photoViewInputs(const NodeContext &context, const QString &type, Errors *warnings) {
+    Values inputs = context.inputs;
+    const QString source = context.input(QStringLiteral("source")).text();
+    if (source.isEmpty())
+        return inputs;
+    inputs.insert(QStringLiteral("source"), Value(QString()));
+    const QString photo = photoIdentity(context);
+    const QStringList camera = pictureBoundInputs(type);
+    const bool linked = std::any_of(camera.cbegin(), camera.cend(), [&](const QString &name) { return context.linkedInputs.contains(name); });
+    if (photo.isEmpty() || photo == source || linked)
+        return inputs;
+    bool changed = false;
+    for (const QString &name : camera) {
+        changed = changed || context.input(name).number() != neutralCamera(name);
+        inputs.insert(name, Value(neutralCamera(name)));
+    }
+    if (changed && warnings)
+        warnings->append(makeError(QStringLiteral("camera_of_another_photo"),
+                                   QStringLiteral("The camera was set for another photo; this photo's own view was drawn."),
+                                   QStringLiteral("Move the camera again for this photo.")));
+    return inputs;
+}
+
+view3d::Camera cameraOf(const NodeContext &context) {
+    const auto number = [&](const char *name, double neutral) {
+        const Value value = context.input(QLatin1String(name));
+        const double n = value.isEmpty() ? neutral : value.number();
+        return std::isfinite(n) ? n : neutral;
+    };
+    view3d::Camera camera;
+    camera.azimuth = number("azimuth", 0);
+    camera.elevation = number("elevation", 0);
+    camera.roll = number("roll", 0);
+    camera.distance = number("distance", 1);
+    camera.targetX = number("target_x", 0);
+    camera.targetY = number("target_y", 0);
+    camera.targetZ = number("target_z", 0);
+    camera.lens = number("lens", 1);
+    // A wired number can be anything: held inside the widest limits the maths takes (the manifest's are narrower).
+    return view3d::clamped(camera, view3d::Limits{});
+}
+
+view3d::FrameShape shapeOf(const NodeContext &context) {
+    view3d::FrameShape shape;
+    if (const QString aspect = context.input(QStringLiteral("aspect")).text(); !aspect.isEmpty())
+        shape.aspect = aspect.toStdString();
+    shape.width = toInt(context.input(QStringLiteral("width")));
+    shape.height = toInt(context.input(QStringLiteral("height")));
+    return shape;
+}
+
+PictureSizes viewSizes(const NodeContext &context) {
+    const auto photo = context.inputSizes.constFind(QStringLiteral("image"));
+    if (photo == context.inputSizes.constEnd() || context.input(QStringLiteral("aspect")).isEmpty())
+        return {};
+    const view3d::FrameShape shape = shapeOf(context);
+    if (shape.aspect == "custom" && (context.input(QStringLiteral("width")).isEmpty() || context.input(QStringLiteral("height")).isEmpty()))
+        return {};
+    const std::optional<view3d::FrameSize> size = view3d::frameSize(photo->width(), photo->height(), shape);
+    if (!size)
+        return {};
+    const QSize made(size->width, size->height);
+    return {{QStringLiteral("view"), made}, {QStringLiteral("mask"), made}};
+}
+
+Error aspectError(const NodeContext &context) {
+    Error error = makeInputError(QStringLiteral("value_not_in_choices"), QStringLiteral("aspect"),
+                                 QStringLiteral("The aspect must be photo, custom or two numbers such as 16:9."));
+    if (const InputSpec *aspect = context.type ? context.type->input(QStringLiteral("aspect")) : nullptr; aspect && aspect->choices)
+        error.valid = QJsonArray::fromStringList(*aspect->choices);
+    return error;
+}
+
+QString photoIdentity(const NodeContext &context) {
+    const Value image = context.input(QStringLiteral("image"));
+    return image.isMedia() ? pictureIdentity(image.media().hash()) : QString();
+}
+
+Result<QString> pictureFile(const NodeContext &context) {
+    const Value image = context.input(QStringLiteral("image"));
+    if (!image.isMedia())
+        return makeInputError(QStringLiteral("missing_input"), QStringLiteral("image"), QStringLiteral("No photo is given."));
+    const QString path = image.media().path();
+    if (!path.isEmpty() && QFileInfo(path).suffix().compare(QLatin1String("png"), Qt::CaseInsensitive) == 0)
+        return path;
+    const Result<Pixels> pixels = pixelsOf(image, QStringLiteral("image"));
+    if (!pixels)
+        return pixels.errors();
+    if (!initVips())
+        return vipsUnavailable();
+    const QString out = QDir(context.workDir).filePath(QStringLiteral("photo.png"));
+    try {
+        const vips::VImage picture = vips::VImage::new_from_memory(const_cast<float *>(pixels->data.data()), pixels->data.size() * sizeof(float),
+                                                                    pixels->width, pixels->height, pixels->channels, VIPS_FORMAT_FLOAT);
+        (picture * 255.0).linear(1.0, 0.5).floor().cast(VIPS_FORMAT_UCHAR).write_to_file(QFile::encodeName(out).constData());
+    } catch (const vips::VError &error) {
+        return vipsError(error, QStringLiteral("media_unreadable"));
+    }
+    return out;
+}
+
+std::optional<Error> companionMissing(const NodeContext &context, const QJsonObject &model, const QString &modelPath) {
+    const QList<QJsonObject> companions = catalogCompanions(model);
+    if (companions.isEmpty())
+        return std::nullopt;
+    std::optional<ModelLibrary> own;
+    const ModelLibrary &library = context.library ? *context.library : own.emplace(ModelLibrary::current(context.registry));
+    const QString type = QStringLiteral("fugue/triposplat-part"); // another graph of a model in several: anywhere in the model folders
+    QStringList missing;
+    double size = 0;
+    for (const QJsonObject &companion : companions) {
+        const QString name = companion.value(QStringLiteral("name")).toString();
+        if (companion.value(QStringLiteral("resource")).toString() == type && context.hashes
+                ? bool(library.resolve(companion, *context.hashes, ModelLibrary::Hashing::RememberedOnly))
+                : QFileInfo::exists(QFileInfo(modelPath).dir().filePath(name))) // weights are read from beside their graph
+            continue;
+        missing << name;
+        size += companion.value(QStringLiteral("size")).toDouble();
+    }
+    if (missing.isEmpty())
+        return std::nullopt;
+    return makeInputError(QStringLiteral("model_missing"), QStringLiteral("model"),
+                          QStringLiteral("%1 also needs %2, not found here.")
+                              .arg(QFileInfo(modelPath).fileName(), missing.join(QStringLiteral(", "))),
+                          QStringLiteral("Click Get ready at the top of the workflow to download them (%1 GB).").arg(size / 1e9, 0, 'f', 1));
+}
+
+bool copyWhole(const QString &from, const QString &to) {
+    const QString part = to + QStringLiteral(".part");
+    QFile::remove(part);
+    if (!QFile::copy(from, part))
+        return false;
+    QFile::remove(to);
+    if (QFile::rename(part, to))
+        return true;
+    QFile::remove(part);
+    return false;
+}
+
+} // namespace fugue::nodes

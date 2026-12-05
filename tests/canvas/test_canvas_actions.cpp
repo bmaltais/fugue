@@ -1163,11 +1163,8 @@ private slots:
     void aDownloadFetchesTheCompanionsItCounts() {
         Rig r;
         const ModelCatalog catalog = ModelCatalog::load();
-        const CatalogModel *graph = nullptr;
-        for (const CatalogModel &model : catalog.all())
-            if (!model.companion.isEmpty() && catalog.find(model.companion))
-                graph = &model;
-        QVERIFY(graph);
+        const CatalogModel *graph = catalog.find("vggt-1b-fp16-onnx");
+        QVERIFY(graph && !graph->companions.isEmpty());
         QJsonObject handle = graph->handle();
         handle.insert("source", "http://127.0.0.1:9/g");
         const PortType type = *PortType::parse(handle.value("resource").toString());
@@ -1177,7 +1174,7 @@ private slots:
         const QVariantMap lacks = r.app.workflows.missingModels({handle});
         QCOMPARE(lacks.value("count").toInt(), 1);
         QVERIFY(lacks.value("download").toString().startsWith("Download 1 models"));
-        const QString companion = QFileInfo(catalog.find(graph->companion)->file).fileName();
+        const QString companion = QFileInfo(catalog.find(graph->companions.first())->file).fileName();
         r.app.workflows.downloadModels({handle}, "action:x");
         QVERIFY2(r.app.workflows.downloads()->label().contains(companion), qPrintable(r.app.workflows.downloads()->label() + r.app.workflows.notice()));
         r.app.workflows.downloads()->cancel();

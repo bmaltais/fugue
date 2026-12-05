@@ -20,6 +20,7 @@
 
 #include <future>
 
+#include "engine/model_catalog.h"
 #include "engine/file_hashes.h"
 #include "engine/hash.h"
 #include "engine/pack_loader.h"
@@ -236,6 +237,35 @@ private slots:
         QCOMPARE(outcome.failedRow, 0);
         QVERIFY(outcome.errors.first().message.contains("no room"));
         QVERIFY(m_server->requests().isEmpty());
+    }
+
+    // A model in several files: a host the workflow runs on is offered its companion (VGGT's weights) with it, from the catalog's source.
+    void gettingAModelOnAHostCoversItsCompanionFiles() {
+        for (const QString &kind : {QStringLiteral("fugue/vggt-model"), QStringLiteral("fugue/vggt-weights")}) {
+            DeclaredPortType declared;
+            declared.type = *PortType::parse(kind);
+            declared.kind = PortKind::Resource;
+            declared.name = kind;
+            declared.extensions = {kind.endsWith("weights") ? ".onnx_data" : ".onnx"};
+            declared.folders = {"vggt"};
+            m_registry.add(declared);
+        }
+        const ModelCatalog catalog = ModelCatalog::load();
+        const CatalogModel *vggt = catalog.find("vggt-1b-fp16-onnx");
+        QVERIFY(vggt);
+        QJsonObject entry = vggt->handle();
+        entry.insert("source", vggt->url);
+        entry.insert("size", double(vggt->size));
+        ReadinessRequest r;
+        r.models = QJsonArray{entry};
+        r.runOn = QStringLiteral("gx10");
+        ReadinessEnv e = env();
+        e.hostHas = [](const QString &, const QJsonObject &) { return HostHas::Lacks; };
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{{QStringLiteral("gx10"), qint64(50) << 30}}; };
+        const ReadinessPlan plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 2);
+        QCOMPARE(plan.models.last().hostJob().name, QStringLiteral("vggt/vggt_fp16.onnx_data"));
+        QCOMPARE(plan.models.last().fetchOn, QStringLiteral("gx10"));
     }
 
     // A file the person swapped in has no source; the workflow's own file it stands in for does: the host is offered that one, and nothing

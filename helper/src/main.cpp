@@ -1224,6 +1224,12 @@ VggtOutputs runVggt(const fs::path &model, const std::string &inputName, int inp
 }
 #endif
 
+// A half-written result does not stay behind.
+void removeQuietly(const std::string &path) {
+    std::error_code ignored;
+    fs::remove(path, ignored);
+}
+
 json runReconstruct(const json &request, Contexts &contexts, const Hooks &hooks) {
 #ifndef FUGUE_HELPER_ONNX
     (void)request;
@@ -1302,12 +1308,18 @@ json runReconstruct(const json &request, Contexts &contexts, const Hooks &hooks)
     {
         std::ofstream file(part, std::ios::binary | std::ios::trunc);
         const std::string bytes = fugue_helper::pointCloudPly(cloud, outputs.device);
-        if (!file.write(bytes.data(), std::streamsize(bytes.size())))
+        file.write(bytes.data(), std::streamsize(bytes.size()));
+        file.close(); // a full disk may only be told here
+        if (!file) {
+            removeQuietly(part);
             fail("helper_failed", "cannot write " + part);
+        }
     }
     fs::rename(part, out, ec);
-    if (ec)
+    if (ec) {
+        removeQuietly(part);
         fail("helper_failed", "cannot write " + out + ": " + ec.message());
+    }
     if (hooks.progress)
         hooks.progress(1.0);
     return {{"outputs", json::array({json{{"points", out}}})}};
@@ -1580,16 +1592,23 @@ json runObject3d(const json &request, Contexts &contexts, const Hooks &hooks) {
     if (hooks.progress)
         hooks.progress(kObjectChecked);
 
+    // A second try starts over: the bar stays where the first one got to.
+    Hooks forward = hooks;
+    if (hooks.progress)
+        forward.progress = [&hooks, reached = std::make_shared<double>(0.0)](double value) {
+            hooks.progress(*reached = std::max(*reached, value));
+        };
+
     // Room for the largest of the sessions: its weights and about 3 GB of work (measured: 4.1 GB at the peak).
     contexts.makeRoom(static_cast<size_t>(largest) + (size_t(3) << 30));
     ObjectOutputs outputs;
     try {
-        outputs = runTripoSplat(models, prepared.chw, asked, hooks);
+        outputs = runTripoSplat(models, prepared.chw, asked, forward);
     } catch (const Failure &failure) {
         // The engine's loaded models may hold the memory it needs: free them, and try once more.
         if (failure.code != "out_of_memory" || !contexts.dropOthers(nullptr))
             throw;
-        outputs = runTripoSplat(models, prepared.chw, asked, hooks);
+        outputs = runTripoSplat(models, prepared.chw, asked, forward);
     }
 
     const splats::Cloud cloud = objectCloud(outputs.xyz, outputs.dc, outputs.opacity, outputs.scale, outputs.rotation);
@@ -1598,26 +1617,53 @@ json runObject3d(const json &request, Contexts &contexts, const Hooks &hooks) {
     std::string error;
     if (!splats::write(part, cloud, &error,
                        {objectComment(objectCamera(outputs.camera.data()), width, height, prepared.crop, asked.seed, asked.steps,
-                                      asked.guidance)}))
+                                      asked.guidance)})) {
+        removeQuietly(part);
         fail("helper_failed", error);
+    }
     std::error_code ec;
     fs::rename(part, out, ec);
-    if (ec)
+    if (ec) {
+        removeQuietly(part);
         fail("helper_failed", "cannot write " + out + ": " + ec.message());
+    }
     if (hooks.progress)
         hooks.progress(1.0);
     return {{"outputs", json::array({json{{"splat", out}}})}};
 #endif
 }
 
-// Whether this helper offers image.object3d: image.reconstruct's ONNX Runtime, and its CUDA provider (the model is far
-// too slow on a processor).
+#ifdef FUGUE_HELPER_ONNX
+// Whether the NVIDIA driver loads and shows a device (CUDA_VISIBLE_DEVICES is the driver's own business). Cheap: no context
+// is made and nothing of CUDA's toolkit or cuDNN is loaded.
+bool cudaDeviceExists() {
+    void *driver = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!driver)
+        return false;
+    const auto init = reinterpret_cast<int (*)(unsigned int)>(dlsym(driver, "cuInit"));
+    const auto count = reinterpret_cast<int (*)(int *)>(dlsym(driver, "cuDeviceGetCount"));
+    int devices = 0;
+    return init && count && init(0) == 0 && count(&devices) == 0 && devices > 0; // 0: CUDA_SUCCESS; the driver stays loaded
+}
+#endif
+
+// Whether this helper offers image.object3d: image.reconstruct's ONNX Runtime, built with its CUDA provider, and a CUDA
+// device (looked once). The model is far too slow on a processor. The provider library and cuDNN are loaded by the first
+// job, not here: one that does not load fails that job and says so.
 bool object3dAvailable() {
 #ifdef FUGUE_HELPER_ONNX
     if (!onnxRuntime().ok)
         return false;
     const std::vector<std::string> providers = Ort::GetAvailableProviders();
-    return std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") != providers.end();
+    if (std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") == providers.end())
+        return false;
+    static const bool device = [] {
+        const bool found = cudaDeviceExists();
+        if (!found)
+            std::fprintf(stderr, "fugue-helper: no image.object3d: the NVIDIA driver does not load or shows no device\n");
+        return found;
+    }();
+    return device;
 #else
     return false;
 #endif
@@ -2008,7 +2054,7 @@ public:
 
     // The model files under the roots, for a keyed client (the `models` operation, spec 8.7): read-only. Each file is
     // {name, size, sha256 (null until hashed), folder, family, root (the root it is under: Fugue opens its folder over sftp)}. Only a regular file with a model extension (the list of
-    // ModelLibrary::defaultModelExtensions) that is `inside()` the roots is listed, at most `kMostListed`; of two roots holding
+    // ModelLibrary::defaultModelExtensions, ONNX's files and the tokenizers' json) that is `inside()` the roots is listed, at most `kMostListed`; of two roots holding
     // the same relative name the first wins, as a handle resolves. A sha256 comes from the remembered hashes only: with `hash`
     // the helper queues files for the worker thread (the ones in `names`, else the first without a hash; at most
     // `kHashPerRequest`), and `busy` says the queue was full. The families are read by the same worker, never on a request's thread.
@@ -2101,6 +2147,12 @@ private:
 
     static bool hasModelExtension(const std::string &rel) {
         static const char *const known[] = {".safetensors", ".gguf", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".sft", ".pkl"}; // ModelLibrary::defaultModelExtensions
+        // ONNX models and their external weights, which Fugue's types for them declare (pack.json).
+        for (const char *onnx : {".onnx", ".onnx.data", ".onnx_data"}) {
+            const size_t length = std::char_traits<char>::length(onnx);
+            if (rel.size() > length && rel.compare(rel.size() - length, length, onnx) == 0)
+                return true;
+        }
         const std::string ext = fs::path(rel).extension().string();
         if (ext == ".json" && rel.compare(0, 11, "tokenizers/") == 0)
             return true; // a tokenizer's file (MOSS Image) is a model of its own type
@@ -2198,8 +2250,8 @@ private:
     static std::vector<std::string> folders(const std::string &key) {
         static const std::map<std::string, std::vector<std::string>> byKey{
             {"diffusion_model_path", {"diffusion_models", "unet", "checkpoints"}},
-            {"model_path", {"checkpoints", "diffusion_models"}},
-            {"vae_path", {"vae"}},
+            {"model_path", {"checkpoints", "diffusion_models", "vggt"}},
+            {"vae_path", {"triposplat-parts", "vae"}},
             {"taesd_path", {"vae_approx", "vae"}},
             {"llm_path", {"text_encoders", "clip"}},
             {"clip_l_path", {"text_encoders", "clip"}},
@@ -2208,10 +2260,10 @@ private:
             {"tokenizer", {"tokenizers"}},
             {"t5xxl_path", {"text_encoders", "clip"}},
             {"controlnet_path", {"controlnet"}},
-            {"dinov3_path", {"clip_vision"}},
-            {"flow_path", {"diffusion_models"}},
-            {"octree_path", {"vae"}},
-            {"gs_path", {"vae"}},
+            {"dinov3_path", {"triposplat-parts", "clip_vision"}},
+            {"flow_path", {"triposplat", "diffusion_models"}},
+            {"octree_path", {"triposplat-parts", "vae"}},
+            {"gs_path", {"triposplat-parts", "vae"}},
             {"loras", {"loras"}},
         };
         const auto it = byKey.find(key);

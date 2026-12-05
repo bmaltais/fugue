@@ -285,8 +285,28 @@ private slots:
         withTokenizer.insert("companion", "Ming-Ling-Tokenizer");
         const ModelCatalog catalog = ModelCatalog::parseFeed(familyFile(kKlein, {withTokenizer, fp8()}), "flux2-klein-4b", "t");
         QVERIFY2(catalog.problems().isEmpty(), qPrintable(catalog.problems().join("\n")));
-        QCOMPARE(catalog.find("feed:flux2-klein-4b:bf16")->companion, QStringLiteral("ming-ling-tokenizer"));
-        QVERIFY(catalog.find("feed:flux2-klein-4b:fp8")->companion.isEmpty());
+        QCOMPARE(catalog.find("feed:flux2-klein-4b:bf16")->companions, QStringList{QStringLiteral("ming-ling-tokenizer")});
+        QVERIFY(catalog.find("feed:flux2-klein-4b:fp8")->companions.isEmpty());
+    }
+
+    void aCuratedVersionMayNameAListOfCompanions() {
+        QJsonObject listed = bf16();
+        listed.insert("companion", QJsonArray{"Ming-Ling-Tokenizer", "qwen3.5-tokenizer"});
+        const ModelCatalog catalog = ModelCatalog::parseFeed(familyFile(kKlein, {listed}), "flux2-klein-4b", "t");
+        QVERIFY2(catalog.problems().isEmpty(), qPrintable(catalog.problems().join("\n")));
+        QCOMPARE(catalog.find("feed:flux2-klein-4b:bf16")->companions,
+                 (QStringList{QStringLiteral("ming-ling-tokenizer"), QStringLiteral("qwen3.5-tokenizer")}));
+    }
+
+    void aCompanionNoCatalogListsIsSaid() {
+        QTemporaryDir user;
+        QJsonObject graph = entry("graph", "g.onnx");
+        graph.insert("companion", QJsonArray{"weights", "nobody-lists-this"});
+        writeFile(user.filePath("mine.json"), catalogOf({graph, entry("weights", "g.onnx.data")}));
+        const ModelCatalog catalog = ModelCatalog::load(user.path());
+        QCOMPARE(catalog.problems().size(), 1);
+        QVERIFY2(catalog.problems().first().contains("graph") && catalog.problems().first().contains("nobody-lists-this"),
+                 qPrintable(catalog.problems().first()));
     }
 
     void aVersionNeedsAtLeastItsOwnFileInMemory() {
@@ -353,6 +373,9 @@ private slots:
         QTest::newRow("a license address that is not https") << "license_url" << QJsonValue("http://example.org/l") << "license_url";
         QTest::newRow("a companion that is no id") << "companion" << QJsonValue("../x y") << "companion";
         QTest::newRow("a companion that is not text") << "companion" << QJsonValue(7) << "companion";
+        QTest::newRow("an empty list of companions") << "companion" << QJsonValue(QJsonArray()) << "companion";
+        QTest::newRow("a list with a companion that is no id") << "companion" << QJsonValue(QJsonArray{"ok-id", "../x"}) << "companion";
+        QTest::newRow("a list with a companion that is not text") << "companion" << QJsonValue(QJsonArray{"ok-id", 7}) << "companion";
         QTest::newRow("never tested") << "tested" << QJsonValue(QJsonObject()) << "no test";
         QTest::newRow("tested on no node") << "tested" << QJsonValue(QJsonObject{{"date", "2026-12-03"}, {"nodes", QJsonArray()}}) << "no test";
         QTest::newRow("tested on no day") << "tested" << QJsonValue(QJsonObject{{"date", "2026-13-40"}, {"nodes", QJsonArray{"x"}}}) << "no test";

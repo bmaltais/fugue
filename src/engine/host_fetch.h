@@ -18,6 +18,11 @@
 
 namespace fugue {
 
+// Whether a host's helper takes a model file of this name or path, fetched or sent to it: its list (helper/src/fetch.h,
+// fetchableName), which leaves out the pickle formats, whose loading can run code. ONNX graphs and their external weights
+// (.onnx.data, .onnx_data) are trusted and in it (the owner's decision, 2026-12-05).
+bool hostTakesFile(const QString &name);
+
 // A paired host that can fetch this source: its last list (kept, never asked here) says it has a cache, the room for `size` and the
 // source's host in its allow-list.
 struct HostFetchOffer {

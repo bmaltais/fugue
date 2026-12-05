@@ -909,12 +909,13 @@ public:
     // Writes the four numbers as one undo step (named "Crop"), only those that changed; false when
     // nothing changed, the node is no Crop or one of the four is linked.
     Q_INVOKABLE bool setCropRect(const QString &node, const QVariantMap &rect);
-    // The 3D view (spec 14.6): a node with an output of type `fugue/points` gets a viewport on its face once it has
+    // The 3D view (spec 14.6): a node with an output of type `fugue/points` or `fugue/splat` gets a viewport on its face once it has
     // made one. `viewCamera` is {camera: {azimuth, elevation, roll, distance, target_x, target_y, target_z, lens} (the
     // values the node holds, its defaults for those never set; an input the node lacks is left out), limits: {name:
     // [min, max]}, editable, shape: {aspect, width, height}}; `editable` is false while any of them is linked, `shape` (the frame's,
     // view3d::FrameShape) is empty for the photo's. Empty for another node.
     Q_INVOKABLE bool isViewport(const QString &node) const;
+    Q_INVOKABLE bool isSplatView(const QString &node) const; // and its viewport shows a Gaussian splat (14.7)
     Q_INVOKABLE QVariantMap viewCamera(const QString &node) const;
     // Writes the camera numbers that changed as one undo step ("Move view"); false when nothing changed, the node has
     // no viewport or one of them is linked.
@@ -1260,6 +1261,7 @@ signals:
     void viewMoveRequested();
 
 private:
+    bool hasViewOutput(const QString &node, QLatin1String type) const; // one value of `type`, not a list
     // addNode() without noting the type for node search's "Recently used".
     QString placeNode(const QString &type, qreal x, qreal y);
     // The first input of a node whose widget is `widget` (mask_edit.cpp: the mask and paint windows).

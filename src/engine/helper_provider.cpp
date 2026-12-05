@@ -86,7 +86,7 @@ void noteNotShared(const QString &why) {
 QStringList helperCapabilities() {
     return {QStringLiteral("text.encode"), QStringLiteral("latent.sample"), QStringLiteral("latent.decode"),
             QStringLiteral("latent.encode"), QStringLiteral("image.upscale"), QStringLiteral("image.restore"),
-            QStringLiteral("image.reconstruct")};
+            QStringLiteral("image.reconstruct"), QStringLiteral("image.object3d")};
 }
 
 QString capabilityLabel(const QString &capability) {
@@ -97,7 +97,8 @@ QString capabilityLabel(const QString &capability) {
         {QStringLiteral("latent.encode"), QStringLiteral("encode an image")},
         {QStringLiteral("image.upscale"), QStringLiteral("upscale an image")},
         {QStringLiteral("image.restore"), QStringLiteral("restore an image")},
-        {QStringLiteral("image.reconstruct"), QStringLiteral("make a point cloud from a photo")}};
+        {QStringLiteral("image.reconstruct"), QStringLiteral("make a point cloud from a photo")},
+        {QStringLiteral("image.object3d"), QStringLiteral("make a 3D object from a photo")}};
     return labels.value(capability, capability);
 }
 
@@ -109,11 +110,15 @@ QString refusedCapability(const QString &message) {
 }
 
 Error helperLacksCapability(const QString &capability, const QString &host, const QString &type) {
-    const bool onnx = capability == QLatin1String("image.reconstruct"); // a helper lists it only built with ONNX Runtime, and with the library found
+    // A helper lists these only built with ONNX Runtime and with the library found; a 3D object also only with its CUDA provider started.
+    const bool cudaOnnx = capability == QLatin1String("image.object3d");
+    const bool onnx = cudaOnnx || capability == QLatin1String("image.reconstruct");
     const QString work = capabilityLabel(capability);
     const QString who = host.isEmpty() ? QStringLiteral("The helper on this machine") : QStringLiteral("The helper on %1").arg(host);
     QString message = QStringLiteral("%1 can't %2: it is older than this Fugue").arg(who, work);
-    message += onnx ? QStringLiteral(", or ONNX Runtime is not installed there.") : QStringLiteral(".");
+    message += cudaOnnx ? QStringLiteral(", or ONNX Runtime with CUDA is not installed or does not start there.")
+               : onnx   ? QStringLiteral(", or ONNX Runtime is not installed there.")
+                        : QStringLiteral(".");
     QString fix;
     if (host.isEmpty())
         fix = QStringLiteral("Update the helper (%1)").arg(CudaHelperNotice::command());
@@ -123,7 +128,10 @@ Error helperLacksCapability(const QString &capability, const QString &host, cons
         fix = QStringLiteral("Start the pod from the current Fugue helper image");
     else
         fix = QStringLiteral("Update its helper with `fugue pair %1`").arg(host);
-    if (onnx)
+    if (cudaOnnx)
+        fix += host.isEmpty() ? QStringLiteral(", or install onnxruntime-cuda (an NVIDIA card is needed).")
+                              : QStringLiteral(", and install onnxruntime-cuda on it (an NVIDIA card is needed).");
+    else if (onnx)
         fix += host.isEmpty() ? QStringLiteral(", or install onnxruntime-cuda or onnxruntime-cpu.") : QStringLiteral(", and install onnxruntime-cuda or onnxruntime-cpu on it.");
     else
         fix += QLatin1Char('.');

@@ -137,18 +137,26 @@ private slots:
 
     void theFaceShowsASplat_data() {
         QTest::addColumn<QString>("theme");
-        QTest::newRow("dark") << QString();
-        QTest::newRow("light") << QStringLiteral("catppuccin-latte");
+        QTest::addColumn<QString>("type");
+        QTest::newRow("dark") << QString() << QStringLiteral("fugue/view-3d");
+        QTest::newRow("light") << QStringLiteral("catppuccin-latte") << QStringLiteral("fugue/view-3d");
+        // Object to 3D: the splat's pitch is its Source's, so the camera numbers start at 0.
+        QTest::newRow("object-dark") << QString() << QStringLiteral("fugue/object-3d");
+        QTest::newRow("object-light") << QStringLiteral("catppuccin-latte") << QStringLiteral("fugue/object-3d");
     }
     void theFaceShowsASplat() {
         const QString shots = qEnvironmentVariable("FUGUE_GPU_SHOT");
         if (shots.isEmpty())
             QSKIP("needs a GPU: set FUGUE_GPU_SHOT to a folder (bin/gpu-shot)");
         QFETCH(QString, theme);
+        QFETCH(QString, type);
+        const bool object = type == QLatin1String("fugue/object-3d");
         QDir().mkpath(shots);
-        App app(load(R"({"fugue": 1, "graph": {"nodes": {
-            "view": {"type": "fugue/view-3d", "version": "1.0.0", "inputs": {}}}},
-          "layout": {"nodes": {"view": {"pos": [40, 10], "size": [400, 0]}}, "view": {"center": [240, 380], "zoom": 1}}})"),
+        App app(load(QString(R"({"fugue": 1, "graph": {"nodes": {
+            "view": {"type": "%1", "version": "1.0.0", "inputs": {}}}},
+          "layout": {"nodes": {"view": {"pos": [40, 10], "size": [400, 0]}}, "view": {"center": [240, 380], "zoom": 1}}})")
+                         .arg(type)
+                         .toUtf8()),
                 {}, canvas_test::Look{theme});
         QVERIFY(app.open());
         app.window->resize(1000, 800);
@@ -173,8 +181,13 @@ private slots:
         };
         show({});
         QVERIFY(shot("-before"));
+        QVariantMap posed = splat;
+        if (object) {
+            posed.insert("pitch", elevation);
+            elevation = 0;
+        }
         app.model.setViewCamera("view", {{"elevation", elevation}, {"azimuth", 25}});
-        show({{"splat", splat}, {"overlay", QUrl::fromLocalFile(photo).toString()}});
+        show({{"splat", posed}, {"overlay", QUrl::fromLocalFile(photo).toString()}});
         app.model.select({"view"});
         QQuickItem *viewport = nullptr;
         QTRY_VERIFY((viewport = canvas_test::item(app.window->contentItem(), "viewport")));

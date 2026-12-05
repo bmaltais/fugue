@@ -91,7 +91,7 @@ private slots:
         QVERIFY(page.contains("pack `io.github.mallory.pack 2.0.0`"));
         QVERIFY(nodeHelpGuide(type).isEmpty());
 
-        write(dir.path() + "/help.md", QStringLiteral("safe ‮evil​ text\n").toUtf8());
+        write(dir.path() + "/help.md", QStringLiteral("safe \u202Eevil\u200B text\n").toUtf8());
         QCOMPARE(nodeHelpGuide(type), QStringLiteral("safe evil text"));
         write(dir.path() + "/help.md", "a" + QByteArray("é").repeated(int(kMaxNodeHelpBytes)));
         QVERIFY(!nodeHelpGuide(type).contains(QChar::ReplacementCharacter));

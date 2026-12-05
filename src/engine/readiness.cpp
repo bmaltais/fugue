@@ -517,7 +517,32 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
             QJsonArray toCheck = wanted;
             for (const QJsonValue file : request.unhashedFiles)
                 toCheck.append(file);
-            for (const QJsonValue value : toCheck) {
+            // A host needs a model's companion files too (the weights of an ONNX graph, the other graphs of a model in
+            // several), where the model itself is read.
+            QHash<QString, QString> companionOf; // a companion's hash to its model's key in `uses`
+            {
+                std::optional<ModelCatalog> catalog;
+                QSet<QString> listed;
+                for (const QJsonValue value : std::as_const(toCheck))
+                    listed.insert(value.toObject().value(QStringLiteral("hash")).toString());
+                const QJsonArray models = toCheck;
+                for (const QJsonValue value : models) {
+                    const QJsonObject handle = value.toObject();
+                    if (!handle.value(QStringLiteral("hash")).toString().startsWith(QLatin1String("sha256:")))
+                        continue;
+                    if (!catalog)
+                        catalog = ModelCatalog::load();
+                    for (const QJsonObject &companion : catalogCompanions(handle, *catalog)) {
+                        const QString hash = companion.value(QStringLiteral("hash")).toString();
+                        if (listed.contains(hash))
+                            continue;
+                        listed.insert(hash);
+                        companionOf.insert(hash, modelUseKey(handle));
+                        toCheck.append(companion);
+                    }
+                }
+            }
+            for (const QJsonValue value : std::as_const(toCheck)) {
                 const QJsonObject entry = value.toObject();
                 QJsonObject handle = entry;
                 const QString source = handle.take(QStringLiteral("source")).toString();
@@ -531,9 +556,10 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                     asked.insert(QStringLiteral("size"), sizeValue);
                 if (hash.isEmpty()) // neither a hash nor a name: nothing to look for
                     continue;
-                ReadinessRequest::ModelUse use = request.uses.value(hash, ReadinessRequest::ModelUse{{}, true, {}, {}, {}});
+                const QString useKey = companionOf.value(hash, hash);
+                ReadinessRequest::ModelUse use = request.uses.value(useKey, ReadinessRequest::ModelUse{{}, true, {}, {}, {}});
                 const QString resource = handle.value(QStringLiteral("resource")).toString();
-                if (request.usesKnown && !request.uses.contains(hash))
+                if (request.usesKnown && !request.uses.contains(useKey))
                     use = ReadinessRequest::ModelUse{}; // read by Fugue's own kernels only: they run here, whatever Run on says
                 const bool runOnChosen = !request.runOn.isEmpty() && request.runOn != QLatin1String("auto");
                 for (qsizetype i = 0; i < use.autoPins.size(); ++i) { // a model pick's own pin gives way to the workflow's Run on

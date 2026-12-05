@@ -3,6 +3,8 @@
 
 #include <QtTest>
 
+#include "engine/model_catalog.h"
+#include "engine/host_fetch.h"
 #include "engine/hash.h"
 #include "engine/helper_provider.h"
 #include "engine/readiness.h"
@@ -263,6 +265,31 @@ private slots:
         QCOMPARE(asked, 1);
         QCOMPARE(all.size(), 1);
         QCOMPARE(all.first().code, QStringLiteral("model_missing"));
+    }
+
+    // A model in several files (VGGT's graph and its weights, a catalog companion): the host needs them all.
+    void aPlacedNodesModelNeedsItsCompanionFilesOnTheHostToo() {
+        Mixed m;
+        m.world.type("fugue/with-model",
+                     "'inputs': [{'name': 'prompt', 'type': 'text', 'optional': true}, {'name': 'model', 'type': 'fugue/lora', 'optional': true}],"
+                     "'outputs': [{'name': 'text', 'type': 'text'}]",
+                     nullptr);
+        m.world.kernels.add("fugue/with-model", std::make_shared<CapKernel>("latent.sample"));
+        const ModelCatalog catalog = ModelCatalog::load();
+        const CatalogModel *vggt = catalog.find("vggt-1b-fp16-onnx");
+        QVERIFY(vggt);
+        const QJsonObject handle{{"resource", "fugue/lora"}, {"hash", "sha256:" + vggt->sha256}, {"name", vggt->file}};
+        const CompiledGraph graph = m.world.graph(QJsonObject{{"s", node("fugue/with-model", {{"model", handle}}, "gx10")},
+                                                              {"o", node("fugue/save", {{"value", from("s.text")}})}});
+        const QList<HostModelNeed> needs = hostModelNeeds(graph, m.world.registry, {{"s", "gx10"}});
+        QCOMPARE(needs.size(), 2);
+        QVERIFY(!needs.first().companion);
+        QCOMPARE(needs.last().model, QStringLiteral("vggt_fp16.onnx_data"));
+        QVERIFY(needs.last().companion);
+        QCOMPARE(needs.last().handle.value("resource").toString(), QStringLiteral("fugue/vggt-weights"));
+        QVERIFY(hostTakesFile(needs.first().model) && hostTakesFile(needs.last().model));
+        QVERIFY(hostTakesFile("triposplat/triposplat_flow.onnx.data"));
+        QVERIFY(!hostTakesFile("a.ckpt") && !hostTakesFile("a.pt") && !hostTakesFile("a.data") && !hostTakesFile("a.bin"));
     }
 
     void aStoppedTargetRefusesBeforeTheRunNamingTheNodeAndTheTarget() {

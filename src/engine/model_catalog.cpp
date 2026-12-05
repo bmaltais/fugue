@@ -40,6 +40,15 @@ bool plainRelativePath(const QString &name) {
 
 QString text(const QJsonObject &object, const char *key) { return object.value(QLatin1String(key)).toString().trimmed(); }
 
+// "companion": one id or a list of them; what is not text is left out.
+QStringList companionIds(const QJsonValue &value) {
+    QStringList ids;
+    for (const QJsonValue &one : value.isArray() ? value.toArray() : QJsonArray{value})
+        if (const QString id = one.toString().trimmed().toLower(); !id.isEmpty())
+            ids << id;
+    return ids;
+}
+
 // A number a catalog file may give for a size: whole, at least 1, and one a double holds exactly (2^53 bytes is 9 PB), so the
 // conversion to qint64 is defined and no sum of two of them overflows.
 bool wholeNumber(const QJsonValue &value) {
@@ -140,7 +149,7 @@ ModelCatalog ModelCatalog::parse(const QByteArray &json, const QString &what) {
         model.source = text(entry, "source");
         for (const QJsonValue &tag : entry.value("tags").toArray())
             model.tags << tag.toString();
-        model.companion = text(entry, "companion").toLower();
+        model.companions = companionIds(entry.value(QLatin1String("companion")));
         QString why;
         if (model.id.isEmpty() || model.resource.isEmpty() || model.title.isEmpty())
             why = QStringLiteral("it needs an id, a resource and a title");
@@ -219,7 +228,7 @@ ModelCatalog ModelCatalog::parseFeed(const QByteArray &json, const QString &fami
         model.attribution = entry.value(QLatin1String("attribution")).toBool(false);
         // The id of another entry (a tokenizer) whose file the model reads from beside it: Get ready lists it with the model, by its hash.
         const QJsonValue companion = entry.value(QLatin1String("companion"));
-        model.companion = companion.isString() ? companion.toString().toLower() : QString();
+        model.companions = companionIds(companion);
         const QString label = plainLabel.match(model.label).hasMatch() ? model.label : QString();
         const QString named = QStringLiteral("%1: %2 %3").arg(what, family, label.isEmpty() ? QStringLiteral("a version with a label that is not a plain word") : label);
         const bool sized = wholeNumber(entry.value(QLatin1String("size")));
@@ -234,8 +243,11 @@ ModelCatalog ModelCatalog::parseFeed(const QByteArray &json, const QString &fami
             why = QStringLiteral("its label is not a short plain word");
         else if (!plainRelativePath(model.file) || !isPlainText(model.file))
             why = QStringLiteral("its file name is not a plain relative path");
-        else if (!companion.isUndefined() && (!companion.isString() || !plainId.match(model.companion).hasMatch()))
-            why = QStringLiteral("its companion is not the plain id of a catalog entry");
+        else if (!companion.isUndefined()
+                 && (model.companions.isEmpty() || model.companions.size() != (companion.isArray() ? companion.toArray().size() : 1)
+                     || !std::all_of(model.companions.cbegin(), model.companions.cend(),
+                                     [&](const QString &id) { return plainId.match(id).hasMatch(); })))
+            why = QStringLiteral("its companion is not the plain id of a catalog entry, or a list of them");
         else if (modelFamily(resource, model.file) != family)
             why = QStringLiteral("its file name is not one of this family's (the picker would not offer it as a version)");
         else if (model.license.isEmpty())
@@ -382,6 +394,12 @@ ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &pa
     curated.m_models.removeIf([&](const CatalogModel &model) { return ids.contains(model.id) || hashes.contains(model.sha256); });
     catalog.m_problems += curated.m_problems;
     catalog.m_models += curated.m_models;
+    // A companion may be an entry of any layer, so it is looked up once all are read: one nobody lists would not be fetched.
+    for (const CatalogModel &model : std::as_const(catalog.m_models))
+        for (const QString &id : model.companions)
+            if (!std::as_const(catalog).find(id))
+                catalog.m_problems << QStringLiteral("%1 names the companion %2, which no catalog lists: its file is not fetched with it.")
+                                          .arg(model.id, id);
     return catalog;
 }
 

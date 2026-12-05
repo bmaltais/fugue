@@ -67,7 +67,7 @@ PictureRole pictureRole(const NodeType &type) {
     // A 3D view (an output of type fugue/points, spec 14.6): its face is the viewport the camera is moved in, so a quiet
     // category does not hide it (as Crop's frame, which says so in its manifest; here no manifest has to).
     for (const OutputSpec &output : type.outputs)
-        if (output.type.type.id == QLatin1String("fugue/points") && !output.type.list)
+        if ((output.type.type.id == QLatin1String("fugue/points") || output.type.type.id == QLatin1String("fugue/splat")) && !output.type.list)
             return PictureRole::Result;
     // Pure transforms repeat the picture before them.
     static const char *const quiet[] = {"Image/Transform", "Image/Adjust", "Image/Mask", "Image/Canvas"};

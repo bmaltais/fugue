@@ -1,0 +1,244 @@
+{
+  "manifest": 1,
+  "id": "fugue/object-3d",
+  "version": "1.0.0",
+  "name": "Object to 3D",
+  "description": "Makes a 3D object of one cut-out photo and shows it from another camera. TripoSplat turns the photo into a few hundred thousand soft points (a Gaussian splat); the node finds where the photo's camera was, so the first view is the photo's own, and then draws the object from the camera its numbers say (Azimuth: turn around it, Elevation: up or down, Distance: closer or further, and more under Advanced). Drag in the view on the node to move the camera: the numbers follow. Use the view as the angle reference for an edit model. The splat of a photo is kept, so moving the camera again draws at once without running the model. Needs an NVIDIA card with onnxruntime-cuda: about 30 s and 4.3 GB of video memory on an RTX 3090.",
+  "category": "Image/Transform",
+  "keywords": [
+    "3d",
+    "object",
+    "gaussian",
+    "splat",
+    "triposplat",
+    "image to 3d",
+    "turntable",
+    "orbit",
+    "angle",
+    "viewpoint",
+    "novel view",
+    "rotate",
+    "turn",
+    "camera"
+  ],
+  "runtime": {
+    "kind": "builtin"
+  },
+  "capabilities": [
+    "image.object3d"
+  ],
+  "inputs": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Photo",
+      "description": "One object, cut out: a picture with transparency, the whole object in it. Put Remove Background before it."
+    },
+    {
+      "name": "model",
+      "type": "fugue/triposplat-model",
+      "label": "TripoSplat model",
+      "description": "TripoSplat as ONNX (triposplat_flow.onnx). Pick it from the catalog: it downloads with its nine other files, 5.4 GB in all. Its image encoder is DINOv3, under Meta's DINOv3 License; the rest is MIT and Apache-2.0."
+    },
+    {
+      "name": "azimuth",
+      "type": "number",
+      "label": "Azimuth",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "widget": "slider",
+      "description": "Degrees the object turns on its own upright axis as the camera goes around it; + moves the camera to its own right. 0 is the photo's view."
+    },
+    {
+      "name": "elevation",
+      "type": "number",
+      "label": "Elevation",
+      "default": 0,
+      "min": -89,
+      "max": 89,
+      "step": 1,
+      "widget": "slider",
+      "description": "Degrees the camera rises (+) or sinks from where the photo was taken. 0 is the photo's view."
+    },
+    {
+      "name": "distance",
+      "type": "number",
+      "label": "Distance",
+      "default": 1,
+      "min": 0.1,
+      "max": 5,
+      "step": 0.05,
+      "widget": "slider",
+      "description": "1 is where the photo was taken, below 1 closer, above 1 further."
+    },
+    {
+      "name": "aspect",
+      "type": "text",
+      "label": "Aspect",
+      "default": "photo",
+      "choices": [
+        "photo",
+        "1:1",
+        "4:3",
+        "3:4",
+        "3:2",
+        "2:3",
+        "16:9",
+        "9:16",
+        "custom"
+      ],
+      "description": "The shape of the view, width:height. photo: the photo's own. Another shape shows the whole photo's frame, centred, and more beside it or above and below it. It has about as many pixels as the photo, each side a multiple of 16; custom uses Width and Height as they are."
+    },
+    {
+      "name": "width",
+      "type": "number",
+      "label": "Width",
+      "default": 1024,
+      "min": 64,
+      "max": 4096,
+      "step": 16,
+      "integer": true,
+      "shown_when": {
+        "aspect": [
+          "custom"
+        ]
+      },
+      "description": "Pixels of the view when Aspect is custom."
+    },
+    {
+      "name": "height",
+      "type": "number",
+      "label": "Height",
+      "default": 1024,
+      "min": 64,
+      "max": 4096,
+      "step": 16,
+      "integer": true,
+      "shown_when": {
+        "aspect": [
+          "custom"
+        ]
+      },
+      "description": "Pixels of the view when Aspect is custom."
+    },
+    {
+      "name": "seed",
+      "type": "number",
+      "label": "Seed",
+      "default": 42,
+      "integer": true,
+      "min": 0,
+      "max": 9007199254740991,
+      "widget": "seed",
+      "description": "Another seed is another guess at what the photo does not show."
+    },
+    {
+      "name": "steps",
+      "type": "number",
+      "label": "Steps",
+      "default": 20,
+      "integer": true,
+      "min": 1,
+      "max": 100,
+      "advanced": true,
+      "description": "Sampling steps. 10 halves the time and is usually close."
+    },
+    {
+      "name": "gaussians",
+      "type": "number",
+      "label": "Gaussians",
+      "default": 262144,
+      "integer": true,
+      "min": 32768,
+      "max": 262144,
+      "step": 32768,
+      "advanced": true,
+      "description": "How many soft points the object is made of. Fewer is a smaller file and a coarser surface."
+    },
+    {
+      "name": "roll",
+      "type": "number",
+      "label": "Roll",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "advanced": true,
+      "description": "Degrees the camera turns about its view; + clockwise, so the picture turns the other way."
+    },
+    {
+      "name": "target_x",
+      "type": "number",
+      "label": "Target right",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "advanced": true,
+      "description": "Moves the point the camera turns around to the right (+), in distances of the photo's camera."
+    },
+    {
+      "name": "target_y",
+      "type": "number",
+      "label": "Target up",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "advanced": true,
+      "description": "Moves the point the camera turns around up (+), in distances of the photo's camera."
+    },
+    {
+      "name": "target_z",
+      "type": "number",
+      "label": "Target away",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "advanced": true,
+      "description": "Moves the point the camera turns around away from the photo's camera (+), in its distances."
+    },
+    {
+      "name": "lens",
+      "type": "number",
+      "label": "Lens",
+      "default": 1,
+      "min": 0.25,
+      "max": 4,
+      "step": 0.05,
+      "advanced": true,
+      "description": "The focal length over the photo's: 2 is twice as long (half the field of view), 0.5 twice as wide."
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "label": "Source",
+      "default": "",
+      "internal": true,
+      "description": "The identity of the photo the camera was set for (its content hash). Another photo at the input is seen from its own view."
+    }
+  ],
+  "outputs": [
+    {
+      "name": "view",
+      "type": "image",
+      "label": "View"
+    },
+    {
+      "name": "mask",
+      "type": "image",
+      "role": "mask",
+      "label": "Object",
+      "description": "White where the object covers the view."
+    },
+    {
+      "name": "splat",
+      "type": "fugue/splat",
+      "label": "Splat",
+      "description": "The object as a Gaussian splat with the photo's predicted camera: a 3DGS PLY file that Blender add-ons and web splat viewers open."
+    }
+  ]
+}

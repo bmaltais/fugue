@@ -96,6 +96,9 @@ signals:
 
 private:
     enum class Mode { None, Orbit, Pan, Zoom, Dolly };
+    // The limits a gesture moves in: the node's, narrowed to what the source can show (view3d::reachable). A number from
+    // outside is held in the node's limits only: the source it is drawn with may change after it.
+    view3d::Limits reach() const;
     void show(const view3d::Camera &camera, bool step);
     // A step (key, wheel): shown at once, committed after a pause.
     void step(const view3d::Camera &camera);

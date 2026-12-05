@@ -19,15 +19,20 @@ bool isPinnedHubSource(const QUrl &source) {
            source.userInfo().isEmpty() && !source.hasQuery() && !source.hasFragment() && path.match(source.path(QUrl::FullyEncoded)).hasMatch();
 }
 
+bool hostTakesFile(const QString &name) {
+    static const QStringList taken{QStringLiteral(".safetensors"), QStringLiteral(".gguf"),      QStringLiteral(".sft"),
+                                   QStringLiteral(".json"),        QStringLiteral(".onnx"),      QStringLiteral(".onnx.data"),
+                                   QStringLiteral(".onnx_data")};
+    const QString lower = name.toLower();
+    return std::any_of(taken.cbegin(), taken.cend(), [&lower](const QString &ext) { return lower.endsWith(ext); });
+}
+
 QList<HostFetchOffer> hostFetchOffers(const QList<ProviderInstance> &instances, const HostModelCache &cache, const QUrl &source, qint64 size) {
     QList<HostFetchOffer> offers;
     if (size <= 0 || source.scheme() != QLatin1String("https") || source.port() >= 0 || !source.userInfo().isEmpty())
         return offers;
     const QString host = source.host().toLower();
-    // The file types a host fetches (its helper refuses the pickle formats, whose loading can run code).
-    static const QStringList fetchable{QStringLiteral(".safetensors"), QStringLiteral(".gguf"), QStringLiteral(".sft"), QStringLiteral(".json")};
-    const QString path = source.path().toLower();
-    if (std::none_of(fetchable.cbegin(), fetchable.cend(), [&path](const QString &ext) { return path.endsWith(ext); }))
+    if (!hostTakesFile(source.path()))
         return offers;
     if (host == QLatin1String("huggingface.co") && !isPinnedHubSource(source))
         return offers; // a moving branch: what the host would get is not what the workflow's hash names

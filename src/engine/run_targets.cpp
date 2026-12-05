@@ -14,6 +14,7 @@
 #include "engine/compiler.h"
 #include "engine/helper_provider.h"
 #include "engine/file_hashes.h"
+#include "engine/model_catalog.h"
 #include "engine/model_family.h"
 #include "engine/model_library.h"
 #include "engine/host_models.h"
@@ -342,13 +343,41 @@ void addCompanionTokenizers(const Registry &registry, QList<QJsonObject> &handle
     }
 }
 
+// The files the catalog lists with the models among `handles` (the weights of an ONNX graph, the other graphs of a model in
+// several): the graph names only the model a person picks, and the host needs them all. Their hashes go to `added`.
+void addCatalogCompanions(QList<QJsonObject> &handles, QSet<QString> *added) {
+    std::optional<ModelCatalog> catalog; // read at the first hashed model
+    QSet<QString> listed;
+    for (const QJsonObject &handle : std::as_const(handles))
+        listed.insert(handle.value(QStringLiteral("hash")).toString());
+    const QList<QJsonObject> models = handles;
+    for (const QJsonObject &handle : models) {
+        if (!handle.value(QStringLiteral("hash")).toString().startsWith(QLatin1String("sha256:")))
+            continue;
+        if (!catalog)
+            catalog = ModelCatalog::load();
+        for (QJsonObject companion : catalogCompanions(handle, *catalog)) {
+            const QString hash = companion.value(QStringLiteral("hash")).toString();
+            if (listed.contains(hash))
+                continue;
+            listed.insert(hash);
+            companion.remove(QStringLiteral("source")); // found by its hash, as a model's is
+            handles.append(companion);
+            if (added)
+                added->insert(hash);
+        }
+    }
+}
+
 // The handles node `path` reads: all of them on this machine (a local stage resolves every part of its model, modelFiles), and on a host
 // only the parts its stage reads there (helperStageReads). The companion tokenizer of a model is one of them.
-QList<QJsonObject> partsRead(const CompiledGraph &graph, const Registry &registry, const QString &path, const NodeType &type, bool onHost) {
+QList<QJsonObject> partsRead(const CompiledGraph &graph, const Registry &registry, const QString &path, const NodeType &type, bool onHost,
+                             QSet<QString> *companions = nullptr) {
     QSet<QString> seen;
     QList<QJsonObject> handles;
     modelsOf(graph, registry, path, seen, handles);
     addCompanionTokenizers(registry, handles);
+    addCatalogCompanions(handles, companions);
     if (!onHost)
         return handles;
     QStringList capabilities;
@@ -419,8 +448,10 @@ QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &
         const NodeType *type = node != graph.nodes.constEnd() ? registry.nodeTypeFor(node->type, node->version.major) : nullptr;
         if (!type)
             continue;
-        for (const QJsonObject &handle : partsRead(graph, registry, pin.key(), *type, true))
-            needs.append({pin.key(), pin.value(), handle.value(QStringLiteral("name")).toString(), handle});
+        QSet<QString> companions;
+        for (const QJsonObject &handle : partsRead(graph, registry, pin.key(), *type, true, &companions))
+            needs.append({pin.key(), pin.value(), handle.value(QStringLiteral("name")).toString(), handle,
+                          companions.contains(handle.value(QStringLiteral("hash")).toString())});
     }
     return needs;
 }

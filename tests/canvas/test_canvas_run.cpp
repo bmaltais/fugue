@@ -3830,6 +3830,44 @@ echo '{"outputs": {"text": "painted"}}'
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // The face of Object to 3D (14.7): the viewport takes the file and the fitted pose of the splat output.
+    void aSplatOutputGivesTheViewportItsFileAndPose() {
+        QTemporaryDir files;
+        QImage image(32, 16, QImage::Format_RGB32);
+        image.fill(Qt::darkCyan);
+        const QString photo = files.filePath("photo.png");
+        QVERIFY(image.save(photo, "PNG"));
+        RunApp r(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "a": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {"file": "%1"}},
+            "view": {"type": "fugue/object-3d", "version": "1.0.0", "inputs": {"image": {"from": "a.image"},
+                "model": {"resource": "fugue/triposplat-model", "name": "triposplat_flow.onnx", "hash": "sha256:492865704ff6dedd6bade476dd670790dd42c8b5ff7af91028abd41fd55247d9"}}},
+            "gen": {"type": "fugue/generate-image", "version": "1.0.0", "inputs": {"prompt": "a cat"}},
+            "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "gen.image"}}}
+          }}, "layout": {"nodes": {"a": {"pos": [0, 0]}, "view": {"pos": [400, 0]}, "gen": {"pos": [0, 400]}, "show": {"pos": [300, 400]}}, "view": {"center": [300, 200], "zoom": 1}}})").arg(photo).toUtf8());
+        QVERIFY(r.app.open());
+        QVERIFY(r.app.model.isViewport("view"));
+        QVERIFY(r.app.model.isSplatView("view"));
+        r.app.model.select({"show"});
+        QVERIFY(r.app.commands.trigger("run.to-here"));
+        QTRY_COMPARE(r.jobs().size(), 1);
+        const QString run = r.runs->runs().first();
+        emit r.service->event(run, QJsonObject{{"event", "node.done"}, {"node", "a"}});
+        const QJsonObject pose{{"yaw", 90}, {"pitch", 19}, {"distance", 4}};
+        const QJsonObject splatOut{{"data", "fugue/splat"}, {"path", files.filePath("splat.ply")},
+                                   {"meta", QJsonObject{{"photo", "aaa"}, {"pose", pose}}}};
+        const QJsonObject picture{{"url", QUrl::fromLocalFile(photo).toString()}, {"width", 32}, {"height", 16},
+                                  {"source", photo}, {"type", "image"}};
+        emit r.service->event(run, QJsonObject{{"event", "node.done"}, {"node", "view"},
+                                               {"outputs", QJsonObject{{"splat", splatOut}}},
+                                               {"thumbnails", QJsonObject{{"view", picture}}}});
+        QQuickItem *viewport = nullptr;
+        QTRY_VERIFY((viewport = item(r.app.window->contentItem(), "viewport")));
+        const QVariantMap splat = viewport->property("splat").toMap();
+        QCOMPARE(splat.value("file").toString(), files.filePath("splat.ply"));
+        QCOMPARE(splat.value("pitch").toDouble(), 19.0);
+        QCOMPARE(viewport->property("points").toString(), QString());
+    }
+
     // An old run shown again (a click in the Queue, History) is not a new photo: the camera, the crop and the saved file stay.
     void showingAnOldRunResetsNoCameraAndNoCrop() {
         QTemporaryDir files;
