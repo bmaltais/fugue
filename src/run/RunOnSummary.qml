@@ -27,12 +27,19 @@ Item {
     // [{node, title, text, kind}]: the nodes not on the default.
     property var differing: []
     property bool billed: false
+    // This computer's "Run AI nodes on" (#941): the workflow follows it, "Always use on this computer" would change something, the
+    // workflow's choice already is the setting, and the name the setting holds that is not set up any more.
+    property bool following: false
+    property bool canSetDefault: false
+    property bool isDefault: false
+    property string missingDefault
     // [{name, text}]: each paid service the workflow's nodes go to and what it would charge (CanvasRuns::runCostView's `services`).
     property var services: []
     readonly property bool opened: popover.opened
     signal aboutToOpen
     signal picked(string value)
     signal nodeChosen(string node)
+    signal alwaysUse
 
     implicitWidth: chip.implicitWidth
     implicitHeight: chip.implicitHeight
@@ -99,14 +106,43 @@ Item {
                     Layout.fillWidth: true
                 }
                 RunOnChoice {
+                    id: choice
                     bare: true
                     look: summary.look
                     entries: summary.entries
                     valueText: summary.valueText
                     targetState: summary.targetState
+                    following: summary.following
                     onAboutToOpen: summary.aboutToOpen()
                     onPicked: value => summary.picked(value)
                 }
+            }
+            // The workflow's choice made this computer's setting (#941); the workflow itself is not changed.
+            KitChip {
+                objectName: "runOnAlways"
+                visible: summary.canSetDefault
+                look: summary.look
+                pill: true
+                bordered: true
+                text: qsTr("Always use on this computer")
+                tip: qsTr("Workflows left on Automatic run their AI nodes there too (Settings > General > Run AI nodes on). Nothing is saved into a workflow.")
+                Layout.alignment: Qt.AlignRight
+                onTapped: {
+                    choice.forceActiveFocus() // the chip goes with the press: focus stays in the panel
+                    summary.alwaysUse()
+                }
+            }
+            Text {
+                objectName: "runOnDefaultNote"
+                textFormat: Text.PlainText
+                visible: text !== ""
+                text: summary.missingDefault !== "" ? qsTr("Your default, %1, is not set up on this computer: Automatic is used.").arg(summary.missingDefault)
+                      : summary.isDefault ? qsTr("This is this computer's default.") : ""
+                color: summary.look.label
+                font.pixelSize: summary.look.labelSize
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0 // it wraps in the panel's width and never widens it
             }
             Text {
                 textFormat: Text.PlainText

@@ -69,6 +69,7 @@ struct Place {
     QString costKind;   // none, unknown, at_least, about or exact; empty: no estimate
     QString costAmount; // "$0.042"
     QList<PlaceBudget> budget;
+    QString defaultPlace; // Automatic only: where it goes by the action's Run on or this computer's setting (#941); empty: Fugue picks
 
     QString value() const { return name.isEmpty() ? QStringLiteral("auto") : name; } // what the chooser and the choice file say
     bool away() const { return kind == QLatin1String("host") || kind == QLatin1String("runpod"); }
@@ -158,6 +159,9 @@ signals:
 
 private:
     const photocraft::Place &chosen() const;
+    // The row of where the run goes: the chosen one, or for Automatic with a default the default's, so its state, models, cost and consent
+    // are said and asked as if it were chosen. The run's flags still name only what was chosen.
+    const photocraft::Place &runsOn() const;
     // What a run on the chosen place needs a yes for: the services it would send to that the person has not allowed, the budgets it would pass, the
     // host files (their names) it would read in place of the workflow's.
     struct Consent {

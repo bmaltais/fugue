@@ -270,6 +270,35 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // FUGUE_SHOT_DIR=<dir>: the General page with its host rows, in a dark and a light theme.
+    void generalPictures_data() {
+        QTest::addColumn<QString>("theme");
+        QTest::addColumn<QString>("name");
+        QTest::newRow("dark") << QStringLiteral("tokyo-night") << "dark";
+        QTest::newRow("light") << QStringLiteral("catppuccin-latte") << "light";
+    }
+    void generalPictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to a folder to write the pictures there.");
+        QFETCH(QString, theme);
+        QFETCH(QString, name);
+        QDir().mkpath(out);
+        App app(load(emptyDoc), {}, Look{theme, 12});
+        QFile providers(app.settings.providersPath());
+        QDir().mkpath(QFileInfo(providers).absolutePath());
+        QVERIFY(providers.open(QIODevice::WriteOnly));
+        providers.write("{\"providers\": [{\"name\": \"gx10\", \"type\": \"fugue-helper\", \"address\": \"http://gx10.invalid:8787\", \"key\": \"k\"}, {\"name\": \"RunPod\", \"type\": \"runpod\"}]}");
+        providers.close();
+        app.settings.reload();
+        QVERIFY(app.open());
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(panelOpen(sw(app)));
+        sw(app)->resize(900, 1300);
+        QTest::qWait(500);
+        QVERIFY(test_support::grab(sw(app)).save(QStringLiteral("%1/settings-general-%2.png").arg(out, name)));
+    }
+
     // Settings > Cache (#141): the command "Clear image preview cache" opens the page with the
     // question for the previews; nothing goes before the yes, and a no keeps everything.
     void clearingTheImagePreviewsAsksFirst() {

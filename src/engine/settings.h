@@ -68,6 +68,10 @@
 // |                  | `fugue pair` set up when it is another    |                          |
 // |                  | engine build (8.7); off: Settings offers  |                          |
 // |                  | Update <host>                             |                          |
+// | run_on          | "auto", "local" or a provider instance's| "auto"                   |
+// |                  | name: where AI nodes run on this computer |                          |
+// |                  | for a workflow left on Automatic (8.3,    |                          |
+// |                  | #941); never written into a workflow     |                          |
 // | cache_results_gb | size limit of the result cache in GB;    | 10                       |
 // |                  | 0: none (10.5, #141)                     |                          |
 // | cache_thumbnails_gb | size limit of the picture previews in | 1                        |
@@ -113,6 +117,7 @@ struct Settings {
     bool hoverMagnifier = false; // the hover magnifier (#74), off unless set (#123)
     bool fetchTemplates = true;  // fetch new templates from fugue-workflows on its own (#699)
     bool updateHosts = false;    // update a managed host's helper on its own when its build differs (8.7)
+    QString runOn = QStringLiteral("auto"); // "Run AI nodes on" of this computer: "auto", "local" or a provider instance's name (#941)
     QString photocraftCompanion; // the PhotoCraft companion's command line as written; empty: fugue-photocraft on PATH (#847)
     QString startWith = QStringLiteral("graph"); // what a start with nothing open shows: the graph alone, or the Apps or Templates window over it
     bool restoreTabs = true;     // reopen the last session's saved tabs at start (#212)

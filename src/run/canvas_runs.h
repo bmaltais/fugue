@@ -247,6 +247,8 @@ public:
     // The registry was filled again, or trust given (#70): the run thread reloads too, and the
     // nodes are checked again against the new types (a placeholder that turned real can run).
     void refreshNodeTypes();
+    // Checks the workflow again, though it did not change: what the check reads outside it did (this computer's Run AI nodes on, #941).
+    void recheck() { scheduleCheck(false); }
     // The full image file of the node's picture slot (its last result, else the file its input
     // names), for Open, Copy and Save Image; empty when it shows none or the file is gone.
     // Never the thumbnail, which is a 512 px copy.

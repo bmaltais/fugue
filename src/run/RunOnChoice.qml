@@ -19,10 +19,12 @@ KitDropdown {
     readonly property string stateWords: targetState === "not_running" ? qsTr("not running") : targetState === "not_answering" ? qsTr("not answering") : ""
     // True where a label beside it already says what it is (the run bar's popover): the chip shows the target alone.
     property bool bare: false
+    // The workflow follows this computer's setting: `valueText` says so itself ("gx10 (your default)").
+    property bool following: false
     signal aboutToOpen
     signal picked(string value)
 
-    text: bare ? (stateWords !== "" ? qsTr("%1 (%2)").arg(valueText).arg(stateWords) : valueText)
+    text: bare || following ? (stateWords !== "" ? qsTr("%1 (%2)").arg(valueText).arg(stateWords) : valueText)
                : stateWords !== "" ? qsTr("Default: %1 (%2)").arg(valueText).arg(stateWords) : qsTr("Default: %1").arg(valueText)
     ink: unwell ? look.error : look.text
     elide: Text.ElideRight

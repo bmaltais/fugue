@@ -145,7 +145,7 @@ std::optional<PlaceList> parsePlaces(const QByteArray &output, QString *why) {
             return fail(QStringLiteral("a place has no name"));
         place.name = json.value(QStringLiteral("name")).toString();
         if (!text(json, "kind", &place.kind, &problem, true) || !text(json, "state", &place.state, &problem, true) ||
-            !text(json, "reason", &place.reason, &problem) || !flag(json, "billed", &place.billed, &problem) ||
+            !text(json, "reason", &place.reason, &problem) || !text(json, "default", &place.defaultPlace, &problem) || !flag(json, "billed", &place.billed, &problem) ||
             !flag(json, "off_machine", &place.offMachine, &problem) || !flag(json, "allowed", &place.allowed, &problem))
             return fail(problem);
         if (json.contains(QStringLiteral("models"))) {
@@ -194,7 +194,7 @@ QString sizeText(double bytes) {
 QString fileSizeText(double bytes) { return bytes > 0 ? sizeText(bytes) : QCoreApplication::translate("fugue::PhotoCraftPlaces", "size unknown"); }
 
 const Place &automatic() {
-    static const Place place{{}, QStringLiteral("auto"), QStringLiteral("unknown"), {}, false, false, true, std::nullopt, {}, {}, {}};
+    static const Place place{{}, QStringLiteral("auto"), QStringLiteral("unknown"), {}, false, false, true, std::nullopt, {}, {}, {}, {}};
     return place;
 }
 
@@ -319,6 +319,15 @@ const Place &PhotoCraftPlaces::chosen() const {
     return automatic();
 }
 
+const Place &PhotoCraftPlaces::runsOn() const {
+    const Place &place = chosen();
+    if (place.kind == QLatin1String("auto") && !place.defaultPlace.isEmpty())
+        for (const Place &each : m_list.places)
+            if (each.value() == place.defaultPlace)
+                return each;
+    return place;
+}
+
 void PhotoCraftPlaces::select(const QString &value) {
     if (value == m_wanted)
         return;
@@ -334,7 +343,8 @@ bool PhotoCraftPlaces::shown() const {
 
 QString PhotoCraftPlaces::placeText(const Place &place) const {
     if (place.kind == QLatin1String("auto"))
-        return tr("Automatic");
+        return place.defaultPlace.isEmpty() ? tr("Automatic")
+                                            : tr("%1 (your default)").arg(place.defaultPlace == QLatin1String("local") ? tr("This computer") : place.defaultPlace);
     if (place.kind == QLatin1String("local"))
         return tr("This computer");
     return place.name;
@@ -348,7 +358,7 @@ QVariantList PhotoCraftPlaces::options() const {
 }
 
 QStringList PhotoCraftPlaces::sentences() const {
-    const Place &place = chosen();
+    const Place &place = runsOn();
     const QString name = placeText(place);
     QStringList out;
     if (place.state == QLatin1String("not_running")) {
@@ -400,7 +410,7 @@ QStringList PhotoCraftPlaces::sentences() const {
 QString PhotoCraftPlaces::line() const { return shown() ? sentences().join(QLatin1Char(' ')) : QString(); }
 
 QString PhotoCraftPlaces::tone() const {
-    const Place &place = chosen();
+    const Place &place = runsOn();
     if (!shown())
         return {};
     if (place.state == QLatin1String("not_running") || place.state == QLatin1String("not_answering"))
@@ -416,7 +426,7 @@ QString PhotoCraftPlaces::tone() const {
 }
 
 QString PhotoCraftPlaces::generateText() const {
-    const Place &place = chosen();
+    const Place &place = runsOn();
     return place.away() && place.state == QLatin1String("ready") && place.models && place.models->fetchable > 0 &&
                    place.models->fetchable + place.models->hostFiles.size() >= place.models->missing
                ? tr("Download and run")
@@ -426,7 +436,7 @@ QString PhotoCraftPlaces::generateText() const {
 QString PhotoCraftPlaces::blocker() const {
     if (m_process && m_wanted != QLatin1String("auto") && (m_list.action != m_action || m_listSets != m_sets))
         return tr("Fugue is checking where this can run."); // the place chosen is not yet known for this action or model
-    const Place &place = chosen();
+    const Place &place = runsOn();
     if (!shown())
         return {};
     if (place.state == QLatin1String("not_running"))
@@ -441,7 +451,7 @@ QString PhotoCraftPlaces::blocker() const {
 }
 
 bool PhotoCraftPlaces::localModelsMatter() const {
-    const Place &place = chosen();
+    const Place &place = runsOn();
     if (!place.away() || place.state != QLatin1String("ready") || !place.models)
         return place.kind != QLatin1String("cloud"); // a service runs no model of this computer's
     return place.models->missingHere > 0;
@@ -455,7 +465,7 @@ bool PhotoCraftPlaces::Consent::covers(const Consent &needed) const {
 }
 
 PhotoCraftPlaces::Consent PhotoCraftPlaces::needed() const {
-    const Place &place = chosen();
+    const Place &place = runsOn();
     Consent out;
     if (place.offMachine && !place.allowed)
         out.allowRemote << place.name;
@@ -478,7 +488,7 @@ QStringList PhotoCraftPlaces::arguments() {
         out << QStringLiteral("--on") << place.name;
     else if (place.kind == QLatin1String("cloud"))
         out << QStringLiteral("--provider") << place.name;
-    if (place.away() && place.models && place.models->fetchable > 0)
+    if (const Place &target = runsOn(); target.away() && target.models && target.models->fetchable > 0)
         out << QStringLiteral("--fetch-missing");
     // Only what the person said yes to in the question just answered, never a kept or a guessed yes.
     if (!m_granted.hostFiles.isEmpty())
@@ -493,7 +503,7 @@ QStringList PhotoCraftPlaces::arguments() {
 
 bool PhotoCraftPlaces::mustAsk(const QString &actionLabel) {
     m_label = actionLabel;
-    const Place &place = chosen();
+    const Place &place = runsOn();
     const Consent need = needed();
     if (need.isEmpty() || m_granted.covers(need))
         return false;

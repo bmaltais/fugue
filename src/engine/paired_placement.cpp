@@ -228,7 +228,7 @@ QByteArray pairedPlacementKey(const Document &document, const ReadinessPlan &pla
         hashes << handle.value("hash").toString() + QLatin1Char(':') + handle.value("name").toString();
     codes.sort();
     hashes.sort();
-    parts << codes.join(QLatin1Char(',')) << hashes.join(QLatin1Char(',')) << document.graph.provider << document.graph.runOn;
+    parts << codes.join(QLatin1Char(',')) << hashes.join(QLatin1Char(',')) << document.graph.provider << effectiveRunOn({}, document.graph.runOn);
     parts << document.sourceHash(); // the graph and its groups: every node (type, pin, inputs, mode) and the workflow's pin
     for (const ProviderInstance &instance : instances)
         parts << QStringList{instance.name, instance.type, instance.address, instance.enabled ? "1" : "0"}.join(QLatin1Char('|'));

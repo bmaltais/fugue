@@ -208,6 +208,26 @@ private slots:
         QCOMPARE(fugue({"canvas", "act", id, "generative-fill", "--rect", "8,8,24,24", "--json"}).errorCode(), QString("model_missing"));
     }
 
+    // This computer's "Run AI nodes on" (#941): without --on an action goes there, so a host that does not answer refuses the run in its words
+    // (nothing runs elsewhere), `--on auto` is still Automatic, and the places say where Automatic goes. A name that is no provider is said and
+    // read as Automatic.
+    void thisComputersDefaultPlacesARunAndAPlaceThatIsDownRefusesIt() {
+        installProviders(QString());
+        write(path("config/fugue/settings.json"), R"({"run_on": "gx10"})");
+        const QString id = canvas();
+        const QStringList act{"canvas", "act", id, "generative-fill", "--rect", "8,8,24,24", "--json"};
+        const Outcome away = fugue(act + QStringList{"--wait"});
+        QCOMPARE(away.errorCode(), QString("provider_unreachable"));
+        QVERIFY2(away.error().value("message").toString().contains("gx10"), away.out.constData());
+        QCOMPARE(fugue(act + QStringList{"--on", "auto"}).errorCode(), QString("model_missing"));
+        QCOMPARE(fugue({"canvas", "places", "generative-fill", "--json"}).place("").value("default").toString(), QString("gx10"));
+        write(path("config/fugue/settings.json"), R"({"run_on": "gone"})");
+        QCOMPARE(fugue(act).errorCode(), QString("model_missing"));
+        QVERIFY(!fugue({"canvas", "places", "generative-fill", "--json"}).place("").contains("default"));
+        const Outcome listed = fugue({"settings", "list", "--json"});
+        QVERIFY2(listed.out.contains("run_on") && listed.out.contains("Automatic is used"), listed.out.constData());
+    }
+
     // The consent and the monthly budget of a run placed on a cloud service are asked of the caller as `fugue run` does: a refusal that names its way
     // past, and the person's yes for this run alone (`--allow-remote`, `--over-budget`).
     void theConsentAndTheBudgetAreAnsweredPerRun() {

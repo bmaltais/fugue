@@ -544,7 +544,8 @@ Reply canvasAct(const Command &command, Context &context) {
     hostOptions.useHostFiles = command.has("use-host-files");
     // The models it would run with must be here before anything is changed (Expand grows the canvas first): the ones this computer reads.
     // Placed on a host, the host's list is the question (the run's own check, which `--fetch-missing` answers), not the files here.
-    const bool onAHost = !placement.runOn.isEmpty() && placement.runOn != QLatin1String("auto") && placement.runOn != QLatin1String("local");
+    const QString onWhere = effectiveRunOn(placement.runOn, chosen->document.graph.runOn);
+    const bool onAHost = !onWhere.isEmpty() && onWhere != QLatin1String("local");
     QList<OnDiskUse> used;
     request.models = [&]() -> Result<Uses> {
         if (onAHost)
@@ -945,6 +946,9 @@ Reply canvasPlaces(const Command &command, Context &context) {
     QStringList lines;
     for (const RunTarget &target : std::as_const(targets)) {
         QJsonObject place{{"name", target.name}, {"kind", target.kind}, {"state", target.state}, {"billed", target.kind == QLatin1String("runpod")}};
+        // Automatic follows the action's Run on, else this computer's "Run AI nodes on" (#941): say where, when it is not left to the run.
+        if (const QString applies = effectiveRunOn({}, bound.document.graph.runOn); target.kind == QLatin1String("auto") && !applies.isEmpty())
+            place.insert("default", applies);
         const Candidate *candidate = nullptr;
         for (const Candidate &each : candidates)
             if (each.instance.name == target.name)

@@ -124,6 +124,11 @@ class SettingsModel : public QObject {
     Q_PROPERTY(fugue::HostUpdates *hostUpdates READ hostUpdates CONSTANT)
     // settings.json's update_hosts: such a host is updated on its own when its helper is another engine build.
     Q_PROPERTY(bool updateHosts READ updateHosts NOTIFY changed)
+    // settings.json's run_on, "Run AI nodes on" (#941): the value, the places it can be set to ([{value, text}]: the run bar's Default for
+    // AI nodes' targets) and the name it holds that is not set up any more (Automatic is used).
+    Q_PROPERTY(QString runOn READ runOn NOTIFY changed)
+    Q_PROPERTY(QVariantList runOnPlaces READ runOnPlaces NOTIFY placesChanged)
+    Q_PROPERTY(QString runOnMissing READ runOnMissing NOTIFY placesChanged)
     // The first-run model folder setup, and Settings > Folders > Find model folders… (spec 8.9, #619).
     Q_PROPERTY(fugue::ModelSetup *modelSetup READ modelSetup CONSTANT)
 
@@ -253,6 +258,9 @@ public:
     QVariantMap providerTests() const { return m_tests; }
     HostUpdates *hostUpdates() { return &m_hostUpdates; }
     bool updateHosts() const { return m_effective.settings.updateHosts; }
+    QString runOn() const { return m_effective.settings.runOn; }
+    QVariantList runOnPlaces() const;
+    QString runOnMissing() const;
     Q_INVOKABLE QString removeProvider(int row);
     Q_INVOKABLE QString moveProvider(int row, int to);
 
@@ -264,6 +272,7 @@ public:
 signals:
     void changed();
     void providersChanged();
+    void placesChanged(); // the setting or the providers
     void providerTestsChanged();
 
 private:

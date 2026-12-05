@@ -7,6 +7,7 @@
 
 #include "cli/commands.h"
 #include "engine/project.h"
+#include "engine/run_targets.h"
 #include "engine/settings.h"
 
 namespace fugue::cli {
@@ -54,6 +55,8 @@ Reply settingsList(const Command &, Context &) {
         warning.severity = Error::Severity::Warning;
         reply.errors << warning;
     }
+    if (const QString missing = computerRunOn().missing; !missing.isEmpty())
+        reply.errors << missingRunOnDefault(missing);
     return reply;
 }
 

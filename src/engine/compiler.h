@@ -70,7 +70,7 @@ struct CompiledNode {
     QMap<QString, InputValue> inputs;
     bool sink = false;
     QString provider; // the pinned provider instance, or empty for auto (8.3)
-    // The workflow's "Run on" choice (Graph::runOn, or `fugue run --on`): empty for auto, "local", or an instance name. The scheduler
+    // The Run on that applies (`fugue run --on`, else Graph::runOn, else this computer's setting: effectiveRunOn): empty for auto, "local", or an instance name. The scheduler
     // applies it to the stage nodes a helper can run, after the node's own pin (#405).
     QString runOn;
     QString frozen;   // a result-cache key, or empty (10.4)

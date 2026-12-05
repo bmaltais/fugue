@@ -424,6 +424,90 @@ private slots:
         QVERIFY(!r.app.commands.isEnabled("node.run-on"));
     }
 
+    // "Always use on this computer" (#941): the popover makes the workflow's choice this computer's setting; a workflow left on Automatic then
+    // runs there, says so, and is not written. A setting that names nothing is Automatic, and said.
+    void alwaysUseSetsThisComputersDefaultWhichAWorkflowOnAutomaticFollows() {
+        const QByteArray config = qgetenv("XDG_CONFIG_HOME");
+        const auto restore = qScopeGuard([config] { qputenv("XDG_CONFIG_HOME", config); });
+        Rig r("", plainLocal);
+        qputenv("XDG_CONFIG_HOME", (r.app.dir.path() + "/config").toUtf8()); // the model reads the settings.json the window writes
+        QObject::connect(&r.app.settings, &SettingsModel::changed, r.runOn.get(), &RunOnModel::syncDefault);
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(!r.runOn->asking());
+        QQuickItem *summary = nullptr;
+        QTRY_VERIFY((summary = r.itemNamed("runToolbarRunOn")));
+        QMetaObject::invokeMethod(summary, "show");
+        QTRY_VERIFY(r.find("runOnPopover") && r.find("runOnPopover")->property("opened").toBool());
+        QVERIFY(!r.runOn->canSetDefault()); // on Automatic there is nothing to set
+        r.runOn->setWorkflow("gx10");
+        QQuickItem *always = nullptr;
+        QTRY_VERIFY((always = r.itemNamed("runOnAlways")) && always->isVisible());
+        QMetaObject::invokeMethod(always, "tapped");
+        QTRY_COMPARE(r.runOn->computerDefault(), QStringLiteral("gx10"));
+        QVERIFY(!r.runOn->canSetDefault());
+        QTRY_COMPARE(r.itemNamed("runOnDefaultNote")->property("text").toString(), QStringLiteral("This is this computer's default."));
+
+        r.runOn->setWorkflow("auto");
+        QVERIFY(r.runOn->following());
+        QTRY_COMPARE(summary->property("summaryText").toString(), QStringLiteral("gx10 (your default)"));
+        QCOMPARE(summary->property("kind").toString(), QStringLiteral("host"));
+        QCOMPARE(r.runOn->workflowEntries().first().toMap().value("text").toString(), QStringLiteral("gx10 (your default)"));
+        QCOMPARE(r.runOn->badgeFor({"latent.sample"}, {}, 0).value("target").toString(), QStringLiteral("gx10"));
+        QVERIFY(!r.app.model.document().toJson().value("graph").toObject().contains("run_on"));
+
+        QCOMPARE(r.app.settings.set("run_on", "gone"), QString());
+        QCOMPARE(r.runOn->missingDefault(), QStringLiteral("gone"));
+        QCOMPARE(r.runOn->workflowText(), QStringLiteral("Automatic"));
+        QTRY_VERIFY(r.itemNamed("runOnDefaultNote")->property("text").toString().contains("gone"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // FUGUE_SHOT_DIR=<dir>: the popover with "Always use on this computer", and the run bar and popover of a workflow that follows the default.
+    void defaultPictures_data() { pictures_data(); }
+    void defaultPictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to a folder to write the pictures there.");
+        QFETCH(QString, theme);
+        QFETCH(QString, name);
+        if (!QFile::exists("/usr/share/omarchy/themes/" + theme))
+            QSKIP("Omarchy's themes are not installed here");
+        QDir().mkpath(out);
+        const QByteArray config = qgetenv("XDG_CONFIG_HOME");
+        const auto restore = qScopeGuard([config] { qputenv("XDG_CONFIG_HOME", config); });
+        Rig r(theme, plainLocal);
+        qputenv("XDG_CONFIG_HOME", (r.app.dir.path() + "/config").toUtf8());
+        QObject::connect(&r.app.settings, &SettingsModel::changed, r.runOn.get(), &RunOnModel::syncDefault);
+        QVERIFY(r.app.open());
+        r.app.window->resize(1100, 520);
+        QTRY_VERIFY(!r.runOn->asking());
+        QTest::mouseMove(r.app.window, QPoint(1000, 500));
+        const auto shot = [&](const QString &what) { QVERIFY(test_support::grab(r.app.window).save(QStringLiteral("%1/default-%2-%3.png").arg(out, what, name))); };
+        const auto popover = [&](bool open) {
+            QMetaObject::invokeMethod(r.itemNamed("runToolbarRunOn"), open ? "show" : "aboutToOpen");
+            if (!open)
+                QMetaObject::invokeMethod(r.find("runOnPopover"), "close");
+            QTest::qWait(300);
+        };
+        r.runOn->setWorkflow("gx10");
+        popover(true);
+        shot("a-popover-always");
+        popover(false);
+        QCOMPARE(r.app.settings.set("run_on", "gx10"), QString());
+        popover(true);
+        shot("b-popover-is-default");
+        popover(false);
+        r.runOn->setWorkflow("auto");
+        QTest::qWait(300);
+        shot("c-run-bar-following");
+        popover(true);
+        shot("d-popover-following");
+        popover(false);
+        QCOMPARE(r.app.settings.set("run_on", "gone"), QString());
+        popover(true);
+        shot("e-popover-missing");
+    }
+
     // FUGUE_SHOT_DIR=<dir>: (a) the run bar and three nodes of a workflow that defaults to RunPod with one node on this computer, (b) the popover
     // open, (c) the mark's menu open, and Get ready with "Get it on RunPod".
     void pictures_data() {

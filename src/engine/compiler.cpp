@@ -4,6 +4,7 @@
 #include "engine/ids.h"
 #include "engine/picture_identity.h"
 #include "engine/result.h"
+#include "engine/run_targets.h"
 #include "engine/suggest.h"
 
 #include <QHash>
@@ -219,6 +220,7 @@ private:
     const Document &m_doc;
     const Registry &m_registry;
     const CompileOptions &m_options;
+    QString m_runOn; // the Run on that applies (effectiveRunOn: --on, the workflow's, this computer's); empty: Automatic
     Errors m_errors;
 
     std::deque<Scope> m_scopes;
@@ -1044,11 +1046,8 @@ void Compiler::check(Scope *scope) {
 QString Compiler::pinOf(const Scope *scope, const QString &id, const Node &node) const {
     if (node.provider.isEmpty())
         return scope->provider;
-    if (!scope->parent && !scope->definition && m_doc.hasAutomaticPin(id)) {
-        const QString runOn = m_options.runOn.isEmpty() ? m_doc.graph.runOn : m_options.runOn;
-        if (!runOn.isEmpty() && runOn != QLatin1String("auto"))
-            return scope->provider;
-    }
+    if (!scope->parent && !scope->definition && m_doc.hasAutomaticPin(id) && !m_runOn.isEmpty())
+        return scope->provider;
     return node.provider;
 }
 
@@ -1378,7 +1377,7 @@ CompiledGraph Compiler::shape() {
         node.inputs = flat.inputs;
         node.sink = flat.spec().sink && !quiet(flat);
         node.provider = flat.provider;
-        node.runOn = m_options.runOn.isEmpty() ? m_doc.graph.runOn : (m_options.runOn == QLatin1String("auto") ? QString() : m_options.runOn);
+        node.runOn = m_runOn;
         node.frozen = flat.frozen;
         node.lazyDropped = flat.lazyDropped;
         node.overridden = flat.overridden;
@@ -1393,6 +1392,10 @@ CompiledGraph Compiler::shape() {
 }
 
 Compilation Compiler::run() {
+    m_runOn = effectiveRunOn(m_options.runOn, m_doc.graph.runOn);
+    if (m_options.runOn.isEmpty() && m_doc.graph.runOn.isEmpty())
+        if (const QString missing = computerRunOn().missing; !missing.isEmpty())
+            warn(missingRunOnDefault(missing));
     checkRecursion();
     m_scopes.push_back(Scope{});
     Scope *top = &m_scopes.back();

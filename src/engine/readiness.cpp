@@ -159,7 +159,7 @@ ReadinessRequest requestFor(const Document &document, const Registry &registry, 
     request.optionalModels = optionalModels(document, registry); // offered apart (#594)
     request.unhashedFiles = document.unhashedFiles();            // a host is asked for these by name and size (#405)
     request.recordedModels = document.requirements.value(QStringLiteral("models")).toArray();
-    request.runOn = document.graph.runOn; // "Run on" a host counts that host's models (#405)
+    request.runOn = effectiveRunOn({}, document.graph.runOn); // "Run on" a host counts that host's models (#405, #941)
     request.uses = usesOf(document, registry);                // and so does a node pinned to one
     request.usesKnown = true;
     const QStringList needed = packsNeeded(document, registry);

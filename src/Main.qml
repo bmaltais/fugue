@@ -717,6 +717,15 @@ ApplicationWindow {
             runOnKind: App.runOn ? App.runOn.summaryKind : ""
             runOnNodes: App.runOn ? App.runOn.differing : []
             runOnBilled: App.runOn ? App.runOn.billed : false
+            runOnFollowing: App.runOn ? App.runOn.following : false
+            runOnCanSetDefault: App.runOn !== null && App.settings !== null && App.runOn.canSetDefault
+            runOnIsDefault: App.runOn !== null && App.runOn.workflow !== "" && App.runOn.workflow === App.runOn.computerDefault
+            runOnMissingDefault: App.runOn ? App.runOn.missingDefault : ""
+            onRunOnAlways: {
+                const problem = App.settings.set("run_on", App.runOn.workflow)
+                if (problem !== "")
+                    App.workflows.notify(problem)
+            }
             onRunOnOpening: App.runOn.refresh()
             onRunOnPicked: value => App.runOn.setWorkflow(value)
             onRunOnNodeChosen: node => App.canvasModel.reveal(node)

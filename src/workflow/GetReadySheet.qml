@@ -184,6 +184,7 @@ Popup {
                                 entries: App.runOn ? App.runOn.workflowEntries : []
                                 valueText: App.runOn ? App.runOn.workflowText : ""
                                 targetState: App.runOn ? App.runOn.workflowState : "unknown"
+                                following: App.runOn ? App.runOn.following : false
                                 onAboutToOpen: App.runOn.refresh()
                                 onPicked: value => App.runOn.setWorkflow(value)
                             }

@@ -42,7 +42,8 @@ and key you set up yourself ([helper/README.md](../../helper/README.md#paired-ho
 The run bar shows where the workflow runs: **Automatic**, or a name, with how many nodes are set elsewhere, for
 example "RunPod · 1 differs". Press it to open **Where this workflow runs**:
 
-- **Default for AI nodes**: **Automatic** (Fugue picks: this computer, or a machine that has the model), **This
+- **Default for AI nodes**: **Automatic** (Fugue picks: this computer, or a machine that has the model; or this
+  computer's own default, below), **This
   computer**, or one of your SSH hosts, paired helpers or RunPod services. Each shows whether it is ready, not
   answering or not running. The default applies to the nodes that place can run; the others stay on Automatic.
 - **Not on the default:** the nodes set to run somewhere else. Click one to select it and show it.
@@ -50,6 +51,22 @@ example "RunPod · 1 differs". Press it to open **Where this workflow runs**:
 
 The choice is saved in the workflow. Get ready shows the same **Default for AI nodes** row, and counts each model
 on every place its nodes run.
+
+### A default for this computer
+
+A computer with no GPU, or one that should always use your other machine, does not need the choice made in every
+workflow. **Settings > General > Run AI nodes on** sets it for this computer: **Automatic** (the default), **This
+computer**, or one of your SSH hosts, paired helpers or RunPod services. **Always use on this computer** in **Where this
+workflow runs** sets it from the workflow's current choice.
+
+- A workflow left on **Automatic** follows it, and the run bar says so: "gx10 (your default)". Choosing a place in a
+  workflow, or on a node, still wins.
+- It is this computer's own: it is never saved into a workflow or an export, so a workflow you share does not carry it.
+- It behaves as if the workflow named that place: a node the place cannot run stays on Automatic, a place that is down
+  refuses the run (no fallback), and the privacy question, the budget, **Download and run** and Get ready are the same.
+- If the place is no longer set up (you removed the provider), Fugue uses Automatic and says so.
+- From the command line, `fugue run flow.fugue --on auto` ignores it for one run; `fugue settings list` shows it as
+  `run_on`.
 
 ### One node
 
@@ -63,7 +80,8 @@ With several nodes selected the choice applies to every one that place can run, 
 not. When all the selected nodes are set to one place other than the default, the menu ends with **Make X the
 workflow default**. A group takes one choice for the nodes inside it.
 
-From the command line, `fugue run flow.fugue --on <name|local|auto>` replaces the workflow's choice for one run.
+From the command line, `fugue run flow.fugue --on <name|local|auto>` replaces the workflow's choice (and this
+computer's default) for one run; `auto` is plain Automatic.
 
 ## Models on the other machine
 

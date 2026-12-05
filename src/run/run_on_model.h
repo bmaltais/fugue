@@ -6,6 +6,9 @@
 // a group card pins all the nodes the chosen target can run in one undo step. The capability rules are engine/run_targets.h's: the
 // same ones selectProvider applies, so a pin is never set on a target that cannot run the node.
 //
+// A workflow left on Automatic follows this computer's "Run AI nodes on" (settings.json run_on, #941; engine/run_targets.h
+// effectiveRunOn): the summary, the badges and the menus show where that is, and `workflow` stays what the file says.
+//
 // The targets' states come from describing every enabled instance (refresh(), when a menu opens and then at most every half minute);
 // nothing is asked at start, and a RunPod instance with no pod up is never asked (nothing here starts a pod).
 
@@ -28,9 +31,16 @@ class RunOnModel : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("made in C++, read through App")
-    // The workflow's choice: "" is Automatic, "local" This computer, else an instance's name.
+    // The workflow's choice as the file says it: "" is Automatic, "local" This computer, else an instance's name.
     Q_PROPERTY(QString workflow READ workflow NOTIFY changed)
-    Q_PROPERTY(QString workflowText READ workflowText NOTIFY changed) // "Automatic", "This computer" or the instance's name
+    Q_PROPERTY(QString workflowText READ workflowText NOTIFY changed) // "Automatic", "This computer", the instance's name, or "gx10 (your default)"
+    // The workflow is left on Automatic and this computer's setting says where that is.
+    Q_PROPERTY(bool following READ following NOTIFY changed)
+    // This computer's "Run AI nodes on" as it applies ("" Automatic), and the name it holds that is not set up any more.
+    Q_PROPERTY(QString computerDefault READ computerDefault NOTIFY changed)
+    Q_PROPERTY(QString missingDefault READ missingDefault NOTIFY changed)
+    // The workflow's choice is a place this computer's setting could be set to and is not ("Always use on this computer").
+    Q_PROPERTY(bool canSetDefault READ canSetDefault NOTIFY changed)
     Q_PROPERTY(QString workflowState READ workflowState NOTIFY changed) // "ready", "not_running", "not_answering" or "unknown"
     // The menu rows of the workflow's choice (WidgetMenu entries): {text, value, detail, checked, place, placeHost, dim}.
     Q_PROPERTY(QVariantList workflowEntries READ workflowEntries NOTIFY changed)
@@ -39,7 +49,7 @@ class RunOnModel : public QObject {
     Q_PROPERTY(bool asking READ asking NOTIFY changed) // the instances are being asked
     // The run bar's summary of where the workflow runs (changes with every edit, as a pin does): "Automatic", "RunPod", or "RunPod · 1 differs".
     Q_PROPERTY(QString summaryText READ summaryText NOTIFY summaryChanged)
-    // The glyph kind of the default ("local", "host", "cloud"), empty for Automatic.
+    // The glyph kind of where the workflow runs ("local", "host", "cloud"), empty for Automatic.
     Q_PROPERTY(QString summaryKind READ summaryKind NOTIFY summaryChanged)
     // The top-level nodes that do not run on the default: [{node, title, text, kind}].
     Q_PROPERTY(QVariantList differing READ differing NOTIFY summaryChanged)
@@ -56,6 +66,10 @@ public:
     QString workflowText() const;
     QString workflowState() const;
     QVariantList workflowEntries() const;
+    bool following() const { return m_workflow.isEmpty() && !m_default.target.isEmpty(); }
+    QString computerDefault() const { return m_default.target; }
+    QString missingDefault() const { return m_default.missing; }
+    bool canSetDefault() const;
     int revision() const { return m_revision; }
     bool asking() const { return m_asking; }
     QString summaryText() const;
@@ -71,6 +85,9 @@ public:
     // "Make X the workflow default" from a node's menu: the workflow's choice becomes `target`, and the nodes of `nodes` (this level's ids)
     // that were pinned to it follow it instead, as one undo step.
     Q_INVOKABLE void makeDefault(const QStringList &nodes, const QString &target);
+
+    // Reads this computer's setting again (settings.json or providers.json may have changed).
+    void syncDefault();
 
     // The menu rows for placing `nodes` (a node's, the selection's, a group's): "Workflow default (X)", then each target that can run at least
     // one of them (the detail says "3 of 5 nodes" when not all, else its state), checked when every node is pinned there.
@@ -99,6 +116,8 @@ public:
 
 signals:
     void changed();
+    // This computer's setting, as it applies, changed: what is checked and planned is made again.
+    void defaultChanged();
     // The workflow's choice changed (a pick, an undo, another tab): Get ready counts the models by it.
     void workflowChanged();
     // Anything the summary reads changed (the default, a pin, a group's, an undo).
@@ -121,12 +140,14 @@ private:
     QList<Placed> placed() const; // every top-level node a provider can serve, where it goes and whether that differs from the default
     void syncWorkflow();
     void syncAutomatic();
+    QString choice() const { return m_workflow.isEmpty() ? m_default.target : m_workflow; } // where the workflow runs
 
     CanvasModel *m_canvas;
     InstancesFn m_instances;
     MakeProvider m_make;
     QList<Candidate> m_candidates; // the last answers, for the instances as they were then
     QString m_workflow;
+    ComputerRunOn m_default;
     QSet<QString> m_automatic; // top-level nodes whose pin is a model pick's own (the layout's host_pin marker)
     mutable QList<Candidate> m_candidatesMade;
     mutable bool m_candidatesValid = false;

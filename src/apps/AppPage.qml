@@ -545,11 +545,12 @@ Rectangle {
                     Layout.leftMargin: page.look.params.panelPad * page.u
                     Layout.rightMargin: page.look.params.panelPad * page.u
                     Layout.alignment: Qt.AlignLeft
-                    visible: App.runOn !== null && (App.runOn.workflowEntries.length > 2 || App.runOn.workflow !== "")
+                    visible: App.runOn !== null && (App.runOn.workflowEntries.length > 2 || App.runOn.workflow !== "" || App.runOn.following)
                     look: page.look
                     entries: App.runOn ? App.runOn.workflowEntries : []
                     valueText: App.runOn ? App.runOn.workflowText : ""
                     targetState: App.runOn ? App.runOn.workflowState : "unknown"
+                    following: App.runOn ? App.runOn.following : false
                     onAboutToOpen: App.runOn.refresh()
                     onPicked: value => App.runOn.setWorkflow(value)
                 }

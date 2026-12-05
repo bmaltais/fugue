@@ -44,6 +44,12 @@ Item {
     property string runOnState: "unknown"
     property string runOnSummary: ""   // "RunPod · 1 differs": the default and how many nodes are not on it
     property string runOnKind: ""      // the default's kind: "local", "host", "cloud", or "" for Automatic
+    // This computer's "Run AI nodes on" (#941), as RunOnSummary takes it.
+    property bool runOnFollowing: false
+    property bool runOnCanSetDefault: false
+    property bool runOnIsDefault: false
+    property string runOnMissingDefault: ""
+    signal runOnAlways
     property var runOnNodes: []        // [{node, title, text, kind}]: the nodes not on the default
     property bool runOnBilled: false
     // The memory estimate (CanvasRuns::gpuMemoryView): {"text", "tone", "tip", "node"}; empty: no chip.
@@ -224,6 +230,11 @@ Item {
                     kind: bar.runOnKind
                     differing: bar.runOnNodes
                     billed: bar.runOnBilled
+                    following: bar.runOnFollowing
+                    canSetDefault: bar.runOnCanSetDefault
+                    isDefault: bar.runOnIsDefault
+                    missingDefault: bar.runOnMissingDefault
+                    onAlwaysUse: bar.runOnAlways()
                     services: bar.cost.services ?? []
                     onAboutToOpen: bar.runOnOpening()
                     onPicked: value => bar.runOnPicked(value)

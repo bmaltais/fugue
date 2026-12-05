@@ -204,6 +204,11 @@ int main(int argc, char *argv[]) {
     fugue::RunOnModel runOn(&canvasModel);
     QObject::connect(&runOn, &fugue::RunOnModel::message, &workflows, &fugue::Workflows::notify);
     QObject::connect(&runOn, &fugue::RunOnModel::workflowChanged, workflows.readiness(), &fugue::ReadinessSheet::refresh);
+    // This computer's "Run AI nodes on" (#941): a change in Settings, or a provider added or removed, shows at once.
+    QObject::connect(&appSettings, &fugue::SettingsModel::changed, &runOn, &fugue::RunOnModel::syncDefault);
+    QObject::connect(&appSettings, &fugue::SettingsModel::providersChanged, &runOn, &fugue::RunOnModel::syncDefault);
+    QObject::connect(&runOn, &fugue::RunOnModel::defaultChanged, &runs, &fugue::CanvasRuns::recheck);
+    QObject::connect(&runOn, &fugue::RunOnModel::defaultChanged, &workflows, &fugue::Workflows::usesChanged); // the Needs panel follows it
     // The Canvas view's task bar (#231): the bundled actions, queued through the same runs.
     fugue::CanvasActions canvasActions(&runService, &registry, &workflows);
     // Canvas > Automate > Batch… (#250): an action over a folder of pictures, through the same runs.

@@ -24,7 +24,7 @@ const QStringList kKeys{"navigation",     "language",       "output_folder",
                         "inputs_folder",  "model_paths",    "model_folder_kinds",
                         "download_folder", "models_setup", "pack_paths",    "new_seed",
                         "embed_workflow", "look_corners_omarchy",  "hover_magnifier",
-                        "restore_tabs",   "start_with", "fetch_templates", "update_hosts", "picture_mode", "step_preview", "use_on_disk", "cache_results_gb", "cache_thumbnails_gb", "runs_kept", "frost", "look_preset", "look_colour", "look_glow", "look_depth", "look_corners", "look_spacing", "node_style", "photocraft_companion"};
+                        "restore_tabs",   "start_with", "fetch_templates", "update_hosts", "run_on", "picture_mode", "step_preview", "use_on_disk", "cache_results_gb", "cache_thumbnails_gb", "runs_kept", "frost", "look_preset", "look_colour", "look_glow", "look_depth", "look_corners", "look_spacing", "node_style", "photocraft_companion"};
 
 QString oneOf(const QJsonValue &value, const QStringList &choices, const QString &key) {
     if (value.isString() && choices.contains(value.toString()))
@@ -129,6 +129,8 @@ void apply(Settings &settings, const QString &key, const QJsonValue &value) {
         settings.fetchTemplates = value.toBool();
     else if (key == QLatin1String("update_hosts"))
         settings.updateHosts = value.toBool();
+    else if (key == QLatin1String("run_on"))
+        settings.runOn = value.toString();
     else if (key == QLatin1String("cache_results_gb"))
         settings.cacheResultsGb = value.toDouble();
     else if (key == QLatin1String("cache_thumbnails_gb"))
@@ -172,7 +174,7 @@ QString settingOriginName(SettingOrigin origin) {
 }
 
 SettingClass settingClass(const QString &key) {
-    static const QStringList preferences{"navigation", "language", "look_corners_omarchy", "hover_magnifier", "frost", "look_preset", "look_colour", "look_glow", "look_depth", "look_corners", "look_spacing", "node_style", "new_seed", "embed_workflow", "restore_tabs", "start_with", "fetch_templates", "update_hosts", "picture_mode", "step_preview", "use_on_disk", "photocraft_companion"};
+    static const QStringList preferences{"navigation", "language", "look_corners_omarchy", "hover_magnifier", "frost", "look_preset", "look_colour", "look_glow", "look_depth", "look_corners", "look_spacing", "node_style", "new_seed", "embed_workflow", "restore_tabs", "start_with", "fetch_templates", "update_hosts", "run_on", "picture_mode", "step_preview", "use_on_disk", "photocraft_companion"};
     if (preferences.contains(key))
         return SettingClass::Preferences;
     if (key == QLatin1String("model_paths") || key == QLatin1String("model_folder_kinds"))
@@ -207,6 +209,8 @@ QJsonValue settingDefault(const QString &key) {
         return QStringLiteral("smart");
     if (key == QLatin1String("step_preview"))
         return QStringLiteral("fast");
+    if (key == QLatin1String("run_on"))
+        return QStringLiteral("auto");
     if (key == QLatin1String("use_on_disk"))
         return QStringLiteral("use");
     if (key == QLatin1String("start_with"))
@@ -262,6 +266,9 @@ QString checkSetting(const QString &key, const QJsonValue &value) {
         return oneOf(value, {"off", "fast", "tae", "vae"}, key);
     if (key == QLatin1String("use_on_disk"))
         return oneOf(value, {"use", "ask"}, key);
+    if (key == QLatin1String("run_on")) // any name: one providers.json does not have is read as Automatic, and said so (#941)
+        return value.isString() && !value.toString().isEmpty() && value.toString() == value.toString().trimmed()
+                   ? QString() : QStringLiteral("run_on must be auto, local or the name of a provider instance.");
     if (key == QLatin1String("start_with"))
         return oneOf(value, {"graph", "apps", "templates"}, key);
     if (key == QLatin1String("photocraft_companion"))
@@ -531,6 +538,8 @@ QJsonValue settingValue(const Settings &settings, const QString &key) {
         return settings.fetchTemplates;
     if (key == QLatin1String("update_hosts"))
         return settings.updateHosts;
+    if (key == QLatin1String("run_on"))
+        return settings.runOn;
     if (key == QLatin1String("cache_results_gb"))
         return settings.cacheResultsGb;
     if (key == QLatin1String("cache_thumbnails_gb"))

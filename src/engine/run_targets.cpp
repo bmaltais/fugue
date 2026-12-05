@@ -17,6 +17,7 @@
 #include "engine/host_models.h"
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
+#include "engine/settings.h"
 
 namespace fugue {
 
@@ -611,6 +612,41 @@ bool placedElsewhere(const CompiledGraph &graph, const QList<ProviderInstance> &
             return true;
     }
     return false;
+}
+
+ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances) {
+    if (setting.isEmpty() || setting == QLatin1String("auto"))
+        return {};
+    if (setting == QLatin1String("local")
+        || std::any_of(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == setting; }))
+        return {setting, {}};
+    return {{}, setting};
+}
+
+ComputerRunOn computerRunOn() {
+    const QString setting = currentSettings().runOn;
+    if (setting.isEmpty() || setting == QLatin1String("auto"))
+        return {};
+    const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath());
+    if (!loaded.ok())
+        return {setting, {}};
+    return computerRunOn(setting, loaded.value());
+}
+
+QString effectiveRunOn(const QString &asked, const QString &workflow) {
+    const QString &chosen = asked.isEmpty() ? workflow : asked;
+    if (chosen.isEmpty())
+        return computerRunOn().target;
+    return chosen == QLatin1String("auto") ? QString() : chosen;
+}
+
+Error missingRunOnDefault(const QString &name) {
+    Error warning = makeError(
+        QStringLiteral("unknown_provider"),
+        QStringLiteral("Run AI nodes on names %1, which is not set up on this computer: Automatic is used.").arg(name),
+        QStringLiteral("Choose another place in Settings > General, or add %1 back.").arg(name));
+    warning.severity = Error::Severity::Warning;
+    return warning;
 }
 
 std::function<bool(const QString &host, const QString &capability)> followsRunOnFunction() {

@@ -7,6 +7,7 @@
 
 #include "engine/groups.h"
 #include "engine/registry.h"
+#include "engine/run_targets.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -186,7 +187,7 @@ QString CanvasModel::inheritedPin() const {
         if (it == nodes->constEnd())
             break;
         // The top-level instance's pin, when a model pick made it on its own, gives way to the workflow's Run on (as the compiler resolves it).
-        const bool gives = top && !m_root.graph.runOn.isEmpty() && m_root.hasAutomaticPin(id);
+        const bool gives = top && m_root.hasAutomaticPin(id) && !effectiveRunOn({}, m_root.graph.runOn).isEmpty();
         top = false;
         if (!it->provider.isEmpty() && !gives)
             pin = it->provider;

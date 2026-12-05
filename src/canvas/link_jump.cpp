@@ -3,6 +3,7 @@
 #include "canvas/canvas_model.h"
 #include "canvas/group_edit.h"
 #include "engine/registry.h"
+#include "engine/run_targets.h"
 
 #include <QJsonArray>
 #include <QScopeGuard>
@@ -202,17 +203,17 @@ QString LinkJump::portLabel(const QStringList &scope, const QString &node, const
 QString LinkJump::pinOf(const QStringList &scope, const QString &node) const {
     // As the compiler resolves it: a top-level node's pin that a model pick made on its own gives way to the workflow's Run on.
     const Document &top = m_canvas->m_scope.isEmpty() ? m_canvas->m_document : m_canvas->m_root;
-    const bool runOn = !top.graph.runOn.isEmpty();
-    if (const Node *found = nodeAt(scope, node); found && !found->provider.isEmpty() && !(scope.isEmpty() && runOn && top.hasAutomaticPin(node)))
+    const QString runOn = effectiveRunOn({}, top.graph.runOn);
+    if (const Node *found = nodeAt(scope, node); found && !found->provider.isEmpty() && !(scope.isEmpty() && !runOn.isEmpty() && top.hasAutomaticPin(node)))
         return found->provider;
     // A group's pin reaches the nodes inside it: the nearest instance entered that has one.
     for (int depth = int(scope.size()); depth > 0; --depth)
         if (const Node *instance = nodeAt(scope.mid(0, depth - 1), scope[depth - 1]);
-            instance && !instance->provider.isEmpty() && !(depth == 1 && runOn && top.hasAutomaticPin(scope[0])))
+            instance && !instance->provider.isEmpty() && !(depth == 1 && !runOn.isEmpty() && top.hasAutomaticPin(scope[0])))
             return instance->provider;
     if (!top.graph.provider.isEmpty())
         return top.graph.provider;
-    return top.graph.runOn == QLatin1String("auto") ? QString() : top.graph.runOn;
+    return runOn;
 }
 
 QString LinkJump::itemWords(const QStringList &scope, const QString &node, const QString &input, int item) const {

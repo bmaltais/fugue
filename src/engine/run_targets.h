@@ -88,6 +88,23 @@ bool applyRunOn(Requirement &requirement, const QString &runOn, const QList<Cand
 using MakeProvider = std::function<Result<std::shared_ptr<Provider>>(const ProviderInstance &)>;
 void describeCandidates(const QList<ProviderInstance> &instances, std::function<void(QList<Candidate>)> done, const MakeProvider &make = {});
 
+// This computer's "Run AI nodes on" (settings.json's run_on, #941) as it can be used now.
+struct ComputerRunOn {
+    QString target;  // "local" or an instance's name; empty: Automatic
+    QString missing; // the name the setting holds that is no configured instance: `target` is then empty
+};
+ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances);
+// Over settings.json and providers.json as they are now. A providers.json that cannot be read calls nothing missing: the run says why.
+ComputerRunOn computerRunOn();
+
+// The Run on that applies, the one place the order is decided: `asked` (`--on`), else the workflow's graph.run_on, else this computer's
+// setting, else Automatic. "auto" at either of the first two is Automatic itself, not "ask the next". Empty: Automatic. What is saved and
+// exported stays graph.run_on as written: nothing writes this answer into a workflow.
+QString effectiveRunOn(const QString &asked, const QString &workflow);
+
+// The warning of a setting that names no configured instance.
+Error missingRunOnDefault(const QString &name);
+
 // The pre-run check (#405): the nodes a person placed (GraphCheck::pins) that no provider could be chosen for (GraphCheck::unplaced), as one
 // error each, naming the node and the target and why, whatever code the target's answer failed with. A cached result that a host made
 // earlier does not count (the check found no warning for it). Empty when every placed node can run.

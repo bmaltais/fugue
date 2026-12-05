@@ -28,6 +28,7 @@
 #include "engine/project.h"
 #include "engine/providers_file.h"
 #include <QPointer>
+#include "engine/run_targets.h"
 #include "engine/runpod.h"
 #include "engine/ssh_check.h"
 #include "engine/ssh_session.h"
@@ -169,6 +170,8 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     : QObject(parent), m_path(settingsFile.isEmpty() ? settingsPath() : settingsFile),
       m_providersPath(providersFile.isEmpty() ? fugue::providersPath() : providersFile) {
     // What the Packs page shows follows the files: the pack folders of the settings change it.
+    connect(this, &SettingsModel::changed, this, &SettingsModel::placesChanged);
+    connect(this, &SettingsModel::providersChanged, this, &SettingsModel::placesChanged);
     connect(this, &SettingsModel::changed, &m_packs, &PacksModel::refresh);
     loadSettings();
     loadProviders();
@@ -287,6 +290,32 @@ QString SettingsModel::useDefault(const QString &key) {
     if (origins().value(key).toString() != QLatin1String("override"))
         return tr("%1 has no value of its own to give up.").arg(key);
     return set(key, QJsonValue(QJsonValue::Undefined));
+}
+
+QVariantList SettingsModel::runOnPlaces() const {
+    QList<Candidate> candidates;
+    for (const ProviderInstance &instance : m_instances) {
+        Candidate candidate;
+        candidate.instance = instance;
+        candidate.description = Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("Not asked.")));
+        candidates.append(candidate);
+    }
+    QVariantList places;
+    QStringList values;
+    for (const RunTarget &target : workflowTargets(candidates)) {
+        const QString value = target.kind == QLatin1String("auto") ? QStringLiteral("auto") : target.name;
+        const QString text = value == QLatin1String("auto") ? tr("Automatic") : value == QLatin1String("local") ? tr("This computer") : value;
+        places.append(QVariantMap{{"value", value}, {"text", text}});
+        values << value;
+    }
+    // What the file says stays shown when it is no choice any more: a provider turned off (the run is refused, naming it) or gone.
+    if (const QString now = runOn(); !values.contains(now))
+        places.append(QVariantMap{{"value", now}, {"text", runOnMissing().isEmpty() ? tr("%1 (disabled)").arg(now) : tr("%1 (not set up)").arg(now)}});
+    return places;
+}
+
+QString SettingsModel::runOnMissing() const {
+    return m_providersProblem.isEmpty() ? computerRunOn(runOn(), m_instances).missing : QString();
 }
 
 // providers.json as it is now, or (without one) the defaults it stands for, which follow

@@ -365,6 +365,23 @@ Item {
                     }
                     SettingsParts.Setting {
                         visible: panel.page === "general"
+                        title: qsTr("Run AI nodes on")
+                        key: "run_on"
+                        origin: panel.model.origins["run_on"] ?? ""
+                        onUseDefaultRequested: panel.apply(panel.model.useDefault("run_on"))
+                        note: (panel.model.runOnMissing !== "" ? qsTr("%1 is not set up on this computer: Automatic is used. ").arg(panel.model.runOnMissing) : "")
+                              + qsTr("Where AI nodes run on this computer, for every workflow left on Automatic. A workflow's own choice and a node's own setting still win. It is never saved into a workflow.")
+                        Choices {
+                            Layout.fillWidth: true
+                            name: "runAiOn"
+                            markCurrent: true
+                            current: panel.model.runOn
+                            options: panel.model.runOnPlaces
+                            onPicked: value => panel.apply(panel.model.set("run_on", value))
+                        }
+                    }
+                    SettingsParts.Setting {
+                        visible: panel.page === "general"
                         title: qsTr("Language")
                         key: "language"
                         origin: panel.model.origins["language"] ?? ""
