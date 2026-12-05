@@ -173,6 +173,18 @@ private slots:
         QVERIFY(app().model.selectedIds().isEmpty()); // a link, not a node
         QTRY_VERIFY(app().canvas->property("highlightRows").toList().contains(app().model.linkSelectionRows().first()));
         QTRY_COMPARE(count(marks()), 6); // its reader stub is a wire now, and so is the source's (a wire leaves that port)
+        // The picked wire is drawn over the nodes too, and both ends are ringed; with nothing picked, neither.
+        const int picked = app().model.linkSelectionRows().first();
+        QTRY_COMPARE(app().canvas->property("pickedRows").toList(), QVariantList{picked});
+        const QModelIndex wire = app().model.links()->index(picked);
+        const QVariantList ends = app().canvas->property("linkEnds").toList();
+        QCOMPARE(ends.size(), 2);
+        QCOMPARE(ends.at(0).toMap().value("node"), app().model.links()->data(wire, LinkList::FromNode));
+        QCOMPARE(ends.at(1).toMap().value("node"), app().model.links()->data(wire, LinkList::ToNode));
+        app().model.clearLinkSelection();
+        QTRY_VERIFY(app().canvas->property("linkEnds").toList().isEmpty());
+        QVERIFY(app().canvas->property("pickedRows").toList().isEmpty());
+        app().model.selectLinks({picked});
         // J, with the pointer on a stub, is the jump along the link.
         app().model.select({});
         QTest::mouseMove(app().window, app().screen(on.x() + 2, on.y() + 4));

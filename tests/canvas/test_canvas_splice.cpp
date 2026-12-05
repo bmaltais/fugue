@@ -471,6 +471,16 @@ private slots:
         canvas->setProperty("paletteSplice", QVariantMap());
         QTest::qWait(300);
         QVERIFY(test_support::grab(app.window).save(out + "/after-" + tag + ".png"));
+        // A node laid over a wire, then the wire picked: it is followed over the node to both its ends.
+        app.model.beginMove("text");
+        const QPointF onto = QPointF(middle.x() + 250, 0) - app.model.position("text");
+        app.model.moveBy(onto.x(), onto.y());
+        app.model.endMove();
+        app.model.select({});
+        app.model.selectLinks({app.model.linkRowInto("blur", "image")});
+        QTest::qWait(300);
+        QCOMPARE(canvas->property("linkEnds").toList().size(), 2);
+        QVERIFY(test_support::grab(app.window).save(out + "/picked-" + tag + ".png"));
     }
 };
 

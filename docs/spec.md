@@ -5053,7 +5053,7 @@ belong to the field. Hence the Ctrl and F1 alternatives for quit and the overlay
     short: the shared value (a prompt, a seed) is changed in one node, and each reader shows where it comes from. At rest the wire leaves the
     source's port and fades out over 40 px in the type's colour, with the source node's title in `label` on that line; every reader shows the
     same, mirrored, into its port. No count. Selecting either end node, or clicking the stub, draws the real wire in full (8.2's casing), and
-    hovering a stub lights it. A click on a wire or a stub selects that link (a selection of nodes, Select none, an undo or redo, a change of level, hiding the links and Escape clear it, Escape without taking the key, so
+    hovering a stub lights it. A picked wire is drawn over the nodes too, with a ring in its color around the node at each end (to follow where it goes). A click on a wire or a stub selects that link (a selection of nodes, Select none, an undo or redo, a change of level, hiding the links and Escape clear it, Escape without taking the key, so
     the same press still leaves a group or cancels a run; a link cut and drawn again is not selected; a link is the same link by its source's output and its input, so a new link into the same input is not selected). A
     click on a plain wire did nothing before but what a click on empty canvas does (clears the nodes' selection); it still does that.
     The title is capped near 8 px on screen below 0.75 zoom, elided in the middle with the full title in the stub's tooltip, shortened to the room

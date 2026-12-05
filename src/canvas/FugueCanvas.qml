@@ -248,7 +248,26 @@ FocusScope {
     readonly property int maxHighlights: 64
     property var highlightRows: []
     function refreshHighlights() { Qt.callLater(canvas.computeHighlights) }
+    // A clicked wire (or the wires a clicked tag stands for) is followed to its ends: it is drawn again over the nodes,
+    // and each node it joins has a ring in its color ({node, color}).
+    property var pickedRows: []
+    property var linkEnds: []
+    function computePicked() {
+        const rows = Array.from(model.linkSelection).filter(r => wires.itemAt(r) !== null).slice(0, maxHighlights)
+        const ends = []
+        for (const r of rows) {
+            const w = wires.itemAt(r)
+            for (const node of [w.fromNode, w.toNode])
+                if (!ends.some(e => e.node === node))
+                    ends.push({ node: node, color: w.color })
+        }
+        if (rows.length !== pickedRows.length || rows.some((r, i) => r !== pickedRows[i]))
+            pickedRows = rows
+        if (JSON.stringify(ends) !== JSON.stringify(linkEnds))
+            linkEnds = ends
+    }
     function computeHighlights() {
+        computePicked()
         let rows = model.linkRows(model.selection)
         if (rows.length > maxHighlights)
             rows = []
@@ -272,10 +291,10 @@ FocusScope {
     Connections {
         target: canvas.model.links
         function onRowsInserted() { canvas.rehover(); canvas.refreshHighlights() }
-        function onRowsRemoved() { canvas.highlightRows = []; canvas.rehover(); canvas.refreshHighlights() }
+        function onRowsRemoved() { canvas.highlightRows = []; canvas.pickedRows = []; canvas.rehover(); canvas.refreshHighlights() }
         // A wire moved (one signal per wire): looked at once, after the batch.
         function onDataChanged() { if (canvas.gesture === "" && canvas.hoverLink.row !== undefined) Qt.callLater(canvas.rehover) }
-        function onModelReset() { canvas.hoverLink = ({}); canvas.highlightRows = []; canvas.refreshHighlights() }
+        function onModelReset() { canvas.hoverLink = ({}); canvas.highlightRows = []; canvas.pickedRows = []; canvas.refreshHighlights() }
     }
     // An edit from a key (undo, delete) changed the wires: what the pointer is over is worked
     // out again now, so a cut handle never stays on a link that moved or went.
@@ -1333,6 +1352,8 @@ FocusScope {
                     required property bool muted
                     required property bool tagged
                     required property bool drawn
+                    required property string fromNode
+                    required property string toNode
                     // A tagged link is a stub at rest (8.4) and a faint wire in the map and overview. It is a wire when a node at an end or
                     // the link is selected, or Show tagged is on (`drawn`, whatever the count: the casing layer below draws no more than
                     // maxHighlights of them, and a Select all must not make a link vanish).
@@ -1685,6 +1706,68 @@ FocusScope {
                 values: canvas.panelValues
                 // Under a node's live frame; in the file's order, which a panel back from an undo is not made in.
                 z: canvas.frontPanel === panelId ? 500001 : 500000 + index / (panelObjects.count + 1)
+            }
+        }
+
+        // A picked wire over the nodes, so it can be followed across them, and a ring around the nodes it joins (8.2).
+        // Neither takes the pointer. At rest there are no items.
+        Item {
+            id: pickedLayer
+            objectName: "pickedWires"
+            z: 550000 // over the nodes and a control panel, under a dragged link's target ring
+            visible: !canvas.model.linksHidden
+            readonly property real line: Math.max(2.5, 2 / world.scale)
+            Repeater {
+                model: canvas.pickedRows
+                delegate: Shape {
+                    id: over
+                    required property int modelData
+                    readonly property var wire: wires.itemAt(modelData)
+                    visible: wire !== null
+                    ShapePath {
+                        strokeWidth: pickedLayer.line + 3.5
+                        strokeColor: canvas.look.canvas
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        PathSvg { path: over.wire ? over.wire.path : "" }
+                    }
+                    ShapePath {
+                        strokeWidth: pickedLayer.line
+                        strokeColor: over.wire ? canvas.portColor(over.wire.color) : "transparent"
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        PathSvg { path: over.wire ? over.wire.path : "" }
+                    }
+                }
+            }
+            Repeater {
+                model: canvas.linkEnds
+                delegate: Rectangle {
+                    required property var modelData
+                    objectName: "linkEndRing"
+                    readonly property var card: {
+                        for (let i = 0; i < nodes.count; ++i) {
+                            const item = nodes.itemAt(i)
+                            if (item && item.nodeId === modelData.node)
+                                return item
+                        }
+                        return null
+                    }
+                    // Outside the selection ring's 4 px, so a selected end shows both.
+                    readonly property real reach: 4 + border.width
+                    visible: card !== null
+                    x: card ? card.x - reach : 0
+                    y: card ? card.y - reach : 0
+                    width: card ? card.width + 2 * reach : 0
+                    height: card ? card.height + 2 * reach : 0
+                    // The card's own corner (CanvasNode's), out by the reach.
+                    readonly property int corner: canvas.look.nodeStyle === "compact"
+                                                  ? Math.round(canvas.look.params.cornerGroup * canvas.look.unit) : canvas.look.corner
+                    radius: corner > 0 ? corner + reach : 0
+                    color: "transparent"
+                    border.width: pickedLayer.line
+                    border.color: canvas.portColor(modelData.color)
+                }
             }
         }
 

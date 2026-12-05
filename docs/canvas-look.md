@@ -498,6 +498,7 @@ types, spec 2.3; a link into `any` takes the source's color), so wires never nee
 | Dragged, no target | 1 | 2.5 | yes | ends at the pointer |
 | Dragged, valid target | 1 | 2.5 | yes | snaps to the port's center; the port shows its target state |
 | Dragged, invalid target | 1 | 2.5 | none | dashed (6 on, 5 off) in `error`, and the reason chip |
+| Picked (clicked, or a clicked tag's) | 1 | 2.5, at least 2 screen px | 1.75 px of `canvas` | drawn again over the nodes, and a ring of the same width in the wire's color around each node it joins, outside the selection ring |
 | Hidden (`L`) | 0 | | | |
 | A drop would insert the node here (#949) | 1 | 2.5 (4 in the overview) | 1.5 px of `canvas` each side, then a rail of `accent` each side, 2 px and at least 2 screen px | under the nodes, as every wire |
 | Tagged, at rest (8.4) | the stub 0.85 at the port, fading to 0 over 40 px | 2 | none | at the full tier only; a tagged link selected or at the end of a selected node takes the "Attached" row's state |

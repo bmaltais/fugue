@@ -119,6 +119,14 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-05 A clicked wire is drawn over the nodes and its two ends are ringed (owner asked; details decided by the agent, medium-high, the owner's to overturn)
+
+- Control: none new. A click on a wire or a tag (`selectLinks`, as before); `pickedWires` in `FugueCanvas.qml`.
+- Old: the picked wire had its casing under the nodes, so a node over it hid where it went.
+- New: the wire is drawn again over the nodes, and the node at each end has a ring in the wire's type color (canvas-look 8.2). Gone with the link selection (Escape, a click elsewhere, an edit's undo).
+- Rules met: no new target or key; Calm (only while a wire is picked). The ring is the wire's color and not `accent`, so it does not read as a selected node: commands do not act on these nodes (medium-high).
+- Convention: Blender draws a selected node's links highlighted but under the nodes (recalled, not re-read). Fugue goes further here at the owner's ask.
+
 ### 2026-12-05 Drop a node on a wire to insert it (owner approved the behaviour, #949; the details decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: no new control. The node library's row drag (`NodeLibraryPanel.qml`, `Main.qml`) and the node move (`canvas_gesture.cpp`); `canvas/canvas_splice.cpp`; the lit wire `spliceWire` in `FugueCanvas.qml`.
