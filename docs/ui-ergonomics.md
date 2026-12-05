@@ -2846,7 +2846,7 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Convention and one-up: as far as the agent knows (not checked against their sources for this change), ComfyUI has no switch on a group: its users add a custom node (rgthree's Fast Groups Bypasser) or use the group menu's bypass row, which does not remember what was bypassed before; Blender's Frame has no mute. Fugue's one-up: it remembers, follows nodes in and out, says before a run which node would starve (known before Run), and sits in control panels.
 - Decisions:
   - **At the title's end, 14 screen px from the right** (high): clear of the corner's 12 px resize square and its mark.
-  - **Mixed is the knob in the middle** (medium-high): a third state of the kit's switch, not another control; a press bypasses the rest.
+  - **Mixed is the knob in the middle of the off track, with a dash in the tone** (medium-high): a third state of the kit's switch, not another control; a press bypasses the rest.
   - **Ctrl+Shift+B** (medium): beside Bypass (Ctrl+B). A Frame is not selectable, so it acts on the smallest Frame holding the selection.
   - **A press that would find nothing listed gives every bypassed node back** (medium-high): the switch never does nothing.
   - **What is in the Frame is what lies in it** (medium-high), so a Frame moved or resized over a node takes it when off.

@@ -1208,20 +1208,21 @@ file the same.
   bypassed node goes back, so a press always does something. One undo step.
 - **The list stays true**: an edit that ends with a listed node deleted, or not bypassed (changed by hand), takes it off the list. One
   bypassed again by hand is the person's.
-- **Into and out of a Frame that is off**, in the same undo step as the edit: a node that moves, is added or is pasted into it, or that
+- **Into and out of a Frame that is off** (one whose list is not empty: a Frame bypassed by hand takes nothing in), in the same undo step as the edit: a node that moves, is added or is pasted into it, or that
   an edit of the Frame (move, resize) takes in, is bypassed and listed. A listed node that moves out, or that a resize or move leaves
   out, goes back to Normal, unless it is in another Frame that was off, which lists it then. A node whose size alone changed goes nowhere.
 - **Delete the Frame**: what it listed goes back to Normal (or to an outer Frame that is off), and its switch leaves the control panels.
 - **Delete a node**: it leaves the list. **Copy, cut, paste, clone**: a Frame copied with its nodes keeps its list, on the new ids. A
   listed node copied without its Frame is in Normal in the copy (and is taken again if it lands in a Frame that is off).
-- **Make group**: a listed node goes into the group in Normal, since nothing inside would give it back; the instance, if it stands in
-  the Frame that is off, is bypassed and listed. **Ungroup** brings inner Frames out with their lists, and the inner nodes that land in
+- **Make group**: where the instance stands in a Frame that is off, it is bypassed and listed and the listed nodes go into the group
+  in Normal. Where it does not (a selection spanning the Frame's edge), they stay bypassed inside the group. **Ungroup** brings inner Frames out with their lists, and the inner nodes that land in
   a Frame that is off are taken.
 - **Before a run**: when switching off would leave a node outside with nothing on a strict input, or a Switch asking for a side that is
-  gone, a warning sign beside the switch says which node, on and off alike. It is the check of an app's switch
+  gone, a warning sign beside the switch says which node, neutral while the Frame is on or mixed and in the error colour once it is off. It is worked out 300 ms after the edits pause, never during a drag. It is the check of an app's switch
   ([4.9](#49-app), `engine/stage_check.h`); a workflow that does not compile is not checked.
 - **Keys**: Ctrl+Shift+B (`frame.switch`) switches the smallest Frame that holds every selected node; the Frame's menu and the Graph's
-  Node menu have the row, and by the keys the node's menu offers the Frame switch under Add to panel.
+  Node menu have the row (a node's menu acts on that node's Frame), and by the keys the node's menu offers the Frame switch under Add
+  to panel.
 - Zoomed out below the readable zoom, and on a Frame narrower than 40u, there is no switch on the title.
 
 ### 5.2 Group

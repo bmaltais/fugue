@@ -127,8 +127,10 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
     commands.setHandler("control-panel.delete", [model, &commands] { model->deletePanel(commands.target().value("panel").toString()); });
     commands.setHandler("frame.make", [model] { model->frameSelection(); });
     commands.setHandler("frame.switch", [model, &commands] {
-        const QString frame = commands.target().value("frame").toString();
-        model->toggleFrameSwitch(frame.isEmpty() ? model->frameOfSelection() : frame);
+        QString frame = commands.target().value("frame").toString();
+        if (const QString node = commands.target().value("node").toString(); frame.isEmpty())
+            frame = node.isEmpty() ? model->frameOfSelection() : model->frameOfNode(node);
+        model->toggleFrameSwitch(frame);
     });
     commands.setHandler("frame.rename", [model, &commands] {
         emit model->frameRenameRequested(commands.target().value("frame").toString());

@@ -316,11 +316,42 @@ private slots:
 
     void theCheckSaysWhatWouldStarve() {
         Fixture f;
-        QCOMPARE(f.canvas.frameSwitch("f1").value("warning").toString(), QString());
-        const QString warning = f.canvas.frameSwitch("f3").value("warning").toString();
+        const auto said = [&](const QString &frame) { return f.canvas.frameSwitch(frame).value("warning").toString(); };
+        QCOMPARE(said("f3"), QString()); // after a pause, not on the edit's path
+        QTRY_VERIFY(!said("f3").isEmpty());
+        const QString warning = said("f3");
         QVERIFY2(warning.contains("Invert (inv)") && warning.contains("image"), qPrintable(warning));
+        QCOMPARE(said("f1"), QString());
+        // And the same while the Frame is off.
         f.canvas.setFrameSwitch("f3", false);
-        QCOMPARE(f.canvas.frameSwitch("f3").value("warning").toString(), warning); // and while it is off
+        QTest::qWait(450);
+        QCOMPARE(said("f3"), warning);
+    }
+
+    void aFrameBypassedByHandTakesNothingIn() {
+        Fixture f;
+        f.canvas.select({"c"});
+        f.canvas.toggleMode("bypass");
+        QCOMPARE(f.state("f2"), QString("off"));
+        f.moveTo("out", 700, 350);
+        QVERIFY(!f.bypassed("out"));
+        QCOMPARE(f.taken("f2"), QStringList());
+    }
+
+    void groupingAcrossAnOffFramesEdgeKeepsThemBypassed() {
+        Fixture f;
+        f.moveTo("out", -800, 0);
+        f.canvas.setFrameSwitch("f1", false);
+        f.canvas.select({"a", "out"}); // the instance stands at the selection's corner, outside the Frame
+        const int steps = f.steps();
+        const QString instance = f.canvas.groups()->makeGroup(false);
+        QVERIFY(!instance.isEmpty());
+        QCOMPARE(f.steps(), steps + 1);
+        QVERIFY(!f.bypassed(instance));
+        const Document document = f.canvas.document();
+        const GroupDefinition group = *document.group(document.graph.nodes.value(instance).type);
+        QCOMPARE(group.nodes.value("a").mode, NodeMode::Bypass);
+        QCOMPARE(group.nodes.value("out").mode, NodeMode::Normal);
     }
 
     void theKeysSwitchTheSmallestFrameOfTheSelection() {
@@ -330,6 +361,7 @@ private slots:
         QCOMPARE(f.canvas.frameOfSelection(), QString("f1"));
         f.canvas.select({"a", "out"});
         QCOMPARE(f.canvas.frameOfSelection(), QString());
+        QCOMPARE(f.canvas.frameOfNode("c"), QString("f2")); // a node's menu goes by its node
     }
 };
 

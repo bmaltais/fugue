@@ -125,8 +125,8 @@ Item {
                 rows.unshift({separator: true})
             rows.unshift({title: qsTr("Result"), items: panelRows(node, "")})
         }
-        // By the keys, the switch of the Frame the selection is in: a Frame takes no keys of its own.
-        const frame = byKey ? App.canvasModel.frameOfSelection() : ""
+        // By the keys, the switch of the Frame the node is in: a Frame takes no keys of its own.
+        const frame = byKey ? App.canvasModel.frameOfNode(node) : ""
         if (frame !== "") {
             if (rows.length > 0)
                 rows.push({separator: true})

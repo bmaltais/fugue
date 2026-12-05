@@ -89,6 +89,7 @@
 #include <QRectF>
 #include <QSizeF>
 #include <QSet>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -489,6 +490,7 @@ public:
     Q_INVOKABLE bool toggleFrameSwitch(const QString &frame);
     // The smallest Frame holding every selected node, empty when none: what the keys switch.
     Q_INVOKABLE QString frameOfSelection() const;
+    Q_INVOKABLE QString frameOfNode(const QString &node) const;
     // Selects the nodes in the Frame and brings it to the middle of the view.
     Q_INVOKABLE void revealFrame(const QString &frame);
     Q_INVOKABLE void beginFrameResize(const QString &frame, const QString &edge);
@@ -1638,6 +1640,15 @@ private:
     bool appendPanelItem(const QString &panel, int section, const fugue::PanelItem &item);
     bool m_switchesDue = false;
     void switchesDue();
+    void warningPass();
+    QSet<QString> heldBy(const QJsonObject &frame, const QRectF &rect) const;
+    QString frameAround(const QSet<QString> &ids) const;
+    QTimer m_warningTimer;
+    QHash<QString, QString> m_warnings, m_warningsFound; // Frame -> the check's words
+    QHash<QString, QString> m_warningMemo;               // the nodes switched off -> the words, while the graph is m_warningHash
+    QString m_warningHash;
+    QStringList m_warningQueue; // the Frames the pass under way has still to check
+    fugue::Document m_warningDocument;
     std::optional<QPointF> m_pointer;
     bool m_linksHidden = false;
     bool m_showTagged = false;

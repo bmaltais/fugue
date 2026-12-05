@@ -621,7 +621,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
   nodes) or while it is resized, in `label`; the corner under the pointer or being dragged is in `text`, and on a side both corners at its
   ends are. In the map and overview tiers it keeps its size on screen.
 - **The switch** (spec 5.1.1): the kit's switch (20.8) at the title's end, centred on the title's line, 14 screen px (at least 3u) in from
-  the right edge, clear of the corner's square. Before it, when switching off would starve a node, a warning glyph in `error`; the words are
+  the right edge, clear of the corner's square. Before it, when switching off would starve a node, a warning glyph (`label`; `error` once the Frame is off); the words are
   its tooltip. The title elides before them. It is drawn in the full tier only, on a Frame at least 40u wide.
 - **Notes in a Frame** (spec 5.1): a note whose middle is inside a Frame when its title is pressed moves with it, in the same undo step; a resize's shrink stops where such a note would stick out (with the same room as a node) and never moves it.
 - **Frame titles when zoomed out** (#72): the title zooms with the canvas, as ComfyUI's group
@@ -1070,7 +1070,7 @@ window's tone):
 | Halo | 20.11 |
 | Frost 0 | opaque: off `kit-track`; on the tone mixed 75% into `kit-group`; knob opaque white; no halo |
 | State without color | the knob's position carries state; a test checks on and off tracks differ by 3:1 or the knob's side is the cue |
-| Mixed | `mixed`: the knob in the middle, the on tone at half strength over the off track (a Frame's switch with some nodes bypassed) |
+| Mixed | `mixed`: the knob in the middle of the off track with a dash in the tone on it (a Frame's switch with some nodes bypassed) |
 | Keys | Tab reaches, Space flips, the row's click flips (`target`); ring 2px accent |
 
 | Tone | Glass rgb | Status |

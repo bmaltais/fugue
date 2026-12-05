@@ -210,6 +210,13 @@ CanvasModel::CanvasModel(const Registry *registry, QObject *parent)
       m_jumps(new LinkJump(this, this)), m_undo(makeUndoStack()) {
     watchUndoStack();
     connectTags();
+    m_warningTimer.setSingleShot(true);
+    connect(&m_warningTimer, &QTimer::timeout, this, &CanvasModel::warningPass);
+    connect(this, &CanvasModel::documentReset, this, [this] {
+        m_warnings.clear(); // another document or level, and new node types: ids and answers are others
+        m_warningHash.clear();
+        m_warningMemo.clear();
+    });
     connect(this, &CanvasModel::framesChanged, this, &CanvasModel::switchesDue);
     connect(this, &CanvasModel::undoChanged, this, &CanvasModel::switchesDue);
     connect(this, &CanvasModel::documentReset, this, &CanvasModel::switchesDue);
@@ -227,7 +234,11 @@ void CanvasModel::setLensNode(const QString &node) {
     m_lensNodes->setFilterRegularExpression(QRegularExpression(pattern));
 }
 
-CanvasModel::~CanvasModel() = default;
+// The undo stack clears itself as it goes, after members its signals would reach (the switches' timer) are gone.
+CanvasModel::~CanvasModel() {
+    if (m_undo)
+        m_undo->disconnect(this);
+}
 
 QString CanvasModel::colorKey(const std::optional<PortSpec> &type, PortKind kind) {
     if (!type)

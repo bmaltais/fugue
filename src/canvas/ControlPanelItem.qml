@@ -375,7 +375,7 @@ Item {
         wrapMode: Text.Wrap
         text: root.frameWarning
         textFormat: Text.PlainText
-        color: root.look.error
+        color: root.frameInfo?.state === "off" ? root.look.error : root.look.label
         font.pixelSize: root.look.captionSize
     }
     // Far out: a bar where the control is; a picture stays, as on a card.

@@ -5,6 +5,7 @@
 
 #include "canvas/canvas_model.h"
 
+#include "engine/links.h"
 #include "engine/registry.h"
 #include "engine/stage_check.h"
 
@@ -65,6 +66,19 @@ QString stateOf(const Nodes &nodes, const QSet<QString> &ids) {
 
 QSet<QString> setOf(const QStringList &ids) { return QSet<QString>(ids.cbegin(), ids.cend()); }
 
+// Whether a node outside `ids` takes a link from one of them: without that, nothing outside can starve and there is nothing to check.
+bool feedsOutside(const Nodes &nodes, const QSet<QString> &ids) {
+    for (auto node = nodes.cbegin(); node != nodes.cend(); ++node) {
+        if (ids.contains(node.key()))
+            continue;
+        for (const InputValue &value : node->inputs)
+            for (const auto &[from, item] : linksIn(value))
+                if (ids.contains(from.node))
+                    return true;
+    }
+    return false;
+}
+
 // What turning `ids` off leaves a node outside without, in the engine's words after their opening ("The input ... cannot be
 // turned off: "); empty when nothing starves, and when the workflow does not compile (the check cannot tell then).
 QString starves(const Document &document, const Registry &registry, const QStringList &ids) {
@@ -95,25 +109,23 @@ QSet<QString> CanvasModel::nodesMiddleIn(const QRectF &area) const {
 
 std::optional<QRectF> CanvasModel::frameRect(const QString &frame) const { return rectOf(frameOf(m_document.layout, frame)); }
 
+// The state alone, which is cheap enough for every step of a drag; the check's words are what warningPass last found.
 QVariantMap CanvasModel::frameSwitch(const QString &frame) const {
     const QJsonObject entry = frameOf(m_document.layout, frame);
     const std::optional<QRectF> rect = rectOf(entry);
     if (!rect)
         return {};
-    const Nodes &nodes = m_document.graph.nodes;
-    QSet<QString> held = nodesMiddleIn(*rect);
-    for (const QString &id : takenBy(entry))
-        if (hasMode(nodes, id, NodeMode::Bypass))
-            held.insert(id);
-    // Off, the words say what the Frame being off does now; else what switching it off would do.
-    QStringList listed = inMode(nodes, held, NodeMode::Normal);
-    for (const QString &id : takenBy(entry))
-        if (hasMode(nodes, id, NodeMode::Bypass))
-            listed << id;
-    listed.sort();
-    return {{"state", stateOf(nodes, held)},
+    return {{"state", stateOf(m_document.graph.nodes, heldBy(entry, *rect))},
             {"title", entry.value("title").toString()},
-            {"warning", m_registry ? starves(scopeDocument(), *m_registry, listed) : QString()}};
+            {"warning", m_warnings.value(frame)}};
+}
+
+QSet<QString> CanvasModel::heldBy(const QJsonObject &frame, const QRectF &rect) const {
+    QSet<QString> held = nodesMiddleIn(rect);
+    for (const QString &id : takenBy(frame))
+        if (hasMode(m_document.graph.nodes, id, NodeMode::Bypass))
+            held.insert(id);
+    return held;
 }
 
 QVariantMap CanvasModel::frameSwitches() const {
@@ -126,6 +138,14 @@ QVariantMap CanvasModel::frameSwitches() const {
 }
 
 void CanvasModel::switchesDue() {
+    // The warnings wait for the edits to pause; a pass under way is of an older state.
+    m_warningQueue.clear();
+    if (m_document.layout.value("frames").toArray().isEmpty()) {
+        m_warningTimer.stop();
+        m_warnings.clear();
+    } else {
+        m_warningTimer.start(300);
+    }
     if (m_switchesDue)
         return;
     m_switchesDue = true;
@@ -136,6 +156,56 @@ void CanvasModel::switchesDue() {
             emit frameSwitchesChanged();
         },
         Qt::QueuedConnection);
+}
+
+// The compile check of each Frame's switch, off the edit's own path: after a pause of 300 ms, never during a drag, and one run of the
+// check per turn of the event loop. The scope's document and its hash are made once for the pass, and an answer is kept while the
+// graph is the same.
+void CanvasModel::warningPass() {
+    if (m_moveOpen || m_cloneOpen || m_resizeOpen || m_dragOpen) {
+        m_warningQueue.clear();
+        m_warningTimer.start(300);
+        return;
+    }
+    if (m_warningQueue.isEmpty()) {
+        m_warningDocument = scopeDocument();
+        if (const QString hash = m_warningDocument.sourceHash(); hash != m_warningHash) {
+            m_warningHash = hash;
+            m_warningMemo.clear();
+        }
+        m_warningsFound.clear();
+        for (const QJsonValue &value : m_warningDocument.layout.value("frames").toArray())
+            m_warningQueue << value.toObject().value("id").toString();
+    }
+    while (!m_warningQueue.isEmpty()) {
+        const QString frame = m_warningQueue.takeFirst();
+        const QJsonObject entry = frameOf(m_document.layout, frame);
+        const std::optional<QRectF> rect = rectOf(entry);
+        if (!rect || !m_registry)
+            continue;
+        const Nodes &nodes = m_document.graph.nodes;
+        // Off, the words say what the Frame being off does now; else what switching it off would do.
+        QStringList listed = inMode(nodes, heldBy(entry, *rect), NodeMode::Normal);
+        listed += inMode(nodes, setOf(takenBy(entry)), NodeMode::Bypass);
+        listed.sort();
+        if (listed.isEmpty() || !feedsOutside(m_warningDocument.graph.nodes, setOf(listed)))
+            continue;
+        const QString key = listed.join(QLatin1Char('\n'));
+        const bool known = m_warningMemo.contains(key);
+        if (!known)
+            m_warningMemo.insert(key, starves(m_warningDocument, *m_registry, listed));
+        if (const QString words = m_warningMemo.value(key); !words.isEmpty())
+            m_warningsFound.insert(frame, words);
+        if (!known && !m_warningQueue.isEmpty()) {
+            m_warningTimer.start(0);
+            return;
+        }
+    }
+    m_warningDocument = {};
+    if (m_warnings != m_warningsFound) {
+        m_warnings = m_warningsFound;
+        emit frameSwitchesChanged();
+    }
 }
 
 bool CanvasModel::setFrameSwitch(const QString &frame, bool on) {
@@ -179,15 +249,19 @@ bool CanvasModel::toggleFrameSwitch(const QString &frame) {
     return setFrameSwitch(frame, frameSwitch(frame).value("state").toString() == QLatin1String("off"));
 }
 
-QString CanvasModel::frameOfSelection() const {
-    const QSet<QString> selected = setOf(selectedIds());
-    if (selected.isEmpty())
+QString CanvasModel::frameOfSelection() const { return frameAround(setOf(selectedIds())); }
+
+QString CanvasModel::frameOfNode(const QString &node) const { return frameAround({node}); }
+
+// The smallest Frame that holds all of these nodes, or "".
+QString CanvasModel::frameAround(const QSet<QString> &ids) const {
+    if (ids.isEmpty())
         return {};
     QString smallest;
     qreal area = 0;
     for (const QJsonValue &value : m_document.layout.value("frames").toArray()) {
         const std::optional<QRectF> rect = rectOf(value.toObject());
-        if (!rect || !nodesMiddleIn(*rect).contains(selected))
+        if (!rect || !nodesMiddleIn(*rect).contains(ids))
             continue;
         if (smallest.isEmpty() || rect->width() * rect->height() < area) {
             smallest = value.toObject().value("id").toString();
@@ -225,8 +299,9 @@ CanvasModel::FramesBefore CanvasModel::captureFrames() const {
         if (!rect)
             continue;
         FrameHeld held{*rect, nodesMiddleIn(*rect), setOf(takenBy(entry)), false};
-        held.off = stateOf(m_document.graph.nodes, held.members + setOf(inMode(m_document.graph.nodes, held.bypassed, NodeMode::Bypass)))
-                   == QLatin1String("off");
+        // Only a Frame whose switch took something acts on what comes in: one whose nodes were bypassed by hand does not.
+        const QStringList taken = inMode(m_document.graph.nodes, held.bypassed, NodeMode::Bypass);
+        held.off = !taken.isEmpty() && stateOf(m_document.graph.nodes, held.members + setOf(taken)) == QLatin1String("off");
         found.frames.insert(entry.value("id").toString(), held);
     }
     return found;
@@ -295,6 +370,23 @@ bool CanvasModel::settleFrames() {
         lists[id] += entered;
     }
 
+    // A group made of nodes a Frame had taken took them in switched on (engine/groups.cpp). Where the instance is not bypassed itself
+    // (it stands outside the Frame, or the Frame was only mixed), nothing would hold them off: they stay bypassed inside.
+    bool inner = false;
+    for (auto instance = now.nodes.cbegin(); instance != now.nodes.cend(); ++instance) {
+        if (before.nodes.contains(instance.key()) || !hasMode(nodes, instance.key(), NodeMode::Normal))
+            continue;
+        const auto group = document.groups.find(nodes.value(instance.key()).type);
+        if (group == document.groups.end())
+            continue;
+        for (const FrameHeld &held : before.frames)
+            for (const QString &node : held.bypassed)
+                if (!now.nodes.contains(node) && group->nodes.contains(node) && group->nodes.value(node).mode == NodeMode::Normal) {
+                    group->nodes[node].mode = NodeMode::Bypass;
+                    inner = true;
+                }
+    }
+
     for (qsizetype i = 0; i < frames.size(); ++i) {
         QJsonObject entry = frames.at(i).toObject();
         const QString id = entry.value("id").toString();
@@ -308,7 +400,7 @@ bool CanvasModel::settleFrames() {
     }
     const bool modes = std::any_of(nodes.keyBegin(), nodes.keyEnd(),
                                    [&](const QString &id) { return nodes.value(id).mode != m_document.graph.nodes.value(id).mode; });
-    if (!modes && frames == document.layout.value("frames").toArray())
+    if (!modes && !inner && frames == document.layout.value("frames").toArray())
         return false;
     if (!frames.isEmpty())
         document.layout.insert("frames", frames);

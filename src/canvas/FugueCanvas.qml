@@ -1151,7 +1151,8 @@ FocusScope {
                                 anchors.centerIn: parent
                                 look: canvas.look
                                 name: "triangle-alert"
-                                color: canvas.look.error
+                                // A fault only once the Frame is off; before that it is what a press would do.
+                                color: toggle.position === "off" ? canvas.look.error : canvas.look.label
                                 font.pixelSize: canvas.frameTitleWorld
                             }
                             HoverHandler { id: warningHover }

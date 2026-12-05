@@ -206,6 +206,9 @@ CanvasModel::Snapshot CanvasModel::snapshot() const {
 }
 
 void CanvasModel::refreshNodeTypes() {
+    m_warningHash.clear(); // the check reads the node types
+    m_warningMemo.clear();
+    switchesDue();
     // Rows hold what they were made from a type, never the type: made again, where they are.
     QSet<QString> all;
     for (int r = 0; r < int(m_rows.size()); ++r) {

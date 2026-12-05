@@ -417,10 +417,12 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
         return ids.size() == 1 && !model->updateAvailable(ids.first()).isEmpty();
     });
     const auto onFrame = [&registry] { return !registry.target().value("frame").toString().isEmpty(); };
-    // The Frame the switch acts on: the menu's, else the smallest one holding the selection (the keys).
+    // The Frame the switch acts on: the Frame menu's, the one holding the node menu's node, else the one holding the selection (keys).
     const auto switched = [model, &registry] {
-        const QString frame = registry.target().value("frame").toString();
-        return model->frameSwitch(frame.isEmpty() ? model->frameOfSelection() : frame);
+        QString frame = registry.target().value("frame").toString();
+        if (const QString node = registry.target().value("node").toString(); frame.isEmpty())
+            frame = node.isEmpty() ? model->frameOfSelection() : model->frameOfNode(node);
+        return model->frameSwitch(frame);
     };
     registry.setEnabledWhen("frame.switch", [switched] { return switched().value("state", "none").toString() != QLatin1String("none"); });
     registry.setLabelWhen("frame.switch", [switched] {
