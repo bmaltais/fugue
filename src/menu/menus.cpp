@@ -164,7 +164,7 @@ QVariantList graph() {
         // Node, in the order of the node's context menu (node()): names, the toggles, pictures, colors, layout, image rows,
         // clone, frame and groups, version and where it runs, and Delete alone at the end.
         submenu(QT_TRANSLATE_NOOP("Menu", "&Node"),
-                {command("edit.rename"), ifOn("node.edit-text"), ifOn("node.view-skill"), ifOn("node.open-skill-folder"), separator(),
+                {command("edit.rename"), ifOn("node.edit-text"), ifOn("node.view-skill"), ifOn("node.open-skill-folder"), ifOn("node.keep-skill-version"), separator(),
                  command("node.bypass"), command("node.mute"), command("node.freeze"), command("node.collapse"), command("node.pin"), separator(),
                  ifOn("node.picture-show"), ifOn("node.picture-hide"), ifOn("node.picture-default"), separator(),
                  colors(), separator(),
@@ -265,7 +265,7 @@ QVariantList canvas() {
 
 // Right-click on a node: it is selected first, so each command acts on the selection.
 QVariantList node() {
-    return {ifOn("port.go-source"), ifOn("port.go-target"), ifOn("node.item-up"), ifOn("node.item-down"), ifOn("node.item-disconnect"), separator(), ifOn("group.expose"), ifOn("group.unexpose"), command("edit.rename"), ifOn("node.edit-text"), ifOn("node.view-skill"), ifOn("node.open-skill-folder"), separator(), command("node.bypass"),
+    return {ifOn("port.go-source"), ifOn("port.go-target"), ifOn("node.item-up"), ifOn("node.item-down"), ifOn("node.item-disconnect"), separator(), ifOn("group.expose"), ifOn("group.unexpose"), command("edit.rename"), ifOn("node.edit-text"), ifOn("node.view-skill"), ifOn("node.open-skill-folder"), ifOn("node.keep-skill-version"), separator(), command("node.bypass"),
             command("node.mute"), command("node.freeze"), command("node.collapse"), command("node.pin"), separator(),
             ifOn("node.picture-show"), ifOn("node.picture-hide"), ifOn("node.picture-default"), separator(),
             colors(), separator(),

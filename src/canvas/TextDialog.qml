@@ -213,7 +213,7 @@ Popup {
     }
     // The window's buttons in Tab order, and Tab on one: the next button; past the last (or before the first) the text again.
     function buttons() {
-        return [goButton, folderButton, closeButton].filter(b => b.visible && b.enabled)
+        return [goButton, keepButton, folderButton, closeButton].filter(b => b.visible && b.enabled)
     }
     function walkButtons(forward) {
         const list = buttons()
@@ -364,7 +364,7 @@ Popup {
             anchors.top: bar.bottom
             anchors.topMargin: root.u
             width: parent.width
-            height: visible ? 7 * root.u : 0
+            height: !visible ? 0 : root.mode === "skill" ? skillAbout.implicitHeight + skillButtons.height + root.u : 7 * root.u
             LayoutMirroring.enabled: parent.rightToLeft
             LayoutMirroring.childrenInherit: true
             ViewButton {
@@ -378,32 +378,76 @@ Popup {
                 accented: false
                 onTapped: root.canvasModel.reveal(root.source.source)
             }
-            ViewButton {
-                id: folderButton
-                objectName: "textOpenFolder"
+            Column {
+                id: skillAbout
                 visible: root.mode === "skill"
-                enabled: root.skill.canOpen === true
+                anchors.left: parent.left
+                anchors.leftMargin: root.u
                 anchors.right: parent.right
-                look: root.look
-                text: qsTr("Open skill folder")
-                accented: false
-                onTapped: root.typedError = root.edits.openSkillFolder(root.nodeId, root.inputName)
+                anchors.rightMargin: root.u
+                Repeater {
+                    model: root.mode !== "skill" ? [] : [
+                        [root.skill.source || "", root.skill.version ? qsTr("version %1").arg(root.skill.version) : ""].filter(s => s !== "").join(" · "),
+                        root.skill.builtIn === true ? qsTr("Fugue's own: an update replaces it. To edit it, use Copy to this workflow.") : "",
+                        root.skill.updated !== true ? "" : qsTr("Skill updated since this node last ran."),
+                        (root.skill.files || []).length > 0 ? qsTr("Also: %1").arg(root.skill.files.join(", ")) : ""].filter(s => s !== "")
+                    Text {
+                        required property string modelData
+                        required property int index
+                        objectName: "textSkillNote" + index
+                        textFormat: Text.PlainText
+                        width: skillAbout.width
+                        wrapMode: Text.Wrap
+                        color: root.look.label
+                        font.pixelSize: root.look.labelSize
+                        text: modelData
+                    }
+                }
+            }
+            Row {
+                id: skillButtons
+                visible: root.mode === "skill"
+                anchors.top: skillAbout.bottom
+                anchors.topMargin: root.u
+                anchors.right: parent.right
+                spacing: root.u
+                ViewButton {
+                    id: keepButton
+                    objectName: "textKeepSkill"
+                    visible: root.skill.kept === true
+                    look: root.look
+                    text: qsTr("Keep the previous version")
+                    tip: qsTr("Copy the text this node last ran with into the workflow and use that")
+                    accented: false
+                    onTapped: {
+                        root.typedError = root.edits.keepSkill(root.nodeId, root.inputName)
+                        if (root.typedError === "")
+                            root.openForSkill(root.nodeId, root.inputName)
+                    }
+                }
+                ViewButton {
+                    id: folderButton
+                    objectName: "textOpenFolder"
+                    enabled: root.skill.canOpen === true
+                    look: root.look
+                    text: qsTr("Open skill folder")
+                    accented: false
+                    onTapped: root.typedError = root.edits.openSkillFolder(root.nodeId, root.inputName)
+                }
             }
             Text {
                 textFormat: Text.PlainText
                 objectName: "textLinkNote"
+                visible: root.mode !== "skill"
                 anchors.left: parent.left
                 anchors.leftMargin: root.u
-                anchors.right: root.mode === "skill" ? folderButton.left : goButton.left
+                anchors.right: goButton.left
                 anchors.rightMargin: 2 * root.u
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
                 color: root.look.label
                 font.pixelSize: root.look.labelSize
-                readonly property string about: [root.skill.source || "",
-                    root.skill.canOpen === true || !root.skill.source ? "" : qsTr("A built-in skill has no folder."),
-                    (root.skill.files || []).length > 0 ? qsTr("Also: %1").arg(root.skill.files.join(", ")) : ""].filter(s => s !== "").join(" · ")
-                text: root.mode === "skill" ? about : root.source.has
+                text: root.source.has
                       ? qsTr("From %1 · %2, as it made it in its last run. Take the link out to type here.").arg(root.source.sourceTitle).arg(root.source.output)
                       : qsTr("%1 · %2 has not made any text yet: run the workflow and it shows here.").arg(root.source.sourceTitle).arg(root.source.output)
             }

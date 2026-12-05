@@ -26,6 +26,7 @@
 #include "canvas/canvas_batch.h"
 #include "canvas/canvas_commands.h"
 #include "canvas/canvas_model.h"
+#include "canvas/widget_edit.h"
 #include "canvas/layout_check.h"
 #include "search/node_search.h"
 #include "commands/command_registry.h"
@@ -357,6 +358,8 @@ int main(int argc, char *argv[]) {
     fugue::TemplateFeed templateFeed(&feedNetwork);
     fugue::TemplateFeedDriver feedDriver(&templateFeed, {[&appSettings] { return appSettings.fetchTemplates(); }});
     QObject::connect(&feedDriver, &fugue::TemplateFeedDriver::rootsChanged, &workflows, &fugue::Workflows::refreshTemplateRoots);
+    // The built-in skills come from the same roots.
+    QObject::connect(&feedDriver, &fugue::TemplateFeedDriver::rootsChanged, canvasModel.widgets(), &WidgetEdit::refreshSkills);
     QObject::connect(&feedDriver, &fugue::TemplateFeedDriver::checked, &appSettings, [&appSettings] { appSettings.templatesChecked(); });
     QObject::connect(&appSettings, &fugue::SettingsModel::changed, &feedDriver, &fugue::TemplateFeedDriver::settingsChanged);
     if (!alone)

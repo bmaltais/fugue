@@ -6,8 +6,9 @@
 // A workflow and the folder around it may be a stranger's, so a node's `skill` input (widget "skill") holds a name and
 // nothing else. The name means the first of: `skills/<name>` of the workflow's own folder (skillHome), the person's
 // `prompt-skills/<name>` in Fugue's data folder (then the Default's, in a project that inherits `prompts`), and the
-// skill of that name built into Fugue (share/prompt-skills). Whatever runs, lists, copies or packs a skill finds it
-// through locateSkill.
+// built-in skill of that name: `skills/<name>` of the templates (the fugue-workflows repo), looked for in the roots the
+// templates come from (TemplateLibrary::standardRoots), the fetched online copy before the installed one. Whatever runs,
+// lists, copies or packs a skill finds it through locateSkill.
 
 #include "engine/result.h"
 
@@ -16,6 +17,8 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+
+#include <optional>
 
 namespace fugue {
 
@@ -52,8 +55,9 @@ QString skillHome(const QString &workflow, const QJsonObject &document);
 enum class SkillSource { Workflow, Person, Default, BuiltIn };
 
 struct FoundSkill {
-    QString folder; // canonical; a Qt resource path (":/...") for a built-in one
+    QString folder; // canonical
     SkillSource source = SkillSource::Workflow;
+    QString commit; // a built-in one of the fetched online templates: the commit of that copy; else empty
 };
 
 // The person's skills folder: <dataDir>/prompt-skills.
@@ -102,6 +106,36 @@ struct SkillChoice {
     QString description; // its SKILL.md's, or why it cannot be read
     SkillSource source = SkillSource::Workflow;
 };
+
+// What a skill's version is shown as: the first 10 of its skillHash.
+QString shortSkillVersion(const QString &hash);
+
+// Where `found` is from, as View skill says it: the source, and for a built-in one when its copy was fetched and from
+// which commit, or the Fugue it was installed with.
+QString skillOrigin(const FoundSkill &found);
+
+// What a run records of a skill it read: name, source ("workflow", "person", "default" or "built-in"), version
+// (skillHash), and for a built-in one `commit` (fetched) or `fugue` (installed).
+QJsonObject skillRecord(const QString &name, const FoundSkill &found, const QString &hash);
+
+// The memory of what a node last ran with (state folder, skill-memory/), so a changed skill can be said and the old one
+// kept. It is this machine's, by the workflow's file and the node's path: nothing is written into a workflow, so an
+// older Fugue reads and runs it as before and a run never marks it changed. A workflow with no file has none. A skill of
+// the workflow's own folder is the person's to edit: it is forgotten, not remembered. The text of each remembered
+// version is kept beside, and dropped when nothing remembers it.
+void rememberSkill(const QString &workflow, const QString &node, const QString &input, const QString &name, const FoundSkill &found,
+                   const QString &version);
+
+struct SkillChange {
+    QString version; // what the node last ran with
+    bool kept = false; // its text is here to be kept
+};
+
+// Set when the node last ran with another version of `name` than it means now.
+std::optional<SkillChange> changedSkill(const QString &workflow, const QString &node, const QString &input, const QString &name);
+
+// Copies the version the node last ran with into the workflow's own skills folder and returns the copy's name.
+Result<QString> keepPreviousSkill(const QString &workflow, const QString &node, const QString &input, const QString &name);
 
 // A source as the window names it: "This workflow", "Your skills", "Default project", "Built in".
 QString skillSourceName(SkillSource source);

@@ -47,6 +47,7 @@
 // Closing the window stops it. The glue the App view's picker shares (rows, empty text, download plan, the hash and header
 // threads) is in workflow/model_picker.h; what stays here is the fits judging, the picks and their undo steps (#452).
 
+#include "engine/skills.h"
 #include "engine/compiler.h"
 #include "engine/document.h"
 #include "engine/node_type.h"
@@ -98,6 +99,7 @@ class WidgetEdit : public QObject {
     Q_PROPERTY(int modelsRevision READ modelsRevision NOTIFY modelsChanged)
     // Bumped whenever a picked file's hashing moves on or ends, so the inputs re-read hashState().
     Q_PROPERTY(int hashRevision READ hashRevision NOTIFY hashingChanged)
+    Q_PROPERTY(int skillRevision READ skillRevision NOTIFY skillsChanged)
     // Bumped whenever the root's canvases may have changed, so the `canvas` inputs re-read canvases().
     Q_PROPERTY(int canvasesRevision READ canvasesRevision NOTIFY canvasesChanged)
     // Bumped whenever the document may have changed (an edit, an undo, another document), so a Canvas view re-reads
@@ -322,6 +324,16 @@ public:
     // Copies the chosen person's or built-in skill into the saved workflow's skills folder under a new name and chooses
     // that (one undo step); the error, or empty.
     Q_INVOKABLE QString copySkill(const QString &node, const QString &input);
+    // The chosen skill means something else than when the node last ran (engine/skills.h changedSkill); never for a linked input.
+    Q_INVOKABLE bool skillUpdated(const QString &node, const QString &input) const;
+    // Copies the version the node last ran with into the workflow's skills folder and chooses it (one undo step); the error, or empty.
+    Q_INVOKABLE QString keepSkill(const QString &node, const QString &input);
+    // What the skills mean may have changed (a run ended on a node, the templates were updated): skillRevision moves.
+    void refreshSkills() {
+        ++m_skillRevision;
+        emit skillsChanged();
+    }
+    int skillRevision() const { return m_skillRevision; }
     // The node a skill command acts on (`target`, else the one selected node) when it has a `skill` input with a name, else empty.
     QString skillNode(const QString &target) const;
     // That input's name, or empty.
@@ -403,12 +415,16 @@ signals:
     void modelsChanged();
     // A line for the window's notice: a file that was read and has no node to go in any more.
     void notice(const QString &text);
+    void skillsChanged();
     void hashingChanged();
     // A session ended without finish() or cancel(): another edit began, or the document was
     // replaced. The field closes.
     void sessionEnded();
 
 private:
+    // The node's path as a run names it, and what changedSkill says of its input.
+    QString runPath(const QString &node) const;
+    std::optional<fugue::SkillChange> skillChange(const QString &node, const QString &input) const;
     struct Target {
         const fugue::InputSpec *spec = nullptr;
         fugue::PortKind kind = fugue::PortKind::Unknown;
@@ -524,6 +540,7 @@ private:
     QList<Pick> m_picks;
     QSet<QString> m_hashing; // paths on the worker thread
     int m_hashRevision = 0;
+    int m_skillRevision = 0;
     QVariantList m_offers; // onDiskOffers()'s last answer, for the node and document it was asked for
     QByteArray m_offersKey;
     QElapsedTimer m_offersAge;

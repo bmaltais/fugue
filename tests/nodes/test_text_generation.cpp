@@ -5,6 +5,7 @@
 // with a hand-built Selection the way the scheduler drives it. The end-to-end test at the
 // bottom runs the shipped `fugue` binary against a fake omarchy text and image server.
 
+#include <QDirIterator>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -886,6 +887,22 @@ private slots:
         const auto asked = [&machine] { return machine.server.requestsTo("POST", "/v1/chat/completions").size(); };
 
         QCOMPARE(machine.fugue(run), 0);
+        // The run records where the skill came from and what it held, on the node's event and in run.json, and remembers it.
+        QByteArray done;
+        for (const QByteArray &line : machine.out.split('\n'))
+            if (line.contains("\"node.done\"") && line.contains("\"write\""))
+                done = line;
+        const QJsonObject used = QJsonDocument::fromJson(done).object().value("skills").toObject().value("skill").toObject();
+        QCOMPARE(used.value("name").toString(), QString("h3-image-new-picture"));
+        QCOMPARE(used.value("source").toString(), QString("built-in"));
+        QCOMPARE(used.value("version").toString(), skillHash(*readSkill(*findSkill({}, "h3-image-new-picture"))));
+        QVERIFY(used.contains("fugue"));
+        QDirIterator states(machine.file("cache"), {"run.json"}, QDir::Files, QDirIterator::Subdirectories);
+        QVERIFY(states.hasNext());
+        QFile record(states.next());
+        QVERIFY(record.open(QIODevice::ReadOnly));
+        QVERIFY(record.readAll().contains(used.value("version").toString().toLatin1()));
+        QVERIFY(QFileInfo(machine.file("state/fugue/skill-memory/texts/" + used.value("version").toString() + "/SKILL.md")).isFile());
         const Result<QString> copy = copySkillHere(machine.file(""), "h3-image-new-picture");
         QVERIFY(copy.ok());
         QCOMPARE(*copy, QString("h3-image-new-picture-2"));

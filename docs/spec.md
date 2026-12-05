@@ -3977,7 +3977,7 @@ Each run has a folder `~/.cache/fugue/runs/<run-id>/`:
 
 | Entry | Holds |
 | --- | --- |
-| `run.json` | The run's state: status, the worker's process id, start and end times, the workflow's path and hash, the resolved `auto` values, providers and models, and the cache key of each node; for a mapped node also its items (below). |
+| `run.json` | The run's state: status, the worker's process id, start and end times, the workflow's path and hash, the resolved `auto` values, providers and models, the cache key of each node and the skills it read ([14.2](#142-m4-the-rest-of-v01)); for a mapped node also its items (below). |
 | `compiled.json` | The compiled graph that ran. |
 | `workflow.json` | The workflow document the run started from (for an App view run, with the `app_take` record of its form, [12.17](#1217-the-app-view-385-epic-397)). |
 | `events.jsonl` | Every event, appended as it happens (but `node.text`). |
@@ -4513,7 +4513,7 @@ list`, and copied out by opening one or by `fugue workflow new <file> --template
 
 - A template is a folder: `template.json` (title, description, category, tags, and optionally `source`), `workflow.fugue`,
   a preview (`preview.webp`, `.png` or `.jpg`), `inputs/`, the sample pictures its Load Image
-  nodes name as `inputs/<name>`, and `skills/`, the skills of its own that its Prompt Skill nodes name by folder name ([14.2](#142-m4-the-rest-of-v01)). A root of templates may hold `categories.json`, the order and
+  nodes name as `inputs/<name>`, and `skills/`, the skills of its own that its Prompt Skill nodes name by folder name ([14.2](#142-m4-the-rest-of-v01)). A root of templates may hold `skills/` (the built-in prompt skills, [14.2](#142-m4-the-rest-of-v01); it is no template) and `categories.json`, the order and
   titles of its categories. Nothing indexes the templates: a root's folders are its templates.
 - A template may have a **moving preview** (docs/canvas-look.md 20.19): `template.json`'s `preview` names a file of the folder, a still
   (`preview.webp`, `.png`, `.jpg`) or a WebM (`"preview": "preview.webm"`, VP9, no audio, a loop of 3 to 4 seconds, 640 by 640,
@@ -4785,7 +4785,8 @@ and the `?` overlay marks each one.
 | `node.mute` | Mute | Ctrl+M | same |
 | `node.collapse` | Collapse | Alt+C | same |
 | `node.view-skill` | View skill… (the SKILL.md of a node with a skill chosen, in the text window, read-only; [14.2](#142-m4-the-rest-of-v01)) | none: the node menu, the Node menu, the Skill box's list | added |
-| `node.open-skill-folder` | Open skill folder (in the file manager; off for a built-in skill) | none: the same places, and the window of View skill | added |
+| `node.open-skill-folder` | Open skill folder (in the file manager) | none: the same places, and the window of View skill | added |
+| `node.keep-skill-version` | Keep the previous skill version (copy the text the node last ran with into the workflow; on when its skill changed) | none: the Skill box's list, the Node menu and the window of View skill | added |
 | `node.edit-text` | Edit text… (the text window on the node's first multiline input; one entry, Tab moves on to its other text inputs) | Alt+T, the expand button on a multiline field | added (Alt+E is the window bar's Edit menu) |
 | `node.freeze` | Freeze, Unfreeze when every selected node is frozen: keep the result a node shows ([10.4](#104-freeze); the Node menu and the node's menu, right after Mute; one undo step) | none | added (#845) |
 | `node.pin` | Pin in place | P | same |
@@ -6383,15 +6384,34 @@ once and stops on close). Zoomed out, the slot is the label ("Video · 0:04") as
     Refused as `skill_invalid`, on the node before a run too: all of the above, a linked folder inside a skill, a file
     that is not text, over the limits, and no frontmatter. The file roots ([13.6](#136-safety)) have no part in it:
     skills add no read root, and no root widens what a skill name can reach.
-  - **Built-in skills** (`share/prompt-skills/`, compiled into the program, so every package and a build-tree run have
-    the same ones): `ming-image-new-picture`, `ming-image-edit-references`, `ming-image-character-swap`,
-    `h3-image-character-swap`, `h3-image-edit`, `h3-image-new-picture`. The swap skill of Ming-Image and the three of
-    MiniMax-H3-Image are untested on a real run, and say so in their description.
+  - **Built-in skills** are `skills/<name>/` of the templates ([11.10](#1110-templates), the fugue-workflows repo), so
+    they install with them and the online feed updates them: `ming-image-new-picture`, `ming-image-edit-references`,
+    `ming-image-character-swap`, `h3-image-character-swap`, `h3-image-edit`, `h3-image-new-picture`. The swap skill of
+    Ming-Image and the three of MiniMax-H3-Image are untested on a real run, and say so in their description. They are
+    looked for in the roots the templates come from, in the same order and under the same conditions: the fetched online
+    copy (`templates-online/<sha>/skills`; not with `fetch_templates` off), then the installed
+    `share/fugue/templates/skills`; `$FUGUE_TEMPLATES`, when set, is the only one. The first copy of a name this Fugue can
+    read counts, so a fetched skill it cannot (a limit, a frontmatter, a link) never hides the installed one; a name only
+    the fetched copy has is offered too, and one it dropped stays while it is installed. The same name and link rules as
+    for any skill hold. An older Fugue ignores the folder: it holds no template.
   - **Looking at a skill.** **View skill…** (the Skill box's list, the node menu, the Node menu) opens the text window
-    on its `SKILL.md`, read-only and as plain text, with where it is from and the names of its other files, for every
-    source; a skill that cannot be read shows why. **Open skill folder** (the same places and a button of that window)
-    opens the folder of a workflow's, the person's or the Default's skill in the file manager, under the same link rule
-    as a run; a built-in skill has none, and says so.
+    on its `SKILL.md`, read-only and as plain text, with where it is from, its version (the first 10 of the hash of what
+    it holds) and the names of its other files; a skill that cannot be read shows why. A built-in one says where its copy
+    is from: *updated online, fetched <date>, commit <7 of the sha>* (the feed has no commit date, so the date is the day
+    this machine fetched that commit), or *installed with Fugue <version>*; and that an update replaces it, so it is
+    edited through Copy to this workflow. **Open skill folder** (the same places and a button of that window) opens the
+    skill's folder in the file manager, under the same link rule as a run.
+  - **Versions.** There is no version to pick. A run records each skill a node read in run.json (`nodes.<id>.skills.<input>`:
+    `name`, `source` (`workflow`, `person`, `default`, `built-in`), `version` the SHA-256 of what it holds, and `commit`
+    for a fetched built-in one or `fugue` for an installed one), and `node.done` and `node.cached` carry the same
+    `skills`. Fugue remembers, in the state folder (`skill-memory/`, by the workflow's file and the node's path), the
+    version of a person's, the Default's or a built-in skill each node last ran with, and keeps that text. When the name
+    means other text now, the node's box reads **Skill updated** and its list, View skill and the Node menu offer **Keep
+    the previous version**: the kept text is copied into `skills/` beside the workflow under a name of its own and the node
+    follows (one undo step). Nothing is written into the workflow and a run never marks it changed. The memory is this
+    machine's: a file that was moved, renamed or saved elsewhere starts without one, as an unsaved workflow does; a frozen
+    result records none. A skill of the workflow's own folder is the person's to edit and is not tracked. A skill input
+    exposed by a group or an app, or linked, says nothing on the outer node.
   - **Copy to this workflow**, in the node's list when the chosen skill is the person's or a built-in one, copies it to
     `skills/<name>-2` (or the next name that means nothing yet) beside a saved workflow and chooses that, to edit it or
     keep it as it is when Fugue is updated: other workflows in the folder keep what the old name means.
@@ -7719,7 +7739,9 @@ Building M4 made these further choices.
 | Not a generated skill, but a checked one: the prose is written for agents, and a test fails when a command or option of the table, or an error code of 13.3, is missing from it, when it names a code 13.3 lacks, or when its example workflow does not validate and run. Node manifests are not copied into it (`fugue node describe` is the source), so the part that changes most cannot rot | 13.5 | medium-high |
 | Edits are detected with a recorded hash (`.fugue-skill.json`), not timestamps or a version compare: the file is Fugue's to update only while it still matches the bundled text or what a past install wrote; anything else is `skill_modified` and needs `--force`, which keeps the old one as `<name>.bak-<time>`. `skill_modified` is a new code, not a reuse of `usage` or `permission_denied`, because an agent should read it as "ask the person" | 13.3, 13.5 | medium-high |
 | `CLAUDE_CONFIG_DIR` moves Claude's skills folder (Claude Code honors it); no flag for an arbitrary folder, `HOME` already moves everything. No MCP server or AGENTS.md snippet is installed: the MCP server is later (13.4) and an edit to a user's AGENTS.md is not Fugue's to make | 13.5 | medium |
-| Built-in prompt skills (#945) are compiled into the binary as the agent skill is, not installed under `share/`: the AppImage, the PKGBUILD, `cmake --install` and a build-tree run have the same ones with no path to find and no packaging step to forget | 14.2 | high |
+| Built-in prompt skills (#945) are `skills/` of the templates repo, not compiled in (owner, 2026-12-05): they update with the feed without a release. Looked up through the template roots, fetched first; unlike a template removed upstream, a skill removed upstream stays while installed, since workflows name it | 11.10, 14.2 | high; the removal rule medium |
+| The version a node last ran with is kept in the state folder by workflow file and node path, not in the workflow: a run must not mark a file changed, a shared file must not carry this machine's history, and an older Fugue sees nothing new. The price: a moved or saved-as file forgets. Node ids alone would survive that, but two workflows from one template share them | 14.2 | medium |
+| The date View skill gives a fetched skill is when this machine fetched the commit: the feed asks GitHub only for the sha, and a second request for the date would spend the keyless rate limit | 14.2 | medium-high |
 | The person's folder is `prompt-skills/` in the data folder, beside `styles/` and `wildcards/`; not `skills/`, which would read as the agent skill's. A project has its own and, with `prompts`, reads the Default's after it, as wildcards do: skills can hold client text | 1.4, 1.4.2, 14.2 | medium-high |
 | The first place that has anything of a name decides, and a refused skill there is not passed over: a silent stand-in would change what a workflow writes. A link out of Fugue's data folder is refused in the person's folder too, so one safety rule covers every source (a person who keeps skills elsewhere copies them in) | 14.2 | medium-high |
 | Save does not copy a person's or built-in skill beside the workflow: it would freeze every saved file against updates, which Copy to this workflow does on request. Export copies them all, so a shared file needs nothing; the person's own skill text then goes with it, and the export lists it. A folder that already has another skill of the name gets a `-2` copy, so a save never changes what a node means, here or in a workflow beside it (a stranger's skill under a built-in name is saved as `-2`) | 14.2 | medium |

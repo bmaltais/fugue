@@ -17,6 +17,8 @@
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
 #include "engine/skills.h"
+#include "engine/paths.h"
+#include "engine/template_feed.h"
 #include "engine/embed.h"
 #include "engine/paint_document.h"
 #include "engine/paint_file.h"
@@ -553,6 +555,104 @@ private slots:
         QVERIFY(QFile::link(root + "/elsewhere", root + "/away/skills"));
         QVERIFY(!copySkillHere(root + "/away", "h3-image-new-picture").ok());
         QVERIFY(!QFileInfo::exists(root + "/elsewhere/h3-image-new-picture"));
+    }
+
+    // Built-in skills are the templates' `skills/`: the fetched online copy's, then the installed one's. A fetched one that
+    // cannot be read or leads out does not hide the installed one, and with fetch_templates off only that one counts.
+    void aBuiltInSkillComesFromTheFetchedTemplatesThenTheInstalledOnes() {
+        QTemporaryDir dir;
+        const QString root = QDir(dir.path()).canonicalPath();
+        const QByteArray home = qgetenv("FUGUE_HOME"), data = qgetenv("XDG_DATA_HOME"), config = qgetenv("XDG_CONFIG_HOME");
+        const auto restore = qScopeGuard([&] {
+            const auto put = [](const char *name, const QByteArray &was) { was.isNull() ? qunsetenv(name) : qputenv(name, was); };
+            put("FUGUE_HOME", home);
+            put("XDG_DATA_HOME", data);
+            put("XDG_CONFIG_HOME", config);
+        });
+        // A root of its own reads its own store, as an installed Fugue reads the shared one.
+        qputenv("FUGUE_HOME", root.toUtf8());
+        qputenv("XDG_DATA_HOME", (root + "/data").toUtf8());
+        qputenv("XDG_CONFIG_HOME", (root + "/config").toUtf8());
+        const QString sha(40, 'a');
+        const QString store = TemplateFeed::storeDir();
+        const QString name = "h3-image-edit";
+        QVERIFY(locateSkill({}, name)->commit.isEmpty()); // nothing fetched yet
+        writeSkill(store + "/" + sha, name);
+        writeSkill(store + "/" + sha, "only-online");
+        QVERIFY(write(store + "/current", sha.toLatin1() + "\n"));
+
+        Result<FoundSkill> found = locateSkill({}, name);
+        QCOMPARE(found->source, SkillSource::BuiltIn);
+        QCOMPARE(found->commit, sha);
+        QVERIFY(skillOrigin(*found).contains(sha.left(7)));
+        QCOMPARE(skillRecord(name, *found, "v").value("commit").toString(), sha);
+        QCOMPARE(locateSkill({}, "only-online")->commit, sha);
+        QCOMPARE(skillChoices({}).size(), 7);
+
+        const QString fetched = store + "/" + sha + "/skills/" + name;
+        QVERIFY(write(fetched + "/SKILL.md", "no frontmatter"));
+        found = locateSkill({}, name);
+        QVERIFY(found->commit.isEmpty());
+        QVERIFY(readSkill(found->folder).ok());
+        QVERIFY(QDir(fetched).removeRecursively());
+        writeSkill(root + "/elsewhere", name);
+        QVERIFY(QFile::link(root + "/elsewhere/skills/" + name, fetched));
+        QVERIFY(locateSkill({}, name)->commit.isEmpty());
+        // One only the fetched copy has says why it cannot be read.
+        QVERIFY(write(store + "/" + sha + "/skills/only-online/SKILL.md", "no frontmatter"));
+        QCOMPARE(locateSkill({}, "only-online")->commit, sha);
+
+        QVERIFY(QDir().mkpath(configDir()));
+        QVERIFY(write(configDir() + "/settings.json", R"({"fetch_templates": false})"));
+        QVERIFY(!locateSkill({}, "only-online").ok());
+        QCOMPARE(skillChoices({}).size(), 6);
+    }
+
+    // What a node last ran with is remembered outside the workflow; a changed skill is said, and the old text can be kept.
+    void aChangedSkillIsSaidAndThePreviousVersionKept() {
+        QTemporaryDir dir, data, state;
+        const QByteArray before = qgetenv("XDG_DATA_HOME"), stateBefore = qgetenv("XDG_STATE_HOME");
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        qputenv("XDG_STATE_HOME", state.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            qputenv("XDG_DATA_HOME", before);
+            stateBefore.isNull() ? qunsetenv("XDG_STATE_HOME") : qputenv("XDG_STATE_HOME", stateBefore);
+        });
+        const QString root = QDir(dir.path()).canonicalPath();
+        const QString file = root + "/w.fugue";
+        QVERIFY(write(file, "{}"));
+        writeSkill(root + "/x", "poster");
+        QVERIFY(QDir().mkpath(userSkillsDir()));
+        QVERIFY(QDir().rename(root + "/x/skills/poster", userSkillsDir() + "/poster"));
+        const auto ran = [&file](const QString &name) {
+            const Result<FoundSkill> found = locateSkill(skillHome(file, {}), name);
+            const QString version = skillHash(*readSkill(found->folder));
+            rememberSkill(file, "g/w", "skill", name, *found, version);
+            return version;
+        };
+        const QString first = ran("poster");
+        QVERIFY(!changedSkill(file, "g/w", "skill", "poster"));
+        QVERIFY(write(userSkillsDir() + "/poster/references/r.md", "new"));
+        std::optional<SkillChange> change = changedSkill(file, "g/w", "skill", "poster");
+        QVERIFY(change && change->kept);
+        QCOMPARE(change->version, first);
+        QVERIFY(!changedSkill(file, "g/w", "skill", "other"));
+        QVERIFY(!changedSkill(file, "w", "skill", "poster"));
+        QVERIFY(!changedSkill({}, "g/w", "skill", "poster"));
+
+        const Result<QString> kept = keepPreviousSkill(file, "g/w", "skill", "poster");
+        QVERIFY(kept.ok());
+        QCOMPARE(*kept, QString("poster-2"));
+        QCOMPARE(read(root + "/skills/poster-2/references/r.md"), QByteArray("poster"));
+        QCOMPARE(read(file), QByteArray("{}")); // nothing is written into the workflow
+
+        // The next run forgets the old text; a skill of the workflow's own is not tracked.
+        ran("poster");
+        const QString texts = state.path() + "/fugue/skill-memory/texts/";
+        QVERIFY(!QFileInfo::exists(texts + first));
+        ran("poster-2");
+        QVERIFY(!changedSkill(file, "g/w", "skill", "poster"));
+        QVERIFY(QDir(texts).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
     }
 
     // Nothing a save finds beside the new file is removed or written through: neither a folder of a likely temporary

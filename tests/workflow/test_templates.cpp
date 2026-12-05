@@ -939,9 +939,13 @@ private slots:
         locations.templateRoots = {{f.bundled.path(), false}};
         Workflows workflows(&canvas, &f.registry, &commands, locations);
         const auto offered = [&canvas] {
-            QStringList names;
-            for (const QVariant &row : canvas.widgets()->skills("w", "skill"))
-                names << row.toMap().value("value").toString();
+            QStringList names; // the rows under "This workflow": the built-in ones follow under their own heading
+            int headings = 0;
+            for (const QVariant &row : canvas.widgets()->skills("w", "skill")) {
+                headings += row.toMap().value("heading").toBool() ? 1 : 0;
+                if (headings == 1 && !row.toMap().value("value").toString().isEmpty())
+                    names << row.toMap().value("value").toString();
+            }
             return names;
         };
         QVERIFY2(workflows.openTemplateById("idea"), qPrintable(workflows.notice()));

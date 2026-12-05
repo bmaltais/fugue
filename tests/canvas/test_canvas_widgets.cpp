@@ -1310,8 +1310,43 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // View skill (#945): the SKILL.md in the text window, read-only; the folder of a skill that has one opens, a built-in
-    // one's does not, and a link out of the person's folder is refused.
+    // A run that ends on the node finds its skill other than last time: the box says so, and keeping the previous text
+    // chooses a copy of it beside the workflow.
+    void anUpdatedSkillIsSaidOnTheNodeAndThePreviousOneKept() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("w.fugue");
+        QVERIFY(QFile(file).open(QIODevice::WriteOnly));
+        const QString mine = userSkillsDir() + "/h3-image-edit";
+        QDir().mkpath(mine);
+        const auto write = [&mine](const char *body) {
+            QFile skill(mine + "/SKILL.md");
+            return skill.open(QIODevice::WriteOnly) && skill.write(QByteArray("---\nname: mine\ndescription: d\n---\n") + body) > 0;
+        };
+        const auto cleanup = qScopeGuard([&mine] { QDir(mine).removeRecursively(); });
+        QVERIFY(write("old"));
+        WidgetApp app(skillGraph);
+        app.model.setWorkflowFileSource([file] { return file; });
+        QVERIFY(app.open());
+        app.window->resize(1000, 760);
+        WidgetEdit *edits = app.model.widgets();
+        app.model.select({"w"});
+        const auto shown = [&app] { return app.widget("w", "skill")->property("skillUpdated").toBool(); };
+        const Result<FoundSkill> found = locateSkill(skillHome(file, {}), "h3-image-edit");
+        rememberSkill(file, "w", "skill", "h3-image-edit", *found, skillHash(*readSkill(found->folder)));
+        QVERIFY(write("new"));
+        app.model.setRunState("w", {{"state", "done"}});
+        QTRY_VERIFY(shown());
+        QVERIFY(app.commands.isEnabled("node.keep-skill-version"));
+        app.commands.trigger("node.keep-skill-version");
+        QCOMPARE(app.stored("w", "skill"), QJsonValue("h3-image-edit-2"));
+        QCOMPARE(app.steps(), 1);
+        QVERIFY(edits->skillView("w", "skill").value("text").toString().endsWith("old"));
+        QTRY_VERIFY(!shown());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // View skill (#945): the SKILL.md in the text window, read-only, with where it is from and its version; the folder of
+    // every source opens, and a link out of the person's folder is refused.
     void aSkillIsReadAndItsFolderOpened() {
         WidgetApp app(skillGraph);
         QList<QUrl> opened;
@@ -1321,14 +1356,20 @@ private slots:
         WidgetEdit *edits = app.model.widgets();
         app.model.select({"w"});
         QVERIFY(app.commands.isEnabled("node.view-skill"));
-        QVERIFY(!app.commands.isEnabled("node.open-skill-folder"));
-        QVERIFY(!edits->openSkillFolder("w", "skill").isEmpty());
+        QVERIFY(app.commands.isEnabled("node.open-skill-folder")); // a built-in one has a folder too
+        QVERIFY(!app.commands.isEnabled("node.keep-skill-version"));
+        QCOMPARE(edits->openSkillFolder("w", "skill"), QString());
+        QCOMPARE(opened.size(), 1);
+        QVERIFY(opened.takeLast().toLocalFile().endsWith("/skills/h3-image-edit"));
+        QVERIFY(edits->skillView("w", "skill").value("source").toString().contains("installed with Fugue"));
         app.commands.trigger("node.view-skill");
         const auto find = [&app](const char *name) { return canvas_test::item(app.window->contentItem(), name); };
         QTRY_VERIFY(find("textArea"));
         QTRY_VERIFY(find("textArea")->property("text").toString().contains("<Subject 1>"));
         QCOMPARE(find("textArea")->property("readOnly").toBool(), true);
-        QVERIFY(!find("textOpenFolder")->isEnabled());
+        QVERIFY(find("textOpenFolder")->isEnabled());
+        QTRY_VERIFY(find("textSkillNote1"));
+        QVERIFY(find("textSkillNote1")->property("text").toString().contains("Copy to this workflow"));
         app.key(Qt::Key_Escape);
 
         const QString mine = userSkillsDir() + "/h3-image-edit";
@@ -1387,6 +1428,42 @@ private slots:
             QTRY_VERIFY(canvas_test::item(app.window->contentItem(), "textArea"));
             QTest::qWait(300);
             QVERIFY(test_support::grab(app.window).save(QString("%1/skill-view-%2.png").arg(out, name)));
+            app.key(Qt::Key_Escape);
+            // A saved workflow whose skill changed since the node ran: the box, the list and the view say so.
+            QTemporaryDir saved;
+            const QString file = saved.filePath("w.fugue");
+            QVERIFY(QFile(file).open(QIODevice::WriteOnly));
+            app.model.setWorkflowFileSource([file] { return file; });
+            const Result<FoundSkill> built = locateSkill({}, "h3-image-edit");
+            QDir().mkpath(userSkillsDir() + "/h3-image-edit");
+            QFile older(userSkillsDir() + "/h3-image-edit/SKILL.md");
+            QVERIFY(older.open(QIODevice::WriteOnly));
+            older.write("---\nname: h3-image-edit\ndescription: The version before.\n---\n");
+            older.close();
+            const Result<FoundSkill> was = locateSkill({}, "h3-image-edit");
+            rememberSkill(file, "w", "skill", "h3-image-edit", *was, skillHash(*readSkill(was->folder)));
+            QVERIFY(QDir(userSkillsDir() + "/h3-image-edit").removeRecursively());
+            QVERIFY(built.ok());
+            app.model.setRunState("w", {{"state", "done"}});
+            QTest::qWait(500);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/skill-updated-node-%2.png").arg(out, name)));
+            app.click(app.in("w", "skill"));
+            QTRY_VERIFY(app.menuOpen());
+            for (int i = 0; i < 12; ++i) {
+                const QPoint over = app.in("w", "skill") + QPoint(0, 150);
+                QWheelEvent wheel(over, app.window->mapToGlobal(over), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(app.window, &wheel);
+                QTest::qWait(30);
+            }
+            QTest::qWait(400);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/skill-updated-menu-%2.png").arg(out, name)));
+            app.key(Qt::Key_Escape);
+            QTRY_VERIFY(!app.menuOpen());
+            app.model.select({"w"});
+            app.commands.trigger("node.view-skill");
+            QTRY_VERIFY(canvas_test::item(app.window->contentItem(), "textArea"));
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(app.window).save(QString("%1/skill-updated-view-%2.png").arg(out, name)));
         }
         QVERIFY(QDir(userSkillsDir() + "/my-posters").removeRecursively());
     }

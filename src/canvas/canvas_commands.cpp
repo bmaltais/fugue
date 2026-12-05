@@ -164,6 +164,11 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         if (!node.isEmpty())
             emit model->skillViewRequested(node);
     });
+    commands.setHandler("node.keep-skill-version", [model, &commands] {
+        const QString node = model->widgets()->skillNode(commands.target().value("node").toString());
+        if (!node.isEmpty())
+            model->widgets()->keepSkill(node, model->widgets()->skillInput(node)); // off unless there is one to keep
+    });
     commands.setHandler("node.open-skill-folder", [model, &commands] {
         const QString node = model->widgets()->skillNode(commands.target().value("node").toString());
         if (!node.isEmpty())

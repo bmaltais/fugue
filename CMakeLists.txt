@@ -187,15 +187,6 @@ foreach(wildcard ${fugue_wildcard_files})
 endforeach()
 qt_add_resources(fugue_engine fugue_wildcards PREFIX /fugue/wildcards FILES ${fugue_wildcard_sources})
 
-# The built-in prompt skills (spec 14.2, Prompt Skill): share/prompt-skills/<name>/ compiled in under :/fugue/prompt-skills, so
-# every package and a build-tree run have the same ones. Not share/skills/fugue, the agent skill.
-file(GLOB_RECURSE fugue_prompt_skill_files CONFIGURE_DEPENDS RELATIVE ${CMAKE_SOURCE_DIR}/share/prompt-skills share/prompt-skills/*)
-set(fugue_prompt_skill_sources)
-foreach(file ${fugue_prompt_skill_files})
-  set_source_files_properties(share/prompt-skills/${file} PROPERTIES QT_RESOURCE_ALIAS ${file})
-  list(APPEND fugue_prompt_skill_sources share/prompt-skills/${file})
-endforeach()
-qt_add_resources(fugue_engine fugue_prompt_skills PREFIX /fugue/prompt-skills FILES ${fugue_prompt_skill_sources})
 # The `fal` provider's model table (spec 8.7): share/providers/fal-models.json compiled in under :/fugue/providers.
 set_source_files_properties(share/providers/fal-models.json PROPERTIES QT_RESOURCE_ALIAS fal-models.json)
 set_source_files_properties(share/providers/gemini-models.json PROPERTIES QT_RESOURCE_ALIAS gemini-models.json)
@@ -677,7 +668,8 @@ install(FILES share/fugue-mime.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/pac
 install(DIRECTORY share/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
 install(FILES examples/demo.fugue DESTINATION ${CMAKE_INSTALL_DATADIR}/fugue/examples)
 # The bundled templates (spec 11.10): the `templates` submodule, bmaltais/fugue-workflows at the
-# commit this release pins. Its folders and categories.json; not its README, check script or CI.
+# commit this release pins. Its folders (the built-in prompt skills in skills/ among them) and categories.json; not its
+# README, check script or CI.
 install(DIRECTORY templates/ DESTINATION ${CMAKE_INSTALL_DATADIR}/fugue/templates
         PATTERN ".*" EXCLUDE PATTERN "bin" EXCLUDE PATTERN "README.md" EXCLUDE)
 # The PhotoCraft companion (docs/photocraft-panel.md): the `photocraft` submodule, bmaltais/fugue-photocraft (Python standard library only,

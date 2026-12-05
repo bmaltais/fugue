@@ -163,6 +163,14 @@ QString itemStateName(ItemState state) {
     return {};
 }
 
+// A skill a node was prepared with (engine/skills.h): what the run records and remembers when the node's result is there.
+struct SkillUse {
+    QString input;
+    QString name;
+    FoundSkill found;
+    QString version;
+};
+
 struct NodeRun {
     QString path;
     const CompiledNode *node = nullptr;
@@ -201,6 +209,7 @@ struct NodeRun {
     // (events and run.json carry them as `shown`).
     QJsonObject shown;
     QJsonObject autoValues; // input -> the value a randomized input got
+    QList<SkillUse> skills; // what its skill inputs mean
     QString key;
     QStringList models; // what it would keep resident (9.3)
 
@@ -579,9 +588,27 @@ private:
 
     void later(std::function<void()> call) { QMetaObject::invokeMethod(this, std::move(call), Qt::QueuedConnection); }
 
-    void emitEvent(const QJsonObject &event) {
+    // What run.json and a node's own event say of the skills it read, by input.
+    static QJsonObject skillRecords(const NodeRun &n) {
+        QJsonObject records;
+        for (const SkillUse &use : n.skills)
+            records.insert(use.input, skillRecord(use.name, use.found, use.version));
+        return records;
+    }
+
+    void emitEvent(QJsonObject event) {
         if (m_dry)
             return;
+        // A node whose result is there, made or cached under what its skills hold now (a frozen one may be older).
+        const QString kind = event.value(QLatin1String("event")).toString();
+        if ((kind == QLatin1String("node.done") || kind == QLatin1String("node.cached")) && !event.contains(QLatin1String("frozen"))) {
+            const auto found = m_nodes.constFind(event.value(QLatin1String("node")).toString());
+            if (found != m_nodes.cend() && !found->skills.isEmpty()) {
+                for (const SkillUse &use : found->skills)
+                    rememberSkill(m_options.workflow, found->path, use.input, use.name, use.found, use.version);
+                event.insert(QStringLiteral("skills"), skillRecords(*found));
+            }
+        }
         m_folder->appendEvent(event);
         if (onEvent)
             onEvent(event);
@@ -632,6 +659,8 @@ private:
             if (!n.outputs.isEmpty())
                 node.insert("outputs", valuesJson(n.outputs));
             node = withShown(node, n.shown);
+            if (!n.skills.isEmpty() && n.state == NodeState::Cached)
+                node.insert("skills", skillRecords(n));
             if (n.mapped) {
                 QJsonArray items;
                 for (int i = 0; i < n.items.size(); ++i) {
@@ -2734,6 +2763,8 @@ private:
             }
             const bool pathLiteral = isPathLiteral(*spec, value);
             if (pathLiteral) {
+                if (spec->holdsSkill())
+                    noteSkill(n, spec->name, value.text());
                 const Result<QString> located = normalisedPath(*spec, value.text(), m_options);
                 if (!located) {
                     resolved.problem = located.error();
@@ -2767,6 +2798,14 @@ private:
     }
 
     // --- starting ---
+
+    void noteSkill(NodeRun &n, const QString &input, const QString &name) const {
+        n.skills.removeIf([&input](const SkillUse &use) { return use.input == input; }); // prepared again
+        const Result<FoundSkill> found = locateSkill(skillHome(m_options.workflow, m_options.document), name);
+        const Result<Skill> skill = found ? readSkill(found->folder) : Result<Skill>(found.errors());
+        if (skill)
+            n.skills.append({input, name.trimmed(), *found, skillHash(*skill)});
+    }
 
     // What a path is keyed by instead of its text: a file's bytes, a skill folder's. Undefined: the path itself.
     QJsonValue contentKey(const InputSpec &spec, const QString &path) const {

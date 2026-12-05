@@ -124,6 +124,9 @@ WidgetEdit::WidgetEdit(const Registry *registry, CanvasModel *canvas, QObject *p
         emit graphChanged();
     };
     connect(canvas, &CanvasModel::documentReset, this, bump);
+    for (auto changed : {&CanvasModel::documentReset, &CanvasModel::documentReplaced, &CanvasModel::scopeChanged, &CanvasModel::undoChanged})
+        connect(canvas, changed, this, &WidgetEdit::refreshSkills);
+    connect(canvas, &CanvasModel::runStateChanged, this, &WidgetEdit::refreshSkills);
     connect(canvas, &CanvasModel::undoChanged, this, bump);
     connect(canvas, &CanvasModel::documentReplaced, this, [this] {
         if (m_picks.isEmpty())
@@ -189,10 +192,16 @@ QVariantList WidgetEdit::skills(const QString &node, const QString &input) const
     }
     if (!current.isEmpty()) {
         rows << QVariantMap{{"separator", true}};
-        const bool hasFolder = skillView(node, input).value("canOpen").toBool();
+        const QVariantMap view = skillView(node, input);
+        if (view.value("updated").toBool()) {
+            const bool kept = view.value("kept").toBool();
+            rows << QVariantMap{{"text", tr("Keep the previous version")}, {"value", QVariantMap{{"keep", true}}}, {"enabled", kept},
+                                {"note", kept ? tr("Skill updated since this node last ran. The text it ran with goes into skills beside the workflow.")
+                                              : tr("Skill updated since this node last ran. Its previous text is not here any more.")}};
+        }
         rows << QVariantMap{{"text", tr("View skill…")}, {"value", QVariantMap{{"view", true}}}};
-        rows << QVariantMap{{"text", tr("Open skill folder")}, {"value", QVariantMap{{"folder", true}}}, {"enabled", hasFolder},
-                            {"note", hasFolder ? QString() : tr("A built-in skill has no folder.")}};
+        rows << QVariantMap{{"text", tr("Open skill folder")}, {"value", QVariantMap{{"folder", true}}},
+                            {"enabled", view.value("canOpen").toBool()}};
     }
     if (canCopy) {
         const bool saved = !m_canvas->workflowFile().isEmpty();
@@ -230,16 +239,44 @@ QString WidgetEdit::skillNode(const QString &target) const {
     return !node.isEmpty() && !skillInput(node).isEmpty() ? node : QString();
 }
 
+std::optional<SkillChange> WidgetEdit::skillChange(const QString &node, const QString &input) const {
+    const Node &held = m_canvas->scopeDocument().graph.nodes.value(node);
+    if (held.inputs.value(input).kind() == InputValue::Kind::Link)
+        return std::nullopt;
+    return changedSkill(m_canvas->workflowFile(), runPath(node), input, value(node, input).toString());
+}
+
+QString WidgetEdit::runPath(const QString &node) const {
+    const QString scope = m_canvas->scopePath();
+    return scope.isEmpty() ? node : scope + QLatin1Char('/') + node;
+}
+
+bool WidgetEdit::skillUpdated(const QString &node, const QString &input) const { return skillChange(node, input).has_value(); }
+
+QString WidgetEdit::keepSkill(const QString &node, const QString &input) {
+    if (!target(node, input).spec)
+        return {};
+    const Result<QString> copy = keepPreviousSkill(m_canvas->workflowFile(), runPath(node), input, value(node, input).toString());
+    if (!copy)
+        return copy.error().message;
+    return setValue(node, input, *copy);
+}
+
 QVariantMap WidgetEdit::skillView(const QString &node, const QString &input) const {
     const QString name = value(node, input).toString().trimmed();
     const Result<FoundSkill> found = locateSkill(skillHome(m_canvas->workflowFile(), m_canvas->document().extra), name);
-    QVariantMap view{{"has", false}, {"name", name}, {"canOpen", false}};
+    QVariantMap view{{"has", false}, {"name", name}, {"canOpen", false}, {"builtIn", false}, {"updated", false}, {"kept", false}};
+    if (const std::optional<SkillChange> change = skillChange(node, input)) {
+        view.insert("updated", true);
+        view.insert("kept", change->kept);
+    }
     if (!found) {
         view.insert("error", found.error().message);
         return view;
     }
-    view.insert("source", skillSourceName(found->source));
-    view.insert("canOpen", found->source != SkillSource::BuiltIn);
+    view.insert("source", skillOrigin(*found));
+    view.insert("builtIn", found->source == SkillSource::BuiltIn);
+    view.insert("canOpen", true);
     const Result<Skill> skill = readSkill(found->folder);
     if (!skill) {
         view.insert("error", skill.error().message);
@@ -251,6 +288,7 @@ QVariantMap WidgetEdit::skillView(const QString &node, const QString &input) con
             files << file.path;
     files.removeFirst(); // SKILL.md, the text shown
     view.insert("has", true);
+    view.insert("version", shortSkillVersion(skillHash(*skill)));
     view.insert("text", QString::fromUtf8(skill->files.first().bytes));
     view.insert("files", files);
     return view;
@@ -261,8 +299,6 @@ QString WidgetEdit::openSkillFolder(const QString &node, const QString &input) {
         locateSkill(skillHome(m_canvas->workflowFile(), m_canvas->document().extra), value(node, input).toString());
     if (!found)
         return found.error().message;
-    if (found->source == SkillSource::BuiltIn)
-        return tr("A built-in skill has no folder.");
     const QUrl url = QUrl::fromLocalFile(found->folder);
     if (m_canvas->m_openUrl)
         m_canvas->m_openUrl(url);

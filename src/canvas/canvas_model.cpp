@@ -2711,6 +2711,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.items = state.value("items").toList();
     run.action = state.value("action").toMap();
     const RunInfo before = m_run.value(node);
+    const bool stateChanged = before.state != run.state;
     const bool previewChanged = before.thumbnail.isEmpty() != run.thumbnail.isEmpty()
                                 || before.thumbnailSize != run.thumbnailSize
                                 || before.thumbnailAspect != run.thumbnailAspect;
@@ -2724,6 +2725,8 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
         cropSees(node, run.thumbnailId, run.thumbnailSize.toSize());
     if (!run.viewPhoto.isEmpty() && (before.viewPhoto != run.viewPhoto || before.viewRun != run.viewRun))
         viewSees(node, run.viewPhoto);
+    if (stateChanged)
+        emit runStateChanged(node);
 }
 
 QPair<QStringList, QString> CanvasModel::footerOf(const QString &node) const {

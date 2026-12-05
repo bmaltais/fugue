@@ -5,12 +5,18 @@
 #include "engine/file_roots.h"
 #include "engine/paths.h"
 #include "engine/project.h"
+#include "engine/template_feed.h"
+#include "engine/templates.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonDocument>
+#include <QLocale>
+#include <QLockFile>
+#include <QSet>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringDecoder>
@@ -25,7 +31,26 @@ namespace {
 const QString kSkillFile = QStringLiteral("SKILL.md");
 const QString kOwnFolder = QStringLiteral("skills");           // beside a workflow
 const QString kPersonFolder = QStringLiteral("prompt-skills"); // in Fugue's data folder
-const QString kBuiltIn = QStringLiteral(":/fugue/prompt-skills");
+
+// A folder of templates whose `skills/` holds built-in skills.
+struct Shipped {
+    QString root;
+    bool fetched; // the online copy the feed switched to
+};
+
+// The roots of the built-in skills, in order: those of the templates that are not a person's own.
+QList<Shipped> shippedRoots() {
+    QList<Shipped> list;
+    for (const TemplateRoot &root : TemplateLibrary::standardRoots()) {
+        if (root.own)
+            continue;
+        const bool fetched = root.online && root.path.isEmpty();
+        const QString path = fetched ? TemplateFeed::currentRoot() : root.path;
+        if (!path.isEmpty())
+            list.append({path, fetched});
+    }
+    return list;
+}
 
 // One folder that may hold skills: `<home>/<folder>/<name>`.
 struct Place {
@@ -51,12 +76,28 @@ bool hasEntry(const Place &place, const QString &name) {
     return entry.exists() || entry.isSymLink();
 }
 
+// The canonical folder of `<home>/<folder>/<name>`, or empty when its skills folder or itself is a link leading out of
+// the folder that holds it.
+QString containedFolder(const Place &place, const QString &name) {
+    const QString root = canonicalPath(place.home);
+    const QString skills = canonicalPath(root + QLatin1Char('/') + place.folder);
+    const QString folder = canonicalPath(skills + QLatin1Char('/') + name);
+    if (root.isEmpty() || skills.isEmpty() || folder.isEmpty() || !isInside(skills, root) || !isInside(folder, root))
+        return {};
+    return folder;
+}
+
+Place shippedPlace(const Shipped &shipped) { return {shipped.root, kOwnFolder, SkillSource::BuiltIn}; }
+
 // Whether a person's, the Default's or a built-in skill has `name`, a refused one too.
 bool takenElsewhere(const QString &name) {
     for (const Place &place : places(QString()))
         if (hasEntry(place, name))
             return true;
-    return QFileInfo(kBuiltIn + QLatin1Char('/') + name).isDir();
+    for (const Shipped &shipped : shippedRoots())
+        if (hasEntry(shippedPlace(shipped), name))
+            return true;
+    return false;
 }
 
 QStringList foldersIn(const QString &folder) {
@@ -182,14 +223,8 @@ enum class Names {
     Fresh,   // a name that means nothing there yet, so that no other workflow comes to use the copy
 };
 
-// Copies the skill `name` means to `from` into the skills of `to` and returns the name it has there.
-Result<QString> copySkill(const QString &from, const QString &name, const QString &to, Names names, QStringList *made) {
-    const Result<QString> source = findSkill(from, name);
-    if (!source)
-        return source.errors();
-    const Result<Skill> skill = readSkill(*source);
-    if (!skill)
-        return skill.errors();
+// Writes `skill`, known as `name`, into the skills of `to` and returns the name it has there.
+Result<QString> placeSkill(const Skill &skill, const QString &name, const QString &to, Names names, QStringList *made) {
     const QString root = canonicalPath(to);
     const QString skills = canonicalPath(root + QStringLiteral("/skills"));
     if (root.isEmpty() || skills.isEmpty() || !isInside(skills, root))
@@ -205,18 +240,29 @@ Result<QString> copySkill(const QString &from, const QString &name, const QStrin
             if (names == Names::Private || !takenElsewhere(target))
                 break;
             const Result<QString> meant = findSkill(QString(), target);
-            if (names == Names::Shared && meant && sameContent(*meant, *skill))
+            if (names == Names::Shared && meant && sameContent(*meant, skill))
                 break;
-        } else if (names != Names::Fresh && !there.isSymLink() && sameContent(there.filePath(), *skill)) {
+        } else if (names != Names::Fresh && !there.isSymLink() && sameContent(there.filePath(), skill)) {
             return target;
         }
         target = QStringLiteral("%1-%2").arg(wanted).arg(n);
     }
-    if (Errors failed = writeSkillFolder(*skill, wanted, skills, target); !failed.isEmpty())
+    if (Errors failed = writeSkillFolder(skill, wanted, skills, target); !failed.isEmpty())
         return failed;
     if (made)
         made->append(QDir(skills).filePath(target));
     return target;
+}
+
+// Copies the skill `name` means to `from` into the skills of `to` and returns the name it has there.
+Result<QString> copySkill(const QString &from, const QString &name, const QString &to, Names names, QStringList *made) {
+    const Result<QString> source = findSkill(from, name);
+    if (!source)
+        return source.errors();
+    const Result<Skill> skill = readSkill(*source);
+    if (!skill)
+        return skill.errors();
+    return placeSkill(*skill, name, to, names, made);
 }
 
 // A skill that cannot be taken does not stop what takes it: the node keeps the name and says what is wrong.
@@ -316,20 +362,39 @@ Result<FoundSkill> locateSkill(const QString &home, const QString &name) {
     for (const Place &place : places(home)) {
         if (!hasEntry(place, wanted))
             continue;
-        const QString root = canonicalPath(place.home);
-        const QString skills = canonicalPath(root + QLatin1Char('/') + place.folder);
-        const QString folder = canonicalPath(skills + QLatin1Char('/') + wanted);
-        if (root.isEmpty() || skills.isEmpty() || folder.isEmpty() || !isInside(skills, root) || !isInside(folder, root))
+        const QString folder = containedFolder(place, wanted);
+        if (folder.isEmpty())
             return unusable(QStringLiteral("The skill %1 in %2 is a link that leads out of %3.")
                                 .arg(wanted, place.home + QLatin1Char('/') + place.folder, place.home),
                             choose);
         if (!QFileInfo(folder).isDir())
             return unusable(QStringLiteral("%1/%2/%3 is not a skill folder.").arg(place.home, place.folder, wanted), choose);
-        return FoundSkill{folder, place.source};
+        return FoundSkill{folder, place.source, {}};
     }
-    const QString builtIn = kBuiltIn + QLatin1Char('/') + wanted;
-    if (QFileInfo(builtIn).isDir())
-        return FoundSkill{builtIn, SkillSource::BuiltIn};
+    // The first built-in copy this Fugue can read; when none can be, the first there is, so that it says why.
+    std::optional<FoundSkill> unreadable;
+    std::optional<Error> refused;
+    for (const Shipped &shipped : shippedRoots()) {
+        const Place place = shippedPlace(shipped);
+        if (!hasEntry(place, wanted))
+            continue;
+        const QString folder = containedFolder(place, wanted);
+        if (folder.isEmpty() || !QFileInfo(folder).isDir()) {
+            refused = unusable(QStringLiteral("The built-in skill %1 in %2 is a link that leads out, or no folder.")
+                                   .arg(wanted, shipped.root),
+                               choose);
+            continue;
+        }
+        const FoundSkill found{folder, SkillSource::BuiltIn, shipped.fetched ? QFileInfo(shipped.root).fileName() : QString()};
+        if (readSkill(folder).ok())
+            return found;
+        if (!unreadable)
+            unreadable = found;
+    }
+    if (unreadable)
+        return *unreadable;
+    if (refused)
+        return *refused;
     return unusable(QStringLiteral("There is no skill %1.").arg(wanted),
                     QStringLiteral("Choose one in the list, or put one in a skills folder beside the workflow or in %1.")
                         .arg(userSkillsDir()));
@@ -458,12 +523,145 @@ QList<SkillChoice> skillChoices(const QString &home) {
     for (const Place &place : places(home))
         for (const QString &name : foldersIn(place.home + QLatin1Char('/') + place.folder))
             add(name);
-    for (const QString &name : foldersIn(kBuiltIn))
-        add(name);
+    for (const Shipped &shipped : shippedRoots())
+        for (const QString &name : foldersIn(shipped.root + QLatin1Char('/') + kOwnFolder))
+            add(name);
     // A name a later source listed may have been found in an earlier one (a link there is not a folder): keep the order.
-    std::stable_sort(choices.begin(), choices.end(),
-                     [](const SkillChoice &a, const SkillChoice &b) { return a.source < b.source; });
+    std::stable_sort(choices.begin(), choices.end(), [](const SkillChoice &a, const SkillChoice &b) {
+        return a.source != b.source ? a.source < b.source : a.name < b.name;
+    });
     return choices;
+}
+
+QString shortSkillVersion(const QString &hash) { return hash.left(10); }
+
+QString skillOrigin(const FoundSkill &found) {
+    const QString source = skillSourceName(found.source);
+    if (found.source != SkillSource::BuiltIn)
+        return source;
+    if (found.commit.isEmpty())
+        return QCoreApplication::translate("Skills", "%1 · installed with Fugue %2").arg(source, QCoreApplication::applicationVersion());
+    // The feed has no commit date: the day this copy was fetched, which is when its folder was made.
+    const QDate fetched = QFileInfo(TemplateFeed::storeDir() + QLatin1Char('/') + found.commit).lastModified().date();
+    return QCoreApplication::translate("Skills", "%1 · updated online, fetched %2, commit %3")
+        .arg(source, QLocale().toString(fetched, QLocale::ShortFormat), found.commit.left(7));
+}
+
+QJsonObject skillRecord(const QString &name, const FoundSkill &found, const QString &hash) {
+    static const char *const sources[] = {"workflow", "person", "default", "built-in"};
+    QJsonObject record{{"name", name}, {"source", QLatin1String(sources[int(found.source)])}, {"version", hash}};
+    if (!found.commit.isEmpty())
+        record.insert(QStringLiteral("commit"), found.commit);
+    else if (found.source == SkillSource::BuiltIn)
+        record.insert(QStringLiteral("fugue"), QCoreApplication::applicationVersion());
+    return record;
+}
+
+namespace {
+
+QString memoryDir() { return stateDir() + QStringLiteral("/skill-memory"); }
+
+QString memoryFile(const QString &workflow) {
+    const QByteArray path = QFileInfo(workflow).absoluteFilePath().toUtf8();
+    return memoryDir() + QLatin1Char('/') + QString::fromLatin1(QCryptographicHash::hash(path, QCryptographicHash::Sha1).toHex())
+           + QStringLiteral(".json");
+}
+
+QJsonObject readMemory(const QString &file) {
+    QFile in(file);
+    return in.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(in.readAll()).object() : QJsonObject();
+}
+
+bool isVersion(const QString &text) {
+    static const QRegularExpression digest(QStringLiteral("^[0-9a-f]{64}$"));
+    return digest.match(text).hasMatch();
+}
+
+QString keptFolder(const QString &version) { return memoryDir() + QStringLiteral("/texts/") + version; }
+
+// Drops the kept texts no workflow's memory names, and the memory of workflows that are gone.
+void pruneMemory() {
+    QSet<QString> used;
+    for (const QFileInfo &item : QDir(memoryDir()).entryInfoList({QStringLiteral("*.json")}, QDir::Files)) {
+        const QJsonObject memory = readMemory(item.filePath());
+        if (!QFileInfo::exists(memory.value(QLatin1String("workflow")).toString())) {
+            QFile::remove(item.filePath());
+            continue;
+        }
+        for (const QJsonValue entry : memory.value(QLatin1String("nodes")).toObject())
+            used.insert(entry.toObject().value(QLatin1String("version")).toString());
+    }
+    for (const QString &version : foldersIn(memoryDir() + QStringLiteral("/texts")))
+        if (isVersion(version) && !used.contains(version))
+            QDir(keptFolder(version)).removeRecursively();
+}
+
+} // namespace
+
+void rememberSkill(const QString &workflow, const QString &node, const QString &input, const QString &name, const FoundSkill &found,
+                   const QString &version) {
+    if (workflow.isEmpty() || !isVersion(version))
+        return;
+    const QString file = memoryFile(workflow);
+    const QString key = node + QLatin1Char('/') + input;
+    const bool forget = found.source == SkillSource::Workflow;
+    if (forget && !QFileInfo::exists(file))
+        return;
+    if (!QDir().mkpath(memoryDir() + QStringLiteral("/texts")))
+        return;
+    QLockFile lock(memoryDir() + QStringLiteral("/.lock"));
+    if (!lock.tryLock(2000))
+        return;
+    QJsonObject memory = readMemory(file);
+    QJsonObject nodes = memory.value(QLatin1String("nodes")).toObject();
+    const QJsonObject before = nodes.value(key).toObject();
+    const QJsonObject now{{"name", name.trimmed()}, {"version", version}};
+    if (forget ? before.isEmpty() : before == now && QFileInfo::exists(keptFolder(version)))
+        return;
+    if (forget) {
+        nodes.remove(key);
+    } else {
+        if (!QFileInfo::exists(keptFolder(version))) {
+            // The text that was read, or nothing: one changed meanwhile is not kept under this version.
+            const Result<Skill> skill = readSkill(found.folder);
+            if (skill && skillHash(*skill) == version)
+                writeSkillFolder(*skill, name, memoryDir() + QStringLiteral("/texts"), version);
+        }
+        nodes.insert(key, now);
+    }
+    memory = {{"workflow", QFileInfo(workflow).absoluteFilePath()}, {"nodes", nodes}};
+    QSaveFile out(file);
+    if (out.open(QIODevice::WriteOnly) && out.write(QJsonDocument(memory).toJson()) >= 0 && out.commit() && !before.isEmpty())
+        pruneMemory();
+}
+
+std::optional<SkillChange> changedSkill(const QString &workflow, const QString &node, const QString &input, const QString &name) {
+    if (workflow.isEmpty())
+        return std::nullopt;
+    const QJsonObject entry = readMemory(memoryFile(workflow))
+                                  .value(QLatin1String("nodes"))
+                                  .toObject()
+                                  .value(node + QLatin1Char('/') + input)
+                                  .toObject();
+    const QString version = entry.value(QLatin1String("version")).toString();
+    if (!isVersion(version) || entry.value(QLatin1String("name")).toString() != name.trimmed())
+        return std::nullopt;
+    const Result<QString> folder = findSkill(skillHome(workflow, {}), name);
+    const Result<Skill> skill = folder ? readSkill(*folder) : Result<Skill>(folder.errors());
+    if (skill && skillHash(*skill) == version)
+        return std::nullopt;
+    const Result<Skill> kept = readSkill(keptFolder(version));
+    return SkillChange{version, kept && skillHash(*kept) == version};
+}
+
+Result<QString> keepPreviousSkill(const QString &workflow, const QString &node, const QString &input, const QString &name) {
+    const std::optional<SkillChange> change = changedSkill(workflow, node, input, name);
+    if (!change || !change->kept)
+        return unusable(QStringLiteral("There is no previous version of %1 to keep.").arg(name.trimmed()));
+    const Result<Skill> skill = readSkill(keptFolder(change->version));
+    if (!skill)
+        return skill.errors();
+    return placeSkill(*skill, name.trimmed(), skillHome(workflow, {}), Names::Shared, nullptr);
 }
 
 } // namespace fugue

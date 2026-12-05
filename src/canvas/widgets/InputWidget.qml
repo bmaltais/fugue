@@ -99,6 +99,9 @@ Rectangle {
     // A canvas input (#211): the id stored, the canvas's row in this root's list (empty when this
     // root has none by that id: it was made in another root, or is gone), re-read when the list changes.
     readonly property string canvasId: kind === "canvas" && port.value !== undefined ? String(port.value) : ""
+    // The skill means something else than at this node's last run (the list offers to keep that).
+    readonly property bool skillUpdated: kind === "skill" && editable && typeof literal === "string" && edits.skillRevision >= 0
+                                         && edits.skillUpdated(nodeId, name)
     readonly property var canvasRow: kind === "canvas" && canvasId !== "" && edits.canvasesRevision >= 0
                                      ? edits.canvasRow(canvasId) : ({})
     readonly property bool canvasMissing: kind === "canvas" && canvasId !== "" && !linked && canvasRow.id === undefined
@@ -128,7 +131,8 @@ Rectangle {
         if (kind === "model" && (port.value === undefined || port.value === ""))
             return port.grows === true ? "" : port.required ? qsTr("Choose a model") : emptyModelText
         if (kind === "skill")
-            return typeof literal === "string" && literal !== "" ? literal : qsTr("Choose a skill")
+            return typeof literal !== "string" || literal === "" ? qsTr("Choose a skill")
+                 : skillUpdated ? qsTr("Skill updated · %1").arg(literal) : literal
         if (kind === "style")
             return typeof literal === "string" && literal !== "" ? edits.styleName(literal) : qsTr("Choose a style")
         // A multiline well shows all its lines (the card sizes the row for them; the port's `value` is only the first, for a one-line face).
@@ -717,6 +721,8 @@ Rectangle {
         case "skill":
             if (value.copy)
                 return error = edits.copySkill(nodeId, name)
+            if (value.keep)
+                return error = edits.keepSkill(nodeId, name)
             if (value.view)
                 return canvasView ? canvasView.openSkill(nodeId, name) : undefined
             if (value.folder)

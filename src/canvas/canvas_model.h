@@ -1182,6 +1182,8 @@ signals:
     void nodeRenameRequested(const QString &node);
     // The node.edit-text command (#715): the window opens the text window on the node's first multiline input.
     void textEditRequested(const QString &node);
+    // A node's run state became another (what its skill last ran with may have changed).
+    void runStateChanged(const QString &node);
     // The node.view-skill command: the window shows the node's skill, read-only.
     void skillViewRequested(const QString &node);
     void portRenameRequested(const QString &node, const QString &port, bool output);
