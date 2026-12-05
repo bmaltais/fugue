@@ -260,8 +260,9 @@ Popup {
                 highlightFollowsCurrentItem: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: FugueScrollBar { look: root.look }
-                // With no query the results are by category: each gets a heading.
-                section.property: root.words.length === 0 ? "category" : ""
+                // With no query the results are listed under headings: a dragged link's recently used
+                // types, then by category. The pinned Preview's heading is empty, so it has none.
+                section.property: root.words.length === 0 ? "heading" : ""
                 section.delegate: Text {
                     textFormat: Text.PlainText
                     required property string section

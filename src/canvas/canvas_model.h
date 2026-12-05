@@ -1204,6 +1204,8 @@ signals:
     void viewMoveRequested();
 
 private:
+    // addNode() without noting the type for node search's "Recently used".
+    QString placeNode(const QString &type, qreal x, qreal y);
     // The first input of a node whose widget is `widget` (mask_edit.cpp: the mask and paint windows).
     QString widgetInput(const QString &node, const QString &widget) const;
     // {input, over, path, editable} of that input, empty without one.

@@ -162,6 +162,7 @@ int main(int argc, char *argv[]) {
     fugue::Workflows workflows(&canvasModel, &registry, &commands, locations);
     fugue::registerFileCommands(commands, workflows);
     canvasModel.search()->registerCommands(commands);
+    canvasModel.search()->setRecentFile(fugue::stateDir() + "/recent-nodes.json"); // the node types added lately (#943)
     // The canvas's edit, node and view commands; each edit is one step on its undo stack.
     registerCanvasCommands(commands, canvasModel);
     // The menus' commands that need the canvas, and when each can run (#50).

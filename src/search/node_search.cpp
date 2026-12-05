@@ -78,6 +78,10 @@ int scoreWord(const NodeType &type, const QString &word) {
 
 QString versionText(const NodeType &type) { return type.version.toString(); }
 
+// The node that shows a value of any type where it is (spec 12.7): what a dragged output is offered first.
+constexpr QLatin1String previewType("fugue/preview");
+constexpr int recentShown = 5;
+
 } // namespace
 
 int searchScore(const NodeType &type, const QString &query) {
@@ -120,7 +124,7 @@ int SearchResults::rowCount(const QModelIndex &parent) const {
 QHash<int, QByteArray> SearchResults::roleNames() const {
     return {{TypeId, "typeId"},   {Name, "name"},       {Category, "category"},
             {Version, "version"}, {Description, "description"}, {Inputs, "inputs"},
-            {Outputs, "outputs"}, {MatchPort, "matchPort"}};
+            {Outputs, "outputs"}, {MatchPort, "matchPort"}, {Heading, "heading"}};
 }
 
 const SearchResults::Row *SearchResults::row(int index) const {
@@ -191,6 +195,7 @@ QVariant SearchResults::data(const QModelIndex &index, int role) const {
     case Inputs: return portMaps(type, false, r->matchOutput ? QString() : r->match);
     case Outputs: return portMaps(type, true, r->matchOutput ? r->match : QString());
     case MatchPort: return r->match;
+    case Heading: return r->heading;
     }
     return {};
 }
@@ -251,6 +256,7 @@ void NodeSearch::refresh() {
                 row.matchOutput = match.output;
             }
             row.score = searchScore(*type, m_query);
+            row.heading = type->category;
             if (row.score > 0)
                 rows.push_back(row);
         }
@@ -272,8 +278,37 @@ void NodeSearch::refresh() {
             return a.type->name < b.type->name;
         return a.type->id < b.type->id;
     });
+    if (!ranked && m_linkType)
+        putPicksFirst(rows);
     m_results.set(std::move(rows));
     emit resultsChanged();
+}
+
+void NodeSearch::putPicksFirst(std::vector<SearchResults::Row> &rows) const {
+    auto next = rows.begin(); // where the next pick goes
+    const auto pick = [&rows, &next](const QString &typeId, const QString &heading) {
+        const auto found = std::find_if(next, rows.end(), [&typeId](const SearchResults::Row &row) { return row.type->id == typeId; });
+        if (found == rows.end())
+            return false;
+        found->heading = heading;
+        std::rotate(next, found, found + 1);
+        ++next;
+        return true;
+    };
+    if (m_link.value("output").toBool())
+        pick(previewType, QString());
+    const QString heading = QCoreApplication::translate("NodeSearch", "Recently used");
+    int shown = 0;
+    const QStringList recent = m_recent.list();
+    for (auto id = recent.cbegin(); id != recent.cend() && shown < recentShown; ++id)
+        if (pick(*id, heading))
+            ++shown;
+}
+
+void NodeSearch::noteAdded(const QString &typeId) {
+    // Not a group only this workflow defines: its id says nothing in another one.
+    if (m_registry && m_registry->nodeType(typeId))
+        m_recent.add(typeId);
 }
 
 void NodeSearch::openAt(qreal x, qreal y) {

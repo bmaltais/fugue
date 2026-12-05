@@ -736,7 +736,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
 | Row | a 7u tile (the kind mark at 10 px on its type color at 16% over `popup`; a group shows the layers glyph); the name at result size; under it category › subcategory · pack in `label`; at the right the port signature (input marks → output marks, 8 px) and `v2` in `label` |
 | Matches | the matched letters in `accent` with a 1.5 px `accent` underline (two signals) |
 | Highlight | `selected-row` on the current row; moves with ↑ ↓ instantly |
-| Sections | "Recent", then by category: caption size, DemiBold, `label` |
+| Sections | From a dropped link: the pinned Preview with no heading, then "Recently used", then by category (spec 12.8); else by category. Headings: caption size, DemiBold, `label`; the arrows pass over them |
 | Footer | 8.5u: keycaps for ↑ ↓ Move and ↵ Add; the count at the right ("5 of 61") |
 | Empty | "No node matches “foo”." and "Search looks at names, categories and port types." |
 | Right to left | the popup mirrors (field, rows, chips); the canvas never does |

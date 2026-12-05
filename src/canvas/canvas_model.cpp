@@ -2307,6 +2307,13 @@ double newFixedSeed(const InputSpec &spec) {
 } // namespace
 
 QString CanvasModel::addNode(const QString &typeId, qreal x, qreal y) {
+    const QString id = placeNode(typeId, x, y);
+    if (!id.isEmpty())
+        m_search->noteAdded(typeId);
+    return id;
+}
+
+QString CanvasModel::placeNode(const QString &typeId, qreal x, qreal y) {
     // A group of the library the workflow does not hold yet: its definition comes in with it,
     // as a paste of one instance does (nested groups that clash get new ids), so the workflow
     // never depends on the library to open (5.3).

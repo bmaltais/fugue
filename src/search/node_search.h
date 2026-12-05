@@ -11,12 +11,17 @@
 // of the workflow appear too (5.2), as their face, under their category or "Groups"; one the
 // level shown is inside of is left out, since adding it would make it hold itself.
 //
+// With nothing typed, a dragged link's results start with picks (#943): from an output the
+// Preview node, then the compatible types added most recently (RecentNodes), then the rest.
+// A pick is not repeated below; typed words rank every result with no picks.
+//
 // Accepting a result adds the node through CanvasModel::addNode and, for a dragged link,
 // connects it with CanvasModel::connectPorts, and nothing else touches the document, so
 // #17 (undo) can wrap those two calls as one undoable command: it should wrap accept().
 
 #include "engine/node_type.h"
 #include "engine/port_type.h"
+#include "search/recent_nodes.h"
 
 #include <QAbstractListModel>
 #include <QObject>
@@ -70,6 +75,7 @@ public:
         Inputs,   // list of {name, label, type, color, shape, match}
         Outputs,
         MatchPort, // the port a dragged link would end on, or empty
+        Heading,   // what the row is listed under with nothing typed; empty for the pinned Preview
     };
 
     explicit SearchResults(QObject *parent = nullptr) : QAbstractListModel(parent) {}
@@ -82,6 +88,7 @@ public:
         int score = 0;
         QString match; // see MatchPort
         bool matchOutput = false; // the match is an output (a link dragged from an input)
+        QString heading{};        // see Heading
     };
     void set(std::vector<Row> rows);
     const Row *row(int index) const;
@@ -129,6 +136,11 @@ public:
     int total() const;
     QPointF point() const { return m_point; }
 
+    // Where the recently added types are kept; empty (the default, so a test writes nothing) keeps them in memory.
+    void setRecentFile(const QString &path) { m_recent.setPath(path); }
+    // A person added a node of this type (CanvasModel::addNode, not a paste or a load).
+    void noteAdded(const QString &typeId);
+
     // Opens search to add a node at the world point; the query starts empty.
     Q_INVOKABLE void openAt(qreal x, qreal y);
     // Opens it for a link let go at the world point; `from` is {node, port, output}, as the
@@ -162,10 +174,13 @@ signals:
 private:
     // The faces of the workflow's groups that can go in the level shown.
     std::vector<NodeType> groupFaces() const;
+    // Moves a dragged link's picks to the front (see the head of this file).
+    void putPicksFirst(std::vector<SearchResults::Row> &rows) const;
 
     const Registry *m_registry;
     CanvasModel *m_canvas;
     SearchResults m_results;
+    RecentNodes m_recent;
     bool m_active = false;
     QString m_query;
     QVariantMap m_link;

@@ -167,11 +167,12 @@ private slots:
         QVERIFY(found.contains("Preview")); // takes any
         QVERIFY(!found.contains("Brightness and Contrast")); // image and numbers only
         QVERIFY(search->filterText().contains("text"));
-        // Nothing typed: the ends (Preview, Save) come after every node that carries the work on.
+        // Nothing typed: Preview is pinned first (#943); below it the other ends (the Save nodes) come after every node
+        // that carries the work on.
         const QStringList all = names(search->results());
-        QVERIFY(all.first() != QStringLiteral("Preview"));
-        QVERIFY(all.indexOf("Preview") > all.indexOf("Text Concat"));
-        QVERIFY(all.indexOf("Preview") > all.indexOf("Generate Image"));
+        QCOMPARE(all.first(), QStringLiteral("Preview"));
+        QVERIFY(all.indexOf("Pause") > all.indexOf("Text Concat"));
+        QVERIFY(all.indexOf("Pause") > all.indexOf("Generate Image"));
         // Typing narrows within the filter.
         search->setQuery("preview");
         QCOMPARE(names(search->results()), QStringList{"Preview"});
@@ -232,6 +233,71 @@ private slots:
         QVERIFY(!found.contains("Number"));
         QVERIFY(!found.contains("Text"));
         QVERIFY(!found.contains("Preview")); // no outputs
+    }
+
+    // #943: from a dropped output, Preview, then what was added lately and fits, then the rest with none of them again.
+    void aDroppedOutputListsPreviewThenRecentThenTheRest() {
+        const auto types = [this] {
+            QStringList out;
+            for (int i = 0; i < search->count(); ++i)
+                out << search->results()->data(search->results()->index(i), SearchResults::TypeId).toString();
+            return out;
+        };
+        const auto heading = [this](int row) {
+            return search->results()->data(search->results()->index(row), SearchResults::Heading).toString();
+        };
+        const QVariantMap output{{"node", "prompt"}, {"port", "text"}, {"output", true}};
+        search->openFromLink(output, 0, 0);
+        const QStringList plain = types();
+        QCOMPARE(plain.first(), QString("fugue/preview"));
+        QCOMPARE(heading(0), QString());
+        QVERIFY(heading(1) != "Recently used");
+
+        QStringList fitting = plain.mid(1, 6); // six types that take text, the last one added last
+        for (const QString &type : fitting)
+            search->noteAdded(type);
+        search->noteAdded("fugue/number"); // takes no text
+        search->noteAdded("fugue/preview"); // already pinned
+        search->openFromLink(output, 0, 0);
+        std::reverse(fitting.begin(), fitting.end());
+        QCOMPARE(types().mid(0, 6), QStringList{"fugue/preview"} + fitting.mid(0, 5));
+        for (int row = 1; row <= 5; ++row)
+            QCOMPARE(heading(row), QString("Recently used"));
+        QVERIFY(heading(6) != "Recently used");
+        const QStringList all = types();
+        QCOMPARE(all.size(), plain.size());
+        QCOMPARE(QSet<QString>(all.cbegin(), all.cend()).size(), plain.size()); // none twice
+
+        search->setQuery("concat"); // typed words rank as ever
+        QCOMPARE(types().first(), QString("fugue/text-concat"));
+        QVERIFY(!types().contains("fugue/preview"));
+        QVERIFY(heading(0) != "Recently used");
+
+        search->openAt(0, 0); // no link: no picks
+        QVERIFY(heading(0) != "Recently used");
+        // From an input: no Preview, the same recent rule.
+        search->noteAdded("fugue/text");
+        search->openFromLink({{"node", "prompt"}, {"port", "text"}, {"output", false}}, 0, 0);
+        QCOMPARE(types().first(), QString("fugue/text"));
+        QCOMPARE(heading(0), QString("Recently used"));
+    }
+
+    // Added nodes are remembered across sessions; pasted and loaded ones are not.
+    void onlyAddedNodesAreRememberedAndTheListIsKept() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("state/recent-nodes.json");
+        search->setRecentFile(file);
+        canvas->addNode("fugue/number", 0, 0);
+        canvas->addNode("fugue/crop", 0, 0);
+        canvas->addNode("fugue/number", 0, 0);
+        canvas->addNode("no/such", 0, 0);
+        canvas->select({"prompt"});
+        QCOMPARE(canvas->paste(canvas->copySelection()).size(), 1);
+        QCOMPARE(canvas->cloneSelection().size(), 1);
+        canvas->setDocument(load(small));
+        RecentNodes kept;
+        kept.setPath(file);
+        QCOMPARE(kept.list(), (QStringList{"fugue/number", "fugue/crop"}));
     }
 
     void aPlaceholdersPortFindsNothing() {

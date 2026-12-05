@@ -119,6 +119,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-05 A dropped wire's search: Preview selected, then Recently used, then the rest (owner, #943; details decided by the agent, medium-high, the owner's to overturn)
+
+- Owner (2026-12-05, #943): dragging an output and letting go on empty canvas lists the Preview first, so Enter attaches it, then the recently used nodes, then the rest.
+- Control: the result list of node search, `src/search/NodeSearchPopup.qml` (`searchResults`); the order is `NodeSearch::putPicksFirst`, the store `src/search/recent_nodes.h`.
+- Old: by category, the sinks (Preview, the Save nodes) last, so a preview took scrolling or typing.
+- New: with nothing typed, from a link: Preview (from an output) with no heading, selected; "Recently used" with up to 5 compatible types, newest first; then the rest by category, none listed twice. From an input: the same without Preview. Typed words, and search with no link, are as before. Headings are the list's own section headings, so Up and Down pass over them.
+- Why: the common next step is the first row and needs no travel or decision (Enter); the next likeliest are a few rows down, in a stable newest-first order (Hick); the rest keeps its learned place by category.
+- Rule: Gaps (the heading closes the pinned chunk and each list). Floor and rows unchanged. Convention: Blender and Photoshop have no counterpart read; ComfyUI is in the spec's decisions table.
+
 ### 2026-12-05 Settings opens as a sheet inside the main window; its own window on request (owner, #942; details decided by the agent, confidence per point, the owner's to overturn)
 
 - Owner (2026-12-05, #942): Settings opens inside the main window by default, as a large sheet over the canvas, with **Open in its own window** for keeping it beside the graph. The pop-out keeps Omarchy's title bar.

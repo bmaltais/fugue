@@ -5081,6 +5081,23 @@ list is by category, then name; opened from a link dragged out of an output, the
 nodes) come after every other node, so the nodes that carry the work on lead the list (owner, 2026-11-25:
 Preview led it only because "Basic" sorts first). Typed words rank as before.
 
+**Picks at the top of a dropped link (#943).** With nothing typed, a search opened from a dragged link starts with:
+1. from an output, **Preview** (`fugue/preview`, the one node that shows a value of any type), with no heading and
+   selected, so Enter adds and links it. A port whose type is not known has no results, so none;
+2. **Recently used**: up to 5 node types with a compatible port that the person added most recently, newest first,
+   without Preview;
+3. the rest, by category as above. A type listed in 1 or 2 is not repeated here, so the count is as before.
+
+A drag from an input has 2 and 3. Search opened with no link, or with the filter chip removed, has none of the
+picks. Typed words rank every result as before, with no picks and no headings. The arrows move from row to row;
+headings are not rows.
+
+A type counts as added when a person adds a node of it (node search, the node library and model library, the
+menus, a dropped picture's Load Image), not when a workflow is opened or nodes are pasted or cloned. A group only
+the workflow defines is not counted. The last 40 are kept, newest first, in `recent-nodes.json` in the state folder
+(`~/.local/state/fugue/recent-nodes.json`; a project has its own), as `{"types": [id, ...]}`: not in
+`settings.json` and not in the workflow. A file that cannot be read or written means nothing recent, with no error.
+
 ### 12.9 Furniture
 
 v0.1 has collapse, hide unused ports, reroute points and Frames. A minimap and snap-to-grid are later.
@@ -7411,6 +7428,7 @@ Building M2 made these further choices.
 | A click selects a node, Shift or Ctrl+click adds, dragging a selected node moves the selection, and a click on empty canvas clears it (legacy). A marquee selects every node it touches, as ComfyUI's does | 12.3, 12.4 | high |
 | Furniture (12.9) in #16 is drawn from the layout only (collapsed nodes, Frames, reroute points); making and editing it waits for the command registry and undo (#17, #21) | 12.9 | medium |
 | Node search ranks by name, then keywords, category and description, with letters-in-order as the last resort; every word of the query must match. A dragged link keeps the node types with a compatible port (the engine's rules) and links the first such port; a node dropped from an input goes left of the point so its output faces it | 12.8, 12.4 | medium-high |
+| A wire dropped on empty canvas (#943): Preview pinned and selected, then up to 5 recently added compatible types, then the rest, none twice; typing ranks as before. Preview is the only preview node (it takes any type); Compare Images and 3D View need more than the dragged value, so they are not pinned. Recently added types are counted where a node is added (`CanvasModel::addNode`) and kept in the state folder, per project as the recent files are. ComfyUI (ComfyUI_frontend `slotDefaults.ts`, `NodeSearchContent.vue`, read at main on 2026-12-05) releases a link into a search box with a type filter, categories and bookmarks, or a context menu of suggested nodes per slot type that begins with Reroute; no recently used list was seen in those two files. We improve: Enter alone previews the wire, and what the person uses comes next with no bookmarking | 12.8 | medium-high |
 | Undo: one `QUndoStack` per workflow, in the canvas model. Each step keeps the whole document before and after it, and undo or redo makes the canvas match by node id, remaking only what differs. A gesture is one step: a drag, a dragged link (one picked up included), an Alt+drag clone with its move, a Shift+drag of links. An edit that leaves the content hash of "unsaved" (11.2) as it was is no step; the viewport and the selection are not edits. Each tab keeps its own stack (12.10) of at most 50 steps, as ComfyUI's change tracker | 12.10, 12.11 | high |
 | The clipboard holds a `.fugue` document of the selection (its nodes, their layout and the group definitions they use) as `application/x-fugue` and as plain text, so any workflow text pastes. A paste gets new ids, puts the copy's top left at the pointer (else the view's center) and selects it. A plain paste keeps the links between the pasted nodes; Ctrl+Shift+V also keeps links from nodes still in the workflow that pass the link checks | 12.4 | medium-high |
 | Clone keeps no links from outside, as litegraph's node clone does. Ctrl+D puts the copy 20 units right and down; Alt+drag clones the node, or the selection when the node is in it, where it is and drags the copy. Alt+click with no drag takes the node out of the selection | 12.4 | medium |

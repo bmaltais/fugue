@@ -52,10 +52,21 @@ const char *small = R"({
              "view": {"center": [480, 340], "zoom": 1}}
 })";
 
+// An Omarchy theme for the pictures; none (the defaults) otherwise.
+QString themed(const QTemporaryDir &dir, const QString &name) {
+    if (!name.isEmpty()) {
+        QDir(dir.path()).mkpath("theme");
+        for (const char *file : {"colors.toml", "light.mode"})
+            QFile::copy("/usr/share/omarchy/themes/" + name + "/" + file, dir.filePath(QString("theme/") + file));
+    }
+    return dir.path();
+}
+QString shotTheme;
+
 struct App {
     QTemporaryDir dir;
     Translator translator{dir.path() + "/language"};
-    Theme theme{dir.path()};
+    Theme theme{themed(dir, shotTheme)};
     Registry registry;
     CanvasModel model{&registry};
     CommandRegistry commands;
@@ -112,6 +123,14 @@ struct App {
         return list ? item(list, name) : nullptr;
     }
     bool popupOpen() { return part("nodeSearch")->property("opened").toBool(); }
+    int currentResult() { return part("searchResults")->property("currentIndex").toInt(); }
+    QString resultType(int row) { return search()->results()->data(search()->results()->index(row), SearchResults::TypeId).toString(); }
+    void dragLink(const QPoint &from, const QPoint &to) {
+        QTest::mousePress(window, Qt::LeftButton, {}, from);
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(window, from + (to - from) * i / 8);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, to);
+    }
     bool fieldFocused() {
         QObject *field = part("searchField");
         return field && field->property("activeFocus").toBool();
@@ -253,6 +272,65 @@ private slots:
         QCOMPARE(app.model.links()->data(app.model.links()->index(0), LinkList::FromNode).toString(),
                  QString("prompt"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // #943: the Preview is chosen, so Enter links it; the arrows go row to row over the headings. The drop is low in the
+    // window, so the popup is moved up over the pointer: the row under a resting pointer must not take the choice.
+    void aDroppedOutputOffersPreviewFirstAndEnterLinksIt() {
+        App app;
+        QVERIFY(app.open());
+        app.search()->noteAdded("fugue/text-concat");
+        const QPoint drop(app.window->width() - 60, app.window->height() - 60); // the popup is moved in both ways
+        app.dragLink(app.screen(260, 144), drop);
+        QTRY_VERIFY(app.popupOpen());
+        QTRY_VERIFY(app.fieldFocused());
+        QTest::qWait(200); // the open transition, and any hover it brings
+        QCOMPARE(app.currentResult(), 0);
+        QCOMPARE(app.resultType(0), QString("fugue/preview"));
+        QCOMPARE(app.resultType(1), QString("fugue/text-concat"));
+        QTest::keyClick(app.window, Qt::Key_Down);
+        QTRY_COMPARE(app.currentResult(), 1);
+        QTest::keyClick(app.window, Qt::Key_Down);
+        QTRY_COMPARE(app.currentResult(), 2); // past the first category heading
+        QTest::keyClick(app.window, Qt::Key_Up);
+        QTest::keyClick(app.window, Qt::Key_Up);
+        QTRY_COMPARE(app.currentResult(), 0);
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_VERIFY(!app.popupOpen());
+        QCOMPARE(app.model.links()->rowCount(), 1);
+        const QString added = app.model.links()->data(app.model.links()->index(0), LinkList::ToNode).toString();
+        QCOMPARE(app.model.selectedIds(), QStringList{added});
+        QCOMPARE(app.model.links()->data(app.model.links()->index(0), LinkList::ToPort).toString(), QString("value"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // FUGUE_SHOT_DIR=<folder>: a dropped image output's results, dark and light, for a person to look at.
+    void savesThePicturesOfADroppedLink() {
+        const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (shots.isEmpty())
+            QSKIP("FUGUE_SHOT_DIR is not set");
+        QDir().mkpath(shots);
+        const auto restore = qScopeGuard([] { shotTheme.clear(); });
+        for (const auto &[tag, theme] : {std::pair{"dark", "ethereal"}, std::pair{"light", "flexoki-light"}}) {
+            shotTheme = theme;
+            App app;
+            QVERIFY(app.open());
+            const QString load = app.model.addNode("fugue/load-image", 20, 300);
+            for (const char *type : {"fugue/resize", "fugue/crop", "fugue/save-image"})
+                app.search()->noteAdded(type);
+            const auto picture = [&](const QString &name) {
+                QTest::qWait(400);
+                return test_support::grab(app.window).save(shots + "/" + name + "-" + tag + ".png");
+            };
+            app.search()->openFromLink({{"node", load}, {"port", "image"}, {"output", true}}, 300, 100);
+            QTRY_VERIFY(app.popupOpen());
+            QVERIFY(picture("from-output"));
+            app.search()->close();
+            QTRY_VERIFY(!app.popupOpen());
+            app.search()->openFromLink({{"node", "save"}, {"port", "image"}, {"output", false}}, 300, 100);
+            QTRY_VERIFY(app.popupOpen());
+            QVERIFY(picture("from-input"));
+        }
     }
 
     void aResultShowsCategoryPortsAndVersion() {
