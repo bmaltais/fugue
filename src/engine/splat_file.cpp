@@ -1,0 +1,206 @@
+#include "engine/splat_file.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <locale>
+#include <sstream>
+
+namespace fugue::splats {
+
+namespace {
+
+// The properties read, in the order the writer writes them (the normals apart).
+constexpr int kRead = 14;
+const char *const kNames[kRead] = {"x",       "y",       "z",       "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
+                                   "scale_0", "scale_1", "scale_2", "rot_0",  "rot_1",  "rot_2",  "rot_3"};
+constexpr int kWritten = 17; // with nx, ny, nz after z
+
+bool fail(std::string *error, const std::string &message) {
+    if (error)
+        *error = message;
+    return false;
+}
+
+bool startsWith(const std::string &line, const std::string &prefix) { return line.compare(0, prefix.size(), prefix) == 0; }
+
+// The header's lines up to and with end_header; at most 256 lines or 64 KB, so another file is not read whole.
+bool headerLines(std::ifstream &in, std::vector<std::string> &lines) {
+    std::size_t bytes = 0;
+    std::string line;
+    for (int c; bytes < 65536 && lines.size() < 256 && (c = in.get()) != std::char_traits<char>::eof();) {
+        ++bytes;
+        if (c != '\n') {
+            line.push_back(char(c));
+            continue;
+        }
+        if (!line.empty() && line.back() == '\r')
+            return false; // a binary PLY's header ends lines with \n alone
+        lines.push_back(line);
+        if (line == "end_header")
+            return true;
+        line.clear();
+    }
+    return false;
+}
+
+// The bytes of a PLY scalar type, 0 for a name that is none.
+int scalarBytes(const std::string &type) {
+    if (type == "char" || type == "uchar" || type == "int8" || type == "uint8")
+        return 1;
+    if (type == "short" || type == "ushort" || type == "int16" || type == "uint16")
+        return 2;
+    if (type == "int" || type == "uint" || type == "float" || type == "int32" || type == "uint32" || type == "float32")
+        return 4;
+    if (type == "double" || type == "float64")
+        return 8;
+    return 0;
+}
+
+float floatAt(const unsigned char *b) {
+    const std::uint32_t word = std::uint32_t(b[0]) | std::uint32_t(b[1]) << 8 | std::uint32_t(b[2]) << 16 | std::uint32_t(b[3]) << 24;
+    float value = 0;
+    std::memcpy(&value, &word, 4);
+    return value;
+}
+
+void putFloat(unsigned char *b, float value) {
+    std::uint32_t word = 0;
+    std::memcpy(&word, &value, 4);
+    for (int i = 0; i < 4; ++i)
+        b[i] = static_cast<unsigned char>(word >> (8 * i));
+}
+
+} // namespace
+
+Cloud read(const std::string &path, std::string *error) {
+    Cloud cloud;
+    if (error)
+        error->clear();
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return fail(error, "Cannot open the splat " + path + "."), cloud;
+    const std::string bad = "The splat " + path + " is not a Gaussian splat PLY";
+    std::vector<std::string> lines;
+    if (!headerLines(in, lines) || lines.size() < 3)
+        return fail(error, bad + "."), cloud;
+    if (lines[0] != "ply" || lines[1] != "format binary_little_endian 1.0")
+        return fail(error, bad + ": not a little-endian binary PLY."), cloud;
+    const std::uint64_t offset = std::uint64_t(in.tellg());
+    std::uint64_t count = 0;
+    std::size_t stride = 0;
+    bool vertex = false;
+    std::array<std::ptrdiff_t, kRead> at;
+    at.fill(-1);
+    for (std::size_t i = 2; i + 1 < lines.size(); ++i) {
+        const std::string &line = lines[i];
+        if (startsWith(line, "comment") || startsWith(line, "obj_info"))
+            continue;
+        std::istringstream words(line);
+        words.imbue(std::locale::classic());
+        std::string key, first, second, extra;
+        words >> key >> first >> second;
+        const bool more = bool(words >> extra);
+        if (key == "element") {
+            const bool digits = !second.empty() && second.size() <= 12 && second.find_first_not_of("0123456789") == std::string::npos;
+            if (vertex || first != "vertex" || !digits || more) // the splats must be the file's only element
+                return fail(error, bad + ": it must have one element, the vertices."), cloud;
+            count = std::stoull(second);
+            if (count > kMaxSplats)
+                return fail(error, "The splat " + path + " has more than 16 million Gaussians."), cloud;
+            vertex = true;
+        } else if (key == "property" && vertex) {
+            const int bytes = scalarBytes(first);
+            if (bytes == 0 || second.empty() || more) // a list, or a type PLY does not have
+                return fail(error, bad + ": it has a property that is not a number (" + line + ")."), cloud;
+            if (startsWith(second, "f_rest_"))
+                return fail(error, "The splat " + path
+                                       + " has view-dependent colour (spherical harmonics above degree 0), which Fugue does not draw."),
+                       cloud;
+            for (int p = 0; p < kRead; ++p)
+                if (second == kNames[p]) {
+                    if (first != "float" && first != "float32")
+                        return fail(error, bad + ": " + second + " is not a float."), cloud;
+                    if (at[std::size_t(p)] >= 0)
+                        return fail(error, bad + ": " + second + " is there twice."), cloud;
+                    at[std::size_t(p)] = std::ptrdiff_t(stride);
+                }
+            stride += std::size_t(bytes);
+        } else {
+            return fail(error, bad + "."), cloud;
+        }
+    }
+    if (!vertex)
+        return fail(error, bad + ": no vertex count."), cloud;
+    for (int p = 0; p < kRead; ++p)
+        if (at[std::size_t(p)] < 0)
+            return fail(error, bad + ": no " + std::string(kNames[p]) + "."), cloud;
+    in.seekg(0, std::ios::end);
+    if (std::uint64_t(in.tellg()) != offset + count * stride)
+        return fail(error, "The splat " + path + " is cut short or has extra bytes."), cloud;
+    in.seekg(std::streamoff(offset));
+    std::vector<unsigned char> bytes(count * stride);
+    if (!in.read(reinterpret_cast<char *>(bytes.data()), std::streamsize(bytes.size())))
+        return fail(error, "Cannot read the splat " + path + "."), cloud;
+    cloud.xyz.resize(count * 3);
+    cloud.scale.resize(count * 3);
+    cloud.rotation.resize(count * 4);
+    cloud.opacity.resize(count);
+    cloud.colour.resize(count * 3);
+    for (std::size_t i = 0; i < count; ++i) {
+        float v[kRead];
+        for (int p = 0; p < kRead; ++p)
+            v[p] = floatAt(bytes.data() + i * stride + at[std::size_t(p)]);
+        for (std::size_t c = 0; c < 3; ++c) {
+            cloud.xyz[i * 3 + c] = v[c];
+            cloud.colour[i * 3 + c] = float(0.5 + kShC0 * v[3 + c]);
+            cloud.scale[i * 3 + c] = std::exp(v[7 + c]);
+        }
+        cloud.opacity[i] = float(1.0 / (1.0 + std::exp(-double(v[6]))));
+        const double length = std::sqrt(double(v[10]) * v[10] + double(v[11]) * v[11] + double(v[12]) * v[12] + double(v[13]) * v[13]);
+        for (std::size_t c = 0; c < 4; ++c)
+            cloud.rotation[i * 4 + c] = length > 0 && std::isfinite(length) ? float(v[10 + c] / length) : 0.0f;
+    }
+    return cloud;
+}
+
+bool write(const std::string &path, const Cloud &cloud, std::string *error) {
+    const std::size_t count = cloud.count();
+    if (!cloud.whole() || count > kMaxSplats)
+        return fail(error, "The splat to write is not whole.");
+    std::string head = "ply\nformat binary_little_endian 1.0\nelement vertex " + std::to_string(count) + "\n";
+    for (int p = 0; p < kRead; ++p) {
+        head += "property float " + std::string(kNames[p]) + "\n";
+        if (p == 2)
+            head += "property float nx\nproperty float ny\nproperty float nz\n";
+    }
+    head += "end_header\n";
+    std::vector<unsigned char> bytes(count * kWritten * 4);
+    for (std::size_t i = 0; i < count; ++i) {
+        float v[kWritten] = {}; // x y z, nx ny nz, f_dc, opacity, scale, rot
+        for (std::size_t c = 0; c < 3; ++c) {
+            v[c] = cloud.xyz[i * 3 + c];
+            v[6 + c] = float((cloud.colour[i * 3 + c] - 0.5) / kShC0);
+            v[10 + c] = std::log(std::max(cloud.scale[i * 3 + c], 1e-12f));
+        }
+        const double o = std::clamp(double(cloud.opacity[i]), 1e-6, 1.0 - 1e-6);
+        v[9] = float(std::log(o / (1 - o)));
+        for (std::size_t c = 0; c < 4; ++c)
+            v[13 + c] = cloud.rotation[i * 4 + c];
+        for (int p = 0; p < kWritten; ++p)
+            putFloat(bytes.data() + (i * kWritten + std::size_t(p)) * 4, v[p]);
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(head.data(), std::streamsize(head.size()));
+    out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+    out.close();
+    if (!out)
+        return fail(error, "Cannot write the splat " + path + ".");
+    if (error)
+        error->clear();
+    return true;
+}
+
+} // namespace fugue::splats

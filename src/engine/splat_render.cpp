@@ -1,0 +1,248 @@
+#include "engine/splat_render.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <thread>
+#include <utility>
+
+namespace fugue::splats {
+
+namespace {
+
+constexpr int kBandRows = 16; // the rows one thread composites at a time
+
+// Runs job(0) .. job(count - 1) on `threads` threads, each taking the next job as it finishes one.
+template <typename Job>
+void parallel(int threads, std::size_t count, const Job &job) {
+    std::atomic<std::size_t> next{0};
+    const auto work = [&] {
+        for (std::size_t i; (i = next.fetch_add(1)) < count;)
+            job(i);
+    };
+    std::vector<std::thread> others;
+    for (int t = 1; t < threads && std::size_t(t) < count; ++t)
+        others.emplace_back(work);
+    work();
+    for (std::thread &thread : others)
+        thread.join();
+}
+
+// A projected splat ready to composite.
+struct Drawn {
+    float u, v;
+    float a, b, c;   // the inverse covariance: d^T V^-1 d = a dx^2 + 2 b dx dy + c dy^2
+    float limit;     // the largest d^T V^-1 d whose alpha reaches kMinAlpha
+    float opacity;
+    float red, green, blue;
+    float depth;
+    int left, right, top, bottom; // the pixels it can reach, inside the frame
+    std::uint32_t index;
+};
+
+} // namespace
+
+std::optional<Projected> project(const Cloud &cloud, std::size_t i, const view3d::Pose &pose, const view3d::Intrinsics &view,
+                                 double nearest, double furthest) {
+    const auto &R = pose.rotation; // camera to world
+    const double d[3] = {cloud.xyz[i * 3] - pose.centre[0], cloud.xyz[i * 3 + 1] - pose.centre[1],
+                         cloud.xyz[i * 3 + 2] - pose.centre[2]};
+    double p[3];
+    for (std::size_t k = 0; k < 3; ++k)
+        p[k] = R[0][k] * d[0] + R[1][k] * d[1] + R[2][k] * d[2];
+    const double z = p[2];
+    if (!(z > nearest) || !(z < furthest))
+        return std::nullopt;
+    const double opacity = cloud.opacity[i];
+    if (!(opacity >= kMinAlpha))
+        return std::nullopt;
+    const double w = cloud.rotation[i * 4], x = cloud.rotation[i * 4 + 1], y = cloud.rotation[i * 4 + 2], q = cloud.rotation[i * 4 + 3];
+    if (!(w * w + x * x + y * y + q * q > 0.5))
+        return std::nullopt;
+    const double Q[3][3] = {{1 - 2 * (y * y + q * q), 2 * (x * y - w * q), 2 * (x * q + w * y)},
+                            {2 * (x * y + w * q), 1 - 2 * (x * x + q * q), 2 * (y * q - w * x)},
+                            {2 * (x * q - w * y), 2 * (y * q + w * x), 1 - 2 * (x * x + y * y)}};
+    // The Jacobian's rows (fx/z, 0, -fx x/z^2) and (0, fy/z, -fy y/z^2), the ratios x/z, y/z held near the frame.
+    const double halfX = std::max(view.cx + 0.5, view.width - view.cx - 0.5) / view.fx;
+    const double halfY = std::max(view.cy + 0.5, view.height - view.cy - 0.5) / view.fy;
+    const double tx = std::clamp(p[0] / z, -kJacobianLimit * halfX, kJacobianLimit * halfX);
+    const double ty = std::clamp(p[1] / z, -kJacobianLimit * halfY, kJacobianLimit * halfY);
+    const double ju[3] = {view.fx / z, 0, -view.fx * tx / z};
+    const double jv[3] = {0, view.fy / z, -view.fy * ty / z};
+    // M = J R^T Q diag(s), so the covariance on screen is M M^T.
+    double wu[3], wv[3]; // J R^T: the Jacobian's rows in world axes
+    for (std::size_t k = 0; k < 3; ++k) {
+        wu[k] = ju[0] * R[k][0] + ju[1] * R[k][1] + ju[2] * R[k][2];
+        wv[k] = jv[0] * R[k][0] + jv[1] * R[k][1] + jv[2] * R[k][2];
+    }
+    double xx = 0, xy = 0, yy = 0;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const double s = cloud.scale[i * 3 + axis];
+        const double mu = (wu[0] * Q[0][axis] + wu[1] * Q[1][axis] + wu[2] * Q[2][axis]) * s;
+        const double mv = (wv[0] * Q[0][axis] + wv[1] * Q[1][axis] + wv[2] * Q[2][axis]) * s;
+        xx += mu * mu;
+        xy += mu * mv;
+        yy += mv * mv;
+    }
+    const double before = std::max(xx * yy - xy * xy, 0.0);
+    Projected out;
+    out.xx = xx + kFilterVariance;
+    out.xy = xy;
+    out.yy = yy + kFilterVariance;
+    const double after = out.xx * out.yy - out.xy * out.xy;
+    out.u = view.fx * p[0] / z + view.cx;
+    out.v = view.fy * p[1] / z + view.cy;
+    out.depth = z;
+    if (!(after > 0) || !std::isfinite(after) || !std::isfinite(out.u) || !std::isfinite(out.v))
+        return std::nullopt;
+    out.opacity = opacity * std::sqrt(before / after);
+    if (!(out.opacity >= kMinAlpha))
+        return std::nullopt;
+    return out;
+}
+
+Frame render(const Cloud &cloud, const view3d::Source &source, const view3d::Camera &camera, int width, int height,
+             const Options &options) {
+    Frame frame;
+    frame.width = std::max(width, 0);
+    frame.height = std::max(height, 0);
+    const std::size_t pixels = std::size_t(frame.width) * std::size_t(frame.height);
+    frame.rgb.assign(pixels * 3, 0.0f);
+    frame.alpha.assign(pixels, 0.0f);
+    for (std::size_t p = 0; p < pixels; ++p)
+        std::copy(options.background.begin(), options.background.end(), frame.rgb.begin() + std::ptrdiff_t(p * 3));
+    if (pixels == 0 || !source.valid() || !cloud.whole() || cloud.count() == 0)
+        return frame;
+    const int threads = options.threads > 0 ? options.threads : std::max(1, int(std::thread::hardware_concurrency()));
+    const view3d::Pose pose = view3d::pose(camera, source);
+    // The source's pinhole in the frame's pixels, centres on whole numbers in both.
+    view3d::Intrinsics view = view3d::intrinsics(camera, source);
+    const double scaleX = double(width) / source.width, scaleY = double(height) / source.height;
+    view = {width, height, view.fx * scaleX, view.fy * scaleY, (view.cx + 0.5) * scaleX - 0.5, (view.cy + 0.5) * scaleY - 0.5};
+    const double nearest = view3d::kNear * source.pivot, furthest = view3d::kFar * source.pivot;
+
+    // Project, in chunks that keep the cloud's order.
+    constexpr std::size_t kChunk = 8192;
+    std::vector<std::vector<Drawn>> chunks((cloud.count() + kChunk - 1) / kChunk);
+    parallel(threads, chunks.size(), [&](std::size_t chunk) {
+        const std::size_t end = std::min(cloud.count(), (chunk + 1) * kChunk);
+        chunks[chunk].reserve(end - chunk * kChunk);
+        for (std::size_t i = chunk * kChunk; i < end; ++i) {
+            const std::optional<Projected> s = project(cloud, i, pose, view, nearest, furthest);
+            if (!s)
+                continue;
+            const double det = s->xx * s->yy - s->xy * s->xy;
+            const double limit = 2 * std::log(s->opacity / kMinAlpha);
+            // The ellipse d^T V^-1 d <= limit reaches sqrt(limit * variance) along each axis.
+            const double reachX = std::sqrt(limit * s->xx), reachY = std::sqrt(limit * s->yy);
+            const double left = std::ceil(s->u - reachX), right = std::floor(s->u + reachX);
+            const double top = std::ceil(s->v - reachY), bottom = std::floor(s->v + reachY);
+            if (!(right >= 0 && bottom >= 0 && left <= width - 1 && top <= height - 1 && left <= right && top <= bottom))
+                continue;
+            Drawn d;
+            d.u = float(s->u);
+            d.v = float(s->v);
+            d.a = float(s->yy / det);
+            d.b = float(-s->xy / det);
+            d.c = float(s->xx / det);
+            d.limit = float(limit);
+            d.opacity = float(s->opacity);
+            d.red = std::clamp(cloud.colour[i * 3], 0.0f, 1.0f);
+            d.green = std::clamp(cloud.colour[i * 3 + 1], 0.0f, 1.0f);
+            d.blue = std::clamp(cloud.colour[i * 3 + 2], 0.0f, 1.0f);
+            d.depth = float(s->depth);
+            d.left = int(std::max(left, 0.0));
+            d.right = int(std::min(right, width - 1.0));
+            d.top = int(std::max(top, 0.0));
+            d.bottom = int(std::min(bottom, height - 1.0));
+            d.index = std::uint32_t(i);
+            chunks[chunk].push_back(d);
+        }
+    });
+    std::vector<Drawn> drawn;
+    std::size_t total = 0;
+    for (const auto &chunk : chunks)
+        total += chunk.size();
+    drawn.reserve(total);
+    for (const auto &chunk : chunks)
+        drawn.insert(drawn.end(), chunk.begin(), chunk.end());
+
+    // Front to back; then each band of rows gets the splats that reach it, in that order.
+    std::vector<std::pair<float, std::uint32_t>> order(drawn.size());
+    for (std::size_t i = 0; i < drawn.size(); ++i)
+        order[i] = {drawn[i].depth, std::uint32_t(i)};
+    std::sort(order.begin(), order.end());
+    std::vector<std::vector<std::uint32_t>> bands(std::size_t((height + kBandRows - 1) / kBandRows));
+    for (const auto &[depth, i] : order)
+        for (int band = drawn[i].top / kBandRows; band <= drawn[i].bottom / kBandRows; ++band)
+            bands[std::size_t(band)].push_back(i);
+
+    parallel(threads, bands.size(), [&](std::size_t band) {
+        const int first = int(band) * kBandRows, last = std::min(first + kBandRows, height) - 1;
+        std::vector<float> left(std::size_t(width) * kBandRows, 1.0f); // what still shows through each pixel
+        std::vector<float> sum(std::size_t(width) * kBandRows * 3, 0.0f);
+        for (const std::uint32_t i : bands[band]) {
+            const Drawn &s = drawn[i];
+            for (int y = std::max(s.top, first); y <= std::min(s.bottom, last); ++y) {
+                // The row's part of the ellipse: a dx^2 + 2 b dy dx + c dy^2 - limit <= 0.
+                const float dy = float(y) - s.v;
+                const float half = s.b * dy;
+                const float under = half * half - s.a * (s.c * dy * dy - s.limit);
+                if (!(under >= 0))
+                    continue;
+                const float root = std::sqrt(under);
+                const int from = int(std::max(std::ceil(s.u + (-half - root) / s.a), float(s.left)));
+                const int to = int(std::min(std::floor(s.u + (-half + root) / s.a), float(s.right)));
+                const std::size_t row = std::size_t(y - first) * std::size_t(width);
+                for (int x = from; x <= to; ++x) {
+                    const std::size_t p = row + std::size_t(x);
+                    if (left[p] < float(kOpaque))
+                        continue;
+                    const float dx = float(x) - s.u;
+                    const float m = s.a * dx * dx + 2 * half * dx + s.c * dy * dy;
+                    const float alpha = std::min(s.opacity * std::exp(-0.5f * m), float(kMaxAlpha));
+                    if (alpha < float(kMinAlpha))
+                        continue;
+                    const float weight = alpha * left[p];
+                    sum[p * 3] += s.red * weight;
+                    sum[p * 3 + 1] += s.green * weight;
+                    sum[p * 3 + 2] += s.blue * weight;
+                    left[p] -= weight;
+                }
+            }
+        }
+        for (int y = first; y <= last; ++y)
+            for (int x = 0; x < width; ++x) {
+                const std::size_t p = std::size_t(y - first) * std::size_t(width) + std::size_t(x);
+                const std::size_t out = std::size_t(y) * std::size_t(width) + std::size_t(x);
+                frame.alpha[out] = std::clamp(1.0f - left[p], 0.0f, 1.0f);
+                for (std::size_t c = 0; c < 3; ++c)
+                    frame.rgb[out * 3 + c] = std::clamp(sum[p * 3 + c] + options.background[c] * left[p], 0.0f, 1.0f);
+            }
+    });
+    return frame;
+}
+
+Cloud upright(const Cloud &saved, double yawDegrees, double distance) {
+    Cloud out = saved;
+    if (!saved.whole())
+        return out;
+    // A turn about y by 180 - yaw degrees: x' = x cos t + z sin t, z' = -x sin t + z cos t.
+    const double t = (180.0 - yawDegrees) * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(t), s = std::sin(t);
+    const double hw = std::cos(t / 2), hy = std::sin(t / 2); // the same turn as a quaternion (hw, 0, hy, 0)
+    for (std::size_t i = 0; i < saved.count(); ++i) {
+        const double x = saved.xyz[i * 3], z = saved.xyz[i * 3 + 2];
+        out.xyz[i * 3] = float(c * x + s * z);
+        out.xyz[i * 3 + 2] = float(-s * x + c * z + distance);
+        const double w = saved.rotation[i * 4], qx = saved.rotation[i * 4 + 1], qy = saved.rotation[i * 4 + 2],
+                     qz = saved.rotation[i * 4 + 3];
+        out.rotation[i * 4] = float(hw * w - hy * qy);
+        out.rotation[i * 4 + 1] = float(hw * qx + hy * qz);
+        out.rotation[i * 4 + 2] = float(hw * qy + hy * w);
+        out.rotation[i * 4 + 3] = float(hw * qz - hy * qx);
+    }
+    return out;
+}
+
+} // namespace fugue::splats
