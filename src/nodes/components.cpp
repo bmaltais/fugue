@@ -1292,7 +1292,7 @@ public:
         // The references change the encode too: a model that reads them in its text encoder
         // (Qwen-Image Edit), and the guidance sets an edit makes (request.cpp at the pin).
         if (const QList<MediaHandle> references = referencesInput(context); !references.isEmpty()) {
-            const QString size = referenceSizeOf(context, ModelLibrary::Hashing::Read);
+            const QString size = referenceSizeOf(context, ModelLibrary::Hashing::RememberedOnly);
             const Result<QJsonArray> sent = refImages(references, context.workDir, size == QLatin1String(kFittedReferences));
             if (!sent)
                 return sent.errors();
@@ -1336,7 +1336,7 @@ public:
             for (const MediaHandle &image : references)
                 carried.append(image.toJson());
             descriptor.insert(QStringLiteral("references"), carried);
-            if (const QString size = referenceSizeOf(context, ModelLibrary::Hashing::Read);
+            if (const QString size = referenceSizeOf(context, ModelLibrary::Hashing::RememberedOnly);
                 size == QLatin1String(kExactReferences) || size == QLatin1String(kFittedReferences))
                 descriptor.insert(QStringLiteral("reference_size"), size);
             const QJsonObject format = editFormatOf(context);
