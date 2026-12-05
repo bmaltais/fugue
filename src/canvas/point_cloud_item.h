@@ -7,9 +7,14 @@
 // square as big as the photo's pixel it came from, depth-tested, on a black background (what the render leaves
 // blank). With `smooth`, a new camera is eased toward (the old viewer's damping, 0.15 a frame at 60 Hz).
 //
+// It also draws a Gaussian splat (spec 14.7) when `splat` is given instead of `source`: the same camera, shape and
+// easing, over black. The file is read and its Gaussians are sorted for each camera on worker threads
+// (canvas/splat_data.h); a frame drawn while a sort runs keeps the last order. The GPU's side is canvas/splat_pass.h.
+//
 // QQuickRhiItem and Qt's RHI (Qt::GuiPrivate's semi-public rhi headers): no new library. With the software scene
 // graph (no GPU, the offscreen tests) it draws nothing; the file is still read and `status` says so.
 
+#include "canvas/splat_data.h"
 #include "engine/view_camera.h"
 
 #include <QElapsedTimer>
@@ -36,6 +41,10 @@ class PointCloudView : public QQuickRhiItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged)
+    // A splat instead of a point cloud: SplatSpec's map ({file, yaw, distance, width, height, fx, fy, cx, cy}); empty: none.
+    Q_PROPERTY(QVariantMap splat READ splat WRITE setSplat NOTIFY sourceChanged)
+    // Too many large Gaussians cover the picture: the furthest are not drawn.
+    Q_PROPERTY(bool partial READ partial NOTIFY partialChanged)
     Q_PROPERTY(QVariantMap camera READ camera WRITE setCamera NOTIFY cameraChanged)
     // The frame's shape (view3d::FrameShape): {aspect, width, height}; empty is the photo's.
     Q_PROPERTY(QVariantMap shape READ shape WRITE setShape NOTIFY statusChanged)
@@ -56,6 +65,9 @@ public:
 
     QString source() const { return m_source; }
     void setSource(const QString &path);
+    QVariantMap splat() const { return m_splat; }
+    void setSplat(const QVariantMap &splat);
+    bool partial() const { return m_order && m_order->partial; }
     QVariantMap camera() const;
     void setCamera(const QVariantMap &camera);
     QVariantMap shape() const { return m_shapeMap; }
@@ -67,12 +79,17 @@ public:
     QString status() const { return m_status; }
     QString errorString() const { return m_error; }
     QVariantMap sourceCamera() const;
-    int pointCount() const { return m_points ? int(m_points->count) : 0; }
+    // Points, or Gaussians of a splat.
+    int pointCount() const { return m_points ? int(m_points->count) : m_data ? int(m_data->count()) : 0; }
 
     // What is drawn now (the eased camera), for the renderer.
     view3d::Camera shownCamera() const { return m_shown; }
-    view3d::Source shownSource() const { return m_points ? view3d::framed(m_points->source, m_shape) : view3d::Source{}; }
+    view3d::Source shownSource() const { return hasData() ? view3d::framed(photoSource(), m_shape) : view3d::Source{}; }
     std::shared_ptr<const PointVertices> points() const { return m_points; }
+    std::shared_ptr<const SplatData> splatData() const { return m_data; }
+    // The latest finished sort of splatData(). Public for tests, as is the time it took.
+    std::shared_ptr<const SplatOrder> splatOrder() const { return m_order; }
+    double sortMilliseconds() const { return m_sortMs; }
 
     // Reads a file into vertices (its `error` says why not). Public for tests.
     static std::shared_ptr<PointVertices> load(const QString &path);
@@ -83,11 +100,30 @@ signals:
     void smoothChanged();
     void pointScaleChanged();
     void statusChanged();
+    void partialChanged();
 
 protected:
     QQuickRhiItemRenderer *createRenderer() override;
+    void geometryChange(const QRectF &now, const QRectF &before) override;
+    void itemChange(ItemChange change, const ItemChangeData &data) override;
 
 private:
+    // What a sort is made for.
+    struct Seen {
+        view3d::Camera camera;
+        view3d::Source source;
+        QSize pixels;
+        bool operator==(const Seen &o) const {
+            return camera == o.camera && source.width == o.source.width && source.height == o.source.height && source.fx == o.source.fx
+                   && source.fy == o.source.fy && source.cx == o.source.cx && source.cy == o.source.cy && pixels == o.pixels;
+        }
+    };
+    bool hasData() const { return m_points || m_data; }
+    view3d::Source photoSource() const { return m_points ? m_points->source : m_data ? m_data->source : view3d::Source{}; }
+    void clear(); // forgets what is shown and what is being read
+    void redraw(); // a new frame, and for a splat a new order when what is seen changed
+    void sortSplat();
+    void drawFailed();
     void ease();
     void setStatus(const QString &status, const QString &error = {});
 
@@ -103,7 +139,13 @@ private:
     QElapsedTimer m_clock;
     QTimer m_easing;
     std::shared_ptr<const PointVertices> m_points;
-    QFutureWatcher<std::shared_ptr<PointVertices>> *m_loading = nullptr;
+    QObject *m_loading = nullptr; // the watcher of the file being read
+    QVariantMap m_splat;
+    std::shared_ptr<const SplatData> m_data;
+    std::shared_ptr<const SplatOrder> m_order;
+    Seen m_sorted;           // what m_order, or the sort that runs, is for
+    bool m_sorting = false;
+    double m_sortMs = 0;
 
     friend class PointCloudRenderer;
 };

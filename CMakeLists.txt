@@ -246,6 +246,9 @@ qt_add_shaders(fugue_core fugue_canvas_shaders PREFIX /canvas BASE src/canvas FI
 # The 3D view's points (spec 14.6, canvas/point_cloud_item.cpp), drawn with Qt's RHI under qrc:/canvas/shaders/points/.
 qt_add_shaders(fugue_core fugue_point_shaders PREFIX /canvas BASE src/canvas
   FILES src/canvas/shaders/points/points.vert src/canvas/shaders/points/points.frag)
+# Its Gaussian splats (spec 14.7, canvas/splat_pass.cpp). The vertex shader fetches texels, which GLSL has from 300 es and 330.
+qt_add_shaders(fugue_core fugue_splat_shaders PREFIX /canvas BASE src/canvas GLSL "300es,330"
+  FILES src/canvas/shaders/splats/splats.vert src/canvas/shaders/splats/splats.frag)
 # Node search (spec 12.8).
 fugue_add_qml(fugue_search_qml src/search /search)
 # The menu bar and the context menus (#50).

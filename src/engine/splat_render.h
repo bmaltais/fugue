@@ -50,6 +50,10 @@ struct Projected {
 std::optional<Projected> project(const Cloud &cloud, std::size_t i, const view3d::Pose &pose, const view3d::Intrinsics &view,
                                  double nearest, double furthest);
 
+// The pinhole render() draws with: view3d::intrinsics of `camera` and `source`, scaled to a frame of `width` x
+// `height`, pixel centres on whole numbers in both. The GPU viewport takes it for its target.
+view3d::Intrinsics frameIntrinsics(const view3d::Camera &camera, const view3d::Source &source, int width, int height);
+
 struct Frame {
     int width = 0;
     int height = 0;
