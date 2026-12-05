@@ -200,6 +200,42 @@ private slots:
         QCOMPARE(sheet(app)->property("openService").toString(), QString("fal.ai"));
     }
 
+    // The window manager's close is not a save: what was half typed is gone, also once Settings is open again.
+    void aWindowManagerCloseDiscardsAHalfTypedKey_data() {
+        QTest::addColumn<bool>("popOutAgain");
+        QTest::newRow("the sheet again") << false;
+        QTest::newRow("the window again") << true;
+    }
+    void aWindowManagerCloseDiscardsAHalfTypedKey() {
+        QFETCH(bool, popOutAgain);
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("fal"), QString());
+        const int fal = app.settings.providers().size() - 1;
+        QCOMPARE(app.settings.setProviderField(fal, "key", "good-key"), QString());
+        const auto stored = [&] { return fugue::loadProviderInstances(app.settings.providersPath()).value().at(fal).key; };
+        app.openSettingsWindow("providers");
+        QTRY_VERIFY(shown(app));
+        QQuickWindow *window = app.settingsWindow();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QVERIFY(QMetaObject::invokeMethod(window, "openServiceRow", Q_ARG(QString, "fal.ai")));
+        QQuickItem *field = nullptr;
+        QTRY_VERIFY((field = find(window, QStringLiteral("providerKey-%1").arg(fal))));
+        QQuickItem *input = field->property("input").value<QQuickItem *>();
+        input->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_X);
+        window->close(); // as the window manager does (Super+W)
+        QTRY_VERIFY(!window->isVisible());
+        if (popOutAgain) {
+            app.openSettingsWindow();
+            QTRY_VERIFY(shown(app));
+        } else {
+            openSheet(app);
+        }
+        QTest::qWait(300);
+        QCOMPARE(stored(), QString("good-key"));
+    }
+
     // Escape in a popup of either host closes the popup and not Settings. The sheet's model folder setup is the main window's, over it.
     void escapeInAPopupClosesThePopupOnly_data() {
         QTest::addColumn<bool>("inWindow");

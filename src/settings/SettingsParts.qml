@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Layouts
 import Fugue
 import "../kit"
@@ -128,6 +129,16 @@ QtObject {
         implicitWidth: 60 * App.theme.look.unit // the control column of a kit row
         implicitHeight: 8 * App.theme.look.unit
         opacity: enabled ? 1 : 0.4 // refused for now (a RunPod key while a pod runs): dimmed, as a chip, with the reason in its row
+        // A window closed by the window manager is not a save: what was half typed goes with it. (Settings' own closes commit before they
+        // close, SettingsPanel.settle. Left in the hidden window, it would be saved when the window shows again and the focus moves.)
+        readonly property var host: Window.window
+        Connections {
+            target: field.host
+            function onVisibleChanged() {
+                if (!field.host.visible)
+                    textInput.text = Qt.binding(() => field.secret ? "" : field.value)
+            }
+        }
         function commit() {
             // The text goes back to the stored value first: a change that builds the page again destroys this field, which loses the
             // focus, which commits (a second time, with the same text) from inside the first.
