@@ -32,7 +32,9 @@ Item {
     signal queryEdited(string query)
     signal categoryToggled(string key)
     signal nodeActivated(string typeId)
-    signal nodeDropped(string typeId, real sceneX, real sceneY)
+    // Where a row dragged out is now, and where it was let go; `alt`: Alt is held (no insert into a wire, #949).
+    signal nodeDragged(string typeId, real sceneX, real sceneY, bool alt)
+    signal nodeDropped(string typeId, real sceneX, real sceneY, bool alt)
     signal groupDeleted(string typeId, string name)
     signal closeRequested
 
@@ -288,6 +290,8 @@ Item {
                 enabled: !row.category
                 // The press was on the trash can: a drag from there takes nothing out.
                 property bool fromTrash: false
+                // Alt as of the pointer's last move: the centroid is reset by the time the drag ends.
+                property bool alt: false
                 onActiveChanged: {
                     if (active)
                         fromTrash = row.inTrash(centroid.pressPosition)
@@ -299,9 +303,15 @@ Item {
                     if (active)
                         ghost.text = row.modelData.label
                     else
-                        root.nodeDropped(row.modelData.key, centroid.scenePosition.x, centroid.scenePosition.y)
+                        root.nodeDropped(row.modelData.key, centroid.scenePosition.x, centroid.scenePosition.y, drag.alt)
                 }
-                onCentroidChanged: if (active && !fromTrash) ghost.follow(centroid.scenePosition)
+                onCentroidChanged: {
+                    if (!active || fromTrash)
+                        return
+                    drag.alt = (centroid.modifiers & Qt.AltModifier) !== 0
+                    ghost.follow(centroid.scenePosition)
+                    root.nodeDragged(row.modelData.key, centroid.scenePosition.x, centroid.scenePosition.y, drag.alt)
+                }
             }
             ToolTip.visible: hover.hovered && tipGate.open && !row.category && row.modelData.description !== ""
             ToolTip.delay: App.theme.look.tooltipDelay

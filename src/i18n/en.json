@@ -324,6 +324,7 @@
     "one": "install and trust %n pack",
     "other": "install and trust %n packs"
   },
+  "Insert node": "Insert node",
   "Install": "Install",
   "Install the %1 pack: Settings asks first, and the pack is not trusted until you allow it": "Install the %1 pack: Settings asks first, and the pack is not trusted until you allow it",
   "Install the pack first": "Install the pack first",

@@ -653,6 +653,19 @@ public:
     // `stub` ({node, port, output, item}: the port the tag is at, which J acts on).
     Q_INVOKABLE QVariantMap linkAt(qreal x, qreal y, qreal radius) const;
 
+    // --- insert on a wire (canvas_splice.cpp, #949) ---
+
+    // The drawn wire this node's box lies on and fits into, the nearest: {row, fromNode, fromPort, toNode, toPort, item,
+    // input, output (the node's ports it would use), segment}, or empty. A node that holds a wire of that type already,
+    // that would close a loop, or that has no fitting input and output does not fit.
+    Q_INVOKABLE QVariantMap spliceAt(const QString &node) const;
+    // The same for a node of `type` not yet added, with its top left at the point (a drag out of the node library).
+    Q_INVOKABLE QVariantMap spliceTypeAt(const QString &type, qreal x, qreal y) const;
+    // spliceAt() for the node being moved; empty unless exactly one node is.
+    QVariantMap spliceForMove() const;
+    // addNode(), and with `splice` the new node goes into the wire it lies on: one undo step.
+    Q_INVOKABLE QString addNodeOnWire(const QString &type, qreal x, qreal y, bool splice = true);
+
     // --- links ---
 
     // Why the output `fromNode.output` cannot feed the input `toNode.input`, in one
@@ -1031,7 +1044,8 @@ public:
     // Makes the document this one as one undo step named `text`, touching only what differs
     // (every edit here ends in it; a reload from outside, 11.8, can use it too). Start from
     // document(), which has the positions on screen.
-    void commit(const fugue::Document &document, const QString &text);
+    // `followRoutes` false: the caller has set layout.links for the links it changed.
+    void commit(const fugue::Document &document, const QString &text, bool followRoutes = true);
     // Rewrites the document on the canvas and every document the undo steps keep, as no step
     // of its own: for a change that names the same things another way, such as relative file
     // paths made absolute before a Save As to another folder (workflows.cpp), so an undo
@@ -1098,7 +1112,8 @@ public:
 
     Q_INVOKABLE void beginMove(const QString &node);
     Q_INVOKABLE void moveBy(qreal dx, qreal dy);
-    Q_INVOKABLE void endMove();
+    // `splice`: the one node moved goes into the wire it lies on, in the move's own undo step.
+    Q_INVOKABLE void endMove(bool splice = false);
     Q_INVOKABLE QPointF position(const QString &node) const;
     // The node's box in the world, as drawn (a collapsed one is its header); empty for none.
     Q_INVOKABLE QRectF nodeRect(const QString &node) const;
@@ -1473,6 +1488,10 @@ private:
     void autoPlace(const QSet<QString> &unplaced);
     const QJsonObject &workflowLayout() const;
     NodeRow makeRow(const QString &id) const;
+    // The input and output a node would take the link through; `placed` false for a face of a node not yet added.
+    std::optional<std::pair<QString, QString>> splicePorts(const NodeRow &node, bool placed, const LinkRow &link) const;
+    QVariantMap spliceInto(const NodeRow &node, bool placed) const;
+    bool applySplice(const QString &node, const QVariantMap &splice);
     void portsFromType(NodeRow &row, const fugue::Node &node) const;
     void refreshPorts(const QString &nodeId); // after a link change: wired flags
     void refreshLinkEnds(int linkRow);

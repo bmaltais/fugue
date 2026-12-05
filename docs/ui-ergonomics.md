@@ -119,6 +119,17 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-05 Drop a node on a wire to insert it (owner approved the behaviour, #949; the details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: no new control. The node library's row drag (`NodeLibraryPanel.qml`, `Main.qml`) and the node move (`canvas_gesture.cpp`); `canvas/canvas_splice.cpp`; the lit wire `spliceWire` in `FugueCanvas.qml`.
+- Old: a node let go on a wire lay on it, unconnected.
+- New: spec 12.4. The node's box lying on a drawn wire inserts it; the wire is lit while it would; Alt turns it off; one undo step.
+- Convention: Blender (the box against the link, one node, Alt disables, the link highlighted). Differs: a partly wired node qualifies while its sockets of the wire's type are free; a loop is refused before the drop; no auto-offset in v1 (owner).
+- Rules met: Floor (the target is the node's whole box, not the 2px wire: Fitts); Keys (Alt keeps its clone meaning at the press); Keyboard (no pointer-only command: add the node and wire its ports as before); Calm (the light only while a drop would act).
+- Look: the wire in its type's color, a gap of `canvas` and an `accent` rail each side (canvas-look 8.2). The hover casing alone was too quiet for a wire half covered by the node (medium-high).
+- Taken without the owner (each to confirm): "nearest" is to the middle of the node's box (medium); a new node's box has its top left at the pointer, where the node is added, so the wire has to be right of and below the pointer (medium-high: the light shows what a drop does); a tagged link at rest takes no drop at any zoom, also where the map draws it faintly (medium); reroute points split at the node, one under it goes, the tag stays with the target (medium); a drag out of the library reads Alt as of its last move (medium-high); a file dragged out of the model library is not inserted (high: out of the issue); a clone's undo step stays "Clone" (high).
+- Not checked by a person: the drag on a live compositor.
+
 ### 2026-12-05 A dropped wire's search: Preview selected, then Recently used, then the rest (owner, #943; details decided by the agent, medium-high, the owner's to overturn)
 
 - Owner (2026-12-05, #943): dragging an output and letting go on empty canvas lists the Preview first, so Enter attaches it, then the recently used nodes, then the rest.

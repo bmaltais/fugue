@@ -64,6 +64,19 @@ void CanvasGesture::setInsertAt(const QVariantMap &at) {
     emit insertAtChanged();
 }
 
+// Only a drag of a node itself (not of a Frame, which holds no pressed node), past the drag distance.
+void CanvasGesture::updateSplice(bool alt) {
+    const QVariantMap at = !alt && m_travelled && !m_pressedNode.isEmpty() && m_current == QLatin1String("move")
+                               ? m_canvas->spliceForMove()
+                               : QVariantMap();
+    if (m_spliceAt == at)
+        return;
+    m_spliceAt = at;
+    emit spliceAtChanged();
+}
+
+void CanvasGesture::altChanged(bool held) { updateSplice(held); }
+
 QVariantMap CanvasGesture::insertionAt(const QPointF &world) const {
     if (m_current == QLatin1String("link")) {
         // Another port's socket under the pointer wins (the "+" row is drawn over the row below the list).
@@ -258,7 +271,7 @@ void CanvasGesture::press(const QPointF &screen, const QPointF &world, int butto
         startPan();
 }
 
-void CanvasGesture::move(const QPointF &screen, const QPointF &world, qreal portTolerance) {
+void CanvasGesture::move(const QPointF &screen, const QPointF &world, qreal portTolerance, int modifiers) {
     setPointer(screen);
     m_pointerWorld = world;
     m_tolerance = portTolerance;
@@ -268,9 +281,10 @@ void CanvasGesture::move(const QPointF &screen, const QPointF &world, qreal port
         m_canvas->beginCloneMove(m_pressedNode);
         setCurrent(QStringLiteral("move"));
     }
-    if (m_current == QLatin1String("move"))
+    if (m_current == QLatin1String("move")) {
         m_canvas->moveBy(world.x() - m_pressWorld.x(), world.y() - m_pressWorld.y());
-    else if (m_current == QLatin1String("resize"))
+        updateSplice(has(modifiers, Qt::AltModifier));
+    } else if (m_current == QLatin1String("resize"))
         m_canvas->resizeBy(world.x() - m_pressWorld.x(), world.y() - m_pressWorld.y());
     else if (m_current == QLatin1String("link") || m_current == QLatin1String("reorder"))
         setInsertAt(insertionAt(world));
@@ -288,7 +302,7 @@ void CanvasGesture::release(const QPointF &screen, const QPointF &world, int but
             emit contextMenuRequested(screen);
         return;
     }
-    finish(screen, world, modifiers, portTolerance);
+    finish(screen, world, modifiers, portTolerance, true);
 }
 
 void CanvasGesture::cancel() {
@@ -296,12 +310,13 @@ void CanvasGesture::cancel() {
     finish(m_pointer, m_pointerWorld, 0, m_tolerance);
 }
 
-void CanvasGesture::finish(const QPointF &screen, const QPointF &world, int modifiers, qreal portTolerance) {
+void CanvasGesture::finish(const QPointF &screen, const QPointF &world, int modifiers, qreal portTolerance, bool released) {
     const QString kind = m_current;
     m_tolerance = portTolerance;
     const QVariantMap insert = insertionAt(world);
     setInsertAt({});
     setCurrent(QString());
+    updateSplice(false); // no gesture is left: the light goes
     if (kind == QLatin1String("pan")) {
         // A left click on empty canvas, not a drag, clears the selection.
         if (!m_travelled && !m_spaceHeld && m_navigation == QLatin1String("legacy"))
@@ -312,7 +327,8 @@ void CanvasGesture::finish(const QPointF &screen, const QPointF &world, int modi
         m_resizeCorner.clear();
         emit resizeCornerChanged();
     } else if (kind == QLatin1String("move")) {
-        m_canvas->endMove();
+        // The node as it was let go: the pointer's last move left it where it is.
+        m_canvas->endMove(released && m_travelled && !m_pressedNode.isEmpty() && !has(modifiers, Qt::AltModifier));
         if (!m_travelled && !m_pressedNode.isEmpty()) {
             if (!has(m_pressModifiers, Qt::ShiftModifier) && !has(m_pressModifiers, Qt::ControlModifier))
                 m_canvas->select({m_pressedNode}, QStringLiteral("replace"));

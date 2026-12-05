@@ -102,6 +102,10 @@ FocusScope {
     property var hoverItem: ({})
     // Where a link or a list item being dragged would go into a list (CanvasGesture::insertAt): the insertion line and its hint.
     readonly property var insertAt: model.gesture.insertAt
+    // The wire a drop would insert the node into (#949), for a node being moved (CanvasGesture::spliceAt) or one dragged
+    // out of the node library (paletteSplice, which the window sets): its row, or -1.
+    property var paletteSplice: ({})
+    readonly property int spliceRow: model.gesture.spliceAt.row ?? paletteSplice.row ?? -1
     // The resize corner the pointer is on, {node, corner} (#49, #63): any corner of an open
     // node, a square 4u wide (at least 12 screen px) inside it, unless a port is there too
     // (a port wins: a link drag from it); and the one being dragged.
@@ -597,6 +601,8 @@ FocusScope {
             event.accepted = true
             return
         }
+        if (event.key === Qt.Key_Alt) // held, a node being moved is not inserted into a wire (#949)
+            canvas.model.gesture.altChanged(true)
         if (event.key === Qt.Key_Space) {
             // A Space press alone does nothing; held, a drag pans (12.3).
             if (!event.isAutoRepeat)
@@ -605,6 +611,8 @@ FocusScope {
         }
     }
     Keys.onReleased: event => {
+        if (event.key === Qt.Key_Alt)
+            canvas.model.gesture.altChanged(false)
         if (event.key === Qt.Key_Z && canvas.peekItem) {
             if (!event.isAutoRepeat)
                 canvas.peekCompare(false)
@@ -692,7 +700,7 @@ FocusScope {
 
         function move(mouse) {
             canvas.model.gesture.move(Qt.point(mouse.x, mouse.y), canvas.toWorld(mouse.x, mouse.y),
-                                      canvas.portTolerance(mouse.x, mouse.y))
+                                      canvas.portTolerance(mouse.x, mouse.y), mouse.modifiers)
             if (canvas.gesture === "pan") {
                 world.x = canvas.panStart.x + mouse.x - canvas.pressAt.x
                 world.y = canvas.panStart.y + mouse.y - canvas.pressAt.y
@@ -1434,6 +1442,38 @@ FocusScope {
                         capStyle: ShapePath.RoundCap
                         PathSvg { path: lit.wire ? lit.wire.path : "" }
                     }
+                }
+            }
+
+            // The wire a drop would insert the node into (#949): the hover's casing with an accent rail each side, at
+            // least 2 px on screen, so it reads at any zoom and around the node that lies on it.
+            Shape {
+                id: spliceMark
+                objectName: "spliceWire"
+                readonly property var wire: canvas.spliceRow >= 0 ? wires.itemAt(canvas.spliceRow) : null
+                readonly property real line: canvas.tier === 2 ? 4 : 2.5
+                readonly property real rail: Math.max(2, 2 / world.scale)
+                visible: wire !== null
+                ShapePath {
+                    strokeWidth: spliceMark.line + 3 + 2 * spliceMark.rail
+                    strokeColor: canvas.look.accent
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    PathSvg { path: spliceMark.wire ? spliceMark.wire.path : "" }
+                }
+                ShapePath {
+                    strokeWidth: spliceMark.line + 3
+                    strokeColor: canvas.look.canvas
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    PathSvg { path: spliceMark.wire ? spliceMark.wire.path : "" }
+                }
+                ShapePath {
+                    strokeWidth: spliceMark.line
+                    strokeColor: spliceMark.wire ? canvas.portColor(spliceMark.wire.color) : "transparent"
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    PathSvg { path: spliceMark.wire ? spliceMark.wire.path : "" }
                 }
             }
 

@@ -4942,6 +4942,17 @@ Mouse:
 - Double-click on empty graph opens node search.
 - Releasing a dragged link on empty graph opens search filtered to nodes with a compatible port.
 - Shift+drag an output moves all its links. Ctrl+Alt+click on a port disconnects it.
+- **Drop a node on a wire** to insert it (#949): a node dragged out of the node library, or one node (or its Alt+drag clone)
+  dragged on the canvas, whose box lies on a drawn wire. The wire is lit while a drop would insert it. Of several wires under the
+  box, the one nearest its middle that the node fits. The node takes the wire on its first input, in node order, the wire's source
+  can feed, and gives it on from its first output the wire's target accepts (the same place of a list input). Only that wire
+  changes; the output's other wires stay, as do the node's other links. No light and a plain drop: when no input and output fit,
+  when it would make a loop, when several nodes are dragged, when an input or output of the wire's type is linked on the node
+  already, with links hidden, and for a tagged link at rest. An input the shown group's face drives is not used. Reroute points
+  before the node stay with its input and those after with the target; one under the node goes; a tag stays with the target.
+  Alt held as the node moves or is let go turns it off (Alt at the press clones: let it go and the clone can be inserted). One
+  undo step, "Insert node", which takes a moved node back where it was (a clone's step stays "Clone"). Neighbours are not
+  pushed apart.
 - Shift or Ctrl+click adds to the selection.
 
 Text fields: while one has focus, bare-letter and Shift-only keys, and Ctrl+A, C, V, X, Z, Y,
@@ -7537,6 +7548,7 @@ Building M2 made these further choices.
 | Shift or Ctrl+click on a node already selected, with no drag, takes it out of the selection (litegraph's toggle); dragging it still moves the selection | 12.4 | medium-high |
 | Bypass, mute and collapse on a mixed selection: every node takes the state, unless all have it already, and then all lose it. That is ComfyUI's rule for bypass and mute; its collapse flips each node, which leaves a mixed selection mixed, so collapse follows the other two here | 12.4 | medium-high |
 | Delete removes the nodes, every link into or out of them, and their layout: entries, reroute points into them and their places in Frames | 12.4, 4.5 | high |
+| Drop on a wire (#949, owner approved 2026-12-05). Blender (`node_relationships.cc`): the node's box against the link, one unconnected node, Alt disables, the link is highlighted, optional auto-offset. ComfyUI_frontend (b597477) has no drop-on-link insertion. We follow Blender and add: a partly wired node qualifies while its sockets of the wire's type are free, and a loop is refused before the drop. Auto-offset is left out of v1 | 12.4 | high |
 | Shift+drag from an output lets go on another output that can feed every one of its inputs to move them all, and anywhere else to leave them be. Ctrl+Alt+click on an input removes its links (every list item), on an output every link out of it | 12.4 | medium |
 | Zoom keys step 1.1 at the canvas's center (ComfyUI). Fit (`.`, Home) frames the selection, or every node when none is selected, in three quarters of the canvas, within the zoom range; the run toolbar's box (and the 2u around it) is not part of the canvas for it, so no node ends under the bar. A workflow put in with no saved `view` (opened, a template, a tab switched to) is fitted this way once, before anything is drawn (#162) | 12.4 | medium-high |
 | A bypassed node is tinted magenta (body, header and a dashed edge from the palette's magenta, the share stepped down until the text reads at 4.5:1) with a dashed pass-through line in the type color; a muted one fades to 40% with no tint, its outgoing wires too ([canvas-look.md](canvas-look.md) 9). ComfyUI's litegraph draws bypass as magenta `#FF00FF` at alpha 0.2 and mute as alpha 0.4 (read in LGraphCanvas.getNodeModeAlpha); we keep the magenta and the faded mute, but tint rather than fade so the text stays readable | 3.5, 12.6 | high for ComfyUI's look, medium-high for ours |

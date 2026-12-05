@@ -656,7 +656,7 @@ void pruneHostPins(Document &document) {
 }
 } // namespace
 
-void CanvasModel::commit(const Document &document, const QString &text) {
+void CanvasModel::commit(const Document &document, const QString &text, bool followRoutes) {
     beginEdit();
     QStringList order;
     for (const NodeRow &row : m_rows)
@@ -664,7 +664,8 @@ void CanvasModel::commit(const Document &document, const QString &text) {
     Document made = document;
     dropEmptyRows(made);
     pruneHostPins(made);
-    followReroutes(m_document, made);
+    if (followRoutes)
+        followReroutes(m_document, made);
     restore({m_scope.isEmpty() ? made : merged(made), order}, false);
     endEdit(text);
 }

@@ -1002,10 +1002,18 @@ ApplicationWindow {
                     done ? "" : (packs && packs.failure !== "" ? packs.failure
                                  : qsTr("%1 could not be deleted from the library.").arg(name)))
             }
-            // A click adds the node in the middle of the view; a drop, where it was let go.
+            // A click adds the node in the middle of the view; a drop, where it was let go, and into the wire it lies on
+            // there unless Alt is held (#949); the wire is lit while the drag is over it.
             // With the Graph not on screen (an area, No app yet), a click brings it first; a drop there does nothing.
             onNodeActivated: typeId => win.atGraphCentre(p => App.canvasModel.addNode(typeId, p.x, p.y))
-            onNodeDropped: (typeId, sceneX, sceneY) => win.atGraphPoint(sceneX, sceneY, p => App.canvasModel.addNode(typeId, p.x, p.y))
+            onNodeDragged: (typeId, sceneX, sceneY, alt) => {
+                const p = alt ? null : win.graphPoint(sceneX, sceneY)
+                fugueCanvas.paletteSplice = p ? App.canvasModel.spliceTypeAt(typeId, p.x, p.y) : ({})
+            }
+            onNodeDropped: (typeId, sceneX, sceneY, alt) => {
+                fugueCanvas.paletteSplice = ({})
+                win.atGraphPoint(sceneX, sceneY, p => App.canvasModel.addNodeOnWire(typeId, p.x, p.y, !alt))
+            }
         }
     }
     // Where a panel's row lands: the middle of the view, the Graph brought on screen when it is not...
