@@ -124,8 +124,8 @@ private slots:
         nodes::addBuiltinKernels(m_kernels);
         modelFile("vggt_fp16.onnx_data", kWeightsHash);
     }
-    // Each test starts with no kept cloud: the test's HOME stays between runs of the binary (build/test-home), so a cloud kept
-    // by the last run made a second run's first reconstruct a cache hit.
+    // Each test starts with no kept cloud: the functions share the process's HOME, and a cloud kept by one would make the
+    // next one's first reconstruct a cache hit.
     void init() { QDir(cacheDir() + "/points").removeRecursively(); }
 
     // Its face is its viewport (spec 14.6), so the default picture mode shows it though the node is a transform: hidden,

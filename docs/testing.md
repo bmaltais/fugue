@@ -29,6 +29,10 @@ minutes for `engine/registry.h`). For a static build, like the package's, run `F
 in a fresh `build/` (the choice is cached in the folder). A test that calls a library a library only links
 privately (libarchive, zlib, Vulkan) must link it itself, as `test_paint_file` does.
 
+Under ctest each test has a HOME and config folder of its own in `build/test-home/` and `build/test-config/`, emptied
+when the test starts (`tests/test_environment.cpp`), so nothing an earlier run left changes a result. After a run they
+hold that run's files. Functions in one process still share them.
+
 A test never opens a window on the desktop: every test binary, run by ctest or by hand (`build/test_x`, a grab
 run with a shots folder), takes the offscreen platform and has no display to reach (`tests/test_environment.cpp`).
 Set `FUGUE_TEST_ON_SCREEN=1` only to watch a test on purpose. The same file switches off the FFmpeg backend's GPU

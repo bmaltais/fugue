@@ -2867,6 +2867,13 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - **M with a Compare Images node selected** (high, taken without the owner): the compare context is specialised on purpose (#62, #228: M steps the modes in the Graph's compare and in the Canvas view's, `\` flips, so one key does one thing in every compare), and a more specific context wins a key by design (the jump key's entry above says the same). Moving compare's key would break that one-key-per-meaning rule in two surfaces to give one panel a second way in; the model library has its menu row (Window > Model library) and its rail button. The shadow is now recorded: `noGraphKeyTakesAWindowKey` (tests/canvas/test_new_canvas_window.cpp) covers the compare context and lists M as the one known clash with its reason, so a new clash fails and a removed one is noticed.
 - Rules met: Keys (above), Destructive (no cut handle where a click could cut a link by surprise), Keyboard (the tags are reached by J from the selected node's list, and are named and pressable for assistive tools), Right to left (unchanged).
 
+### 2026-12-05 No cut handle where a tag was just clicked (the agent decided; to confirm)
+
+- Control: `src/canvas/FugueCanvas.qml` (`tagPressedAt`, the cut handle).
+- Old: a click on a short link's tag selected the link, its wire was drawn, and the cut handle appeared under the pointer; a second click removed the link.
+- New: no handle within its own width of the clicked spot until the pointer has moved that far from it (canvas-look 8.4) (medium-high: it keeps hover and the handle as they are everywhere else; a timeout would still cut on a late second click).
+- Rules met: Destructive (no cut handle where a click could cut a link by surprise).
+
 ### 2026-12-05 A Frame's switch, on its title and in control panels (#944; owner-approved design, the details decided by the agent)
 
 - Control: `src/canvas/FrameSwitch.qml` (the kit's `KitToggle`, which gains `mixed`), on the Frame's title (`FugueCanvas.qml`) and in a control panel (`ControlPanelItem.qml`); `frame.switch` in the Frame's menu and the Node menu; Add to panel in the Frame's menu.

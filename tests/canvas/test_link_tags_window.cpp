@@ -288,8 +288,20 @@ private slots:
         QTest::mouseClick(app().window, Qt::LeftButton, {}, app().screen(middle.x(), middle.y()));
         QVERIFY(app().model.linkRowInto("b", "prompt") >= 0); // the link is still there
         QCOMPARE(app().model.linkSelectionRows().size(), 1); // selected, as a click on a tag does
-        // A source's tag stands for several links: no handle there either (the handle would cut one of them).
+        // The selected link is a wire now, under the pointer: still no handle there, so a second click does not cut it. The 1 px move
+        // looks again at what is under the pointer (a frame does too, at no set time).
+        QTRY_COMPARE(count(marks()), 0);
+        const QPoint again = app().screen(middle.x(), middle.y()) + QPoint(1, 0);
+        QTest::mouseMove(app().window, again);
+        QTRY_VERIFY(app().canvas->property("hoverLink").toMap().contains("row"));
+        QVERIFY(app().canvas->property("hoverLink").toMap().value("mark").toString().isEmpty());
         QVERIFY(!handle->isVisible());
+        QTest::mouseClick(app().window, Qt::LeftButton, {}, again);
+        QVERIFY(app().model.linkRowInto("b", "prompt") >= 0);
+        // Away and back: it is a wire like any other.
+        QTest::mouseMove(app().window, again + QPoint(0, -40));
+        QTest::mouseMove(app().window, again);
+        QTRY_VERIFY(handle->isVisible());
     }
 
     void escapeLetsGoOfTheSelectedLinksAndLeavesTheNodesAlone() {
