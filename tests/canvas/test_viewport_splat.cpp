@@ -14,6 +14,7 @@
 
 #include "canvas/point_cloud_item.h"
 #include "canvas/view_orbit.h"
+#include "engine/points_file.h"
 #include "splat_scene.h"
 
 using namespace fugue;
@@ -57,6 +58,7 @@ private slots:
         const auto data = loadSplat(spec);
         QVERIFY2(data->error.isEmpty(), qPrintable(data->error));
         QCOMPARE(data->count(), std::size_t(300));
+        QCOMPARE(data->texels.size(), std::size_t(kSplatRow) * 4 * kSplatTexels); // a whole row of the texture
         std::string error;
         const splats::Cloud cloud = splats::upright(splats::read(spec.file.toStdString(), &error), spec.yaw, spec.source.pivot);
         const view3d::Camera camera = moved();
@@ -187,6 +189,56 @@ private slots:
         item.setSplat(specMap(path));
         QVERIFY(item.source().isEmpty());
         QTRY_COMPARE(item.status(), QStringLiteral("ready"));
+    }
+
+    void theLastOneStaysWhileTheNextIsRead() {
+        QTemporaryDir dir;
+        const auto cloud = [&](const char *name, int count) {
+            points::Cloud out;
+            out.source = {64, 48, 50, 50, 31.5, 23.5, 4};
+            out.xyz.assign(std::size_t(count) * 3, 4.0f);
+            out.rgb.assign(std::size_t(count) * 3, 200);
+            const QString path = dir.filePath(name);
+            points::write(path.toStdString(), out, nullptr);
+            return path;
+        };
+        PointCloudView item;
+        item.setSmooth(false);
+        item.setSource(cloud("a.ply", 10));
+        QTRY_COMPARE(item.status(), QStringLiteral("ready"));
+        item.setSource(cloud("b.ply", 20));
+        QCOMPARE(item.status(), QStringLiteral("loading"));
+        QCOMPARE(item.pointCount(), 10); // still drawn, in the same frame
+        QCOMPARE(item.sourceCamera().value("width").toInt(), 64);
+        QTRY_COMPARE(item.status(), QStringLiteral("ready"));
+        QCOMPARE(item.pointCount(), 20);
+
+        item.setSplat(specMap(written(dir, splat_scene::make(100), "a-splat.ply")));
+        QTRY_COMPARE(item.status(), QStringLiteral("ready"));
+        item.setSplat(specMap(written(dir, splat_scene::make(200), "b-splat.ply")));
+        QCOMPARE(item.pointCount(), 100);
+        QVERIFY(item.splatOrder());
+        QTRY_COMPARE(item.status(), QStringLiteral("ready"));
+        QCOMPARE(item.pointCount(), 200);
+    }
+
+    void aGpuThatCannotDrawStaysSaid() {
+        QTemporaryDir dir;
+        const QString path = written(dir, splat_scene::make(100));
+        PointCloudView item;
+        item.setSmooth(false);
+        item.setSplat(specMap(path));
+        QTRY_COMPARE(item.status(), QStringLiteral("ready"));
+        item.drawFailed(item.splatData().get());
+        QCOMPARE(item.status(), QStringLiteral("error"));
+        const auto before = item.splatOrder();
+        view3d::Camera behind;
+        behind.azimuth = 180;
+        item.setCamera(cameraMap(behind));
+        QTRY_VERIFY(item.splatOrder() != before);
+        QCOMPARE(item.status(), QStringLiteral("error"));
+        item.setSplat(specMap(written(dir, splat_scene::make(50), "next.ply")));
+        QTRY_COMPARE(item.status(), QStringLiteral("ready")); // another splat is tried again
     }
 };
 

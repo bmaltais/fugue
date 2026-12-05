@@ -12,7 +12,6 @@ namespace fugue {
 
 namespace {
 
-constexpr int kRow = 1024; // Gaussians a row of the texture (the shader's)
 constexpr int kUniformBytes = 2 * 64 + 4 * 16;
 
 QShader shader(const QString &name) {
@@ -59,20 +58,20 @@ bool SplatPass::prepare(QRhi *rhi, QRhiRenderTarget *target, QRhiResourceUpdateB
         m_indices.reset();
         m_uploadedOrder.reset();
         m_uploadedData = m_data;
-        const int rows = int((count + kRow - 1) / kRow);
-        if (rows > rhi->resourceLimit(QRhi::TextureSizeMax))
+        constexpr int kWidth = kSplatRow * kSplatTexels;
+        const int rows = int((count + kSplatRow - 1) / kSplatRow), most = rhi->resourceLimit(QRhi::TextureSizeMax);
+        if (kWidth > most || rows > most)
             return false;
-        m_texture.reset(rhi->newTexture(QRhiTexture::RGBA32F, QSize(kRow * kSplatTexels, rows)));
+        m_texture.reset(rhi->newTexture(QRhiTexture::RGBA32F, QSize(kWidth, rows)));
         m_indices.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::VertexBuffer, quint32(count * sizeof(float))));
         if (!m_texture->create() || !m_indices->create()) {
             m_texture.reset();
             m_indices.reset();
             return false;
         }
-        // Whole rows; the last one is padded.
-        const std::size_t rowFloats = std::size_t(kRow) * kSplatTexels * 4;
-        QByteArray bytes(qsizetype(std::size_t(rows) * rowFloats * sizeof(float)), '\0');
-        std::memcpy(bytes.data(), m_data->texels.data(), m_data->texels.size() * sizeof(float));
+        // Whole rows already (SplatData): not copied here. m_uploadedData holds them while the batch reads them.
+        const QByteArray bytes = QByteArray::fromRawData(reinterpret_cast<const char *>(m_data->texels.data()),
+                                                         qsizetype(m_data->texels.size() * sizeof(float)));
         updates->uploadTexture(m_texture.get(), QRhiTextureUploadDescription({0, 0, QRhiTextureSubresourceUploadDescription(bytes)}));
     }
     if (!m_texture || !m_indices)

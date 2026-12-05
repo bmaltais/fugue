@@ -4,6 +4,7 @@
 #include "canvas/view_orbit.h"
 #include "engine/points_file.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QMatrix4x4>
 #include <QPointer>
@@ -66,6 +67,7 @@ public:
             m_vertices.reset();
             m_uploaded.reset();
             m_splats.reset();
+            m_reported.reset();
             m_rhi = rhi();
         }
         // A splat is blended in half floats, a point cloud drawn in bytes: a pipeline is of one of them.
@@ -110,7 +112,11 @@ public:
         m_points = view->points();
         m_source = view->shownSource();
         m_view = view;
-        m_splats.set(view->splatData(), view->splatOrder(), m_camera, m_source);
+        // A splat that is read but not sorted yet leaves the last one on screen.
+        if (!view->splatData() || view->splatOrder()) {
+            m_given = view->splatData();
+            m_splats.set(m_given, view->splatOrder(), m_camera, m_source);
+        }
         m_splatted = view->splatData() != nullptr;
     }
 
@@ -141,8 +147,13 @@ public:
             updates->updateDynamicBuffer(m_uniforms.get(), 0, 64, mvp.constData());
             updates->updateDynamicBuffer(m_uniforms.get(), 64, 8, size);
         }
-        if (m_splatted && pixels.width() > 0 && !m_splats.prepare(m_rhi, renderTarget(), updates) && m_view)
-            QMetaObject::invokeMethod(m_view.data(), [view = m_view] { if (view) view->drawFailed(); }, Qt::QueuedConnection);
+        if (m_splatted && pixels.width() > 0 && !m_splats.prepare(m_rhi, renderTarget(), updates) && m_reported != m_given) {
+            m_reported = m_given;
+            // This is the render thread: the item may be going away on its own, so it is only looked at over there.
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(), [view = m_view, data = m_given] { if (view) view->drawFailed(data.get()); },
+                Qt::QueuedConnection);
+        }
         // Black is what the render leaves where the cloud has nothing.
         cb->beginPass(renderTarget(), Qt::black, {1.0f, 0}, updates);
         if (drawing) {
@@ -170,7 +181,8 @@ private:
     qreal m_scale = 1;
     SplatPass m_splats;
     bool m_splatted = false;
-    QPointer<PointCloudView> m_view;
+    QPointer<PointCloudView> m_view; // written in synchronize(), only copied on the render thread
+    std::shared_ptr<const SplatData> m_given, m_reported; // what m_splats has, and what could not be drawn
     QRhiTexture::Format m_format = QRhiTexture::UnknownFormat;
 };
 
@@ -212,17 +224,20 @@ std::shared_ptr<PointVertices> PointCloudView::load(const QString &path) {
     return out;
 }
 
-void PointCloudView::clear() {
-    if (m_loading) {
-        m_loading->disconnect(this);
-        m_loading->deleteLater(); // its read finishes on its own; the result goes nowhere
-        m_loading = nullptr;
-    }
+void PointCloudView::cancelRead() {
+    if (!m_loading)
+        return;
+    m_loading->disconnect(this);
+    m_loading->deleteLater(); // its read finishes on its own; the result goes nowhere
+    m_loading = nullptr;
+}
+
+void PointCloudView::takeSplat(std::shared_ptr<const SplatData> data) {
     const bool was = partial();
-    m_points.reset();
-    m_data.reset();
+    m_data = std::move(data);
     m_order.reset();
     m_sorted = {};
+    m_cannotDraw = false;
     if (was)
         emit partialChanged();
 }
@@ -236,13 +251,16 @@ void PointCloudView::setSource(const QString &path) {
     emit sourceChanged();
     if (!m_splat.isEmpty())
         return; // the splat is what shows
-    clear();
+    cancelRead();
+    takeSplat({});
     setColorBufferFormat(TextureFormat::RGBA8);
     if (path.isEmpty()) {
+        m_points.reset();
         setStatus(QStringLiteral("none"));
         update();
         return;
     }
+    // The cloud shown stays until the new one is read.
     setStatus(QStringLiteral("loading"));
     using Result = std::shared_ptr<PointVertices>;
     m_loading = inBackground<Result>(this, [path] { return load(path); }, [this](QObject *watcher, const Result &result) {
@@ -250,6 +268,7 @@ void PointCloudView::setSource(const QString &path) {
             return;
         m_loading = nullptr;
         if (!result || !result->error.isEmpty()) {
+            m_points.reset();
             setStatus(QStringLiteral("error"), result ? result->error : tr("The point cloud could not be read."));
         } else {
             m_points = result;
@@ -269,13 +288,16 @@ void PointCloudView::setSplat(const QVariantMap &splat) {
     emit sourceChanged();
     if (splat.isEmpty() && !m_source.isEmpty())
         return; // a point cloud shows
-    clear();
+    cancelRead();
+    m_points.reset();
     setColorBufferFormat(splat.isEmpty() ? TextureFormat::RGBA8 : TextureFormat::RGBA16F);
     if (splat.isEmpty()) {
+        takeSplat({});
         setStatus(QStringLiteral("none"));
         update();
         return;
     }
+    // The splat shown stays until the new one is read and sorted.
     setStatus(QStringLiteral("loading"));
     using Result = std::shared_ptr<SplatData>;
     m_loading = inBackground<Result>(this, [spec] { return loadSplat(spec); }, [this](QObject *watcher, const Result &result) {
@@ -283,9 +305,10 @@ void PointCloudView::setSplat(const QVariantMap &splat) {
             return;
         m_loading = nullptr;
         if (!result || !result->error.isEmpty()) {
+            takeSplat({});
             setStatus(QStringLiteral("error"), result ? result->error : tr("The splat could not be read."));
         } else {
-            m_data = result;
+            takeSplat(result);
             m_shown = m_camera;
             emit statusChanged(); // sourceCamera: the frame is known, and with it the item's size
             redraw();             // "ready" once its first order is made
@@ -328,7 +351,7 @@ void PointCloudView::sortSplat() {
         [this, data](QObject *, const Result &result) {
             m_sorting = false;
             if (data == m_data && !result.first) {
-                clear();
+                takeSplat({});
                 setStatus(QStringLiteral("error"), tr("Not enough memory to show the splat."));
                 update();
             } else if (data == m_data) {
@@ -337,15 +360,19 @@ void PointCloudView::sortSplat() {
                 m_sortMs = result.second;
                 if (was != partial())
                     emit partialChanged();
-                setStatus(QStringLiteral("ready"));
+                if (!m_loading && !m_cannotDraw) // else another is being read, or this GPU has said no
+                    setStatus(QStringLiteral("ready"));
                 update();
             }
             sortSplat();
         });
 }
 
-void PointCloudView::drawFailed() {
-    if (m_data)
+void PointCloudView::drawFailed(const SplatData *data) {
+    if (!data || data != m_data.get())
+        return;
+    m_cannotDraw = true; // a later order does not make it "ready" again
+    if (!m_loading)
         setStatus(QStringLiteral("error"), tr("This GPU cannot draw the splat."));
 }
 

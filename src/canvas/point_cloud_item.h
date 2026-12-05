@@ -90,6 +90,8 @@ public:
     // The latest finished sort of splatData(). Public for tests, as is the time it took.
     std::shared_ptr<const SplatOrder> splatOrder() const { return m_order; }
     double sortMilliseconds() const { return m_sortMs; }
+    // The renderer's word that this GPU cannot draw `data` (queued to the item's thread).
+    void drawFailed(const SplatData *data);
 
     // Reads a file into vertices (its `error` says why not). Public for tests.
     static std::shared_ptr<PointVertices> load(const QString &path);
@@ -120,10 +122,10 @@ private:
     };
     bool hasData() const { return m_points || m_data; }
     view3d::Source photoSource() const { return m_points ? m_points->source : m_data ? m_data->source : view3d::Source{}; }
-    void clear(); // forgets what is shown and what is being read
+    void cancelRead();
+    void takeSplat(std::shared_ptr<const SplatData> data); // the splat shown from now on (none: null), unsorted
     void redraw(); // a new frame, and for a splat a new order when what is seen changed
     void sortSplat();
-    void drawFailed();
     void ease();
     void setStatus(const QString &status, const QString &error = {});
 
@@ -145,6 +147,7 @@ private:
     std::shared_ptr<const SplatOrder> m_order;
     Seen m_sorted;           // what m_order, or the sort that runs, is for
     bool m_sorting = false;
+    bool m_cannotDraw = false;
     double m_sortMs = 0;
 
     friend class PointCloudRenderer;

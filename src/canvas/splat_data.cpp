@@ -48,7 +48,9 @@ namespace {
 void fill(SplatData &out, const splats::Cloud &cloud) {
     const std::size_t count = cloud.count();
     const double largest = kLargestScale * out.source.pivot;
-    out.texels.reserve(count * 4 * kSplatTexels);
+    constexpr std::size_t kRowFloats = std::size_t(kSplatRow) * 4 * kSplatTexels;
+    const auto rows = [](std::size_t n) { return (n + kSplatRow - 1) / kSplatRow; };
+    out.texels.reserve(rows(count) * kRowFloats); // at once: no second copy of it is ever made
     out.reach.reserve(count * 2);
     for (std::size_t i = 0; i < count; ++i) {
         const float *at = &cloud.xyz[i * 3], *q = &cloud.rotation[i * 4];
@@ -71,6 +73,7 @@ void fill(SplatData &out, const splats::Cloud &cloud) {
         std::sort(s.begin(), s.end());
         out.reach.insert(out.reach.end(), {s[2], s[1]});
     }
+    out.texels.resize(rows(out.count()) * kRowFloats, 0.0f);
 }
 
 } // namespace

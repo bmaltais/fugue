@@ -22,6 +22,7 @@ constexpr std::uint64_t kMaxViewSplats = 4ull * 1024 * 1024;
 // it the furthest are left out, so no file stalls the GPU (the processor render refuses such a file, kWorkPerPixel).
 constexpr int kViewWorkPerPixel = 1024;
 constexpr int kSplatTexels = 4; // RGBA32F texels a Gaussian
+constexpr int kSplatRow = 1024; // Gaussians a row of the texture (the shader's)
 
 // What a viewport shows a splat from, as plain numbers (QML's map): `file`, the PLY; `yaw` (degrees) and `distance`,
 // which splats::upright takes to turn the saved frame into the view's world (distance, > 0, is also the orbit's pivot);
@@ -39,7 +40,8 @@ SplatSpec splatSpec(const QVariantMap &map);
 struct SplatData {
     view3d::Source source;
     // 4 * kSplatTexels floats a Gaussian: centre and opacity; then for each of its three axes the axis times its
-    // standard deviation, with one of red, green and blue (0..1). A Gaussian that can never be seen is left out.
+    // standard deviation, with one of red, green and blue (0..1). A Gaussian that can never be seen is left out. Zeros
+    // fill the last row of the texture, so it is uploaded as it is.
     std::vector<float> texels;
     std::vector<float> reach; // 2 a Gaussian: its two largest deviations, for the work estimate
     QString error;            // why it cannot be shown; empty when it can
