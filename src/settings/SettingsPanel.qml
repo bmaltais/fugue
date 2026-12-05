@@ -369,7 +369,7 @@ Item {
                         key: "run_on"
                         origin: panel.model.origins["run_on"] ?? ""
                         onUseDefaultRequested: panel.apply(panel.model.useDefault("run_on"))
-                        note: (panel.model.runOnMissing !== "" ? qsTr("\u201c%1\u201d is not set up here: Automatic is used. ").arg(panel.model.runOnMissing) : "")
+                        note: (panel.model.runOnMissing !== "" ? qsTr("\u201c%1\u201d is not set up here: Automatic is used.").arg(panel.model.runOnMissing) + " " : "")
                               + qsTr("Where AI nodes run on this computer, for every workflow left on Automatic. A workflow's own choice and a node's own setting still win. It is never saved into a workflow.")
                         Choices {
                             Layout.fillWidth: true

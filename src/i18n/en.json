@@ -3621,5 +3621,16 @@
   "Rename Section": "Rename Section",
   "Delete Section": "Delete Section",
   "Add to Panel": "Add to Panel",
-  "Remove from Panel": "Remove from Panel"
+  "Remove from Panel": "Remove from Panel",
+  "%1 (disabled)": "%1 (disabled)",
+  "%1 (not set up)": "%1 (not set up)",
+  "%1 (the action's choice)": "%1 (the action's choice)",
+  "%1 (your default)": "%1 (your default)",
+  "Always use on this computer": "Always use on this computer",
+  "Run AI nodes on": "Run AI nodes on",
+  "Sets Settings > General > Run AI nodes on. This workflow goes back to Automatic and follows it; nodes set to run elsewhere stay.": "Sets Settings > General > Run AI nodes on. This workflow goes back to Automatic and follows it; nodes set to run elsewhere stay.",
+  "This is this computer's default.": "This is this computer's default.",
+  "Where AI nodes run on this computer, for every workflow left on Automatic. A workflow's own choice and a node's own setting still win. It is never saved into a workflow.": "Where AI nodes run on this computer, for every workflow left on Automatic. A workflow's own choice and a node's own setting still win. It is never saved into a workflow.",
+  "Your default place, “%1”, is not set up here: Automatic is used.": "Your default place, “%1”, is not set up here: Automatic is used.",
+  "“%1” is not set up here: Automatic is used.": "“%1” is not set up here: Automatic is used."
 }
