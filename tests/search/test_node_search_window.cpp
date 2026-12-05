@@ -304,6 +304,44 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // #948: opened low in a small window, the popup grows while it fades in and is moved up to keep its footer inside.
+    void searchOpenedLowStaysInsideTheWindow_data() {
+        QTest::addColumn<bool>("dropped");
+        QTest::newRow("plain") << false;
+        QTest::newRow("dropped wire") << true;
+    }
+    void searchOpenedLowStaysInsideTheWindow() {
+        QFETCH(bool, dropped);
+        App app;
+        QVERIFY(app.open());
+        app.window->resize(900, 600);
+        QTRY_COMPARE(app.window->contentItem()->height(), 600.0);
+        const QPoint low(app.window->width() / 2, app.window->height() - 60);
+        if (dropped)
+            app.dragLink(app.screen(260, 144), low);
+        else
+            QTest::mouseDClick(app.window, Qt::LeftButton, {}, low);
+        QTRY_VERIFY(app.popupOpen());
+        QTest::qWait(200);
+        QCOMPARE(app.currentResult(), 0); // the popup came up under the pointer, which rests
+        auto *popup = app.part("nodeSearch");
+        const qreal y = popup->property("y").toReal(), height = popup->property("height").toReal();
+        QVERIFY2(y >= 0 && y + height <= app.window->height(),
+                 qPrintable(QString("y %1 + height %2 in %3").arg(y).arg(height).arg(app.window->height())));
+        if (const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR"); !shots.isEmpty()) {
+            QTest::qWait(200);
+            QDir().mkpath(shots);
+            QVERIFY(test_support::grab(app.window).save(shots + "/low-" + (dropped ? "dropped" : "plain") + ".png"));
+        }
+        // A pointer that moves takes the row it is on.
+        auto *list = qobject_cast<QQuickItem *>(app.part("searchResults"));
+        const QPoint over = list->mapToScene(QPointF(list->width() / 2, list->height() / 2)).toPoint();
+        QTest::mouseMove(app.window, over);
+        QTest::mouseMove(app.window, over + QPoint(4, 0));
+        QTRY_VERIFY(app.currentResult() > 0);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // FUGUE_SHOT_DIR=<folder>: a dropped image output's results, dark and light, for a person to look at.
     void savesThePicturesOfADroppedLink() {
         const QString shots = qEnvironmentVariable("FUGUE_SHOT_DIR");

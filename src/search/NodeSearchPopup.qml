@@ -57,8 +57,12 @@ Popup {
     transformOrigin: rightToLeft ? Popup.TopRight : Popup.TopLeft
 
     // The search's state is the model's; the popup follows it.
-    onAboutToShow: place()
-    onHeightChanged: if (opened) place()
+    // The height arrives during the fade in (#948), so `visible`, not `opened`; a closing popup stays put.
+    onAboutToShow: {
+        pointerAt = null
+        place()
+    }
+    onHeightChanged: if (visible && search.active) place()
     onOpened: {
         field.forceActiveFocus()
         list.currentIndex = 0
@@ -82,6 +86,15 @@ Popup {
     }
 
     background: PopupSurface { look: root.look }
+
+    // Where the pointer was last seen on a row: only a moved pointer takes the choice, not a row
+    // that appears, grows or moves under a resting one (#943).
+    property var pointerAt: null
+    function hover(row, at) {
+        if (pointerAt !== null && (at.x !== pointerAt.x || at.y !== pointerAt.y))
+            list.currentIndex = row
+        pointerAt = Qt.point(at.x, at.y)
+    }
 
     function accept(row) {
         if (row >= 0)
@@ -320,7 +333,7 @@ Popup {
                     height: 11 * root.u
 
                     TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: root.accept(row.index) }
-                    HoverHandler { onHoveredChanged: if (hovered) list.currentIndex = row.index }
+                    HoverHandler { onPointChanged: if (hovered) root.hover(row.index, point.scenePosition) }
 
                     // A tile with the node's kind: its first output's mark on that color at 16%.
                     readonly property var kind: outputs.length > 0 ? outputs[0] : inputs.length > 0 ? inputs[0] : null
