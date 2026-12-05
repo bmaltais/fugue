@@ -886,16 +886,22 @@ private slots:
         const auto asked = [&machine] { return machine.server.requestsTo("POST", "/v1/chat/completions").size(); };
 
         QCOMPARE(machine.fugue(run), 0);
-        QVERIFY(copySkillHere(machine.file(""), "h3-image-new-picture").isEmpty());
+        const Result<QString> copy = copySkillHere(machine.file(""), "h3-image-new-picture");
+        QVERIFY(copy.ok());
+        QCOMPARE(*copy, QString("h3-image-new-picture-2"));
+        // The node points at the copy, as Copy to this workflow does.
+        const QJsonObject mine{{"write", node(kSkill, {{"skill", *copy}, {"description", "fox"}})},
+                               {"preview", nodes.value("preview")}};
+        writeFile(machine.file("flow.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", mine}}}}));
         QCOMPARE(machine.fugue(run), 0);
         QCOMPARE(asked(), 1);
-        writeFile(machine.file("skills/h3-image-new-picture/SKILL.md"), "---\nname: n\ndescription: d\n---\nShorter.");
+        writeFile(machine.file("skills/h3-image-new-picture-2/SKILL.md"), "---\nname: n\ndescription: d\n---\nShorter.");
         QCOMPARE(machine.fugue(run), 0);
         QCOMPARE(asked(), 2);
     }
 
-    // A workflow and its folder may be a stranger's: `skill` names a folder of its own skills and nothing else, so a
-    // person's other skills are never sent, whether a path or a link points at them.
+    // A workflow and its folder may be a stranger's: `skill` is the name of a skill (its own, the person's or a built-in
+    // one) and never a path, so no other folder of the person's is sent, whether a path or a link points at it.
     void aRunReadsNoSkillOutsideTheWorkflowsFolder() {
         FakeMachine machine("never");
         const QString secret = writeSkill(machine.home("/private/skills"), "secret", "TOPSECRET");

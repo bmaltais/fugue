@@ -29,6 +29,7 @@
 #include "engine/paths.h"
 #include "engine/registry.h"
 #include "engine/share_package.h"
+#include "engine/skills.h"
 #include "menu/menu_commands.h"
 #include "nodes/builtin.h"
 #include "run/run_service.h"
@@ -187,14 +188,14 @@ private slots:
     void aPackageCarriesOnlyTheSkillsItsNodesName() {
         QTemporaryDir dir;
         const auto skill = [&dir](const QString &at) {
-            writeFile(dir.filePath(at + "/SKILL.md"), "---\nname: s\ndescription: d\n---\n");
+            writeFile(QDir(dir.path()).absoluteFilePath(at + "/SKILL.md"), "---\nname: s\ndescription: d\n---\n");
         };
         skill("flow/skills/edit");
         skill("flow/skills/private");
         skill("other/skills/outside");
         writeFile(dir.filePath("flow/skills/edit/scripts/run.sh"), "echo");
         QVERIFY(QFile::link(dir.filePath("other/skills/outside"), dir.filePath("flow/skills/linked")));
-        const auto exported = [this, &dir](const QString &named, QStringList *included, Errors *errors) {
+        const auto exported = [this, &dir](const QString &named, QStringList *included, Errors *errors, bool noPrompts = false) {
             const Document flow = Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
                 "w": {"type": "fugue/prompt-skill", "version": "1.0.0", "inputs": {"skill": "%1", "description": "x"}}}}})")
                                                      .arg(named).toUtf8()).value();
@@ -202,6 +203,7 @@ private slots:
             request.title = "Idea";
             request.appVersion = "0.1.0";
             request.workflowPath = dir.filePath("flow/w.fugue");
+            request.options.withoutPrompts = noPrompts;
             const QString zip = dir.filePath("idea.zip");
             QFile::remove(zip);
             *errors = writeSharePackage(flow, m_registry, request, zip, included);
@@ -229,6 +231,19 @@ private slots:
         QCOMPARE(included, QStringList{"skills/ming-image-new-picture"});
         QVERIFY(QFile::exists(folder + "/skills/ming-image-new-picture/SKILL.md"));
         QVERIFY(QFile::exists(folder + "/skills/ming-image-new-picture/LICENSE"));
+
+        // The person's own is listed as such, and stays out of a package without prompts.
+        skill(userSkillsDir() + "/mine-945");
+        included.clear();
+        exported("mine-945", &included, &errors);
+        QCOMPARE(included, QStringList{"skills/mine-945 (your own)"});
+        included.clear();
+        folder = exported("mine-945", &included, &errors, true);
+        QCOMPARE(errors.value(0).code, QString("skill_invalid"));
+        QVERIFY(included.isEmpty());
+        QVERIFY(!QFileInfo::exists(folder + "/skills"));
+        QCOMPARE(nameIn(folder), QString("mine-945"));
+        QVERIFY(QDir(userSkillsDir() + "/mine-945").removeRecursively());
 
         for (const QString &named : {QStringLiteral("../other/skills/outside"), dir.filePath("other/skills/outside"), QStringLiteral("linked")}) {
             included.clear();

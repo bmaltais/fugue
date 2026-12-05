@@ -78,12 +78,14 @@ QString skillHash(const Skill &skill);
 // The names of `home`'s own skills folder that findSkill takes and that hold a SKILL.md, sorted.
 QStringList skillNames(const QString &home);
 
-// Copies the skill `name` means to `home` into `home`'s own skills folder under that name, so it can be edited, or stays
-// as it is when Fugue is updated. Nothing is written when the folder's own is already the one meant.
-Errors copySkillHere(const QString &home, const QString &name);
+// Copies the skill `name` means to `home` into `home`'s own skills folder, so it can be edited, or stays as it is when
+// Fugue is updated, and returns the copy's name: `<name>-2` or the next that means nothing yet, since other workflows
+// may be in the folder and `name` keeps its meaning to them. The folder's own skill is not copied: `name` comes back.
+Result<QString> copySkillHere(const QString &home, const QString &name);
 
 // Copies each skill the document's nodes name from `from`'s own skills into `to`'s, and no other. A person's or built-in
-// skill stays by name, unless `to` has a different one of that name, which would take its place. A skill already there with
+// skill stays by name, unless `to` has a different one of that name, which would take its place. A name is also taken
+// when it means a different person's, Default or built-in skill: `to` may hold workflows that use that one. A skill already there with
 // the same content is reused; another one under the name keeps it, the copy takes `-2`, `-3`... and the node's value
 // follows. One that cannot be taken is a skill_invalid warning and its node keeps the name; a failed write is an error.
 // `made` gets the folders written, for a caller that has to undo.

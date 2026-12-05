@@ -207,8 +207,10 @@ QString WidgetEdit::copySkill(const QString &node, const QString &input) {
     if (!target(node, input).spec)
         return {};
     const QString file = m_canvas->workflowFile();
-    const Errors errors = copySkillHere(file.isEmpty() ? QString() : skillHome(file, {}), value(node, input).toString());
-    return errors.isEmpty() ? QString() : errors.first().message;
+    const Result<QString> copy = copySkillHere(file.isEmpty() ? QString() : skillHome(file, {}), value(node, input).toString());
+    if (!copy)
+        return copy.error().message;
+    return *copy == value(node, input).toString() ? QString() : setValue(node, input, *copy);
 }
 
 QString WidgetEdit::skillInput(const QString &node) const {

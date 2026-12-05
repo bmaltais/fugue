@@ -638,6 +638,8 @@
   "Choices": "Choices",
   "Choose a model": "Choose a model",
   "Choose a skill": "Choose a skill",
+  "%1 (your own)": "%1 (your own)",
+  "%1 (Default project)": "%1 (Default project)",
   "View skill…": "View skill…",
   "Open skill folder": "Open skill folder",
   "A built-in skill has no folder.": "A built-in skill has no folder.",

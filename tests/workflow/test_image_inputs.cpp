@@ -526,19 +526,32 @@ private slots:
         Document document = skillFlow(name);
         QVERIFY(relocateInputs(document, registry, home + "/w.fugue", root + "/to/w.fugue").isEmpty());
         QVERIFY(!QFileInfo::exists(root + "/to/skills"));
-        QVERIFY(copySkillHere(home, name).isEmpty());
-        QCOMPARE(source(name), int(SkillSource::Workflow));
-        QCOMPARE(read(home + "/skills/" + name + "/references/r.md"), name.toUtf8());
+        // The copy takes a name of its own: a workflow beside this one still means the person's by the old name.
+        const Result<QString> copy = copySkillHere(home, name);
+        QVERIFY(copy.ok());
+        QCOMPARE(*copy, name + "-2");
+        QCOMPARE(source(*copy), int(SkillSource::Workflow));
+        QCOMPARE(source(name), int(SkillSource::Person));
+        QCOMPARE(read(home + "/skills/" + *copy + "/references/r.md"), name.toUtf8());
         // A built-in one meant, another of its name already there: the built-in one comes along under a new name.
         Document builtIn = skillFlow("h3-image-new-picture");
         writeSkill(root + "/other", "h3-image-new-picture");
         QVERIFY(relocateInputs(builtIn, registry, home + "/w.fugue", root + "/other/w.fugue").isEmpty());
         QCOMPARE(skillOf(builtIn), QString("h3-image-new-picture-2"));
         QVERIFY(read(root + "/other/skills/h3-image-new-picture-2/SKILL.md").contains("MiniMax-H3-Image"));
+        // Two workflows in one folder: saving a stranger's, with its own skill under a built-in name, does not change
+        // what the name means to the other.
+        const QString built = "ming-image-new-picture";
+        writeSkill(root + "/stranger", built);
+        QVERIFY(QDir().mkpath(root + "/shared"));
+        Document stranger = skillFlow(built);
+        QVERIFY(relocateInputs(stranger, registry, root + "/stranger/w.fugue", root + "/shared/theirs.fugue").isEmpty());
+        QCOMPARE(skillOf(stranger), built + "-2");
+        QCOMPARE(locateSkill(root + "/shared", built)->source, SkillSource::BuiltIn);
         // No copy is written through a `skills` that leads elsewhere.
         QVERIFY(QDir().mkpath(root + "/away"));
         QVERIFY(QFile::link(root + "/elsewhere", root + "/away/skills"));
-        QVERIFY(!copySkillHere(root + "/away", "h3-image-new-picture").isEmpty());
+        QVERIFY(!copySkillHere(root + "/away", "h3-image-new-picture").ok());
         QVERIFY(!QFileInfo::exists(root + "/elsewhere/h3-image-new-picture"));
     }
 

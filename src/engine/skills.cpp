@@ -51,6 +51,14 @@ bool hasEntry(const Place &place, const QString &name) {
     return entry.exists() || entry.isSymLink();
 }
 
+// Whether a person's, the Default's or a built-in skill has `name`, a refused one too.
+bool takenElsewhere(const QString &name) {
+    for (const Place &place : places(QString()))
+        if (hasEntry(place, name))
+            return true;
+    return QFileInfo(kBuiltIn + QLatin1Char('/') + name).isDir();
+}
+
 QStringList foldersIn(const QString &folder) {
     return QDir(folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name);
 }
@@ -167,8 +175,15 @@ Errors writeSkillFolder(const Skill &skill, const QString &name, const QString &
     return {unwritten(name, QStringLiteral("%1 cannot be made").arg(folder))};
 }
 
-// Copies skills/<name> of `from` into the skills of `to` and returns the name it has there.
-Result<QString> copySkill(const QString &from, const QString &name, const QString &to, QStringList *made) {
+// What a copy's name may already mean to the folder it goes into.
+enum class Names {
+    Private, // an unsaved workflow's store, read by it alone: only what the store holds counts
+    Shared,  // a folder other workflows may be in: a name that means another skill to them is taken
+    Fresh,   // a name that means nothing there yet, so that no other workflow comes to use the copy
+};
+
+// Copies the skill `name` means to `from` into the skills of `to` and returns the name it has there.
+Result<QString> copySkill(const QString &from, const QString &name, const QString &to, Names names, QStringList *made) {
     const Result<QString> source = findSkill(from, name);
     if (!source)
         return source.errors();
@@ -185,10 +200,16 @@ Result<QString> copySkill(const QString &from, const QString &name, const QStrin
     QString target = wanted;
     for (int n = 2;; ++n) {
         const QFileInfo there(QDir(skills).filePath(target));
-        if (!there.isSymLink() && !there.exists())
-            break;
-        if (!there.isSymLink() && sameContent(there.filePath(), *skill))
+        if (!there.isSymLink() && !there.exists()) {
+            // A new folder here must not change what `target` means to a workflow beside this one.
+            if (names == Names::Private || !takenElsewhere(target))
+                break;
+            const Result<QString> meant = findSkill(QString(), target);
+            if (names == Names::Shared && meant && sameContent(*meant, *skill))
+                break;
+        } else if (names != Names::Fresh && !there.isSymLink() && sameContent(there.filePath(), *skill)) {
             return target;
+        }
         target = QStringLiteral("%1-%2").arg(wanted).arg(n);
     }
     if (Errors failed = writeSkillFolder(*skill, wanted, skills, target); !failed.isEmpty())
@@ -346,17 +367,16 @@ bool shadows(const QString &to, const QString &name, const QString &folder) {
 
 } // namespace
 
-Errors copySkillHere(const QString &home, const QString &name) {
+Result<QString> copySkillHere(const QString &home, const QString &name) {
     if (home.isEmpty())
-        return {unusable(QStringLiteral("The workflow is not saved yet, so it has no skills folder."),
-                         QStringLiteral("Save the workflow first."))};
+        return unusable(QStringLiteral("The workflow is not saved yet, so it has no skills folder."),
+                        QStringLiteral("Save the workflow first."));
     const Result<FoundSkill> found = locateSkill(home, name);
     if (!found)
         return found.errors();
     if (found->source == SkillSource::Workflow)
-        return {};
-    const Result<QString> copied = copySkill(home, name, home, nullptr);
-    return copied ? Errors() : copied.errors();
+        return name.trimmed();
+    return copySkill(home, name, home, Names::Fresh, nullptr);
 }
 
 Errors carrySkills(Document &document, const Registry &registry, const QString &from, const QString &to, QStringList *made) {
@@ -372,7 +392,7 @@ Errors carrySkills(Document &document, const Registry &registry, const QString &
         // An unsaved workflow with no store has nothing to copy: a name `to` already has is then simply right.
         if (!found && from.isEmpty() && findSkill(to, text))
             return;
-        const Result<QString> name = copySkill(from, text, to, made);
+        const Result<QString> name = copySkill(from, text, to, Names::Shared, made);
         if (!name)
             errors << notTaken(name.error(), node, input);
         else if (*name != text)
@@ -393,7 +413,7 @@ Errors storeSkills(Document &document, const Registry &registry, const QString &
     Errors errors;
     QHash<QString, QString> renamed; // only where the stored copy was changed by hand
     for (const QString &name : names) {
-        const Result<QString> stored = copySkill(folder, name, store, nullptr);
+        const Result<QString> stored = copySkill(folder, name, store, Names::Private, nullptr);
         if (!stored)
             errors << notTaken(stored.error(), {}, {});
         else if (*stored != name)

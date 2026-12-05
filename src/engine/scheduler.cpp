@@ -76,8 +76,8 @@ bool isPathLiteral(const InputSpec &spec, const Value &value) {
            value.kind() == Value::Kind::Json && value.json().isString();
 }
 
-// A skill's text is a name, never a path: it becomes the folder of that name beside the workflow, and nothing else can
-// be reached by it (engine/skills.h), so the read roots have no say in it.
+// A skill's text is a name, never a path: it becomes the folder of the skill of that name (the workflow's own, the
+// person's or a built-in one), and nothing else can be reached by it (engine/skills.h), so the read roots have no say in it.
 Result<QString> normalisedPath(const InputSpec &spec, const QString &text, const RunOptions &options) {
     if (spec.holdsSkill()) {
         const Result<QString> folder = findSkill(skillHome(options.workflow, options.document), text);

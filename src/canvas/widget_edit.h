@@ -319,7 +319,8 @@ public:
     Q_INVOKABLE QVariantList canvases();
     // The rows of a `skill` input's menu (engine/skills.h): {text, value, checked, note}.
     Q_INVOKABLE QVariantList skills(const QString &node, const QString &input) const;
-    // Copies the chosen person's or built-in skill into the saved workflow's skills folder; the error, or empty.
+    // Copies the chosen person's or built-in skill into the saved workflow's skills folder under a new name and chooses
+    // that (one undo step); the error, or empty.
     Q_INVOKABLE QString copySkill(const QString &node, const QString &input);
     // The node a skill command acts on (`target`, else the one selected node) when it has a `skill` input with a name, else empty.
     QString skillNode(const QString &target) const;

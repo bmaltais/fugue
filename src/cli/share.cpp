@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonObject>
 
 #include "cli/commands.h"
@@ -32,11 +33,14 @@ Reply workflowExport(const Command &command, Context &context) {
     request.options.withoutPrompts = command.has("no-prompts");
     request.options.withoutLayout = command.has("no-layout");
     request.appVersion = QCoreApplication::applicationVersion();
-    const Errors errors = writeSharePackage(*document, context.registry, request, out);
+    QStringList included;
+    const Errors errors = writeSharePackage(*document, context.registry, request, out, &included);
     if (hasErrors(errors))
         return Reply::failure(errors);
-    Reply reply = Reply::success(QJsonObject{{"file", out}},
-                                 QStringLiteral("Wrote %1. Models are not in it: who opens it can download them.").arg(out));
+    QString line = QStringLiteral("Wrote %1. Models are not in it: who opens it can download them.").arg(out);
+    if (!included.isEmpty())
+        line += QStringLiteral(" In it: %1.").arg(included.join(QStringLiteral(", ")));
+    Reply reply = Reply::success(QJsonObject{{"file", out}, {"included", QJsonArray::fromStringList(included)}}, line);
     reply.errors = errors; // warnings: a file not there
     return reply;
 }

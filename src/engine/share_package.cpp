@@ -1,5 +1,6 @@
 #include "share_package.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -159,11 +160,11 @@ Errors bundleInputs(Document &document, const Registry &registry, const QString 
 }
 
 
-// The skills the workflow's nodes name, from its own skills folder (engine/skills.h), as `skills/<name>/`: no other
-// skill beside them, so a workflow saved among a person's skills takes only what it uses. One that cannot be read is
-// left out with a warning, and its node keeps the bare name.
+// The skills the workflow's nodes name, from wherever each is found (engine/skills.h), as `skills/<name>/`: no other
+// skill beside them. One that cannot be read is left out with a warning, and its node keeps the bare name. Without
+// prompts, a person's or the Default's skill stays out too: it is their text, not the workflow's.
 Errors bundleSkills(Document &document, const Registry &registry, const QString &workflowPath, const QString &id,
-                    QList<ZipEntry> &entries, QStringList *included) {
+                    bool withoutPrompts, QList<ZipEntry> &entries, QStringList *included) {
     Errors errors;
     const QString home = skillHome(workflowPath, document.extra);
     document.extra.remove(QLatin1String(kSkillStoreKey)); // the package has its own folder
@@ -172,8 +173,20 @@ Errors bundleSkills(Document &document, const Registry &registry, const QString 
         const QString text = value.literal().toString().trimmed();
         if (text.isEmpty() || packed.contains(text))
             return;
-        const Result<QString> folder = findSkill(home, text);
-        const Result<Skill> skill = folder ? readSkill(*folder) : Result<Skill>(folder.errors());
+        const Result<FoundSkill> found = locateSkill(home, text);
+        const Result<Skill> skill = found ? readSkill(found->folder) : Result<Skill>(found.errors());
+        const bool personal = found && (found->source == SkillSource::Person || found->source == SkillSource::Default);
+        if (skill && personal && withoutPrompts) {
+            Error warning = makeError(QStringLiteral("skill_invalid"),
+                                      QStringLiteral("The skill %1 is from %2, so a package without prompts leaves it out.")
+                                          .arg(text, found->source == SkillSource::Person ? QStringLiteral("your own skills")
+                                                                                          : QStringLiteral("the Default project")));
+            warning.severity = Error::Severity::Warning;
+            warning.node = node;
+            warning.input = input;
+            errors << warning;
+            return;
+        }
         if (!skill) {
             Error warning = skill.error();
             warning.severity = Error::Severity::Warning;
@@ -188,8 +201,15 @@ Errors bundleSkills(Document &document, const Registry &registry, const QString 
         for (const QList<SkillFile> *list : {&skill->files, &skill->notices})
             for (const SkillFile &file : *list)
                 entries << ZipEntry{id + QStringLiteral("/skills/") + text + QLatin1Char('/') + file.path, file.bytes, {}};
-        if (included)
-            *included << QStringLiteral("skills/") + text;
+        if (!included)
+            return;
+        const QString listed = QStringLiteral("skills/") + text;
+        if (found->source == SkillSource::Person)
+            *included << QCoreApplication::translate("Skills", "%1 (your own)").arg(listed);
+        else if (found->source == SkillSource::Default)
+            *included << QCoreApplication::translate("Skills", "%1 (Default project)").arg(listed);
+        else
+            *included << listed;
     });
     return errors;
 }
@@ -359,7 +379,7 @@ Errors writeSharePackage(const Document &document, const Registry &registry, con
     }
     errors << bundleInputs(packed, registry, request.workflowPath, id, entries, included,
                            request.app ? boundTargets(packed) : QSet<QString>());
-    errors << bundleSkills(packed, registry, request.workflowPath, id, entries, included);
+    errors << bundleSkills(packed, registry, request.workflowPath, id, request.options.withoutPrompts, entries, included);
     if (hasErrors(errors))
         return errors;
     packed.refreshRequirements(request.appVersion, &registry);
