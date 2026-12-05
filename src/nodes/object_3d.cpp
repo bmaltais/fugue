@@ -57,29 +57,35 @@ QString keptSplat(const NodeContext &context) {
     const QString modelHash = context.input(QStringLiteral("model")).json().toObject().value(QStringLiteral("hash")).toString();
     if (imageHash.isEmpty() || modelHash.isEmpty())
         return {};
-    const QStringList made{kSplatVersion, imageHash, modelHash, QString::number(context.input(QStringLiteral("seed")).number(), 'f', 0),
-                           QString::number(toInt(context.input(QStringLiteral("steps")))),
-                           QString::number(toInt(context.input(QStringLiteral("gaussians"))))};
+    QStringList made{kSplatVersion, imageHash, modelHash, QString::number(context.input(QStringLiteral("seed")).number(), 'f', 0),
+                     QString::number(toInt(context.input(QStringLiteral("steps")))),
+                     QString::number(toInt(context.input(QStringLiteral("gaussians"))))};
+    // The model is more than its flow graph: another encoder or decoder makes another splat.
+    for (const QJsonObject &companion : catalogCompanions(context.input(QStringLiteral("model")).json().toObject()))
+        made << companion.value(QStringLiteral("hash")).toString();
     const QByteArray key = QCryptographicHash::hash(made.join(QLatin1Char('\n')).toUtf8(), QCryptographicHash::Sha256).toHex();
     return splatsDir() + QLatin1Char('/') + QString::fromLatin1(key);
 }
 
-// The splat just made kept for the next camera, with its pose; the oldest beyond kKeptSplats go.
-void keep(const QString &splat, const QJsonObject &pose, const QString &kept) {
+// The splat just made kept for the next camera; the oldest beyond kKeptSplats go. Its pose is kept beside it only once
+// found (keepPose): a splat without one is searched again, with no job.
+void keepSplat(const QString &splat, const QString &kept) {
     if (kept.isEmpty() || !QDir().mkpath(splatsDir()))
         return;
-    const QString ply = kept + QStringLiteral(".ply");
-    if (splat != ply && !copyWhole(splat, ply))
+    QFile::remove(kept + QStringLiteral(".json"));
+    if (!copyWhole(splat, kept + QStringLiteral(".ply")))
         return;
-    QFile file(kept + QStringLiteral(".json"));
-    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(pose).toJson(QJsonDocument::Compact)) < 0)
-        return;
-    file.close();
     const QFileInfoList all = QDir(splatsDir()).entryInfoList({QStringLiteral("*.ply")}, QDir::Files, QDir::Time);
     for (qsizetype i = kKeptSplats; i < all.size(); ++i) {
         QFile::remove(all.at(i).filePath());
         QFile::remove(all.at(i).path() + QLatin1Char('/') + all.at(i).completeBaseName() + QStringLiteral(".json"));
     }
+}
+
+void keepPose(const QJsonObject &pose, const QString &kept) {
+    QFile file(kept + QStringLiteral(".json"));
+    if (!kept.isEmpty() && QFileInfo::exists(kept + QStringLiteral(".ply")) && file.open(QIODevice::WriteOnly))
+        file.write(QJsonDocument(pose).toJson(QJsonDocument::Compact));
 }
 
 QJsonObject keptPose(const QString &kept) {
@@ -225,7 +231,7 @@ public:
         const QString splat = QDir(context.workDir).filePath(QStringLiteral("splat.ply"));
         // The photo's splat is kept: no job, outputs() draws the new camera.
         const QString kept = keptSplat(context);
-        if (!kept.isEmpty() && !keptPose(kept).isEmpty()) {
+        if (!kept.isEmpty() && QFileInfo::exists(kept + QStringLiteral(".ply"))) {
             const QString ply = kept + QStringLiteral(".ply");
             if (predictedCamera(ply) && copyWhole(ply, splat)) {
                 if (QFile file(ply); file.open(QIODevice::ReadWrite)) // used now: kept longest
@@ -275,7 +281,10 @@ public:
         if (!photo)
             return photo.errors();
 
-        // A new splat's pose is searched again; a kept one's was.
+        if (!made.isUndefined())
+            keepSplat(splat, kept); // before the search: a cancel during it does not lose the job
+        Errors warnings;
+        // A new splat's pose is searched; a kept one's was, unless that search found nothing.
         QJsonObject pose = made.isUndefined() ? keptPose(kept) : QJsonObject();
         if (pose.isEmpty()) {
             const std::optional<splats::PredictedCamera> predicted = predictedCamera(splat);
@@ -284,8 +293,16 @@ public:
                                  QStringLiteral("Update the helper."));
             if (photo->channels != 4)
                 return noCutOut();
-            pose = poseJson(splats::fitPhotoPose(saved, *predicted, matteOf(photo.value())), photo->width, photo->height);
-            keep(splat, pose, kept);
+            const splats::PhotoPose found = splats::fitPhotoPose(saved, *predicted, matteOf(photo.value()), context.cancelled);
+            if (context.cancelled && context.cancelled())
+                return makeError(QStringLiteral("cancelled"), QStringLiteral("Object to 3D was cancelled."));
+            pose = poseJson(found, photo->width, photo->height);
+            if (found.iou > 0)
+                keepPose(pose, kept);
+            else
+                warnings.append(makeError(QStringLiteral("pose_not_found"),
+                                          QStringLiteral("The 3D object could not be laid over the photo, so its first view may not match it."),
+                                          QStringLiteral("Cut the object out more cleanly, or try another seed.")));
         }
         const splats::PhotoPose fitted = poseFrom(pose);
 
@@ -316,7 +333,7 @@ public:
                       Value(QJsonObject{{"data", QStringLiteral("fugue/splat")},
                                         {"path", splat},
                                         {"meta", QJsonObject{{"photo", photoIdentity(context)}, {"pose", pose}}}}));
-        return values;
+        return Result<Values>(values, warnings);
     }
 };
 

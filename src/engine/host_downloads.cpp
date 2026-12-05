@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "engine/hash.h"
+#include "engine/host_fetch.h"
 #include "engine/model_catalog.h"
 #include "engine/model_download.h"
 #include "engine/model_family.h"
@@ -499,7 +500,9 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
         // another size, the person is asked. Either way nothing is downloaded. Only where every reader of the file is on this host does the
         // run read the host's file in its place; else the run sends the hash and the host checks the file before loading it.
         const std::optional<HostFileMatch> named = lookup.hostFile && !baseHash.isEmpty() ? lookup.hostFile(need.host, need.handle, size) : std::nullopt;
-        if (named && (named->kind == HostFileMatch::NameAndSize || named->kind == HostFileMatch::OtherSize)) {
+        // A companion (a weights file, another graph) is asked for by the node by its own hash, so a file of another size
+        // cannot stand in for it: it is fetched or sent as any other.
+        if (named && (named->kind == HostFileMatch::NameAndSize || (named->kind == HostFileMatch::OtherSize && !need.companion))) {
             const bool alone = !lookup.readers.contains(baseHash) || lookup.readers.value(baseHash) == QStringList{need.host};
             item.hostFile = named->file.name;
             item.hostSize = named->file.size;
@@ -522,7 +525,7 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
             item.why = QStringLiteral("Fugue doesn't know where to download it.");
             item.unknownSource = true;
             // The file is here and the host takes a model sent to it: the question offers the upload (#756). The size shown is the file's own.
-            if (lookup.uploadOffer && !item.localPath.isEmpty() && !item.hostName.isEmpty() && (here->size > 0 || item.size > 0)) {
+            if (lookup.uploadOffer && !item.localPath.isEmpty() && hostTakesFile(item.hostName) && (here->size > 0 || item.size > 0)) {
                 const qint64 fileSize = here->size > 0 ? here->size : item.size;
                 // The workflow pins a hash: only the file with that hash is sent, never one that merely has the name. Checked here when the hash can
                 // be had (remembered, or read now); else the upload refuses before its first byte (runHostDownloads).

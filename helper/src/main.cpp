@@ -1633,8 +1633,23 @@ json runObject3d(const json &request, Contexts &contexts, const Hooks &hooks) {
 #endif
 }
 
-// Whether this helper offers image.object3d: image.reconstruct's ONNX Runtime, and its CUDA provider, which must start
-// (tried once: a provider library that does not load, or no driver). The model is far too slow on a processor.
+#ifdef FUGUE_HELPER_ONNX
+// Whether the NVIDIA driver loads and shows a device (CUDA_VISIBLE_DEVICES is the driver's own business). Cheap: no context
+// is made and nothing of CUDA's toolkit or cuDNN is loaded.
+bool cudaDeviceExists() {
+    void *driver = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!driver)
+        return false;
+    const auto init = reinterpret_cast<int (*)(unsigned int)>(dlsym(driver, "cuInit"));
+    const auto count = reinterpret_cast<int (*)(int *)>(dlsym(driver, "cuDeviceGetCount"));
+    int devices = 0;
+    return init && count && init(0) == 0 && count(&devices) == 0 && devices > 0; // 0: CUDA_SUCCESS; the driver stays loaded
+}
+#endif
+
+// Whether this helper offers image.object3d: image.reconstruct's ONNX Runtime, built with its CUDA provider, and a CUDA
+// device (looked once). The model is far too slow on a processor. The provider library and cuDNN are loaded by the first
+// job, not here: one that does not load fails that job and says so.
 bool object3dAvailable() {
 #ifdef FUGUE_HELPER_ONNX
     if (!onnxRuntime().ok)
@@ -1642,18 +1657,13 @@ bool object3dAvailable() {
     const std::vector<std::string> providers = Ort::GetAvailableProviders();
     if (std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") == providers.end())
         return false;
-    static const bool starts = [] {
-        try {
-            Ort::SessionOptions options;
-            appendCuda(options);
-            return true;
-        } catch (const Ort::Exception &e) {
-            std::fprintf(stderr, "fugue-helper: no image.object3d: ONNX Runtime's CUDA provider does not start (%s)\n",
-                         fugue_helper::cappedReason(e.what()).c_str());
-            return false;
-        }
+    static const bool device = [] {
+        const bool found = cudaDeviceExists();
+        if (!found)
+            std::fprintf(stderr, "fugue-helper: no image.object3d: the NVIDIA driver does not load or shows no device\n");
+        return found;
     }();
-    return starts;
+    return device;
 #else
     return false;
 #endif
@@ -2044,7 +2054,7 @@ public:
 
     // The model files under the roots, for a keyed client (the `models` operation, spec 8.7): read-only. Each file is
     // {name, size, sha256 (null until hashed), folder, family, root (the root it is under: Fugue opens its folder over sftp)}. Only a regular file with a model extension (the list of
-    // ModelLibrary::defaultModelExtensions) that is `inside()` the roots is listed, at most `kMostListed`; of two roots holding
+    // ModelLibrary::defaultModelExtensions, ONNX's files and the tokenizers' json) that is `inside()` the roots is listed, at most `kMostListed`; of two roots holding
     // the same relative name the first wins, as a handle resolves. A sha256 comes from the remembered hashes only: with `hash`
     // the helper queues files for the worker thread (the ones in `names`, else the first without a hash; at most
     // `kHashPerRequest`), and `busy` says the queue was full. The families are read by the same worker, never on a request's thread.
@@ -2137,6 +2147,12 @@ private:
 
     static bool hasModelExtension(const std::string &rel) {
         static const char *const known[] = {".safetensors", ".gguf", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".sft", ".pkl"}; // ModelLibrary::defaultModelExtensions
+        // ONNX models and their external weights, which Fugue's types for them declare (pack.json).
+        for (const char *onnx : {".onnx", ".onnx.data", ".onnx_data"}) {
+            const size_t length = std::char_traits<char>::length(onnx);
+            if (rel.size() > length && rel.compare(rel.size() - length, length, onnx) == 0)
+                return true;
+        }
         const std::string ext = fs::path(rel).extension().string();
         if (ext == ".json" && rel.compare(0, 11, "tokenizers/") == 0)
             return true; // a tokenizer's file (MOSS Image) is a model of its own type

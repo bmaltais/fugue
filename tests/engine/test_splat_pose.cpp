@@ -94,6 +94,35 @@ private slots:
             QCOMPARE(a.centre[std::size_t(i)], b.centre[std::size_t(i)]);
     }
 
+    void theElevationAGestureReachesStopsAtThePoles() {
+        view3d::Source source{100, 100, 100, 100, 50, 50, 2};
+        view3d::Limits node;
+        node.minElevation = -89;
+        node.maxElevation = 89;
+        QCOMPARE(view3d::reachable(node, source).maxElevation, 89.0); // a cloud: the node's own
+        source.pitch = 25;
+        QCOMPARE(view3d::reachable(node, source).maxElevation, 65.0);
+        QCOMPARE(view3d::reachable(node, source).minElevation, -89.0);
+        source.pitch = -25;
+        QCOMPARE(view3d::reachable(node, source).maxElevation, 89.0);
+        QCOMPARE(view3d::reachable(node, source).minElevation, -65.0);
+    }
+
+    void aCancelEndsTheSearchBeforeItsNextRender() {
+        Matte matte;
+        matte.width = matte.height = 64;
+        matte.alpha.assign(64 * 64, 0.0f);
+        matte.rgb.assign(64 * 64 * 3, 0.0f);
+        for (int y = 20; y < 44; ++y)
+            for (int x = 20; x < 44; ++x)
+                matte.alpha[std::size_t(y) * 64 + x] = 1.0f;
+        int asked = 0;
+        const PhotoPose fitted = fitPhotoPose(bars(), {10, 5, 2, 30, {0, 0, 64, 64}}, matte, [&] { return ++asked > 0; });
+        QCOMPARE(asked, 1);
+        QCOMPARE(fitted.iou, 0.0);
+        QCOMPARE(fitted.yaw, 10.0);
+    }
+
     void readsTheHeadersCommentsAndWritesNoMoreThanTheReaderTakes() {
         QTemporaryDir dir;
         const std::string path = dir.filePath("a.ply").toStdString();

@@ -488,8 +488,12 @@ int main() {
                "a redirect's signed query is kept apart from the path");
         expect(!parseSourceUrl("https://cdn.hf.co/a/%2e%2e/b?x=1", signedUrl, true), "an encoded dot-dot in the path is still refused beside a query");
         expect(!parseSourceUrl("https://cdn.hf.co/a?x=1", signedUrl, false), "a query is refused where none is allowed");
-        expect(!Fetcher::fetchableExtension(".pkl") && !Fetcher::fetchableExtension(".ckpt") && !Fetcher::fetchableExtension(".pt") && !Fetcher::fetchableExtension(".pth") &&
-                   !Fetcher::fetchableExtension(".bin") && Fetcher::fetchableExtension(".safetensors") && Fetcher::fetchableExtension(".GGUF"),
+        for (const char *name : {"triposplat/triposplat_flow.onnx", "triposplat/triposplat_flow.onnx.data",
+                                 "triposplat-parts/triposplat_dinov3.onnx.data", "vggt/vggt_fp16.onnx_data", "vggt/VGGT.ONNX"})
+            expect(Fetcher::fetchableName(name), name);
+        expect(!Fetcher::fetchableName("x.data") && !Fetcher::fetchableName("x.onnx.pt") && !Fetcher::fetchableName(".onnx"), "only ONNX's own files");
+        expect(!Fetcher::fetchableName("a.pkl") && !Fetcher::fetchableName("a.ckpt") && !Fetcher::fetchableName("a.pt") && !Fetcher::fetchableName("a.pth") &&
+                   !Fetcher::fetchableName("a.bin") && Fetcher::fetchableName("a.safetensors") && Fetcher::fetchableName("a.GGUF"),
                "pickle formats are not fetched");
     }
 

@@ -167,6 +167,48 @@ private slots:
         QVERIFY(found.first().message.contains("triposplat_gs.onnx.data"));
     }
 
+    void aPoseThatWasNotFoundIsSaidAndNotKept() {
+        const Value picture(photo(true));
+        NodeContext c = context({{"image", picture}, {"model", Value(model())}});
+        const JobResult job = helperResult(c);
+        // A camera that looks past the object: nothing is drawn, so nothing fits.
+        splats::Cloud far;
+        far.xyz = {0, 0, 0};
+        far.scale = {0.05f, 0.05f, 0.05f};
+        far.rotation = {1, 0, 0, 0};
+        far.colour = {0.8f, 0.4f, 0.2f};
+        far.opacity = {0.0f};
+        std::string error;
+        QVERIFY(splats::write(QDir(c.workDir).filePath("splat.ply").toStdString(), far, &error,
+                              {"fugue splat {\"camera\":{\"yaw\":0,\"pitch\":0,\"distance\":3,\"fov\":30},\"crop\":[20,12,44,36]}"}));
+        const Result<Values> made = kernel().outputs(c, selection(), job);
+        QVERIFY2(made.ok(), qPrintable(made.ok() ? QString() : made.errors().first().message));
+        QCOMPARE(made.warnings().size(), 1);
+        QCOMPARE(made.warnings().first().code, QStringLiteral("pose_not_found"));
+        // The splat is kept (no new job), its pose is not: the next camera searches again.
+        const QDir splats(cacheDir() + "/splats");
+        QCOMPARE(splats.entryList({"*.ply"}).size(), 1);
+        QVERIFY(splats.entryList({"*.json"}).isEmpty());
+        NodeContext turned = context({{"image", picture}, {"model", Value(model())}, {"azimuth", Value(30.0)}});
+        const Result<JobRequest> none = kernel().request(turned, selection());
+        QVERIFY(none.ok());
+        QVERIFY(none->capability.isEmpty());
+        const Result<Values> again = kernel().outputs(turned, selection(), JobResult{});
+        QVERIFY(again.ok());
+        QCOMPARE(again.warnings().size(), 1);
+    }
+
+    void aCancelDuringTheSearchEndsTheNodeAndKeepsTheSplat() {
+        NodeContext c = context({{"image", Value(photo(true))}, {"model", Value(model())}});
+        c.cancelled = [] { return true; };
+        const Result<Values> made = kernel().outputs(c, selection(), helperResult(c));
+        QVERIFY(!made.ok());
+        QCOMPARE(made.errors().first().code, QStringLiteral("cancelled"));
+        const QDir splats(cacheDir() + "/splats");
+        QCOMPARE(splats.entryList({"*.ply"}).size(), 1);
+        QVERIFY(splats.entryList({"*.json"}).isEmpty());
+    }
+
     void aPictureWithNoTransparencyIsRefusedBeforeTheModelsLoad() {
         const Result<JobRequest> asked = kernel().request(context({{"image", Value(photo(false))}, {"model", Value(model())}}), selection());
         QVERIFY(!asked.ok());

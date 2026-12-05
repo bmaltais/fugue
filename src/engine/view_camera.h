@@ -143,6 +143,11 @@ std::array<double, 16> clipMatrix(const Camera &camera, const Source &source, do
 // pixels wide.
 double pointSize(const Camera &camera, const Source &source, double sourceZ, double viewZ, double frameWidth);
 
+// `limits` with the elevation narrowed to what `source` can show: its pitch counts into the elevation, which stops at
+// straight up and down, so numbers beyond that would all draw the same picture. The viewport's drags and keys stop there.
+// With no pitch (a point cloud) the limits are unchanged.
+Limits reachable(Limits limits, const Source &source);
+
 // Azimuth and roll wrapped into (-180, 180], then every number held inside the limits.
 Camera clamped(const Camera &camera, const Limits &limits);
 

@@ -5,7 +5,7 @@
       "id": "triposplat-flow-fp16-onnx",
       "resource": "fugue/triposplat-model",
       "title": "TripoSplat (ONNX)",
-      "description": "Object to 3D's model: one object photo to a Gaussian splat. Downloads with its nine other files, 6 GB in all. Its image encoder is DINOv3 under Meta's DINOv3 License (read it first: it forbids military and some other uses); the rest is MIT and Apache-2.0.",
+      "description": "Object to 3D's model: one object photo to a Gaussian splat. Downloads with its nine other files, 5.4 GB in all. Its image encoder is DINOv3 under Meta's DINOv3 License (read it first: it forbids military and some other uses); the rest is MIT and Apache-2.0.",
       "file": "triposplat_flow.onnx",
       "url": "https://huggingface.co/cyburn/TripoSplat-flow-ONNX-fp16/resolve/d3efa2506d5507a8fc4b0cc4c5e3e7f78c5e1c6e/triposplat_flow.onnx",
       "size": 18361171,

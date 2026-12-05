@@ -419,11 +419,17 @@ public:
         return hosts;
     }
 
-    // The file types a host will fetch: not the pickle formats (.pkl, .ckpt, .pt, .pt2, .pth, and .bin, which is torch's by default), whose
-    // loading can run code. Fugue offers a host fetch only for these too.
-    static bool fetchableExtension(const std::string &extension) {
-        const std::string ext = lowerCase(extension);
-        return ext == ".safetensors" || ext == ".gguf" || ext == ".sft" || ext == ".json";
+    // The file types a host will fetch or take: not the pickle formats (.pkl, .ckpt, .pt, .pt2, .pth, and .bin, which is torch's by default),
+    // whose loading can run code. An ONNX graph is trusted (the owner's decision, 2026-12-05), with its external weights file under either
+    // name the exports give it (<graph>.onnx.data, <graph>.onnx_data). Fugue offers a host fetch or upload only for these too (host_fetch.cpp).
+    static bool fetchableName(const std::string &name) {
+        const std::string lower = lowerCase(name);
+        for (const char *end : {".safetensors", ".gguf", ".sft", ".json", ".onnx", ".onnx.data", ".onnx_data"}) {
+            const size_t length = std::char_traits<char>::length(end);
+            if (lower.size() > length && lower.compare(lower.size() - length, length, end) == 0)
+                return true;
+        }
+        return false;
     }
 
     // ---- model uploads (#756, model_upload.h): a file sent by Fugue lands in the cache like a fetched one ----
@@ -598,8 +604,8 @@ public:
         }
         if (parts < 2)
             return "the name \"" + name + "\" must name the model's folder first (\"diffusion_models/file.gguf\")";
-        if (!fetchableExtension(path.extension().string()))
-            return "the name \"" + name + "\" is not a file type fetched (.safetensors, .gguf, .sft, and a tokenizer's .json; pickle formats such as .ckpt, .pt, .pth, .pkl and .bin can run code when loaded)";
+        if (!fetchableName(path.filename().string()))
+            return "the name \"" + name + "\" is not a file type fetched (.safetensors, .gguf, .sft, .onnx and its .onnx.data or .onnx_data weights, and a tokenizer's .json; pickle formats such as .ckpt, .pt, .pth, .pkl and .bin can run code when loaded)";
         if (!m_config.cache.empty()) {
             std::error_code ec;
             const fs::path canonical = fs::weakly_canonical(m_config.cache / path, ec);

@@ -394,6 +394,12 @@ ModelCatalog ModelCatalog::load(const QString &userFolder, const QStringList &pa
     curated.m_models.removeIf([&](const CatalogModel &model) { return ids.contains(model.id) || hashes.contains(model.sha256); });
     catalog.m_problems += curated.m_problems;
     catalog.m_models += curated.m_models;
+    // A companion may be an entry of any layer, so it is looked up once all are read: one nobody lists would not be fetched.
+    for (const CatalogModel &model : std::as_const(catalog.m_models))
+        for (const QString &id : model.companions)
+            if (!std::as_const(catalog).find(id))
+                catalog.m_problems << QStringLiteral("%1 names the companion %2, which no catalog lists: its file is not fetched with it.")
+                                          .arg(model.id, id);
     return catalog;
 }
 

@@ -87,7 +87,7 @@ struct Framed {
 
 class Search {
 public:
-    Search(const Cloud &saved, const Window &window, const Box &target, const std::atomic<bool> *cancelled)
+    Search(const Cloud &saved, const Window &window, const Box &target, const std::function<bool()> &cancelled)
         : m_saved(saved), m_window(window), m_target(target), m_cancelled(cancelled) {}
 
     // `start` with its box on the matte's (`fits` times), then drawn and scored.
@@ -100,11 +100,11 @@ public:
         const auto draw = [&] {
             view3d::Source source{n, n, out.f, out.f, out.cx, out.cy, at.distance};
             source.pitch = at.pitch;
-            Options options;
-            options.cancelled = m_cancelled;
-            return render(cloud, source, view3d::Camera{}, n, n, options);
+            return render(cloud, source, view3d::Camera{}, n, n);
         };
         for (int i = 0; i < fits; ++i) {
+            if (cancelled())
+                return out;
             const Frame frame = draw();
             if (!frame.error.empty())
                 return out;
@@ -117,6 +117,8 @@ public:
             out.cy += m_target.y - (out.cy + (got.y - out.cy) * zoom);
             out.f *= zoom;
         }
+        if (cancelled())
+            return out;
         const Frame frame = draw();
         if (!frame.error.empty())
             return out;
@@ -136,18 +138,18 @@ public:
         return out;
     }
 
-    bool cancelled() const { return m_cancelled && m_cancelled->load(); }
+    bool cancelled() const { return m_cancelled && m_cancelled(); }
 
 private:
     const Cloud &m_saved;
     const Window &m_window;
     Box m_target; // the matte's box in the window
-    const std::atomic<bool> *m_cancelled;
+    const std::function<bool()> &m_cancelled;
 };
 
 } // namespace
 
-PhotoPose fitPhotoPose(const Cloud &saved, const PredictedCamera &predicted, const Matte &matte, const std::atomic<bool> *cancelled) {
+PhotoPose fitPhotoPose(const Cloud &saved, const PredictedCamera &predicted, const Matte &matte, const std::function<bool()> &cancelled) {
     PhotoPose out;
     out.yaw = predicted.yaw;
     out.pitch = std::clamp(predicted.pitch, -kMaxPitch, kMaxPitch);

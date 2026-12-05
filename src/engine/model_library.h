@@ -45,6 +45,7 @@
 namespace fugue {
 
 class FileHashes;
+class ModelCatalog;
 class Registry;
 struct DeclaredPortType;
 struct Settings;
@@ -78,6 +79,8 @@ QJsonObject companionTokenizer(const QString &diffusionFile);
 // from the catalog, or nothing when the catalog has no entry of that hash with companions. Read from the catalog alone:
 // no file is read.
 QList<QJsonObject> catalogCompanions(const QJsonObject &handle);
+// The same from a catalog already read, for a caller with several handles.
+QList<QJsonObject> catalogCompanions(const QJsonObject &handle, const ModelCatalog &catalog);
 
 class ModelLibrary {
 public:

@@ -500,6 +500,8 @@ QList<QJsonObject> catalogCompanions(const QJsonObject &handle) {
     return companionsIn(ModelCatalog::load(), handle);
 }
 
+QList<QJsonObject> catalogCompanions(const QJsonObject &handle, const ModelCatalog &catalog) { return companionsIn(catalog, handle); }
+
 namespace {
 
 // `models` and the companion files of the models among them: the tokenizer of a MOSS Image model on this machine, and the companion

@@ -38,7 +38,7 @@
       "name": "model",
       "type": "fugue/triposplat-model",
       "label": "TripoSplat model",
-      "description": "TripoSplat as ONNX (triposplat_flow.onnx). Pick it from the catalog: it downloads with its nine other files, 6 GB in all. Its image encoder is DINOv3, under Meta's DINOv3 License; the rest is MIT and Apache-2.0."
+      "description": "TripoSplat as ONNX (triposplat_flow.onnx). Pick it from the catalog: it downloads with its nine other files, 5.4 GB in all. Its image encoder is DINOv3, under Meta's DINOv3 License; the rest is MIT and Apache-2.0."
     },
     {
       "name": "azimuth",

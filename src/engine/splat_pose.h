@@ -10,7 +10,7 @@
 #include "engine/view_camera.h"
 
 #include <array>
-#include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -47,9 +47,10 @@ struct PhotoPose {
 constexpr int kPoseSearchSide = 256;
 
 // The pose of `saved` (the file's own frame) that fits `matte`. With no object in the matte, or a render that shows
-// nothing, or after a cancel: the prediction as it is, its framing the crop's, and iou 0.
+// nothing, or after a cancel: the prediction as it is, its framing the crop's, and iou 0. `cancelled` (may be empty)
+// is asked on this thread before each of the search's renders; once true the search ends.
 PhotoPose fitPhotoPose(const Cloud &saved, const PredictedCamera &predicted, const Matte &matte,
-                       const std::atomic<bool> *cancelled = nullptr);
+                       const std::function<bool()> &cancelled = {});
 
 // The comment lines of a splat file's header (without "comment "); empty when it cannot be read.
 std::vector<std::string> headerComments(const std::string &path);

@@ -56,7 +56,7 @@ Vec3 target(const Camera &camera, const Source &source) {
 
 Pose pose(const Camera &camera, const Source &source) {
     const double a = radians(-camera.azimuth), r = radians(camera.roll);
-    // The elevation from the photo's, held at straight up or down once the photo's pitch is in it.
+    // The elevation from the photo's, held at straight up or down once the photo's pitch is in it (reachable()).
     const double e = radians(source.pitch == 0 ? camera.elevation : std::clamp(camera.elevation + source.pitch, -90.0, 90.0));
     const Mat3 ry{{{std::cos(a), 0, std::sin(a)}, {0, 1, 0}, {-std::sin(a), 0, std::cos(a)}}};
     const Mat3 rx{{{1, 0, 0}, {0, std::cos(e), std::sin(e)}, {0, -std::sin(e), std::cos(e)}}};
@@ -153,6 +153,14 @@ double pointSize(const Camera &camera, const Source &source, double sourceZ, dou
     if (viewZ <= 0 || source.width <= 0)
         return 0;
     return sourceZ * camera.lens * source.spacing * (frameWidth / source.width) / viewZ;
+}
+
+Limits reachable(Limits limits, const Source &source) {
+    if (source.pitch != 0) {
+        limits.maxElevation = std::max(limits.minElevation, std::min(limits.maxElevation, 90 - source.pitch));
+        limits.minElevation = std::min(limits.maxElevation, std::max(limits.minElevation, -90 - source.pitch));
+    }
+    return limits;
 }
 
 Camera clamped(const Camera &camera, const Limits &limits) {
