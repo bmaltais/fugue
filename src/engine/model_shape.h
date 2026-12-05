@@ -118,7 +118,8 @@ struct ModelShape {
     // file carries it: MOSS-Image's official Qwen3.5 one ("qwen3.5-tokenizer"), Ming-Image's Ling one ("ming-ling-tokenizer").
     // Empty for a model that reads none.
     QString tokenizerId;
-    // A Ling encoder file that holds Ming-Image's vision tower: only then can the engine read reference pictures with it.
+    // A language model text encoder file that holds a vision tower (Ming-Image's Ling, a Qwen-VL): only then can the engine
+    // read reference pictures with it, for a model that needs it to.
     bool visionTower = false;
     // The quantization stable-diffusion.cpp has no kernels for that the file is in ("ComfyUI
     // nvfp4 quantization", "GPTQ"); empty when it can load it.

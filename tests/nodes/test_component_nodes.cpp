@@ -2059,6 +2059,71 @@ private slots:
                  (QJsonArray{QJsonObject{{"image", first.path()}}, QJsonObject{{"image", second.path()}}}));
     }
 
+    // Qwen-Image 2.1 matches what the text encoder saw to the reference latent, and the engine's own sizing follows the output's size,
+    // which the encode does not know (#950): under "auto" both stages get the pictures at about a megapixel, kept as they are. A
+    // text encoder without the vision tower is refused.
+    void qwenImage21SizesItsReferencesTheSameInBothStages() {
+        Bench bench;
+        const auto part = [&](const char *type, const char *file, const QJsonObject &shapes) {
+            return bench.model(QString::fromLatin1(type), QString::fromLatin1(file), safetensors(shapes));
+        };
+        QJsonObject parts{
+            {"diffusion_model", part("fugue/diffusion-model", "diffusion_models/qwen21.safetensors",
+                                     {{"img_in.weight", QJsonArray{4096, 64}},
+                                      {"time_text_embed.timestep_embedder.linear_1.weight", QJsonArray{4096, 256}},
+                                      {"txt_in.in_layer.weight", QJsonArray{4096, 4096}}})},
+            {"text_encoder", part("fugue/text-encoder", "text_encoders/qwen3vl.safetensors",
+                                  {{"model.embed_tokens.weight", QJsonArray{151936, 4096}},
+                                   {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}},
+                                   {"model.visual.blocks.0.attn.proj.weight", QJsonArray{1152, 1152}}})},
+            {"vae", bench.model("fugue/vae", "vae/qwen21.safetensors")}};
+        const QJsonObject model = bench.loaded(parts);
+        const Values inputs{{"model", Value(model)}, {"prompt", Value("make it night")},
+                            {"references", Value::list({Value(picture(bench, "square.png", 1440, 1440)),
+                                                        Value(picture(bench, "wide.png", 330, 190, 4))})}};
+        const Result<JobRequest> encode = bench.request(kTextEncode, inputs);
+        QVERIFY2(encode, encode ? "" : qPrintable(encode.error().message));
+        QCOMPARE(encode->params.value("ref_image_args").toString(), QStringLiteral("resize_before_vae=false"));
+        const QJsonArray sent = encode->params.value("ref_images").toArray();
+        QCOMPARE(sent.size(), 2);
+        const QList<QSize> fitted{{1024, 1024}, {1344, 768}};
+        for (qsizetype i = 0; i < fitted.size(); ++i) {
+            const vips::VImage image = vips::VImage::new_from_file(sent.at(i).toObject().value("image").toString().toUtf8().constData());
+            QCOMPARE(QSize(image.width(), image.height()), fitted.at(i));
+            QCOMPARE(image.bands(), 3);
+        }
+        const Result<Values> out = bench.outputs(
+            kTextEncode, inputs, JobResult{QJsonObject{{"conditioning", QJsonObject{{"path", bench.workDir() + "/c.bin"}}}}, {}});
+        QVERIFY(out);
+        const Result<Values> empty = bench.run(kEmptyLatent, {{"width", Value(768)}, {"height", Value(768)}});
+        const Result<JobRequest> sample =
+            bench.request(kSampler, {{"model", Value(model)}, {"conditioning", out->value("conditioning")},
+                                     {"latent", empty->value("latent")}, {"seed", Value(1)}, {"steps", Value(4)}});
+        QVERIFY2(sample, sample ? "" : qPrintable(sample.error().message));
+        QCOMPARE(sample->params.value("ref_image_args"), encode->params.value("ref_image_args"));
+        QCOMPARE(sample->params.value("ref_images"), encode->params.value("ref_images"));
+
+        // The key tells a conditioning sized this way from one made before.
+        const auto kernel = bench.kernels.provider("fugue/text-encode");
+        QVERIFY(!kernel->keyExtraFor(bench.context("fugue/text-encode", inputs)).isEmpty());
+        Values exact = inputs;
+        exact.insert("reference_size", Value("exact"));
+        QVERIFY(kernel->keyExtraFor(bench.context("fugue/text-encode", exact)).isEmpty());
+
+        QCOMPARE(kernel->check(bench.context("fugue/text-encode", inputs)).size(), 0);
+        parts.insert("text_encoder", part("fugue/text-encoder", "text_encoders/qwen3-text-only.safetensors",
+                                          {{"model.embed_tokens.weight", QJsonArray{151936, 4096}},
+                                           {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}}}));
+        Values blind = inputs;
+        blind.insert("model", Value(bench.loaded(parts)));
+        const Result<JobRequest> refused = bench.request(kTextEncode, blind);
+        QVERIFY(!refused);
+        QCOMPARE(refused.error().code, QStringLiteral("model_mismatch"));
+        QVERIFY2(refused.error().message.contains("vision tower"), qPrintable(refused.error().message));
+        blind.remove("references"); // text to image needs no tower
+        QVERIFY(bench.request(kTextEncode, blind));
+    }
+
     // Reference size: auto leaves the request as it was; exact asks the engine to keep every picture
     // at the graph's size (ref_image_args) in both stages, the Sampler's value coming from the
     // conditioning, so five pictures of different sizes reach the VAE as they are.

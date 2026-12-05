@@ -546,6 +546,8 @@ ModelShape shapeOf(const Header &header) {
         else
             shape.textKind = TextKind::Llm;
         if (shape.textKind == TextKind::Llm && !ling) {
+            // The engine's own test for a vision tower in the file (generation_image.cpp, prompt_has_vision).
+            shape.visionTower = hasTensor(shapes, QStringLiteral("visual."));
             // GGUF says its architecture; safetensors' layers tell (8.10's pairings, helper.md).
             if (arch == "qwen3" || (arch.isEmpty() && hasTensor(shapes, QStringLiteral("self_attn.q_norm.")) &&
                                     !hasTensor(shapes, QStringLiteral("linear_attn."))))

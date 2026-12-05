@@ -27,6 +27,16 @@ private slots:
                  generic + " (the engine said: MOSS-Image requires the official Qwen3.5 tokenizer.json)");
     }
 
+    // #950: a sample that failed said only "diffusion model compute failed"; the reason was in the log.
+    void aFailedComputeGetsTheEngineReason() {
+        const std::string reason = "Qwen Image 2.1: vision slots and reference latents must have matching sizes";
+        for (const std::string &generic : {std::string("diffusion model compute failed"), std::string("prompt encoding failed")}) {
+            EngineReason kept;
+            kept.record(reason + " --- qwen_image_2_1.hpp:478\n");
+            QCOMPARE(kept.explain(generic), generic + " (the engine said: " + reason + ")");
+        }
+    }
+
     void otherMessagesAndRepeatsAreLeftAlone() {
         QCOMPARE(withEngineReason("out of memory", "some earlier error"), std::string("out of memory"));
         QCOMPARE(withEngineReason("cannot load component from 'x'", ""), std::string("cannot load component from 'x'"));

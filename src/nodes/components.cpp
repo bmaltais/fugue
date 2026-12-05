@@ -524,13 +524,58 @@ Result<QString> readable(const MediaHandle &image, const QString &converted) {
     }
 }
 
+// A part of a model's derived handle as its header says it; nothing when the file is not on this machine or is unreadable.
+std::optional<ModelShape> partShape(const NodeContext &context, const QJsonObject &derived, const QString &part,
+                                    ModelLibrary::Hashing hashing) {
+    if (!derived.contains(part) || !context.hashes)
+        return std::nullopt;
+    std::optional<ModelLibrary> own;
+    const ModelLibrary &library = context.library ? *context.library : own.emplace(ModelLibrary::current(context.registry));
+    const Result<QString> found = library.resolve(derived.value(part).toObject(), *context.hashes, hashing);
+    return found ? ModelShapes::shared().of(found.value()) : std::nullopt;
+}
+
+// Qwen-Image 2.1, by its header: a Qwen-Image transformer (a 3D VAE) that reads Qwen3-VL and takes its VAE's 64 channels.
+bool isQwenImage21(const std::optional<ModelShape> &diffusion) {
+    return diffusion && diffusion->videoVae.value_or(false) && diffusion->latentChannels == 64 &&
+           diffusion->llmFamily == QLatin1String("qwen3");
+}
+
+// Qwen-Image 2.1 matches what its text encoder saw of a reference to the reference's latent, token for token (#950). The
+// engine's own sizing follows the output's size, which Text Encode does not know (the encode would size for 512 x 512), so
+// Fugue sizes each reference itself, the same in both stages: about a megapixel, its aspect kept, each side a multiple of 32
+// (the engine's rounding), and the engine keeps it as it is.
+QSize qwenImage21ReferenceSize(const QSize &picture) {
+    constexpr double kPixels = 1024.0 * 1024.0;
+    static constexpr int kStep = 32;
+    const double width = std::sqrt(kPixels * picture.width() / picture.height());
+    const auto stepped = [](double side) { return std::max(kStep, static_cast<int>(std::round(side / kStep)) * kStep); };
+    return {stepped(width), stepped(width * picture.height() / picture.width())};
+}
+
 // The references of an edit as the generation option ref_images ([{"image": PATH}]), each a
-// file the helper reads; a converted one is written into `workDir`.
-Result<QJsonArray> refImages(const QList<MediaHandle> &references, const QString &workDir) {
+// file the helper reads; a converted one is written into `workDir`. With `fitQwenImage21`, each is
+// brought to qwenImage21ReferenceSize first.
+Result<QJsonArray> refImages(const QList<MediaHandle> &references, const QString &workDir, bool fitQwenImage21) {
     QJsonArray sent;
     for (qsizetype i = 0; i < references.size(); ++i) {
-        const Result<QString> file =
-            readable(references.at(i), QDir(workDir).filePath(QStringLiteral("reference-%1.png").arg(i + 1)));
+        const MediaHandle &image = references.at(i);
+        const QString path = QDir(workDir).filePath(QStringLiteral("reference-%1.png").arg(i + 1));
+        Result<QString> file = path;
+        if (!fitQwenImage21) {
+            file = readable(image, path);
+        } else {
+            if (image.width() <= 0 || image.height() <= 0)
+                return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("references"),
+                                      QStringLiteral("Reference picture %1 has no size.").arg(i + 1));
+            if (!initVips())
+                return vipsUnavailable();
+            try {
+                file = coverToFile(image, qwenImage21ReferenceSize({image.width(), image.height()}), path);
+            } catch (const vips::VError &error) {
+                return vipsError(error, QStringLiteral("media_unreadable"));
+            }
+        }
         if (!file)
             return file.errors();
         sent.append(QJsonObject{{"image", file.value()}});
@@ -544,9 +589,12 @@ Result<QJsonArray> refImages(const QList<MediaHandle> &references, const QString
 // Sampler, so both stages send the same one. Auto sends nothing: the request is as it was.
 constexpr auto kExactReferences = "exact";
 constexpr auto kExactReferenceArgs = "resize_before_vae=false";
+// The conditioning's reference_size for Qwen-Image 2.1 under "auto": Fugue sized the references (refImages), so the engine
+// keeps them as they are. Never a choice of the input.
+constexpr auto kFittedReferences = "qwen21-1mp";
 
 void sendReferenceSize(QJsonObject &params, const QString &size) {
-    if (size == QLatin1String(kExactReferences))
+    if (size == QLatin1String(kExactReferences) || size == QLatin1String(kFittedReferences))
         params.insert(QStringLiteral("ref_image_args"), QLatin1String(kExactReferenceArgs));
 }
 
@@ -1106,6 +1154,7 @@ public:
     // number of references is known (a list output upstream gives a count the check cannot tell).
     Errors check(const NodeContext &context) const override {
         Errors found = checkMingReferences(context);
+        found.append(checkQwenImage21References(context));
         found.append(checkPictureNames(context));
         return found;
     }
@@ -1138,22 +1187,63 @@ private:
         return {warning};
     }
 
+    static bool hasReferences(const NodeContext &context) {
+        const QString references = QStringLiteral("references");
+        return context.linkedInputs.contains(references) || !context.input(references).items().isEmpty();
+    }
+
+    // The reference_size the conditioning of this node carries: the input's, except that "auto" on Qwen-Image 2.1 is Fugue's own
+    // sizing (kFittedReferences, #950).
+    static QString referenceSizeOf(const NodeContext &context, ModelLibrary::Hashing hashing) {
+        const QString size = context.input(QStringLiteral("reference_size")).text();
+        if (size == QLatin1String(kExactReferences))
+            return size;
+        const QJsonObject derived = derivedOf(context.input(QStringLiteral("model")).json().toObject());
+        return isQwenImage21(partShape(context, derived, QStringLiteral("base"), hashing)) ? QString::fromLatin1(kFittedReferences) : size;
+    }
+
+    // Qwen-Image 2.1 reads references with its encoder's vision tower too. Without one the engine encodes the prompt alone and
+    // the Sampler fails on the missing picture tokens, so it is said here (#950).
+    static Errors checkQwenImage21References(const NodeContext &context) {
+        if (!hasReferences(context))
+            return {};
+        const QJsonObject derived = derivedOf(context.input(QStringLiteral("model")).json().toObject());
+        const auto hashing = ModelLibrary::Hashing::RememberedOnly;
+        if (!isQwenImage21(partShape(context, derived, QStringLiteral("base"), hashing)))
+            return {};
+        const std::optional<ModelShape> encoder = partShape(context, derived, QStringLiteral("text_encoder"), hashing);
+        if (!encoder || encoder->textKind != TextKind::Llm || encoder->visionTower)
+            return {};
+        return {makeInputError(
+            QStringLiteral("model_mismatch"), QStringLiteral("references"),
+            QStringLiteral("Qwen-Image 2.1 looks at reference pictures with its text encoder's vision tower, and %1 has none.")
+                .arg(derived.value(QStringLiteral("text_encoder")).toObject().value(QStringLiteral("name")).toString()),
+            QStringLiteral("Pick a Qwen3-VL 8B text encoder file that holds the vision tower in Load Models, or unlink References."))};
+    }
+
+public:
+    // The cache key says that Fugue sizes the references (Qwen-Image 2.1 under "auto"), so a conditioning encoded before it did
+    // is not served again.
+    QString keyExtraFor(const NodeContext &context) const override {
+        if (!context.inputs.contains(QStringLiteral("model")) || context.input(QStringLiteral("references")).isEmpty())
+            return {};
+        const QString size = referenceSizeOf(context, ModelLibrary::Hashing::RememberedOnly);
+        return size == QLatin1String(kFittedReferences) ? QStringLiteral("references:%1").arg(size) : QString();
+    }
+
+private:
     // Ming-Image reads a reference twice: its text encoder's vision tower sees it, and the diffusion model gets it as a latent of
     // the output's size. An encoder file without the tower is an error; the inputs that size or lay out a reference for other
     // models are a warning, never silently dropped. Nothing when a file is not on this machine (the engine then says it).
     static Errors checkMingReferences(const NodeContext &context) {
         const QString references = QStringLiteral("references");
-        if (!context.linkedInputs.contains(references) && context.input(references).items().isEmpty())
+        if (!hasReferences(context))
             return {};
         const QJsonObject derived = derivedOf(context.input(QStringLiteral("model")).json().toObject());
         if (!derived.contains(QStringLiteral("base")) || !derived.contains(QStringLiteral("text_encoder")))
             return {};
-        std::optional<ModelLibrary> own;
-        const ModelLibrary &library = context.library ? *context.library : own.emplace(ModelLibrary::current(context.registry));
         const auto shapeOfPart = [&](const QString &part) {
-            const Result<QString> found =
-                library.resolve(derived.value(part).toObject(), *context.hashes, ModelLibrary::Hashing::RememberedOnly);
-            return found ? ModelShapes::shared().of(found.value()) : std::nullopt;
+            return partShape(context, derived, part, ModelLibrary::Hashing::RememberedOnly);
         };
         const std::optional<ModelShape> diffusion = shapeOfPart(QStringLiteral("base"));
         if (!diffusion || diffusion->llmFamily != QLatin1String("ling"))
@@ -1193,7 +1283,7 @@ public:
         const Result<ModelFiles> files = modelInput(context, selection);
         if (!files)
             return files.errors();
-        for (const Error &error : checkMingReferences(context))
+        for (const Error &error : checkMingReferences(context) + checkQwenImage21References(context))
             if (error.severity == Error::Severity::Error)
                 return Errors{error};
         QJsonObject params{{"prompt", context.input(QStringLiteral("prompt")).text()},
@@ -1202,11 +1292,12 @@ public:
         // The references change the encode too: a model that reads them in its text encoder
         // (Qwen-Image Edit), and the guidance sets an edit makes (request.cpp at the pin).
         if (const QList<MediaHandle> references = referencesInput(context); !references.isEmpty()) {
-            const Result<QJsonArray> sent = refImages(references, context.workDir);
+            const QString size = referenceSizeOf(context, ModelLibrary::Hashing::Read);
+            const Result<QJsonArray> sent = refImages(references, context.workDir, size == QLatin1String(kFittedReferences));
             if (!sent)
                 return sent.errors();
             params.insert(QStringLiteral("ref_images"), sent.value());
-            sendReferenceSize(params, context.input(QStringLiteral("reference_size")).text());
+            sendReferenceSize(params, size);
             sendEditFormat(params, editFormatOf(context), EditStage::Encode);
         }
         JobRequest request = job(*files, params, true);
@@ -1245,7 +1336,8 @@ public:
             for (const MediaHandle &image : references)
                 carried.append(image.toJson());
             descriptor.insert(QStringLiteral("references"), carried);
-            if (const QString size = context.input(QStringLiteral("reference_size")).text(); size == QLatin1String(kExactReferences))
+            if (const QString size = referenceSizeOf(context, ModelLibrary::Hashing::Read);
+                size == QLatin1String(kExactReferences) || size == QLatin1String(kFittedReferences))
                 descriptor.insert(QStringLiteral("reference_size"), size);
             const QJsonObject format = editFormatOf(context);
             for (auto it = format.begin(); it != format.end(); ++it)
@@ -1376,12 +1468,13 @@ public:
         if (!references)
             return references.errors();
         if (!references->isEmpty()) {
-            const Result<QJsonArray> sent = refImages(references.value(), context.workDir);
+            const QString size = context.input(QStringLiteral("conditioning")).json().toObject().value(QStringLiteral("meta"))
+                                     .toObject().value(QStringLiteral("reference_size")).toString();
+            const Result<QJsonArray> sent = refImages(references.value(), context.workDir, size == QLatin1String(kFittedReferences));
             if (!sent)
                 return sent.errors();
             params.insert(QStringLiteral("ref_images"), sent.value());
-            sendReferenceSize(params, context.input(QStringLiteral("conditioning")).json().toObject().value(QStringLiteral("meta"))
-                                          .toObject().value(QStringLiteral("reference_size")).toString());
+            sendReferenceSize(params, size);
             sendEditFormat(params, context.input(QStringLiteral("conditioning")).json().toObject().value(QStringLiteral("meta")).toObject(),
                            EditStage::Sample);
         }

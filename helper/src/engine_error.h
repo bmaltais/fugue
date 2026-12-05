@@ -1,7 +1,8 @@
 // The engine's own reason for a failure (#542). A component that cannot be built fails with the one
-// sentence "cannot load component from '<file>'": the reason (a missing tokenizer, a tensor that is
-// not there) goes to the engine's log as an error line and is lost to the caller. The helper keeps
-// the last error line of the log and appends it to such a message.
+// sentence "cannot load component from '<file>'", and a model that does not run with "diffusion model
+// compute failed": the reason (a missing tokenizer, sizes that do not match) goes to the engine's log
+// as an error line and is lost to the caller. The helper keeps the last error line of the log and
+// appends it to such a message.
 #pragma once
 
 #include <algorithm>
@@ -45,10 +46,19 @@ inline std::string cappedReason(std::string reason) {
     return reason.substr(0, cut) + "...";
 }
 
-// `message` (the engine's last error) with the reason from its log when the message says only that
-// a component could not be loaded. A message that already holds the reason is left as it is.
+// Whether an engine error says only what failed, not why: a component that could not be loaded, or a
+// model or text encoder that did not run (#950: "diffusion model compute failed", the reason logged).
+inline bool saysOnlyWhatFailed(const std::string &message) {
+    for (const char *needle : {"cannot load component", "compute failed", "prompt encoding failed"})
+        if (message.find(needle) != std::string::npos)
+            return true;
+    return false;
+}
+
+// `message` (the engine's last error) with the reason from its log when the message says only what
+// failed. A message that already holds the reason is left as it is.
 inline std::string withEngineReason(const std::string &message, const std::string &reason) {
-    if (reason.empty() || message.find("cannot load component") == std::string::npos || message.find(reason) != std::string::npos)
+    if (reason.empty() || !saysOnlyWhatFailed(message) || message.find(reason) != std::string::npos)
         return message;
     return message + " (the engine said: " + cappedReason(reason) + ")";
 }
