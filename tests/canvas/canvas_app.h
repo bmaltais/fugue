@@ -252,7 +252,15 @@ struct App {
         return (canvas && world) || windowUrl != QUrl("qrc:/Main.qml");
     }
 
-    // The Settings window (#748): a window of its own that Main.qml makes the first time it is asked for; null before that.
+    // Settings opens as a sheet over the canvas (#942). This asks for it at `page` and moves it to its own window, as the sheet's
+    // "Open in its own window" does (a window already shown is the one that answers).
+    void openSettingsWindow(const QString &page = {}) const {
+        QMetaObject::invokeMethod(window, "openSettings", Q_ARG(QString, page));
+        if (!settingsWindow() || !settingsWindow()->isVisible())
+            QMetaObject::invokeMethod(window, "popOutSettings");
+    }
+
+    // The Settings window (#748): a window of its own that Main.qml makes the first time the sheet is popped out; null before that.
     QQuickWindow *settingsWindow() const {
         for (QWindow *candidate : QGuiApplication::allWindows())
             if (candidate->objectName() == QLatin1String("settingsWindow"))

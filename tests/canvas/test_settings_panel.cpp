@@ -1,4 +1,5 @@
-// The settings panel in the real window (#51): Ctrl+, opens it, a change made with the mouse
+// The settings panel in the real window (#51): Ctrl+, opens its sheet over the canvas (#942). The pages are one panel for the sheet and
+// Settings' own window, and are tested in the window. A change made with the mouse
 // and keys applies live and is in the file, so a model built from that file has it. The
 // files live in a temporary XDG_CONFIG_HOME, never the owner's.
 
@@ -227,9 +228,9 @@ private slots:
         QFile::remove(fugue::SpendLedger::defaultPath());
     }
 
-    // The window by keys alone (#464, the owner's keyboard rule): opening puts the focus on the current page, Tab walks the page list and
-    // then the page's controls in reading order, Space flips a switch, Escape closes it and the main window keeps its focus item.
-    void theWindowWorksByKeysAlone() {
+    // The sheet by keys alone (#464, #942, the owner's keyboard rule): Ctrl+, puts the focus on the current page, Tab walks the page list
+    // and then the page's controls in reading order, Space flips a switch, Escape closes it and the focus is back on the canvas.
+    void theSheetWorksByKeysAlone() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.canvas->forceActiveFocus();
@@ -237,20 +238,21 @@ private slots:
         QQuickItem *before = app.window->activeFocusItem();
         QVERIFY(!app.canvas->property("hoverMagnifier").toBool());
         QTest::keyClick(app.window, Qt::Key_Comma, Qt::ControlModifier);
-        QTRY_VERIFY(panelOpen(sw(app)));
-        QVERIFY(QTest::qWaitForWindowActive(sw(app)));
-        QTRY_VERIFY(NEED("settingsPage-general")->hasActiveFocus());
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("settingsSheet")) && sheet->property("opened").toBool());
+        QVERIFY(!app.settingsWindow()); // inside the main window
+        QTRY_VERIFY(mainItem(app, "settingsPage-general")->hasActiveFocus());
         // Down moves in the page list and opens that page; Up comes back.
-        QTest::keyClick(sw(app), Qt::Key_Down);
-        QTRY_COMPARE(sw(app)->findChild<QObject *>("settingsPanel")->property("page").toString(), QStringLiteral("keymap"));
-        NEED("settingsPage-keymap")->forceActiveFocus();
-        QTest::keyClick(sw(app), Qt::Key_Up);
-        QTRY_COMPARE(sw(app)->findChild<QObject *>("settingsPanel")->property("page").toString(), QStringLiteral("general"));
+        QTest::keyClick(app.window, Qt::Key_Down);
+        QTRY_COMPARE(sheet->findChild<QObject *>("settingsPanel")->property("page").toString(), QStringLiteral("keymap"));
+        mainItem(app, "settingsPage-keymap")->forceActiveFocus();
+        QTest::keyClick(app.window, Qt::Key_Up);
+        QTRY_COMPARE(sheet->findChild<QObject *>("settingsPanel")->property("page").toString(), QStringLiteral("general"));
         // Tab: out of the list into the page, the kit's ring on each, until the magnify switch; Space flips it.
         QStringList order;
         for (int i = 0; i < 60; ++i) {
-            QTest::keyClick(sw(app), Qt::Key_Tab);
-            QQuickItem *focused = sw(app)->activeFocusItem();
+            QTest::keyClick(app.window, Qt::Key_Tab);
+            QQuickItem *focused = app.window->activeFocusItem();
             QVERIFY(focused);
             QQuickItem *named = focused;
             while (named && named->objectName().isEmpty())
@@ -260,13 +262,12 @@ private slots:
                 break;
         }
         QVERIFY2(order.last() == "hoverMagnifier", qPrintable(order.join(',')));
-        QTest::keyClick(sw(app), Qt::Key_Space);
+        QTest::keyClick(app.window, Qt::Key_Space);
         QTRY_VERIFY(app.canvas->property("hoverMagnifier").toBool());
         QVERIFY(fugue::SettingsModel(app.settings.path()).hoverMagnifier());
-        // Escape closes it; the main window's own focus item was never touched (which window the keyboard goes to next is the compositor's).
-        QTest::keyClick(sw(app), Qt::Key_Escape);
-        QTRY_VERIFY(!panelOpen(sw(app)));
-        QVERIFY(before->hasFocus());
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!sheet->property("visible").toBool());
+        QTRY_VERIFY(before->hasActiveFocus());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -292,7 +293,7 @@ private slots:
         providers.close();
         app.settings.reload();
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         sw(app)->resize(900, 1300);
         QTest::qWait(500);
@@ -311,6 +312,7 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.commands.trigger("cache.clear-previews");
+        QVERIFY(QMetaObject::invokeMethod(app.window, "popOutSettings"));
         QTRY_VERIFY(panelOpen(sw(app)));
         NEED("cacheQuestion");
         QTRY_VERIFY(NEED("cacheQuestionDetail")->property("text").toString().contains("Nothing is lost for good"));
@@ -324,6 +326,7 @@ private slots:
         QVERIFY(QFile::exists(file));
         // Asked again, the yes clears it, and the page says how much.
         app.commands.trigger("cache.clear-previews");
+        QVERIFY(QMetaObject::invokeMethod(app.window, "popOutSettings"));
         click(app, NEED("cacheYes"));
         QTRY_VERIFY(!QFile::exists(file));
         QTRY_VERIFY(NEED("cacheMessage")->property("text").toString().contains("Cleared"));
@@ -337,6 +340,7 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.commands.trigger("cache.clear-previews");
+        QVERIFY(QMetaObject::invokeMethod(app.window, "popOutSettings"));
         QTRY_VERIFY(panelOpen(sw(app)));
         NEED("cacheQuestion"); // the previews' question, shown by the command
         click(app, NEED("cacheNo"));
@@ -350,6 +354,7 @@ private slots:
         probe.close();
         // Something to clear: measured again when the page is made again.
         app.commands.trigger("cache.clear-previews");
+        QVERIFY(QMetaObject::invokeMethod(app.window, "popOutSettings"));
         click(app, NEED("cacheNo"));
         QQuickItem *button = NEED("cacheClearAll");
         QTRY_VERIFY(button->property("enabled").toBool());
@@ -400,6 +405,7 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.commands.trigger("cache.clear-previews");
+        QVERIFY(QMetaObject::invokeMethod(app.window, "popOutSettings"));
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("cacheNo"));
         QTRY_VERIFY(find(sw(app), "cacheFrozenRelease")); // measured off the UI thread
@@ -467,6 +473,7 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         app.commands.trigger("cache.clear-previews");
+        QVERIFY(QMetaObject::invokeMethod(app.window, "popOutSettings"));
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("cacheResults-5"));
         QTRY_COMPARE(fugue::SettingsModel(app.settings.path()).cacheResultsGb(), 5.0);
@@ -481,7 +488,7 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         QCOMPARE(app.canvas->property("navigation").toString(), QStringLiteral("legacy"));
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("navigation-standard"));
         QTRY_COMPARE(app.canvas->property("navigation").toString(), QStringLiteral("standard"));
@@ -499,7 +506,7 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         QVERIFY(!app.canvas->property("hoverMagnifier").toBool());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         QQuickItem *toggle = NEED("hoverMagnifier");
         QVERIFY(!toggle->property("on").toBool());
@@ -516,7 +523,7 @@ private slots:
     void theRestoreTabsSwitchPersists() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         QQuickItem *toggle = NEED("restoreTabs");
         QVERIFY(toggle->property("on").toBool());
@@ -531,7 +538,7 @@ private slots:
     void whatAStartShowsPersists() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("startWith-templates"));
         QTRY_COMPARE(fugue::SettingsModel(app.settings.path()).startWith(), QString("templates"));
@@ -545,7 +552,7 @@ private slots:
         QVERIFY(app.open());
         const auto corner = [&] { return app.theme.look()->property("corner").toInt(); };
         QCOMPARE(corner(), 8);
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-theme"));
         QQuickItem *toggle = NEED("lookCornersOmarchy");
@@ -566,7 +573,7 @@ private:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         QCOMPARE(app.settings.applyLookPreset(preset), QString());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-theme"));
         sw(app)->contentItem()->forceActiveFocus();
@@ -594,7 +601,7 @@ private slots:
     void thePagesAreAlphabeticalAndOpenOnGeneral() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         QObject *panel = sw(app)->findChild<QObject *>("settingsPanel");
         QCOMPARE(panel->property("page").toString(), QStringLiteral("general"));
@@ -609,7 +616,7 @@ private slots:
     void aTypedFolderIsCheckedAndPersists() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-folders"));
         openFolderRow(app, "output_folder");
@@ -633,7 +640,7 @@ private slots:
     void chooseOpensTheFolderDialog() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-folders"));
         openFolderRow(app, "output_folder");
@@ -656,7 +663,7 @@ private slots:
         }
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-folders"));
         openFolderRow(app, "model_paths");
@@ -679,7 +686,7 @@ private slots:
     void runOptionsReachNewNodes() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-run"));
         click(app, NEED("newSeed-fixed"));
@@ -699,7 +706,7 @@ private slots:
         QVERIFY(app.open());
         const QString providers = app.settings.providersPath();
         QVERIFY(providers.startsWith(app.dir.path()));
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-providers"));
         NEED("providerRow-0");
@@ -738,7 +745,7 @@ private slots:
         fugue::SpendLedger ledger;
         const QString token = ledger.reserve("fal.ai", 1200000000, std::nullopt, false)->token;
         ledger.settle(token, 1200000000, false);
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-providers"));
         click(app, NEED("providerRow-0")); // the model server of this computer
@@ -788,7 +795,7 @@ private slots:
         ledger.settle(token, 4120000000, false);
         const QString held = ledger.reserve("fal.ai", 250000000, std::nullopt, false)->token; // and a job going: $0.25 held
         Q_UNUSED(held);
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         sw(app)->resize(900, 760);
         click(app, NEED("settingsPage-providers"));
@@ -807,7 +814,7 @@ private slots:
     void theSearchFiltersAndAddingAServiceFocusesTheMaskedKey() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-providers"));
         QQuickItem *search = NEED("providerSearch");
@@ -864,7 +871,7 @@ private slots:
         QCOMPARE(app.settings.addPreset("fal"), QString());
         const int fal = app.settings.providers().size() - 1;
         QVERIFY(fal >= 1);
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-providers"));
         const auto header = [&](int n) { return NEED(QStringLiteral("providerRow-%1").arg(n))->property("header").value<QQuickItem *>(); };
@@ -939,7 +946,7 @@ private slots:
         const QString keymap = fugue::CommandRegistry::keymapPath();
         QVERIFY(keymap.startsWith(m_config.path()));
         QFile::remove(keymap);
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         click(app, NEED("settingsPage-keymap"));
         click(app, NEED("keymapOpen"));
@@ -960,7 +967,7 @@ private slots:
     void everyPageOpensWithoutWarnings() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         for (const QString &page : QStringList{"cache", "folders", "general", "keymap", "packs", "providers", "run", "theme"}) {
             click(app, NEED("settingsPage-" + page));
@@ -974,7 +981,7 @@ private slots:
     void aTallPageKeepsItsContentClearOfTheScrollBar() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         sw(app)->resize(sw(app)->width(), 420);
         int overflowing = 0;
@@ -1039,7 +1046,7 @@ private slots:
             QTest::qWait(500);
             QVERIFY(test_support::grab(sw(app)).save(QStringLiteral("%1/runpod-%2-%3.png").arg(out, name, tag)));
         };
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         sw(app)->resize(1300, 1000);
         click(app, NEED("settingsPage-providers"));
@@ -1221,7 +1228,7 @@ private slots:
                     return f.toMap().value("value").toString();
             return QString();
         };
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         sw(app)->resize(1300, 1100);
         click(app, NEED("settingsPage-providers"));
@@ -1400,7 +1407,7 @@ private slots:
             QTest::qWait(300);
             QVERIFY(test_support::grab(sw(app)).save(QStringLiteral("%1/runpod-log-%2-%3.png").arg(out, shotName, tag)));
         };
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(panelOpen(sw(app)));
         sw(app)->resize(1300, 1000);
         click(app, NEED("settingsPage-providers"));

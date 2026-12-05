@@ -33,7 +33,7 @@ ApplicationWindow {
     Material.background: App.theme.background
     Material.foreground: App.theme.foreground
     // The window manager's close (Super+W, the title bar's x) asks about unsaved work as Quit does (spec 11.3).
-    // Settings is a window of its own beside this one (#748): it goes with this one, and the program ends. A close that was refused (the
+    // Settings in its own window (#748) goes with this one, and the program ends. A close that was refused (the
     // quit question) leaves both.
     onClosing: close => {
         close.accepted = App.commands.mayCloseWindow()
@@ -522,7 +522,7 @@ ApplicationWindow {
         AreaHandle { look: App.theme.look }
     }
 
-    // The Settings window (#51, #748), made the first time app.settings (Ctrl+,) asks for it.
+    // Settings (#51): app.settings (Ctrl+,) and whatever else asks for a page (openSettings, below).
     Connections {
         target: App.commands
         function onWindowRequested(id) {
@@ -564,11 +564,15 @@ ApplicationWindow {
             }
         }
     }
-    // One window, kept: asked again it comes forward, at `page` ("" keeps the page it shows).
+    // Settings is a sheet over the canvas (settings/SettingsSheet.qml, #942); its "Open in its own window" moves it to a window of its
+    // own (settings/SettingsWindow.qml, #748). Each is made the first time and kept. While the window is shown it is the one that answers
+    // (raised, at `page`); once it is closed the sheet answers again, at the page the window had. Nothing remembers the choice.
+    property var settingsSheet: null
     property var settingsWindow: null
-    // Nothing of this window is ever hidden behind Settings (#748): a floating window stays over a tiled one in sway and Hyprland, so a modal
-    // popup that opens here (a question, the model setup, Templates, Projects, Get ready) closes Settings first. One place for all of them: the
-    // overlay's children change when a popup opens, and the popup is looked at once it is shown. Ctrl+, brings Settings back.
+    // Nothing of this window is ever hidden behind the Settings window (#748): a floating window stays over a tiled one in sway and Hyprland,
+    // so a modal popup that opens here (a question, the model setup, Templates, Projects, Get ready) closes it first. One place for all of
+    // them: the overlay's children change when a popup opens, and the popup is looked at once it is shown. The sheet needs none of this: a
+    // popup that opens after it is stacked over it.
     Connections {
         target: win.contentItem.Overlay.overlay
         function onChildrenChanged() { Qt.callLater(win.closeSettingsUnderModal) }
@@ -577,15 +581,42 @@ ApplicationWindow {
         if (win.settingsWindow && win.settingsWindow.visible && App.modalPopupOpen(win))
             win.settingsWindow.close()
     }
+    // At `page` ("" keeps the page it shows).
     function openSettings(page: string) {
         if (!win.appSettingsModel)
             return
-        if (!win.settingsWindow)
+        if (win.settingsWindow && win.settingsWindow.visible) {
+            win.settingsWindow.present(page)
+            return
+        }
+        if (!win.settingsSheet) {
+            win.settingsSheet = settingsSheetComponent.createObject(win.contentItem, {model: win.appSettingsModel})
+            win.settingsSheet.popOutRequested.connect(win.popOutSettings)
+        }
+        win.settingsSheet.present(page)
+    }
+    function popOutSettings() {
+        const sheet = win.settingsSheet
+        // At once, with no fade: a modal popup still going would close the window as it shows.
+        const fade = sheet.exit
+        sheet.exit = null
+        sheet.close()
+        sheet.exit = fade
+        if (!win.settingsWindow) {
             win.settingsWindow = settingsComponent.createObject(win.contentItem, {transientParent: win})
-        win.settingsWindow.present(page)
+            win.settingsWindow.visibleChanged.connect(() => {
+                if (!win.settingsWindow.visible)
+                    sheet.page = win.settingsWindow.page // the next ask, the sheet's, is where the window was left
+            })
+        }
+        win.settingsWindow.present(sheet.page)
+    }
+    Component {
+        id: settingsSheetComponent
+        SettingsSheet {}
     }
     // The PhotoCraft panel (#847, File > PhotoCraft panel…): a window of its own beside this one, made the first time it is asked for and kept
-    // (the poll runs only while it is shown); a transient child as Settings is, so it floats and goes with this window. Asked again it comes forward.
+    // (the poll runs only while it is shown); a transient child as the Settings window is, so it floats and goes with this window. Asked again it comes forward.
     property var photoCraftWindow: null
     function openPhotoCraft() {
         if (App.photoCraft === null)

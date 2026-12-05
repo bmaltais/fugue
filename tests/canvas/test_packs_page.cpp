@@ -176,7 +176,7 @@ private slots:
     void saysNoAndNothingIsInstalled() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
         openFor(app, "packAddRow", "packLocation");
@@ -207,7 +207,7 @@ private slots:
             QVERIFY(test_support::grab(app.settingsWindow()).save(
                 QStringLiteral("%1/packs-question-%2-%3.png").arg(shots, what, qEnvironmentVariable("FUGUE_SHOT_TAG", "dark"))));
         };
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
 
@@ -265,7 +265,7 @@ private slots:
         app.model.select({instance});
         QVERIFY2(app.model.groups()->saveGroupToLibrary(), qPrintable(app.model.groups()->problem()));
         QVERIFY(QFileInfo(packs() + "/local/group/node.json").isFile());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
         QTRY_VERIFY_WITH_TIMEOUT(find(app.settingsWindow(), "libraryGroup-local/group"), 20000);
@@ -355,7 +355,7 @@ private slots:
         QCOMPARE(secretOf().value("name").toString(), QString("token_1"));
         QVERIFY(!secretOf().value("set").toBool());
 
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
         openFor(app, "pack-io.example.keyed", "packSecret-io.example.keyed-token_1");
@@ -400,7 +400,7 @@ private slots:
         App app(load(emptyDoc));
         QVERIFY(app.open());
         QVERIFY(app.settings.packs()->setSecret("io.example.keyed", "token_1", "made-up-key-1234")); // set: the Clear chip shows too
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         click(app, NEED("settingsPage-packs"));
         openFor(app, "pack-io.example.keyed", "packSecret-io.example.keyed-token_1");
@@ -487,7 +487,7 @@ private slots:
         broken.close();
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY_WITH_TIMEOUT(panelOpen(app.settingsWindow()), 20000);
         app.settingsWindow()->resize(1300, 850);
         click(app, NEED("settingsPage-packs"));

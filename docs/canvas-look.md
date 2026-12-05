@@ -939,7 +939,7 @@ QT_QUICK_BACKEND=rhi build/test_kit shots`); every new or changed element is add
 | Node cards, Compact and Flat | `src/canvas/CanvasNode.qml` and delegates | Built (20.14, #466) |
 | Scroll bar | `src/canvas/FugueScrollBar.qml` | Built (16.1): 2.5u gutter, no track at rest, `kitTrack` while hovered, a 1u to 1.5u `label` pill; params `thumbAlpha`, `thumbAlphaLight`, `thumbHover`, `thumbPress` |
 | App icon, wordmark | `share/icons`, `share/brand`, `fugueMark` | Built |
-| Settings window, Get ready sheet, Needs panel | `SettingsPanel`, `SettingsParts`, `GetReadySheet`, `NeedsPanel` | Built (20.20); Panel colour is the Colour slider, Node style a chooser in Theme > Look |
+| Settings, Get ready sheet, Needs panel | `SettingsPanel`, `SettingsParts`, `GetReadySheet`, `NeedsPanel` | Built (20.20); Panel colour is the Colour slider, Node style a chooser in Theme > Look |
 
 ### 20.3 Tokens
 
@@ -1369,7 +1369,7 @@ compositor draws their outline (Hyprland rounds it itself); the full Fugue windo
 
 ### 20.20 Settings, Get ready and the Needs panel (Built; #464, #469)
 
-- **Settings.** A window of its own (#748, `SettingsWindow.qml`: no scrim, no shadow; the card is rounded in a look that has an alpha surface, as the app's own window). A Slate `KitPanel` with a `KitHero` ("Settings", one line, close), the pages as rows on the left (the chosen one in the Slate
+- **Settings.** A large sheet over the canvas (#942, `SettingsSheet.qml`: the Templates frame, 1200 x 800 at most, the scrim and the level 3 shadow, **Open in its own window** in the header), or a window of its own (#748, `SettingsWindow.qml`: no scrim, no shadow; the card is rounded in a look that has an alpha surface, as the app's own window). Either way a Slate `KitPanel` with a `KitHero` ("Settings", one line, close), the pages as rows on the left (the chosen one in the Slate
   tone, as the Templates categories), the page on the right. `SettingsParts` is on the kit: `Setting` is a group-glass card (title, what
   it does, origin, its control; `head` puts a control on the title's line), `Toggle` a `KitToggle`, `SmallButton` a raised `KitChip`
   (`highlighted` is the accent primary, `danger` the red tint), `Field` a `KitWell`; `Choices` is a `KitSegmented` for up to four short

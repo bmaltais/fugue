@@ -8,14 +8,16 @@ import "../menu"
 import "../canvas"
 import "../kit/KitKeys.js" as KitKeys
 
-// The settings pages (#51), shown by SettingsWindow.qml, a window of its own beside the canvas (#748): nine pages on the left, the
-// page on the right. Each change goes to the model (settings_model.h), which checks it and
+// The settings pages (#51), shown by SettingsSheet.qml, a large sheet over the canvas (#942), or by SettingsWindow.qml, a window of
+// its own beside it (#748), whichever the person chose (the sheet's "Open in its own window"): the pages on the left, the page on
+// the right. Each change goes to the model (settings_model.h), which checks it and
 // writes the file at once; a refused change shows why under the page and writes nothing.
 // In the Drift kit (docs/canvas-look.md 20, #464): a Slate KitPanel with a KitHero header, the pages as tone-tinted rows on the left
 // (as the Templates categories), each page's settings as kit cards and rows on the right. Keys: opening focuses the current page, Tab
-// and Shift+Tab walk the page list, then the page's controls, Up and Down move in the list, Space flips a toggle. The close
-// (the hero's, and the window's own keys) is `closeRequested`: the window closes.
-Item {
+// and Shift+Tab walk the page list, then the page's controls, Up and Down move in the list, Space flips a toggle. The keys of both
+// hosts are here: Escape, Ctrl+W and the key of app.settings (Ctrl+,) close it, as the hero's x does (`closeRequested`), Ctrl+Q is the
+// quit command, Ctrl+F the page's search. A popup inside takes its own keys, so Escape in a picker closes the picker only.
+FocusScope {
     id: panel
     objectName: "settingsPanel"
     required property SettingsModel model
@@ -28,13 +30,41 @@ Item {
     onPageChanged: scroller.contentY = 0
     // Why the last change was refused, until the next change.
     property string error: ""
-    // The card's corner: the window gives the one it has (square where it has no rounded edge of its own).
+    // The card's corner: the host gives the one it has (square where it has no rounded edge of its own).
     property real cardRadius: 0
+    // In the sheet the header offers "Open in its own window", and what asks for the model setup is the main window's (ModelSetup::where).
+    property bool inSheet: false
+    readonly property string setupPlace: inSheet ? "" : "settings"
     signal closeRequested()
+    signal popOutRequested()
     // Ctrl+F: the page that has a search puts the keyboard in it.
     signal findRequested()
 
-    // The window was shown: a refusal of last time is gone, the files are read again, and the current page's tab has the keyboard.
+    // Escape closes from any page and from a text field. Ctrl+W, the key of app.settings and the quit command's are taken as key presses:
+    // the window host keeps its keys (`ownKeys`, modal_guard.h) and the sheet is modal, which puts the main window's shortcuts to sleep.
+    Keys.onEscapePressed: closeRequested()
+    Keys.onPressed: event => {
+        if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_W) {
+            closeRequested()
+        } else if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_F) {
+            findRequested()
+        } else if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) { // never a bare letter: a field owns it
+            const id = App.commands.ownerOfPress(event.key, event.modifiers)
+            if (id === "app.settings")
+                closeRequested()
+            else if (id === "app.quit")
+                App.commands.trigger("app.quit") // its question, if it asks one, opens over the sheet or closes the window first
+            else
+                return
+        } else {
+            return
+        }
+        event.accepted = true
+    }
+    // Tab walks the panel's controls: it is also the main window's "Add a node by search" key.
+    Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+
+    // The host was shown: a refusal of last time is gone, the files are read again, and the current page's tab has the keyboard.
     function begin() {
         error = ""
         model.reload()
@@ -126,6 +156,18 @@ Item {
             subtitle: qsTr("How Fugue looks, where it keeps things and how it runs.")
             showClose: true
             onClosed: panel.closeRequested()
+            KitChip {
+                objectName: "settingsPopOut"
+                visible: panel.inSheet
+                look: panel.look
+                frosted: true
+                backdrop: hero.backdropItem
+                backdropSource: hero.shownSource
+                glyph: "app-window"
+                text: qsTr("Open in its own window")
+                tip: qsTr("Keep Settings beside the graph while you work")
+                onTapped: panel.popOutRequested()
+            }
         }
 
         RowLayout {

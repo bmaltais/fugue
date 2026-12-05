@@ -480,7 +480,7 @@ private slots:
         App app(load(emptyDoc));
         model = makeModel(app);
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(settingsOpen(app));
         QQuickItem *tag = NEED("origin-navigation");
         QCOMPARE(textOf(tag), QString("Inherited from Default"));
@@ -508,7 +508,7 @@ private slots:
         App app(load(emptyDoc));
         model = makeModel(app);
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(settingsOpen(app));
         QTRY_VERIFY(findAny(app, "navigation-legacy"));
         QVERIFY(!findAny(app, "origin-navigation"));
@@ -522,7 +522,7 @@ private slots:
         App app(load(emptyDoc));
         model = makeModel(app);
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(settingsOpen(app));
         click(app, NEED("settingsPage-folders"));
         openFolderRow(app, "model_paths");
@@ -544,7 +544,7 @@ private slots:
         App app(load(emptyDoc));
         model = makeModel(app);
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(settingsOpen(app));
         click(app, NEED("settingsPage-packs"));
         clickHeader(app, "pack-io.example.tools"); // the badge and the warning are in the open row
@@ -566,7 +566,7 @@ private slots:
         App app(load(emptyDoc));
         model = makeModel(app);
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(settingsOpen(app));
         click(app, NEED("settingsPage-packs"));
         QTRY_VERIFY(findAny(app, "packState-io.example.tools"));
@@ -644,7 +644,7 @@ private slots:
         shot(app, "projects-blocked");
         QMetaObject::invokeMethod(app.window->findChild<QObject *>("projectsDialog"), "close");
         QTRY_VERIFY(!open(app.window, "projectsDialog"));
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(settingsOpen(app));
         shot(app, "projects-settings-general");
         click(app, NEED("settingsPage-folders"));

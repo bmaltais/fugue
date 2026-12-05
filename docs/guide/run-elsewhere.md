@@ -116,8 +116,8 @@ cannot use the same network volume.
 ### From key to first run
 
 1. Open **Settings** (Ctrl+,) **> Providers**, then **Add a service**, and press **Add** on **RunPod** (under Cloud
-   services). Settings is a window of its own: leave it open beside the graph to watch the pod's status and cost while
-   you work, and close it with Esc or Ctrl+W.
+   services). Settings opens as a sheet over the graph. Press **Open in its own window** at its top to keep it
+   beside the graph and watch the pod's status and cost while you work; Esc or Ctrl+W closes either.
 2. **Key:** paste a RunPod API key. **Get a key** opens RunPod's settings page. Give the key read access to pods,
    or the pod's log cannot be shown.
 3. **GPU:** Fugue fills in a GPU (the cheapest with at least 24 GB). **Change…** opens **Choose GPUs**: search,

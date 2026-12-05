@@ -732,6 +732,7 @@
   "Enter group": "Enter group",
   "Enter the selected group": "Enter the selected group",
   "Esc to close": "Esc to close",
+  "Keep Settings beside the graph while you work": "Keep Settings beside the graph while you work",
   "Every instance of the group in this workflow moves to the new version; values and links of inputs and outputs that go are dropped.": "Every instance of the group in this workflow moves to the new version; values and links of inputs and outputs that go are dropped.",
   "Expand": "Expand",
   "Export compiled graph…": "Export compiled graph…",

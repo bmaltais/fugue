@@ -99,7 +99,7 @@ class TestQuestionDialogs : public QObject {
             QTRY_VERIFY(!group->property("visible").toBool());
         }
 
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(app.settingsWindow() && app.settingsWindow()->isExposed()); // a window of its own (#748)
         QTest::qWait(300);
         QVERIFY(test_support::grab(app.settingsWindow()).save(QString::fromLocal8Bit(qgetenv("FUGUE_SHOT_DIR")) + "/question-reference-settings-" + tag + ".png"));

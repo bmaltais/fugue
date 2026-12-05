@@ -1,6 +1,7 @@
-// Settings as a window of its own (#748): one window however often it is asked for, its size kept between runs, closed by Escape, Ctrl+W,
-// Ctrl+, and its close button, usable beside the canvas, ended with the main window, and showing what it opens in itself. The pages are
-// tested by test_settings_panel; here is what the window adds. Files live in the temporary folders of the test environment.
+// Settings (#942): a sheet over the canvas by default, and its own window (#748) from the sheet's "Open in its own window". The sheet:
+// the page kept on the switch and back, its keys, and what opens over it. The window: one however often it is asked for, its size kept
+// between runs, closed by Escape, Ctrl+W, Ctrl+, and its close button, usable beside the canvas, ended with the main window, and showing
+// what it opens in itself. The pages are tested by test_settings_panel. Files live in the temporary folders of the test environment.
 
 #include <QFile>
 #include <QtTest>
@@ -54,6 +55,18 @@ bool sheetOpenInTheMainWindow(App &app) {
 
 bool shown(App &app) { return app.settingsWindow() && app.settingsWindow()->isVisible() && app.settingsWindow()->isExposed(); }
 
+QObject *sheet(App &app) { return app.window->findChild<QObject *>("settingsSheet"); }
+bool sheetOpened(App &app) { return sheet(app) && sheet(app)->property("opened").toBool(); }
+bool sheetGone(App &app) { return sheet(app) && !sheet(app)->property("visible").toBool(); }
+QString pageOf(QObject *host) { return host->findChild<QObject *>("settingsPanel")->property("page").toString(); }
+void openSheet(App &app, const QString &page = {}) {
+    QMetaObject::invokeMethod(app.window, "openSettings", Q_ARG(QString, page));
+    QTRY_VERIFY(sheetOpened(app));
+}
+void clickItem(QQuickWindow *window, QQuickItem *item) {
+    QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+}
+
 } // namespace
 
 class TestSettingsWindow : public QObject {
@@ -64,68 +77,162 @@ class TestSettingsWindow : public QObject {
 private slots:
     void init() { QFile::remove(sizeFile()); }
 
-    // One window, kept: the command again (or the bar's tab, or a pack install) finds the page asked for in the window that is there.
-    void askingTwiceRaisesTheOneWindowAtThePageAsked() {
+    // Ctrl+, opens the sheet; "Open in its own window" moves it, on the same page; while the window is shown it answers every ask; closed,
+    // the sheet answers again, where the window was left.
+    void theSheetMovesToOneWindowAndBackOnTheSamePage() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        QVERIFY(!app.settingsWindow());
         app.commands.trigger("app.settings");
+        QTRY_VERIFY(sheetOpened(app));
+        QVERIFY(!app.settingsWindow());
+        QCOMPARE(pageOf(sheet(app)), QString("general"));
+        openSheet(app, "packs"); // asked again for a page: it turns to it
+        QCOMPARE(pageOf(sheet(app)), QString("packs"));
+        QQuickItem *popOut = nullptr;
+        QTRY_VERIFY((popOut = find(app.window, "settingsPopOut")));
+        clickItem(app.window, popOut);
         QTRY_VERIFY(shown(app));
+        QTRY_VERIFY(sheetGone(app));
         QQuickWindow *first = app.settingsWindow();
         QCOMPARE(first->title(), QString("Fugue Settings")); // the title a window rule goes by
         QCOMPARE(first->transientParent(), app.window); // a dialog of the main window, which compositors float
-        QCOMPARE(first->findChild<QObject *>("settingsPanel")->property("page").toString(), QString("general"));
-        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettings", Q_ARG(QString, "packs")));
-        QCOMPARE(settingsWindows(), 1);
-        QCOMPARE(app.settingsWindow(), first);
-        QTRY_COMPARE(first->findChild<QObject *>("settingsPanel")->property("page").toString(), QString("packs"));
+        QCOMPARE(pageOf(first), QString("packs"));
+        QVERIFY(!find(first, "settingsPopOut"));
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettings", Q_ARG(QString, "run")));
         app.commands.trigger("app.settings"); // no page asked: the one it had
-        QCOMPARE(first->findChild<QObject *>("settingsPanel")->property("page").toString(), QString("packs"));
+        QCOMPARE(pageOf(first), QString("run"));
         QCOMPARE(settingsWindows(), 1);
+        QVERIFY(sheetGone(app));
+        first->close();
+        app.commands.trigger("app.settings");
+        QTRY_VERIFY(sheetOpened(app));
+        QVERIFY(!first->isVisible());
+        QCOMPARE(pageOf(sheet(app)), QString("run"));
+        clickItem(app.window, find(app.window, "settingsPopOut")); // and out again: the same window
+        QTRY_VERIFY(shown(app));
+        QCOMPARE(app.settingsWindow(), first);
+        QCOMPARE(settingsWindows(), 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
     void escapeCtrlWTheKeyOfSettingsAndTheCloseButtonCloseIt_data() {
+        QTest::addColumn<bool>("inWindow");
         QTest::addColumn<int>("key");
         QTest::addColumn<int>("modifiers");
-        QTest::newRow("Escape") << int(Qt::Key_Escape) << 0;
-        QTest::newRow("Ctrl+W") << int(Qt::Key_W) << int(Qt::ControlModifier);
-        QTest::newRow("Ctrl+,") << int(Qt::Key_Comma) << int(Qt::ControlModifier);
-        QTest::newRow("the close button") << 0 << 0;
+        for (const bool inWindow : {false, true}) {
+            const QByteArray host = inWindow ? "window, " : "sheet, ";
+            QTest::newRow((host + "Escape").constData()) << inWindow << int(Qt::Key_Escape) << 0;
+            QTest::newRow((host + "Ctrl+W").constData()) << inWindow << int(Qt::Key_W) << int(Qt::ControlModifier);
+            QTest::newRow((host + "Ctrl+,").constData()) << inWindow << int(Qt::Key_Comma) << int(Qt::ControlModifier);
+            QTest::newRow((host + "the close button").constData()) << inWindow << 0 << 0;
+        }
     }
+    // The sheet gives the focus back to the canvas.
     void escapeCtrlWTheKeyOfSettingsAndTheCloseButtonCloseIt() {
+        QFETCH(bool, inWindow);
         QFETCH(int, key);
         QFETCH(int, modifiers);
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
-        QTRY_VERIFY(shown(app));
-        QVERIFY(QTest::qWaitForWindowActive(app.settingsWindow()));
+        app.canvas->forceActiveFocus();
+        inWindow ? app.openSettingsWindow() : openSheet(app);
+        QTRY_VERIFY(inWindow ? shown(app) : sheetOpened(app));
+        QQuickWindow *host = inWindow ? app.settingsWindow() : app.window;
+        QVERIFY(QTest::qWaitForWindowActive(host));
         if (key != 0) {
-            QTest::keyClick(app.settingsWindow(), Qt::Key(key), Qt::KeyboardModifiers(modifiers));
+            QTest::keyClick(host, Qt::Key(key), Qt::KeyboardModifiers(modifiers));
         } else {
             QQuickItem *close = nullptr;
-            QTRY_VERIFY((close = find(app.settingsWindow(), "heroClose")));
-            QTest::mouseClick(app.settingsWindow(), Qt::LeftButton, {}, close->mapToScene(QPointF(close->width() / 2, close->height() / 2)).toPoint());
+            QTRY_VERIFY((close = find(host, "heroClose")));
+            clickItem(host, close);
         }
-        QTRY_VERIFY(!app.settingsWindow()->isVisible());
-        app.commands.trigger("app.settings"); // and it opens again, the same window
-        QTRY_VERIFY(shown(app));
-        QCOMPARE(settingsWindows(), 1);
+        QTRY_VERIFY(inWindow ? !host->isVisible() : sheetGone(app));
+        if (!inWindow)
+            QTRY_VERIFY(app.canvas->hasActiveFocus());
     }
 
-    // Escape in a popup of the window closes the popup and not the window.
-    void escapeInAPopupOfTheWindowClosesThePopupOnly() {
+    // Escape in a popup of either host closes the popup and not Settings. The sheet's model folder setup is the main window's, over it.
+    void escapeInAPopupClosesThePopupOnly_data() {
+        QTest::addColumn<bool>("inWindow");
+        QTest::newRow("sheet") << false;
+        QTest::newRow("window") << true;
+    }
+    void escapeInAPopupClosesThePopupOnly() {
+        QFETCH(bool, inWindow);
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        inWindow ? app.openSettingsWindow() : openSheet(app);
+        QTRY_VERIFY(inWindow ? shown(app) : sheetOpened(app));
+        QQuickWindow *host = inWindow ? app.settingsWindow() : app.window;
+        QVERIFY(QTest::qWaitForWindowActive(host));
+        // As Folders' "Find model folders" asks it, in the window of the panel.
+        app.settings.modelSetup()->show(false, host->findChild<QObject *>("settingsPanel")->property("setupPlace").toString());
+        QObject *setup = nullptr;
+        QTRY_VERIFY((setup = host->findChild<QObject *>("modelSetupSheet")) && setup->property("opened").toBool());
+        QTest::keyClick(host, Qt::Key_Escape);
+        QTRY_VERIFY(!setup->property("visible").toBool());
+        QVERIFY(inWindow ? host->isVisible() : sheetOpened(app));
+    }
+
+    // A question that opens while the sheet is shown stacks over it and has the keyboard: Ctrl+Q here, Escape of which leaves the sheet.
+    void aQuestionStacksOverTheSheet() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        openSheet(app);
+        app.commands.setUnsavedWork(true);
+        QTest::keyClick(app.window, Qt::Key_Q, Qt::ControlModifier);
+        QQuickItem *keep = nullptr;
+        QTRY_VERIFY((keep = find(app.window, "quitKeep")) && keep->hasActiveFocus());
+        QVERIFY(sheetOpened(app));
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(app.window, "quitKeep"));
+        QVERIFY(sheetOpened(app));
+        app.window->close(); // refused: it asks, over the sheet
+        QVERIFY(app.window->isVisible());
+        QTRY_VERIFY(find(app.window, "quitKeep"));
+    }
+
+    // FUGUE_SHOT_DIR=<dir>: the sheet (also in the least main window), a question over it and the popped-out window, dark and light;
+    // FUGUE_SHOT_RTL=1 for right to left.
+    void pictures_data() {
+        QTest::addColumn<QString>("theme");
+        QTest::addColumn<QString>("name");
+        QTest::newRow("dark") << QStringLiteral("tokyo-night") << QStringLiteral("dark");
+        QTest::newRow("light") << QStringLiteral("catppuccin-latte") << QStringLiteral("light");
+    }
+    void pictures() {
+        const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
+        if (out.isEmpty())
+            QSKIP("Set FUGUE_SHOT_DIR to a folder to write the pictures there.");
+        QFETCH(QString, theme);
+        QFETCH(QString, name);
+        if (qEnvironmentVariable("FUGUE_SHOT_RTL") == "1")
+            name += "-rtl";
+        QDir().mkpath(out);
+        App app(load(oneNode), {}, Look{theme, 12});
+        QVERIFY(app.open());
+        const auto save = [&](QQuickWindow *window, const QString &what) {
+            QTest::qWait(500);
+            QVERIFY(test_support::grab(window).save(QStringLiteral("%1/%2-%3.png").arg(out, what, name)));
+        };
+        app.window->resize(1280, 800);
+        openSheet(app);
+        save(app.window, "sheet-general");
+        openSheet(app, "providers");
+        save(app.window, "sheet-providers");
+        app.commands.setUnsavedWork(true);
+        QTest::keyClick(app.window, Qt::Key_Q, Qt::ControlModifier);
+        QTRY_VERIFY(find(app.window, "quitKeep"));
+        save(app.window, "sheet-question");
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(app.window, "quitKeep"));
+        app.commands.setUnsavedWork(false);
+        app.window->resize(640, 460); // the main window's least size
+        openSheet(app, "general");
+        save(app.window, "sheet-smallest");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
-        QVERIFY(QTest::qWaitForWindowActive(app.settingsWindow()));
-        app.settings.modelSetup()->show(false, "settings"); // a modal sheet of the window, Escape of which is Skip
-        QObject *sheet = nullptr;
-        QTRY_VERIFY((sheet = app.settingsWindow()->findChild<QObject *>("modelSetupSheet")) && sheet->property("opened").toBool());
-        QTest::keyClick(app.settingsWindow(), Qt::Key_Escape);
-        QTRY_VERIFY(!sheet->property("visible").toBool());
-        QVERIFY(app.settingsWindow()->isVisible());
+        save(app.settingsWindow(), "window-general");
     }
 
     // The window's size is kept in the state folder and is what the next one opens at; only a resize by the person writes it.
@@ -133,7 +240,7 @@ private slots:
         {
             App app(load(emptyDoc));
             QVERIFY(app.open());
-            app.commands.trigger("app.settings");
+            app.openSettingsWindow();
             QTRY_VERIFY(shown(app));
             QCOMPARE(app.settingsWindow()->size(), fitted(app, QSize(880, 600))); // the default
             QVERIFY(!QFile::exists(sizeFile())); // nothing written for a window that was not resized
@@ -144,7 +251,7 @@ private slots:
         }
         App again(load(emptyDoc));
         QVERIFY(again.open());
-        again.commands.trigger("app.settings");
+        again.openSettingsWindow();
         QTRY_VERIFY(shown(again));
         QCOMPARE(again.settingsWindow()->size(), QSize(500, 460));
     }
@@ -153,7 +260,7 @@ private slots:
     void aSizeGivenWhileItOpensIsNotKept() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QVERIFY(app.settingsWindow() && app.settingsWindow()->isVisible());
         app.settingsWindow()->resize(500, 460); // as it opens
         QTRY_VERIFY(app.settingsWindow()->property("settled").toBool());
@@ -172,7 +279,7 @@ private slots:
         file.close();
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         const QSize screen = app.settingsWindow()->screen()->availableGeometry().size();
         QVERIFY(app.settingsWindow()->width() <= qMax(screen.width(), app.settingsWindow()->minimumWidth()));
@@ -187,7 +294,7 @@ private slots:
     void aResizeJustBeforeQuittingIsKept() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         QTRY_VERIFY(app.settingsWindow()->property("settled").toBool());
         app.settingsWindow()->resize(500, 460);
@@ -201,7 +308,7 @@ private slots:
     void theCanvasIsEditedWhileSettingsIsOpenAndTabDoesNotReachIt() {
         App app(load(oneNode));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         QVERIFY(QTest::qWaitForWindowActive(app.settingsWindow()));
         QQuickItem *focused = app.settingsWindow()->activeFocusItem();
@@ -222,7 +329,7 @@ private slots:
     void closingTheMainWindowClosesSettingsAndARefusedCloseLeavesBoth() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         app.commands.setUnsavedWork(true);
         app.window->close();
@@ -239,7 +346,7 @@ private slots:
     void aQuestionOfTheMainWindowClosesSettingsFirst() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         QVERIFY(QTest::qWaitForWindowActive(app.settingsWindow()));
         app.commands.setUnsavedWork(true);
@@ -252,7 +359,7 @@ private slots:
     void closingSettingsEndsItsModelSetupAndGetReadyAsksAgainInTheMainWindow() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         app.settings.modelSetup()->show(false, "settings");
         QTRY_VERIFY(app.settingsWindow()->findChild<QObject *>("modelSetupSheet"));
@@ -263,12 +370,12 @@ private slots:
         app.settings.modelSetup()->skip();
     }
 
-    // The look shot (OMARCHY_LOOK_KEYS="Ctrl+,") takes the Settings window while it is the one shown.
+    // The look shot (OMARCHY_LOOK_KEYS="Ctrl+,") takes the Settings window while it is the one shown (the sheet is in the main window).
     void theLookShotTakesTheSettingsWindowWhileItIsShown() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
         QCOMPARE(fugue::lookShotWindow(app.window), app.window);
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         QCOMPARE(fugue::lookShotWindow(app.window), app.settingsWindow());
         app.settingsWindow()->close();
@@ -279,7 +386,7 @@ private slots:
     void aModalPopupOfTheMainWindowClosesSettingsFirst() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         app.settings.modelSetup()->show(false); // the main window's: Get ready's "Find model folders…"
         QTRY_VERIFY(sheetOpenInTheMainWindow(app));
@@ -291,7 +398,7 @@ private slots:
     void quitFromSettingsAsksInTheMainWindowAndSettingsStepsAside() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         QVERIFY(QTest::qWaitForWindowActive(app.settingsWindow()));
         app.commands.setUnsavedWork(true);
@@ -304,6 +411,7 @@ private slots:
     void aQuestionOfSettingsItselfLeavesItOpen() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
+        app.openSettingsWindow();
         app.commands.trigger("cache.clear-previews"); // Settings > Cache asks about the previews
         QTRY_VERIFY(shown(app));
         QTRY_VERIFY(find(app.settingsWindow(), "cacheQuestion"));
@@ -314,7 +422,7 @@ private slots:
     void theModelFolderSetupShowsInTheWindowThatAskedForIt() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
-        app.commands.trigger("app.settings");
+        app.openSettingsWindow();
         QTRY_VERIFY(shown(app));
         app.settings.modelSetup()->show(false, "settings");
         QObject *inSettings = app.settingsWindow()->findChild<QObject *>("modelSetupSheet");

@@ -6,17 +6,17 @@ import Fugue
 import "../kit"
 
 // Settings as a window of its own (#748): resizable, movable, closable, and kept open beside the canvas (watching a RunPod pod's
-// cost while the graph is edited). Made by Main.qml the first time it is asked for and kept; asking again raises it and turns it to the
-// page asked for. The pages are SettingsPanel.qml.
+// cost while the graph is edited). Settings opens as a sheet over the canvas (SettingsSheet.qml, #942); this window is made by Main.qml
+// the first time the sheet's "Open in its own window" asks for it and kept; while it is shown, asking for Settings again raises it and
+// turns it to the page asked for, and once it is closed the next ask opens the sheet. The pages are SettingsPanel.qml.
 //
 // Its title is a fixed English one, "Fugue Settings": every window of the program has the same app id, so a window rule goes by
 // the title, and a translated one would break the rule in another language (docs/ui-ergonomics.md, Settings window). It is a transient
 // child of the main window (`transientParent`), which a compositor reads as a dialog: Hyprland and sway float it with no rule.
 //
 // Its size is remembered (settings_window_size.h); its place is the window manager's, as a Wayland program cannot place itself.
-// Keys (the main window's shortcuts are not active here, and there is no second command UI: it would take the one global
-// text-field state): Escape, Ctrl+W and the key of app.settings (Ctrl+,) close it; Ctrl+Q is the quit command (a question of the main window closes this window first, Question.qml); Ctrl+F is the page's search;
-// Tab and the page keys are the panel's. A popup of the window takes Escape for itself, so Escape in a picker closes the picker only.
+// Keys: the main window's shortcuts are not active here, and there is no second command UI (it would take the one global
+// text-field state), so the panel takes them as key presses (SettingsPanel.qml).
 // Closing the main window closes this one and ends the program (Main.qml).
 ApplicationWindow {
     id: win
@@ -27,7 +27,7 @@ ApplicationWindow {
     readonly property CanvasLook look: App.theme.look
     readonly property real u: look.unit
     // No shortcut of any window fires here: Qt gives a transient parent's shortcuts to its child, and Tab would open the node search of the
-    // main window (modal_guard.h). The window takes its keys itself, below.
+    // main window (modal_guard.h). The panel takes its keys itself.
     property bool ownKeys: true
 
     readonly property int defaultWidth: 880
@@ -128,37 +128,13 @@ ApplicationWindow {
         radius: win.cardRadius
         color: App.theme.background
     }
-    // The keys. Escape closes the window, from any page and when nothing in it has the focus; a popup of the window has the focus and takes its
-    // own. Ctrl+W, the key of app.settings and the quit command's are taken here, as key presses (`ownKeys`). Ctrl+F is the page's.
-    FocusScope {
+    SettingsPanel {
+        id: panel
         anchors.fill: parent
-        focus: true
-        Keys.onEscapePressed: win.close()
-        Keys.onPressed: event => {
-            if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_W) {
-                win.close()
-            } else if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_F) {
-                panel.findRequested()
-            } else if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) { // never a bare letter: a field owns it
-                const id = App.commands.ownerOfPress(event.key, event.modifiers)
-                if (id === "app.settings")
-                    win.close()
-                else if (id === "app.quit")
-                    App.commands.trigger("app.quit") // its question, if it asks one, closes this window first (Question.qml)
-                else
-                    return
-            } else {
-                return
-            }
-            event.accepted = true
-        }
-        SettingsPanel {
-            id: panel
-            anchors.fill: parent
-            model: win.model
-            cardRadius: win.cardRadius
-            onCloseRequested: win.close()
-        }
+        focus: true // the keys reach the panel also when nothing in it has the focus (SettingsPanel.qml, its keys)
+        model: win.model
+        cardRadius: win.cardRadius
+        onCloseRequested: win.close()
     }
 
     // Model folder setup from Settings > Folders (#619): made the first time it opens and shown here, never behind this window.

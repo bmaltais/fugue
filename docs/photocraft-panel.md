@@ -14,7 +14,7 @@ control channel and calls `fugue canvas act`). The window runs its commands (`st
 ## Opening it
 
 - `fugue photocraft` opens the panel alone, in a window of its own. Like `fugue --app` ([spec 12.18](spec.md#1218-an-app-as-its-own-application-398-epic-397)) it keeps no tab session and no recovery copies, does not record its project as the last one, and closing it quits.
-- **File > PhotoCraft panel…** (`app.photocraft`) opens it from the full window, a window of its own beside it (a transient child, as Settings is). It is made the first time and kept.
+- **File > PhotoCraft panel…** (`app.photocraft`) opens it from the full window, a window of its own beside it (a transient child, as the Settings window is). It is made the first time and kept.
 
 It is 90u wide (360 px at text size 12) and has a **fixed width**: sway and Hyprland float a window of a fixed width with no rule, which is
 what a strip kept beside PhotoCraft wants. Its height follows its parts. Its title is the fixed English `Fugue PhotoCraft`, for a window

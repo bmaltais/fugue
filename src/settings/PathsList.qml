@@ -170,7 +170,7 @@ Column {
             objectName: paths.key + "-find"
             look: paths.look
             text: qsTr("Find model folders…")
-            onTapped: App.settings.modelSetup.show(false, "settings") // the sheet opens in this window
+            onTapped: App.settings.modelSetup.show(false, paths.host.setupPlace) // the sheet opens in this window
         }
     }
     KitRow {

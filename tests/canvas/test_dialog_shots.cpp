@@ -386,7 +386,7 @@ private slots:
         QTRY_VERIFY(!setup->property("visible").toBool());
 
         // Settings: the providers' remove question, the packs' and the cache's inline questions.
-        QVERIFY(app.commands.trigger("app.settings"));
+        app.openSettingsWindow();
         QTRY_VERIFY((looked = app.settingsWindow()) && looked->isExposed());
         named(app, "settingsPanel")->setProperty("page", "providers");
         popup(app, "providerRemoveAsk", "provider-remove");
