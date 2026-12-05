@@ -7,10 +7,10 @@ name: Helper
 # main only, which is where a pull request reads it from (docs/ci.md).
 on:
   pull_request:
-    paths: ['helper/**', '!helper/**/*.md', bin/build-helper, packaging/PKGBUILD, .github/workflows/helper.yml]
+    paths: ['helper/**', '!helper/**/*.md', 'src/engine/splat_file.*', bin/build-helper, packaging/PKGBUILD, .github/workflows/helper.yml]
   push:
     branches: [main]
-    paths: ['helper/**', '!helper/**/*.md', bin/build-helper, packaging/PKGBUILD, .github/workflows/helper.yml]
+    paths: ['helper/**', '!helper/**/*.md', 'src/engine/splat_file.*', bin/build-helper, packaging/PKGBUILD, .github/workflows/helper.yml]
   schedule:
     - cron: '27 7 * * 1'
   workflow_dispatch:
@@ -92,7 +92,7 @@ jobs:
         if: github.event_name != 'push' || github.ref_type == 'tag'
         run: |
           # ctest runs every registered test: each must be built, or it fails as "Could not find executable".
-          cmake --build build-helper-vulkan --target fugue-helper-restore-test fugue-helper-fetch-test fugue-helper-idle-test fugue-helper-upload-test fugue-helper-job-refs-test fugue-helper-serve-flags-test fugue-helper-reconstruct-test
+          cmake --build build-helper-vulkan --target fugue-helper-restore-test fugue-helper-fetch-test fugue-helper-idle-test fugue-helper-upload-test fugue-helper-job-refs-test fugue-helper-serve-flags-test fugue-helper-reconstruct-test fugue-helper-object3d-test
           ctest --test-dir build-helper-vulkan --output-on-failure
 
       - name: Compiler cache use

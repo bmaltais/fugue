@@ -15,7 +15,7 @@
 //   end_header
 //
 // (each `property` on a line of its own). The writer writes exactly this. The reader takes the properties in any order,
-// needs no normals, skips comments and further scalar properties, and refuses a file with view-dependent colour
+// needs no normals, skips comments (the writer adds those it is given after the format line) and further scalar properties, and refuses a file with view-dependent colour
 // (f_rest_*), a list property, another element, a vertex of more than kMaxVertexBytes, a length that does not match and
 // a path that is not a regular file. Plain C++17, no Qt.
 
@@ -47,7 +47,8 @@ struct Cloud {
 
 // Empty `error` on success; else a plain sentence for a person.
 Cloud read(const std::string &path, std::string *error);
-// Opacity 0 and 1 and scale 0 have no finite logarithm: they are written as the nearest value that has one.
-bool write(const std::string &path, const Cloud &cloud, std::string *error);
+// Opacity 0 and 1 and scale 0 have no finite logarithm: they are written as the nearest value that has one. Each of
+// `comments` is a `comment ` line of the header (one line of ASCII or UTF-8, under 16 KB; the header is 64 KB at most).
+bool write(const std::string &path, const Cloud &cloud, std::string *error, const std::vector<std::string> &comments = {});
 
 } // namespace fugue::splats
