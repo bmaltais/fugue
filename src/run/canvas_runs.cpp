@@ -1004,7 +1004,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     else if (info.showsResult) // the slot stays while the node runs, empty: a node keeps its size through a run
         text(aggregate(view) == QLatin1String("running") ? QString() : tr("No result yet"), 0.5, true);
     else if (info.views)
-        text(tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
+        text(info.splats ? tr("No 3D object yet") : tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
     // The end of the answer a text node is writing (#837), in the same overlay as a live frame: never in the card.
     if (const auto found = m_tabs.constFind(tab); found != m_tabs.cend() && !info.hideOverride) {
         if (const LiveText writing = found->writing.of(node); !writing.isEmpty()) {
@@ -1015,7 +1015,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     if (cloudHidden) {
         for (const char *key : {"thumbnail", "thumbnailAspect", "thumbnailSize", "thumbnailInfo", "thumbnailFile"})
             state.remove(QLatin1String(key));
-        text(tr("No point cloud yet"), 0.75, true);
+        text(info.splats ? tr("No 3D object yet") : tr("No point cloud yet"), 0.75, true);
     }
     // The photo of the cloud a 3D view holds, and which result it is: the model resets a camera set for another one (spec 14.6).
     // An old run shown again resets nothing, and neither does a cloud that names no photo (an older Fugue's).
@@ -1024,8 +1024,17 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         state.insert("viewRun", view.cloudRuns);
     }
     // A 3D view (spec 14.6): its viewport, once it made a cloud, with the photo at its image input for the overlay.
-    if (info.picture && info.views && !view.points.isEmpty())
-        state.insert("viewport", QVariantMap{{"points", view.points}, {"overlay", pictureOf(tab, info.overlayFrom).thumbnail}});
+    if (info.picture && info.views && !view.points.isEmpty()) {
+        QVariantMap viewport{{"overlay", pictureOf(tab, info.overlayFrom).thumbnail}};
+        if (view.splatPose.isEmpty()) {
+            viewport.insert("points", view.points);
+        } else {
+            QVariantMap splat = view.splatPose;
+            splat.insert("file", view.points);
+            viewport.insert("splat", splat);
+        }
+        state.insert("viewport", viewport);
+    }
     if (info.picture && info.compares && !view.compare.isEmpty()) {
         QVariantMap compare = view.compare;
         compare.insert("labelA", info.labelA);
@@ -1483,6 +1492,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                 const QJsonObject outputs = event.value("outputs").toObject();
                 // A 3D view's cloud (spec 2.6, 14.6): the file of its fugue/points output.
                 view.points.clear();
+                view.splatPose.clear();
                 view.cloudPhoto.clear();
                 ++view.cloudRuns;
                 {
@@ -1492,9 +1502,12 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                     view.cloudFile = photo.file;
                 }
                 for (auto it = outputs.begin(); it != outputs.end(); ++it)
-                    if (it.value().toObject().value("data").toString() == QLatin1String("fugue/points")) {
+                    if (const QString data = it.value().toObject().value("data").toString();
+                        data == QLatin1String("fugue/points") || data == QLatin1String("fugue/splat")) {
+                        const QJsonObject meta = it.value().toObject().value("meta").toObject();
                         view.points = it.value().toObject().value("path").toString();
-                        view.cloudPhoto = it.value().toObject().value("meta").toObject().value("photo").toString();
+                        view.cloudPhoto = meta.value("photo").toString();
+                        view.splatPose = meta.value("pose").toObject().toVariantMap();
                         break;
                     }
                 for (auto it = outputs.begin(); it != outputs.end(); ++it)
@@ -2071,8 +2084,10 @@ void CanvasRuns::readNodes() {
             }
         }
         if (type) {
-            for (const OutputSpec &output : type->outputs)
-                info.views = info.views || (output.type.type.id == QLatin1String("fugue/points") && !output.type.list);
+            for (const OutputSpec &output : type->outputs) {
+                info.splats = info.splats || (output.type.type.id == QLatin1String("fugue/splat") && !output.type.list);
+                info.views = info.views || info.splats || (output.type.type.id == QLatin1String("fugue/points") && !output.type.list);
+            }
             if (info.views) {
                 // The photo the cloud was made from: the picture at its first image input.
                 for (const InputSpec &input : type->inputs) {

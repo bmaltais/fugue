@@ -1,0 +1,33 @@
+#pragma once
+
+// What the nodes with a camera on a photo share (3D View, Object to 3D; spec 14.6): the camera numbers and the frame's
+// shape, the reset of a camera set for another photo, and the photo and the model files as their helper job takes them.
+
+#include <QJsonObject>
+#include <QString>
+
+#include <optional>
+
+#include "engine/node_kernel.h"
+#include "engine/view_camera.h"
+
+namespace fugue::nodes {
+
+// A camera set for another photo (`source`) does not apply: the photo is seen from its own view (the canvas resets the
+// numbers to match). Nothing changes with a camera number linked, with no `source`, or with a photo of no identity.
+// `source` itself never decides the picture, so it is left out of the key.
+Values photoViewInputs(const NodeContext &context, const QString &type, Errors *warnings);
+view3d::Camera cameraOf(const NodeContext &context);
+view3d::FrameShape shapeOf(const NodeContext &context); // `aspect`, `width`, `height`
+// The `view` and `mask` outputs have the frame's size, which the photo's size and the shape decide.
+PictureSizes viewSizes(const NodeContext &context);
+Error aspectError(const NodeContext &context);
+QString photoIdentity(const NodeContext &context);
+// The photo as a file the helper reads (stb_image): a PNG as it is, anything else written as an 8-bit PNG.
+Result<QString> pictureFile(const NodeContext &context);
+// The files a catalog model needs (its companions) that are not here: model_missing on `model`.
+std::optional<Error> companionMissing(const NodeContext &context, const QJsonObject &model, const QString &modelPath);
+// `from` copied to `to` whole or not at all (a .part file renamed over it).
+bool copyWhole(const QString &from, const QString &to);
+
+} // namespace fugue::nodes

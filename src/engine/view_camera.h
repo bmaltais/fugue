@@ -33,6 +33,9 @@ struct Source {
     // helper's VGGT cloud is 518 points on the longer side); points are drawn this much bigger. Not in the file:
     // points::read works it out from the count.
     double spacing = 1;
+    // Degrees the photo's camera looked down at the pivot, in a world kept level (a Gaussian splat's, 14.7): every
+    // Camera's elevation is counted from it, so Camera{} is the photo's camera. 0 for a cloud.
+    double pitch = 0;
     bool valid() const { return width > 0 && height > 0 && fx > 0 && fy > 0 && pivot > 0; }
 };
 

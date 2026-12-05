@@ -124,7 +124,7 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
 ## Object to 3D (`image.object3d`, TripoSplat)
 
 A cut-out of one object (a PNG with alpha) to a Gaussian splat PLY with the predicted camera in its header (spec 8.1 and 14.7),
-through the same ONNX Runtime as reconstruct, CUDA only (listed in `describe` where the library has its CUDA provider; the portable
+through the same ONNX Runtime as reconstruct, CUDA only (listed in `describe` where the library has its CUDA provider and it starts; the portable
 tarballs' CPU library has none). The request: `{"op": "object3d", "image": IN, "output": OUT, "context": {"dinov3_path",
 "vae_path", "flow_path", "octree_path", "gs_path"}, "params": {"seed", "steps", "guidance", "gaussians"}}`; the capability over
 `--serve` is `image.object3d`, its output `splat.ply`. No background removal. One session at a time.

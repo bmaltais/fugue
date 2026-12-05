@@ -347,7 +347,8 @@ private:
         QString thumbnailFile; // the file a sink wrote, named under its picture
         QString imagePath;     // the full image behind `thumbnail`, for Open, Copy and Save Image
         QVariantMap media;     // a video or sound result's player: type, url, label, width, height, duration, file
-        QString points;        // a 3D view's last point cloud (spec 14.6): the fugue/points output's file, else empty
+        QString points;        // a 3D view's last point cloud or splat (spec 14.6): the file of that output, else empty
+        QVariantMap splatPose; // a splat's: the fitted pose of its meta (canvas/splat_data.h's SplatSpec keys); empty for a cloud
         QString cloudSource;   // the photo that cloud was made from (spec 14.6): the link's "node.port" (path id), its picture's id
         QString cloudPicture;  // (empty while not known: the first time it is, it is taken as the cloud's) and its file's path
         QString cloudFile;
@@ -482,7 +483,8 @@ private:
         bool crops = false;       // Crop: its slot shows the picture arriving at its input, under the frame (#73)
         QString paintsOver;       // a node with a mask widget over an image input (Paint Mask): that input's name
         QString cropFrom;         // the path id of the node that feeds the followed input, if one does
-        bool views = false;       // a 3D view (spec 14.6): an output of type fugue/points; its face is a viewport
+        bool views = false;       // a 3D view (spec 14.6): an output of type fugue/points or fugue/splat; its face is a viewport
+        bool splats = false;      // and it is a splat's
         QString overlayFrom;      // and the path id of the node that feeds its image input: the photo over the view
         QString overlayPort;      // and the output of that node the link comes from
         // The slot shows the picture arriving at an input of the node, not its own result.

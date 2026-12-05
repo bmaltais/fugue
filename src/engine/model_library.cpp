@@ -471,19 +471,21 @@ QJsonObject companionTokenizer(const QString &diffusionFile) {
 
 namespace {
 
-QJsonObject companionIn(const ModelCatalog &catalog, const QJsonObject &handle) {
+QList<QJsonObject> companionsIn(const ModelCatalog &catalog, const QJsonObject &handle) {
     const QString hash = handle.value(QStringLiteral("hash")).toString();
     if (!hash.startsWith(QLatin1String("sha256:")))
         return {};
     for (const CatalogModel &model : catalog.all()) {
-        if (model.companion.isEmpty() || QStringLiteral("sha256:") + model.sha256 != hash)
+        if (model.companions.isEmpty() || QStringLiteral("sha256:") + model.sha256 != hash)
             continue;
-        const CatalogModel *companion = catalog.find(model.companion);
-        if (!companion)
-            return {};
-        QJsonObject out = companion->handle();
-        out.insert(QStringLiteral("source"), companion->url);
-        out.insert(QStringLiteral("size"), double(companion->size));
+        QList<QJsonObject> out;
+        for (const QString &id : model.companions)
+            if (const CatalogModel *companion = catalog.find(id)) {
+                QJsonObject one = companion->handle();
+                one.insert(QStringLiteral("source"), companion->url);
+                one.insert(QStringLiteral("size"), double(companion->size));
+                out << one;
+            }
         return out;
     }
     return {};
@@ -491,11 +493,11 @@ QJsonObject companionIn(const ModelCatalog &catalog, const QJsonObject &handle) 
 
 } // namespace
 
-QJsonObject catalogCompanion(const QJsonObject &handle) {
+QList<QJsonObject> catalogCompanions(const QJsonObject &handle) {
     const QString hash = handle.value(QStringLiteral("hash")).toString();
     if (!hash.startsWith(QLatin1String("sha256:")))
         return {};
-    return companionIn(ModelCatalog::load(), handle);
+    return companionsIn(ModelCatalog::load(), handle);
 }
 
 namespace {
@@ -513,7 +515,7 @@ QJsonArray withCompanions(const QJsonArray &models, const ModelLibrary &library,
         const QJsonObject handle = entry.toObject();
         if (!catalog && handle.value(QStringLiteral("hash")).toString().startsWith(QLatin1String("sha256:")))
             catalog = ModelCatalog::load();
-        if (const QJsonObject companion = catalog ? companionIn(*catalog, handle) : QJsonObject(); !companion.isEmpty()) {
+        for (const QJsonObject &companion : catalog ? companionsIn(*catalog, handle) : QList<QJsonObject>()) {
             const QString hash = companion.value(QStringLiteral("hash")).toString();
             if (!listed.contains(hash)) {
                 listed.insert(hash);

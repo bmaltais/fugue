@@ -109,7 +109,8 @@
     "vae-decode-video",
     "vae-encode",
     "vae-encode-video",
-    "view-3d"
+    "view-3d",
+    "object-3d"
   ],
   "types": [
     {
@@ -298,6 +299,49 @@
       "version": 1,
       "kind": "data",
       "name": "Point cloud"
+    },
+    {
+      "id": "fugue/splat",
+      "version": 1,
+      "kind": "data",
+      "name": "Gaussian splat"
+    },
+    {
+      "id": "fugue/triposplat-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "TripoSplat model",
+      "extensions": [
+        ".onnx"
+      ],
+      "folders": [
+        "triposplat"
+      ]
+    },
+    {
+      "id": "fugue/triposplat-weights",
+      "version": 1,
+      "kind": "resource",
+      "name": "TripoSplat weights",
+      "extensions": [
+        ".data"
+      ],
+      "folders": [
+        "triposplat"
+      ]
+    },
+    {
+      "id": "fugue/triposplat-part",
+      "version": 1,
+      "kind": "resource",
+      "name": "TripoSplat part",
+      "extensions": [
+        ".onnx",
+        ".data"
+      ],
+      "folders": [
+        "triposplat-parts"
+      ]
     },
     {
       "id": "fugue/vggt-model",

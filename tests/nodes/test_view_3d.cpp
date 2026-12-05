@@ -166,7 +166,7 @@ private slots:
         QCOMPARE(checked.value(0).code, QString("model_missing"));
         QVERIFY(kernel().check(c).isEmpty()); // back beside it
         // Get ready lists the weights with the graph: the catalog's companion.
-        const QJsonObject companion = catalogCompanion(model());
+        const QJsonObject companion = catalogCompanions(model()).value(0);
         QCOMPARE(companion.value("hash").toString(), kWeightsHash);
         QCOMPARE(companion.value("resource").toString(), QString("fugue/vggt-weights"));
         QVERIFY(companion.value("source").toString().endsWith("/vggt_fp16.onnx_data"));

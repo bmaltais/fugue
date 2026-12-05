@@ -48,5 +48,6 @@ void addUpscaleKernels(Kernels &kernels);         // upscale.cpp
 void addRestoreKernels(Kernels &kernels);         // restore.cpp
 void addUpscaleVideoModelKernels(Kernels &kernels); // upscale_video_model.cpp
 void addView3dKernels(Kernels &kernels);          // view_3d.cpp
+void addObject3dKernels(Kernels &kernels);        // object_3d.cpp
 
 } // namespace fugue::nodes

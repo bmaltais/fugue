@@ -285,8 +285,8 @@ private slots:
         withTokenizer.insert("companion", "Ming-Ling-Tokenizer");
         const ModelCatalog catalog = ModelCatalog::parseFeed(familyFile(kKlein, {withTokenizer, fp8()}), "flux2-klein-4b", "t");
         QVERIFY2(catalog.problems().isEmpty(), qPrintable(catalog.problems().join("\n")));
-        QCOMPARE(catalog.find("feed:flux2-klein-4b:bf16")->companion, QStringLiteral("ming-ling-tokenizer"));
-        QVERIFY(catalog.find("feed:flux2-klein-4b:fp8")->companion.isEmpty());
+        QCOMPARE(catalog.find("feed:flux2-klein-4b:bf16")->companions, QStringList{QStringLiteral("ming-ling-tokenizer")});
+        QVERIFY(catalog.find("feed:flux2-klein-4b:fp8")->companions.isEmpty());
     }
 
     void aVersionNeedsAtLeastItsOwnFileInMemory() {

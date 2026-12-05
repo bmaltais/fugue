@@ -193,6 +193,9 @@ bool write(const std::string &path, const Cloud &cloud, std::string *error, cons
     const std::size_t count = cloud.count();
     if (!cloud.whole() || count > kMaxSplats)
         return fail(error, "The splat to write is not whole.");
+    // The reader takes 256 header lines and 64 KB: the rest of the header is 21 lines and under 600 bytes.
+    if (comments.size() > 256 - 21)
+        return fail(error, "The splat to write has too many comments.");
     std::string head = "ply\nformat binary_little_endian 1.0\n";
     for (const std::string &comment : comments) {
         if (comment.size() >= 16384 || comment.find_first_of("\r\n") != std::string::npos)

@@ -14,19 +14,20 @@ using namespace fugue;
 namespace {
 const QStringList kCameraInputs = pictureBoundInputs(QStringLiteral("fugue/view-3d"));
 const QLatin1String kPointsType("fugue/points");
+const QLatin1String kSplatType("fugue/splat");
 } // namespace
 
-bool CanvasModel::isViewport(const QString &node) const {
+bool CanvasModel::isViewport(const QString &node) const { return hasViewOutput(node, kPointsType) || hasViewOutput(node, kSplatType); }
+
+bool CanvasModel::isSplatView(const QString &node) const { return hasViewOutput(node, kSplatType); }
+
+bool CanvasModel::hasViewOutput(const QString &node, QLatin1String type) const {
     const auto found = m_document.graph.nodes.constFind(node);
     if (found == m_document.graph.nodes.cend() || !m_registry)
         return false;
-    const NodeType *type = m_registry->nodeTypeFor(found->type, found->version.major);
-    if (!type)
-        return false;
-    for (const OutputSpec &output : type->outputs)
-        if (output.type.type.id == kPointsType && !output.type.list)
-            return true;
-    return false;
+    const NodeType *nodeType = m_registry->nodeTypeFor(found->type, found->version.major);
+    return nodeType && std::any_of(nodeType->outputs.cbegin(), nodeType->outputs.cend(),
+                                   [&](const OutputSpec &output) { return output.type.type.id == type && !output.type.list; });
 }
 
 QVariantMap CanvasModel::viewCamera(const QString &node) const {

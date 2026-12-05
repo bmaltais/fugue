@@ -3000,6 +3000,18 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Taken without the owner: **the button also puts the workflow on Automatic** (review of the first version: a workflow left naming the place would carry it to other computers; Undo restores it); **the setting is in the `preferences` class** (medium-high: a project that inherits preferences keeps the computer's place); **no button on Automatic** (high: there is nothing to set from; Settings sets it back to Automatic).
 - Rule: Learned place (a new row at the end of the hosts group; nothing moved). Floor (24px or more). Primary (no new accent control). Keyboard (the chip is in the popover's Tab order after the choice, Enter and Space press it, and focus goes to the choice when it leaves; the General row is `Choices`).
 
+### 2026-12-05 Object to 3D: its face (#952 slice 5; the agent decided, each to confirm)
+
+- Control: none new. The node's face is 3D View's (14.6): Make 3D, then the viewport, which draws the splat.
+- Old: no node showed a splat.
+- New: the words say what is made ("No 3D object yet", "Runs this node only: about 30 s the first time, 4.3 GB of video memory").
+- Convention: Blender's viewport navigation, as 14.6. Deviation: none new.
+- Decisions:
+  - **One-up on ComfyUI** (high): ComfyUI drops the camera TripoSplat predicts, so its first view is an arbitrary one. Here the first view is the photo's own, fitted to its matte, the object is framed in a viewport on the node's face, and the memory and time are said before Run. Left at parity: the sampler's settings (20 steps), 262,144 Gaussians, background removal as its own node.
+  - **Neutral numbers are the photo's view** (medium-high): Elevation counts from the photo's own pitch, as every camera number of 3D View does, rather than defaulting to a number that differs per photo. The other way (absolute elevation, set to the predicted pitch after the run) would write into the workflow from a run.
+  - **The mask is the object** (medium): white where the object covers the view, not 3D View's blank areas, as an object on black is what an edit model is shown and what a composite needs.
+- Rules met: Feedback (the run's progress, errors as sentences), Stable layout, keyboard (Make 3D and the viewport as 14.6).
+
 ### 2026-12-05 Gaussian splats in the 3D viewport (#952 slice 4; the agent decided, each to confirm)
 
 - Control: none new. The viewport of 14.6 (`ViewportView.qml`) also draws a splat (spec 14.7), with the same pointer, wheel and keys, Reset and Photo chips and focus ring.

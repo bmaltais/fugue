@@ -27,8 +27,8 @@ constexpr int kSplatRow = 1024; // Gaussians a row of the texture (the shader's)
 // What a viewport shows a splat from, as plain numbers (QML's map): `file`, the PLY; `yaw` (degrees) and `distance`,
 // which splats::upright takes to turn the saved frame into the view's world (distance, > 0, is also the orbit's pivot);
 // and the photo's pinhole, `width`, `height`, `fx`, `fy` (fx when absent), `cx`, `cy` (the middle when absent), in
-// pixels, centres on whole numbers (view3d::Source). Camera{} is then the photo's camera, level; a photo taken from
-// above has `elevation` = its pitch.
+// pixels, centres on whole numbers (view3d::Source). `pitch` (degrees, 0 when absent) is the photo camera's: Camera{} is
+// then the photo's camera (view3d::Source::pitch).
 struct SplatSpec {
     QString file;
     double yaw = 0;

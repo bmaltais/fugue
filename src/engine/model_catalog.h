@@ -64,10 +64,10 @@ struct CatalogModel {
     QString author;
     QString source;       // the page it is hosted on, for a person to read
     QStringList tags;
-    // The id of another entry whose file this one needs beside it in the same folder and a person never picks (a
-    // companion, such as the weights an ONNX graph names): Get ready lists it with this model and the picker fetches
-    // it with this one. Empty for most.
-    QString companion;
+    // The ids of other entries whose files this one needs and a person never picks (companions, such as the weights an
+    // ONNX graph names, or the other graphs of a model in several): Get ready lists them with this model and the picker
+    // fetches them with this one, each into its own type's folder. `companion` in the file, one id or a list. Empty for most.
+    QStringList companions;
     // Of the curated catalog: the family (model_family.h) and the label ("bf16", "Q8_0") of a tested version, and the memory it needs, in MiB, when the file
     // says (0: not said); `fitsMemory` counts a file's bytes and a fifth more, this replaces that for the version.
     QString family;

@@ -40,6 +40,7 @@ SplatSpec splatSpec(const QVariantMap &map) {
     s.cx = number(map, "cx", (s.width - 1) / 2.0);
     s.cy = number(map, "cy", (s.height - 1) / 2.0);
     s.pivot = number(map, "distance", 0);
+    s.pitch = std::clamp(number(map, "pitch", 0), -90.0, 90.0);
     return spec;
 }
 

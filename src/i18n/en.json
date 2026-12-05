@@ -3696,5 +3696,8 @@
   "one of %1": "one of %1",
   "optional": "optional",
   "pack %1": "pack %1",
-  "required": "required"
+  "required": "required",
+  "Link a cut-out picture to Photo first: the 3D object is made from it.": "Link a cut-out picture to Photo first: the 3D object is made from it.",
+  "Runs this node only: about 30 s the first time, 4.3 GB of video memory": "Runs this node only: about 30 s the first time, 4.3 GB of video memory",
+  "No 3D object yet": "No 3D object yet"
 }
