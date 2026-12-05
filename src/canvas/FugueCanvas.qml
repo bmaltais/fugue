@@ -157,11 +157,17 @@ FocusScope {
     // The Frame edge or corner the pointer is on, {frame, edge} (5.1): a band 8 screen px wide (at least 2u) along each edge, a
     // corner a square 1.5 bands each way; where no node or port is, at any zoom, as the gesture module takes a press.
     property var hoverFrameEdge: ({})
+    // The width of that band, in world units.
+    function frameEdgeBand() { return Math.max(2 * model.unit, 8 / world.scale) }
     function frameEdgeAt(w, overNode, overPort) {
         if (overNode || overPort)
             return ({})
-        return model.frameEdgeAt(w.x, w.y, Math.max(2 * model.unit, 8 / world.scale))
+        return model.frameEdgeAt(w.x, w.y, frameEdgeBand())
     }
+    // The Frame the pointer is over (not over a node), and the one being resized: each shows its resize marks, as a hovered
+    // node does.
+    property string hoverFrame: ""
+    property string resizingFrame: ""
     // The resize cursor of a corner or an edge: diagonal one way for nw and se, the other for ne and sw, across for a side.
     function cornerCursor(corner) {
         if (corner === "n" || corner === "s")
@@ -197,6 +203,9 @@ FocusScope {
         const fe = gesture === "" ? frameEdgeAt(w, n !== "", p.node !== undefined) : ({})
         if (fe.frame !== hoverFrameEdge.frame || fe.edge !== hoverFrameEdge.edge)
             hoverFrameEdge = fe
+        const over = gesture === "" && n === "" ? model.frameUnder(w.x, w.y, frameEdgeBand()) : ""
+        if (over !== hoverFrame)
+            hoverFrame = over
         const it = tier === 0 && gesture === "" && n !== "" ? model.listItemAt(w.x, w.y) : ({})
         const onItem = it.item !== undefined && it.item >= 0 && it.item < it.count
         if (onItem !== (hoverItem.node !== undefined) || (onItem && (it.node !== hoverItem.node || it.port !== hoverItem.port
@@ -217,6 +226,7 @@ FocusScope {
         hoveredNode = ""
         hoverCorner = ({})
         hoverFrameEdge = ({})
+        hoverFrame = ""
         hoverPort = ({})
         if (hoverItem.node !== undefined) {
             hoverItem = ({})
@@ -668,8 +678,12 @@ FocusScope {
             if (canvas.inLens(mouse.x, mouse.y) && canvas.portUnder(mouse.x, mouse.y).node === undefined)
                 canvas.closeLens()
             const onCut = cutHandle.visible && Math.hypot(mouse.x - cutHandle.cx, mouse.y - cutHandle.cy) <= cutHandle.width / 2
-            canvas.model.gesture.press(Qt.point(mouse.x, mouse.y), canvas.toWorld(mouse.x, mouse.y), mouse.button,
+            // A press on a Frame's edge resizes it: which one is asked before the gesture clears the hover.
+            const at = canvas.toWorld(mouse.x, mouse.y)
+            const edge = canvas.frameEdgeAt(at, canvas.model.nodeAt(at.x, at.y) !== "", false)
+            canvas.model.gesture.press(Qt.point(mouse.x, mouse.y), at, mouse.button,
                                        mouse.modifiers, canvas.portTolerance(mouse.x, mouse.y), onCut)
+            canvas.resizingFrame = canvas.gesture === "resize" && canvas.pressedNode === "" ? (edge.frame ?? "") : ""
             if (canvas.gesture === "link") {
                 canvas.lensSource = canvas.inLens(mouse.x, mouse.y)
                 canvas.hoverProblem = ""
@@ -1063,6 +1077,35 @@ FocusScope {
                 color: role.frame
                 border.width: 1
                 border.color: role.frameEdge
+                // The marks of a node's resize corners (ResizeMark, docs/canvas-look.md 10), in all four while the pointer is over
+                // the Frame or it is being resized. The corner under the pointer is in `text`, and so are the two ends of an edge:
+                // a Frame resizes by its sides as well. Zoomed out they keep their size on screen, as the hit band does.
+                Loader {
+                    id: frameMarks
+                    readonly property var frame: parent.modelData
+                    readonly property bool resizing: canvas.gesture === "resize" && canvas.resizingFrame === frame.id
+                    readonly property string activeEdge: resizing ? canvas.resizeCorner
+                        : canvas.hoverFrameEdge.frame === frame.id ? canvas.hoverFrameEdge.edge : ""
+                    active: resizing || (canvas.gesture === "" && canvas.hoverFrame === frame.id)
+                    anchors.fill: parent
+                    sourceComponent: Item {
+                        Repeater {
+                            model: ["nw", "ne", "sw", "se"]
+                            ResizeMark {
+                                required property string modelData
+                                readonly property bool aimed: frameMarks.activeEdge.length === 1 ? modelData.indexOf(frameMarks.activeEdge) >= 0
+                                                                                                : modelData === frameMarks.activeEdge
+                                objectName: "frameResizeMark-" + frameMarks.frame.id + "-" + modelData
+                                corner: modelData
+                                nodeCorner: canvas.look.corner
+                                unit: canvas.look.unit / (canvas.tier === 0 ? 1 : world.scale)
+                                color: aimed ? canvas.look.text : canvas.look.label
+                                x: modelData.endsWith("w") ? 0 : frameMarks.width - width
+                                y: modelData.startsWith("n") ? 0 : frameMarks.height - height
+                            }
+                        }
+                    }
+                }
                 Text {
                     // Zoomed out, the title is drawn above the nodes instead (below).
                     visible: canvas.tier === 0 && canvas.renamingFrame !== parent.modelData.id

@@ -2838,6 +2838,16 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - **M with a Compare Images node selected** (high, taken without the owner): the compare context is specialised on purpose (#62, #228: M steps the modes in the Graph's compare and in the Canvas view's, `\` flips, so one key does one thing in every compare), and a more specific context wins a key by design (the jump key's entry above says the same). Moving compare's key would break that one-key-per-meaning rule in two surfaces to give one panel a second way in; the model library has its menu row (Window > Model library) and its rail button. The shadow is now recorded: `noGraphKeyTakesAWindowKey` (tests/canvas/test_new_canvas_window.cpp) covers the compare context and lists M as the one known clash with its reason, so a new clash fails and a removed one is noticed.
 - Rules met: Keys (above), Destructive (no cut handle where a click could cut a link by surprise), Keyboard (the tags are reached by J from the selected node's list, and are named and pressable for assistive tools), Right to left (unchanged).
 
+### 2026-12-05 A Frame shows that it resizes (owner request; the details decided by the agent)
+
+- Control: the Frame on the canvas (`src/canvas/FugueCanvas.qml`, `ResizeMark.qml`).
+- Old: a Frame resized by any edge or corner, and only the cursor said so, once the pointer was on the 8 px band.
+- New: the node's resize mark in the Frame's four corners while the pointer is over it or it is resized; the aimed corner, or the two ends of the aimed side, in `text`. The cursor shapes and hit areas are unchanged.
+- Decisions:
+  - **The node's component, four corners** (high): one look for "this resizes". A side has no mark of its own; its two ends light up (medium-high).
+  - **Not while the pointer is over a node inside** (medium-high): the node shows its own marks then, and two sets would not say which resizes.
+- Rules met: Floor (no hit area changed), Primary (no new control), Learned place (as a node), Right to left (corners are the screen's).
+
 ### 2026-12-03 Resizing a Frame by its edges and corners (the agent decided; each to confirm)
 
 - Control: the Frame's four edges and corners on the canvas (`src/canvas/canvas_scope.cpp` `frameEdgeAt`, `beginFrameResize`; the press in `canvas_gesture.cpp`; the hover and cursor in `FugueCanvas.qml`).

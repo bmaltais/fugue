@@ -374,6 +374,18 @@ QVariantMap CanvasModel::frameEdgeAt(qreal x, qreal y, qreal band) const {
     return {};
 }
 
+QString CanvasModel::frameUnder(qreal x, qreal y, qreal band) const {
+    const qreal half = band / 2;
+    const QJsonArray frames = m_document.layout.value("frames").toArray();
+    for (qsizetype i = frames.size() - 1; i >= 0; --i) {
+        const QJsonObject frame = frames.at(i).toObject();
+        const std::optional<QRectF> rect = rectOf(frame);
+        if (rect && rect->adjusted(-half, -half, half, half).contains(QPointF(x, y)))
+            return frame.value("id").toString();
+    }
+    return {};
+}
+
 void CanvasModel::beginFrameResize(const QString &frameId, const QString &edge) {
     if (m_resizeOpen)
         endResize();

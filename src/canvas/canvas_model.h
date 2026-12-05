@@ -474,6 +474,8 @@ public:
     // ("Resize Frame"). A dragged edge stops where the Frame would no longer hold what it holds (its nodes' reserved bounds, the Frames in
     // it, and the room around them) or would fall under its least size; at the end it holds the nodes whose middle lies in it (4.5).
     Q_INVOKABLE QVariantMap frameEdgeAt(qreal x, qreal y, qreal band) const;
+    // The topmost Frame whose rectangle, grown by half the `band`, holds the point: the one that shows its resize marks.
+    Q_INVOKABLE QString frameUnder(qreal x, qreal y, qreal band) const;
     Q_INVOKABLE void beginFrameResize(const QString &frame, const QString &edge);
     Q_INVOKABLE void renameFrame(const QString &frame, const QString &title);
     Q_INVOKABLE void deleteFrame(const QString &frame);
