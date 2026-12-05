@@ -17,7 +17,9 @@
 #include "engine/view_camera.h"
 
 #include <array>
+#include <atomic>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace fugue::splats {
@@ -30,6 +32,9 @@ constexpr double kMaxAlpha = 0.99;        // nor does one pixel of one splat hid
 constexpr double kJacobianLimit = 1.3;
 // A pixel whose remaining transparency is below this takes no more splats: under an eighth of an 8-bit step.
 constexpr double kOpaque = 1.0 / 2048.0;
+// The most pixel visits a render makes for each pixel of the frame (a frame under 256 wide counts as 256), so that no
+// cloud renders for ever. A pixel takes under 2000 splats before it is opaque; the trial's teacup and house, however close, stay under 400.
+constexpr int kWorkPerPixel = 4096;
 
 // A splat on screen: centre in pixels (pixel centres at whole numbers, as view_camera.h), covariance in pixels^2
 // with the filter in it, opacity with the filter's factor, depth of its centre.
@@ -50,15 +55,19 @@ struct Frame {
     int height = 0;
     std::vector<float> rgb;   // 3 per pixel, 0..1, row-major: the splats over the background
     std::vector<float> alpha; // 1 per pixel, 0..1: how much of the pixel the splats cover (the mask)
+    std::string error;        // empty when drawn; else a sentence for a person, and rgb and alpha are empty
 };
 
 struct Options {
     std::array<float, 3> background{0, 0, 0};
     int threads = 0; // 0: one per hardware thread; the picture is the same for any number
+    const std::atomic<bool> *cancelled = nullptr; // set it from another thread to stop the render (an error)
+    int workPerPixel = kWorkPerPixel;
 };
 
 // The view of `cloud` through `camera` of `source` in a frame of `width` x `height` (source pixels scaled to it, as
-// view3d::render does for points). Splats between view3d::kNear and view3d::kFar pivot depths are drawn.
+// view3d::render does for points). Splats between view3d::kNear and view3d::kFar pivot depths are drawn. A side over
+// view3d::kMaxViewSide, too little memory, too much work and a cancel are errors (Frame::error); nothing is thrown.
 Frame render(const Cloud &cloud, const view3d::Source &source, const view3d::Camera &camera, int width, int height,
              const Options &options = {});
 

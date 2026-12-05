@@ -4,8 +4,10 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <locale>
+#include <new>
 #include <sstream>
 
 namespace fugue::splats {
@@ -75,10 +77,13 @@ void putFloat(unsigned char *b, float value) {
 
 } // namespace
 
-Cloud read(const std::string &path, std::string *error) {
+namespace {
+
+Cloud readFile(const std::string &path, std::string *error) {
     Cloud cloud;
-    if (error)
-        error->clear();
+    std::error_code ignored;
+    if (!std::filesystem::is_regular_file(path, ignored)) // a pipe or a device would block or never end
+        return fail(error, "Cannot open the splat " + path + "."), cloud;
     std::ifstream in(path, std::ios::binary);
     if (!in)
         return fail(error, "Cannot open the splat " + path + "."), cloud;
@@ -128,6 +133,8 @@ Cloud read(const std::string &path, std::string *error) {
                     at[std::size_t(p)] = std::ptrdiff_t(stride);
                 }
             stride += std::size_t(bytes);
+            if (stride > kMaxVertexBytes)
+                return fail(error, bad + ": its vertices have too many properties."), cloud;
         } else {
             return fail(error, bad + "."), cloud;
         }
@@ -141,18 +148,19 @@ Cloud read(const std::string &path, std::string *error) {
     if (std::uint64_t(in.tellg()) != offset + count * stride)
         return fail(error, "The splat " + path + " is cut short or has extra bytes."), cloud;
     in.seekg(std::streamoff(offset));
-    std::vector<unsigned char> bytes(count * stride);
-    if (!in.read(reinterpret_cast<char *>(bytes.data()), std::streamsize(bytes.size())))
-        return fail(error, "Cannot read the splat " + path + "."), cloud;
     cloud.xyz.resize(count * 3);
     cloud.scale.resize(count * 3);
     cloud.rotation.resize(count * 4);
     cloud.opacity.resize(count);
     cloud.colour.resize(count * 3);
+    constexpr std::size_t kBlock = 4096; // vertices read at a time
+    std::vector<unsigned char> bytes(kBlock * stride);
     for (std::size_t i = 0; i < count; ++i) {
+        if (i % kBlock == 0 && !in.read(reinterpret_cast<char *>(bytes.data()), std::streamsize(std::min<std::size_t>(kBlock, count - i) * stride)))
+            return fail(error, "Cannot read the splat " + path + "."), Cloud{};
         float v[kRead];
         for (int p = 0; p < kRead; ++p)
-            v[p] = floatAt(bytes.data() + i * stride + at[std::size_t(p)]);
+            v[p] = floatAt(bytes.data() + (i % kBlock) * stride + at[std::size_t(p)]);
         for (std::size_t c = 0; c < 3; ++c) {
             cloud.xyz[i * 3 + c] = v[c];
             cloud.colour[i * 3 + c] = float(0.5 + kShC0 * v[3 + c]);
@@ -164,6 +172,19 @@ Cloud read(const std::string &path, std::string *error) {
             cloud.rotation[i * 4 + c] = length > 0 && std::isfinite(length) ? float(v[10 + c] / length) : 0.0f;
     }
     return cloud;
+}
+
+} // namespace
+
+Cloud read(const std::string &path, std::string *error) {
+    if (error)
+        error->clear();
+    try {
+        return readFile(path, error);
+    } catch (const std::bad_alloc &) {
+        fail(error, "Not enough memory to read the splat " + path + ".");
+        return {};
+    }
 }
 
 bool write(const std::string &path, const Cloud &cloud, std::string *error) {

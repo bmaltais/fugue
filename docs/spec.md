@@ -7375,15 +7375,17 @@ An object photo can become a 3D Gaussian splat (TripoSplat): a few hundred thous
 any side. The engine reads that file and draws it through the 3D View's camera (14.6). No node, helper operation or
 viewport uses it yet.
 
-**The file** (`engine/splat_file.h`, which reads and writes it; plain C++17 so the helper can write it with the same
-code). The PLY that TripoSplat saves and 3DGS tools read: `format binary_little_endian 1.0`, one element `vertex`, and
+**The file** (`engine/splat_file.h`, which reads and writes it; plain C++17, so the helper could write it with the same
+code; it does not build it yet). The PLY that TripoSplat saves and 3DGS tools read: `format binary_little_endian 1.0`, one element `vertex`, and
 the float properties `x y z`, `nx ny nz` (zeros), `f_dc_0..2`, `opacity`, `scale_0..2`, `rot_0..3`. Colour is
 0.5 + 0.28209479 · f_dc (spherical harmonics of degree 0), opacity the logistic of `opacity`, the deviation along each of
 a splat's axes exp of `scale_*`, and `rot_*` a quaternion w, x, y, z of any length. The writer writes exactly that. The
 reader takes the properties in any order, needs no normals, and skips comments and other scalar properties. It refuses a
 file with `f_rest_*` (view-dependent colour, which Fugue does not draw), a list property, another element, a needed
-property that is missing, twice or not a float, a length that does not match and more than 16 million splats, each with a
-sentence. A splat whose quaternion is zero, or whose numbers are not finite, is not drawn.
+property that is missing, twice or not a float, a vertex of more than 256 bytes, a length that does not match, more than
+16 million splats and a path that is not a regular file, each with a sentence. It is read a block at a time. A splat whose
+quaternion is zero, or whose place or size is not finite or does not fit a float on screen, is not drawn; a colour that is
+not a number is black.
 
 **The render** (`engine/splat_render.h`, on the processor; a GPU viewport must match it). `project()` and the constants
 are the one statement of what a splat looks like:
@@ -7398,7 +7400,9 @@ are the one statement of what a splat looks like:
   and that alone bounds a splat's footprint (no fixed radius).
 - Splats are composited front to back in the order of their centres' depth (equal depths: file order), colours held to
   0..1 and blended as stored (no gamma), over black or a given colour. A pixel with less than 1/2048 showing through
-  takes no more.
+  takes no more, and a band of rows stops when all its pixels are such.
+- A render is at most 4096 pixels a side and makes at most 4096 pixel visits a pixel (a pixel is opaque within 2000
+  splats); more is an error, as are too little memory and a cancel (`Options::cancelled`). It throws nothing.
 - Only centres between 0.02 and 200 pivot depths in front of the camera are drawn.
 - The result is the picture and its alpha (the mask: how much of each pixel the splats cover), at any size; the camera's
   pinhole is scaled to it as the point render's is. The same picture comes out on any number of threads.

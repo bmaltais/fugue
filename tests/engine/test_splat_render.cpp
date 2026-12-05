@@ -150,6 +150,10 @@ private slots:
         faces.insert(faces.find("end_header"), "element face 0\n");
         row("another element", faces + data, "one element");
         row("too many", header(kNeeded, 20000000), "16 million");
+        QStringList wide = kNeeded;
+        for (int i = 0; i < 60; ++i)
+            wide += "more" + QString::number(i);
+        row("wide vertices", header(wide), "too many properties");
     }
 
     void aFileThatIsNotOneIsRefused() {
@@ -161,6 +165,15 @@ private slots:
         std::string error;
         QCOMPARE(read(path, &error).count(), std::size_t(0));
         QVERIFY2(QString::fromStdString(error).contains(says), error.c_str());
+    }
+
+    void onlyARegularFileIsRead() {
+        QTemporaryDir dir;
+        std::string error;
+        for (const std::string &path : {dir.path().toStdString(), std::string("/dev/zero")}) {
+            QCOMPARE(read(path, &error).count(), std::size_t(0));
+            QVERIFY2(QString::fromStdString(error).contains("Cannot open"), error.c_str());
+        }
     }
 
     // ---- the projection ------------------------------------------------------------------
@@ -284,6 +297,56 @@ private slots:
         const Frame frame = render(cloud, kSource, Camera{}, 64, 64);
         QCOMPARE(*std::max_element(frame.alpha.begin(), frame.alpha.end()), 0.0f);
         QCOMPARE(render(Cloud{}, kSource, Camera{}, 8, 8).alpha.size(), std::size_t(64));
+    }
+
+    // ---- hostile clouds ------------------------------------------------------------------
+
+    void numbersTooBigForAFloatDoNotCrashOrSpread() {
+        const float huge = std::exp(60.0f), large = std::exp(40.0f), most = std::exp(88.0f);
+        Cloud cloud;
+        add(cloud, {0, 0, 4}, {huge, huge, huge}, {1, 0, 0, 0}, 0.9, {1, 1, 1});
+        add(cloud, {0, 0, 4}, {large, large, large}, {1, 0, 0, 0}, 0.9, {1, 1, 1});
+        add(cloud, {3e38, 0, 4}, {most, most, 1}, {1, 0, 0, 0}, 0.9, {1, 1, 1});
+        add(cloud, {0, 0, 4}, {0.2, 0.2, 0.2}, {1, 0, 0, 0}, 0.9, {std::nan(""), 0.5, 0.5});
+        Options options;
+        options.background = {std::nanf(""), 0, 0};
+        const Frame frame = render(cloud, kSource, Camera{}, 64, 64, options);
+        QVERIFY2(frame.error.empty(), frame.error.c_str());
+        for (float v : frame.rgb)
+            QVERIFY(v >= 0 && v <= 1);
+        for (float v : frame.alpha)
+            QVERIFY(v >= 0 && v <= 1);
+    }
+
+    void bigSplatsKeepTheirDepthOrderAmongSmallOnes() {
+        // A splat reaching every band (kept apart) between two small ones: red, then it (green), then blue.
+        Cloud cloud;
+        add(cloud, {0, 0, 5}, {0.05, 0.05, 0.05}, {1, 0, 0, 0}, 1, {0, 0, 1});
+        add(cloud, {0, 0, 4}, {3, 3, 0.01}, {1, 0, 0, 0}, 0.5, {0, 1, 0});
+        add(cloud, {0, 0, 3}, {0.05, 0.05, 0.05}, {1, 0, 0, 0}, 0.5, {1, 0, 0});
+        const Source tall{64, 256, 100, 100, 32, 32, 4};
+        const Frame frame = render(cloud, tall, Camera{}, 64, 256);
+        const std::size_t p = std::size_t(32) * 64 + 32;
+        QVERIFY(frame.rgb[p * 3] > frame.rgb[p * 3 + 1]);
+        QVERIFY(frame.rgb[p * 3 + 1] > frame.rgb[p * 3 + 2]);
+        QVERIFY(frame.alpha[std::size_t(100) * 64 + 32] > 0.3f);
+    }
+
+    void aRenderThatCannotBeDoneSaysSo() {
+        Cloud cloud;
+        for (int i = 0; i < 200; ++i)
+            add(cloud, {0, 0, 4}, {100, 100, 100}, {1, 0, 0, 0}, 0.0045, {1, 1, 1});
+        Options little;
+        little.workPerPixel = 1;
+        const Frame heavy = render(cloud, kSource, Camera{}, 64, 64, little);
+        QVERIFY(QString::fromStdString(heavy.error).contains("too heavy"));
+        QVERIFY(heavy.rgb.empty() && heavy.alpha.empty());
+        std::atomic<bool> stop{true};
+        Options stopped;
+        stopped.cancelled = &stop;
+        QVERIFY(QString::fromStdString(render(cloud, kSource, Camera{}, 64, 64, stopped).error).contains("cancelled"));
+        QVERIFY(QString::fromStdString(render(cloud, kSource, Camera{}, view3d::kMaxViewSide + 1, 8).error).contains("a side"));
+        QVERIFY(render(cloud, kSource, Camera{}, 64, 64).error.empty());
     }
 
     // ---- TripoSplat's frame --------------------------------------------------------------

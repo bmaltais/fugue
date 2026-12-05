@@ -16,7 +16,8 @@
 //
 // (each `property` on a line of its own). The writer writes exactly this. The reader takes the properties in any order,
 // needs no normals, skips comments and further scalar properties, and refuses a file with view-dependent colour
-// (f_rest_*), a list property, another element, or a length that does not match. Plain C++17, no Qt.
+// (f_rest_*), a list property, another element, a vertex of more than kMaxVertexBytes, a length that does not match and
+// a path that is not a regular file. Plain C++17, no Qt.
 
 #include <cstdint>
 #include <string>
@@ -24,7 +25,10 @@
 
 namespace fugue::splats {
 
-constexpr std::uint64_t kMaxSplats = 16ull * 1024 * 1024; // about 1.1 GB of file; more is refused, not read
+// More Gaussians, or more bytes a vertex, are refused: 16 million are 1.1 GB of the written file (68 bytes each) and
+// about 1 GB as a Cloud. The file is read a block at a time, so only the Cloud is held.
+constexpr std::uint64_t kMaxSplats = 16ull * 1024 * 1024;
+constexpr std::size_t kMaxVertexBytes = 256;
 constexpr double kShC0 = 0.28209479177387814;             // the degree 0 spherical harmonic
 
 // The Gaussians as they are drawn: the file's activations applied.
