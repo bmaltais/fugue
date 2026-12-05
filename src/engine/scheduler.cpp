@@ -1940,8 +1940,10 @@ private:
             return;
         for (int i = 0; i < n.link->jobs.size(); ++i) {
             const EarlyJob &early = n.link->jobs.at(i);
-            if (!early.built || !early.job.isEmpty() || early.cancelled)
+            if (!early.job.isEmpty() || early.cancelled)
                 continue;
+            if (!early.built)
+                break; // an earlier item is still being built: its linkBuilt sends on, in item order
             n.link->sending = true;
             const QPointer<Scheduler> self(this);
             const int instance = n.link->instance;
