@@ -4,7 +4,7 @@ import QtQuick.Controls
 import Fugue
 import "../canvas"
 
-// A node's help page (spec 12.15, #946) in a side panel: what the node declares and the help.md beside it (engine/node_help.h), drawn
+// A node's help page (spec 12.14, #946) in a side panel: what the node declares and the help.md beside it (engine/node_help.h), drawn
 // by the note renderer, so a pack's text is as closed as a note's: no HTML, no picture, web links only, the address shown first. It
 // shows `typeId` when set (a row of the node search), else the node `node`; the caller keeps both and follows the selection.
 //
@@ -34,7 +34,7 @@ Item {
     }
     Connections {
         target: root.model
-        function onSelectionChanged() { root.revision++ }
+        function onHelpPagesStale() { root.revision++ }
         function onDocumentReset() { root.revision++ }
         function onScopeChanged() { root.revision++ }
     }

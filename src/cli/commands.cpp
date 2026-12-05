@@ -129,7 +129,7 @@ Reply nodeList(const Command &command, Context &context) {
 
 Reply nodeDescribe(const Command &command, Context &context) {
     QJsonArray nodes;
-    QJsonArray help; // each node's help page (12.15), in the order of `nodes`
+    QJsonArray help; // each node's help page (12.14), in the order of `nodes`
     Errors errors;
     for (const QString &id : command.positionals) {
         // `<id>@<major>` is that major of the type (3.6); a bare id is the newest.

@@ -3,5 +3,5 @@ Put an edited or generated part back onto an original: the original as **destina
 
 ### Pitfalls
 - With no mask all of the source is pasted.
-- The source is placed at **x**, **y** at its own size, unless **resize_source** is on. What passes the destination's edge is cut.
-- After an edit model, link a **Change Mask** into **mask**, or use **Keep Unchanged**, which does the whole job.
+- The source is placed at **x**, **y** at its own size, unless **Resize source** is on. What passes the destination's edge is cut.
+- After an edit model, link a **Change Mask** into **mask**, or use **Keep unchanged areas**, which does the whole job.

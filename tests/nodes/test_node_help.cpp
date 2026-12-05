@@ -1,4 +1,4 @@
-// Node help pages (spec 12.15, #946, engine/node_help.h): the generated page, the built-ins' help.md files, and a pack's help as
+// Node help pages (spec 12.14, #946, engine/node_help.h): the generated page, the built-ins' help.md files, and a pack's help as
 // untrusted text.
 
 #include <QDir>
@@ -84,15 +84,17 @@ private slots:
         input.defaultValue = QStringLiteral("a`b <script>");
         type.inputs << input;
         const QString page = nodeHelpPage(type);
-        QVERIFY2(page.startsWith("# \\[click\\](http://evil.example) \\<img src=x\\>\n"), qPrintable(page));
+        QVERIFY2(page.startsWith("# \\[click\\](http\\://evil.example) \\<img src=x\\>\n"), qPrintable(page));
         QVERIFY(page.contains("\n\\# not a heading !\\[x\\]("));
-        QVERIFY(page.contains("\\[here\\](file:///etc/passwd)"));
+        QVERIFY(page.contains("\\[here\\](file\\:///etc/passwd)"));
         QVERIFY(page.contains("default a\\`b \\<script\\>"));
         QVERIFY(page.contains("pack `io.github.mallory.pack 2.0.0`"));
         QVERIFY(nodeHelpGuide(type).isEmpty());
 
         write(dir.path() + "/help.md", QStringLiteral("safe ‮evil​ text\n").toUtf8());
         QCOMPARE(nodeHelpGuide(type), QStringLiteral("safe evil text"));
+        write(dir.path() + "/help.md", "a" + QByteArray("é").repeated(int(kMaxNodeHelpBytes)));
+        QVERIFY(!nodeHelpGuide(type).contains(QChar::ReplacementCharacter));
         write(dir.path() + "/help.md", QByteArray(int(kMaxNodeHelpBytes) * 2, 'a'));
         QVERIFY(nodeHelpGuide(type).size() < kMaxNodeHelpBytes + 8);
         QVERIFY(nodeHelpGuide(type).endsWith(QStringLiteral("…")));

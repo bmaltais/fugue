@@ -872,6 +872,10 @@ FocusScope {
             textDialog = textDialogComponent.createObject(canvas, {edits: model.widgets, canvasModel: model})
         textDialog.openForSkill(node, input)
     }
+    // Back into a field focusedTextField() gave, after the keys were elsewhere (the help panel).
+    function reopenTextField(field: Item) {
+        (field as InputWidget)?.openEditor()
+    }
     // The text input (a line or multiline widget) whose inline editor holds the focus: its InputWidget, else null.
     function focusedTextField() {
         for (let item = Window.activeFocusItem; item; item = item.parent) {

@@ -54,7 +54,7 @@ constexpr Panel panelTable[] = {
      QT_TRANSLATE_NOOP("Panel", "Model library"), QT_TRANSLATE_NOOP("Panel", "Models"), View::None},
     {Kind::Panel, Group::Tools, Where::Body, "workflows", "workflows-panel", "panel.workflows", nullptr, "workflow",
      QT_TRANSLATE_NOOP("Panel", "Workflows"), QT_TRANSLATE_NOOP("Panel", "Workflows"), View::None},
-    // Node help (12.15): a docked panel with no row in the bar; F1 and a node's Help open it (canvas_commands.cpp, Main.qml).
+    // Node help (12.14): a docked panel with no row in the bar; F1 and a node's Help open it (canvas_commands.cpp, Main.qml).
     {Kind::Panel, Group::Tools, Where::NoRow, "help", "node-help", "node.help", nullptr, "",
      "", "", View::None},
     {Kind::Action, Group::Tools, Where::App, "results", "", "app.results", nullptr, "history",
@@ -87,6 +87,8 @@ SidePanels::SidePanels(QString path, ChromeVisibility *chrome)
         ids << QString::fromLatin1(panel.chromeId);
     }
     m_chrome->setExclusive(ids);
+    // Node help is of the session: its node is not kept, so an open one is not brought back.
+    m_chrome->setVisible(QStringLiteral("node-help"), false);
     m_chrome->add(stripId, true);
     if (const Result<QJsonObject> read = readJsonObject(m_path)) {
         if (const QString old = knownTab(read->value("tab").toString()); !old.isEmpty()) {

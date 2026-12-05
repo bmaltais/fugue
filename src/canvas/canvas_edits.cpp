@@ -222,6 +222,7 @@ void CanvasModel::refreshNodeTypes() {
     relink(all);
     emit panelsChanged(); // an item's input may have come or gone with its type
     m_search->refresh();
+    emit helpPagesStale();
 }
 
 void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
@@ -434,6 +435,7 @@ void CanvasModel::restore(const Snapshot &target, bool selectAdded) {
         select(added, QStringLiteral("replace"));
     else if (selectionLost)
         emit selectionChanged();
+    emit helpPagesStale();
 }
 
 void CanvasModel::reindexLinks() {

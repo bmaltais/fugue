@@ -101,7 +101,7 @@ Popup {
             root.search.accept(row)
     }
 
-    // Help (12.15, F1): the search closes without adding, and the help panel shows the type of the current row.
+    // Help (12.14, F1): the search closes without adding, and the help panel shows the type of the current row.
     function help() {
         const typeId = root.search.typeAt(list.currentIndex)
         if (typeId === "")

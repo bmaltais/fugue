@@ -1,4 +1,4 @@
-// The help page a node of the graph, or a node type of the search, is shown by (spec 12.15, engine/node_help.h).
+// The help page a node of the graph, or a node type of the search, is shown by (spec 12.14, engine/node_help.h).
 
 #include "canvas/canvas_model.h"
 
@@ -16,9 +16,8 @@ QString CanvasModel::nodeHelpPage(const QString &node) const {
     }
     if (const fugue::NodeType *type = m_registry ? m_registry->nodeTypeFor(found.type, found.version.major) : nullptr)
         return fugue::nodeHelpPage(*type);
-    // A placeholder: only its id is known, and the id is the file's own text, so it is written in a code span or not at all.
-    const QString id = found.type.contains(QLatin1Char('`')) || found.type.contains(QLatin1Char('\n')) ? QString() : found.type;
-    return tr("This node type is not installed, so it has no help page.") + (id.isEmpty() ? QString() : QStringLiteral("\n\n`%1`").arg(id));
+    // A placeholder: only its id is known, and the id is the file's own text.
+    return tr("This node type is not installed, so it has no help page.") + QStringLiteral("\n\n") + fugue::nodeHelpCode(found.type);
 }
 
 QString CanvasModel::typeHelpPage(const QString &typeId) const {

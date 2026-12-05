@@ -310,7 +310,7 @@ bool CommandRegistry::panelKeeps(int key, int modifiers) const {
     if (key == Qt::Key_Escape || key == Qt::Key_Delete || key == Qt::Key_Backspace)
         return true;
     const QString owner = ownerOfPress(key, modifiers);
-    // Not Help (12.15): F1 in the help panel closes it.
+    // Not Help (12.14): F1 in the help panel closes it.
     return (actsOnGraph(owner) && owner != QLatin1String("node.help") && !owner.startsWith(QLatin1String("view."))) || owner.startsWith(QLatin1String("canvas-view."))
            || owner.startsWith(QLatin1String("canvas-layers."));
 }

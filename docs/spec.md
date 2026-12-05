@@ -5517,8 +5517,10 @@ and the window keeps its item budget.
 - **Node help** (#946, `panels/NodeHelpPanel.qml`): a fourth panel with no row in the bar and no View menu item, titled **Help**,
   one at a time with the others and docked and sized as they are. **F1** with one node selected, **Help** in a node's menu
   (`node.help`) and **F1** (or the footer's Help) in the node search open it; the search then closes without adding, and the panel
-  shows the current row's type. It follows the selection while one node is selected (none or several: the page stays). F1 on the
-  node it shows closes it; the menu never closes it. It takes the keys on opening: arrows, Page and Home/End scroll, Tab walks
+  shows the current row's type. It follows the selection while one node is selected (none or several, or a marquee being drawn:
+  the page stays; entering or leaving a group clears it). F1 on the node it shows closes it; the menu never closes it. It is of the
+  session only: a new window does not open with it. Opened with F1 from a node's text field, Enter (no link) and Escape or F1 go
+  back to that field. It takes the keys on opening: arrows, Page and Home/End scroll, Tab walks
   the page's links, Enter follows one or, with none, gives the keys back to the graph with the panel left open, Escape closes.
   - **The page** (`engine/node_help.h`) is Markdown made from what the type declares: name, description, id, version, pack, every
     input (type, default or required/optional, range, choices, description; a repeating group once) and output; internal inputs

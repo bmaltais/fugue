@@ -6,4 +6,4 @@ The picture the edit was made from into **original**, the edit into **edited**. 
 
 ### Pitfalls
 - The edit must show the same framing. A resized edit is fine, a cropped or padded one lands in the wrong place.
-- Check the **preview** output: red is what is taken from the edit. Raise **change_threshold** if too much is red, lower it if the change is missing.
+- Check the **preview** output: red is what is taken from the edit. Raise **Threshold** if too much is red, lower it if the change is missing.

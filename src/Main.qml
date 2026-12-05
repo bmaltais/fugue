@@ -300,7 +300,7 @@ ApplicationWindow {
         handle: areaHandleComponent
         frame: areaFrameComponent
         gap: win.cardGap
-        // Focus mode hides the headers with the other bars (12.15); the borders stay.
+        // Focus mode hides the headers with the other bars (12.14); the borders stay.
         headerHeight: win.focusMode ? 0 : 7 * App.theme.look.unit
         leadingClear: Math.max(0, menuBarHost.handleEnd - win.body.x)
     }
@@ -837,18 +837,41 @@ ApplicationWindow {
     readonly property real sidePanelWidth: Math.max(0, Math.min(App.sidePanels ? App.sidePanels.width : 0, windowRoot.width - stripWidth - 160))
     property Item sidePanelContent: null
     property string sidePanelShown: ""
-    // Node help (12.15): the node the help panel is on, which follows the selection while one node is selected, or a type from the
+    // Node help (12.14): the node the help panel is on, which follows the selection while one node is selected, or a type from the
     // node search until a node is selected again.
     property string helpNode: ""
     property string helpType: ""
+    // The node's text field F1 was pressed in: closing the help panel, or Enter there, goes back to it.
+    property Item helpReturn: null
+    // Not while a marquee is drawn: it passes over one node on its way to others.
+    function followHelp() {
+        const selected = App.canvasModel.selection
+        if (selected.length === 1 && App.canvasModel.gesture.current !== "marquee") {
+            win.helpNode = selected[0]
+            win.helpType = ""
+        }
+    }
+    function leaveHelp() {
+        const field = win.helpReturn
+        win.helpReturn = null
+        if (!win.graphOnScreen)
+            return
+        fugueCanvas.forceActiveFocus()
+        if (field && field.visible)
+            fugueCanvas.reopenTextField(field)
+    }
+    Connections {
+        target: App.canvasModel.gesture
+        function onCurrentChanged() { win.followHelp() }
+    }
     Connections {
         target: App.canvasModel
-        function onSelectionChanged() {
-            const selected = App.canvasModel.selection
-            if (selected.length === 1) {
-                win.helpNode = selected[0]
-                win.helpType = ""
-            }
+        function onSelectionChanged() { win.followHelp() }
+        // Another level has its own ids.
+        function onScopeChanged() {
+            win.helpNode = ""
+            win.helpType = ""
+            win.followHelp()
         }
         function onNodeHelpRequested(node, typeId, toggle) {
             if (!win.sidePanelsWanted)
@@ -857,6 +880,7 @@ ApplicationWindow {
                 App.sidePanels.tab = ""
                 return
             }
+            win.helpReturn = fugueCanvas.focusedTextField()
             win.helpNode = node
             win.helpType = typeId
             App.sidePanels.tab = "help"
@@ -885,8 +909,12 @@ ApplicationWindow {
                 hadFocus = at === sidePanelItem
             if (sidePanelItem)
                 sidePanelItem.destroy()
-            if (hadFocus && fugueCanvas.visible)
-                fugueCanvas.forceActiveFocus()
+            if (hadFocus && fugueCanvas.visible) {
+                if (sidePanelShown === "help")
+                    win.leaveHelp()
+                else
+                    fugueCanvas.forceActiveFocus()
+            }
             sidePanelItem = null
             sidePanelContent = null
             sidePanelShown = ""
@@ -1034,7 +1062,7 @@ ApplicationWindow {
             model: App.canvasModel
             node: win.helpNode
             typeId: win.helpType
-            onReturnRequested: if (win.graphOnScreen) fugueCanvas.forceActiveFocus()
+            onReturnRequested: win.leaveHelp()
         }
     }
     Component {

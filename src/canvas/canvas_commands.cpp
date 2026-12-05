@@ -158,7 +158,7 @@ void registerCanvasCommands(fugue::CommandRegistry &commands, CanvasModel &canva
         if (!node.isEmpty() || commands.textFieldFocus())
             emit model->textEditRequested(node);
     });
-    // Help (12.15): the node the menu was opened on, else the one selected. The key closes what it opened; the menu always shows.
+    // Help (12.14): the node the menu was opened on, else the one selected. The key closes what it opened; the menu always shows.
     commands.setHandler("node.help", [model, &commands] {
         const QString asked = commands.target().value("node").toString();
         const QStringList selected = model->selectedIds();

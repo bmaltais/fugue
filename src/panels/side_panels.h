@@ -7,9 +7,10 @@
 // contents (NodeLibraryPanel.qml, WorkflowsPanel.qml, ModelLibraryPanel.qml) are QML that know nothing of this;
 // Main.qml binds them to App.sidePanels.
 //
-// Which panel is open is the visibility registry's (ids "node-library", "workflows-panel" and "model-library", one of
+// Which panel is open is the visibility registry's (ids "node-library", "workflows-panel", "model-library" and "node-help", one of
 // them at a time; panels/chrome_visibility.h), so focus mode hides the panel and brings it back and
-// the registry's file remembers it: a window starts with the panel it closed with. A "tab" in this
+// the registry's file remembers it: a window starts with the panel it closed with, except node help,
+// which is of the session only. A "tab" in this
 // file from before is read once, when the registry has nothing for the panels.
 //
 // Kept in a small file of the state folder: {"dock": "left"|"right", "width", "appWidth"}. `appWidth` is the App view's inputs

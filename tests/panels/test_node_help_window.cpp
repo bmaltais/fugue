@@ -7,6 +7,7 @@
 
 #include "../test_home_guard.h"
 #include "../canvas/canvas_app.h"
+#include "engine/node_help.h"
 
 using namespace canvas_test;
 
@@ -131,6 +132,65 @@ private slots:
         const QString html = drawn.value("html").toString();
         QVERIFY(!html.contains("<img") && !html.contains("<script"));
         QCOMPARE(drawn.value("links").toList().size(), 1);
+    }
+
+    void f1FromATextFieldGivesTheKeysBackToIt() {
+        App app(load(graph));
+        QVERIFY(app.open());
+        const auto editing = [&] {
+            QVariant field;
+            QMetaObject::invokeMethod(app.canvas, "focusedTextField", Q_RETURN_ARG(QVariant, field));
+            return field.value<QQuickItem *>();
+        };
+        app.model.select({"prompt"});
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.screen(100, 150));
+        QTRY_VERIFY(editing());
+        QCOMPARE(app.model.selectedIds(), QStringList{"prompt"});
+        for (const int close : {Qt::Key_Return, Qt::Key_Escape}) {
+            app.key(Qt::Key_F1);
+            QTRY_VERIFY(named(app, "nodeHelpView") && named(app, "nodeHelpView")->hasActiveFocus());
+            app.key(close);
+            QTRY_VERIFY(editing());
+            app.sidePanels.setTab({});
+            QTRY_VERIFY(!named(app, "nodeHelp"));
+        }
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // A manifest's strings, drawn: no bare, escaped or angled address becomes a link.
+    void noManifestTextIsEverALink() {
+        App app(load(graph));
+        QVERIFY(app.open());
+        fugue::NodeType type;
+        type.id = QStringLiteral("io.github.mallory.pack/evil");
+        type.name = QStringLiteral("see http://evil.example");
+        type.description = QStringLiteral("www.evil.example WWW.evil.example https://evil.example <http://evil.example> "
+                                          "a@evil.example mailto:a@evil.example \\[x\\](http://evil.example) [y](http://evil.example) "
+                                          "ftp://evil.example xmpp:a@evil.example &#104;ttp://evil.example");
+        fugue::InputSpec input;
+        input.name = QStringLiteral("a");
+        input.label = QStringLiteral("http://evil.example");
+        input.defaultValue = QJsonValue(QStringLiteral("`x` http://evil.example"));
+        input.description = QStringLiteral("go to www.evil.example.");
+        type.inputs << input;
+        const QVariantMap drawn = app.model.renderNote(fugue::nodeHelpPage(type), {{"folder", QString()}, {"graphLinks", false}});
+        QVERIFY2(drawn.value("links").toList().isEmpty(), qPrintable(drawn.value("html").toString()));
+        QVERIFY(!drawn.value("html").toString().contains("<a href"));
+        QVERIFY(drawn.value("html").toString().contains("https://evil.example")); // the words are there as typed
+    }
+
+    // A pack's id in a placeholder stays words, and an open help panel is not brought back by the next window.
+    void theSessionOnlyPanel() {
+        QTemporaryDir dir;
+        {
+            fugue::ChromeVisibility chrome(dir.filePath("chrome.json"));
+            fugue::SidePanels panels(dir.filePath("panels.json"), &chrome);
+            panels.setTab("help");
+            QCOMPARE(panels.tab(), QString("help"));
+        }
+        fugue::ChromeVisibility chrome(dir.filePath("chrome.json"));
+        fugue::SidePanels panels(dir.filePath("panels.json"), &chrome);
+        QCOMPARE(panels.tab(), QString());
     }
 
     void pictures() {
