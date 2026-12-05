@@ -1336,8 +1336,14 @@ private slots:
         QVERIFY(write("new"));
         app.model.setRunState("w", {{"state", "done"}});
         QTRY_VERIFY(shown());
-        QVERIFY(app.commands.isEnabled("node.keep-skill-version"));
-        app.commands.trigger("node.keep-skill-version");
+        // Kept from View skill, by keyboard: the text has the focus, and Tab past it reaches the window's buttons.
+        app.commands.trigger("node.view-skill");
+        const auto find = [&app](const char *name) { return canvas_test::item(app.window->contentItem(), name); };
+        QTRY_VERIFY(find("textKeepSkill") && find("textKeepSkill")->isVisible());
+        QTRY_VERIFY(find("textArea")->hasActiveFocus());
+        app.key(Qt::Key_Tab);
+        QTRY_VERIFY(find("textKeepSkill")->hasActiveFocus());
+        app.key(Qt::Key_Space);
         QCOMPARE(app.stored("w", "skill"), QJsonValue("h3-image-edit-2"));
         QCOMPARE(app.steps(), 1);
         QVERIFY(edits->skillView("w", "skill").value("text").toString().endsWith("old"));
@@ -1357,7 +1363,6 @@ private slots:
         app.model.select({"w"});
         QVERIFY(app.commands.isEnabled("node.view-skill"));
         QVERIFY(app.commands.isEnabled("node.open-skill-folder")); // a built-in one has a folder too
-        QVERIFY(!app.commands.isEnabled("node.keep-skill-version"));
         QCOMPARE(edits->openSkillFolder("w", "skill"), QString());
         QCOMPARE(opened.size(), 1);
         QVERIFY(opened.takeLast().toLocalFile().endsWith("/skills/h3-image-edit"));

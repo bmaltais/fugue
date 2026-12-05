@@ -330,13 +330,9 @@ void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::funct
         const QString target = registry.target().value("node").toString();
         return !model->textEditNode(target).isEmpty() || (target.isEmpty() && (registry.textFieldFocus() || !model->selectedNote().isEmpty()));
     });
-    // View skill, Open skill folder and Keep the previous version (#945): a node with a skill chosen; the last when it changed.
+    // View skill and Open skill folder (#945): a node with a skill chosen.
     registry.setEnabledWhen("node.view-skill", [model, &registry] {
         return !model->widgets()->skillNode(registry.target().value("node").toString()).isEmpty();
-    });
-    registry.setEnabledWhen("node.keep-skill-version", [model, &registry] {
-        const QString node = model->widgets()->skillNode(registry.target().value("node").toString());
-        return !node.isEmpty() && model->widgets()->skillView(node, model->widgets()->skillInput(node)).value("kept").toBool();
     });
     registry.setEnabledWhen("node.open-skill-folder", [model, &registry] {
         const QString node = model->widgets()->skillNode(registry.target().value("node").toString());

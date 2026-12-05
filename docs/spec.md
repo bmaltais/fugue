@@ -4784,9 +4784,8 @@ and the `?` overlay marks each one.
 | `node.bypass` | Bypass | Ctrl+B | same |
 | `node.mute` | Mute | Ctrl+M | same |
 | `node.collapse` | Collapse | Alt+C | same |
-| `node.view-skill` | View skill… (the SKILL.md of a node with a skill chosen, in the text window, read-only; [14.2](#142-m4-the-rest-of-v01)) | none: the node menu, the Node menu, the Skill box's list | added |
+| `node.view-skill` | View skill… (the SKILL.md of a node with a skill chosen, in the text window, read-only; [14.2](#142-m4-the-rest-of-v01)) | none: the node menu, the Skill box's list | added |
 | `node.open-skill-folder` | Open skill folder (in the file manager) | none: the same places, and the window of View skill | added |
-| `node.keep-skill-version` | Keep the previous skill version (copy the text the node last ran with into the workflow; on when its skill changed) | none: the Skill box's list, the Node menu and the window of View skill | added |
 | `node.edit-text` | Edit text… (the text window on the node's first multiline input; one entry, Tab moves on to its other text inputs) | Alt+T, the expand button on a multiline field | added (Alt+E is the window bar's Edit menu) |
 | `node.freeze` | Freeze, Unfreeze when every selected node is frozen: keep the result a node shows ([10.4](#104-freeze); the Node menu and the node's menu, right after Mute; one undo step) | none | added (#845) |
 | `node.pin` | Pin in place | P | same |
@@ -6394,7 +6393,7 @@ once and stops on close). Zoomed out, the slot is the label ("Video · 0:04") as
     read counts, so a fetched skill it cannot (a limit, a frontmatter, a link) never hides the installed one; a name only
     the fetched copy has is offered too, and one it dropped stays while it is installed. The same name and link rules as
     for any skill hold. An older Fugue ignores the folder: it holds no template.
-  - **Looking at a skill.** **View skill…** (the Skill box's list, the node menu, the Node menu) opens the text window
+  - **Looking at a skill.** **View skill…** (the Skill box's list, the node menu) opens the text window
     on its `SKILL.md`, read-only and as plain text, with where it is from, its version (the first 10 of the hash of what
     it holds) and the names of its other files; a skill that cannot be read shows why. A built-in one says where its copy
     is from: *updated online, fetched <date>, commit <7 of the sha>* (the feed has no commit date, so the date is the day
@@ -6406,7 +6405,7 @@ once and stops on close). Zoomed out, the slot is the label ("Video · 0:04") as
     for a fetched built-in one or `fugue` for an installed one), and `node.done` and `node.cached` carry the same
     `skills`. Fugue remembers, in the state folder (`skill-memory/`, by the workflow's file and the node's path), the
     version of a person's, the Default's or a built-in skill each node last ran with, and keeps that text. When the name
-    means other text now, the node's box reads **Skill updated** and its list, View skill and the Node menu offer **Keep
+    means other text now, the node's box reads **Skill updated** and its list and View skill offer **Keep
     the previous version**: the kept text is copied into `skills/` beside the workflow under a name of its own and the node
     follows (one undo step). Nothing is written into the workflow and a run never marks it changed. The memory is this
     machine's: a file that was moved, renamed or saved elsewhere starts without one, as an unsaved workflow does; a frozen

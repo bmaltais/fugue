@@ -59,8 +59,6 @@ QList<Row> defaultRows() {
          QT_TRANSLATE_NOOP("Command", "Edit text…")},
         {"node.view-skill", QT_TRANSLATE_NOOP("Command", "Read the skill the node follows"), {}, {"View skill… in the Skill box's list"}, "canvas", "added",
          QT_TRANSLATE_NOOP("Command", "View skill…")},
-        {"node.keep-skill-version", QT_TRANSLATE_NOOP("Command", "Keep the version of the node's skill it last ran with"), {}, {"Keep the previous version in the Skill box's list"}, "canvas", "added",
-         QT_TRANSLATE_NOOP("Command", "Keep the previous skill version")},
         {"node.open-skill-folder", QT_TRANSLATE_NOOP("Command", "Open the folder of the node's skill"), {}, {"Open skill folder in the Skill box's list"}, "canvas", "added",
          QT_TRANSLATE_NOOP("Command", "Open skill folder")},
         {"node.bypass", QT_TRANSLATE_NOOP("Command", "Bypass"), {"Ctrl+B"}, {}, "canvas", same},
