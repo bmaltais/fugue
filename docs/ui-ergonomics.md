@@ -119,6 +119,25 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-05 A clicked wire is drawn over the nodes and its two ends are ringed (owner asked; details decided by the agent, medium-high, the owner's to overturn)
+
+- Control: none new. A click on a wire or a tag (`selectLinks`, as before); `pickedWires` in `FugueCanvas.qml`.
+- Old: the picked wire had its casing under the nodes, so a node over it hid where it went.
+- New: the wire is drawn again over the nodes, and the node at each end has a ring in the wire's type color (canvas-look 8.2). Gone with the link selection (Escape, a click elsewhere, an edit's undo).
+- Rules met: no new target or key; Calm (only while a wire is picked). The ring is the wire's color and not `accent`, so it does not read as a selected node: commands do not act on these nodes (medium-high).
+- Convention: Blender draws a selected node's links highlighted but under the nodes (recalled, not re-read). Fugue goes further here at the owner's ask.
+
+### 2026-12-05 Drop a node on a wire to insert it (owner approved the behaviour, #949; the details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: no new control. The node library's row drag (`NodeLibraryPanel.qml`, `Main.qml`) and the node move (`canvas_gesture.cpp`); `canvas/canvas_splice.cpp`; the lit wire `spliceWire` in `FugueCanvas.qml`.
+- Old: a node let go on a wire lay on it, unconnected.
+- New: spec 12.4. The library drag's chip is centred on the pointer, and the node lands with the pointer at the middle of its title bar (was: its top left). The node's box lying on a drawn wire inserts it; the wire is lit while it would; Alt turns it off; one undo step.
+- Convention: Blender (the box against the link, one node, Alt disables, the link highlighted). Differs: a partly wired node qualifies while its sockets of the wire's type are free; a loop is refused before the drop; no auto-offset in v1 (owner).
+- Rules met: Floor (the target is the node's whole box, not the 2px wire: Fitts); Keys (Alt keeps its clone meaning at the press); Keyboard (no pointer-only command: add the node and wire its ports as before); Calm (the light only while a drop would act).
+- Look: the wire in its type's color, a gap of `canvas` and an `accent` rail each side (canvas-look 8.2). The hover casing alone was too quiet for a wire half covered by the node (medium-high).
+- Taken without the owner (each to confirm): "nearest" is to the middle of the node's box (medium); a drag out of the library holds the new node by the middle of its title bar, for the light and the drop alike, onto a wire or not, and the chip is centred on the pointer (the coordinating agent's call, medium-high; node search and a dropped wire's search still put the top left at the point); a tagged link at rest takes no drop at any zoom, also where the map draws it faintly (medium); reroute points split at the node, one under it goes, the tag stays with the target (medium); Alt is read as it is at the drop, and its key lights or unlights the wire with the pointer still (high); a cancelled library drag adds nothing (high); a file dragged out of the model library is not inserted (high: out of the issue); a clone's undo step stays "Clone" (high).
+- Not checked by a person: the drag on a live compositor.
+
 ### 2026-12-05 A dropped wire's search: Preview selected, then Recently used, then the rest (owner, #943; details decided by the agent, medium-high, the owner's to overturn)
 
 - Owner (2026-12-05, #943): dragging an output and letting go on empty canvas lists the Preview first, so Enter attaches it, then the recently used nodes, then the rest.

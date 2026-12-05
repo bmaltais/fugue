@@ -2578,7 +2578,9 @@ void CanvasModel::moveBy(qreal dx, qreal dy) {
         movePanelsBy(dx, dy);
 }
 
-void CanvasModel::endMove() {
+void CanvasModel::endMove(bool splice) {
+    // Before what moves is forgotten, and inside the move's edit: one step, which an undo takes back with the position.
+    const bool spliced = splice && m_moveOpen && m_moving.size() == 1 && applySplice(m_moving.first(), spliceForMove());
     m_movingPanels.clear();
     m_movingNotes.clear();
     m_noteStart.clear();
@@ -2609,12 +2611,13 @@ void CanvasModel::endMove() {
     m_moveStart.clear();
     if (m_moveOpen) {
         m_moveOpen = false;
-        endEdit(tr("Move"));
+        endEdit(spliced ? tr("Insert node") : tr("Move"));
     }
     if (m_cloneOpen) {
         m_cloneOpen = false;
         endEdit(tr("Clone"));
     }
+    emit moveEnded();
 }
 
 QPointF CanvasModel::position(const QString &node) const {

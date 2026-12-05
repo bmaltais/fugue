@@ -35,5 +35,6 @@
   "New": "Ny",
   "Cut": "Klip",
   "Cut (%1 × %2)": "Klippet (%1 × %2)",
-  "Cut: %1": "Klip: %1"
+  "Cut: %1": "Klip: %1",
+  "Insert node": "Indsæt node"
 }

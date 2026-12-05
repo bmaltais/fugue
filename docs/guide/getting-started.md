@@ -104,6 +104,8 @@ downloads; a stopped download shows as **Paused**, and **Resume** continues it.
 - **Add a node:** Tab, Shift+A or a double-click on empty canvas opens the node search. The node library (N) lists
   every node to drag in, and the model library (M) every model file: drag one in for its loader, or onto a node's model row. Once a paired helper, an SSH host or RunPod has models, the library lists theirs too: chips under the search (All, This computer, each host with its count) keep one place, and the details say where a model is, by name or by hash. A model that is only on a host has a server mark and cannot be added: it is not a file on this computer.
 - **Wire:** drag from an output port to an input port.
+- **Insert a node into a wire:** drag a node from the library, or one on the canvas, onto a wire (a Crop onto a picture
+  wire). The wire lights when the node fits; let go and it is wired in between. Hold Alt to just drop it.
 - **Groups:** select nodes and press Ctrl+Shift+E (**Node > Group > Make group**). The group becomes one reusable node
   with the inputs and outputs you choose. Inside a group, an input the group sets shows its value as
   "Group: <value>". **Frames** (Ctrl+G) are colored boxes that only organize the canvas.

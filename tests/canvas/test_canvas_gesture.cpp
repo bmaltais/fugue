@@ -141,6 +141,26 @@ class TestCanvasGesture : public QObject {
     Q_OBJECT
 
 private slots:
+    // One key event reaches the filter once per object it goes up through; Alt is reported once per change.
+    void theAltKeyIsReportedOncePerChange() {
+        Fixture f;
+        QSignalSpy alt(&f.g, &CanvasGesture::altKeyChanged);
+        QObject child, parent;
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_Alt, Qt::AltModifier);
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_Alt, Qt::NoModifier);
+        for (QKeyEvent *event : {&press, &release}) {
+            QCoreApplication::sendEvent(&child, event);
+            QCoreApplication::sendEvent(&parent, event);
+        }
+        QCOMPARE(alt.count(), 2);
+        // Let go in another window: the next press is still reported.
+        QCoreApplication::sendEvent(&child, &press);
+        QEvent away(QEvent::WindowDeactivate);
+        QCoreApplication::sendEvent(&parent, &away);
+        QCoreApplication::sendEvent(&child, &press);
+        QCOMPARE(alt.count(), 4);
+    }
+
     // The order of a press: what it lands on first decides the gesture.
     void aPressGoesToTheFirstThingUnderIt_data() {
         QTest::addColumn<QString>("target");
