@@ -295,7 +295,12 @@ Item {
                 property bool cancelled: false
                 onCanceled: cancelled = true
                 // A filter typed mid-drag takes the row away with its drag.
-                Component.onDestruction: if (active) root.nodeDragEnded()
+                Component.onDestruction: {
+                    if (!active)
+                        return
+                    ghost.visible = false
+                    root.nodeDragEnded()
+                }
                 onActiveChanged: {
                     if (active)
                         fromTrash = row.inTrash(centroid.pressPosition)

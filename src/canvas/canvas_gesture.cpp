@@ -32,12 +32,19 @@ CanvasGesture::CanvasGesture(CanvasModel *canvas, QObject *parent) : QObject(par
 bool CanvasGesture::altDown() const { return (QGuiApplication::keyboardModifiers() & Qt::AltModifier) != 0; }
 
 bool CanvasGesture::eventFilter(QObject *watched, QEvent *event) {
+    // A release made in another window never arrives: the next Alt event here is reported whatever it says.
+    if (event->type() == QEvent::WindowDeactivate)
+        m_altSeen.reset();
     if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
         const auto *key = static_cast<QKeyEvent *>(event);
         if (key->key() == Qt::Key_Alt && !key->isAutoRepeat()) {
             const bool held = event->type() == QEvent::KeyPress;
-            altChanged(held);
-            emit altKeyChanged(held);
+            // The filter sees one key event again at each level of the focus chain it goes up.
+            if (m_altSeen != held) {
+                m_altSeen = held;
+                altChanged(held);
+                emit altKeyChanged(held);
+            }
         }
     }
     return QObject::eventFilter(watched, event);

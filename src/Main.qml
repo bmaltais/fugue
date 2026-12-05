@@ -1016,7 +1016,7 @@ ApplicationWindow {
                 win.atGraphPoint(sceneX, sceneY, p => App.canvasModel.addNodeOnWire(typeId, p.x, p.y, splice))
             }
             onNodeDragEnded: win.endLibraryDrag()
-            Component.onDestruction: win.endLibraryDrag() // the panel closed mid-drag (N)
+            Component.onDestruction: if (win.libraryDrag !== null) win.endLibraryDrag() // the panel closed mid-drag (N)
         }
     }
     // The drag out of the node library, {type, x, y} in the scene, or null; and the wire its drop would insert into.

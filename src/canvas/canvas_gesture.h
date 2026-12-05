@@ -40,6 +40,8 @@
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <optional>
+
 class CanvasModel;
 
 class CanvasGesture : public QObject {
@@ -187,4 +189,5 @@ private:
     QList<int> m_pressedLink; // the rows of the wire or tag a press on empty canvas was over: a click selects them
     QVariantMap m_insertAt;
     QVariantMap m_spliceAt;
+    std::optional<bool> m_altSeen; // Alt as last reported by the event filter
 };

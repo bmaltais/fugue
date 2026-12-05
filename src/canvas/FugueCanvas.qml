@@ -291,10 +291,10 @@ FocusScope {
     Connections {
         target: canvas.model.links
         function onRowsInserted() { canvas.rehover(); canvas.refreshHighlights() }
-        function onRowsRemoved() { canvas.highlightRows = []; canvas.pickedRows = []; canvas.rehover(); canvas.refreshHighlights() }
+        function onRowsRemoved() { canvas.highlightRows = []; canvas.pickedRows = []; canvas.linkEnds = []; canvas.rehover(); canvas.refreshHighlights() }
         // A wire moved (one signal per wire): looked at once, after the batch.
         function onDataChanged() { if (canvas.gesture === "" && canvas.hoverLink.row !== undefined) Qt.callLater(canvas.rehover) }
-        function onModelReset() { canvas.hoverLink = ({}); canvas.highlightRows = []; canvas.pickedRows = []; canvas.refreshHighlights() }
+        function onModelReset() { canvas.hoverLink = ({}); canvas.highlightRows = []; canvas.pickedRows = []; canvas.linkEnds = []; canvas.refreshHighlights() }
     }
     // An edit from a key (undo, delete) changed the wires: what the pointer is over is worked
     // out again now, so a cut handle never stays on a link that moved or went.
@@ -1353,7 +1353,13 @@ FocusScope {
                     required property bool tagged
                     required property bool drawn
                     required property string fromNode
+                    required property string fromPort
                     required property string toNode
+                    required property string toPort
+                    required property real x1
+                    required property real y1
+                    required property real x2
+                    required property real y2
                     // A tagged link is a stub at rest (8.4) and a faint wire in the map and overview. It is a wire when a node at an end or
                     // the link is selected, or Show tagged is on (`drawn`, whatever the count: the casing layer below draws no more than
                     // maxHighlights of them, and a Select all must not make a link vanish).
@@ -1709,14 +1715,23 @@ FocusScope {
             }
         }
 
-        // A picked wire over the nodes, so it can be followed across them, and a ring around the nodes it joins (8.2).
-        // Neither takes the pointer. At rest there are no items.
+        // A picked wire over the nodes, so it can be followed across them, and a ring around the nodes it joins (8.2). The
+        // port marks at its ends are drawn again on top, or the wire and the ring would cover them. None of it takes the
+        // pointer. At rest there are no items.
         Item {
             id: pickedLayer
             objectName: "pickedWires"
             z: 550000 // over the nodes and a control panel, under a dragged link's target ring
             visible: !canvas.model.linksHidden
             readonly property real line: Math.max(2.5, 2 / world.scale)
+            function card(nodeId) {
+                for (let i = 0; i < nodes.count; ++i) {
+                    const item = nodes.itemAt(i)
+                    if (item && item.nodeId === nodeId)
+                        return item
+                }
+                return null
+            }
             Repeater {
                 model: canvas.pickedRows
                 delegate: Shape {
@@ -1745,21 +1760,16 @@ FocusScope {
                 delegate: Rectangle {
                     required property var modelData
                     objectName: "linkEndRing"
-                    readonly property var card: {
-                        for (let i = 0; i < nodes.count; ++i) {
-                            const item = nodes.itemAt(i)
-                            if (item && item.nodeId === modelData.node)
-                                return item
-                        }
-                        return null
-                    }
+                    readonly property var card: pickedLayer.card(modelData.node)
+                    // A group's ring goes around its whole stack, as its selection ring does (CanvasNode).
+                    readonly property real stack: card && card.groupSize > 0 ? canvas.look.unit : 0
                     // Outside the selection ring's 4 px, so a selected end shows both.
                     readonly property real reach: 4 + border.width
                     visible: card !== null
                     x: card ? card.x - reach : 0
                     y: card ? card.y - reach : 0
-                    width: card ? card.width + 2 * reach : 0
-                    height: card ? card.height + 2 * reach : 0
+                    width: card ? card.width + 2 * reach + stack : 0
+                    height: card ? card.height + 2 * reach + stack : 0
                     // The card's own corner (CanvasNode's), out by the reach.
                     readonly property int corner: canvas.look.nodeStyle === "compact"
                                                   ? Math.round(canvas.look.params.cornerGroup * canvas.look.unit) : canvas.look.corner
@@ -1767,6 +1777,35 @@ FocusScope {
                     color: "transparent"
                     border.width: pickedLayer.line
                     border.color: canvas.portColor(modelData.color)
+                }
+            }
+            // Two a wire, its output's and its input's, as CanvasNode draws them; none in the overview, as there.
+            Repeater {
+                model: canvas.tier <= 1 ? 2 * canvas.pickedRows.length : 0
+                delegate: PortDot {
+                    required property int index
+                    readonly property bool output: index % 2 === 0
+                    readonly property var wire: wires.itemAt(canvas.pickedRows[Math.floor(index / 2)] ?? -1)
+                    readonly property var card: wire ? pickedLayer.card(output ? wire.fromNode : wire.toNode) : null
+                    // A collapsed node has one mark a side, in its first port's shape and color.
+                    readonly property var port: {
+                        if (!card)
+                            return null
+                        const ports = output ? card.outputs : card.inputs
+                        return (card.collapsed ? ports[0] : ports.find(p => p.name === (output ? wire.fromPort : wire.toPort))) ?? null
+                    }
+                    objectName: "pickedPort"
+                    visible: port !== null
+                    x: wire ? (output ? wire.x1 : wire.x2) - width / 2 : 0
+                    y: wire ? (output ? wire.y1 : wire.y2) - height / 2 : 0
+                    shape: port ? port.shape : "circle"
+                    fill: port ? canvas.portColor(port.color) : "transparent"
+                    body: canvas.look.nodeStyle === "compact" ? canvas.look.canvas : canvas.look.body
+                    corner: canvas.look.nodeStyle === "compact" ? Math.round(canvas.look.params.cornerGroup * canvas.look.unit)
+                                                              : canvas.look.corner
+                    mask: port !== null && !card.collapsed && port.role === "mask"
+                    // A list input with links has a plain mark on each item's row.
+                    list: port !== null && !card.collapsed && port.list === true && !(port.items && port.items[0].linked)
                 }
             }
         }
