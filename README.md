@@ -1,8 +1,8 @@
 # Fugue
 
 Fugue is a node-based app for AI workflows on Linux, in C++ and Qt Quick. You wire steps together (a prompt, a
-picture, an edit, a clip, a song) into a graph and run it. It runs on your own computer by default, and nothing
-leaves it unless you say yes, once per service (what Fugue fetches by itself is listed under
+picture, an edit, a clip, a song) into a graph and run it. It runs on your own computer by default, and your
+pictures and prompts stay on it unless you say yes, once per service (what Fugue fetches by itself is listed under
 [Run elsewhere](docs/guide/run-elsewhere.md#consent-and-privacy)). When a model needs more than your GPU, the same workflow can run
 some or all of its nodes on another machine of yours or on a GPU you rent from RunPod. The models download there,
 the data between nodes stays there, and the pictures come back.
@@ -14,8 +14,7 @@ the data between nodes stays there, and the pictures come back.
   <img src="docs/images/hero.png" alt="Fugue: a text-to-image workflow on the canvas">
 </picture></p>
 
-Fugue is a v0.1 test release, so expect rough edges; each release's notes say what changed and what was only
-checked by tests. Join the [Discord](https://discord.gg/BFv8Qz6Nyv) to ask questions and share workflows.
+Fugue is a v0.1 test release, so expect rough edges. Join the [Discord](https://discord.gg/BFv8Qz6Nyv) to ask questions and share workflows.
 
 ## What you can do
 
@@ -27,25 +26,26 @@ checked by tests. Join the [Discord](https://discord.gg/BFv8Qz6Nyv) to ask quest
   where they are.
 - **Edit the graph.** Add nodes by search, wire them, undo, work in tabs. Drop a node on a wire to insert it. Make
   reusable groups, run up to a node or from it, stack LoRAs in one node, and edit long prompts in a larger window.
-  A Frame's switch bypasses all the nodes inside it, and can sit in an app's control panel. Rotate has a
+  A Frame's switch bypasses all the nodes inside it, and can also sit in a control panel on the canvas. Rotate has a
   **Straighten** angle that you can set by drawing a line along the horizon.
 - **Understand a node.** Press F1 with one node selected for its help page: what it does, its inputs and outputs. A
   **Prompt Skill** node has a language model write a prompt by following a skill, a folder with a `SKILL.md`: some
-  come with Fugue, and your own go in `~/.local/share/fugue/prompt-skills/<name>/`.
+  come with Fugue, and your own go in `~/.local/share/fugue/prompt-skills/<name>/` (inside a project, that project's own folder).
 - **See an object from another angle.** The **Object to 3D** node turns one cut-out photo of an object into a 3D
   Gaussian splat (TripoSplat) that you turn with the mouse, and the template **New angle of an object (3D)** redraws
-  your photo from that camera. It needs an NVIDIA GPU with ONNX Runtime's CUDA build (`onnxruntime-cuda` on Arch;
-  the AppImage's helper does not carry it), downloads about 5.4 GB for the node (about 23 GB for the template),
-  and the template is for non-commercial use only. The **3D View** node has Yaw and Pitch fields for its camera.
+  your photo from that camera. It needs an NVIDIA GPU with ONNX Runtime's CUDA build (`onnxruntime-cuda` on Arch, or the RunPod image;
+  the AppImage's and the tarballs' helper carry only the CPU build). The node downloads about 5.4 GB. The template
+  adds the Remove Background pack, a text model that reads pictures and about 23 GB of models in all, and is for
+  non-commercial use only. The **3D View** node has Yaw and Pitch fields for its camera.
 - **Paint and fill.** Mask a region and redraw it, or extend a picture past its edges ([masking](docs/masking.md));
   the Canvas view is a layered picture with Generate on a selection ([canvases](docs/canvas.md)).
 - **Make apps.** Turn a workflow into one simple screen with a few inputs and a Run button ([apps](docs/apps.md)).
 - **Run where the GPU is.** This computer, another machine you can reach with ssh, a paired helper, or a rented
   RunPod GPU, per workflow or per node ([run elsewhere](docs/guide/run-elsewhere.md)).
 - **Use cloud services if you want.** fal.ai, Google Gemini, OpenAI, Replicate, Together AI, OpenRouter and
-  Cloudflare Workers AI can be added in Settings. Fugue asks before it sends them anything. Fugue itself only reaches out to download models
-  you chose (Hugging Face and the other sources the model list names), and to fetch new templates from GitHub; the
-  second one is **Settings > General > Get new templates**.
+  Cloudflare Workers AI can be added in Settings. Fugue asks before it sends them anything. Fugue itself reaches out for the models you chose to download, for new templates from GitHub (on by default,
+  about every six hours; **Settings > General > Get new templates** turns it off), and for a host's helper when you
+  run `fugue pair` or turn on **Update my hosts**. None of these send your pictures or prompts.
 - **Share.** File > Export for sharing writes one `.fuguepack` (or `.fugueapp` for an app) with the workflow and
   its pictures; models travel as references the receiver downloads.
 - **Script it.** Everything works from the command line and with `--json`, so a script or an AI agent can build,

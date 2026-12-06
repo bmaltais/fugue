@@ -23,8 +23,10 @@ and key you set up yourself ([helper/README.md](../../helper/README.md#paired-ho
 
 ## What moves where
 
-- Only the AI nodes follow the choice: the ones that run a model, such as Generate Image, Text Encode, Sampler,
-  VAE Decode, VAE Encode, Upscale with Model, Restore Image, 3D View and Object to 3D. Loading a picture, previews,
+- Only the AI nodes follow the choice: the ones that run a model on Fugue's helper: Text Encode, Sampler,
+  VAE Decode, VAE Encode, Upscale with Model, Restore Image and 3D View, and Object to 3D where ONNX Runtime has its
+  CUDA provider (Arch with `onnxruntime-cuda`, or the RunPod image; an SSH host on the release tarball has the CPU
+  build only). Generate Image is not one of them: it needs a model server or a cloud service. Loading a picture, previews,
   saves and most text nodes stay on this computer.
 - A machine reads models from its own model folders. One it lacks can be downloaded there when you run (below).
 - A paired or SSH host's model folders may be laid out like ComfyUI's `models` (`loras/`, `vae/`, ...), or be a

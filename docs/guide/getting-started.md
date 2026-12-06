@@ -43,7 +43,7 @@ InvokeAI, SwarmUI, Stability Matrix), so templates use those files instead of do
 3. The results list each folder found, with a switch. **New downloads** chooses where new models go.
 4. Press **Use N folders**. Nothing is moved or copied.
 
-You can run it again from **Settings > Folders > Extra model folders > Find model folders…** (Settings is Ctrl+,). It opens as a sheet over the canvas; **Open in its own window** moves it out.
+You can run it again from **Settings > Folders > Extra model folders > Find model folders…** (Settings is Ctrl+,). Settings opens as a sheet over the canvas; **Open in its own window** moves it out.
 
 ## Open a template
 
@@ -118,10 +118,10 @@ downloads; a stopped download shows as **Paused**, and **Resume** continues it.
 - **Help for a node:** select one node and press F1 (or choose **Help** in its menu) for a side panel with what it does,
   its inputs and outputs; F1 again closes it. With no single node selected, F1 lists the keyboard shortcuts, as `?` does.
 - **Frame switch:** the switch at the end of a Frame's title bypasses every node in the Frame, and back. A Frame's
-  switch can also be placed in an app's control panel.
+  switch can also sit in a control panel on the canvas.
 - **Prompt skills:** a **Prompt Skill** node has a language model write a prompt by following a skill, a folder with a
   `SKILL.md`. Some come with Fugue (they update with the templates); yours go in
-  `~/.local/share/fugue/prompt-skills/<name>/`, and the node's Skill list also offers **View skill…**.
+  `~/.local/share/fugue/prompt-skills/<name>/` (a project has its own folder), and the node's Skill list also offers **View skill…**.
 - **Long text:** Alt+T, or the expand button on a text field, edits it in a larger window.
 - **LoRAs:** the **Apply LoRAs** node takes one row per LoRA with its strength.
 - **Undo** is Ctrl+Z. **Save** is Ctrl+S; a workflow is a `.fugue` file.
