@@ -741,9 +741,11 @@ private:
             const ProviderEntry &entry = m_providers.at(i);
             if (!entry.provider || !entry.instance.enabled || !describes(entry.instance))
                 continue;
-            // A run in one instance's lane (spec 9.2) never uses an ssh host, and asking one starts its session, so a second helper on a
-            // host nobody wanted (a session is one process's, 8.7): it is left unasked, and a node that would need it ends in an error.
-            if (!m_options.onlyInstance.isEmpty() && usesSshSession(entry.instance))
+            // A run in one instance's lane (spec 9.2) never uses another ssh host, and asking one starts its session, so a second helper on
+            // a host nobody wanted (a session is one process's, 8.7): it is left unasked, and a node that would need it ends in an error.
+            // The lane's own instance (a RunPod pod reached over ssh) is the one host the run is for: it is asked, or its capabilities
+            // are never known and the node it was named for finds nothing to serve it (#977).
+            if (!m_options.onlyInstance.isEmpty() && entry.instance.name != m_options.onlyInstance && usesSshSession(entry.instance))
                 continue;
             if (!sshWanted && usesSshSession(entry.instance))
                 continue; // nothing here may run on a host: its session is not started for a run that stays on this computer
