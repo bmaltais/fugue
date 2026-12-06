@@ -1189,10 +1189,9 @@ QVariantMap CanvasModel::portMap(const NodeRow &row, const Port &port) const {
             map.insert("on", number.toBool());
     }
     if (port.output) {
-        // Bypassed (3.5), the output takes the first input of its type, a list from a list
-        // and one from one, as the engine's bypass does (compiler.cpp).
+        // Bypassed (3.5), the output takes the first input it may (the same rule as the engine's bypass, compiler.cpp).
         for (const Port &input : row.inputs)
-            if (port.type && input.type && input.type->type == port.type->type && input.type->list == port.type->list) {
+            if (port.type && input.type && fugue::bypassPassesOn(port.name, *port.type, input.name, *input.type)) {
                 map.insert("passFrom", input.name);
                 break;
             }

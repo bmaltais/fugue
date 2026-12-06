@@ -66,6 +66,11 @@ enum class Compatibility {
 Compatibility compatibility(const PortSpec &output, const PortSpec &input);
 
 // One sentence saying why a link is not compatible, naming both types.
+// Whether a bypassed node's output takes the value of an input (3.5): the types are equal, and a number or a boolean also needs
+// the same name. A number or a boolean is a setting or a measure (Load Image's Width is not its megapixels), so only the input
+// of the same name is the same thing; text, pictures and the rest are what flows through, and the type says enough.
+bool bypassPassesOn(const QString &outputName, const PortSpec &output, const QString &inputName, const PortSpec &input);
+
 QString explain(Compatibility result, const PortSpec &output, const PortSpec &input);
 
 } // namespace fugue

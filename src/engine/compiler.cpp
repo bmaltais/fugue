@@ -1110,7 +1110,7 @@ InputValue Compiler::bypassValue(const QString &path, const QString &port, int d
     if (!output || depth > m_flat.size())
         return {};
     for (const InputSpec &input : flat.spec().inputs) {
-        if (input.type.type != output->type.type || input.type.list != output->type.list)
+        if (!bypassPassesOn(output->name, output->type, input.name, input.type))
             continue;
         if (flat.inputs.contains(input.name))
             return rewire(flat.inputs.value(input.name), depth + 1);

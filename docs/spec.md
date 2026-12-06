@@ -578,7 +578,11 @@ There is one list of named inputs per node type and no separate "parameter" kind
 ### 3.5 Bypass and mute
 
 - **Bypass**: the node does not run and each output takes the value of the first input, in
-  declaration order, with the same type. An output with no matching input is empty.
+  declaration order, with the same type. An output with no matching input is empty. A **number** or **boolean** output is a
+  setting or a measure (Load Image's Width is not its `megapixels`), so it takes only the input of the **same name**
+  (`bypassPassesOn`, `engine/port_type.h`; the engine and the canvas's dotted lines both use it); text, pictures and the
+  other types go by type alone. A group instance's number or boolean output therefore passes through only an exposed input
+  of its own name (#956).
 - **Mute**: the node does not run and every node that depends on it is skipped (`upstream_muted`), except through a **lazy input** ([3.2](#32-inputs)): there a muted source (or one a bypass left empty) only empties that input, and the node is skipped as `upstream_muted` (`upstream_empty` for the bypass) only when it asks for it, so a Switch whose other side is chosen runs. What reads a node skipped that way through a strict input, an optional one included, or through a lazy input it chose (a Switch that chooses another Switch skipped that way), is skipped `upstream_muted` too, as a compile-time mute does; a lazy input it declined is not looked at. A mute is the person's choice, so this is a skip, not an error (#590).
 
 ### 3.5a Deleting a node keeps the flow connected

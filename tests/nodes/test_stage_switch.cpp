@@ -139,6 +139,18 @@ private slots:
         QCOMPARE(compiledOn->nodes.value("save").inputs.value("image").from().node, QStringLiteral("up"));
     }
 
+    // Load Image's Width and Height measure its picture; a bypass does not hand its `megapixels` setting on as both (#956, spec 3.5).
+    void aBypassedLoadImageGivesNoSizeFromItsMegapixels() {
+        const QJsonObject nodes{{"load", node("fugue/load-image", {{"file", "a.png"}, {"megapixels", 2}}, "bypass")},
+                                {"gen", node("fugue/generate-image", {{"prompt", "a fox"}, {"width", from("load.width")}, {"height", from("load.height")}})},
+                                {"save", node("fugue/save-image", {{"image", from("gen.image")}, {"name", "out"}})}};
+        const Compilation compiled = compile(load(workflow(QJsonObject{}, nodes)), m_registry, allowUnset());
+        QVERIFY(compiled.ok());
+        const CompiledNode &gen = compiled->nodes.value("gen");
+        QVERIFY(gen.inputs.value("width").isEmpty());
+        QVERIFY(gen.inputs.value("height").isEmpty());
+    }
+
     void aDefaultOfFalseStartsTheStageOff() {
         const Document document = load(workflow(appBlock({sw("scale", {"up"}, {{"default", false}})}), pictureStage()));
         const App app = appOfDocument(document);
