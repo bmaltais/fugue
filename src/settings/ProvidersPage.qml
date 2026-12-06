@@ -618,12 +618,12 @@ ColumnLayout {
                     visible: row.ssh
                     label: qsTr("Test")
                     hintLines: 5
-                    hint: row.test ? row.test.text : qsTr("Connects with ssh and asks the helper what it is")
+                    hint: row.test ? (row.test.text ?? "") : qsTr("Connects with ssh and asks the helper what it is")
                     KitChip {
                         objectName: "providerTest-" + row.index
                         look: page.look
                         text: qsTr("Test")
-                        dimmed: row.modelData.address === "" || (row.test !== null && row.test.state === "running")
+                        dimmed: row.modelData.address === "" || (row.test !== null && (row.test.state === "running" || row.test.state === "installing"))
                         tip: row.modelData.address === "" ? qsTr("Set the destination first") : ""
                         onTapped: if (!dimmed) page.model.testProvider(row.modelData.name)
                     }
@@ -644,10 +644,10 @@ ColumnLayout {
                 }
                 KitRow {
                     look: page.look
-                    visible: row.ssh && row.test !== null && row.test.state === "error" && row.test.hint !== ""
+                    visible: row.ssh && row.test !== null && row.test.state === "error" && (row.test.hint ?? "") !== ""
                     label: qsTr("What to do")
                     hintLines: 3
-                    hint: row.test ? row.test.hint : ""
+                    hint: row.test ? (row.test.hint ?? "") : ""
                     // No helper on the host: install it from here (pairing's own install, as `fugue pair --ssh` runs it), or copy the command.
                     KitChip {
                         objectName: "providerInstall-" + row.index
@@ -665,7 +665,7 @@ ColumnLayout {
                         visible: row.test !== null && (row.test.command ?? "") !== ""
                         glyph: copied ? "check" : "copy"
                         text: copied ? qsTr("Copied") : qsTr("Copy the command")
-                        tip: row.test ? row.test.command : ""
+                        tip: row.test ? (row.test.command ?? "") : ""
                         onTapped: {
                             App.copyText(row.test.command)
                             copied = true
@@ -730,14 +730,14 @@ ColumnLayout {
                 // build (a release, or helper-main), with pairing's rollback. The line is the step that runs, then how it ended.
                 KitRow {
                     look: page.look
-                    visible: row.hostUpdate !== null && (row.hostUpdate.offered || row.hostUpdate.state !== "")
+                    visible: row.hostUpdate !== null && (!!row.hostUpdate.offered || (row.hostUpdate.state ?? "") !== "")
                     label: qsTr("Helper")
                     hintLines: 3
-                    hint: row.hostUpdate === null ? "" : row.hostUpdate.state !== "" ? row.hostUpdate.text : row.hostUpdate.reason
+                    hint: row.hostUpdate === null ? "" : (row.hostUpdate.state ?? "") !== "" ? (row.hostUpdate.text ?? "") : (row.hostUpdate.reason ?? "")
                     KitChip {
                         objectName: "providerUpdate-" + row.index
                         look: page.look
-                        visible: row.hostUpdate !== null && row.hostUpdate.offered
+                        visible: row.hostUpdate !== null && !!row.hostUpdate.offered
                         text: qsTr("Update %1").arg(row.modelData.name)
                         dimmed: row.hostUpdate !== null && row.hostUpdate.state === "running"
                         tip: dimmed ? qsTr("The update is running") : qsTr("Installs this Fugue's helper build on the host; a helper that does not answer is put back")
@@ -746,10 +746,10 @@ ColumnLayout {
                 }
                 KitRow {
                     look: page.look
-                    visible: row.hostUpdate !== null && row.hostUpdate.state === "error" && row.hostUpdate.hint !== ""
+                    visible: row.hostUpdate !== null && row.hostUpdate.state === "error" && (row.hostUpdate.hint ?? "") !== ""
                     label: qsTr("What to do")
                     hintLines: 3
-                    hint: row.hostUpdate ? row.hostUpdate.hint : ""
+                    hint: row.hostUpdate ? (row.hostUpdate.hint ?? "") : ""
                 }
                 KitRow {
                     look: page.look

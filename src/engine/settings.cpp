@@ -233,7 +233,7 @@ QJsonValue settingDefault(const QString &key) {
     if (key == QLatin1String("restore_tabs") || key == QLatin1String("fetch_templates"))
         return true;
     if (key == QLatin1String("update_hosts"))
-        return false;
+        return true;
     if (key == QLatin1String("cache_results_gb"))
         return 10;
     if (key == QLatin1String("cache_thumbnails_gb"))

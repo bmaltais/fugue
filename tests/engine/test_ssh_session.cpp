@@ -864,6 +864,19 @@ private slots:
         QVERIFY(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--models %1").arg(path(QStringLiteral("gx10/home/ComfyUI/models")))));
     }
 
+    // A fresh host (no usual model folder) with a fetch cache is not broken: the helper starts on an empty ~/fugue-models, which the script makes.
+    void aFreshHostWithACacheStartsOnAnEmptyModelsFolder() {
+        addHost(QStringLiteral("gx10"));
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.remove("models");
+        instance.settings.insert("cache", path(QStringLiteral("cache")));
+        const auto provider = providerFor(instance);
+        const Result<Description> described = await<Description>([&](Reply<Description> r) { provider->describe(r); });
+        QVERIFY2(described.ok(), qPrintable(why(described)));
+        QVERIFY(QFileInfo(path(QStringLiteral("gx10/home/fugue-models"))).isDir());
+        QVERIFY(readLogs(m_root, QStringLiteral("helper")).contains(QStringLiteral("--models %1").arg(path(QStringLiteral("gx10/home/fugue-models")))));
+    }
+
     // A helper installed before --upload-dir existed refuses it as an unknown option: the script asks the usage and gives only what is listed, so
     // that helper works as it is. It keeps its default uploads folder, which this session neither makes nor removes.
     void anOlderHelperThatRefusesUploadDirIsStartedWithoutIt() {

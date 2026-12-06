@@ -201,6 +201,7 @@ int main(int argc, char *argv[]) {
     // has been read, and again whenever it changes.
     appSettings.hostUpdates()->setBusy([&runQueue] { return runQueue.count() > 0; });
     QObject::connect(&runQueue, &fugue::RunQueue::changed, appSettings.hostUpdates(), &fugue::HostUpdates::refresh);
+    QObject::connect(appSettings.hostUpdates(), &fugue::HostUpdates::automaticNotice, &workflows, &fugue::Workflows::notify);
     QObject::connect(&runQueue, &QObject::destroyed, appSettings.hostUpdates(), [&appSettings] { appSettings.hostUpdates()->setBusy({}); });
     // Where the workflow and its nodes run (#405): the run bar's choice, the node cards' badges and menus.
     fugue::RunOnModel runOn(&canvasModel);

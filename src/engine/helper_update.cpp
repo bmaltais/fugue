@@ -79,7 +79,7 @@ Result<SignedRelease> fetchHelperMain(const EnginePins &pins, bool requireMatch,
     release.label = QStringLiteral("helper-main pre-release (commit %1)").arg(built.commit.left(7));
     if (!pins.fork.isEmpty() && built.fork == pins.fork && built.ggml == pins.ggml)
         return release;
-    Error differs = makeError(QStringLiteral("usage"),
+    Error differs = makeError(QStringLiteral("no_prebuilt_helper"),
                               QStringLiteral("helper-main (commit %1) is engine %2 with ggml %3; this Fugue expects %4 with %5.")
                                   .arg(built.commit.left(7), built.fork.left(7), built.ggml.left(7), pins.fork.left(7).isEmpty() ? QStringLiteral("(unknown)") : pins.fork.left(7),
                                        pins.ggml.left(7)),

@@ -84,6 +84,8 @@ QString pairedHelperName(const QList<ProviderInstance> &instances);
 // that was made on it stays in the cache under that engine id (#492); the capabilities say that it could never serve some node (#491).
 // Nothing is written when it is the same as before. Only a paired helper is remembered.
 void rememberPairedHelper(const ProviderInstance &instance, const Description &description);
+// Signal `changed()` whenever rememberPairedHelper wrote something new (a host said another build); on the application's thread.
+QObject *pairedHelperNotifier();
 std::optional<Description> rememberedPairedHelper(const ProviderInstance &instance);
 // The same, only when the memo holds the helper's build (its describe's `build`, possibly empty for a helper older than the handshake);
 // an entry remembered before builds were kept gives nothing: the build is not known (engine/helper_update.h).

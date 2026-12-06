@@ -151,6 +151,7 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
             fields.append({QLatin1String(name), false});
     for (auto it = instance.settings.begin(); it != instance.settings.end(); ++it)
         if (it.key() != QLatin1String("monthly_budget_usd") && // a paid service's budget has its own row, not a field of the module (#403 part 4)
+            !it.value().isObject() && !it.value().isArray() && // not editable as text: the `managed` mark of a host Fugue set up
             !std::any_of(fields.begin(), fields.end(), [&](const ModuleField &f) { return f.name == it.key(); }))
             fields.append({it.key(), secretName.match(it.key()).hasMatch()});
     return fields;
@@ -178,13 +179,32 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     loadSettings();
     loadProviders();
     // An update that ended may have changed the entry; what a host said (a Test, a run) or update_hosts may change the offers.
-    connect(&m_hostUpdates, &HostUpdates::finished, this, [this](const QString &name, bool ok) {
-        if (ok) { // its Test said there was no helper (or an older one): the new helper answered, so the row is Ready
+    // An install in progress: the failure the last Test showed ("no helper at ...") is stale from the moment it starts.
+    connect(&m_hostUpdates, &HostUpdates::started, this, [this](const QString &name, bool install) {
+        if (!install)
+            return;
+        if (m_tests.value(name).toMap().value("state").toString() != QLatin1String("installing"))
+            m_testBeforeInstall.insert(name, m_tests.value(name));
+        m_tests.insert(name, QVariantMap{{"state", "installing"}, {"text", QString()}, {"hint", QString()}, {"command", QString()}});
+        emit providerTestsChanged();
+    });
+    connect(&m_hostUpdates, &HostUpdates::finished, this, [this](const QString &name, bool ok, bool install) {
+        if (ok) {
+            m_testBeforeInstall.remove(name); // its Test said there was no helper (or an older one): the new helper answered, so the row is Ready
             m_tests.insert(name, QVariantMap{{"state", "ok"}, {"text", tr("Installed: the helper answers.")}, {"hint", QString()}, {"command", QString()}});
+            emit providerTestsChanged();
+        } else if (install && m_tests.value(name).toMap().value("state").toString() == QLatin1String("installing")) {
+            const QVariant before = m_testBeforeInstall.take(name); // the Helper row says why it failed; the Test's own line (and its retry chip) come back
+            if (before.isValid())
+                m_tests.insert(name, before);
+            else
+                m_tests.remove(name);
             emit providerTestsChanged();
         }
         loadProviders();
         emit providersChanged();
+        if (ok && install) // once: the folders and the fetch cache the host holds, as a Test shows them (that Test's own install is not repeated)
+            testProvider(name);
     });
     connect(this, &SettingsModel::providersChanged, &m_hostUpdates, &HostUpdates::refresh);
     connect(this, &SettingsModel::providerTestsChanged, this, &SettingsModel::providersChanged); // a Test says whether a row is Ready, and what the host holds
@@ -704,6 +724,8 @@ QVariantList SettingsModel::providers() const {
             status = QStringLiteral("needsHost");
         else if (isSsh && sshTest == QLatin1String("error"))
             status = QStringLiteral("testFailed");
+        else if (isSsh && sshTest == QLatin1String("installing"))
+            status = QStringLiteral("installing");
         else if (isSsh && sshTest != QLatin1String("ok") && !rememberedPairedHelper(instance))
             status = QStringLiteral("notTested"); // a destination alone does not say the helper is there: a Test, or an answer remembered, does
         else if (keyRequired && !keySet)
@@ -714,7 +736,7 @@ QVariantList SettingsModel::providers() const {
             status = QStringLiteral("needsAccount");
         const QString statusText = status == QLatin1String("off") ? tr("Off") : status == QLatin1String("needsKey") ? tr("Needs a key") : status == QLatin1String("podUp") ? tr("Pod running")
                                    : status == QLatin1String("needsAccount") ? tr("Needs the account id") : status == QLatin1String("needsHost") ? tr("Needs a destination")
-                                   : status == QLatin1String("notTested") ? tr("Not tested") : status == QLatin1String("testFailed") ? tr("Test failed") : tr("Ready");
+                                   : status == QLatin1String("notTested") ? tr("Not tested") : status == QLatin1String("testFailed") ? tr("Test failed") : status == QLatin1String("installing") ? tr("Installing…") : tr("Ready");
         // What the host last said of its model folders and its fetch cache (engine/host_folders.h), kept: nothing is asked here.
         QVariantList hostFolderRows;
         QString hostFoldersLine, hostCacheLine;
@@ -773,7 +795,8 @@ HostUpdates::Seams SettingsModel::hostUpdateSeams() {
 
 void SettingsModel::testProvider(const QString &name) {
     const auto found = std::find_if(m_instances.cbegin(), m_instances.cend(), [&](const ProviderInstance &each) { return each.name == name; });
-    if (found == m_instances.cend() || found->type != QLatin1String("ssh") || m_tests.value(name).toMap().value("state").toString() == QLatin1String("running"))
+    if (found == m_instances.cend() || found->type != QLatin1String("ssh") || m_tests.value(name).toMap().value("state").toString() == QLatin1String("running")
+        || m_tests.value(name).toMap().value("state").toString() == QLatin1String("installing"))
         return;
     m_tests.insert(name, QVariantMap{{"state", "running"}, {"text", tr("Connecting to %1…").arg(sshDestinationOf(found->address))}, {"hint", QString()}});
     emit providerTestsChanged();
@@ -785,6 +808,9 @@ void SettingsModel::testProvider(const QString &name) {
                                                  {"noModelFolders", check.noModelFolders},
                                                  {"command", check.helperMissing ? QStringLiteral("fugue pair --ssh ") + destination : QString()}});
         emit self->providerTestsChanged();
+        // A host with no helper: install it on its own, once per host in a process; the chip below is the retry (spec 8.7).
+        if (check.helperMissing)
+            self->m_hostUpdates.installAutomatically(name);
     }, true);
 }
 
