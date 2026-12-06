@@ -139,6 +139,15 @@ tour_pick_template() {
   list=$("$bin" template list --json) || { echo "tour: '$bin template list' failed" >&2; return 1; }
   local choices=("${TOUR_TEMPLATE_CHOICES[@]}")
   [[ -n ${TOUR_TEMPLATE:-} ]] && choices=("$TOUR_TEMPLATE")
+  if [[ -z ${TOUR_REAL:-} ]]; then # stand-ins (tour_stand_in) stand for the models: the first choice the app lists
+    for id in "${choices[@]}"; do
+      if jq -e --arg id "$id" '.data.templates[] | select(.id == $id)' >/dev/null <<<"$list"; then
+        TOUR_TEMPLATE=$id; echo "tour: using the template $id, with stand-in models" >&2; return 0
+      fi
+    done
+    echo "tour: none of the templates ${choices[*]} is among the templates" >&2
+    return 1
+  fi
   for id in "${choices[@]}"; do
     missing=$(jq -r --arg id "$id" '.data.templates[] | select(.id == $id) | [.models[] | select(.here | not) | .name] | join(", ")' <<<"$list")
     if jq -e --arg id "$id" '.data.templates[] | select(.id == $id)' >/dev/null <<<"$list"; then
@@ -174,4 +183,25 @@ show_graph() {
     click $((x + w / 2)) $((y + h / 2)) 1.5
   fi
   probe_wait canvas 20 >/dev/null || tour_fail "the canvas never showed"
+}
+
+# tour_stand_in: run from tour_prepare (HOME is the sandbox's). By default a tour needs no GPU and no models: a provider
+# (the tests' fake helper, tours/stand_in_helper.py, so FUGUE_HELPER and a providers.json with one helper) answers every
+# job at once, a few bytes stand in for the template's models (tours/stand_in_models.py, told to Fugue's hash memo), and a
+# finished run draws the template's own preview. TOUR_REAL=1 skips all of it: a real run, real models and a real helper.
+# Needs fake_fugue_helper beside the binary (`bin/build fugue fake_fugue_helper`), or FAKE_HELPER_BIN.
+tour_stand_in() {
+  [[ -n ${TOUR_REAL:-} ]] && return 0
+  local bin=${FUGUE_BIN:-build/fugue} here templates preview
+  here=$(dirname "$bin")
+  templates=$here/templates
+  [[ -d $templates ]] || templates=${TOUR_DIR%/*}/templates
+  export FAKE_HELPER_BIN=${FAKE_HELPER_BIN:-$here/fake_fugue_helper}
+  [[ -x $FAKE_HELPER_BIN ]] || tour_fail "no fake helper at $FAKE_HELPER_BIN (bin/build fugue fake_fugue_helper)"
+  mkdir -p "$HOME/.config/fugue"
+  printf '{"providers": [{"name": "Local", "type": "fugue-helper"}]}\n' >"$HOME/.config/fugue/providers.json"
+  python3 -I "$TOUR_DIR/stand_in_models.py" "$templates" "$TOUR_TEMPLATE" || tour_fail "the stand-in models were not made"
+  preview=$(mktemp -d)/preview.png
+  magick "$templates/$TOUR_TEMPLATE/preview.webp" "$preview" || tour_fail "no preview picture for $TOUR_TEMPLATE"
+  export FUGUE_HELPER=$TOUR_DIR/stand_in_helper.py FUGUE_HELPER_PER_PROCESS=1 FAKE_HELPER_SIZED=1 FAKE_PREVIEW_PNG=$preview
 }
