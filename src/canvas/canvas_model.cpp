@@ -287,6 +287,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     // The run state is the level left's: an inner node's id may be an outer one's (the runs give the new level's at documentReset).
     m_run.clear();
     m_rows.clear();
+    m_errorChips.clear(); // ids repeat across workflows and groups: a chip of the old card is no hit area of a new one
     m_rowOf.clear();
     m_selected.clear();
     m_drag.clear();
@@ -2102,7 +2103,7 @@ fugue::cardstack::Cards CanvasModel::cardShapes() const {
         card.body = QRectF(row.pos, QSizeF(row.shownWidth(), row.height));
         card.frame = QRectF(row.pos, QSizeF(row.width, row.height));
         if (const auto chip = m_errorChips.constFind(row.id); chip != m_errorChips.constEnd() && chip->height() > 0)
-            card.chip = QRectF(row.pos + chip->topLeft(), QSizeF(row.width, chip->height()));
+            card.chip = QRectF(row.pos + chip->topLeft(), QSizeF(row.shownWidth(), chip->height()));
         card.stack = m_stack.value(row.id, 0);
         card.collapsed = row.collapsed;
         cards.push_back(card);

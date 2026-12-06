@@ -1681,6 +1681,10 @@ Item {
                         onReportedYChanged: reportChip()
                         onReportedHeightChanged: reportChip()
                         Component.onCompleted: reportChip()
+                        // Kept in properties: `node` is already gone when the chip is destroyed.
+                        readonly property string reportedId: node.lensCopy ? "" : node.nodeId
+                        readonly property var reportedModel: node.canvasModel
+                        Component.onDestruction: if (reportedId !== "" && reportedModel) reportedModel.setErrorChip(reportedId, 0, 0)
                         function reportChip() {
                             if (!node.lensCopy && node.canvasModel)
                                 node.canvasModel.setErrorChip(node.nodeId, reportedY, reportedHeight)

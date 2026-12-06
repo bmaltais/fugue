@@ -123,6 +123,22 @@ class TestCanvasModel : public QObject {
 private slots:
     void initTestCase() { nodes::addBuiltinNodeTypes(m_registry); }
 
+    // An error chip is part of its card's hit shape, and a chip left by an old level does not outlive it: ids repeat across workflows.
+    void errorChipBelongsToItsCardOnlyWhileTheLevelIsLoaded() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(imageChain));
+        const QVariantMap blur = node(canvas, "blur");
+        const qreal x = blur.value("posX").toDouble() + 4, below = blur.value("posY").toDouble() + blur.value("nodeHeight").toDouble() + 12;
+        QVERIFY(canvas.cardOwnerAt(x, below) != QString("blur"));
+        canvas.setErrorChip("blur", blur.value("nodeHeight").toDouble() + 8, 40);
+        QCOMPARE(canvas.cardOwnerAt(x, below), QString("blur"));
+        canvas.setErrorChip("blur", 0, 0);
+        QVERIFY(canvas.cardOwnerAt(x, below) != QString("blur"));
+        canvas.setErrorChip("blur", blur.value("nodeHeight").toDouble() + 8, 40);
+        canvas.setDocument(document(imageChain));
+        QVERIFY(canvas.cardOwnerAt(x, below) != QString("blur"));
+    }
+
     // Delete keeps the flow connected (spec 3.5a): load -> blur -> inv -> save loses blur and load feeds inv.
     void deleteBridgesAroundTheNode() {
         CanvasModel canvas(&m_registry);
