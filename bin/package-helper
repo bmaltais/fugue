@@ -261,7 +261,7 @@ mkdir -p "$dir" "$out"
 install -m755 "$bin" "$dir/fugue-helper-$backend"
 install -m644 "$root/helper/fugue-helper.service" "$dir/fugue-helper.service"
 # image.reconstruct: built in (the helper names the function it opens ONNX Runtime by), and ONNX Runtime's CPU library in lib/, where the
-# helper looks before the system's (helper/src/main.cpp onnxRuntime(); FUGUE_ONNXRUNTIME names another), and which `fugue pair` and
+# helper looks before the system's (helper/src/ops/onnx_support.h onnxRuntime(); FUGUE_ONNXRUNTIME names another), and which `fugue pair` and
 # install.sh move with the binary. MIT; its notices travel with it.
 grep -q OrtGetApiBase "$bin" || die "$bin was built without ONNX Runtime's headers: no image.reconstruct"
 install -D -m644 "$ort/lib/libonnxruntime.so" "$dir/lib/libonnxruntime.so.1"
