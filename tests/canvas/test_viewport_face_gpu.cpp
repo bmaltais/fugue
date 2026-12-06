@@ -247,6 +247,39 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A viewport built from the first state that carries it (no preview-size change after) shows the node's angles in the fields.
+    void theYawAndPitchFieldsShowTheNodesAnglesAtOnce() {
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {
+            "view": {"type": "fugue/view-3d", "version": "1.0.0", "inputs": {"azimuth": 10, "elevation": 4}}}},
+          "layout": {"nodes": {"view": {"pos": [40, 10], "size": [400, 0]}},
+                     "view": {"center": [300, 300], "zoom": 1}}})"));
+        QVERIFY(app.open());
+        app.window->resize(1000, 800);
+        QTest::qWait(50);
+        QMetaObject::invokeMethod(app.canvas, "applyView");
+        QImage plain(480, 270, QImage::Format_RGB32);
+        plain.fill(Qt::gray);
+        const QString photo = app.dir.filePath("photo.png");
+        plain.save(photo);
+        const QString thumbnail = QUrl::fromLocalFile(photo).toString();
+        app.model.setRunState("view", {{"state", "cached"}, {"thumbnail", thumbnail}});
+        QTest::qWait(100);
+        app.model.setRunState("view", {{"state", "cached"}, {"thumbnail", thumbnail},
+                                       {"viewport", QVariantMap{{"points", madeUpCloud(app.dir.path())}}}});
+        app.model.select({"view"});
+        QQuickItem *viewport = nullptr;
+        QTRY_VERIFY((viewport = canvas_test::item(app.window->contentItem(), "viewport")));
+        QTRY_COMPARE_WITH_TIMEOUT(canvas_test::item(viewport, "pointCloud")->property("status").toString(), QString("ready"), 10000);
+        QTest::mouseMove(app.window, viewport->mapToScene(QPointF(viewport->width() / 2, viewport->height() / 2)).toPoint());
+        QQuickItem *yaw = nullptr;
+        QTRY_VERIFY((yaw = canvas_test::item(viewport, "viewportYaw")) && yaw->isVisible());
+        QQuickItem *pitch = canvas_test::item(viewport, "viewportPitch");
+        QVERIFY(pitch);
+        QCOMPARE(yaw->property("text").toString(), QString("10°"));
+        QCOMPARE(pitch->property("text").toString(), QString("4°"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void theFaceShowsASplat_data() {
         QTest::addColumn<QString>("theme");
         QTest::addColumn<QString>("type");
@@ -308,6 +341,12 @@ private slots:
         QVERIFY(shot(""));
         QTest::mouseMove(app.window, viewport->mapToScene(QPointF(viewport->width() / 2, viewport->height() / 2)).toPoint());
         QVERIFY(shot("-hover"));
+        // The fields read what the rows say.
+        QQuickItem *yawField = canvas_test::item(viewport, "viewportYaw");
+        QQuickItem *pitchField = canvas_test::item(viewport, "viewportPitch");
+        QVERIFY(yawField && pitchField);
+        QCOMPARE(yawField->property("text").toString(), QString("25°"));
+        QCOMPARE(pitchField->property("text").toString(), QString("%1°").arg(std::round(elevation * 10) / 10));
         QTest::mouseMove(app.window, QPoint(5, 5));
 
         // Large Gaussians over each other: the note.

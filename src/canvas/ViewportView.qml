@@ -291,7 +291,7 @@ Item {
         id: field
         required property string name // "yaw" or "pitch"
         required property string title
-        property real value: orbitModel.angle(name)
+        readonly property real value: name === "yaw" ? orbitModel.yaw : orbitModel.pitch
         property bool dirty: false
         readonly property bool editing: input.activeFocus
         function shown() { return qsTr("%1°").arg(Math.round(value * 10) / 10) }
@@ -310,7 +310,6 @@ Item {
         Connections {
             target: orbitModel
             function onCameraChanged() {
-                field.value = orbitModel.angle(field.name)
                 if (!input.activeFocus)
                     input.text = field.shown()
             }
