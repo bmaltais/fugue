@@ -330,9 +330,6 @@ build than your Fugue. The run works, one node at a time. On RunPod Fugue update
 --ssh <host> --upgrade` (an SSH host) or `fugue pair <host>` (a paired helper); on a host you set up by hand,
 install the helper of your Fugue's release (above).
 
-**"…the pod's helper is too old to send them in parts".** The job's files are over 70 MB and the pod's image
-predates uploads in parts. Start the pod again from a newer image, or use a machine of your own.
-
 **"the host key of <host> is not known yet".** Run `ssh <host>` once in a terminal, check the fingerprint and
 accept it. If it says the host key has changed, Fugue will not connect: check that it is the right machine, then
 `ssh-keygen -R <host>`.

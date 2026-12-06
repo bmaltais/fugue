@@ -2305,8 +2305,8 @@ A provider instance is a configured use of a provider module, stored in
     upload and run** with fetches too): the downloads go first, then each file is hashed here (remembered) and sent by the helper's chunked, resumable upload
     (`kind: model`, the name `<folder>/<file>`; the host checks size and sha256 and lists the file like a fetched one, `engine/host_fetch.h` `uploadOnHost`),
     with the same progress (`run.downloading`, stage `uploading`), the same Cancel (the host drops the part) and the same run afterwards. Upload counts as activity
-    for a pod's idle stop through the same two paths as a download: Fugue touches the pod on each chunk (`transferring()`), and the helper counts each upload request
-    (`countsAsActivity`; only `fetch_status` and the polls Fugue sends just by being connected do not count). On the command line the upload is opt-in:
+    for a pod's idle reap as a download does: Fugue touches the pod on each chunk (`transferring()`), and each chunk is a request on the pod's ssh session, which the
+    pod's watchdog sees as a session still connected. On the command line the upload is opt-in:
     `fugue run --on <host> --upload-missing` (it does not go with `--sweep`); without it the model still refuses the run, the message naming the file and the
     flag, and the hint `--upload-missing`. A host that takes no uploads, or a file that is not on this computer, keeps the old refusal.
 - **Run on, per node (#405).** The window sets a node's own pin (`Node.provider`, any provider kind: a
@@ -3769,7 +3769,7 @@ helper is a long-lived server with a loaded model and jobs of minutes). The fact
 | Setting | Meaning |
 | --- | --- |
 | key | The RunPod API key. Kept in `runpod-secrets.json` (config folder, 0600) with each pod's helper key; **never in `providers.json`** (`providerInstancesJson` drops a `runpod` instance's `key` and `address`). Settings > Providers > Key and `RunPodSecrets` write it. |
-| `image` | Default: a release build (CMake `FUGUE_RELEASE_BUILD`, set by packaging) uses `ghcr.io/bmaltais/fugue-helper:v<version>` (what the image workflow pushes for the release tag); a development build uses `ghcr.io/bmaltais/fugue-helper:main` (what a manual run from main publishes); never `latest`; a `@sha256:` digest can be pasted to pin it. |
+| `image` | Default `runpod/base:2.1.1-cuda1290-ubuntu2404` (a fixed tag, never `latest`; any image whose start runs sshd from `PUBLIC_KEY`, with curl, tar and zstd, and CUDA 12.9 or newer). A `@sha256:` digest can be pasted to pin it. A stored `ghcr.io/bmaltais/fugue-helper…` image reads as unset. |
 | `gpus` | GPU type ids in order of preference (a list or text separated by commas). The window picks them from `GET /catalog/gpus` with VRAM and price per hour, and fills in the first for a new instance (the cheapest priced GPU with at least 24 GB that is not listed as gone, `defaultRunPodGpu`); the CLI lists them (`fugue runpod gpus`). |
 | `cloud` | `SECURE` (default; network volumes need it) or `COMMUNITY` (third-party hosts, no uptime guarantee). |
 | `volume_id`, `datacenter` | An optional network volume, mounted at `/workspace`, and a data center id (`EU-RO-1`; empty is Any: no `dataCenterIds` is sent, RunPod places the pod). The id is what providers.json always held. A volume lives in one data center, so with a volume the pod must start there. "Make a network volume" takes a size (10 to 4096 GB) and a real data center (`POST /network-volumes`) and writes both settings. |
