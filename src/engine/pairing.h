@@ -159,6 +159,9 @@ struct PairOptions {
     bool uninstall = false;         // ssh and remove: the program goes too (else only the entry)
     QString jump;                   // ssh: the entry's jump host (-J); kept from the entry when empty
     QString cache;                  // ssh: the entry's --cache folder on the host; kept when empty
+    // Where the helper program and its libraries are installed (a RunPod pod's network volume): an absolute plain path on the host; empty:
+    // ~/.local/lib/fugue. The detection (detectRemote's `libDir`) must be given the same folder, so it finds what is installed there.
+    QString libDir;
 };
 
 // One step of a plan.
@@ -222,10 +225,12 @@ QString releaseAssetFor(const RemoteState &state, QString *why = nullptr);
 PairPlan planPairing(const PairOptions &options, const RemoteState &state);
 
 // The read-only commands detectRemote runs, shown to the person before they run. Each is a whole `sh` command.
-QString detectionScript();
+// `libDir`: the folder the helper program lives in (PairOptions::libDir); empty: ~/.local/lib/fugue.
+QString detectionScript(const QString &libDir = {});
 QString linkScanScript(const QStringList &roots);
 // Runs the detection (and the link scan of the roots that apply). An error when the host cannot be reached or answers nothing.
-Result<RemoteState> detectRemote(RemoteShell &shell, const QStringList &namedRoots, const std::function<void(const QString &)> &shown = {});
+Result<RemoteState> detectRemote(RemoteShell &shell, const QStringList &namedRoots, const std::function<void(const QString &)> &shown = {},
+                                 const QString &libDir = {});
 
 struct PairCallbacks {
     std::function<void(int index, const PairStep &step)> stepStarted;

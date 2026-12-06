@@ -270,6 +270,123 @@ private slots:
         QVERIFY(!outcome.ok);
         QCOMPARE(hostProgramSays(), QStringLiteral("second"));
     }
+
+    // --- a RunPod pod's install (podInstallOptions, runPodInstall) -------------------------------------
+
+    void aPodInstallIsASshReleaseInstallInThePodsLayout() {
+        SignedRelease source;
+        source.base = QStringLiteral("file:///release");
+        source.label = QStringLiteral("release v1");
+        source.sha256.insert(helperAssetName() + QStringLiteral(".tar.zst"), QString(64, QLatin1Char('a')));
+        RunPodState pod;
+        pod.podId = QStringLiteral("p1");
+        const PairOptions plain = podInstallOptions(pod, source);
+        QVERIFY(plain.ssh && plain.source == PairOptions::Source::Release && !plain.remove && !plain.uninstall);
+        QCOMPARE(plain.releaseBase, source.base);
+        QCOMPARE(plain.assetSha256, source.sha256);
+        QVERIFY(plain.libDir.isEmpty()); // the default folder
+        QCOMPARE(plain.models, QStringList{QStringLiteral("~/fugue/models")});
+        QCOMPARE(plain.cache, QStringLiteral("~/fugue/cache"));
+        pod.volumeId = QStringLiteral("vol");
+        const PairOptions volume = podInstallOptions(pod, source);
+        QCOMPARE(volume.libDir, QStringLiteral("/workspace/fugue/lib"));
+        QCOMPARE(volume.models, QStringList{QStringLiteral("/workspace/models")});
+        QCOMPARE(volume.cache, QStringLiteral("/workspace/cache"));
+        // Its plan has no save step and the program goes where the options say.
+        RemoteState host;
+        host.home = QStringLiteral("/root");
+        host.arch = QStringLiteral("x86_64");
+        host.os = QStringLiteral("Linux");
+        host.nvidia = host.curl = host.zstd = host.tar = true;
+        const PairPlan plan = planPairing(volume, host);
+        QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
+        QVERIFY(std::any_of(plan.steps.cbegin(), plan.steps.cend(), [](const PairStep &step) { return step.command.contains(QStringLiteral("'/workspace/fugue/lib/.stage'")); }));
+        QVERIFY(detectionScript().contains(QStringLiteral("$HOME/.local/lib/fugue/fugue-helper-$b")));
+        const QString custom = detectionScript(QStringLiteral("/workspace/fugue/lib"));
+        QCOMPARE(custom.count(QStringLiteral("'/workspace/fugue/lib'\"/fugue-helper-$b\"")), 2); // both loops
+        QVERIFY(!custom.contains(QStringLiteral(".local/lib/fugue")));
+        QVERIFY(plan.provider.settings.value(QStringLiteral("helper")).toString().startsWith(QStringLiteral("/workspace/fugue/lib/")));
+        PairOptions bad = volume;
+        bad.libDir = QStringLiteral("relative/lib");
+        QVERIFY(!planPairing(bad, host).ok());
+    }
+
+    void aPodInstallRunsWithoutAProviderAndChecksTheBuildOrPutsItBack() {
+        FakeGitHub github;
+        publishMain(github, QStringLiteral("pod-one"));
+        const Result<SignedRelease> one = fetchHelperMain(kPins, true, m_signer->publicPem(), {}, github.base(QStringLiteral("helper-main")));
+        QVERIFY(one.ok());
+        const QString podHome = m_dir.path() + QStringLiteral("/pod");
+        QDir().mkpath(podHome);
+        const QString libDir = m_dir.path() + QStringLiteral("/volume/fugue/lib");
+        RunPodState pod;
+        pod.podId = QStringLiteral("p1");
+        pod.volumeId = QStringLiteral("vol");
+        PairOptions options = podInstallOptions(pod, one.value());
+        options.libDir = libDir; // /workspace cannot be written by a test
+        options.models = {m_dir.path() + QStringLiteral("/volume/models")};
+        options.cache = m_dir.path() + QStringLiteral("/volume/cache");
+        QDir().mkpath(options.models.first());
+        ScratchShell shell(podHome, m_bin);
+        const auto programSays = [&] {
+            QProcess program;
+            program.start(libDir + QStringLiteral("/fugue-helper-cuda"), QStringList());
+            program.waitForFinished();
+            return QString::fromUtf8(program.readAllStandardOutput()).trimmed();
+        };
+        const auto answers = [](const Description &described) { return [described](const ProviderInstance &) { return Result<Description>(described); }; };
+
+        // A first install: in the chosen folder, not the default one, with no providers.json written.
+        QString helperSeen;
+        PodDescribe good = [&](const ProviderInstance &candidate) {
+            helperSeen = candidate.settings.value(QStringLiteral("helper")).toString();
+            return Result<Description>(built(kPins.fork, kPins.ggml));
+        };
+        PairOutcome outcome = runPodInstall(pod.podId, options, shell, good, kPins);
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QCOMPARE(programSays(), QStringLiteral("pod-one"));
+        QCOMPARE(helperSeen, libDir + QStringLiteral("/fugue-helper-cuda"));
+        QVERIFY(!QFileInfo::exists(podHome + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")));
+        QVERIFY(QDir(libDir).entryList({QStringLiteral(".switch-*")}, QDir::Files | QDir::Hidden).isEmpty()); // the marker is gone
+
+        // The next run finds it in that folder: an upgrade. A helper of another build is put back, and the first one runs again.
+        publishMain(github, QStringLiteral("pod-two"));
+        const Result<SignedRelease> two = fetchHelperMain(kPins, true, m_signer->publicPem(), {}, github.base(QStringLiteral("helper-main")));
+        QVERIFY(two.ok());
+        PairOptions again = podInstallOptions(pod, two.value());
+        again.libDir = options.libDir;
+        again.models = options.models;
+        again.cache = options.cache;
+        outcome = runPodInstall(pod.podId, again, shell, answers(built(QString(40, QLatin1Char('1')), kPins.ggml)), kPins);
+        QVERIFY(!outcome.ok);
+        QVERIFY(outcome.rolledBack);
+        QVERIFY2(outcome.errors.value(0).message.contains(QStringLiteral("1111111")), qPrintable(outcome.errors.value(0).message));
+        QCOMPARE(programSays(), QStringLiteral("pod-one"));
+        outcome = runPodInstall(pod.podId, again, shell, good, kPins);
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QCOMPARE(programSays(), QStringLiteral("pod-two"));
+
+        // A first install whose helper does not answer is removed again (nothing was there to put back).
+        QDir(libDir).removeRecursively();
+        outcome = runPodInstall(pod.podId, again, shell, [](const ProviderInstance &) { return Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("no answer"))); }, kPins);
+        QVERIFY(!outcome.ok);
+        QVERIFY(!QFileInfo::exists(libDir + QStringLiteral("/fugue-helper-cuda")));
+
+        // Refused before anything is read: a build, a plan with no ssh, and a pod another install holds.
+        PairOptions build = again;
+        build.source = PairOptions::Source::Build;
+        const int before = shell.seen.size();
+        QCOMPARE(runPodInstall(pod.podId, build, shell, good, kPins).errors.value(0).code, QStringLiteral("usage"));
+        build = again;
+        build.ssh = false;
+        QCOMPARE(runPodInstall(pod.podId, build, shell, good, kPins).errors.value(0).code, QStringLiteral("usage"));
+        {
+            const PairHostLock other(QStringLiteral("runpod-p1"));
+            QVERIFY(other.locked());
+            QCOMPARE(runPodInstall(pod.podId, again, shell, good, kPins).errors.value(0).code, QStringLiteral("host_busy"));
+        }
+        QCOMPARE(shell.seen.size(), before);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestHelperUpdate)

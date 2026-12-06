@@ -97,9 +97,9 @@ struct Paths {
     QString lib, bin, unit, key, build, stage, marker; // marker: what this run's switch did, for its rollback alone
 };
 
-Paths pathsFor(const RemoteState &state, const QString &backend) {
+Paths pathsFor(const RemoteState &state, const QString &backend, const QString &libDir = {}) {
     Paths paths;
-    paths.lib = state.home + QStringLiteral("/.local/lib/fugue");
+    paths.lib = libDir.isEmpty() ? state.home + QStringLiteral("/.local/lib/fugue") : libDir;
     paths.bin = paths.lib + QStringLiteral("/fugue-helper-") + backend;
     paths.unit = state.home + QStringLiteral("/.config/systemd/user/fugue-helper.service");
     paths.key = state.home + QStringLiteral("/.config/fugue/helper.key");
@@ -420,7 +420,9 @@ UnitExec parseUnitExec(const QString &unitText, const QString &home) {
     return exec;
 }
 
-QString detectionScript() {
+QString detectionScript(const QString &libDir) {
+    // The word that names a helper program in the folder: the default is the one this script always had, byte for byte.
+    const QString program = libDir.isEmpty() ? QStringLiteral("\"$HOME/.local/lib/fugue/fugue-helper-$b\"") : shellQuote(libDir) + QStringLiteral("\"/fugue-helper-$b\"");
     return QStringLiteral(
         "echo \"home=$HOME\"\n"
         "echo \"arch=$(uname -m)\"\n"
@@ -443,7 +445,7 @@ QString detectionScript() {
         "if [ -f \"$HOME/.config/fugue/helper.key\" ]; then echo key=1; fi\n"
         "if systemctl --user is-active --quiet fugue-helper.service 2>/dev/null; then echo service=1; fi\n"
         "for b in cuda vulkan cpu; do\n"
-        "  p=\"$HOME/.local/lib/fugue/fugue-helper-$b\"\n"
+        "  p=") + program + QStringLiteral("\n"
         "  [ -x \"$p\" ] || continue\n"
         // One readlink over every process (GNU readlink takes many files; unreadable ones are skipped), not a fork per process.
         // BusyBox's readlink takes one file and prints nothing then: the loop is the fallback.
@@ -459,7 +461,7 @@ QString detectionScript() {
         "for d in \"$HOME/ComfyUI/models\" \"$HOME/fugue-models\" \"$HOME/.local/share/omarchy/agent-local/models\"; do\n"
         "  if [ -d \"$d\" ]; then echo \"candidate=$d\"; fi\n"
         "done\n"
-        "for b in cuda vulkan cpu; do if [ -x \"$HOME/.local/lib/fugue/fugue-helper-$b\" ]; then echo \"installed=$b\"; fi; done\n"
+        "for b in cuda vulkan cpu; do if [ -x ") + program + QStringLiteral(" ]; then echo \"installed=$b\"; fi; done\n"
         "u=\"$HOME/.config/systemd/user/fugue-helper.service\"\n"
         "if [ -f \"$u\" ]; then echo unit_begin; cat \"$u\"; echo; echo unit_end; fi\n"
         "c=$(systemctl --user cat fugue-helper.service 2>/dev/null) && { echo cat_begin; printf '%s\\n' \"$c\"; echo cat_end; }\n"
@@ -585,8 +587,8 @@ QStringList rootsToScan(const QStringList &named, const RemoteState &state) {
     return roots;
 }
 
-Result<RemoteState> detectRemote(RemoteShell &shell, const QStringList &namedRoots, const std::function<void(const QString &)> &shown) {
-    const QString script = detectionScript();
+Result<RemoteState> detectRemote(RemoteShell &shell, const QStringList &namedRoots, const std::function<void(const QString &)> &shown, const QString &libDir) {
+    const QString script = detectionScript(libDir);
     if (shown)
         shown(script);
     const RemoteResult first = shell.run(script, {}, {});
@@ -658,7 +660,11 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         return plan;
     }
     const QString backend = QStringLiteral("cuda"); // the only backend a release asset or --build gives a paired host
-    Paths paths = pathsFor(state, backend);
+    if (!options.libDir.isEmpty() && (!options.libDir.startsWith(QLatin1Char('/')) || !safeRoot(options.libDir))) {
+        plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The install folder %1 is not a plain absolute path.").arg(show(options.libDir)));
+        return plan;
+    }
+    Paths paths = pathsFor(state, backend, options.libDir);
     // The key file: named, else the unit's, else the default. A value the host's unit gave must be one the new unit can carry.
     const auto keyProblem = [&](const QString &where) {
         return problem(QStringLiteral("usage"), QStringLiteral("The key file %1 (%2) is not a plain absolute path.").arg(where, show(paths.key)), QStringLiteral("Name another with --key-file <path>."));
