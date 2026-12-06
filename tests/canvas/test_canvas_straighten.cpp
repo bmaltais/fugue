@@ -233,6 +233,9 @@ private slots:
         QQuickItem *load = r.byName("node-load");
         QQuickItem *chip = nullptr;
         QTRY_VERIFY((chip = load->findChild<QQuickItem *>("infoChip")) && chip->isVisible() && chip->width() > 0);
+        // The picture loads off the thread and the card takes its height from it: the chip moves up when it lands. Aim at the settled chip.
+        QTRY_VERIFY(chip->parentItem()->property("painted").toRectF().width() > 0);
+        QTRY_COMPARE(load->height(), app.model.nodeRect("load").height());
         QQuickItem *turn = r.byName("node-turn");
         QQuickItem *dot = item(turn, "inputDot-image");
         QVERIFY(turn && dot);
