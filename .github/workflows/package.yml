@@ -101,8 +101,8 @@ jobs:
         run: |
           export FUGUE_SKIP_CUDA=1
           source packaging/PKGBUILD
-          # makedepends_x86_64's `onnxruntime` is any variant (only its headers are used): the CPU one, not pacman's pick of the CUDA one.
-          deps=("${depends[@]}" "${makedepends[@]}" "${makedepends_x86_64[@]/#onnxruntime/onnxruntime-cpu}")
+          # depends_x86_64's `onnxruntime` is any variant: the CPU one, not pacman's pick of the CUDA one.
+          deps=("${depends[@]}" "${makedepends[@]}" "${depends_x86_64[@]/#onnxruntime/onnxruntime-cpu}")
           pacman -S --noconfirm --needed base-devel ccache sudo "${deps[@]%%[<>=]*}"
 
       - name: Restore the compiler cache

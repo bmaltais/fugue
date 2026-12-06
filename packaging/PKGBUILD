@@ -51,9 +51,12 @@ makedepends=(
   'vulkan-headers'
 )
 [[ -n ${FUGUE_SKIP_CUDA:-} ]] || makedepends+=('cuda')
-# The headers of image.reconstruct (the 3D View node): the helpers link nothing of it and open libonnxruntime.so.1 at run time, so any
-# variant builds them (onnxruntime-cpu is the small one). Arch Linux ARM has no onnxruntime: the aarch64 helper is built without the op.
-makedepends_x86_64=('onnxruntime')
+# ONNX Runtime: the helper ops that run a model (3D View, Object to 3D, Remove Background, Select, Find by Text, LaMa Fill, Depth) open
+# libonnxruntime.so.1 at run time, and the first-party features no longer have a pack to fall back on, so it is a hard dependency. The
+# virtual name `onnxruntime` is provided by onnxruntime-cpu and onnxruntime-cuda alike: an installed one satisfies it, a fresh machine gets
+# asked once. The helper wants 1.26 or newer (bin/package-helper). The headers of image.reconstruct build against any variant (the CPU one
+# is the small one). Arch Linux ARM has no onnxruntime: the aarch64 helper is built without these ops and keeps the packs.
+depends_x86_64=('onnxruntime>=1.26')
 checkdepends=(
   'jq'
   'noto-fonts'
@@ -132,9 +135,8 @@ package_fugue() {
   # libvips and Qt add symbols in a new minor version, and the program then does not load against an older one (#931):
   # pacman is told the versions built against, beside the plain names above (CI reads those to install the build dependencies).
   depends+=("libvips>=$(_minor vips-cpp)" "qt6-base>=$(_minor Qt6Core)" "qt6-declarative>=$(_minor Qt6Qml)")
-  # The helpers find ONNX Runtime at run time (its headers are a makedepend); without it the 3D View has no helper to run it.
-  optdepends_x86_64=('onnxruntime-cuda: the 3D View node reconstructs a photo on an NVIDIA card'
-                     'onnxruntime-cpu: the 3D View node reconstructs a photo on the processor, slower')
+  # ONNX Runtime comes from depends_x86_64; the CUDA variant is the one that runs models on an NVIDIA card (the CPU one on the processor).
+  optdepends_x86_64=('onnxruntime-cuda: the model nodes (Remove Background, Select, Depth, 3D View...) run on an NVIDIA card')
   cd "$srcdir/$pkgbase"
   DESTDIR="$pkgdir" cmake --install build --prefix /usr
   DESTDIR="$pkgdir" cmake --install build-helper-vulkan --prefix /usr --component fugue-helper
@@ -143,8 +145,7 @@ package_fugue() {
 package_fugue-helper-cuda() {
   pkgdesc='Generation helper of Fugue for NVIDIA cards (CUDA)'
   depends=('fugue' 'cuda')
-  optdepends=('onnxruntime-cuda: the 3D View node reconstructs a photo on this card'
-              'onnxruntime-cpu: the 3D View node reconstructs a photo on the processor, slower')
+  optdepends=('onnxruntime-cuda: the model nodes (Remove Background, Select, Depth, 3D View...) run on this card')
   cd "$srcdir/$pkgbase"
   DESTDIR="$pkgdir" cmake --install build-helper-cuda --prefix /usr --component fugue-helper
 }
