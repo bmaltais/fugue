@@ -111,7 +111,7 @@ QList<ProviderModule> builtinProviderModules() {
     helper.capabilities = {QStringLiteral("text.encode"), QStringLiteral("latent.sample"),
                            QStringLiteral("latent.decode"), QStringLiteral("latent.encode"),
                            QStringLiteral("image.upscale"), QStringLiteral("image.restore"), QStringLiteral("image.reconstruct"),
-                           QStringLiteral("image.removebg"), QStringLiteral("image.segment"), QStringLiteral("image.find"), QStringLiteral("image.removeobject"), QStringLiteral("image.object3d")};
+                           QStringLiteral("image.removebg"), QStringLiteral("image.segment"), QStringLiteral("image.find"), QStringLiteral("image.removeobject"), QStringLiteral("image.depth"), QStringLiteral("image.object3d")};
     ProviderModule fal;
     fal.id = QStringLiteral("fal");
     fal.version = QStringLiteral("1");

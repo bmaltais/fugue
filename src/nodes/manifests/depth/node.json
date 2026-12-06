@@ -1,0 +1,21 @@
+{
+  "manifest": 1,
+  "id": "fugue/depth",
+  "version": "1.0.0",
+  "name": "Depth Estimate",
+  "description": "Gives a picture as a depth picture: gray, 3 channels, the nearest part white and the farthest black (stretched to the full range), at the size of the picture. Use it as a reference for an Edit workflow, or to see the shape of a scene. Depth Anything V2 through ONNX Runtime in Fugue's helper: it runs on this machine, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
+  "category": "Image/Analyze",
+  "keywords": ["depth", "depth map", "midas", "depth anything", "controlnet", "preprocessor", "reference", "zdepth"],
+  "runtime": {"kind": "builtin"},
+  "capabilities": ["image.depth"],
+  "inputs": [
+    {"name": "image", "type": "image"},
+    {"name": "model", "type": "fugue/depth-anything-model", "label": "Model",
+     "description": "A Depth Anything V2 ONNX file. The catalog has the Small model (99 MB, about 1 s on a processor); its licence (Apache-2.0) is shown before the download."},
+    {"name": "resolution", "type": "number", "default": 832, "min": 224, "max": 2048, "step": 14, "label": "Resolution",
+     "description": "The size the shorter side of the picture is looked at (rounded to a multiple of 14). Higher shows finer detail and takes longer; the result is always the size of the picture."},
+    {"name": "device", "type": "text", "default": "auto", "choices": ["auto", "cpu", "cuda"], "advanced": true,
+     "description": "Auto uses the card when ONNX Runtime has its CUDA provider where the node runs, else the processor."}
+  ],
+  "outputs": [{"name": "depth", "type": "image", "label": "Depth"}]
+}

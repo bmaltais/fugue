@@ -130,7 +130,7 @@ where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cud
 portable tarballs' CPU library runs Remove Background Mask on an ssh host or a pod with no pack and no Python.
 `image.segment` (SAM 2.1, [helper/README.md](../helper/README.md#select-subject-imagesegment-sam-21)) the same for Segment by Points or Box, with the bundle unpacked once from its `.zip`.
 `image.find` (GroundingDINO, [helper/README.md](../helper/README.md#find-by-text-imagefind-groundingdino)) the same for Find by Text, with BERT's vocabulary compiled into the helper.
-`image.removeobject` (LaMa, [helper/README.md](../helper/README.md#remove-object-imageremoveobject-lama)) the same for Remove Object (LaMa Fill).
+`image.removeobject` (LaMa, [helper/README.md](../helper/README.md#remove-object-imageremoveobject-lama)) and `image.depth` (Depth Anything V2, [helper/README.md](../helper/README.md#depth-estimate-imagedepth-depth-anything-v2)) the same for Remove Object (LaMa Fill) and Depth Estimate.
 
 | Target | Build (headers) | Run time |
 |---|---|---|

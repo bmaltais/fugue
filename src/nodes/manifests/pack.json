@@ -114,7 +114,8 @@
     "remove-background",
     "segment",
     "find-by-text",
-    "remove-object"
+    "remove-object",
+    "depth"
   ],
   "types": [
     {
@@ -417,6 +418,18 @@
       ],
       "folders": [
         "lama"
+      ]
+    },
+    {
+      "id": "fugue/depth-anything-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "Depth Anything model",
+      "extensions": [
+        ".onnx"
+      ],
+      "folders": [
+        "depth-anything"
       ]
     }
   ]
