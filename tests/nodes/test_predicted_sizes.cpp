@@ -116,9 +116,12 @@ private slots:
     void rotateFlipAndTheSameSizeNodesAgree() {
         agree("fugue/sharpen", {{"radius", 1}, {"sigma", 1.0}, {"amount", 1.0}}, 30, 20);
         agree("fugue/brightness-contrast", {{"brightness", 0.1}, {"contrast", 1.2}}, 30, 20);
-        agree("fugue/rotate", {{"rotation", QString("90 degrees")}}, 30, 20);
-        agree("fugue/rotate", {{"rotation", QString("180 degrees")}}, 30, 20);
-        agree("fugue/rotate", {{"rotation", QString("none")}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("90 degrees")}, {"angle", 0.0}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("180 degrees")}, {"angle", 0.0}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("none")}, {"angle", 0.0}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("none")}, {"angle", 7.5}, {"fit", QString("crop to fit")}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("90 degrees")}, {"angle", -12.0}, {"fit", QString("crop to fit")}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("none")}, {"angle", 20.0}, {"fit", QString("keep everything")}}, 30, 20);
         agree("fugue/flip", {{"direction", QString("vertically")}}, 30, 20);
         agree("fugue/invert", {}, 30, 20);
         agree("fugue/blur", {{"radius", 2}, {"sigma", 1.0}}, 30, 20);
@@ -132,6 +135,10 @@ private slots:
         QVERIFY(predict("fugue/pad", {{"left", 1}, {"top", 0}, {"right", 0}, {"bottom", 0}, {"target_width", 10}, {"target_height", 0}},
                         QSize(8, 8)).isEmpty()); // a target of one side only: the node's own error, no size
         QVERIFY(predict("fugue/blur", {}, QSize()).isEmpty());
+        // Rotate's angle, or its fit once an angle is set, linked from a node that has not run: no value, no size.
+        QVERIFY(predict("fugue/rotate", {{"rotation", QString("none")}}, QSize(64, 48)).isEmpty());
+        QVERIFY(predict("fugue/rotate", {{"rotation", QString("none")}, {"angle", 5.0}}, QSize(64, 48)).isEmpty());
+        QVERIFY(!predict("fugue/rotate", {{"rotation", QString("none")}, {"angle", 0.0}}, QSize(64, 48)).isEmpty());
     }
 
     // The check refuses what the run refuses, and only that: a Resize of 0 x 0 passes any picture through, a side derived past
@@ -277,7 +284,7 @@ private slots:
         QCOMPARE(predict("fugue/blur", {{"radius", 2}, {"sigma", 1.0}}, wide).value("image"), wide);
         QCOMPARE(predict("fugue/invert", {}, wide).value("image"), wide);
         QCOMPARE(predict("fugue/flip", {{"direction", QString("vertically")}}, wide).value("image"), wide);
-        QCOMPARE(predict("fugue/rotate", {{"rotation", QString("90 degrees")}}, wide).value("image"), QSize(10, 20000));
+        QCOMPARE(predict("fugue/rotate", {{"rotation", QString("90 degrees")}, {"angle", 0.0}}, wide).value("image"), QSize(10, 20000));
         QCOMPARE(predict("fugue/crop", {{"x", 0}, {"y", 0}, {"width", 18000}, {"height", 5}}, wide).value("image"), QSize(18000, 5));
         QVERIFY(predict("fugue/upscale-image", {{"scale", 2.0}, {"method", QString("nearest")}}, wide).isEmpty());
     }

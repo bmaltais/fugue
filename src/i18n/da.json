@@ -57,5 +57,8 @@
   "No point cloud yet": "Ingen punktsky endnu",
   "Link a cut-out picture to Photo first: the 3D object is made from it.": "Forbind først et fritlagt billede til Foto: 3D-objektet laves ud fra det.",
   "Runs this node only: about 30 s the first time, 4.3 GB of video memory": "Kører kun denne node: cirka 30 s første gang, 4,3 GB videohukommelse",
-  "No 3D object yet": "Intet 3D-objekt endnu"
+  "No 3D object yet": "Intet 3D-objekt endnu",
+  "Straighten": "Ret op",
+  "Drag along the horizon to level it": "Træk langs horisonten for at rette billedet op",
+  "%1°": "%1°"
 }

@@ -823,6 +823,8 @@ Item {
             readonly property bool comparing: node.compare.a !== undefined
             // Crop (#73): the picture arriving at its input, with the frame over it, at full detail.
             readonly property bool cropping: node.canvasModel.isCrop(node.nodeId) && node.thumbnailText === ""
+            // Rotate (#953): the same picture, with the level line to draw and what the angle keeps.
+            readonly property bool straightening: node.canvasModel.isRotate(node.nodeId) && node.thumbnailText === ""
             // A 3D view (spec 14.6): its viewport, once the node made a point cloud, at full detail.
             readonly property bool viewing: (node.viewport.points !== undefined || node.viewport.splat !== undefined)
                                             && node.thumbnailText === ""
@@ -849,7 +851,7 @@ Item {
                 objectName: "thumbnail"
                 sourceComponent: !face.full ? (face.cropping || face.framed ? cropThumbnailComponent : thumbnailComponent) : face.comparing ? compareComponent
                                  : face.viewing ? viewportComponent : face.making ? makeComponent
-                                 : face.cropping ? cropComponent : face.masked ? maskComponent
+                                 : face.cropping ? cropComponent : face.straightening ? straightenComponent : face.masked ? maskComponent
                                  : face.playable ? mediaComponent : face.framed ? cropThumbnailComponent : thumbnailComponent
                 onItemChanged: node.compareItem = face.comparing && face.full ? item : null
                 Component {
@@ -970,6 +972,22 @@ Item {
                         cornerColor: face.bodyFill
                         onPressed: node.canvasModel.select([node.nodeId])
                         onActivated: node.canvasView.openCrop(node.nodeId)
+                        opacity: node.thumbnailDim ? 0.5 : 1
+                    }
+                }
+                Component {
+                    id: straightenComponent
+                    RotateNodeView {
+                        objectName: "straightenView"
+                        canvasModel: node.canvasModel
+                        nodeId: node.nodeId
+                        look: node.look
+                        source: node.thumbnail
+                        wheelModifiers: Qt.AltModifier // a plain wheel moves the canvas
+                        viewer.ownWheel: node.lensCopy
+                        cornerRadius: face.pictureCorner
+                        cornerColor: face.bodyFill
+                        onPressed: node.canvasModel.select([node.nodeId])
                         opacity: node.thumbnailDim ? 0.5 : 1
                     }
                 }

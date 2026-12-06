@@ -911,6 +911,12 @@ public:
     // Writes the four numbers as one undo step (named "Crop"), only those that changed; false when
     // nothing changed, the node is no Crop or one of the four is linked.
     Q_INVOKABLE bool setCropRect(const QString &node, const QVariantMap &rect);
+    // Rotate's Straighten (#953): the node's `angle` as the canvas draws and edits it, {angle, editable}; `editable` is false while the
+    // angle is linked (its value is not known before a run). Empty for another node. setStraightenAngle writes it, rounded to a
+    // hundredth of a degree, as one undo step named "Straighten"; false when nothing changed, the node is no Rotate or the angle is linked.
+    Q_INVOKABLE bool isRotate(const QString &node) const;
+    Q_INVOKABLE QVariantMap straightenAngle(const QString &node) const;
+    Q_INVOKABLE bool setStraightenAngle(const QString &node, double angle);
     // The 3D view (spec 14.6): a node with an output of type `fugue/points` or `fugue/splat` gets a viewport on its face once it has
     // made one. `viewCamera` is {camera: {azimuth, elevation, roll, distance, target_x, target_y, target_z, lens} (the
     // values the node holds, its defaults for those never set; an input the node lacks is left out), limits: {name:

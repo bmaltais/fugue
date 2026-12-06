@@ -480,7 +480,7 @@ private:
         QString crop;             // its crop as written ("linked" when linked), for a group the one its inner Load Image gets
         QString resultFrom;       // a group instance: the path id of the inner node whose image output it shows
         QString waits;            // Pause ("pause") or Choose Images ("choose"): the run can end at it (#784)
-        bool crops = false;       // Crop: its slot shows the picture arriving at its input, under the frame (#73)
+        bool crops = false;       // Crop (#73) and Rotate (#953): its slot shows the picture arriving at its input, under the frame or the level line
         QString paintsOver;       // a node with a mask widget over an image input (Paint Mask): that input's name
         QString cropFrom;         // the path id of the node that feeds the followed input, if one does
         bool views = false;       // a 3D view (spec 14.6): an output of type fugue/points or fugue/splat; its face is a viewport
