@@ -56,6 +56,15 @@ struct SshHost {
     int idleMs = 600000;      // the session ends this long after the last job activity
     int firstIdleMs = 120000; // ... or this long after it began, when it has not run a job (a picker must not hold a GPU for long)
     int startTimeoutMs = kSshStartTimeoutMs;
+    // An "ssh target" of a host Fugue made itself (a RunPod pod): how ssh reaches it, apart from the person's ssh configuration. All empty/0
+    // for an `ssh` instance, whose argv is then exactly what it was. See sshTargetArguments.
+    int port = 0;              // -p; 0: none
+    QString identityFile;      // -i, with IdentitiesOnly and no agent
+    QString knownHostsFile;    // the only known_hosts (the system's is /dev/null)
+    QString hostKeyAlias;      // the name the host key is filed under
+    bool noUserConfig = false; // -F none: the person's ~/.ssh/config and /etc/ssh/ssh_config do not apply
+    bool strictHostKey = false; // StrictHostKeyChecking=yes; false with a known_hosts file: accept-new (the first connect)
+    QString stateHome;         // XDG_STATE_HOME for the helper on the host; empty: not set
 
     QString fingerprint() const;
 };
@@ -86,6 +95,12 @@ QObject *sshResolvedNotifier(); // signal `changed()` when a background answer a
 QString sshResolvedHost(const QString &destination); // sshResolve(...).host, or the cached one in the window
 // Whether the consent rule must treat this instance's host as the jump's network: a jump setting, or a proxy in ssh's configuration.
 bool sshGoesThroughAProxy(const ProviderInstance &instance);
+
+// The part of ssh's arguments that says WHERE and AS WHOM: -F none, -o HostName, -J, -p, -i and the known_hosts options. Before the `--`; the
+// session (sshArguments) and the install (SshShell) both use it, so they reach a host the same way. An `ssh` instance gets only HostName and -J.
+QStringList sshTargetArguments(const SshHost &host);
+// The target's fields are ones ssh can take: port 1-65535 (0: none), absolute paths with no control characters, an alias of [a-z0-9-].
+bool validSshTarget(const SshHost &host);
 
 // ssh's arguments for a session whose local end is `socketPath` and whose helper listens on the host's `port`. With `unixDir` (an absolute
 // folder on the host) a second forward, `localUnix` to `<unixDir>/sock`, is given too: the one a helper that serves on a Unix socket

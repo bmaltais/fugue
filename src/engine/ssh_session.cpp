@@ -132,7 +132,9 @@ Registry &registry() {
 // --- the host ---------------------------------------------------------------------------------
 
 QString SshHost::fingerprint() const {
-    return joinSetting({destination, jump, helper, models, cache, QString::number(cacheMaxGb), QString::number(idleMs)});
+    return joinSetting({destination, jump, helper, models, cache, QString::number(cacheMaxGb), QString::number(idleMs), QString::number(port),
+                        identityFile, knownHostsFile, hostKeyAlias, noUserConfig ? QStringLiteral("1") : QStringLiteral("0"),
+                        strictHostKey ? QStringLiteral("1") : QStringLiteral("0"), stateHome});
 }
 
 QString sshDestinationOf(const QString &address) {
@@ -312,16 +314,46 @@ bool sshGoesThroughAProxy(const ProviderInstance &instance) {
 
 // --- the command and the script --------------------------------------------------------------
 
+QStringList sshTargetArguments(const SshHost &host) {
+    QStringList arguments;
+    if (host.noUserConfig) // the person's `Host *` (ProxyJump, ControlMaster, IdentityAgent) must not apply
+        arguments << QStringLiteral("-F") << QStringLiteral("none");
+    if (!host.hostName.isEmpty()) // the machine consent judged, not whatever the configuration says by the time ssh reads it
+        arguments << QStringLiteral("-o") << QStringLiteral("HostName=") + host.hostName;
+    if (!host.jump.isEmpty())
+        arguments << QStringLiteral("-J") << host.jump;
+    if (host.port > 0)
+        arguments << QStringLiteral("-p") << QString::number(host.port);
+    if (!host.identityFile.isEmpty())
+        arguments << QStringLiteral("-i") << host.identityFile << QStringLiteral("-o") << QStringLiteral("IdentitiesOnly=yes") << QStringLiteral("-o")
+                  << QStringLiteral("IdentityAgent=none");
+    if (!host.knownHostsFile.isEmpty())
+        arguments << QStringLiteral("-o") << QStringLiteral("UserKnownHostsFile=") + host.knownHostsFile << QStringLiteral("-o")
+                  << QStringLiteral("GlobalKnownHostsFile=/dev/null") << QStringLiteral("-o") << QStringLiteral("CheckHostIP=no");
+    if (!host.hostKeyAlias.isEmpty())
+        arguments << QStringLiteral("-o") << QStringLiteral("HostKeyAlias=") + host.hostKeyAlias;
+    if (!host.knownHostsFile.isEmpty())
+        arguments << QStringLiteral("-o") << (host.strictHostKey ? QStringLiteral("StrictHostKeyChecking=yes") : QStringLiteral("StrictHostKeyChecking=accept-new"));
+    return arguments;
+}
+
+bool validSshTarget(const SshHost &host) {
+    if (host.port < 0 || host.port > 65535)
+        return false;
+    for (const QString &path : {host.identityFile, host.knownHostsFile, host.stateHome})
+        if (!path.isEmpty() && (!path.startsWith(QLatin1Char('/')) || hasControl(path)))
+            return false;
+    static const QRegularExpression alias(QStringLiteral("^[a-z0-9-]+$"));
+    return host.hostKeyAlias.isEmpty() || alias.match(host.hostKeyAlias).hasMatch();
+}
+
 QStringList sshArguments(const SshHost &host, const QString &socketPath, int port, const QString &localUnix, const QString &unixDir) {
     QStringList arguments{QStringLiteral("-T"), QStringLiteral("-e"), QStringLiteral("none")};
     for (const char *option : {"BatchMode=yes", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=4", "ExitOnForwardFailure=yes",
                                "StreamLocalBindUnlink=yes", "StreamLocalBindMask=0177", "ControlPath=none", "RemoteCommand=none", "ForwardAgent=no",
                                "ForwardX11=no", "LogLevel=ERROR"})
         arguments << QStringLiteral("-o") << QLatin1String(option);
-    if (!host.hostName.isEmpty()) // the machine consent judged, not whatever the configuration says by the time ssh reads it
-        arguments << QStringLiteral("-o") << QStringLiteral("HostName=") + host.hostName;
-    if (!host.jump.isEmpty())
-        arguments << QStringLiteral("-J") << host.jump;
+    arguments << sshTargetArguments(host);
     arguments << QStringLiteral("-L") << QStringLiteral("%1:127.0.0.1:%2").arg(socketPath).arg(port);
     // OpenSSH's Unix-to-Unix forward (-L local_socket:remote_socket). It does not touch the host until a request comes, so it is harmless when
     // the helper turns out to serve on TCP, and ExitOnForwardFailure only judges the local end.
@@ -413,7 +445,10 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port, const
         add(QStringLiteral("if has_option --idle-exit; then set -- \"$@\" --idle-exit %1; fi").arg(host.idleMs / 1000 + 60));
     // A helper that ends itself when its stdin closes is given the session's stdin (fd 3). An older one is kept from it and a watcher reads fd 3.
     add(QStringLiteral("if has_option --exit-on-stdin-eof; then eof=1; set -- \"$@\" --exit-on-stdin-eof; fi"));
-    add(QStringLiteral("if [ -n \"$eof\" ]; then \"$helper\" \"$@\" <&3 3<&- & else \"$helper\" \"$@\" </dev/null 3<&- & fi"));
+    // The helper's remembered model hashes live under XDG_STATE_HOME: set only when the host says where (a pod's network volume).
+    const QString env = host.stateHome.isEmpty() ? QString() : QStringLiteral("XDG_STATE_HOME=") + shellWord(host.stateHome) + QLatin1Char(' ');
+    add(QStringLiteral("if [ -n \"$eof\" ]; then ") + env + QStringLiteral("\"$helper\" \"$@\" <&3 3<&- & else ") + env +
+        QStringLiteral("\"$helper\" \"$@\" </dev/null 3<&- & fi"));
     add(QStringLiteral("h=$!"));
     // Stdin ends when Fugue closes it, exits or dies, or when ssh does: the helper is ended and the key and uploads removed, even if this shell was killed.
     // With --exit-on-stdin-eof the helper ends itself and the watcher only waits for it (it must not read the stdin the helper has). A helper
@@ -670,6 +705,8 @@ void SshSession::attempt() {
         return refuse(QStringLiteral("the destination is empty or not one ssh can take."), QStringLiteral("Set it in Settings > Providers, as your ssh config names the host (gx10, or user@host)."));
     if (!m_host.jump.isEmpty() && !validSshJump(m_host.jump))
         return refuse(QStringLiteral("the jump host is not one ssh can take."), QStringLiteral("Use ssh's own syntax: host, user@host or a comma list."));
+    if (!validSshTarget(m_host))
+        return refuse(QStringLiteral("the port, key or known_hosts file is not one ssh can take."), QStringLiteral("Stop the pod and start it again."));
     for (const QString &value : {m_host.helper, m_host.models, m_host.cache})
         if (hasControl(value))
             return refuse(QStringLiteral("a setting has a line break in it."), QStringLiteral("Check the helper path, the model folders and the cache of this provider."));
