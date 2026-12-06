@@ -583,6 +583,7 @@ Item {
                             canvasView: node.canvasView
                             nodeItem: face
                             row: input
+                            card: node
                         }
                     }
                     Text {
@@ -962,6 +963,7 @@ Item {
                     id: cropComponent
                     CropNodeView {
                         objectName: "cropViewer"
+                        card: node
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
                         look: node.look
@@ -979,6 +981,7 @@ Item {
                     id: straightenComponent
                     RotateNodeView {
                         objectName: "straightenView"
+                        card: node
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
                         look: node.look
@@ -1030,6 +1033,7 @@ Item {
                     id: compareComponent
                     CompareNodeView {
                         objectName: "compareViewer"
+                        card: node
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
                         compare: node.compare

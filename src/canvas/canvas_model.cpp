@@ -2187,7 +2187,12 @@ bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
     // Of a text that scrolls in its slot (Thumbnail's) only the bar takes a press: one on its words is the canvas's.
     const bool words = item->objectName() == QLatin1String("textScroller");
     if (inside && !words) {
-        if (item->acceptedMouseButtons())
+        // A plain Item takes mouse buttons only because a pointer handler on it asked (any handler, a HoverHandler too: a card's
+        // rows each have one for their hover help), so such an item is judged by its handlers below, never by the buttons (#957).
+        const QMetaObject *base = item->metaObject();
+        while (base && QByteArray(base->className()).contains("_QML_"))
+            base = base->superClass();
+        if (item->acceptedMouseButtons() && base != &QQuickItem::staticMetaObject)
             return true;
         for (const QObject *child : item->children())
             if (child->inherits("QQuickPointerHandler") && !child->inherits("QQuickHoverHandler") && child->property("enabled").toBool())

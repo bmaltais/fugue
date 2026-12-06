@@ -2944,6 +2944,14 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Not covered then (done 2026-12-05, below): the hover help of a hidden row.
 - Not checked by a person: a real pointer (window tests drive it offscreen).
 
+### 2026-12-06 A press on a top card's blank row never reaches a covered card's control (#957; the agent decided, high)
+
+- Control: `CanvasModel::takesPointer` (the test behind the cover over the nodes, `FugueCanvas.covers`) and every press-taking control a card shows.
+- Old: in the real app a click on Rotate's blank port row over Load Image's File widget opened Load Image's file menu, and a press through Load Image's rows drew the Straighten line on the covered Rotate. The window tests missed it twice over: they run the Flat face and press the top card's header, never a row.
+- Cause: every input and output row of a card is a plain Item with a HoverHandler (for its hover help), and a pointer handler sets the item's accepted mouse buttons. `takesPointer` read those buttons as "this item takes a press", so any press on a row of the top card counted as the card's own control, `covers()` was false, and the canvas's cover let the press through to what lay under. Compact or Flat made no difference; rows are everywhere.
+- New: a plain Item is judged by its handlers (a hover handler does not take a press), never by the buttons a handler turned on. Belt and braces, as the pinch and wheel already are (#929): the controls that take a press by themselves (a widget's mouse area, Paste, Crop, the Straighten and Crop frames, the compare view) carry a `CardTopMask`, so a covered one is not met even if the cover were wrong.
+- Test: `aPressOnTheTopCardsBlankRowNeverReachesTheCoveredFile` (Compact face, top card selected or not, a row over the File widget): fails before, passes after.
+
 ### 2026-12-04 A node's width never follows its content
 
 - Control: every node card (`CanvasModel::layOut`), the list item rows (`src/canvas/CanvasNode.qml`) and the value wells (`src/canvas/widgets/InputWidget.qml`).

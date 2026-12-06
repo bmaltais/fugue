@@ -62,6 +62,8 @@ Item {
     property int wheelModifiers: Qt.NoModifier // held to zoom with the wheel (the node's face asks for Alt)
     // Off on a card of the canvas: the canvas gives it the wheel (wheelBy), and only when its card is on top there.
     property bool ownWheel: true
+    // The CanvasNode showing it (none off the canvas): a press reaches the pointer only where that card is drawn on top (CardTopMask, #957).
+    property var card: null
     property color background: look.well
     // A checkerboard under the picture's own rectangle, in the single mode (Photoshop's transparency grid, #238): where the
     // picture has transparency it shows, and the edge of the picture can be seen. Squares of constant size on screen; it
@@ -443,6 +445,7 @@ Item {
         id: pointer
         objectName: "compareMouse"
         anchors.fill: parent
+        containmentMask: CardTopMask { item: pointer; card: view.card }
         enabled: view.interactive
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton

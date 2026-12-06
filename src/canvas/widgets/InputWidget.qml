@@ -27,6 +27,9 @@ Rectangle {
     property var canvasView     // the FugueCanvas: takes the focus back when an edit ends, opens the mask editor
     property Item nodeItem      // its rows, for Tab
     property Item row           // raised while the multiline editor covers the rows below
+    // The CanvasNode that shows it (none: a view that borrows the widget, the control panel): a press reaches the widget only where
+    // that card is the one drawn on top (CardTopMask, #957), so a covered card's widget never takes it.
+    property var card: null
     // A control panel's (ControlPanelItem.qml): the item that held the keys when they opened this widget, which gets them back
     // instead of the canvas (a press of the pointer forgets it), and where Tab goes from a field typed into (-1 or 1).
     property Item keyHome
@@ -286,6 +289,7 @@ Rectangle {
             MouseArea {
                 id: pasteArea
                 anchors.fill: parent
+                containmentMask: CardTopMask { item: pasteArea; card: root.card }
                 hoverEnabled: true
                 onClicked: root.edits.pasteImage(root.nodeId)
             }
@@ -318,6 +322,7 @@ Rectangle {
             MouseArea {
                 id: cropArea
                 anchors.fill: parent
+                containmentMask: CardTopMask { item: cropArea; card: root.card }
                 hoverEnabled: true
                 onExited: cropMark.opened = false
                 onClicked: {
@@ -365,6 +370,7 @@ Rectangle {
         id: mouse
         objectName: "widgetMouse"
         anchors.fill: parent
+        containmentMask: CardTopMask { item: mouse; card: root.card }
         enabled: (root.editable || root.onGroup) && !root.editingText
         hoverEnabled: !root.onGroup && (root.kind === "spin" || root.tall)
         preventStealing: true
