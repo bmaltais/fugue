@@ -22,7 +22,9 @@ struct SshCheck {
 };
 
 // Called once, from the event loop. The session stays up afterwards for the idle stop to end (a Test then a run needs one connection).
-void checkSshHost(const ProviderInstance &instance, std::function<void(const SshCheck &)> done);
+// `withFolders` (the Settings Test) also asks the host's `models` and adds a line each for the model folders found and the fetch cache
+// (engine/host_folders.h); `pair` and the helper update leave it off and ask only describe.
+void checkSshHost(const ProviderInstance &instance, std::function<void(const SshCheck &)> done, bool withFolders = false);
 
 // The line for an answer (a test checks it without a host).
 QString sshConnectedText(const Description &description, const QString &name);

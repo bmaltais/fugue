@@ -157,7 +157,7 @@ ColumnLayout {
     Text {
         Layout.fillWidth: true
         Layout.leftMargin: 2 * page.u
-        text: qsTr("Where Fugue saves pictures, downloads models, and looks for models, packs and wildcards.")
+        text: qsTr("Where Fugue saves pictures, downloads models, and looks for models, packs and wildcards on this computer. For a host, see its row under Providers.")
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: page.look.label

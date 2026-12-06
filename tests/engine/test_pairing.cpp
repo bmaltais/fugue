@@ -203,7 +203,10 @@ private slots:
         QCOMPARE(plan.provider.address, QStringLiteral("ssh://dev@spark"));
         QCOMPARE(plan.provider.settings.value("helper").toString(), QStringLiteral("/home/bob/.local/lib/fugue/fugue-helper-cuda"));
         QCOMPARE(plan.provider.settings.value("jump").toString(), QStringLiteral("bastion"));
-        QVERIFY(!plan.provider.settings.contains("models") && !plan.provider.settings.contains("cache"));
+        QVERIFY(!plan.provider.settings.contains("models"));
+        // No --cache: the host still gets one, so models can be fetched onto it (kept if the entry has its own: mergedSettings).
+        QCOMPARE(plan.provider.settings.value("cache").toString(), QStringLiteral("/home/bob/fugue-cache"));
+        QVERIFY(plan.cacheDefaulted);
         QVERIFY(plan.unitText.isEmpty());
         for (const QString &command : commands(plan)) {
             QVERIFY2(!command.contains(QStringLiteral("systemctl")) && !command.contains(QStringLiteral("helper.key")) && !command.contains(QStringLiteral("--listen")), qPrintable(command));
@@ -217,6 +220,7 @@ private slots:
         QCOMPARE(plan.provider.name, QStringLiteral("DGX"));
         QCOMPARE(plan.provider.settings.value("models").toString(), QStringLiteral("/home/bob/weights"));
         QCOMPARE(plan.provider.settings.value("cache").toString(), QStringLiteral("/data/cache"));
+        QVERIFY(!plan.cacheDefaulted);
         // An installed program makes it an upgrade; a service of the host's own is a warning, not a refusal.
         state.installed = {QStringLiteral("cuda")};
         state.serviceActive = true;

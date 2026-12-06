@@ -188,6 +188,7 @@ struct PairPlan {
     QStringList linkTargets; // folders the links under the roots lead to that are not roots yet
     QStringList candidates;  // folders to offer when no roots are known (the plan then has no steps)
     bool needsModels = false;
+    bool cacheDefaulted = false; // an ssh host: the entry's cache is the default ~/fugue-cache, not what --cache said
     QString confirmAddress;  // an address off the tailnet: the plan has no steps until the person agrees (PairOptions::allowOtherAddress)
     PairStep rollback;       // puts back what this run's switch changed, and only that (Remote); empty command: nothing to do
     PairStep cleanup;        // after a whole run went well: removes this run's switch marker (best effort); empty command: nothing

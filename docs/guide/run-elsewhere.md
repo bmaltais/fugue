@@ -111,7 +111,7 @@ refuses the run, and the message names the flag.
 
 ## RunPod
 
-RunPod rents GPUs by the second. Fugue starts one pod that runs its helper image, uses it as long as you want, and
+RunPod needs no terminal: the key, the GPU, Start and Stop are all in Settings > Providers. RunPod rents GPUs by the second. Fugue starts one pod that runs its helper image, uses it as long as you want, and
 ends it. Fugue uses RunPod's v2 API only. You can add **RunPod** more than once (for example a cheap
 GPU and a big one); each entry has its own name, pod and settings, and all share the one API key. Two entries
 cannot use the same network volume.
@@ -250,10 +250,18 @@ A helper from another release works too, one node at a time, with a warning.
 
 1. **Settings > Providers > Add a service**, then **Add** on **SSH host** (under Your own machines).
 2. **Destination:** the host as your ssh config names it, such as `gpu-box` or `user@host`.
-3. Optional: **Jump host** (as ssh's `-J` takes it) and **Model folders** (on the host, separated by colons).
-   Under **Advanced**: **Helper path**, **Fetch cache**, **Cache limit (GB)** and **Stop when idle (seconds)**.
-4. Press **Test**. It connects, starts the helper and shows one line, such as "Connected: NVIDIA GB10, helper 0.1.0,
-   engine 51cb935 (matches this Fugue)", or what went wrong and what to do.
+3. Optional: **Jump host** (as ssh's `-J` takes it). **Model folders** is a list under the row: each folder on the
+   host with the number of model files it holds, a remove button, and a field to add one by typing its path there.
+   Left empty, the host's usual folders are used. Under **Advanced**: **Helper path**, **Fetch cache** (a new host
+   gets `~/fugue-cache`, so models can be downloaded onto it; empty it for none), **Cache limit (GB)** and **Stop when
+   idle (seconds)**.
+4. Press **Test**. It connects, starts the helper and shows, such as "Connected: NVIDIA GB10, helper 0.1.0, engine
+   51cb935 (matches this Fugue)", how many model folders it found and the fetch cache's free room, or what went wrong
+   and what to do. The row says **Not tested** until a Test has answered.
+5. **No helper there yet?** Test says so and offers **Install helper**: it installs the signed helper of your Fugue's
+   version on the host, over ssh, as `fugue pair --ssh <host>` does (and puts it back if it does not answer), and
+   marks the host so Fugue keeps its helper up to date. **Copy the command** gives you `fugue pair --ssh <host>` for a
+   terminal instead, where you can read every step first.
 
 If the host also runs Fugue's helper as a service, Test warns that the two helpers share its GPU memory.
 

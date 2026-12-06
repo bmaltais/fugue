@@ -446,6 +446,14 @@ private slots:
                                    {"operations", QJsonArray{"job_refs"}}};
             return fugue::test::HttpResponse{200, QJsonDocument(body).toJson(QJsonDocument::Compact)};
         });
+        // The host's model list: two files in one of its two model folders, and a fetch cache with room.
+        const QString modelsRoot = host.filePath("models");
+        server.on("POST", "/fugue/v1/models", [modelsRoot](const fugue::test::HttpRequest &) {
+            const auto file = [&](const QString &name) { return QJsonObject{{"name", name}, {"size", 1000}, {"root", modelsRoot}}; };
+            const QJsonObject body{{"models", QJsonArray{file("checkpoints/a.safetensors"), file("loras/b.safetensors")}},
+                                   {"fetch", QJsonObject{{"enabled", true}, {"free_bytes", 310e9}, {"quota_bytes", 200e9}, {"hosts", QJsonArray{"huggingface.co"}}}}};
+            return fugue::test::HttpResponse{200, QJsonDocument(body).toJson(QJsonDocument::Compact)};
+        });
         qputenv("FUGUE_SSH", QFINDTESTDATA("../engine/fake_ssh.sh").toUtf8());
         qputenv("FAKE_SSH_DIR", host.path().toUtf8());
         qputenv("XDG_RUNTIME_DIR", host.filePath("run").toUtf8());
@@ -471,13 +479,18 @@ private slots:
         for (const QVariant &field : row.value("fields").toList())
             names << field.toMap().value("name").toString();
         QCOMPARE(names, (QStringList{"jump", "models", "helper", "cache", "cache_max_gb", "idle_timeout_s"}));
+        // A host added here has a fetch cache, so models can be downloaded onto it as onto this computer; its own value is kept.
+        QCOMPARE(loadProviderInstances(providersFile()).value().at(first).settings.value("cache").toString(), QStringLiteral("~/fugue-cache"));
 
         // The address is the destination as typed; the file has ssh://. Nothing that ssh could read as an option is taken.
         QVERIFY(!model.setProviderField(first, "address", "-oProxyCommand=x").isEmpty());
         QVERIFY(!model.setProviderField(first, "address", "a b").isEmpty());
         QCOMPARE(model.setProviderField(first, "address", "spark"), QString());
         QCOMPARE(model.providers().at(first).toMap().value("address").toString(), QStringLiteral("spark"));
-        QCOMPARE(model.providers().at(first).toMap().value("status").toString(), QStringLiteral("ready"));
+        // A destination alone does not make it Ready: nothing says the helper is there until a Test (or a describe) has answered.
+        QCOMPARE(model.providers().at(first).toMap().value("status").toString(), QStringLiteral("notTested"));
+        QCOMPARE(model.providers().at(first).toMap().value("statusText").toString(), QStringLiteral("Not tested"));
+        QVERIFY(!model.providers().at(first).toMap().value("statusStrong").toBool());
         QCOMPARE(loadProviderInstances(providersFile()).value().at(first).address, QStringLiteral("ssh://spark"));
         QVERIFY(!model.setProviderField(first, "jump", "-J x").isEmpty());
         QCOMPARE(model.setProviderField(first, "jump", "me@bastion"), QString());
@@ -490,8 +503,25 @@ private slots:
         model.testProvider("SSH host");
         QCOMPARE(model.providerTests().value("SSH host").toMap().value("state").toString(), QStringLiteral("running"));
         QTRY_COMPARE_WITH_TIMEOUT(model.providerTests().value("SSH host").toMap().value("state").toString(), QStringLiteral("ok"), 5000);
+        // The line the describe gave, then the model folders found (one of the one named), then the fetch cache's room.
         QCOMPARE(model.providerTests().value("SSH host").toMap().value("text").toString(),
-                 QStringLiteral("Connected: NVIDIA GB10, helper 0.1.0, engine %1 (matches this Fugue)").arg(QStringLiteral(FUGUE_ENGINE_FORK).left(7)));
+                 QStringLiteral("Connected: NVIDIA GB10, helper 0.1.0, engine %1 (matches this Fugue)\nModel folders found: 1 of 1\nFetch cache: 310 GB free, limit 200 GB")
+                     .arg(QStringLiteral(FUGUE_ENGINE_FORK).left(7)));
+        QCOMPARE(model.providers().at(first).toMap().value("status").toString(), QStringLiteral("ready")); // a Test that answered
+        const QVariantMap tested = model.providers().at(first).toMap();
+        QCOMPARE(tested.value("hostFolders").toList().size(), 1);
+        QCOMPARE(tested.value("hostFolders").toList().at(0).toMap().value("files").toInt(), 2);
+        QCOMPARE(tested.value("hostCacheText").toString(), QStringLiteral("Fetch cache: 310 GB free, limit 200 GB"));
+        // Folders are added by typing their path on the host and removed from the list: both write the `models` field.
+        QVERIFY(!model.addHostFolder(first, "relative").isEmpty());
+        QCOMPARE(model.addHostFolder(first, "/data/more"), QString());
+        QCOMPARE(loadProviderInstances(providersFile()).value().at(first).settings.value("models").toString(), modelsRoot + QStringLiteral(":/data/more"));
+        QCOMPARE(model.providers().at(first).toMap().value("hostFolders").toList().size(), 2);
+        QCOMPARE(model.providers().at(first).toMap().value("hostFoldersText").toString(),
+                 QStringLiteral("Model folders found: 1 of 2. No models in /data/more"));
+        QCOMPARE(model.removeHostFolder(first, 1), QString());
+        QCOMPARE(loadProviderInstances(providersFile()).value().at(first).settings.value("models").toString(), modelsRoot);
+        QVERIFY(!model.removeHostFolder(first, 5).isEmpty());
 
         // A host that ssh cannot reach says what ssh said and what to do.
         write("down/fail", "ssh: Could not resolve hostname down: Name or service not known\n");

@@ -75,8 +75,19 @@ PairOptions helperUpdateOptions(const ProviderInstance &instance, const ManagedH
 // anything changes: a host where the helper is not installed any more, a plan that needs a person (model folders, an address off the
 // tailnet, unit arguments the rewrite would drop), an entry whose address is not the one the update would write (the person edited it:
 // an update never undoes that; `fugue pair` in a terminal settles it), and any plan problem.
+//
+// `Mode::Install` is the same run for an ssh entry whose host has no helper yet (Settings' "Install helper", the window's `fugue pair
+// --ssh <dest>`): it needs the plan to be an install, not an upgrade (a host that has one is refused: Update does that), and the entry
+// gets the `managed` mark from it, so host updates keep it afterwards. Nothing else differs: the same plan, lock, rollback and check.
+enum class UpdateMode { Upgrade, Install };
 PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOptions &options, RemoteShell &shell, const QString &providersPath,
-                                PairCallbacks callbacks);
+                                PairCallbacks callbacks, UpdateMode mode = UpdateMode::Upgrade);
+
+// The ssh destination an entry stands for, as an install reaches it (never a managed mark: the entry has none yet), or nullopt when its
+// address is no valid destination or it is not an ssh entry.
+std::optional<ManagedHost> installTarget(const ProviderInstance &instance);
+// Like helperUpdateOptions for an install on `target`: the entry's own model folders (the host's usual ones when it has none).
+PairOptions helperInstallOptions(const ProviderInstance &instance, const ManagedHost &target, const SignedRelease &source);
 
 // After an update: the helper must report `expected` (an update that answers with another build is a failure, and is put back).
 Errors updatedBuildProblems(const QString &name, const Description &described, const EnginePins &expected);

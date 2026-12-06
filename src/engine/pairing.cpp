@@ -910,8 +910,15 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.provider.settings.insert(QStringLiteral("jump"), options.jump);
         if (!roots.isEmpty())
             plan.provider.settings.insert(QStringLiteral("models"), roots.join(QLatin1Char(':')));
-        if (!options.cache.isEmpty()) {
-            const QString cache = expandRoot(options.cache, state.home);
+        // An ssh host with no cache of its own gets one, so "Get it on <host>" and uploads are offered as they are on this computer; a
+        // value the entry already has is kept (the save step drops this default then).
+        plan.cacheDefaulted = options.cache.isEmpty();
+        const QString wantedCache = plan.cacheDefaulted ? QStringLiteral("~/fugue-cache") : options.cache;
+        const QString cache = expandRoot(wantedCache, state.home);
+        const bool overlaps = plan.cacheDefaulted && std::any_of(roots.cbegin(), roots.cend(), [&](const QString &root) {
+            return cache == root || cache.startsWith(root + QLatin1Char('/')) || root.startsWith(cache + QLatin1Char('/')); // the helper refuses a cache in or around a model folder
+        });
+        if (!overlaps) {
             if (!cache.startsWith(QLatin1Char('/')) || !safeRoot(cache))
                 plan.problems << problem(QStringLiteral("usage"), QStringLiteral("\"%1\" cannot be a cache folder: use an absolute path (or ~/...) of letters, digits and . _ + - @ , = / , not / itself.").arg(show(options.cache)));
             else
@@ -1136,8 +1143,10 @@ namespace {
 
 // The entry's settings with what this run gives over them. A `helper` path the person set by hand stays (the program was installed at the
 // default place; a note says so), so an upgrade never points the entry somewhere the person did not choose.
-QJsonObject mergedSettings(QJsonObject kept, const QJsonObject &given, QStringList *notes) {
+QJsonObject mergedSettings(QJsonObject kept, const QJsonObject &given, QStringList *notes, bool keepCache = false) {
     for (auto it = given.constBegin(); it != given.constEnd(); ++it) {
+        if (keepCache && it.key() == QLatin1String("cache") && !kept.value(it.key()).toString().isEmpty())
+            continue; // the cache here was only the default: the entry's own stays
         if (it.key() == QLatin1String("helper") && !kept.value(it.key()).toString().isEmpty() && kept.value(it.key()).toString() != it.value().toString()) {
             if (notes)
                 *notes << QStringLiteral("The entry's helper path %1 is kept; the program was installed at %2.").arg(kept.value(it.key()).toString(), it.value().toString());
@@ -1255,7 +1264,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
                 if (const Result<QList<ProviderInstance>> existing = loadProviderInstances(providersPath); existing)
                     for (const ProviderInstance &each : existing.value())
                         if (each.name == provider.name) {
-                            candidate.settings = mergedSettings(each.settings, provider.settings, nullptr);
+                            candidate.settings = mergedSettings(each.settings, provider.settings, nullptr, plan.cacheDefaulted);
                         }
                 const Errors verdict = callbacks.verify(candidate);
                 if (hasErrors(verdict)) {
@@ -1291,7 +1300,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
                     updated.address = provider.address;
                     updated.key = provider.key;
                     updated.enabled = true;
-                    updated.settings = mergedSettings(found->settings, provider.settings, &outcome.notes); // what was given; the rest of the entry stays
+                    updated.settings = mergedSettings(found->settings, provider.settings, &outcome.notes, plan.cacheDefaulted); // what was given; the rest of the entry stays
                     *found = updated;
                     provider = updated;
                 } else {

@@ -354,7 +354,7 @@ ColumnLayout {
                 // A host `fugue pair` set up (spec 8.7): an offer to update its helper to this Fugue's engine build, and how it went.
                 readonly property var hostUpdate: page.model.hostUpdates.hosts[modelData.name] ?? null
                 readonly property bool podHeld: modelData.podHeld === true // a RunPod pod is recorded: key, name and Remove wait for Stop
-                readonly property var plainFields: runpod ? [] : modelData.fields.filter(f => !f.advanced)
+                readonly property var plainFields: runpod ? [] : modelData.fields.filter(f => !f.advanced && !(ssh && f.name === "models")) // an ssh host's model folders are the list below, not a text field
                 readonly property var advancedFields: runpod ? [] : modelData.fields.filter(f => f.advanced)
                 property bool reveal: false
 
@@ -617,7 +617,7 @@ ColumnLayout {
                     look: page.look
                     visible: row.ssh
                     label: qsTr("Test")
-                    hintLines: 3
+                    hintLines: 5
                     hint: row.test ? row.test.text : qsTr("Connects with ssh and asks the helper what it is")
                     KitChip {
                         objectName: "providerTest-" + row.index
@@ -648,6 +648,83 @@ ColumnLayout {
                     label: qsTr("What to do")
                     hintLines: 3
                     hint: row.test ? row.test.hint : ""
+                    // No helper on the host: install it from here (pairing's own install, as `fugue pair --ssh` runs it), or copy the command.
+                    KitChip {
+                        objectName: "providerInstall-" + row.index
+                        look: page.look
+                        visible: row.test !== null && (row.test.command ?? "") !== ""
+                        text: qsTr("Install helper")
+                        dimmed: row.hostUpdate !== null && row.hostUpdate.state === "running"
+                        tip: dimmed ? qsTr("The install is running") : qsTr("Downloads this Fugue's signed helper and installs it in ~/.local/lib/fugue on the host; if it does not answer, it is removed again")
+                        onTapped: if (!dimmed) page.model.hostUpdates.install(row.modelData.name)
+                    }
+                    KitChip {
+                        objectName: "providerTestCopy-" + row.index
+                        property bool copied: false
+                        look: page.look
+                        visible: row.test !== null && (row.test.command ?? "") !== ""
+                        glyph: copied ? "check" : "copy"
+                        text: copied ? qsTr("Copied") : qsTr("Copy the command")
+                        tip: row.test ? row.test.command : ""
+                        onTapped: {
+                            App.copyText(row.test.command)
+                            copied = true
+                        }
+                    }
+                }
+                // An ssh host's model folders, in the Folders page's style (PathsList.qml): each with the files the host said it holds, a
+                // remove button, and a field to add one by typing its path on the host. They are the row's `models` setting.
+                KitRow {
+                    look: page.look
+                    visible: row.ssh && row.modelData.address !== ""
+                    label: qsTr("Model folders")
+                    hintLines: 3
+                    hint: row.modelData.hostFoldersText !== "" ? row.modelData.hostFoldersText
+                          : qsTr("On the host. Empty is the usual ones (ComfyUI/models, fugue-models); Test lists what it holds")
+                }
+                Repeater {
+                    model: row.ssh ? row.modelData.hostFolders : []
+                    delegate: KitRow {
+                        id: folderRow
+                        required property var modelData
+                        required property int index
+                        look: page.look
+                        label: modelData.path
+                        hint: modelData.known ? (modelData.files > 0 ? qsTr("%1 model files").arg(modelData.files) : qsTr("No models found")) : qsTr("Not read yet")
+                        KitChip {
+                            objectName: "providerHostFolderRemove-" + row.index + "-" + folderRow.index
+                            look: page.look
+                            glyph: "x"
+                            round: true
+                            tip: qsTr("Remove")
+                            Accessible.name: qsTr("Remove %1").arg(folderRow.modelData.path)
+                            onTapped: page.edit(() => page.model.removeHostFolder(row.index, folderRow.index))
+                        }
+                    }
+                }
+                KitRow {
+                    look: page.look
+                    visible: row.ssh
+                    label: qsTr("Add a folder")
+                    hint: qsTr("Its path on the host; press Enter")
+                    SettingsParts.Field {
+                        id: hostFolderAdd
+                        objectName: "providerHostFolderAdd-" + row.index
+                        label: qsTr("Add a folder")
+                        placeholder: qsTr("/path/on/the/host")
+                        onCommitted: text => {
+                            if (text.trim() !== "" && page.edit(() => page.model.addHostFolder(row.index, text)))
+                                hostFolderAdd.input.text = ""
+                        }
+                    }
+                }
+                // The fetch cache of an ssh host or a RunPod pod, read-only: its room as the host's last answer said.
+                KitRow {
+                    look: page.look
+                    visible: (row.ssh || row.runpod) && row.modelData.hostCacheText !== ""
+                    label: qsTr("Fetch cache")
+                    hintLines: 2
+                    hint: row.modelData.hostCacheText
                 }
                 // A managed host whose helper is another engine build: one click installs the signed prebuilt helper of this Fugue's
                 // build (a release, or helper-main), with pairing's rollback. The line is the step that runs, then how it ended.

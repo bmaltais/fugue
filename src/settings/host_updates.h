@@ -58,6 +58,10 @@ public:
     Q_INVOKABLE void refresh();
     // Updates the host of this entry now (the person's click). Nothing for an entry that is not managed or already updating.
     Q_INVOKABLE void update(const QString &name);
+    // Installs the helper on the ssh host of this entry now (Settings' "Install helper", when a Test said there is none): the same run as
+    // update(), in pairing's install mode (engine/helper_update.h UpdateMode::Install), with the host's own model folders. Nothing for an
+    // entry that is not an ssh host, or already running. On success the entry is managed, so updates are offered for it from then on.
+    Q_INVOKABLE void install(const QString &name);
     bool running() const;
     // How to tell that a run is going or waiting (the window's run queue); refresh() follows.
     void setBusy(std::function<bool()> busy);
@@ -69,7 +73,7 @@ signals:
 
 private:
     void setHost(const QString &name, const QVariantMap &fields);
-    void start(const ProviderInstance &instance, const ManagedHost &managed);
+    void start(const ProviderInstance &instance, const ManagedHost &managed, bool install = false);
 
     Seams m_seams;
     QVariantMap m_hosts;

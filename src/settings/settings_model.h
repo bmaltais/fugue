@@ -111,7 +111,7 @@ class SettingsModel : public QObject {
     // saved (false for a default not yet in providers.json), fields (the module's own
     // settings: name, secret, value (empty for a secret), set).
     Q_PROPERTY(QVariantList providers READ providers NOTIFY providersChanged)
-    // The Test of each ssh host, by instance name: {state: "running" | "ok" | "error", text, hint} (testProvider).
+    // The Test of each ssh host, by instance name: {state: "running" | "ok" | "error", text, hint, command (a shell command that fixes it, "" when none)} (testProvider).
     Q_PROPERTY(QVariantMap providerTests READ providerTests NOTIFY providerTestsChanged)
     // Why providers.json cannot be read; the providers page is read-only while it is set.
     Q_PROPERTY(QString providersProblem READ providersProblem NOTIFY providersChanged)
@@ -249,6 +249,10 @@ public:
     // its name (a second one is "fal.ai 2"), type and address; the key is the person's to type. Returns "" or why not.
     Q_INVOKABLE QVariantList providerPresets() const;
     Q_INVOKABLE QString addPreset(const QString &id);
+    // The model folders of an ssh host's row (the host's own, as its last list shows them, when the row has none set): add one by its
+    // path on the host, or remove the one at `index` of the row's `hostFolders`. Both write the row's `models` field. "" or why not.
+    Q_INVOKABLE QString addHostFolder(int row, const QString &path);
+    Q_INVOKABLE QString removeHostFolder(int row, int index);
     // Whether a provider (an entry of `providers` or `providerPresets()`) answers the search box: every word starts a word of its name,
     // description, privacy line, where it runs, group title, "Free tier" or model families. An empty query matches all.
     Q_INVOKABLE bool providerMatches(const QString &query, const QVariantMap &item) const;

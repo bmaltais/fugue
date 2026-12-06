@@ -11,6 +11,8 @@ computer or a rented GPU, see [Run elsewhere](run-elsewhere.md). The full behavi
   with a Vulkan driver (AMD, Intel, NVIDIA) uses the Vulkan helper. Without either, no helper is installed; on the
   AppImage, `install.sh --helper cpu` adds a slow CPU one. If
   your GPU is too small for a model, you can run that model elsewhere ([Run elsewhere](run-elsewhere.md)).
+  **No local GPU? Start at [Run elsewhere](run-elsewhere.md):** a machine you can ssh into or a rented RunPod GPU does
+  the work, and its settings and folders are on its row in Settings > Providers.
 - **Disk space for models.** A small template needs a few GB; large ones need tens of GB.
 - **bubblewrap** (`bwrap` 0.8 or newer) if you use packs, the add-on nodes that are not built in: their programs
   run in its sandbox. The Arch package brings it; with the AppImage install `bubblewrap` yourself (Ubuntu 22.04's
@@ -33,6 +35,9 @@ If you installed without the CUDA helper and have an NVIDIA card, the window sho
 your NVIDIA card", with the command to add it.
 
 ## The first start
+
+With no local GPU, open **Settings > Providers** first (see [Run elsewhere](run-elsewhere.md)); the model folders below
+are the ones on this computer, and a host's folders are on its row there.
 
 When Fugue finds no models yet, it offers to look for the model folders you already have (ComfyUI, Forge, A1111,
 InvokeAI, SwarmUI, Stability Matrix), so templates use those files instead of downloading them again.

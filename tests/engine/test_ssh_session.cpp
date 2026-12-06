@@ -1109,7 +1109,7 @@ private slots:
         QCOMPARE(written.address, QStringLiteral("ssh://spark"));
         QVERIFY(written.key.isEmpty());
         QCOMPARE(written.settings.value("helper").toString(), installedHelper(QStringLiteral("spark")));
-        QVERIFY(!written.settings.contains("jump") && !written.settings.contains("models") && !written.settings.contains("cache"));
+        QVERIFY(!written.settings.contains("jump") && !written.settings.contains("models"));
         QCOMPARE(entries().size(), 2);
     }
 
