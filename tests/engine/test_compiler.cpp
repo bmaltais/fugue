@@ -58,6 +58,12 @@ Registry registry() {
         "            {'name': 'height', 'type': 'number', 'integer': true, 'default': 1024}],"
         " 'outputs': [{'name': 'image', 'type': 'image'}, {'name': 'seed', 'type': 'number'}]}",
 
+        "{'manifest': 1, 'id': 'fugue/load-image', 'version': '1.3.0', 'name': 'Load image',"
+        " 'runtime': {'kind': 'builtin'},"
+        " 'inputs': [{'name': 'file', 'type': 'text', 'optional': true}, {'name': 'mask', 'type': 'text', 'optional': true},"
+        "            {'name': 'crop', 'type': 'text', 'optional': true}],"
+        " 'outputs': [{'name': 'image', 'type': 'image'}]}",
+
         "{'manifest': 1, 'id': 'fugue/save-image', 'version': '1.0.0', 'name': 'Save image', 'sink': true,"
         " 'runtime': {'kind': 'builtin'},"
         " 'inputs': [{'name': 'image', 'type': 'image'}, {'name': 'name', 'type': 'text', 'default': 'out'}],"
@@ -211,6 +217,7 @@ private slots:
     void providerPinsAreResolvedAndChecked();
     void nodesOfUntrustedPacksFailAtTheInstalledVersion();
     void listInputsTakeItemsAndCheckTheirCount();
+    void aMaskTheGroupDoesNotExposeFollowsItsPicture();
     void compiledGraphRoundTripsThroughJson();
     void compiledGraphJsonIsChecked();
 };
@@ -318,7 +325,7 @@ void TestCompiler::unknownTypesAreReportedWithoutFollowOnErrors() {
     QCOMPARE(top.node, QString("gen"));
     QCOMPARE(top.hint, QString("Did you mean \"fugue/generate-image\"?"));
     // Every known type, in full: the registry's and the workflow's groups.
-    QCOMPARE(top.valid, (QJsonArray{"fugue/batch", "fugue/compare", "fugue/generate-image", "fugue/merge", "fugue/pick-image", "fugue/save-image",
+    QCOMPARE(top.valid, (QJsonArray{"fugue/batch", "fugue/compare", "fugue/generate-image", "fugue/load-image", "fugue/merge", "fugue/pick-image", "fugue/save-image",
                                     "fugue/save-keep", "fugue/text", "io.example.tools/shrink", "local/box"}));
 }
 
@@ -1104,6 +1111,35 @@ void TestCompiler::listInputsTakeItemsAndCheckTheirCount() {
         seen << QStringLiteral("%1 %2 %3").arg(error.code, error.node, error.input);
     QCOMPARE(seen, (QStringList{"value_out_of_range many images", "value_out_of_range none images",
                                 "type_mismatch single image", "type_mismatch text images"}));
+}
+
+void TestCompiler::aMaskTheGroupDoesNotExposeFollowsItsPicture() {
+    const auto inputsOf = [](const char *groupInputs, const char *instance) {
+        const QByteArray groups = QByteArray("'local/pic': {'version': '1.0.0', 'name': 'Pic', 'inputs': [") + groupInputs
+                                  + "], 'outputs': [{'name': 'image', 'from': 'l.image'}],"
+                                    " 'nodes': {'l': {'type': 'fugue/load-image', 'version': '1.3.0',"
+                                    " 'inputs': {'file': 'inside/a.png', 'mask': 'inside/a-mask.png', 'crop': '1,1,2,2'}}}}";
+        const QByteArray graph = QByteArray("'g': {'type': 'local/pic', 'version': '1.0.0', 'inputs': {") + instance
+                                 + "}}, 'save': {'type': 'fugue/save-image', 'version': '1.0.0', 'inputs': {'image': {'from': 'g.image'}}}";
+        const Compilation result = compile(document(withGroups(graph.constData(), groups.constData())), registry());
+        if (!result.ok())
+            qFatal("%s", qPrintable(dump(result.problems())));
+        return nodesOf(result).value("g/l").toObject().value("inputs").toObject();
+    };
+    const char *file = "{'name': 'file', 'targets': ['l.file']}";
+    // Another picture: the mask stays behind; the crop is not the mask's and stays (spec 14.4).
+    QJsonObject inputs = inputsOf(file, "'file': 'outside/b.png'");
+    QCOMPARE(inputs.value("file").toString(), QString("outside/b.png"));
+    QVERIFY(inputs.value("mask").toString().isEmpty());
+    QCOMPARE(inputs.value("crop").toString(), QString("1,1,2,2"));
+    // The same file, however it is spelled, no file given, or a mask the group exposes: nothing changes.
+    QCOMPARE(inputsOf(file, "'file': 'elsewhere/a.png'").value("mask").toString(), QString("inside/a-mask.png"));
+    QCOMPARE(inputsOf(file, "").value("mask").toString(), QString("inside/a-mask.png"));
+    // A default of the face is the instance's picture too.
+    QVERIFY(inputsOf("{'name': 'file', 'targets': ['l.file'], 'default': 'outside/c.png'}", "").value("mask").toString().isEmpty());
+    const QByteArray both = QByteArray(file) + ", {'name': 'mask', 'targets': ['l.mask']}";
+    QCOMPARE(inputsOf(both, "'file': 'outside/b.png'").value("mask").toString(), QString("inside/a-mask.png"));
+    QCOMPARE(inputsOf(both, "'file': 'outside/b.png', 'mask': 'outside/m.png'").value("mask").toString(), QString("outside/m.png"));
 }
 
 void TestCompiler::compiledGraphRoundTripsThroughJson() {

@@ -108,8 +108,14 @@ CanvasModel::PictureBound CanvasModel::pictureBound(const QString &node) const {
         if (own) // a group instance has no record input: a value there does not compile
             out.inputs.append({input, record, type != nullptr});
     }
-    if (!out.inputs.isEmpty())
+    if (!out.inputs.isEmpty()) {
         out.file = file;
+        for (const PortRef &picture : group ? targets(file) : QList<PortRef>())
+            if (group->nodes.value(picture.node).type == QLatin1String("fugue/load-image") && picture.port == QLatin1String("file")) {
+                out.innerFile = literalText(group->nodes.value(picture.node), picture.port);
+                break;
+            }
+    }
     return out;
 }
 
@@ -135,8 +141,10 @@ void CanvasModel::followPicture(Document &document, const QString &node, const Q
         if (set.isEmpty())
             continue;
         QString was = recordedPictureHash(literalText(n, owned.record), set);
-        if (was.isEmpty())
-            was = hashOfLiteral(literalText(n, bound.file), workflowFile());
+        if (was.isEmpty()) {
+            const QString own = literalText(n, bound.file);
+            was = hashOfLiteral(own.isEmpty() ? bound.innerFile : own, workflowFile()); // an instance with no file: the definition's
+        }
         if (was.isEmpty())
             continue; // nothing says what it was set on
         const QString now = hashOfLiteral(value, workflowFile());

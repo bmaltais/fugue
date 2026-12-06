@@ -689,6 +689,25 @@ Result<Ungrouped> ungroup(const Document &document, const QString &instanceId) {
             if (ids.contains(target.node))
                 doc.graph.nodes[ids.value(target.node)].inputs.insert(target.port, value);
     }
+    // A mask the group did not expose follows its picture, as the compile does (#924): the inlined Load Image is the instance's own.
+    for (auto it = group.nodes.cbegin(); it != group.nodes.cend(); ++it) {
+        if (it->type != QLatin1String("fugue/load-image"))
+            continue;
+        const bool exposesMask = std::any_of(group.inputs.cbegin(), group.inputs.cend(), [&](const GroupInput &input) {
+            return std::any_of(input.targets.cbegin(), input.targets.cend(),
+                               [&](const PortRef &to) { return to.node == it.key() && to.port == QLatin1String("mask"); });
+        });
+        const auto literal = [](const InputValue &value) {
+            return value.kind() == InputValue::Kind::Literal ? value.literal().toString() : QString();
+        };
+        Node &inlined = doc.graph.nodes[ids.value(it.key())];
+        if (!exposesMask
+            && maskLeavesWithPicture(literal(it->inputs.value(QStringLiteral("file"))), literal(inlined.inputs.value(QStringLiteral("file"))),
+                                     literal(inlined.inputs.value(QStringLiteral("mask"))))) {
+            inlined.inputs.remove(QStringLiteral("mask"));
+            inlined.inputs.remove(QStringLiteral("mask_source"));
+        }
+    }
     // Links from the instance's outputs now come from the inner nodes.
     QHash<QString, PortRef> outputs;
     for (const GroupOutput &exposed : group.outputs)
