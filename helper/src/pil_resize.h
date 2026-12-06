@@ -232,6 +232,11 @@ inline std::vector<uint8_t> resizeBilinear(const uint8_t *rgb, int width, int he
     return pil_detail::resample<3>(rgb, width, height, outWidth, outHeight, pil_detail::kBilinear);
 }
 
+// Pillow's bilinear resize of one 8-bit plane (mode "L"): `plane` is width x height.
+inline std::vector<uint8_t> resizeBilinearGray(const uint8_t *plane, int width, int height, int outWidth, int outHeight) {
+    return pil_detail::resample<1>(plane, width, height, outWidth, outHeight, pil_detail::kBilinear);
+}
+
 // Pillow's bilinear resize of one plane of float32 (`Image.fromarray(a, "F").resize(size, Image.BILINEAR)`).
 inline std::vector<float> resizeBilinearPlane(const float *plane, int width, int height, int outWidth, int outHeight) {
     return pil_detail::resampleFloat(plane, width, height, outWidth, outHeight, pil_detail::kBilinear);

@@ -61,6 +61,7 @@ void addBuiltinKernels(Kernels &kernels) {
     addRemoveBackgroundKernels(kernels);
     addSegmentKernels(kernels);
     addFindByTextKernels(kernels);
+    addRemoveObjectKernels(kernels);
     addUpscaleVideoModelKernels(kernels);
     // The programs of the packs on disk (7).
     kernels.setCommandKernel(std::make_shared<CommandKernel>());

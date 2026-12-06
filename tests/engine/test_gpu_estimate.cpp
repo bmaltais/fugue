@@ -236,6 +236,12 @@ private slots:
         work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024));
         QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
     }
+    void aRemoveObjectHoldsOnlyItsOwnModelForItsJob() {
+        // LaMa: as a Find, the helper frees the others for it and drops it with the job.
+        QList<GpuWork> work = klein9b();
+        work << stage("fill", "image.removeobject", {file(GpuPart::Own, "lama_fp32.onnx", 208044816)});
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 198 + 2000 + kGpuRuntimeMb);
+    }
     void aLoraWorkflowsStagesAreKeyedAsTheHelpersJobs() {
         // The estimate's key of each stage is the one HelperProvider records the job's measured peak under: the context's files,
         // not the LoRAs (the helper is sent them for the encode and the sample only).

@@ -86,7 +86,7 @@ void noteNotShared(const QString &why) {
 QStringList helperCapabilities() {
     return {QStringLiteral("text.encode"), QStringLiteral("latent.sample"), QStringLiteral("latent.decode"),
             QStringLiteral("latent.encode"), QStringLiteral("image.upscale"), QStringLiteral("image.restore"),
-            QStringLiteral("image.reconstruct"), QStringLiteral("image.removebg"), QStringLiteral("image.segment"), QStringLiteral("image.find"), QStringLiteral("image.object3d")};
+            QStringLiteral("image.reconstruct"), QStringLiteral("image.removebg"), QStringLiteral("image.segment"), QStringLiteral("image.find"), QStringLiteral("image.removeobject"), QStringLiteral("image.object3d")};
 }
 
 QString capabilityLabel(const QString &capability) {
@@ -101,6 +101,7 @@ QString capabilityLabel(const QString &capability) {
         {QStringLiteral("image.removebg"), QStringLiteral("find the subject of a photo")},
         {QStringLiteral("image.segment"), QStringLiteral("select an object in a photo")},
         {QStringLiteral("image.find"), QStringLiteral("find things in a photo by their words")},
+        {QStringLiteral("image.removeobject"), QStringLiteral("remove an object from a photo")},
         {QStringLiteral("image.object3d"), QStringLiteral("make a 3D object from a photo")}};
     return labels.value(capability, capability);
 }
@@ -116,7 +117,8 @@ Error helperLacksCapability(const QString &capability, const QString &host, cons
     // A helper lists these only built with ONNX Runtime and with the library found; a 3D object also only with its CUDA provider started.
     const bool cudaOnnx = capability == QLatin1String("image.object3d");
     const bool onnx = cudaOnnx || capability == QLatin1String("image.reconstruct") || capability == QLatin1String("image.removebg") ||
-                      capability == QLatin1String("image.segment") || capability == QLatin1String("image.find");
+                      capability == QLatin1String("image.segment") || capability == QLatin1String("image.find") ||
+                      capability == QLatin1String("image.removeobject");
     const QString work = capabilityLabel(capability);
     const QString who = host.isEmpty() ? QStringLiteral("The helper on this machine") : QStringLiteral("The helper on %1").arg(host);
     QString message = QStringLiteral("%1 can't %2: it is older than this Fugue").arg(who, work);

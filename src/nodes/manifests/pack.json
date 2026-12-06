@@ -113,7 +113,8 @@
     "object-3d",
     "remove-background",
     "segment",
-    "find-by-text"
+    "find-by-text",
+    "remove-object"
   ],
   "types": [
     {
@@ -404,6 +405,18 @@
       ],
       "folders": [
         "grounding-dino"
+      ]
+    },
+    {
+      "id": "fugue/lama-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "LaMa model",
+      "extensions": [
+        ".onnx"
+      ],
+      "folders": [
+        "lama"
       ]
     }
   ]
