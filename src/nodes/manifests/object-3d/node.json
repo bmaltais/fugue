@@ -49,7 +49,7 @@
       "max": 180,
       "step": 1,
       "widget": "slider",
-      "description": "Degrees the object turns on its own upright axis as the camera goes around it; + moves the camera to its own right. 0 is the photo's view."
+      "description": "Degrees the camera goes around the object, as in 3D View: about the photo camera's own upright, so a photo taken looking down turns on a slightly leaning axis. + moves the camera to its own right. 0 is the photo's view."
     },
     {
       "name": "elevation",

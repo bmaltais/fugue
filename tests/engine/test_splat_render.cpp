@@ -354,24 +354,24 @@ private slots:
     void uprightPutsTripoSplatsCamerasWhereTheViewHasThem_data() {
         QTest::addColumn<double>("yaw");
         QTest::addColumn<double>("pitch");
-        QTest::addColumn<double>("azimuth"); // added to the view's
+        QTest::addColumn<double>("elevation"); // the view's
         QTest::newRow("the photo") << 90.0 << 14.0 << 0.0;
         QTest::newRow("another yaw") << -37.0 << 30.0 << 0.0;
-        QTest::newRow("turned") << 120.0 << -10.0 << 30.0;
+        QTest::newRow("raised") << 120.0 << -10.0 << 30.0;
     }
 
     void uprightPutsTripoSplatsCamerasWhereTheViewHasThem() {
         QFETCH(double, yaw);
         QFETCH(double, pitch);
-        QFETCH(double, azimuth);
+        QFETCH(double, elevation);
         const double distance = 5;
         // A splat in the model's frame (Z up), saved as TripoSplat saves it: (X, -Z, Y).
         const Vec3 model{0.3, -0.2, 0.4}, axis{0.1, 0.2, -0.05};
         Cloud saved;
         add(saved, {model[0], -model[2], model[1]}, {0.1, 0.02, 0.03}, {0.8, 0.2, 0.4, -0.3}, 1, {1, 1, 1});
-        const Cloud view = upright(saved, yaw, distance);
+        const Cloud view = upright(saved, yaw, pitch, distance);
         // TripoSplat's camera, from its own formula: it looks at the origin, level with Z up.
-        const double y = (yaw - azimuth) * kPi / 180, e = pitch * kPi / 180;
+        const double y = yaw * kPi / 180, e = (pitch + elevation) * kPi / 180;
         const Vec3 at{distance * std::sin(y) * std::cos(e), distance * std::cos(y) * std::cos(e), distance * std::sin(e)};
         const Vec3 forward{-at[0] / distance, -at[1] / distance, -at[2] / distance};
         const Vec3 right{forward[1] / std::cos(e), -forward[0] / std::cos(e), 0};
@@ -384,8 +384,7 @@ private slots:
         Source source = kSource;
         source.pivot = distance;
         Camera camera;
-        camera.azimuth = azimuth;
-        camera.elevation = pitch;
+        camera.elevation = elevation;
         const view3d::Pose pose = view3d::pose(camera, source);
         const auto seen = view3d::project(pose, view3d::intrinsics(camera, source), {view.xyz[0], view.xyz[1], view.xyz[2]});
         QVERIFY(seen);

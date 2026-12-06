@@ -136,8 +136,6 @@ void ViewOrbit::setCamera(const QVariantMap &camera) {
     show(value, true);
 }
 
-view3d::Limits ViewOrbit::reach() const { return view3d::reachable(m_limits, m_source); }
-
 void ViewOrbit::setSource(const QVariantMap &source) {
     if (source == m_sourceMap)
         return;
@@ -225,7 +223,7 @@ bool ViewOrbit::press(int button, int modifiers, qreal x, qreal y) {
     m_precise = false;
     m_anchor = m_last = QPointF(x, y);
     m_dragStart = m_camera;
-    m_anchorCamera = clamped(m_camera, reach()); // a number past the pole drags from the pole
+    m_anchorCamera = m_camera;
     emit draggingChanged();
     return true;
 }
@@ -249,10 +247,10 @@ void ViewOrbit::dragTo(qreal x, qreal y) {
     const double dx = (x - m_anchor.x()) * speed, dy = (y - m_anchor.y()) * speed;
     Camera next = m_anchorCamera;
     switch (m_mode) {
-    case Mode::Orbit: next = orbited(m_anchorCamera, dx, dy, kOrbitDegreesPerPixel, reach()); break;
-    case Mode::Pan: next = panned(m_anchorCamera, m_source, dx, dy, m_frameWidth, reach()); break;
-    case Mode::Zoom: next = zoomed(m_anchorCamera, std::exp(dy * 0.005), reach()); break; // down: further
-    case Mode::Dolly: next = dollied(m_anchorCamera, m_source, -dy * 0.005, reach()); break; // up: forward
+    case Mode::Orbit: next = orbited(m_anchorCamera, dx, dy, kOrbitDegreesPerPixel, m_limits); break;
+    case Mode::Pan: next = panned(m_anchorCamera, m_source, dx, dy, m_frameWidth, m_limits); break;
+    case Mode::Zoom: next = zoomed(m_anchorCamera, std::exp(dy * 0.005), m_limits); break; // down: further
+    case Mode::Dolly: next = dollied(m_anchorCamera, m_source, -dy * 0.005, m_limits); break; // up: forward
     case Mode::None: return;
     }
     show(next, false);
@@ -285,33 +283,33 @@ bool ViewOrbit::wheel(qreal angleY, qreal pixelX, qreal pixelY, int modifiers, b
     if (touchpad) {
         // Blender's trackpad: two fingers orbit, with Shift pan, with Ctrl zoom.
         if (ctrl)
-            step(zoomed(m_camera, std::exp(-pixelY * 0.01), reach()));
+            step(zoomed(m_camera, std::exp(-pixelY * 0.01), m_limits));
         else if (shift)
-            step(panned(m_camera, m_source, pixelX, pixelY, m_frameWidth, reach()));
+            step(panned(m_camera, m_source, pixelX, pixelY, m_frameWidth, m_limits));
         else
-            step(orbited(m_camera, pixelX, pixelY, kOrbitDegreesPerPixel, reach()));
+            step(orbited(m_camera, pixelX, pixelY, kOrbitDegreesPerPixel, m_limits));
         return true;
     }
     if (angleY == 0)
         return false;
     const double notches = angleY / 120.0 * (shift ? kPrecision : 1);
-    step(zoomed(m_camera, std::pow(kWheelFactor, -notches), reach())); // forward: closer
+    step(zoomed(m_camera, std::pow(kWheelFactor, -notches), m_limits)); // forward: closer
     return true;
 }
 
 void ViewOrbit::pinch(qreal scale) {
     if (scale > 0 && !dragging())
-        step(zoomed(m_camera, 1 / scale, reach()));
+        step(zoomed(m_camera, 1 / scale, m_limits));
 }
 
 bool ViewOrbit::handles(int key, int modifiers) const {
-    return keyed(m_camera, m_source, reach(), key, modifiers).has_value();
+    return keyed(m_camera, m_source, m_limits, key, modifiers).has_value();
 }
 
 bool ViewOrbit::key(int key, int modifiers) {
     if (dragging())
         return false;
-    const auto next = keyed(m_camera, m_source, reach(), key, modifiers);
+    const auto next = keyed(m_camera, m_source, m_limits, key, modifiers);
     if (!next)
         return false;
     step(*next);
@@ -320,14 +318,14 @@ bool ViewOrbit::key(int key, int modifiers) {
 
 void ViewOrbit::reset() {
     if (!dragging())
-        step(clamped(Camera{}, reach()));
+        step(clamped(Camera{}, m_limits));
 }
 
 void ViewOrbit::level() {
     Camera out = m_camera;
     out.roll = 0;
     if (!dragging())
-        step(clamped(out, reach()));
+        step(clamped(out, m_limits));
 }
 
 void ViewOrbit::flush() {
