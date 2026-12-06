@@ -6,8 +6,8 @@
 //
 // The helper is a server a client talks to, so the client does not choose where it goes:
 // - Only https. A source is one of an allow-list: `https://huggingface.co/<owner>/<repo>/resolve/<40 hex>/<path>` (a commit,
-//   never a moving branch), a GitHub release asset (`https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>`, a fixed
-//   tag, never "latest"), or a host of --fetch-hosts. A redirect goes only to those hosts, Hugging Face's own CDN hosts and GitHub's asset hosts
+//   never a moving branch), a GitHub release asset (`https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>`, a named
+//   tag (not a guarantee: the sha256 is, required), never "latest"), or a host of --fetch-hosts. A redirect goes only to those hosts, Hugging Face's own CDN hosts and GitHub's asset hosts
 //   (release-assets.githubusercontent.com, objects.githubusercontent.com), never to http (the --fetch-test-base option of the tests allows one loopback origin and nothing else).
 // - The name is a relative path under the cache, never "..", never a link out of it; the declared size is the file's size and
 //   the declared sha256 its content: bytes are hashed as they arrive and the file is renamed into place only when both match.
