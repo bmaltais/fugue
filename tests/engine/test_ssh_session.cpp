@@ -550,7 +550,7 @@ private slots:
 
         const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         ::kill(pids.first().toInt(), SIGKILL);
-        FUGUE_WAIT_COMPARE(helperPids(), 0, 3000);
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 10000); // a bound, not a wait: a loaded suite took over 3 s
         FUGUE_WAIT_VERIFY(!await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); }).ok(), 3000); // it knows
         const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
         QVERIFY2(second.ok(), qPrintable(why(second)));
