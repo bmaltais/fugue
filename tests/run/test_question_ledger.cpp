@@ -1,0 +1,116 @@
+// The questions a run waits on (QuestionLedger): re-asks, late copies, one run asking in two kinds, and a download that outlives its yes.
+//
+// Seam: the ledger alone, with the calls CanvasRuns makes from the run thread's signals and the person's answers.
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QtTest>
+
+#include "run/question_ledger.h"
+
+using namespace fugue;
+using Kind = QuestionLedger::Kind;
+
+class TestQuestionLedger : public QObject {
+    Q_OBJECT
+private slots:
+    void reAskUpdatesInPlaceAndShowsOnlyWhenFirst() {
+        QuestionLedger ledger;
+        QSignalSpy spy(&ledger, &QuestionLedger::changed);
+        ledger.offer(Kind::Remote, "a", QJsonArray{"x"}, 1);
+        QCOMPARE(spy.size(), 1);
+        ledger.offer(Kind::Remote, "b", QJsonArray{"y"}, 1);
+        QCOMPARE(spy.size(), 1); // second in line: nothing shown changes
+        ledger.offer(Kind::Remote, "b", QJsonArray{"y", "z"}, 2);
+        QCOMPARE(spy.size(), 1);
+        ledger.offer(Kind::Remote, "a", QJsonArray{"x", "w"}, 2);
+        QCOMPARE(spy.size(), 2);
+        QCOMPARE(ledger.first(Kind::Remote)->payload.toArray().size(), 2);
+        QCOMPARE(ledger.first(Kind::Remote)->revision, 2);
+        QCOMPARE(ledger.takeFirst(Kind::Remote).run, QString("a"));
+        QCOMPARE(ledger.first(Kind::Remote)->run, QString("b"));
+        QCOMPARE(ledger.first(Kind::Remote)->revision, 2);
+    }
+
+    void lateCopyIsDroppedAndAHigherRevisionShows() {
+        QuestionLedger ledger;
+        ledger.offer(Kind::Budget, "a", QJsonArray{}, 3);
+        ledger.takeFirst(Kind::Budget);
+        ledger.offer(Kind::Budget, "a", QJsonArray{}, 3);
+        ledger.offer(Kind::Budget, "a", QJsonArray{}, 2);
+        QVERIFY(ledger.first(Kind::Budget) == nullptr);
+        ledger.offer(Kind::Budget, "a", QJsonArray{}, 4); // a refused yes, asked again
+        QVERIFY(ledger.first(Kind::Budget) != nullptr);
+    }
+
+    void dedupeIsPerKindAndRun() {
+        QuestionLedger ledger;
+        ledger.offer(Kind::Remote, "a", QJsonArray{}, 1);
+        ledger.takeFirst(Kind::Remote);
+        ledger.offer(Kind::Budget, "a", QJsonArray{}, 1); // remote revisions restart at 1: not a late copy
+        QVERIFY(ledger.first(Kind::Budget) != nullptr);
+        ledger.offer(Kind::Remote, "b", QJsonArray{}, 1); // another run
+        QVERIFY(ledger.first(Kind::Remote) != nullptr);
+        QVERIFY(ledger.any());
+    }
+
+    void doneForgetsAnswersSoARerunAsksAgain() {
+        QuestionLedger ledger;
+        ledger.offer(Kind::Remote, "a", QJsonArray{}, 1);
+        ledger.takeFirst(Kind::Remote);
+        ledger.finished("a");
+        ledger.offer(Kind::Remote, "a", QJsonArray{}, 1);
+        QVERIFY(ledger.first(Kind::Remote) != nullptr);
+    }
+
+    void downloadStaysListedAfterYesAndAsksAgainAtTheSameRevision() {
+        QuestionLedger ledger;
+        QSignalSpy spy(&ledger, &QuestionLedger::changed);
+        ledger.offer(Kind::Download, "a", QJsonObject{{"downloadable", true}}, 1);
+        QVERIFY(!ledger.first(Kind::Download)->inProgress);
+        // A yes removes nothing; the downloads start.
+        ledger.noteDownloading("a", QJsonObject{{"event", "run.downloading"}, {"received", 5}});
+        QVERIFY(ledger.first(Kind::Download)->inProgress);
+        QCOMPARE(ledger.first(Kind::Download)->progress.value("received").toInt(), 5);
+        ledger.noteDownloading("a", QJsonObject{{"received", 9}});
+        QCOMPARE(ledger.first(Kind::Download)->progress.value("received").toInt(), 9);
+        ledger.leftWaiting("a");
+        QVERIFY(ledger.first(Kind::Download) == nullptr);
+        // The check ran again and asks again at revision 1: it must show.
+        ledger.offer(Kind::Download, "a", QJsonObject{{"downloadable", true}}, 1);
+        QVERIFY(ledger.first(Kind::Download) != nullptr);
+        QVERIFY(!ledger.first(Kind::Download)->inProgress);
+    }
+
+    void downloadEndsOnDoneAndAnswerNoLeavesNoMemory() {
+        QuestionLedger ledger;
+        ledger.offer(Kind::Download, "a", QJsonObject{}, 1);
+        ledger.noteDownloading("a", QJsonObject{});
+        ledger.finished("a");
+        QVERIFY(!ledger.any());
+        ledger.offer(Kind::Download, "a", QJsonObject{}, 1);
+        ledger.takeFirst(Kind::Download); // a no
+        ledger.offer(Kind::Download, "a", QJsonObject{}, 1);
+        QVERIFY(ledger.first(Kind::Download) != nullptr);
+        ledger.noteDownloading("nobody", QJsonObject{}); // no question of that run: nothing happens
+    }
+
+    void cancelWhileWaitingTakesEveryQuestionOfTheRun() {
+        QuestionLedger ledger;
+        QSignalSpy spy(&ledger, &QuestionLedger::changed);
+        ledger.offer(Kind::Remote, "a", QJsonArray{}, 1);
+        ledger.offer(Kind::Budget, "a", QJsonArray{}, 1);
+        ledger.offer(Kind::Remote, "b", QJsonArray{}, 1);
+        spy.clear();
+        ledger.finished("a");
+        QCOMPARE(spy.size(), 2); // remote and budget were both shown
+        QCOMPARE(ledger.first(Kind::Remote)->run, QString("b"));
+        QVERIFY(ledger.first(Kind::Budget) == nullptr);
+        ledger.finished("b");
+        QVERIFY(!ledger.any());
+    }
+};
+
+QTEST_GUILESS_MAIN(TestQuestionLedger)
+#include "test_question_ledger.moc"

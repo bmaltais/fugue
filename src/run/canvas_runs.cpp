@@ -192,86 +192,37 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     });
     connect(m_service, &RunService::event, this, &CanvasRuns::onEvent);
     connect(m_service, &RunService::checked, this, &CanvasRuns::onChecked);
+    using Kind = QuestionLedger::Kind;
     connect(m_service, &RunService::remoteConsentNeeded, this, [this](const QString &run, const QJsonArray &services, int revision) {
-        // The same run asked again: the question it is in changed what it says (a joined run sends more kinds of data), or the run
-        // thread refused a yes given to an older one.
-        for (auto &ask : m_remoteAsks)
-            if (ask.run == run) {
-                ask.services = services;
-                ask.revision = revision;
-                if (&ask == &m_remoteAsks.first())
-                    emit remoteQuestionChanged();
-                return;
-            }
-        // A question already answered at this revision or a newer one is settled on the run thread: a late copy of it (sent before
-        // the answer arrived there) must not come back as a question whose Yes and No do nothing. A refused yes is re-asked with a
-        // higher revision, so it still shows.
-        if (const auto it = m_answeredRevision.constFind(run); it != m_answeredRevision.constEnd() && revision <= it.value())
-            return;
-        m_remoteAsks.append({run, services, revision});
-        if (m_remoteAsks.size() == 1)
-            emit remoteQuestionChanged();
+        m_questions.offer(Kind::Remote, run, services, revision);
     });
     connect(m_service, &RunService::budgetQuestionNeeded, this, [this](const QString &run, const QJsonArray &services, int revision) {
-        // The same run asked again: the question it is in widened (a run joined and needs more), or the run thread refused a yes given to an
-        // older one.
-        for (auto &ask : m_budgetAsks)
-            if (ask.run == run) {
-                ask.services = services;
-                ask.revision = revision;
-                if (&ask == &m_budgetAsks.first())
-                    emit budgetQuestionChanged();
-                return;
-            }
-        // As for the consent's: a copy of a question already answered at this revision or a newer one is late, and its answer would do nothing.
-        if (const auto it = m_answeredBudget.constFind(run); it != m_answeredBudget.constEnd() && revision <= it.value())
-            return;
-        m_budgetAsks.append({run, services, revision});
-        if (m_budgetAsks.size() == 1)
-            emit budgetQuestionChanged();
+        m_questions.offer(Kind::Budget, run, services, revision);
     });
     connect(m_service, &RunService::hostDownloadsNeeded, this, [this](const QString &run, const QJsonObject &plan, int revision) {
-        for (auto &ask : m_downloadAsks)
-            if (ask.run == run) { // asked again: the lead run changed hands, or the list did
-                ask.plan = plan;
-                ask.revision = revision;
-                if (&ask == &m_downloadAsks.first())
-                    emit downloadQuestionChanged();
-                return;
-            }
-        m_downloadAsks.append({run, plan, revision, false, {}});
-        if (m_downloadAsks.size() == 1)
-            emit downloadQuestionChanged();
+        m_questions.offer(Kind::Download, run, plan, revision);
     });
     connect(m_service, &RunService::event, this, [this](const QString &run, const QJsonObject &event) {
-        const auto ask = std::find_if(m_downloadAsks.begin(), m_downloadAsks.end(), [&](const DownloadAsk &each) { return each.run == run; });
-        if (ask == m_downloadAsks.end())
-            return;
         const QString kind = event.value("event").toString();
-        if (kind == QLatin1String("run.downloading")) {
-            ask->downloading = true;
-            ask->progress = event;
-        } else if (kind != QLatin1String("run.done") && kind != QLatin1String("run.queued") && kind != QLatin1String("run.started")) {
-            return;
-        } else {
-            m_downloadAsks.erase(ask); // ended, or on its way: the question is over
-        }
-        emit downloadQuestionChanged();
+        if (kind == QLatin1String("run.downloading"))
+            m_questions.noteDownloading(run, event);
+        else if (kind == QLatin1String("run.queued") || kind == QLatin1String("run.started"))
+            m_questions.leftWaiting(run); // on its way: the download question is over
+        else if (kind == QLatin1String("run.done"))
+            m_questions.finished(run); // a run that ended without an answer (cancelled while it waited) takes its questions away
     });
-    // A run that ended without an answer (cancelled while it waited) takes its question away.
-    connect(m_service, &RunService::event, this, [this](const QString &run, const QJsonObject &event) {
-        if (event.value("event").toString() != QLatin1String("run.done"))
-            return;
-        m_answeredRevision.remove(run);
-        m_answeredBudget.remove(run);
-        const bool first = !m_remoteAsks.isEmpty() && m_remoteAsks.first().run == run;
-        m_remoteAsks.removeIf([&](const auto &ask) { return ask.run == run; });
-        if (first)
+    connect(&m_questions, &QuestionLedger::changed, this, [this](Kind kind) {
+        switch (kind) {
+        case Kind::Remote:
             emit remoteQuestionChanged();
-        const bool firstBudget = !m_budgetAsks.isEmpty() && m_budgetAsks.first().run == run;
-        m_budgetAsks.removeIf([&](const auto &ask) { return ask.run == run; });
-        if (firstBudget)
+            break;
+        case Kind::Budget:
             emit budgetQuestionChanged();
+            break;
+        case Kind::Download:
+            emit downloadQuestionChanged();
+            break;
+        }
     });
     for (const auto signal : {&CanvasRuns::remoteQuestionChanged, &CanvasRuns::budgetQuestionChanged, &CanvasRuns::downloadQuestionChanged})
         connect(this, signal, this, &CanvasRuns::askingChanged);
@@ -2679,42 +2630,42 @@ void CanvasRuns::noteRunsOn() {
 }
 
 QVariantMap CanvasRuns::remoteQuestion() const {
-    if (m_remoteAsks.isEmpty())
+    const auto *ask = m_questions.first(QuestionLedger::Kind::Remote);
+    if (!ask)
         return {};
-    return {{"run", m_remoteAsks.first().run}, {"services", m_remoteAsks.first().services.toVariantList()}};
+    return {{"run", ask->run}, {"services", ask->payload.toArray().toVariantList()}};
 }
 
 QVariantMap CanvasRuns::downloadQuestion() const {
-    if (m_downloadAsks.isEmpty())
+    const auto *ask = m_questions.first(QuestionLedger::Kind::Download);
+    if (!ask)
         return {};
-    const DownloadAsk &ask = m_downloadAsks.first();
-    QVariantMap question = ask.plan.toVariantMap();
-    question.insert("run", ask.run);
-    question.insert("downloading", ask.downloading);
-    if (ask.downloading)
+    QVariantMap question = ask->payload.toObject().toVariantMap();
+    question.insert("run", ask->run);
+    question.insert("downloading", ask->inProgress);
+    if (ask->inProgress)
         for (const QString key : {"index", "count", "stage", "model", "host", "received", "total"})
-            question.insert(QLatin1String("progress_") + key, ask.progress.value(key).toVariant());
+            question.insert(QLatin1String("progress_") + key, ask->progress.value(key).toVariant());
     return question;
 }
 
 void CanvasRuns::chooseDownloadVariant(int item, int variant) {
-    if (m_downloadAsks.isEmpty() || m_downloadAsks.first().downloading)
+    const auto *ask = m_questions.first(QuestionLedger::Kind::Download);
+    if (!ask || ask->inProgress)
         return;
-    m_service->chooseHostDownloadVariant(m_downloadAsks.first().run, item, variant);
+    m_service->chooseHostDownloadVariant(ask->run, item, variant);
 }
 
 void CanvasRuns::answerDownload(bool allow) {
-    if (m_downloadAsks.isEmpty())
+    const auto *ask = m_questions.first(QuestionLedger::Kind::Download);
+    if (!ask)
         return;
-    DownloadAsk &ask = m_downloadAsks.first();
-    if (allow && (ask.downloading || !ask.plan.value("downloadable").toBool()))
+    if (allow && (ask->inProgress || !ask->payload.toObject().value("downloadable").toBool()))
         return;
-    const QString run = ask.run;
-    const int revision = ask.revision;
-    if (!allow) {
-        m_downloadAsks.removeFirst(); // the run's own run.done comes from the run thread
-        emit downloadQuestionChanged();
-    }
+    const QString run = ask->run;
+    const int revision = ask->revision;
+    if (!allow)
+        m_questions.takeFirst(QuestionLedger::Kind::Download); // the run's own run.done comes from the run thread
     m_service->answerHostDownloads(run, allow, revision);
 }
 
@@ -2739,13 +2690,14 @@ QString budgetServiceWords(const BudgetFigure &figure) {
 } // namespace
 
 QVariantMap CanvasRuns::budgetQuestion() const {
-    if (m_budgetAsks.isEmpty())
+    const auto *first = m_questions.first(QuestionLedger::Kind::Budget);
+    if (!first)
         return {};
-    const BudgetAsk &ask = m_budgetAsks.first();
+    const auto &ask = *first;
     QVariantList services;
     bool over = false;
     int runs = 1; // a yes starts every run of the click, so the question is about as many as its widest figure counts
-    for (const QJsonValue &value : ask.services) {
+    for (const QJsonValue &value : ask.payload.toArray()) {
         const BudgetFigure figure = BudgetFigure::fromJson(value.toObject());
         over = over || figure.asksOver;
         runs = std::max(runs, figure.runs);
@@ -2758,20 +2710,16 @@ QVariantMap CanvasRuns::budgetQuestion() const {
 }
 
 void CanvasRuns::answerBudget(bool allow) {
-    if (m_budgetAsks.isEmpty())
+    const auto ask = m_questions.takeFirst(QuestionLedger::Kind::Budget);
+    if (ask.run.isEmpty())
         return;
-    const BudgetAsk ask = m_budgetAsks.takeFirst();
-    emit budgetQuestionChanged();
-    m_answeredBudget.insert(ask.run, ask.revision);
     m_service->answerBudget(ask.run, allow, ask.revision);
 }
 
 void CanvasRuns::answerRemote(bool allow) {
-    if (m_remoteAsks.isEmpty())
+    const auto ask = m_questions.takeFirst(QuestionLedger::Kind::Remote);
+    if (ask.run.isEmpty())
         return;
-    const RemoteAsk ask = m_remoteAsks.takeFirst();
-    m_answeredRevision.insert(ask.run, ask.revision);
-    emit remoteQuestionChanged();
     m_service->answerRemote(ask.run, allow, ask.revision);
 }
 
