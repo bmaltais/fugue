@@ -31,7 +31,7 @@ depends=(
   'ca-certificates' # the CA bundle `fetch` trusts; OpenSSL itself is linked into the binary (docs/helper.md, OpenSSL)
 )
 # image.reconstruct (the 3D View node): the binary opens libonnxruntime.so.1 at run time. The tarball's own CPU copy (lib/) is left out
-# here, so Arch's library (CUDA or CPU) is the one found; the binary takes ONNX Runtime 1.26 or newer (bin/package-helper).
+# here, so Arch's library (CUDA or CPU) is the one found; the binary built here takes the ONNX Runtime of its headers (Arch's) or newer.
 optdepends=('onnxruntime-cuda: the model nodes (Remove Background, Select, Depth, 3D View, Object to 3D...) run on this card')
 # The CUDA licence lets an application redistribute its libraries only unmodified: no stripping.
 options=('!debug' '!strip' '!lto')

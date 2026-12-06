@@ -117,9 +117,9 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
 - **Packaging** ([docs/helper.md](../docs/helper.md#onnx-runtime-the-3d-view)): the Arch package builds with `onnxruntime` in
   `makedepends_x86_64` (any variant: headers only) and lists `onnxruntime-cuda` and `onnxruntime-cpu` as `optdepends`; Arch Linux ARM
   has no onnxruntime, so the aarch64 package's helper has no reconstruct. `bin/package-helper` builds every tarball (x86_64 and aarch64)
-  against ONNX Runtime 1.26.0's headers from Microsoft's NuGet package (pinned, sha256) and puts that release's CPU library in `lib/`:
-  reconstruct works out of the box on the processor (50 to 90 s a photo on a 12-thread Ryzen 5 5600X with 1.26, against 2.6 s on a 3090). 1.26 is the oldest library any target
-  loads (the last CUDA 12 build on NuGet); a newer one (Arch's 1.29, pip's 1.32) loads too.
+  against ONNX Runtime 1.32.0's headers from Microsoft's NuGet package (pinned, sha256) and puts that release's CPU library in `lib/`:
+  reconstruct works out of the box on the processor (50 to 90 s a photo on a 12-thread Ryzen 5 5600X with 1.26, against 2.6 s on a 3090). A tarball's helper loads 1.32 or newer (the headers' C API version);
+  the Arch packages build against Arch's headers and load Arch's 1.29 or newer.
 
 ## Remove Background (`image.removebg`, BiRefNet)
 

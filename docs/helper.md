@@ -46,7 +46,7 @@ One folder, `fugue-helper-<backend>-x86_64-linux/`:
   `licenses/OpenSSL-LICENSE-Apache-2.0.txt` and `licenses/OpenSSL-copyright.txt`). See "OpenSSL" below.
 - CUDA only: `lib/libcudart.so.12`, `lib/libcublas.so.12`, `lib/libcublasLt.so.12` (CUDA 12.9.1, unmodified), and the NVIDIA licence
   with a note in `licenses/`. NCCL is not used (`-DGGML_CUDA_NCCL=OFF`: multi-GPU, and a library hosts lack).
-- `lib/libonnxruntime.so.1`: ONNX Runtime 1.26.0's CPU build, for the 3D View's `image.reconstruct` (MIT,
+- `lib/libonnxruntime.so.1`: ONNX Runtime 1.32.0's CPU build, for the 3D View's `image.reconstruct` (MIT,
   `licenses/onnxruntime-LICENSE.txt` and `onnxruntime-ThirdPartyNotices.txt`). See "ONNX Runtime" below.
 
 Not inside, on purpose: the CA certificates (the host's `ca-certificates`), `libcuda.so.1` and every other NVIDIA driver library (the host's driver provides them; the driver must be
@@ -136,22 +136,22 @@ portable tarballs' CPU library runs Remove Background Mask on an ssh host or a p
 |---|---|---|
 | Arch (`fugue`, `fugue-helper-cuda`), x86_64 | `depends_x86_64=('onnxruntime>=1.26')` (a hard dependency; any variant) | the user's `onnxruntime-cuda` (on the card) or `onnxruntime-cpu` (the card variant is an `optdepends`); nothing bundled, so the binary CUDA package drops the tarball's copy |
 | Arch, aarch64 | none: Arch Linux ARM has no onnxruntime | no reconstruct |
-| x86_64 tarballs (AppImage, other distributions) | 1.26.0 from NuGet | the CPU build in `lib/`, on the processor |
-| aarch64 CUDA tarball (DGX Spark) | 1.26.0 from NuGet | the aarch64 CPU build in `lib/`, on the processor |
+| x86_64 tarballs (AppImage, other distributions) | 1.32.0 from NuGet | the CPU build in `lib/`, on the processor |
+| aarch64 CUDA tarball (DGX Spark) | 1.32.0 from NuGet | the aarch64 CPU build in `lib/`, on the processor |
 
 - **Source.** `bin/package-helper` downloads Microsoft's NuGet package `Microsoft.ML.OnnxRuntime` (pinned version and sha256, about
-  130 MB, kept with the other tool downloads): its `build/native/include` headers and its `runtimes/linux-{x64,arm64}/native/libonnxruntime.so`,
+  184 MB, kept with the other tool downloads): its `build/native/include` headers and its `runtimes/linux-{x64,arm64}/native/libonnxruntime.so`,
   copied unmodified as `lib/libonnxruntime.so.1` (its soname). The release tarballs on github.com/microsoft/onnxruntime would be smaller, but
   that repository answered 404 on 2026-11-30; NuGet is Microsoft's own channel for the same builds.
-- **Version.** The headers set the oldest library the helper accepts (the C API version), so they are the oldest any target loads: 1.26.0,
-  the last release with a CUDA 12 build on NuGet (`Microsoft.ML.OnnxRuntime.Gpu.Linux`; 1.27 and later are CUDA 13, which the CUDA 12.9
-  image does not have). A newer library loads too: Arch's 1.29, pip's 1.32 through `FUGUE_ONNXRUNTIME`. Move the version in
-  `bin/package-helper`.
+- **Version.** The headers set the oldest library the helper accepts (the C API version), so a tarball's helper loads 1.32.0 or newer and refuses an older
+  library (Arch's 1.29 through `FUGUE_ONNXRUNTIME`: "older than this helper was built for"). 1.32 is the newest release, chosen because
+  1.26 failed to load GroundingDINO fp16 on the processor and ran LaMa at half 1.32's speed (2026-12, real-model checks). The Arch packages
+  build against Arch's own headers and keep taking its library. Move the version in `bin/package-helper`.
 - **Why the CPU build in the tarballs.** The GPU build adds about 370 MB unpacked (its CUDA provider alone is 344 MB) and needs cuDNN 9
   (about 1 GB more), which few hosts outside Arch have; a reconstruct is one run per photo (the node keeps the cloud), so the processor's
   minute is acceptable (1.26.0's CPU build on a 12-thread Ryzen 5 5600X: 50 to 90 s with other work running, 2026-11-30; 1.32's took
   24 to 57 s in the same runs). The CPU library adds about 7 MB to each tarball's download and 23 MB unpacked (aarch64: 6.6 MB and 20 MB); the CUDA tarball built
-  with it on 2026-11-30 was 627 MB. A user with a GPU build of ONNX Runtime (1.26 or
+  with it on 2026-11-30 was 627 MB. A user with a GPU build of ONNX Runtime (1.32 or
   newer, with cuDNN 9) points `FUGUE_ONNXRUNTIME` at its `libonnxruntime.so.1`; Device `auto` then runs on the card.
 - **cuDNN.** NVIDIA's cuDNN licence (Supplement) lets an application redistribute the runtime `.so` files, unmodified and incorporated in the
   application. Fugue ships none: the tarballs use the processor.
