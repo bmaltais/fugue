@@ -305,7 +305,9 @@ int main() {
                     return true;
                 },
                 "application/octet-stream");
-            expect(chunked && chunked->status == 411, "a chunk without a Content-Length is refused (411) before its body is read");
+            // The server refuses before reading the body and closes: a client that is still sending may see the 411 or a reset, and both are a refusal.
+            expect((chunked && chunked->status == 411) || !chunked, "a chunk without a Content-Length is refused (411, or a reset) before its body is read");
+            expect(helper.post("upload_status", {{"id", sha}}).second.value("received", 0) == 4096, "... and none of its bytes were taken");
         }
         expect(helper.store.acquire("../" + sha.substr(3)).empty() && helper.store.acquire("../../x").empty() && blobDigest("..%2f" + sha).empty(),
                "a job's {\"blob\"} that is not a sha256 names no file");
