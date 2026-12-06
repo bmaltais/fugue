@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/header.webp" alt="Fugue: a text-to-image graph builds up node by node and runs" width="1280"></p>
+
 # Fugue
 
 Fugue is a node-based app for AI workflows on Linux, in C++ and Qt Quick. You wire steps together (a prompt, a
