@@ -102,6 +102,79 @@ private slots:
         QCOMPARE(document.toJson().value("graph").toObject().value("run_on").toString(), written);
     }
 
+    // A computer with no GPU whose only engine is a host: Automatic is that host (the GPU probe is given, never asked).
+    void automaticIsTheLoneHostOnAComputerWithNoGpu() {
+        const auto host = [](const QString &name, const QString &type, const QString &address, bool enabled = true) {
+            ProviderInstance instance;
+            instance.name = name;
+            instance.type = type;
+            instance.address = address;
+            instance.enabled = enabled;
+            return instance;
+        };
+        const ProviderInstance ssh = host("gx10", "ssh", "ssh://gx10");
+        const ProviderInstance pod = host("pod", "runpod", ""); // no pod up: still where the work goes, and the run says to start it
+        const ProviderInstance server = host("This machine", "omarchy", "");
+        QCOMPARE(soleHostForNoGpu({server, ssh}, false), QString("gx10"));
+        QCOMPARE(soleHostForNoGpu({server, pod}, false), QString("pod"));
+        QCOMPARE(soleHostForNoGpu({server, ssh}, true), QString()); // a local GPU: Automatic is as it was
+        QCOMPARE(soleHostForNoGpu({server}, false), QString());
+        QCOMPARE(soleHostForNoGpu({ssh, pod}, false), QString()); // two hosts: the person chooses
+        QCOMPARE(soleHostForNoGpu({host("off", "ssh", "ssh://gx10", false), pod}, false), QString("pod")); // a disabled one is not a host
+        QCOMPARE(soleHostForNoGpu({host("blank", "ssh", "")}, false), QString()); // no destination yet
+        // Through the setting: auto and the empty default follow it; a choice the person made never does.
+        QCOMPARE(computerRunOn("auto", {ssh}, false).target, QString("gx10"));
+        QCOMPARE(computerRunOn("", {ssh}, false).target, QString("gx10"));
+        QCOMPARE(computerRunOn("auto", {ssh}, true).target, QString());
+        QCOMPARE(computerRunOn("local", {ssh}, false).target, QString("local"));
+        QCOMPARE(computerRunOn("pod", {ssh, pod}, false).target, QString("pod"));
+        QCOMPARE(computerRunOn("gone", {ssh}, false).missing, QString("gone"));
+    }
+    void anIntegratedGpuIsNotAGpuForAiNodesButABigUnifiedOneIs() {
+        GpuDevice device;
+        device.kind = GpuDevice::Kind::Discrete;
+        device.heapMb = 8 * 1024;
+        QVERIFY(gpuCountsAsUsable(device));
+        device.kind = GpuDevice::Kind::Unified;
+        device.heapMb = 2 * 1024; // a laptop's iGPU
+        QVERIFY(!gpuCountsAsUsable(device));
+        device.heapMb = 96 * 1024; // Strix Halo, GB10
+        QVERIFY(gpuCountsAsUsable(device));
+        device.kind = GpuDevice::Kind::Cpu;
+        QVERIFY(!gpuCountsAsUsable(device));
+    }
+    void theLocalGpuSettingReadsTheUsualWords() {
+        for (const char *no : {"0", "false", "No", "OFF", " off "})
+            QCOMPARE(parseLocalGpuSetting(no), std::optional<bool>(false));
+        for (const char *yes : {"1", "TRUE", "yes", "On"})
+            QCOMPARE(parseLocalGpuSetting(yes), std::optional<bool>(true));
+        QVERIFY(!parseLocalGpuSetting("").has_value());
+        QVERIFY(!parseLocalGpuSetting("maybe").has_value());
+    }
+    void readingOnlyTheMissingNameNeverAsksTheGpu() {
+        struct Restore {
+            ~Restore() { qputenv("FUGUE_LOCAL_GPU", "1"); }
+        } restore;
+        qputenv("FUGUE_LOCAL_GPU", "garbage"); // not a word: the probe would run for real if asked; `true` skips it
+        QCOMPARE(computerRunOn("gone", {}, true).missing, QString("gone"));
+        QCOMPARE(computerRunOn("auto", {}, true).target, QString());
+    }
+    void theWholeChainFollowsTheLoneHostWhenThisComputerHasNoGpu() {
+        struct Restore {
+            ~Restore() { qputenv("FUGUE_LOCAL_GPU", "1"); }
+        } restore; // the test environment says every machine has a GPU
+        qputenv("FUGUE_LOCAL_GPU", "0");
+        write(providersPath(), "{\"providers\": [{\"name\": \"box\", \"type\": \"ssh\", \"address\": \"ssh://box\"}]}");
+        QCOMPARE(computerRunOn().target, QString("box"));
+        QCOMPARE(effectiveRunOn({}, {}), QString("box"));
+        QCOMPARE(effectiveRunOn({}, "auto"), QString()); // a workflow that says Automatic is Automatic
+        setComputer("local");
+        QCOMPARE(effectiveRunOn({}, {}), QString("local"));
+        qputenv("FUGUE_LOCAL_GPU", "1");
+        QFile::remove(settingsPath());
+        QCOMPARE(effectiveRunOn({}, {}), QString());
+        write(providersPath(), "{\"providers\": [{\"name\": \"gx10\", \"type\": \"fugue-helper\", \"address\": \"http://gx10.invalid:8787\", \"key\": \"k\"}]}");
+    }
     void aSettingThatNamesNoProviderIsAutomaticAndSaysSo() {
         setComputer("gone");
         QCOMPARE(computerRunOn().target, QString());

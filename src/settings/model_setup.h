@@ -93,6 +93,8 @@ public:
     bool nothing() const;
     bool searchCapped() const { return m_capped && m_phase == QLatin1String("results"); }
     bool inProject() const;
+    // An enabled host (ssh, RunPod, remote helper) is set up: its models are the ones that count, so nothing is offered here by itself.
+    bool hasHostInstance() const;
     QVariantList locations() const;
     bool canSearch() const;
     QVariantList rows() const;

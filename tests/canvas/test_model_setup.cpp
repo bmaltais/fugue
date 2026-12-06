@@ -20,6 +20,7 @@
 #include "engine/model_shape.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
+#include "engine/providers.h"
 #include "engine/project.h"
 #include "engine/registry.h"
 #include "engine/settings.h"
@@ -198,6 +199,33 @@ private slots:
         QVERIFY(!setup.shouldOffer());
         QFile::remove(dataDir() + "/models/checkpoints/own.safetensors");
         QVERIFY(setup.shouldOffer());
+    }
+    // A computer whose engine is a host has no local models by design: nothing is offered by itself (the sheet still opens when asked).
+    void itDoesNotOpenByItselfWhenAHostIsSetUp() {
+        SettingsModel settings;
+        settings.attach(nullptr, nullptr, &m_registry);
+        ModelSetup &setup = *settings.modelSetup();
+        const QString providers = providersPath();
+        QDir().mkpath(QFileInfo(providers).absolutePath());
+        const auto writeProviders = [&](const QByteArray &json) {
+            QFile file(providers);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(json);
+        };
+        writeProviders("{\"providers\": [{\"name\": \"gx10\", \"type\": \"ssh\", \"address\": \"ssh://gx10\", \"enabled\": false}]}");
+        qputenv("FUGUE_LOCAL_GPU", "0"); // no GPU here
+        QVERIFY(setup.shouldOffer()); // a disabled host does not count
+        writeProviders("{\"providers\": [{\"name\": \"gx10\", \"type\": \"ssh\", \"address\": \"ssh://gx10\"}]}");
+        QVERIFY(!setup.shouldOffer());
+        QVERIFY(!setup.maybeOffer());
+        qputenv("FUGUE_LOCAL_GPU", "1"); // a GPU here: its local folder search is still wanted
+        QVERIFY(setup.shouldOffer());
+        qputenv("FUGUE_LOCAL_GPU", "0");
+        setup.show(false);
+        QVERIFY(setup.isOpen()); // asked for, it opens
+        setup.skip();
+        qputenv("FUGUE_LOCAL_GPU", "1");
+        QFile::remove(providers);
     }
     void itNeverOpensByItselfInAProject() {
         ProjectManifest manifest;

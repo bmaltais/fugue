@@ -14,6 +14,7 @@
 #include "engine/compiler.h"
 #include "engine/helper_provider.h"
 #include "engine/file_hashes.h"
+#include "engine/gpu_memory.h"
 #include "engine/model_catalog.h"
 #include "engine/model_family.h"
 #include "engine/model_library.h"
@@ -648,36 +649,96 @@ bool placedElsewhere(const CompiledGraph &graph, const QList<ProviderInstance> &
     return false;
 }
 
-ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances) {
-    if (setting.isEmpty() || setting == QLatin1String("auto"))
+bool isHostInstance(const ProviderInstance &instance) {
+    return instance.enabled && (isPairedHelper(instance) || instance.type == QLatin1String("runpod"));
+}
+
+QString soleHostForNoGpu(const QList<ProviderInstance> &instances, bool localHasGpu) {
+    if (localHasGpu)
         return {};
+    QString found;
+    for (const ProviderInstance &instance : instances) {
+        // A RunPod instance counts with no pod up: the work goes there and the run says to start it (a run never does).
+        if (!isHostInstance(instance))
+            continue;
+        if (!found.isEmpty())
+            return {};
+        found = instance.name;
+    }
+    return found;
+}
+
+bool gpuCountsAsUsable(const GpuDevice &device) {
+    // An integrated or virtual GPU (a laptop's) is too small for AI nodes; a unified-memory machine with a big heap (Strix Halo, GB10) is not.
+    return device.kind == GpuDevice::Kind::Discrete || (device.kind == GpuDevice::Kind::Unified && device.heapMb >= 16 * 1024);
+}
+
+std::optional<bool> parseLocalGpuSetting(const QByteArray &text) {
+    const QByteArray said = text.trimmed().toLower();
+    if (said == "0" || said == "false" || said == "no" || said == "off")
+        return false;
+    if (said == "1" || said == "true" || said == "yes" || said == "on")
+        return true;
+    return std::nullopt;
+}
+
+bool localHasUsableGpu() {
+    if (const std::optional<bool> said = parseLocalGpuSetting(qgetenv("FUGUE_LOCAL_GPU")))
+        return *said;
+    // Asked on first need (a lone host and Automatic), never at start-up, and kept.
+    static const bool has = [] {
+        if (hasNvidiaGpu())
+            return true;
+        const std::optional<GpuDevice> device = GpuMemoryProbe().device();
+        return device && gpuCountsAsUsable(*device);
+    }();
+    return has;
+}
+
+ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances, std::optional<bool> localHasGpu) {
+    if (setting.isEmpty() || setting == QLatin1String("auto")) {
+        // The probe is asked only when there is exactly one host to prefer: most computers never wait for it.
+        if (std::count_if(instances.cbegin(), instances.cend(), isHostInstance) != 1)
+            return {};
+        return {soleHostForNoGpu(instances, localHasGpu.value_or(localHasUsableGpu())), {}};
+    }
     if (setting == QLatin1String("local")
         || std::any_of(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == setting; }))
         return {setting, {}};
     return {{}, setting};
 }
 
-ComputerRunOn computerRunOn() {
-    const QString setting = currentSettings().runOn;
-    if (setting.isEmpty() || setting == QLatin1String("auto"))
-        return {};
-    if (setting == QLatin1String("local"))
-        return {setting, {}};
-    // The names alone: loading the instances also reads the pods' state and the keys, and the window asks this while it paints.
-    QStringList names;
+QList<ProviderInstance> configuredInstancesQuick(bool *unreadable) {
+    if (unreadable)
+        *unreadable = false;
+    QList<ProviderInstance> instances;
     const Result<QJsonObject> file = readJsonObject(providersPath());
     if (file.ok()) {
-        for (const QJsonValue &entry : file->value(QStringLiteral("providers")).toArray())
-            names << entry.toObject().value(QStringLiteral("name")).toString();
+        if (const Result<QList<ProviderInstance>> parsed = parseProviderInstances(*file); parsed.ok()) {
+            instances = *parsed;
+        } else {
+            for (const QJsonValue &entry : file->value(QStringLiteral("providers")).toArray()) // a bad entry: the names still count
+                instances.append(ProviderInstance{entry.toObject().value(QStringLiteral("name")).toString(), {}, {}, {}, false, {}});
+        }
     } else if (QFileInfo::exists(providersPath())) {
-        return {setting, {}};
+        if (unreadable)
+            *unreadable = true;
     } else {
-        for (const ProviderInstance &instance : defaultProviderInstances())
-            names << instance.name;
+        instances = defaultProviderInstances();
     }
-    if (names.contains(setting))
+    return instances;
+}
+
+ComputerRunOn computerRunOn(std::optional<bool> localHasGpu) {
+    const QString setting = currentSettings().runOn;
+    if (setting == QLatin1String("local"))
         return {setting, {}};
-    return {{}, setting};
+    bool unreadable = false;
+    const QList<ProviderInstance> instances = configuredInstancesQuick(&unreadable);
+    // Cannot be read now: the run says why. A name is not told missing, and nothing is preferred.
+    if (unreadable)
+        return setting.isEmpty() || setting == QLatin1String("auto") ? ComputerRunOn{} : ComputerRunOn{setting, {}};
+    return computerRunOn(setting, instances, localHasGpu);
 }
 
 QString effectiveRunOn(const QString &asked, const QString &workflow) {

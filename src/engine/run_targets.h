@@ -18,6 +18,7 @@
 #include "engine/error.h"
 #include "engine/host_models.h"
 #include "engine/model_library.h"
+#include "engine/gpu_memory.h"
 #include "engine/providers.h"
 #include "engine/scheduler.h"
 #include "../../helper/src/stage_reads.h"
@@ -89,10 +90,29 @@ bool applyRunOn(Requirement &requirement, const QString &runOn, const QList<Cand
 using MakeProvider = std::function<Result<std::shared_ptr<Provider>>(const ProviderInstance &)>;
 void describeCandidates(const QList<ProviderInstance> &instances, std::function<void(QList<Candidate>)> done, const MakeProvider &make = {});
 
-// This computer's "Run AI nodes on" (settings.json's run_on, #941; ComputerRunOn, compiler.h) as it can be used now.
-ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances);
+// An enabled instance on another computer: an ssh host, a remote helper, or a RunPod instance (with its pod up or not).
+bool isHostInstance(const ProviderInstance &instance);
+// providers.json's entries as they are written, read without the pods' state and the keys (cheap enough to ask while the window paints);
+// the defaults when there is no file. `unreadable` is set when the file is there and cannot be read (the instances are then empty).
+QList<ProviderInstance> configuredInstancesQuick(bool *unreadable = nullptr);
+
+// The one place AI nodes go on a computer that has no usable GPU: the only enabled host (an ssh host, a RunPod instance, a remote helper)
+// among `instances`, so that "Run AI nodes on: Automatic" works there as it does with a local card. Empty when this computer has a GPU, or
+// there is no host or more than one (then Automatic stays as it was and the person chooses).
+QString soleHostForNoGpu(const QList<ProviderInstance> &instances, bool localHasGpu);
+// Whether this computer has a GPU Fugue can use: NVIDIA, or a Vulkan device that is not a CPU. Found once and kept (it may take seconds on
+// first use). FUGUE_LOCAL_GPU (0/1, false/true, no/yes, off/on) says it without asking (tests).
+bool localHasUsableGpu();
+// Whether a Vulkan device is a GPU for AI nodes: a discrete card, or unified memory with a heap of 16 GB or more (not an integrated or virtual one).
+bool gpuCountsAsUsable(const GpuDevice &device);
+// FUGUE_LOCAL_GPU's text: 0/false/no/off is none, 1/true/yes/on is present (any case); anything else: unset.
+std::optional<bool> parseLocalGpuSetting(const QByteArray &text);
+
+// This computer's "Run AI nodes on" (settings.json's run_on, #941; ComputerRunOn, compiler.h) as it can be used now. "auto" (the default)
+// is soleHostForNoGpu(instances, localHasGpu) on a computer with no GPU; a choice the person made ("local" or a name) is never replaced.
+ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances, std::optional<bool> localHasGpu = std::nullopt);
 // Over settings.json and providers.json as they are now. A providers.json that cannot be read calls nothing missing: the run says why.
-ComputerRunOn computerRunOn();
+ComputerRunOn computerRunOn(std::optional<bool> localHasGpu = std::nullopt);
 
 // The Run on that applies, the one place the order is decided: `asked` (`--on`), else the workflow's graph.run_on, else this computer's
 // setting, else Automatic. "auto" at either of the first two is Automatic itself, not "ask the next". Empty: Automatic. What is saved and

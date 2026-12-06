@@ -55,7 +55,7 @@ Reply settingsList(const Command &, Context &) {
         warning.severity = Error::Severity::Warning;
         reply.errors << warning;
     }
-    if (const QString missing = computerRunOn().missing; !missing.isEmpty())
+    if (const QString missing = computerRunOn(true).missing; !missing.isEmpty())
         reply.errors << missingRunOnDefault(missing);
     return reply;
 }

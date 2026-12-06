@@ -257,7 +257,7 @@ private slots:
         QStringList values;
         for (const QVariant &entry : menu->property("entries").toList())
             values << entry.toMap().value("value").toString();
-        QCOMPARE(values, (QStringList{"auto", "local", "gx10", "RunPod"}));
+        QCOMPARE(values, (QStringList{"auto", "local", "gx10", "RunPod", "", "start:RunPod"}));
         QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, 2));
         QTRY_COMPARE(r.app.model.document().graph.runOn, QStringLiteral("gx10"));
         // The text node and the pinned ones count: the chip says how many nodes are not on the default.
@@ -399,7 +399,7 @@ private slots:
         for (const QVariant &entry : menu->property("entries").toList())
             values << entry.toMap().value("value").toString();
         // Pinned to the helper: the menu ends with "Make Fugue helper the workflow default" after a hairline.
-        QCOMPARE(values, (QStringList{"auto", "Fugue helper", "gx10", "RunPod", "", "default:Fugue helper"}));
+        QCOMPARE(values, (QStringList{"auto", "Fugue helper", "gx10", "RunPod", "", "start:RunPod", "", "default:Fugue helper"}));
         QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, 2));
         QTRY_COMPARE(r.pinOf("res"), QStringLiteral("gx10"));
         r.app.model.undo();

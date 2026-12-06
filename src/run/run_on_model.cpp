@@ -203,6 +203,28 @@ QString RunOnModel::workflowState() const {
     return QStringLiteral("not_answering"); // a name providers.json no longer has
 }
 
+bool RunOnModel::askedToStartPod(const QString &value) {
+    static const QString prefix = QStringLiteral("start:");
+    if (!value.startsWith(prefix))
+        return false;
+    emit startPodRequested(value.mid(prefix.size()));
+    return true;
+}
+
+// "Start pod: X" for each RunPod instance with no pod up (spec 8.12): a run never starts one, so the place that says "not running" offers
+// the action. It opens the instance's Start (Settings > Providers), whose question shows the GPU and the price before anything is spent.
+QVariantList RunOnModel::podStartEntries(const QStringList &only) const {
+    QVariantList entries;
+    for (const Candidate &candidate : candidates())
+        if ((only.isEmpty() || only.contains(candidate.instance.name)) && candidate.instance.enabled && candidate.instance.type == QLatin1String("runpod") && stateOf(candidate) == QLatin1String("not_running")) {
+            if (entries.isEmpty())
+                entries.append(QVariantMap{{"separator", true}, {"enabled", false}});
+            entries.append(QVariantMap{{"text", tr("Start pod: %1\u2026").arg(candidate.instance.name)},
+                                       {"value", QStringLiteral("start:") + candidate.instance.name}});
+        }
+    return entries;
+}
+
 QVariantList RunOnModel::workflowEntries() const {
     QVariantList entries;
     const QList<Candidate> all = candidates();
@@ -226,10 +248,13 @@ QVariantList RunOnModel::workflowEntries() const {
         }
         entries.append(entry);
     }
+    entries += podStartEntries();
     return entries;
 }
 
 void RunOnModel::setWorkflow(const QString &target) {
+    if (askedToStartPod(target))
+        return;
     const QString wanted = target == QLatin1String("auto") ? QString() : target;
     Document whole = m_canvas->document();
     if (whole.graph.runOn == wanted)
@@ -240,6 +265,8 @@ void RunOnModel::setWorkflow(const QString &target) {
 }
 
 void RunOnModel::makeDefault(const QStringList &nodes, const QString &target) {
+    if (askedToStartPod(target))
+        return;
     const QString wanted = target == QLatin1String("auto") ? QString() : target;
     Document whole = m_canvas->document();
     bool changed = whole.graph.runOn != wanted;
@@ -272,6 +299,7 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
     };
     entries.append(QVariantMap{{"text", tr("Workflow default (%1)").arg(targetText(choice()))}, {"value", QStringLiteral("auto")},
                                {"checked", pinnedAll(QString())}});
+    QStringList pods; // the RunPod instances that could run these nodes, for their Start
     for (const Candidate &candidate : candidates()) {
         int can = 0;
         for (const QString &id : placeable)
@@ -289,7 +317,11 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
         if (!local)
             entry.insert("placeHost", candidate.instance.name);
         entries.append(entry);
+        if (candidate.instance.type == QLatin1String("runpod"))
+            pods << candidate.instance.name;
     }
+    if (!pods.isEmpty())
+        entries += podStartEntries(pods);
     // Houdini's "Set As Default Scheduler": when the nodes are all pinned to one target other than the default, offer to make it the default.
     if (!m_canvas->inGroup() && !placeable.isEmpty()) {
         const QString first = level.graph.nodes.value(placeable.first()).provider;
@@ -305,6 +337,8 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
 }
 
 QVariantMap RunOnModel::pinNodes(const QStringList &nodes, const QString &target) {
+    if (askedToStartPod(target))
+        return QVariantMap{{"pinned", 0}, {"refused", 0}, {"text", QString()}};
     const QString wanted = target == QLatin1String("auto") ? QString() : target;
     Document level = m_canvas->scopeDocument();
     const Document before = level;

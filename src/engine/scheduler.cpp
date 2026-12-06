@@ -1133,7 +1133,7 @@ private:
             if (!selection && runOnStage && runOn != QLatin1String("local") && selection.errors().first().code == QLatin1String("provider_unreachable")) {
                 Errors refused = selection.errors();
                 if (!refused.first().message.contains(QLatin1String("no pod running")))
-                    refused.first().message = (n.node->runOnByDefault ? QStringLiteral("%1 is not answering, and this computer runs AI nodes there (Run AI nodes on). %2")
+                    refused.first().message = (n.node->runOnByDefault ? QStringLiteral("%1 is not answering, and this computer runs AI nodes there (Run AI nodes on: it is the only host and this computer has no GPU, or you chose it). To run here instead, set Run AI nodes on to This computer. %2")
                                                                       : QStringLiteral("%1 is not answering, and this workflow runs on it. %2"))
                                                   .arg(runOn, refused.first().message);
                 selection = Result<Selection>(refused);

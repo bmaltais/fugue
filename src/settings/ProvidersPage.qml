@@ -628,6 +628,20 @@ ColumnLayout {
                         onTapped: if (!dimmed) page.model.testProvider(row.modelData.name)
                     }
                 }
+                // After a Test that answered: one click makes this host the place AI nodes run (Settings > General > Run AI nodes on).
+                KitRow {
+                    look: page.look
+                    visible: row.ssh && row.test !== null && row.test.state === "ok" && page.model.runOn !== row.modelData.name
+                    label: qsTr("AI nodes")
+                    hint: qsTr("Run the AI nodes of every workflow left on Automatic here")
+                    KitChip {
+                        objectName: "providerUseForAi-" + row.index
+                        look: page.look
+                        text: qsTr("Use %1 for AI nodes").arg(row.modelData.name)
+                        tip: qsTr("Sets Run AI nodes on to this host; a workflow's own choice and a node's own setting still win")
+                        onTapped: page.edit(() => page.model.set("run_on", row.modelData.name))
+                    }
+                }
                 KitRow {
                     look: page.look
                     visible: row.ssh && row.test !== null && row.test.state === "error" && row.test.hint !== ""

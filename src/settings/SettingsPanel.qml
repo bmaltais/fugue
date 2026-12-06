@@ -443,7 +443,7 @@ FocusScope {
                         origin: panel.model.origins["run_on"] ?? ""
                         onUseDefaultRequested: panel.apply(panel.model.useDefault("run_on"))
                         note: (panel.model.runOnMissing !== "" ? qsTr("\u201c%1\u201d is not set up here: Automatic is used.").arg(panel.model.runOnMissing) + " " : "")
-                              + qsTr("Where AI nodes run on this computer, for every workflow left on Automatic. A workflow's own choice and a node's own setting still win. It is never saved into a workflow.")
+                              + qsTr("Where AI nodes run on this computer, for every workflow left on Automatic. On a computer with no GPU and one host (ssh or RunPod), Automatic means that host. A workflow's own choice and a node's own setting still win. It is never saved into a workflow.")
                         Choices {
                             Layout.fillWidth: true
                             name: "runAiOn"

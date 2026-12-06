@@ -97,10 +97,32 @@ private slots:
     void theWorkflowListsAutomaticThisComputerHostsAndPodsOnlyWithTheirState() {
         build();
         const QVariantList entries = m_runOn->workflowEntries();
-        QCOMPARE(values(entries), (QStringList{"auto", "local", "gx10", "Pod"}));
+        QCOMPARE(values(entries), (QStringList{"auto", "local", "gx10", "Pod", "", "start:Pod"})); // a pod with none up offers its Start
         QCOMPARE(entries.at(2).toMap().value("detail").toString(), QStringLiteral("ready"));
         QCOMPARE(entries.at(3).toMap().value("detail").toString(), QStringLiteral("not running")); // a pod that is not up is never asked
         QVERIFY(entries.at(3).toMap().value("dim").toBool());
+    }
+
+    // A pod that is not running says so with an action (spec 8.12): the pick starts nothing and places nothing; the window opens its Start,
+    // which asks with the price first.
+    void aPodThatIsNotRunningOffersItsStartAndPlacesNothing() {
+        build();
+        QSignalSpy asked(m_runOn.get(), &RunOnModel::startPodRequested);
+        QCOMPARE(m_runOn->workflowEntries().last().toMap().value("text").toString(), QStringLiteral("Start pod: Pod\u2026"));
+        m_runOn->setWorkflow("start:Pod");
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(asked.takeFirst().at(0).toString(), QStringLiteral("Pod"));
+        QCOMPARE(m_canvas->document().graph.runOn, QString());
+        m_runOn->pinNodes({"res"}, "start:Pod");
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(pinOf("res"), QString());
+        m_runOn->makeDefault({"res"}, "start:Pod");
+        QCOMPARE(asked.count(), 2);
+        QCOMPARE(m_canvas->document().graph.runOn, QString());
+        m_instances.removeLast(); // no RunPod instance: no row
+        m_runOn->refresh(true);
+        QTRY_VERIFY(!m_runOn->asking());
+        QVERIFY(!values(m_runOn->workflowEntries()).contains("start:Pod"));
     }
 
     void aWorkflowChoiceIsOneUndoStepAndFollowsUndoAndRedo() {
@@ -123,8 +145,8 @@ private slots:
 
     void aTextNodeMenuListsOnlyTheServerNotTheHelperOrThePod() {
         build();
-        QCOMPARE(values(m_runOn->nodeEntries({"enh"})), (QStringList{"auto", "Spark"}));
-        QCOMPARE(values(m_runOn->nodeEntries({"res"})), (QStringList{"auto", "Fugue helper", "gx10", "Pod"}));
+        QCOMPARE(values(m_runOn->nodeEntries({"enh"})), (QStringList{"auto", "Spark"})); // the pod cannot run it: no Start row either
+        QCOMPARE(values(m_runOn->nodeEntries({"res"})), (QStringList{"auto", "Fugue helper", "gx10", "Pod", "", "start:Pod"}));
     }
 
     // A model pick's pin carries a marker that later writes follow; pinning to the same host makes it the person's own, which is a change to commit.

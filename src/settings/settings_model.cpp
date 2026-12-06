@@ -315,7 +315,8 @@ QVariantList SettingsModel::runOnPlaces() const {
 }
 
 QString SettingsModel::runOnMissing() const {
-    return m_providersProblem.isEmpty() ? computerRunOn(runOn(), m_instances).missing : QString();
+    // `true` for the GPU: only the name is read here, so Automatic is not resolved and no probe runs.
+    return m_providersProblem.isEmpty() ? computerRunOn(runOn(), m_instances, true).missing : QString();
 }
 
 // providers.json as it is now, or (without one) the defaults it stands for, which follow

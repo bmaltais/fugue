@@ -187,6 +187,17 @@ Popup {
                         font.pixelSize: sheet.look.labelSize
                         text: qsTr("Fugue does not look in a place you switch off.")
                     }
+                    Text {
+                        textFormat: Text.PlainText
+                        objectName: "modelSetupElsewhere"
+                        visible: sheet.consent
+                        width: parent.width
+                        topPadding: 2 * sheet.u
+                        wrapMode: Text.Wrap
+                        color: sheet.look.label
+                        font.pixelSize: sheet.look.labelSize
+                        text: qsTr("I run on another machine: choose Skip, then add the ssh host or RunPod in Settings > Providers. Its own models are used there.")
+                    }
 
                     // --- 2. the results ---
                     KitSection {

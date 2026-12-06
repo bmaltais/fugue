@@ -18,6 +18,7 @@
 #include "engine/place_policy.h"
 #include "engine/project.h"
 #include "engine/registry.h"
+#include "engine/run_targets.h"
 #include "engine/settings.h"
 #include "settings/settings_model.h"
 #include "workflow/readiness_sheet.h"
@@ -132,10 +133,19 @@ bool ModelSetup::inProject() const {
     return !fugueHome().isEmpty() && QFileInfo::exists(projectManifestPath(fugueHome()));
 }
 
+bool ModelSetup::hasHostInstance() const {
+    const QList<ProviderInstance> instances = configuredInstancesQuick();
+    return std::any_of(instances.cbegin(), instances.cend(), isHostInstance);
+}
+
 bool ModelSetup::shouldOffer() const {
     if (inProject() || !m_settings->modelsSetup().isEmpty())
         return false;
     if (!currentSettings().modelPaths.isEmpty())
+        return false;
+    // A computer with no GPU whose engine is a host (ssh, RunPod) has no local models by design: the host has them (Settings > Providers).
+    // With a GPU here the local folder search is still wanted.
+    if (hasHostInstance() && !localHasUsableGpu())
         return false;
     const QString own = finderResolve(dataDir() + QStringLiteral("/models"), env()); // empty: it leads into a network mount: not looked at
     return own.isEmpty() || !hasModelFile(own);
