@@ -36,6 +36,9 @@ class ViewOrbit : public QObject {
     Q_PROPERTY(bool dragging READ dragging NOTIFY draggingChanged)
     // True while the last change was a step (a key, a wheel notch, a view): the item eases toward it.
     Q_PROPERTY(bool stepped READ stepped NOTIFY cameraChanged)
+    // The camera's yaw and pitch in degrees (what the Yaw and Pitch fields read; a binding on them follows every change).
+    Q_PROPERTY(qreal yaw READ yaw NOTIFY cameraChanged)
+    Q_PROPERTY(qreal pitch READ pitch NOTIFY cameraChanged)
 
 public:
     explicit ViewOrbit(QObject *parent = nullptr);
@@ -58,6 +61,8 @@ public:
     void setFrameWidth(qreal width);
     bool dragging() const { return m_mode != Mode::None; }
     bool stepped() const { return m_stepped; }
+    qreal yaw() const { return m_camera.azimuth; }
+    qreal pitch() const { return m_camera.elevation; }
 
     // A press of `button` (Qt::MouseButton) with `modifiers` (Qt::KeyboardModifiers) at (x, y); false when it
     // starts nothing (the caller lets it through).
