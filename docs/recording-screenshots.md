@@ -6,12 +6,21 @@ names a folder, so CI runs them as skips. Nothing in them reads your files: the 
 settings and templates folder are the test's own, and the templates are the bundled ones
 (`git submodule update --init` first).
 
+One command re-makes all of them (the table's tests and the header; not `inpaint-result.png` or the tour clips):
+
 ```sh
-bin/build test_readme_shots test_canvas_run
+scripts/make-docs-images.sh              # builds the test targets, writes a scratch folder (printed) and a file / size / WxH table
+scripts/make-docs-images.sh --install    # the same, into docs/images/
+```
+
+It runs each test from `build/` (they find `templates/` there) with `FUGUE_SHOT_DIR`, `QT_QPA_PLATFORM=offscreen` and a scratch
+home. About a minute once built. Read the PNGs before `--install`; the Templates window's count may differ in a sandbox.
+By hand, one test at a time:
+
+```sh
+bin/build test_readme_shots test_canvas_run test_canvas_mask_node
 export FUGUE_SHOT_DIR=$PWD/docs/images QT_QPA_PLATFORM=offscreen
-(cd build && ./test_readme_shots)  # the ones below
-build/test_canvas_mask_node saveTheEditorOnTheTemplatesPicture   # mask-editor.png
-build/test_canvas_run savesFinishedWorkflowsWhenAsked     # results.png, results-light.png
+(cd build && ./test_readme_shots hero)  # the ones in the table below, from build/
 ```
 
 | File | Test |
