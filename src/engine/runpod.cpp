@@ -311,7 +311,8 @@ RunPodSettings RunPodSettings::fromInstance(const ProviderInstance &instance) {
     RunPodSettings settings;
     const QJsonObject &o = instance.settings;
     settings.image = o.value("image").toString().trimmed();
-    if (settings.image.isEmpty())
+    // The Fugue helper image is no longer used (a pod starts from the base image and the helper is installed over ssh): a stored one reads as unset.
+    if (settings.image.isEmpty() || settings.image.startsWith(QLatin1String("ghcr.io/bmaltais/fugue-helper")))
         settings.image = defaultImage();
     settings.gpus = listOf(o.value("gpus"));
     const QString cloud = o.value("cloud").toString().trimmed().toUpper();
@@ -449,7 +450,31 @@ SshHost runPodSshHostOf(const QString &instanceName, const RunPodState &state, c
     return host;
 }
 
-QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &) { return instances; }
+std::optional<SshHost> runPodSshHost(const ProviderInstance &instance, const QString &statePath, const QString &keysRoot) {
+    const RunPodState state = loadRunPodState(instance.name, statePath);
+    if (runPodAddress(state).isEmpty())
+        return std::nullopt;
+    const SshHost host = runPodSshHostOf(instance.name, state, keysRoot);
+    if (host.destination.isEmpty() || !QFileInfo::exists(host.identityFile))
+        return std::nullopt;
+    return host;
+}
+
+QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &statePath, const QString &keysRoot) {
+    for (ProviderInstance &instance : instances)
+        if (instance.type == QLatin1String("runpod")) {
+            instance.key.clear(); // no bearer key: each session makes its own
+            instance.address.clear();
+            if (runPodSshHost(instance, statePath, keysRoot))
+                instance.address = runPodAddress(loadRunPodState(instance.name, statePath));
+        }
+    return instances;
+}
+
+bool runPodIsLegacy(const QString &instanceName, const QString &statePath) {
+    const RunPodState state = loadRunPodState(instanceName, statePath);
+    return state.active() && state.transport != QLatin1String("ssh");
+}
 
 // --- the manager ---------------------------------------------------------------------
 
@@ -1459,6 +1484,73 @@ void RunPod::refresh(Done done) {
                 return true;
             });
         done(Result<QJsonObject>(this->status()));
+    });
+}
+
+void RunPod::updateHelper(const std::function<bool()> &busy) {
+    const RunPodState s = state();
+    if (m_busy || m_updating || !busy || s.state != QLatin1String("ready") || s.transport != QLatin1String("ssh") || m_helperChecked.contains(s.podId) || busy())
+        return;
+    const SshHost target = runPodSshHostOf(m_instance.name, s, m_options.keysRoot, false);
+    if (target.destination.isEmpty() || !QFileInfo::exists(target.identityFile))
+        return;
+    m_helperChecked.insert(s.podId);
+    m_updating = true;
+    touch(); // the idle stop never ends the pod under its own update
+    const auto cancel = m_cancel;
+    const std::function<bool()> cancelled = [cancel] { return cancel->load(); };
+    const Options options = m_options;
+    const QString name = m_instance.name;
+    const QString podId = s.podId;
+    startWorker([=, this] {
+        QString note, build;
+        bool ok = false, updated = false;
+        [&] {
+            const auto ask = [&] { return options.describe ? options.describe(target) : describeOnPod(this, name, target, cancelled); };
+            const Result<Description> described = ask(); // restarts the session: what answers is the helper on the pod now
+            if (!described)
+                return;
+            if (updatedBuildProblems(name, described.value(), thisFugueEnginePins()).isEmpty()) {
+                build = described.value().helperVersion;
+                ok = true;
+                return;
+            }
+            const Result<SignedRelease> source = options.helperSource ? options.helperSource()
+                                                                      : fetchHelperUpdateSource(thisFugueReleaseTag(), thisFugueEnginePins(), releasePublicKeyPem(), cancelled);
+            if (!source) {
+                note = QStringLiteral("The pod's helper is another build than this Fugue's, and no prebuilt helper of this build exists yet.");
+                return;
+            }
+            const std::unique_ptr<RemoteShell> shell = options.shell ? options.shell(target, cancelled) : std::make_unique<SshShell>(target, cancelled);
+            PairCallbacks callbacks;
+            callbacks.cancelled = cancelled;
+            const auto verify = [&](const ProviderInstance &) -> Result<Description> {
+                const Result<Description> again = ask();
+                if (again)
+                    build = again.value().helperVersion;
+                return again;
+            };
+            const PairOptions plan = podInstallOptions(s, source.value());
+            const PairOutcome outcome = options.install ? options.install(podId, plan, *shell, verify, callbacks) : runPodInstall(podId, plan, *shell, verify, thisFugueEnginePins(), callbacks);
+            ok = updated = outcome.ok;
+            if (!ok)
+                note = QStringLiteral("Updating the pod's helper failed: %1").arg(outcome.errors.isEmpty() ? QStringLiteral("it did not answer as this build") : outcome.errors.first().message);
+        }();
+        QMetaObject::invokeMethod(this, [=, this] {
+            m_updating = false;
+            if (!note.isEmpty())
+                emit progress(note);
+            if (ok && !build.isEmpty() && build != state().helperBuild) {
+                update([&](RunPodState &st) {
+                    if (st.podId != podId)
+                        return false;
+                    st.helperBuild = build;
+                    return true;
+                });
+            }
+            if (updated)
+                emit progress(QStringLiteral("The pod's helper was updated to %1.").arg(build));
+        }, Qt::QueuedConnection);
     });
 }
 

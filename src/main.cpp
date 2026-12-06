@@ -201,8 +201,11 @@ int main(int argc, char *argv[]) {
     // has been read, and again whenever it changes.
     appSettings.hostUpdates()->setBusy([&runQueue] { return runQueue.count() > 0; });
     QObject::connect(&runQueue, &fugue::RunQueue::changed, appSettings.hostUpdates(), &fugue::HostUpdates::refresh);
+    // The same for a RunPod pod's helper (spec 8.12): updated when this Fugue's queue is empty.
+    appSettings.runpod()->setBusy([&runQueue] { return runQueue.count() > 0; });
+    QObject::connect(&runQueue, &fugue::RunQueue::changed, appSettings.runpod(), [&appSettings, &runQueue] { appSettings.runpod()->setBusy([&runQueue] { return runQueue.count() > 0; }); });
     QObject::connect(appSettings.hostUpdates(), &fugue::HostUpdates::automaticNotice, &workflows, &fugue::Workflows::notify);
-    QObject::connect(&runQueue, &QObject::destroyed, appSettings.hostUpdates(), [&appSettings] { appSettings.hostUpdates()->setBusy({}); });
+    QObject::connect(&runQueue, &QObject::destroyed, appSettings.hostUpdates(), [&appSettings] { appSettings.hostUpdates()->setBusy({}); appSettings.runpod()->setBusy({}); });
     // Where the workflow and its nodes run (#405): the run bar's choice, the node cards' badges and menus.
     fugue::RunOnModel runOn(&canvasModel);
     QObject::connect(&runOn, &fugue::RunOnModel::message, &workflows, &fugue::Workflows::notify);

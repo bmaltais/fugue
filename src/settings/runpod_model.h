@@ -58,6 +58,9 @@ public:
     explicit RunPodModel(std::function<QList<ProviderInstance>()> instances, QObject *parent = nullptr);
     void setHttp(RunPodHttp *http) { m_http = http; }
     void setOptions(const RunPod::Options &options) { m_options = options; }
+    // How to tell that a run is going or waiting: a ready pod whose helper is another build is updated only while it is false (spec 8.12).
+    // Asked again here and at every refresh(); a pod is looked at once per process.
+    void setBusy(std::function<bool()> busy);
 
     int tick() const { return m_tick; }
     QVariantList gpus() const { return m_gpus; }
@@ -177,6 +180,7 @@ private:
     bool m_keyChecking = false;
     quint64 m_keyAsk = 0;
     RunPod::Options m_options;
+    std::function<bool()> m_runsBusy;
     std::map<QString, std::unique_ptr<RunPod>> m_pods;
     QTimer m_timer;
     int m_tick = 0;

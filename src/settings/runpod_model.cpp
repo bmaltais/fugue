@@ -29,6 +29,13 @@ RunPodModel::RunPodModel(std::function<QList<ProviderInstance>()> instances, QOb
     });
 }
 
+void RunPodModel::setBusy(std::function<bool()> busy) {
+    m_runsBusy = std::move(busy);
+    if (m_runsBusy)
+        for (const auto &[name, pod] : m_pods)
+            pod->updateHelper(m_runsBusy);
+}
+
 void RunPodModel::refresh() {
     const QList<ProviderInstance> instances = m_instances();
     std::map<QString, std::unique_ptr<RunPod>> kept;
@@ -55,6 +62,7 @@ void RunPodModel::refresh() {
         kept.emplace(instance.name, std::move(pod));
     }
     m_pods = std::move(kept);
+    setBusy(m_runsBusy);
     if (any)
         m_timer.start();
     else

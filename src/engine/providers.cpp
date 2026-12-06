@@ -405,9 +405,15 @@ Result<std::shared_ptr<Provider>> createProvider(const ProviderInstance &instanc
     if (instance.type == QLatin1String("cloudflare"))
         return Result<std::shared_ptr<Provider>>(std::make_shared<CloudflareProvider>(instance));
     if (instance.type == QLatin1String("runpod")) {
-        if (!instance.address.isEmpty())
-            return Result<std::shared_ptr<Provider>>(std::make_shared<RunPodHelper>(instance));
-        return Result<std::shared_ptr<Provider>>(std::make_shared<RunPodIdleProvider>(instance));
+        // A ready pod is reached by the ordinary ssh session, built from runpod.json and the pod's key folder (engine/runpod.h).
+        if (const std::optional<SshHost> host = runPodSshHost(instance)) {
+            RemoteProviderOptions options;
+            options.defaultCapabilities = helperCapabilities();
+            options.where = QStringLiteral("the pod");
+            options.ssh = SshSession::forHost(*host);
+            return Result<std::shared_ptr<Provider>>(std::make_shared<RunPodSshHelper>(instance, options));
+        }
+        return Result<std::shared_ptr<Provider>>(std::make_shared<RunPodIdleProvider>(instance, runPodIsLegacy(instance.name)));
     }
     if (instance.type == QLatin1String("ssh")) {
         // The helper on a host reached by ssh (engine/ssh_session.h): a paired helper whose HTTP server is behind a tunnel. Any number of
@@ -469,12 +475,16 @@ bool isReservedInstanceName(const QString &name) {
     return lower == QLatin1String("local") || lower == QLatin1String("auto");
 }
 
+bool usesSshSession(const ProviderInstance &instance) {
+    return instance.type == QLatin1String("ssh") || (instance.type == QLatin1String("runpod") && instance.address.startsWith(QLatin1String("ssh://"), Qt::CaseInsensitive));
+}
+
 bool isPairedHelper(const ProviderInstance &instance) {
-    // An ssh host is a real host even at ssh://localhost: its data goes through ssh, not a loopback address of this process.
-    if (instance.type == QLatin1String("ssh"))
+    // An ssh host is a real host even at ssh://localhost: its data goes through ssh, not a loopback address of this process. A RunPod pod
+    // that is up is one too (its address is ssh://, made by resolveRunPodInstances); one that is not has no address and is no host yet (8.7).
+    if (usesSshSession(instance))
         return !sshDestinationOf(instance.address).isEmpty();
-    // A RunPod pod that is up answers as a helper at its proxy address; one that is not has no address and is no host yet (8.7).
-    if ((instance.type != QLatin1String("fugue-helper") && instance.type != QLatin1String("runpod")) || instance.address.isEmpty())
+    if (instance.type != QLatin1String("fugue-helper") || instance.address.isEmpty())
         return false;
     const QString host = QUrl(instance.address).host();
     return !(host == QLatin1String("localhost") || host == QLatin1String("::1") || host.startsWith(QLatin1String("127.")));

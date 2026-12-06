@@ -125,7 +125,7 @@ Error helperLacksCapability(const QString &capability, const QString &host, cons
     else if (type == QLatin1String("ssh"))
         fix = QStringLiteral("Update its helper with `fugue pair --ssh %1 --upgrade`").arg(host);
     else if (type == QLatin1String("runpod"))
-        fix = QStringLiteral("Start the pod from the current Fugue helper image");
+        fix = QStringLiteral("Fugue updates the pod's helper when no run is going; or stop the pod and start it again");
     else
         fix = QStringLiteral("Update its helper with `fugue pair %1`").arg(host);
     if (cudaOnnx)

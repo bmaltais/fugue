@@ -381,8 +381,6 @@ void RemoteHelperProvider::describe(Reply<Description> reply) {
     }, true);
 }
 
-Error RemoteHelperProvider::inlineRefused(qint64, bool) const { return {}; }
-
 void RemoteHelperProvider::learn(const QJsonObject &described) {
     m_operations.clear();
     for (const QJsonValue &op : described.value("operations").toArray())
@@ -575,14 +573,14 @@ void RemoteHelperProvider::submitAs(const QString &id, const JobRequest &request
             inlineBytes -= file.size;
         }
     if (uploads.isEmpty() && !request.keepOutputs)
-        return submitInline(request, false, std::move(reply), id);
+        return submitInline(request, std::move(reply), id);
     auto decide = [this, request, uploads, reply, id] {
         JobRequest asked = request;
         asked.keepOutputs = request.keepOutputs && m_operations.contains(QLatin1String("blob")); // an older helper keeps nothing: its files come here
         if (uploads.isEmpty())
-            return submitInline(asked, false, reply, id);
+            return submitInline(asked, reply, id);
         if (!m_operations.contains(QLatin1String("upload")))
-            return submitInline(asked, true, reply, id); // a helper older than the upload: as before
+            return submitInline(asked, reply, id); // a helper older than the upload: as before
         startUpload(asked, uploads, reply, id);
     };
     if (m_described)
@@ -595,12 +593,7 @@ void RemoteHelperProvider::submitAs(const QString &id, const JobRequest &request
     }, true);
 }
 
-void RemoteHelperProvider::submitInline(const JobRequest &request, bool cannotUpload, Reply<QString> reply, const QString &linkedId) {
-    qint64 bytes = inlineDataBytes(request);
-    for (const QString &path : jobFiles(request))
-        bytes += QFileInfo(path).size();
-    if (const Error refused = inlineRefused(bytes, cannotUpload); !refused.code.isEmpty())
-        return later(std::move(reply), Result<QString>(refused));
+void RemoteHelperProvider::submitInline(const JobRequest &request, Reply<QString> reply, const QString &linkedId) {
     const QString outputDir = request.outputDir;
     submitNow(request, {}, [this, reply, outputDir, linkedId](const Result<QJsonObject> &answer) {
         if (!answer)

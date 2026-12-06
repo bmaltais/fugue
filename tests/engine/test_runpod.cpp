@@ -17,6 +17,7 @@
 
 #include <csignal>
 
+#include "engine/helper_update.h"
 #include "engine/json.h"
 #include "engine/pairing.h"
 #include "engine/providers.h"
@@ -719,7 +720,7 @@ private slots:
         QVERIFY(before.isValid());
         ProviderInstance running = instance();
         running.address = QStringLiteral("http://127.0.0.1:9"); // nothing answers: only the touch is looked at
-        RunPodHelper helper(running);
+        RunPodSshHelper helper(running, RemoteProviderOptions());
         bool answered = false;
         helper.fetchStatus(QStringLiteral("diffusion_models/z.gguf"), [&](const Result<QJsonObject> &) { answered = true; });
         QTRY_VERIFY(answered);
@@ -880,29 +881,131 @@ private slots:
         QVERIFY(m_fake.server.requests().isEmpty());
     }
 
-    // A pod whose helper has no upload (an old image): a job over 70 MB of files fails before sending, and says the helper is too old
-    // (RunPod's proxy takes about 100 MB). A newer helper's upload is test_remote_helper_upload's.
-    void aJobOver90MbToAnOldPodsHelperFailsBeforeSending() {
-        ProviderInstance up = instance();
-        up.address = QString::fromLatin1(m_fake.server.origin() + "/proxy/pod123"); // its describe lists no "upload"
-        up.key = "k";
-        m_fake.server.on("POST", "/proxy/pod123/fugue/v1/describe", [](const HttpRequest &) {
-            return HttpResponse{200, R"({"engine":"fugue-helper","capabilities":["image.generate"],"shares_filesystem":false})"};
-        });
-        Result<std::shared_ptr<Provider>> made = createProvider(up);
+    // --- a ready pod is an ssh host (S5) ---------------------------------------------------------------
+
+    void aReadyPodResolvesToAnSshAddressAndTheOrdinarySshHelper() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        const RunPodState ready = loadRunPodState("RunPod", statePath());
+        const QList<ProviderInstance> resolved = resolveRunPodInstances({instance()}, statePath());
+        QCOMPARE(resolved.first().address, QStringLiteral("ssh://%1@%2:%3").arg(ready.sshUser, ready.sshHost).arg(ready.sshPort));
+        QVERIFY(resolved.first().key.isEmpty());
+        QVERIFY(usesSshSession(resolved.first()));
+        QVERIFY(isPairedHelper(resolved.first()));
+        Result<std::shared_ptr<Provider>> made = createProvider(instance());
         QVERIFY(made.ok());
-        QTemporaryFile big(m_dir.filePath("big-XXXXXX"));
-        QVERIFY(big.open());
-        QVERIFY(big.resize(91LL << 20));
-        JobRequest request;
-        request.capability = "image.edit";
-        request.inputs = QJsonObject{{"image", QJsonObject{{"path", big.fileName()}}}};
-        request.outputDir = m_dir.path();
-        const Result<QString> job = await<QString>([&](Reply<QString> reply) { made.value()->submit(request, reply); });
-        QVERIFY(!job.ok());
-        QVERIFY(job.errors().first().message.contains("70 MB"));
-        QVERIFY(job.errors().first().message.contains("too old"));
-        QVERIFY(m_fake.server.requestsTo("POST", "/proxy/pod123/fugue/v1/submit").isEmpty());
+        QVERIFY(dynamic_cast<RunPodSshHelper *>(made.value().get()));
+        const std::optional<SshHost> host = runPodSshHost(instance(), statePath(), keysRoot());
+        QVERIFY(host);
+        QCOMPARE(host->identityFile, keysRoot() + "/pod123/id_ed25519");
+        QCOMPARE(host->port, ready.sshPort);
+        // A pod whose key folder is gone is no host: the provider says there is no pod.
+        QDir(keysRoot() + "/pod123").removeRecursively();
+        QVERIFY(resolveRunPodInstances({instance()}, statePath()).first().address.isEmpty());
+        QVERIFY(dynamic_cast<RunPodIdleProvider *>(createProvider(instance()).value().get()));
+    }
+
+    void aPodAnOlderFugueStartedCanOnlyBeEnded() {
+        QJsonObject legacy{{"state", "ready"}, {"pod_id", "oldpod1"}};
+        QFile file(statePath());
+        QVERIFY(QDir().mkpath(QFileInfo(statePath()).path()));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{"RunPod", legacy}}).toJson());
+        file.close();
+        QVERIFY(resolveRunPodInstances({instance()}, statePath()).first().address.isEmpty());
+        QVERIFY(runPodIsLegacy("RunPod", statePath()));
+        const Result<std::shared_ptr<Provider>> made = createProvider(instance());
+        QVERIFY(made.ok());
+        const Result<Description> described = await<Description>([&](Reply<Description> reply) { made.value()->describe(reply); });
+        QVERIFY(!described.ok());
+        QVERIFY(described.errors().first().message.contains("older Fugue"));
+    }
+
+    void aStoredFugueHelperImageReadsAsTheDefault() {
+        QCOMPARE(RunPodSettings::fromInstance(instance({{"image", "ghcr.io/bmaltais/fugue-helper@sha256:abc"}})).image, RunPodSettings::defaultImage());
+    }
+
+    // A ready pod whose helper is another build is upgraded, once, and only while no run is going; the new build is remembered.
+    void aStaleHelperIsUpgradedOnceWhenNoRunIsGoing() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        QCOMPARE(m_install.calls, 1);
+        bool current = false;
+        auto fresh = [&] {
+            RunPod::Options o = options();
+            o.describe = [&current](const SshHost &) {
+                Description described;
+                described.helperVersion = current ? "10.0.0" : "9.9.9";
+                described.engineFork = current ? thisFugueEnginePins().fork : QStringLiteral("old");
+                described.engineGgml = current ? thisFugueEnginePins().ggml : QStringLiteral("old");
+                return Result<Description>(described);
+            };
+            o.install = [&current, this](const QString &, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks) {
+                ++m_install.calls;
+                current = true;
+                PairOutcome outcome;
+                outcome.ok = describe(ProviderInstance()).ok();
+                return outcome;
+            };
+            return std::make_unique<RunPod>(instance(), nullptr, o);
+        };
+        auto adopted = fresh();
+        adopted->updateHelper([] { return true; }); // a run is going: nothing
+        QTest::qWait(50);
+        QCOMPARE(m_install.calls, 1);
+        adopted->updateHelper([] { return false; });
+        QTRY_COMPARE(loadRunPodState("RunPod", statePath()).helperBuild, QString("10.0.0"));
+        QCOMPARE(m_install.calls, 2);
+        adopted->updateHelper([] { return false; }); // once per pod in a process
+        QTest::qWait(50);
+        QCOMPARE(m_install.calls, 2);
+    }
+
+    // The default describe of a pod (worker thread -> the main thread's SshSession) reaches the helper through fake ssh.
+    void theDefaultDescribeHopReachesTheHelperThroughTheSession() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        const RunPodState ready = loadRunPodState("RunPod", statePath());
+        const QString dest = ready.sshUser + "@" + ready.sshHost;
+        const QString root = m_dir.filePath("hop");
+        QVERIFY(QDir().mkpath(root + "/run") && QDir().mkpath(root + "/rtmp") && QDir().mkpath(root + "/" + dest));
+        QVERIFY(QFile::setPermissions(root + "/run", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        // The script runs the pod's helper path, which a test machine has not: the wrapper puts the fake helper in its place.
+        const QString podHelper = runPodSshHostOf("RunPod", ready, keysRoot()).helper;
+        const QString wrapper = root + "/ssh-wrapper.sh";
+        QFile script(wrapper);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write(QStringLiteral("#!/bin/sh\nsed -u \"s#%1#%2#g\" | exec %3 \"$@\"\n").arg(podHelper, QFINDTESTDATA("fake_ssh_helper.sh"), QFINDTESTDATA("fake_ssh.sh")).toUtf8());
+        script.close();
+        QVERIFY(QFile::setPermissions(wrapper, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        FakeHttpServer server;
+        const QString socket = root + "/srv.sock";
+        QVERIFY(server.listenLocal(socket));
+        QFile target(root + "/" + dest + "/target");
+        QVERIFY(target.open(QIODevice::WriteOnly));
+        target.write(socket.toUtf8());
+        target.close();
+        server.on("POST", "/fugue/v1/describe", [](const HttpRequest &) {
+            const QJsonObject body{{"protocol", 1}, {"engine", "sdcpp"}, {"shares_filesystem", false}, {"backend", "cuda"}, {"capabilities", QJsonArray{"image.generate"}},
+                                   {"build", QJsonObject{{"helper", "7.7.7"}, {"fork", thisFugueEnginePins().fork}, {"ggml", thisFugueEnginePins().ggml}}}};
+            return HttpResponse{200, QJsonDocument(body).toJson(QJsonDocument::Compact)};
+        });
+        const QByteArray oldSsh = qgetenv("FUGUE_SSH");
+        qputenv("FUGUE_SSH", wrapper.toUtf8());
+        qputenv("FAKE_SSH_DIR", root.toUtf8());
+        qputenv("XDG_RUNTIME_DIR", (root + "/run").toUtf8());
+        qputenv("FUGUE_SSH_REMOTE_TMP", (root + "/rtmp").toUtf8());
+        RunPod::Options o = options();
+        o.describe = nullptr; // the real one: describeOnPod
+        o.install = nullptr;
+        o.shell = nullptr;
+        RunPod adopted(instance(), nullptr, o);
+        adopted.updateHelper([] { return false; });
+        QTRY_COMPARE_WITH_TIMEOUT(loadRunPodState("RunPod", statePath()).helperBuild, QString("7.7.7"), 10000);
+        SshSession::stopAll();
+        qputenv("FUGUE_SSH", oldSsh);
+        for (const char *name : {"FAKE_SSH_DIR", "XDG_RUNTIME_DIR", "FUGUE_SSH_REMOTE_TMP"})
+            qunsetenv(name);
     }
 
     void aStartWithAnUnpricedGpuOrBadSettingsIsRefusedBeforeAnyPod() {

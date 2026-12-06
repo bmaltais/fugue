@@ -22,6 +22,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -205,8 +206,12 @@ RunPodLayout runPodLayout(bool volume, const QString &workspace = QStringLiteral
 // of runPodLayout and the session's idle time. The destination is empty when the state does not name a valid host. `firstConnect` (the
 // bootstrap alone) accepts the pod's host key into its known_hosts; every later connection requires it.
 SshHost runPodSshHostOf(const QString &instanceName, const RunPodState &state, const QString &keysRoot = runPodKeysRoot(), bool firstConnect = false);
-// Nothing resolves a pod to an address yet: that comes with the ssh provider of a pod.
-QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &statePath = runPodStatePath());
+// The ssh target of the ready pod of this instance (runpod.json and the key folder), or none: no pod, a legacy one, or its key is gone.
+std::optional<SshHost> runPodSshHost(const ProviderInstance &instance, const QString &statePath = runPodStatePath(), const QString &keysRoot = runPodKeysRoot());
+// A runpod instance whose pod is ready and reachable gets `address` = runPodAddress (display text, and the key of the describe memo); no instance gets a key.
+QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &statePath = runPodStatePath(), const QString &keysRoot = runPodKeysRoot());
+// A pod an older Fugue started from the helper image is recorded: this Fugue can only end it.
+bool runPodIsLegacy(const QString &instanceName, const QString &statePath = runPodStatePath());
 
 // Dollars as people read them: "$0.69".
 QString moneyText(double usd);
@@ -277,6 +282,10 @@ public:
     // reap() every tickMs.
     void startReaping();
 
+    // A ready pod whose helper is another build than this Fugue's is upgraded over ssh (runPodInstall), only while `busy()` is false (no run
+    // going or waiting), once per pod in this process; its session restarts as part of the check. Quiet otherwise (progress() says what happened).
+    void updateHelper(const std::function<bool()> &busy);
+
     // A job started or is going: the idle time counts from now (at most one write in 5 s).
     void touch();
 
@@ -335,6 +344,8 @@ private:
     std::shared_ptr<std::atomic<bool>> m_cancel = std::make_shared<std::atomic<bool>>(false); // set by the destructor: workers stop
     std::shared_ptr<std::atomic<bool>> m_provisionStop = std::make_shared<std::atomic<bool>>(false); // set when the pod ends: the install on it stops
     QList<QThread *> m_workers;
+    QSet<QString> m_helperChecked; // pod ids whose helper was looked at in this process
+    bool m_updating = false;
     std::shared_ptr<std::function<void()>> m_waitStep; // the wait for a starting pod
 };
 

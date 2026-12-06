@@ -76,6 +76,8 @@ inline QString reservedInstanceNameMessage(const QString &name) {
 // A helper on a paired host (#395): type `fugue-helper` (not an omarchy instance, which serves models by name, 8.7, nor a provider
 // module) with an address that is not this machine's.
 bool isPairedHelper(const ProviderInstance &instance);
+// Asking this instance starts an ssh session: an `ssh` host, or a RunPod pod that is ready (its address is ssh://).
+bool usesSshSession(const ProviderInstance &instance);
 // The first enabled paired helper's name. Empty when there is none.
 QString pairedHelperName(const QList<ProviderInstance> &instances);
 
