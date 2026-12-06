@@ -3,8 +3,15 @@
 
 #include "canvas/canvas_model.h"
 #include "canvas/widget_edit.h"
+#include "engine/file_roots.h"
+#include "engine/hash.h"
+#include "engine/paths.h"
+#include "engine/photo_origin.h"
 #include "engine/picture_identity.h"
 #include "engine/registry.h"
+
+#include <QDateTime>
+#include <QFileInfo>
 
 #include <algorithm>
 #include <cmath>
@@ -98,7 +105,7 @@ bool CanvasModel::setViewCamera(const QString &node, const QVariantMap &camera) 
 void CanvasModel::viewSees(const QString &node, const QString &id) {
     const QString source = QStringLiteral("source");
     // At the top level only: a group's definition is every instance's, each with a photo of its own.
-    if (!m_scope.isEmpty() || !isViewport(node) || widgets()->spec(node, source).isEmpty())
+    if (!m_scope.isEmpty() || !isViewport(node) || isSplatView(node) || widgets()->spec(node, source).isEmpty())
         return;
     const auto moved = [this, node] {
         const QVariantMap now = viewCamera(node);
@@ -141,6 +148,71 @@ void CanvasModel::viewSees(const QString &node, const QString &id) {
     });
 }
 
+void CanvasModel::resetCamerasForNewPhotos() {
+    if (!m_registry)
+        return;
+    const auto photoInput = [this](const Node &node) {
+        const NodeType *type = m_registry->nodeTypeFor(node.type, node.version.major);
+        return type ? cameraPhotoInput(*type) : QString();
+    };
+    // At the top level only (a group's definition is every instance's), also while a group is entered: what feeds it may be inside one.
+    const Nodes &top = whole().graph.nodes;
+    if (std::none_of(top.cbegin(), top.cend(), [&](const Node &node) { return !photoInput(node).isEmpty(); }))
+        return;
+    Document after = document();
+    bool changed = false;
+    for (auto it = after.graph.nodes.begin(); it != after.graph.nodes.end(); ++it) {
+        const QString input = photoInput(*it);
+        const auto was = m_editBefore.document.graph.nodes.constFind(it.key());
+        if (input.isEmpty() || was == m_editBefore.document.graph.nodes.cend() || was->type != it->type)
+            continue; // a new node (paste, duplicate) brings its own camera
+        const QStringList now = photoOrigin(after, *m_registry, it.key(), input).photos;
+        if (now.isEmpty())
+            continue; // no photo
+        const QStringList before = photoOrigin(m_editBefore.document, *m_registry, it.key(), input).photos;
+        // The files are read only when the names differ.
+        if (now == before || photoContents(now) == photoContents(before))
+            continue;
+        for (const QString &name : cameraInputs()) {
+            const auto number = it->inputs.find(name);
+            // A linked number stays, and so does one this very edit set.
+            if (number == it->inputs.end() || number->kind() != InputValue::Kind::Literal || *number != was->inputs.value(name)
+                || number->literal().toDouble() == neutralCamera(name))
+                continue;
+            *number = InputValue::literal(neutralCamera(name));
+            changed = true;
+        }
+    }
+    if (!changed)
+        return;
+    QStringList order;
+    for (const NodeRow &row : m_rows)
+        order << row.id;
+    restore({after, order}, false);
+}
+
+QStringList CanvasModel::photoContents(const QStringList &photos) {
+    const QLatin1String file("file:");
+    QStringList out;
+    for (const QString &photo : photos) {
+        QString content = photo;
+        if (photo.startsWith(file)) {
+            const Result<QString> path = inputFilePath(expandHome(photo.mid(file.size())), workflowFile(), QStringLiteral("file"));
+            if (const QFileInfo info(path ? path.value() : QString()); path && info.isFile()) { // never a device
+                QString &hash = m_photoHashes[QStringLiteral("%1|%2|%3").arg(path.value()).arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch())];
+                if (hash.isEmpty())
+                    hash = sha256File(path.value());
+                if (!hash.isEmpty())
+                    content = hash;
+            }
+        }
+        out << content;
+    }
+    out.removeDuplicates();
+    out.sort();
+    return out;
+}
+
 void CanvasModel::recordViewPhotos() {
     if (!m_scope.isEmpty())
         return;
@@ -148,7 +220,7 @@ void CanvasModel::recordViewPhotos() {
     for (auto it = m_document.graph.nodes.cbegin(); it != m_document.graph.nodes.cend(); ++it) {
         const QString photo = m_run.value(it.key()).viewPhoto;
         const QStringList camera = pictureBoundInputs(it->type);
-        if (photo.isEmpty() || camera.isEmpty() || !isViewport(it.key()))
+        if (photo.isEmpty() || camera.isEmpty() || !isViewport(it.key()) || isSplatView(it.key()))
             continue; // the photo is not known: the camera stays the recorded one's
         const auto was = m_editBefore.document.graph.nodes.constFind(it.key());
         if (was == m_editBefore.document.graph.nodes.cend())

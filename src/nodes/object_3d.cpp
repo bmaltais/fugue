@@ -202,7 +202,13 @@ Result<QJsonObject> modelContext(const NodeContext &context, const Selection &se
 class Object3dKernel : public ProviderKernel {
 public:
     Values effectiveInputs(const NodeContext &context, Errors *warnings) const override {
-        return photoViewInputs(context, QStringLiteral("fugue/object-3d"), warnings);
+        // The camera is drawn as the numbers say, whatever the photo's content: the window resets them in the edit that brings
+        // another photo (spec 14.7), so a setting changed upstream does not take them away. `source` is out of the key.
+        Q_UNUSED(warnings)
+        Values inputs = context.inputs;
+        if (inputs.contains(QStringLiteral("source")))
+            inputs.insert(QStringLiteral("source"), Value(QString()));
+        return inputs;
     }
 
     Requirement requirement(const NodeType &, const Values &) const override {

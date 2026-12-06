@@ -28,6 +28,7 @@
 #include "engine/image_format.h"
 #include "engine/input_binding.h"
 #include "engine/list_map.h"
+#include "engine/photo_origin.h"
 #include "engine/picture_identity.h"
 #include "engine/media.h"
 #include "engine/paths.h"
@@ -727,6 +728,7 @@ void AppView::followPicture(const QString &key, const QString &path) {
     const InputBinding *image = inputOf(key);
     if (!image)
         return;
+    followCameras(key, path);
     for (const QVariant &field : std::as_const(m_fields)) {
         const QString maskKey = field.toMap().value("key").toString();
         const InputBinding *mask = inputOf(maskKey);
@@ -751,6 +753,75 @@ void AppView::followPicture(const QString &key, const QString &path) {
         } else if (!was.isEmpty() && now != was) {
             state.values.insert(maskKey, QString());
             emit valueChanged(maskKey);
+        }
+    }
+}
+
+QList<PortRef> AppView::camerasOf(const InputBinding &picture) const {
+    QList<PortRef> cameras;
+    if (!m_registry)
+        return cameras;
+    for (auto it = m_document.graph.nodes.cbegin(); it != m_document.graph.nodes.cend(); ++it) {
+        const NodeType *type = m_registry->nodeTypeFor(it->type, it->version.major);
+        const QString input = type ? cameraPhotoInput(*type) : QString();
+        if (input.isEmpty())
+            continue;
+        const QSet<QString> through = photoOrigin(m_document, *m_registry, it.key(), input).nodes;
+        if (std::none_of(picture.targets.cbegin(), picture.targets.cend(), [&](const PortRef &to) { return through.contains(to.node); }))
+            continue;
+        for (const QString &name : cameraInputs())
+            if (type->input(name) && it->inputs.value(name).kind() != InputValue::Kind::Link)
+                cameras << PortRef{it.key(), name};
+    }
+    return cameras;
+}
+
+void AppView::followCameras(const QString &key, const QString &path) {
+    const QList<PortRef> cameras = camerasOf(*inputOf(key));
+    if (cameras.isEmpty())
+        return;
+    TabState &state = m_state[m_tab];
+    const QString now = pictureHash(path);
+    QString was = pictureHash(valueOf(key).toString());
+    if (was.isEmpty())
+        was = state.clearedCameraPictures.value(key);
+    if (now.isEmpty()) { // cleared: the same picture put back keeps its camera
+        if (!was.isEmpty())
+            state.clearedCameraPictures.insert(key, was);
+        return;
+    }
+    state.clearedCameraPictures.remove(key);
+    if (now == was)
+        return;
+    for (const QVariant &field : std::as_const(m_fields)) {
+        const QString other = field.toMap().value("key").toString();
+        const InputBinding *input = inputOf(other);
+        for (const PortRef &camera : cameras)
+            if (input && input->targets.contains(camera)) {
+                state.values.insert(other, neutralCamera(camera.port));
+                emit valueChanged(other);
+                break;
+            }
+    }
+}
+
+void AppView::resetOwnCameras(Document &bound, const QMap<QString, QJsonValue> &given) {
+    for (const InputBinding &picture : std::as_const(m_app->inputs)) {
+        const QString key = picture.key();
+        if (!given.contains(key) || kindOfField(key) != QLatin1String("image") || picture.targets.isEmpty())
+            continue;
+        const QList<PortRef> cameras = camerasOf(picture);
+        const PortRef target = picture.targets.first();
+        const QString own = m_document.graph.nodes.value(target.node).inputs.value(target.port).literal().toString();
+        const QString now = pictureHash(given.value(key).toString());
+        if (cameras.isEmpty() || now.isEmpty() || now == pictureHash(own))
+            continue;
+        for (const PortRef &camera : cameras) {
+            const bool offered = std::any_of(m_app->inputs.cbegin(), m_app->inputs.cend(),
+                                             [&](const InputBinding &input) { return input.targets.contains(camera); });
+            const auto node = bound.graph.nodes.find(camera.node);
+            if (!offered && node != bound.graph.nodes.end() && node->inputs.contains(camera.port))
+                node->inputs.insert(camera.port, InputValue::literal(neutralCamera(camera.port)));
         }
     }
 }
@@ -851,6 +922,7 @@ QString AppView::setImageFromMime(const QString &key, const QMimeData &data) {
     followPicture(key, stored.value());
     m_state[m_tab].values.insert(key, stored.value());
     emit valueChanged(key);
+    inputEdited(); // as a dropped file: Live runs with it
     return {};
 }
 
@@ -1193,7 +1265,9 @@ QString AppView::run() {
         } else if (mode == QLatin1String("increment"))
             incrementing << key;
     }
-    const Result<Document> bound = app::bindApp(m_document, *m_app, given);
+    Result<Document> bound = app::bindApp(m_document, *m_app, given);
+    if (bound)
+        resetOwnCameras(bound.value(), given);
     if (!bound) {
         state.status = QStringLiteral("failed");
         state.error = bound.errors().first().message;
@@ -1811,7 +1885,9 @@ QString AppView::continueWaiting() {
     QMap<QString, QJsonValue> given = state.values;
     for (auto seed = waiting.seeds.cbegin(); seed != waiting.seeds.cend(); ++seed)
         given.insert(seed.key(), seed.value());
-    const Result<Document> bound = app::bindApp(m_document, *m_app, given);
+    Result<Document> bound = app::bindApp(m_document, *m_app, given);
+    if (bound)
+        resetOwnCameras(bound.value(), given);
     if (!bound) {
         addDetail(state, bound.errors().first().message, bound.errors().first().hint);
         state.error = bound.errors().first().message;

@@ -218,7 +218,7 @@
       "label": "Source",
       "default": "",
       "internal": true,
-      "description": "The identity of the photo the camera was set for (its content hash). Another photo at the input is seen from its own view."
+      "description": "Not used: older workflows may carry it. The camera goes back to the photo's own view in the edit that brings another photo."
     }
   ],
   "outputs": [

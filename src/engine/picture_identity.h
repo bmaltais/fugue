@@ -14,14 +14,19 @@ inline QString pictureIdentity(const QString &handleHash) {
     return key.contains(QLatin1Char('/')) ? QString() : key;
 }
 
-// The inputs whose values were set for the picture a node's `source` names: the Crop's frame, the camera of 3D View and Object to 3D. Empty for a
-// node with no `source`.
+// The camera numbers of a viewport (spec 14.6), as 3D View and Object to 3D declare them.
+inline QStringList cameraInputs() {
+    return {QStringLiteral("azimuth"), QStringLiteral("elevation"), QStringLiteral("roll"), QStringLiteral("distance"),
+            QStringLiteral("target_x"), QStringLiteral("target_y"), QStringLiteral("target_z"), QStringLiteral("lens")};
+}
+
+// The inputs whose values were set for one picture: the Crop's frame, the camera of 3D View and Object to 3D. Empty for any other
+// node. Object to 3D's camera is reset by the edit that brings another photo (engine/photo_origin.h, spec 14.7), not by its `source`.
 inline QStringList pictureBoundInputs(const QString &type) {
     if (type == QLatin1String("fugue/crop"))
         return {QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("width"), QStringLiteral("height")};
     if (type == QLatin1String("fugue/view-3d") || type == QLatin1String("fugue/object-3d"))
-        return {QStringLiteral("azimuth"), QStringLiteral("elevation"), QStringLiteral("roll"), QStringLiteral("distance"),
-                QStringLiteral("target_x"), QStringLiteral("target_y"), QStringLiteral("target_z"), QStringLiteral("lens")};
+        return cameraInputs();
     return {};
 }
 

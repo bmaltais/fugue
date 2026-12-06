@@ -953,6 +953,43 @@ private slots:
         QCOMPARE(m_view->valueOf("mask").toString(), QString());
     }
 
+    // Another picture on the form is seen from its own view by Object to 3D: the camera fields go neutral, and the numbers the form
+    // does not offer are neutral in the run's copy (fugue#952).
+    void anotherPictureResetsTheCamerasOfObjectTo3d() {
+        QTemporaryDir folder;
+        QVERIFY(QDir(folder.path()).mkpath("inputs"));
+        QImage image(8, 6, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(folder.filePath("inputs/sample.png")));
+        QVERIFY(image.save(folder.filePath("inputs/same.png")));
+        image.fill(Qt::blue);
+        QVERIFY(image.save(folder.filePath("inputs/other.png")));
+        const QJsonObject json = QJsonDocument::fromJson(R"({
+          "fugue": 1,
+          "app": {"format": 1, "title": "Turn",
+                  "inputs": [{"role": "image", "name": "image", "targets": ["load.file"]}, {"name": "azimuth", "targets": ["view.azimuth"]}],
+                  "outputs": [{"node": "save"}]},
+          "graph": {"nodes": {
+            "load": {"type": "fugue/load-image", "version": "1.3.0", "inputs": {"file": "inputs/sample.png"}},
+            "view": {"type": "fugue/object-3d", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}, "azimuth": 30, "roll": 5}},
+            "save": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "view.view"}}}
+          }}
+        })").object();
+        m_view->show("turn", load(json), folder.filePath("app.fugue"));
+        m_view->useImage("image", folder.filePath("inputs/same.png")); // the same content
+        QCOMPARE(m_view->valueOf("azimuth").toDouble(), 30.0);
+        m_view->run();
+        QCOMPARE(inputOf(m_started.last().document, "view", "roll"), QJsonValue(5));
+        init(); // a new form: the first run is still going
+        m_view->show("turn", load(json), folder.filePath("app.fugue"));
+        m_view->useImage("image", folder.filePath("inputs/other.png"));
+        QCOMPARE(m_view->valueOf("azimuth").toDouble(), 0.0);
+        m_view->setValue("azimuth", 12);
+        m_view->run();
+        QCOMPARE(inputOf(m_started.last().document, "view", "azimuth"), QJsonValue(12));
+        QCOMPARE(inputOf(m_started.last().document, "view", "roll"), QJsonValue(0));
+    }
+
     // An app opens ready: the picture the workflow holds is the form's first value and the first sample, and Use sample brings it
     // back after another was chosen.
     void anAppOpensOnItsSampleAndUseSampleBringsItBack() {
