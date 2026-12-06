@@ -28,6 +28,7 @@ tour_setup() { sleep 10; }
 # sandbox's copy of the settings is the only one changed.
 tour_prepare() {
   probe_prepare
+  tour_stand_in
   local f=$HOME/.config/fugue/settings.json
   jq '.navigation = "standard"' "$f" >"$f.new" && mv "$f.new" "$f"
 }

@@ -64,8 +64,16 @@ scripts/devkit/bin/tour tours/wire.sh --install  # copies it to docs/images/
 | Clip | Tour | Shows |
 | --- | --- | --- |
 | `tour-wire.avif` | `tours/wire.sh` | node search (Tab), add Number and Preview, drag a link between their ports (a crop of the canvas) |
-| `tour-run-template.avif` | `tours/run-template.sh` | File > Templates…, a template whose models the machine has, Run: a real generation that finishes in the sandbox (the models are read in place from the settings' model folders) |
-| `tour-group.avif` | `tours/group.sh` | open a template, rubber-band a block of nodes, Node > Group > Make group (the sandbox's settings use the standard navigation so a left-drag selects) |
+| `tour-run-template.avif` | `tours/run-template.sh` | File > Templates…, a template, Run: with stand-ins (below) the run finishes in seconds and the picture is the template's own preview; `TOUR_REAL=1` makes it a real generation with the machine's models |
+| `tour-group.avif` | `tours/group.sh` | open a template (stand-ins, below), rubber-band a block of nodes, Node > Group > Make group (the sandbox's settings use the standard navigation so a left-drag selects) |
+
+**No GPU, no models, no provider: stand-ins.** By default the two template tours need none (`tour_stand_in` in `tours/lib.sh`):
+the sandbox gets a `providers.json` with one local helper, `FUGUE_HELPER` is `tours/stand_in_helper.py` (the tests' `fake_fugue_helper`,
+which answers every job at once, with the picture it writes swapped for the template's `preview.webp`), and `tours/stand_in_models.py`
+writes a few bytes for each model the template names and tells Fugue's hash memo they have the right hash, so the template counts
+as ready. Build the helper with `nice bin/build fugue fake_fugue_helper` (it is looked for beside `FUGUE_BIN`, or set
+`FAKE_HELPER_BIN`). `TOUR_REAL=1` skips all of it: the first ready template, a real helper and the models in the settings' folders
+(a run of minutes). The run tour is finished when a new picture is on a node (the run pill stays as "Done in 0:12").
 
 ### Driving the window
 
@@ -107,7 +115,7 @@ way the shot tests find items:
   shows fails the tour at once, naming it.
 - The templates dialog is searched by the template's id (the search matches ids), checked to leave one card, and opened with
   Return (a click on the card lets its release land on what the closing dialog uncovers).
-- Ready check: `run-template.sh` and `group.sh` pick the first of `TOUR_TEMPLATE_CHOICES` whose models `fugue template list`
+- Ready check (with `TOUR_REAL=1`; otherwise the first choice the app lists): `run-template.sh` and `group.sh` pick the first of `TOUR_TEMPLATE_CHOICES` whose models `fugue template list`
   says are all here (or the one in `TOUR_TEMPLATE=<id>`), before anything is recorded. When none is, they stop with the missing
   model names, so a tour never films a "Get ready" sheet (and never presses Install). `group.sh` also needs the ids of the
   nodes to select, a table at its top. On a machine whose models are all present the first choice is Klein 4B; on one with
