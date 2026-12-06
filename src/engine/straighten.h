@@ -30,8 +30,16 @@ QSize keptSize(QSize in, double angle);
 // The size of the smallest box that holds the whole turned picture, each side rounded up past a rounding error, at least 1.
 QSize expandedSize(QSize in, double angle);
 
+// The sine and cosine of an angle, worked out once for a loop over pixels.
+struct Turn {
+    double cos = 1;
+    double sin = 0;
+};
+Turn turnOf(double angle);
+
 // Where in the picture the centre of output pixel (x, y) comes from, for an output of `out` pixels whose centre is the turned
 // picture's centre. Bilinear sampling reads around it. Outside [0, width] x [0, height] there is no picture.
 QPointF sourcePoint(QSize in, QSize out, double angle, int x, int y);
+QPointF sourcePoint(QSize in, QSize out, Turn turn, int x, int y);
 
 } // namespace fugue::straighten

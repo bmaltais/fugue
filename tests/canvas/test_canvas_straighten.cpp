@@ -139,10 +139,10 @@ private slots:
         r.app.drag(Qt::LeftButton, r.scene(area, 15, 15), r.scene(area, 15 + run, 15 + drop));
         QTRY_VERIFY(qAbs(r.app.model.straightenAngle("turn").value("angle").toDouble() + 5.0) < 0.6);
         QCOMPARE(r.steps(), 1);
-        // The frame of what the angle keeps is now drawn, turned by it.
+        // The frame of what the angle keeps is now drawn along the line (turned the other way from the angle).
         QQuickItem *kept = r.byName("straightenKept");
         QTRY_VERIFY(kept && kept->isVisible());
-        QVERIFY(qAbs(kept->rotation() + 5.0) < 0.6);
+        QVERIFY(qAbs(kept->rotation() - 5.0) < 0.6); // clockwise, as the line slopes down to the right
         // A click draws no line and writes nothing.
         r.app.drag(Qt::LeftButton, r.scene(area, 15, 15), r.scene(area, 17, 16));
         QCOMPARE(r.steps(), 1);

@@ -73,14 +73,20 @@ QSize expandedSize(QSize in, double angle) {
     return QSize(side(in.width() * c + in.height() * s), side(in.width() * s + in.height() * c));
 }
 
-QPointF sourcePoint(QSize in, QSize out, double angle, int x, int y) {
+Turn turnOf(double angle) {
     const double radians = wrapped(angle) * kToRadians;
-    const double c = std::cos(radians);
-    const double s = std::sin(radians);
+    return {std::cos(radians), std::sin(radians)};
+}
+
+QPointF sourcePoint(QSize in, QSize out, double angle, int x, int y) {
+    return sourcePoint(in, out, turnOf(angle), x, y);
+}
+
+QPointF sourcePoint(QSize in, QSize out, Turn turn, int x, int y) {
     const double dx = x + 0.5 - out.width() / 2.0;
     const double dy = y + 0.5 - out.height() / 2.0;
     // The picture turned clockwise by `angle` moves an offset p to R(angle) p (y is down), so the source of d is R(-angle) d.
-    return QPointF(in.width() / 2.0 + c * dx + s * dy, in.height() / 2.0 - s * dx + c * dy);
+    return QPointF(in.width() / 2.0 + turn.cos * dx + turn.sin * dy, in.height() / 2.0 - turn.sin * dx + turn.cos * dy);
 }
 
 } // namespace fugue::straighten

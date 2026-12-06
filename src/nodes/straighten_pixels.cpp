@@ -18,9 +18,10 @@ Pixels straightened(const Pixels &in, double angle, bool keepAll) {
     // empty, so the corners come out transparent and the border fades over a pixel.
     const int outChannels = keepAll && !hasAlpha ? in.channels + 1 : in.channels;
     Pixels out(size.width(), size.height(), outChannels);
+    const straighten::Turn turn = straighten::turnOf(angle);
     for (int y = 0; y < size.height(); ++y)
         for (int x = 0; x < size.width(); ++x) {
-            const QPointF at = straighten::sourcePoint(source, size, angle, x, y);
+            const QPointF at = straighten::sourcePoint(source, size, turn, x, y);
             const double fx = at.x() - 0.5;
             const double fy = at.y() - 0.5;
             const int x0 = int(std::floor(fx));

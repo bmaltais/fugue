@@ -5,7 +5,7 @@ import Fugue
 // The Straighten overlay on a picture (#953), drawn and edited on top of any viewer. It knows nothing of the viewer, a node or the
 // canvas: give it the picture's pixel size, where the picture's corner is in this item's coordinates and how many view units one
 // pixel is (`zoom`), and the angle; it draws the rectangle the angle keeps (the largest of the picture's shape with no empty
-// corner, turned by the angle) and lets a person draw a level line: a drag along the horizon (or any edge that should be level
+// corner, drawn as it lies on the unturned picture: along the drawn horizon) and lets a person draw a level line: a drag along the horizon (or any edge that should be level
 // or upright) announces the angle that levels it. The maths is StraightenGeometry (engine/straighten.h), tested apart.
 //
 // Input:  look, imageSize, originX, originY, zoom, angle (degrees clockwise, 0 draws no frame), editable.
@@ -42,7 +42,7 @@ Item {
         height: frame.imageSize.height * frame.keep * frame.zoom
         x: frame.originX + frame.imageSize.width * frame.zoom / 2 - width / 2
         y: frame.originY + frame.imageSize.height * frame.zoom / 2 - height / 2
-        rotation: frame.shown
+        rotation: -frame.shown // QML turns clockwise; the kept rectangle on the unturned picture runs along the horizon the angle levels
         transformOrigin: Item.Center
         color: "transparent"
         border.width: 1

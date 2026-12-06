@@ -652,7 +652,12 @@ public:
         if (!in || rotation.isEmpty())
             return {};
         const QSize turned = rotation.startsWith(QLatin1String("90")) || rotation.startsWith(QLatin1String("270")) ? in->transposed() : *in;
+        // A linked angle (or a linked fit with an angle) has no value before a run: no size, never a guess.
+        if (context.input("angle").isEmpty())
+            return {};
         const double angle = angleOf(context);
+        if (straighten::wrapped(angle) != 0.0 && context.input("fit").isEmpty())
+            return {};
         if (straighten::wrapped(angle) == 0.0 || !turned.isValid() || turned.width() > ps::kMaxSide || turned.height() > ps::kMaxSide)
             return ps::passedSizes(turned);
         return ps::passedSizes(keepsAll(context) ? straighten::expandedSize(turned, angle) : straighten::keptSize(turned, angle));
@@ -680,10 +685,10 @@ public:
         const bool straightens = straighten::wrapped(angle) != 0.0;
         if (turns == 0 && !straightens)
             return Values{{"image", context.input("image")}};
-        Pixels turned = in;
+        Pixels quarter; // the quarter turn, when there is one; else `in` is used as it is
         if (turns != 0) {
             const bool swap = turns != 2;
-            turned = Pixels(swap ? in.height : in.width, swap ? in.width : in.height, in.channels);
+            quarter = Pixels(swap ? in.height : in.width, swap ? in.width : in.height, in.channels);
             for (int y = 0; y < in.height; ++y)
                 for (int x = 0; x < in.width; ++x) {
                     int ox = 0, oy = 0;
@@ -698,16 +703,18 @@ public:
                         oy = in.width - 1 - x;
                     }
                     for (int ch = 0; ch < in.channels; ++ch)
-                        turned.at(ox, oy, ch) = in.at(x, y, ch);
+                        quarter.at(ox, oy, ch) = in.at(x, y, ch);
                 }
         }
-        if (straightens) {
-            const QSize size = keepsAll(context) ? straighten::expandedSize(QSize(turned.width, turned.height), angle) : QSize();
-            if (size.width() > ps::kMaxSide || size.height() > ps::kMaxSide)
+        if (!straightens)
+            return imageOutput(std::move(quarter));
+        const Pixels &turned = turns != 0 ? quarter : in;
+        if (keepsAll(context)) {
+            const QSize size = straighten::expandedSize(QSize(turned.width, turned.height), angle);
+            if (ps::tooBig(size))
                 return ps::tooBigError(QStringLiteral("angle"), QStringLiteral("This angle"), size);
-            turned = straightened(turned, angle, keepsAll(context));
         }
-        return imageOutput(std::move(turned));
+        return imageOutput(straightened(turned, angle, keepsAll(context)));
     }
 };
 
