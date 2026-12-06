@@ -450,7 +450,7 @@ private slots:
         const QString modelsRoot = host.filePath("models");
         server.on("POST", "/fugue/v1/models", [modelsRoot](const fugue::test::HttpRequest &) {
             const auto file = [&](const QString &name) { return QJsonObject{{"name", name}, {"size", 1000}, {"root", modelsRoot}}; };
-            const QJsonObject body{{"models", QJsonArray{file("checkpoints/a.safetensors"), file("loras/b.safetensors")}},
+            const QJsonObject body{{"models", QJsonArray{file("checkpoints/a.safetensors"), file("loras/b.safetensors"), QJsonObject{{"name", "c.gguf"}, {"size", 1}, {"root", QFileInfo(modelsRoot).absolutePath() + "/fugue-cache"}}}},
                                    {"fetch", QJsonObject{{"enabled", true}, {"free_bytes", 310e9}, {"quota_bytes", 200e9}, {"hosts", QJsonArray{"huggingface.co"}}}}};
             return fugue::test::HttpResponse{200, QJsonDocument(body).toJson(QJsonDocument::Compact)};
         });
@@ -522,6 +522,14 @@ private slots:
         QCOMPARE(model.removeHostFolder(first, 1), QString());
         QCOMPARE(loadProviderInstances(providersFile()).value().at(first).settings.value("models").toString(), modelsRoot);
         QVERIFY(!model.removeHostFolder(first, 5).isEmpty());
+        // With no folder set the list is the host's own roots, and its fetch cache (a root of its list too) is no model folder: never written
+        // back to `models`, which the helper would refuse. A host never read has no list to build on, so the first add is refused.
+        QCOMPARE(model.setProviderField(first, "models", ""), QString());
+        QCOMPARE(model.providers().at(first).toMap().value("hostFolders").toList().size(), 1);
+        QCOMPARE(model.addHostFolder(first, "/data/more"), QString());
+        QCOMPARE(loadProviderInstances(providersFile()).value().at(first).settings.value("models").toString(), modelsRoot + QStringLiteral(":/data/more"));
+        QVERIFY(!model.addHostFolder(first + 1, "/data/more").isEmpty()); // "SSH host 2" was never read
+        QVERIFY(loadProviderInstances(providersFile()).value().at(first + 1).settings.value("models").toString().isEmpty());
 
         // A host that ssh cannot reach says what ssh said and what to do.
         write("down/fail", "ssh: Could not resolve hostname down: Name or service not known\n");

@@ -128,6 +128,8 @@ std::optional<ManagedHost> installTarget(const ProviderInstance &instance) {
     target.jump = instance.settings.value(QStringLiteral("jump")).toString();
     if (target.host.isEmpty() || !SshShell::validHost(target.host) || !validSshDestination(target.host))
         return std::nullopt;
+    if (!target.jump.isEmpty() && !validSshJump(target.jump))
+        return std::nullopt;
     return target;
 }
 

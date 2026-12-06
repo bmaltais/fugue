@@ -41,7 +41,11 @@ void checkSshHost(const ProviderInstance &instance, std::function<void(const Ssh
         // The provider is in the middle of its own reply handler: it goes after this call has returned, not inside it.
         QTimer::singleShot(0, [provider] {});
         if (!described.ok())
-            return done({false, described.error().message, described.error().hint, {}, {}});
+        {
+            SshCheck failed{false, described.error().message, described.error().hint, {}, {}};
+            failed.helperMissing = SshSession::forHost(sshHostOf(instance))->lastProblem().helperMissing;
+            return done(failed);
+        }
         rememberPairedHelper(instance, described.value()); // its build, for "Update <host>" (engine/helper_update.h)
         SshCheck check{true, sshConnectedText(described.value(), name), {}, {}, {}};
         check.described = described.value();

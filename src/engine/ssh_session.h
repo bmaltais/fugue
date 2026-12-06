@@ -102,6 +102,7 @@ struct SshProblem {
     QString message; // one sentence, plain
     QString hint;    // what to do
     QString line;    // the line of the output it is about, trimmed and printable
+    bool helperMissing = false; // the script found no helper at the path
     bool known = false; // one of the cases below (a host key, a login, a forward...), not just ssh's last line
 };
 SshProblem sshProblem(const QString &log, const SshHost &host);

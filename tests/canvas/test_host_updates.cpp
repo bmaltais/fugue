@@ -172,7 +172,7 @@ private slots:
         row.name = QStringLiteral("spark");
         row.type = QStringLiteral("ssh");
         row.address = QStringLiteral("ssh://spark");
-        row.settings = QJsonObject{{"models", home + QStringLiteral("/models")}, {"cache", QStringLiteral("~/fugue-cache")}};
+        row.settings = QJsonObject{{"models", home + QStringLiteral("/models")}}; // its cache was emptied, to turn it off
         ProviderInstance local; // not an ssh host: never installed on
         local.name = QStringLiteral("box");
         local.type = QStringLiteral("fugue-helper");
@@ -218,7 +218,7 @@ private slots:
         QVERIFY(saved);
         QVERIFY(managedHost(saved.value().first()).has_value()); // updates are kept up from here
         QCOMPARE(saved.value().first().settings.value("models").toString(), home + QStringLiteral("/models"));
-        QCOMPARE(saved.value().first().settings.value("cache").toString(), QStringLiteral("~/fugue-cache")); // the entry's own cache kept
+        QVERIFY(!saved.value().first().settings.contains("cache")); // an entry that exists keeps its (emptied) cache: the default is for new ones
         // A host that has the helper now is refused: Update does that, and nothing is changed.
         updates.install(QStringLiteral("spark"));
         QVERIFY(finished.wait(30000));

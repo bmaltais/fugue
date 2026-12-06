@@ -470,8 +470,10 @@ SshProblem sshProblem(const QString &log, const SshHost &host) {
     for (const Case &each : cases)
         for (const QString &needle : each.needles)
             for (const QString &line : lines)
-                if (line.contains(needle, Qt::CaseInsensitive))
-                    return {each.message, each.hint, clean(line), true};
+                if (line.contains(needle, Qt::CaseInsensitive)) {
+                    SshProblem found{each.message, each.hint, clean(line), each.needles.contains(QStringLiteral("fugue-ssh: no helper at")), true};
+                    return found;
+                }
     const QString last = lines.isEmpty() ? QString() : clean(lines.last());
     return {QStringLiteral("ssh to %1 ended.").arg(where), QStringLiteral("Check that `ssh %1 true` works in a terminal.").arg(where), last, false};
 }

@@ -62,6 +62,19 @@ private slots:
         QCOMPARE(hostFoldersText(hostFolders(ssh({}, {}), known({})), known({})), QStringLiteral("No model folders found in the host's usual places"));
     }
 
+    // The helper lists its fetch cache as a root. It is no model folder: --models must never name it (the helper refuses a cache in or
+    // around a model folder), so the row neither shows it nor writes it back.
+    void theFetchCacheIsNoModelFolder() {
+        const HostModelList list = known({file("x.gguf", "/m/one"), file("y.gguf", "/home/me/fugue-cache"), file("z.gguf", "/data/cache")});
+        for (const QString &cache : {QStringLiteral("~/fugue-cache"), QStringLiteral("/home/me/fugue-cache")}) {
+            const HostFolders folders = hostFolders(ssh({}, cache), list);
+            QCOMPARE(folders.folders.size(), 2);
+            QCOMPARE(folders.folders.at(0).path, QStringLiteral("/m/one"));
+            QCOMPARE(folders.folders.at(1).path, QStringLiteral("/data/cache"));
+        }
+        QCOMPARE(hostFolders(ssh({}, QStringLiteral("/data/cache")), list).folders.size(), 2);
+    }
+
     void aHostNeverAskedOrWithAnOldHelperIsNotCountedAsNone() {
         const HostFolders unread = hostFolders(ssh(QStringLiteral("/data/a"), {}), HostModelList());
         QVERIFY(!unread.known);

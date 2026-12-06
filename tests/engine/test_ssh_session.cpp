@@ -754,6 +754,27 @@ private slots:
         QVERIFY2(described.error().hint.contains(QStringLiteral("Helper path")), qPrintable(why(described)));
     }
 
+    // Install helper is for a host with no helper at the path, not for an old build or any other failure: the check says which.
+    void theCheckSaysWhenTheHelperIsMissingAndOnlyThen() {
+        addHost(QStringLiteral("gx10"));
+        ProviderInstance missing = instanceFor(QStringLiteral("gx10"));
+        missing.settings.insert("helper", QStringLiteral("~/nowhere/fugue-helper"));
+        SshCheck got;
+        bool done = false;
+        checkSshHost(missing, [&](const SshCheck &check) { got = check; done = true; });
+        QVERIFY(fugue::test::waitUntil([&] { return done; }, 30000));
+        QVERIFY(!got.ok);
+        QVERIFY(got.helperMissing);
+        // A host with no model folders fails too, but that is not a missing helper.
+        ProviderInstance folders = instanceFor(QStringLiteral("gx10"));
+        folders.settings.remove("models");
+        done = false;
+        checkSshHost(folders, [&](const SshCheck &check) { got = check; done = true; });
+        QVERIFY(fugue::test::waitUntil([&] { return done; }, 30000));
+        QVERIFY(!got.ok);
+        QVERIFY(!got.helperMissing);
+    }
+
     void noModelFoldersIsSaidByTheScript() {
         addHost(QStringLiteral("gx10"));
         ProviderInstance instance = instanceFor(QStringLiteral("gx10"));

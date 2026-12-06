@@ -19,6 +19,7 @@ struct SshCheck {
     QString hint; // what to do, for an error
     QString warning; // not an error: "gx10 also runs Fugue's helper service; two helpers share its GPU memory"
     std::optional<Description> described; // what it answered, when it did
+    bool helperMissing = false; // the host answered and there is no helper at the path (fugue-ssh: no helper at): Install helper is for this, not for an old build
 };
 
 // Called once, from the event loop. The session stays up afterwards for the idle stop to end (a Test then a run needs one connection).

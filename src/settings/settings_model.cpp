@@ -179,8 +179,10 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     loadProviders();
     // An update that ended may have changed the entry; what a host said (a Test, a run) or update_hosts may change the offers.
     connect(&m_hostUpdates, &HostUpdates::finished, this, [this](const QString &name, bool ok) {
-        if (ok && m_tests.remove(name)) // its Test said there was no helper (or an older one): that is settled now
+        if (ok) { // its Test said there was no helper (or an older one): the new helper answered, so the row is Ready
+            m_tests.insert(name, QVariantMap{{"state", "ok"}, {"text", tr("Installed: the helper answers.")}, {"hint", QString()}, {"command", QString()}});
             emit providerTestsChanged();
+        }
         loadProviders();
         emit providersChanged();
     });
@@ -780,7 +782,7 @@ void SettingsModel::testProvider(const QString &name) {
         if (!self)
             return;
         self->m_tests.insert(name, QVariantMap{{"state", check.ok ? "ok" : "error"}, {"text", check.warning.isEmpty() ? check.text : check.text + QLatin1Char('\n') + check.warning}, {"hint", check.hint},
-                                                 {"command", check.hint.contains(QLatin1String("fugue pair --ssh")) ? QStringLiteral("fugue pair --ssh ") + destination : QString()}});
+                                                 {"command", check.helperMissing ? QStringLiteral("fugue pair --ssh ") + destination : QString()}});
         emit self->providerTestsChanged();
     }, true);
 }
@@ -977,8 +979,11 @@ QString SettingsModel::addHostFolder(int row, const QString &path) {
     if (text.isEmpty() || text.contains(QLatin1Char(':')) || text.contains(QLatin1Char('\n')) || !(text.startsWith(QLatin1Char('/')) || text.startsWith(QLatin1String("~/"))))
         return tr("A folder on the host is an absolute path (or ~/...) with no colon in it.");
     const ProviderInstance &instance = m_instances.at(row);
+    const HostFolders shown = hostFolders(instance, HostModelCache::shared().lastKept(instance));
+    if (!shown.configured && !shown.known)
+        return tr("Test the host first: its usual model folders are not known yet, and adding one now would replace them.");
     QStringList folders;
-    for (const HostFolder &each : hostFolders(instance, HostModelCache::shared().lastKept(instance)).folders)
+    for (const HostFolder &each : shown.folders)
         folders << each.path;
     if (folders.contains(text))
         return {};

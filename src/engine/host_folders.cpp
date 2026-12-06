@@ -49,9 +49,11 @@ HostFolders hostFolders(const ProviderInstance &instance, const HostModelList &l
             files = int(std::count_if(list.models.cbegin(), list.models.cend(), [&](const HostModel &each) { return samePlace(path, each.root); }));
         result.folders.append({path, files});
     }
+    const QString cache = instance.settings.value(QStringLiteral("cache")).toString();
     if (!result.configured && result.known) // the host's own choice: the roots its files are under
         for (const HostModel &each : list.models) {
-            if (each.root.isEmpty())
+            // The helper lists its fetch cache as a root too; it is no model folder, and --models must never name it (the helper refuses).
+            if (each.root.isEmpty() || (!cache.isEmpty() && samePlace(cache, each.root)))
                 continue;
             const auto at = std::find_if(result.folders.begin(), result.folders.end(), [&](const HostFolder &folder) { return folder.path == each.root; });
             if (at == result.folders.end())

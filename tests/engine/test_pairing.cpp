@@ -221,6 +221,25 @@ private slots:
         QCOMPARE(plan.provider.settings.value("models").toString(), QStringLiteral("/home/bob/weights"));
         QCOMPARE(plan.provider.settings.value("cache").toString(), QStringLiteral("/data/cache"));
         QVERIFY(!plan.cacheDefaulted);
+        // A host whose home is "/" (or ends in a slash) joins cleanly: its own cache is kept as asked, and the default, which is no
+        // safe folder there, is left out without an error.
+        {
+            RemoteState rooted = state;
+            rooted.home = QStringLiteral("/");
+            PairOptions mine = options;
+            mine.cache = QStringLiteral("~/cache");
+            PairPlan at = planPairing(mine, rooted);
+            QVERIFY2(at.ok(), qPrintable(at.problems.value(0).message));
+            QCOMPARE(at.provider.settings.value("cache").toString(), QStringLiteral("/cache"));
+            mine.cache.clear();
+            at = planPairing(mine, rooted);
+            QVERIFY2(at.ok(), qPrintable(at.problems.value(0).message));
+            QVERIFY(at.cacheDefaulted);
+            QCOMPARE(at.provider.settings.value("cache").toString(), QStringLiteral("/fugue-cache")); // safe: /fugue-cache is no "/"
+            rooted.home = QStringLiteral("/home/bob/");
+            at = planPairing(mine, rooted);
+            QCOMPARE(at.provider.settings.value("cache").toString(), QStringLiteral("/home/bob/fugue-cache"));
+        }
         // An installed program makes it an upgrade; a service of the host's own is a warning, not a refusal.
         state.installed = {QStringLiteral("cuda")};
         state.serviceActive = true;
