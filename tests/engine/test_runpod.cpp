@@ -392,6 +392,7 @@ private slots:
         QVERIFY(m_boot.hosts.at(1).strictHostKey);
         QCOMPARE(m_boot.calls, 1);
         QVERIFY(m_boot.scripts.first().contains("--idle-s 600 --deadline "));
+        QVERIFY(m_boot.scripts.first().contains(" --grace-s 60 ")); // no session exists while the helper installs: the idle clock waits (finding 5)
         QVERIFY(m_boot.payloadSize > 100); // the watchdog
         QCOMPARE(m_install.calls, 1);
         QCOMPARE(m_install.podId, QString("pod123"));
@@ -1068,6 +1069,15 @@ private slots:
         QVERIFY(moved.watch != QString("ok"));
         QVERIFY(refreshed->value("helper_warning").toString().contains("another ssh address"));
         m_fake.sshHost = "10.0.0.9";
+    }
+
+    // Finding 5: the watchdog's idle clock starts after the ready timeout, the longest a start can take, so a slow install cannot get the pod ended mid-Start.
+    void theWatchdogsIdleClockWaitsForTheLongestStart() {
+        RunPod::Options o = options();
+        o.readyTimeoutMs = 20 * 60000;
+        RunPod pod(instance(), nullptr, o);
+        QVERIFY(start(pod).ok());
+        QVERIFY2(m_boot.scripts.first().contains(" --grace-s 1200 "), qPrintable(m_boot.scripts.first()));
     }
 
     // The default describe of a pod (worker thread -> the main thread's SshSession) reaches the helper through fake ssh.

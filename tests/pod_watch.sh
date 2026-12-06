@@ -39,6 +39,11 @@ reset; run --idle-s 0 --deadline 1 || fail "budget"
 reset; run --idle-s 1000 --deadline 1 || fail "deadline: exit $?"
 grep -q 'reason=budget' "$work/status" || fail "deadline reason"
 
+# the grace period: the idle clock starts after it (a start still installing has no session yet), the deadline does not wait for it
+reset; rc=0; T=2 run --idle-s 0 --grace-s 60 || rc=$?; [ "$rc" = 124 ] || fail "grace: exit $rc"; [ ! -e "$work/calls" ] || fail "grace: called the API"
+reset; run --idle-s 0 --grace-s 1 || fail "grace end: exit $?"; grep -q 'reason=idle' "$work/status" || fail "grace end reason"
+reset; run --idle-s 0 --grace-s 60 --deadline 1 || fail "grace deadline: exit $?"; grep -q 'reason=budget' "$work/status" || fail "grace deadline reason"
+
 # a live session keeps the pod; a zombie or a dead pid does not
 reset; mkdir "$work/tmp/fugue-ssh.a"; sleep 30 & live=$!; echo $live >"$work/tmp/fugue-ssh.a/pid"
 rc=0; T=2 run --idle-s 1 || rc=$?; [ "$rc" = 124 ] || fail "live: exit $rc"; [ ! -e "$work/calls" ] || fail "live: called the API"

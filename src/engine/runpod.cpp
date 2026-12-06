@@ -260,7 +260,7 @@ Result<Description> describeOnPod(QObject *context, const QString &name, const S
 
 // The one script of the bootstrap (design 2.4), run as `sh -s` through SshShell with the watchdog on its stdin. Everything it writes goes to
 // the container disk (<home>/.fugue-pod), never the volume. It prints "fugue-pod: <name>=<value>" lines.
-QString bootstrapScript(const RunPodLayout &layout, const QString &home, int idleSeconds, qint64 deadline) {
+QString bootstrapScript(const RunPodLayout &layout, const QString &home, int idleSeconds, qint64 deadline, int graceSeconds) {
     QStringList folders{layout.lib, layout.models, layout.cache};
     if (!layout.stateHome.isEmpty())
         folders << layout.stateHome;
@@ -278,9 +278,9 @@ if printf '%s\n' "$vars" | grep -q '^RUNPOD_API_KEY=.' && printf '%s\n' "$vars" 
   else
     export FUGUE_POD_WATCH_STATUS="$d/watch.status"
     if command -v setsid >/dev/null 2>&1; then
-      setsid nohup /bin/sh "$d/watch.sh" --idle-s %3 --deadline %4 </dev/null >"$d/watch.log" 2>&1 &
+      setsid nohup /bin/sh "$d/watch.sh" --idle-s %3 --deadline %4 --grace-s %6 </dev/null >"$d/watch.log" 2>&1 &
     else
-      nohup /bin/sh "$d/watch.sh" --idle-s %3 --deadline %4 </dev/null >"$d/watch.log" 2>&1 &
+      nohup /bin/sh "$d/watch.sh" --idle-s %3 --deadline %4 --grace-s %6 </dev/null >"$d/watch.log" 2>&1 &
     fi
     echo $! >"$d/watch.pid"
   fi
@@ -293,7 +293,8 @@ if [ -x %5 ]; then echo "fugue-pod: helper=present"; else echo "fugue-pod: helpe
         .arg(shellQuote(home + QStringLiteral("/.fugue-pod")), quoted.join(QLatin1Char(' ')))
         .arg(idleSeconds)
         .arg(deadline)
-        .arg(shellQuote(layout.lib + QStringLiteral("/fugue-helper-cuda")));
+        .arg(shellQuote(layout.lib + QStringLiteral("/fugue-helper-cuda")))
+        .arg(graceSeconds);
 }
 
 } // namespace
@@ -1319,7 +1320,7 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
     const QByteArray watchBytes = watchScript.readAll();
     const RunPodLayout layout = runPodLayout(snapshot.layout == QLatin1String("volume"), m_options.workspace, m_options.home);
     const qint64 deadline = snapshot.budgetUsd > 0 && snapshot.pricePerHour > 0 ? snapshot.startedAt.toSecsSinceEpoch() + qint64(snapshot.budgetUsd / snapshot.pricePerHour * 3600) : 0;
-    const QString script = bootstrapScript(layout, m_options.home, snapshot.idleMinutes * 60, deadline);
+    const QString script = bootstrapScript(layout, m_options.home, snapshot.idleMinutes * 60, deadline, std::max(60, m_options.readyTimeoutMs / 1000)); // the install that follows has no session yet: the idle clock waits for it
 
     auto stopFlag = std::make_shared<std::atomic<bool>>(false);
     m_provisionStop = stopFlag;
