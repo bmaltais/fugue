@@ -47,10 +47,10 @@ bool opAvailable(const OpSpec &spec) {
     const std::vector<std::string> providers = Ort::GetAvailableProviders();
     if (std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") == providers.end())
         return false;
-    static const bool device = [&spec] {
+    static const bool device = [] {
         const bool found = cudaDeviceExists();
         if (!found)
-            std::fprintf(stderr, "fugue-helper: no %s: the NVIDIA driver does not load or shows no device\n", spec.capability);
+            std::fprintf(stderr, "fugue-helper: no CUDA device: the NVIDIA driver does not load or shows no device (the ops that need CUDA are not offered)\n");
         return found;
     }();
     return device;
