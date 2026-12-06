@@ -198,6 +198,7 @@ public:
     bool openTemplateWithFiles(const Template &chosen, std::function<void(bool)> opened = {});
     // The template's own models, a tab at once (the canvas actions' workflows, which act on the tab): no files swapped in.
     bool openTemplateAsIs(const QString &id);
+    std::optional<Template> findTemplate(const QString &id) const; // from the cache when it is current, else the folders
     bool openTemplateByIdThen(const QString &id, std::function<void(bool)> opened);
     // The suffix File > Export for sharing gives the shown workflow: `fugueapp` when it has an `app` block (an app bundle,
     // #394), else `fuguepack`.

@@ -670,7 +670,7 @@ bool Workflows::noticeUndoable() const { return m_choice->undoable(); }
 void Workflows::undoNotice() { m_choice->undo(); }
 
 bool Workflows::openTemplateForDownload(const QString &id) {
-    const std::optional<Template> chosen = TemplateLibrary(m_templateRoots, m_registry).find(id);
+    const std::optional<Template> chosen = findTemplate(id);
     if (!chosen)
         return false;
     // The Get ready sheet opens by itself when something is missing; every model with a file of its own is set to Download. The person
@@ -1526,6 +1526,8 @@ void Workflows::refreshTemplateRoots() {
 }
 
 QList<Template> Workflows::templateList() const {
+    if (m_templatesKnown && !templatesReading()) // the cache the cards were read from: no scan of every file on the GUI thread
+        return m_templateList;
     return TemplateLibrary(m_templateRoots, m_registry).list();
 }
 
@@ -1540,10 +1542,20 @@ bool Workflows::openCopyOf(const QString &file, const QString &title) {
     return true;
 }
 
+std::optional<Template> Workflows::findTemplate(const QString &id) const {
+    // A click must not scan and parse every template file (about 200 ms for 85, on the GUI thread): the cache the cards were read from
+    // answers, unless a read is under way or due (roots or files may have changed), then the folders are asked.
+    if (m_templatesKnown && !templatesReading())
+        for (const Template &t : m_templateList)
+            if (t.id == id)
+                return t;
+    return TemplateLibrary(m_templateRoots, m_registry).find(id);
+}
+
 bool Workflows::openTemplateById(const QString &id) { return openTemplateByIdThen(id, {}); }
 
 bool Workflows::openTemplateAsIs(const QString &id) {
-    const std::optional<Template> chosen = TemplateLibrary(m_templateRoots, m_registry).find(id);
+    const std::optional<Template> chosen = findTemplate(id);
     if (!chosen) {
         setNotice(tr("There is no template %1.").arg(id));
         return false;
@@ -1552,7 +1564,7 @@ bool Workflows::openTemplateAsIs(const QString &id) {
 }
 
 bool Workflows::openTemplateByIdThen(const QString &id, std::function<void(bool)> opened) {
-    const std::optional<Template> chosen = TemplateLibrary(m_templateRoots, m_registry).find(id);
+    const std::optional<Template> chosen = findTemplate(id);
     if (!chosen) {
         setNotice(tr("There is no template %1.").arg(id));
         return false;
@@ -1879,7 +1891,7 @@ void Workflows::downloadMissing() {
 }
 
 bool Workflows::downloadTemplate(const QString &id) {
-    const std::optional<Template> chosen = TemplateLibrary(m_templateRoots, m_registry).find(id);
+    const std::optional<Template> chosen = findTemplate(id);
     if (!chosen)
         return false;
     // A template that needs a pack has models whose type may come from it, and a direct download refuses those:
