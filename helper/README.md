@@ -8,6 +8,7 @@ run as separate calls ([spec 8.10](../docs/spec.md#810-gpu-memory-and-the-helper
 | `CMakeLists.txt` | The pin: stable-diffusion.cpp, ggml and CUTLASS commits with their SHA-256 |
 | the fork (`bmaltais/stable-diffusion.cpp`) | The engine itself is not in this repo: it is the fork's `fugue` branch ([The fork](#the-fork)). Its changes: `fugue.*` image and video options, the stage file format (`src/api/fugue_stages.h`), the stage runs (`src/api/fugue_stage.cpp`: the cut of a rendered program, the `fugue::` built-ins, the reader of a clip's YUV4MPEG2), one hook each in `generate_images` and `generate_video`, the opt-in soft-mask blend (see The seam), and `ref_image_args` (`resize_before_vae=false` keeps each edit reference at its own size; `generation_image.cpp`) |
 | `src/main.cpp` | `fugue-helper <request.json>` (one operation, then exit) `fugue-helper --serve` (the provider protocol over stdio, for Fugue's `fugue-helper` provider; `--serve --socket PATH [--idle-exit SECONDS]` is the same protocol on a Unix socket for the command line's helper, [below](#the-command-lines-helper---serve---socket-847)) and `fugue-helper --serve-http` (the same over HTTP, for a paired host); the formats are at its top |
+| `src/ops/` | The ops that run outside the engine, one file each (`reconstruct.cpp`, `removebg.cpp`, `segment.cpp`, `object3d.cpp`), their table (`registry.cpp`) and what they share (`op.h`, `onnx_support.h`): [Ops](#ops-srcops) |
 | `smoke-http.sh` | `curl` checks of `--serve-http` that need no model |
 | `fugue-helper.service` | A systemd user unit for a paired host |
 
@@ -126,7 +127,7 @@ A picture to the mask of its subject (a gray PNG of its size, spec 8.1), through
 CUDA (listed in `describe` wherever the library opens). The request: `{"op": "removebg", "image": IN, "output": OUT, "context":
 {"model_path"}, "params": {"device", "invert", "threshold"}}`; the capability over `--serve` is `image.removebg`, its output `mask.png`.
 It is the pattern for the next ONNX image ops (segmentation, depth, inpainting): a pure header with the pre- and post-processing and
-the graph check, the session's run in `src/onnx_image.h`, and the op in main.cpp that checks the request, opens the session
+the graph check, the session's run in `src/onnx_image.h`, and the op in `src/ops/removebg.cpp` that checks the request, opens the session
 (`openOnnxSession`) and writes the file.
 
 - `src/birefnet.h` holds the parts with no ONNX Runtime (the input from a picture, the mask from the logits, the graph check);
@@ -170,6 +171,27 @@ tarballs' CPU library has none). The request: `{"op": "object3d", "image": IN, "
 - `src/pil_resize.h` (Pillow's resampler) and `src/onnx_file.h` (the graph read from the protobuf) are shared with reconstruct.
 - The splat is written by the app's `src/engine/splat_file.cpp`, compiled into the helper.
 - Not done here: the framing refit and pose search against the matte, the catalog entries and the node (#952).
+
+## Ops (`src/ops/`)
+
+An op that runs outside the engine (reconstruct, removebg, segment, object3d; later ones) is one file in `src/ops/` and
+one entry in a table, so `main.cpp` keeps the server, the command line, stdio and HTTP and knows no op by name. The ops that run on the engine
+itself (`encode`, `sample`, `decode`, `vae_encode`, `generate`, `upscale`, `restore`) stay in `main.cpp`: they share its contexts, its
+engine-error plumbing and its stage files, and none is a unit apart.
+
+- `ops/op.h`: `OpSpec` (the request's `op`, the capability `describe` lists, the file the job writes, what it `needs` (nothing, ONNX Runtime,
+  ONNX Runtime with CUDA), the names of its outputs and their format over HTTP, the folders its context keys look in, the extra context keys a
+  remote client may set, the folders whose `.zip` bundles are models, and `run`), with `fail`, `required`, `Hooks` (progress, cancelled, the
+  stop of a run) and `ModelRoom` (`makeRoom`, `dropAll`: the engine's loaded models give way to the op's session).
+- `ops/onnx_support.h`: the ONNX Runtime opened at run time, `openOnnxSession`, `checkModelFile`, `StopScope`; compiled only with
+  `FUGUE_HELPER_ONNX`, an op file compiles either way and says "built without ONNX Runtime" at run time.
+- `ops/registry.cpp`: the table, explicit and in the order `describe` lists the capabilities, not self-registering objects (a registrar in an
+  object nothing references is dropped by the linker, and the op would be missing without an error). `opAvailable` decides what `describe` offers.
+
+`main.cpp` reads the table for the capability list, the capability-to-op map and each op's output file (`submit`), the `model_path` (and other
+key) folders and bundle folders (`models`, handle resolution), the allowed context keys and the output formats. **A new op is one file in
+`src/ops/` that defines `const OpSpec &<name>Op()`, a declaration and a line in `registry.cpp`, and its file name in `helper/CMakeLists.txt`'s
+`add_executable(fugue-helper ...)`.** Its pure parts stay in a header beside `main.cpp` with its own test target (as `birefnet.h`).
 
 ## The seam
 
