@@ -20,7 +20,7 @@ the tests that name it, plus `qmllint` (four chunks run at the same time, and wi
 the changed `.qml` files; the whole suite lints all of them); a change to the engine, the CLI or the nodes also runs the tests that
 start the built `fugue` (`tests/cli`, `tests/nodes`); any change under `src/` also runs `fugue_tests`, the English-catalog check that fails on a new `tr()`/`qsTr()` string missing from `src/i18n/en.json`. A shared file (build files, resources, `Main.qml`,
 core headers, test helpers, templates) runs the whole suite, and a change no test covers (documentation) runs
-nothing. It errs towards running more. Run the whole suite before you merge.
+nothing, except that `tests/docs/test_doc_facts.cpp` holds the README and guides to the code (links, pictures, template count, install.sh options, F1); run it with `bin/build test_doc_facts && build/test_doc_facts` after a doc edit. It errs towards running more. Run the whole suite before you merge.
 
 `bin/build` builds the engine, core, cli and nodes libraries as shared objects (`-DFUGUE_SHARED_LIBS=ON`, the
 default there): an edit to an engine or node source relinks one library instead of ~215 programs (a one-file

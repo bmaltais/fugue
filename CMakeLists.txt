@@ -459,6 +459,15 @@ foreach(test_source ${fugue_nodes_tests})
   fugue_add_test(${test_name})
 endforeach()
 
+# Doc facts: what the README and guides state (links, pictures, counts, options, keys) held against the code.
+file(GLOB fugue_docs_tests CONFIGURE_DEPENDS tests/docs/*.cpp)
+foreach(test_source ${fugue_docs_tests})
+  get_filename_component(test_name ${test_source} NAME_WE)
+  add_executable(${test_name} ${test_source})
+  target_link_libraries(${test_name} PRIVATE fugue_core Qt6::Test)
+  fugue_add_test(${test_name})
+endforeach()
+
 # Canvas tests: each tests/canvas/<name>.cpp is its own QtTest executable with the app's
 # code, the real Main.qml and the built-in node types.
 file(GLOB fugue_canvas_tests CONFIGURE_DEPENDS tests/canvas/*.cpp)
