@@ -151,6 +151,7 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
             fields.append({QLatin1String(name), false});
     for (auto it = instance.settings.begin(); it != instance.settings.end(); ++it)
         if (it.key() != QLatin1String("monthly_budget_usd") && // a paid service's budget has its own row, not a field of the module (#403 part 4)
+            !it.value().isObject() && !it.value().isArray() && // not editable as text: the `managed` mark of a host Fugue set up
             !std::any_of(fields.begin(), fields.end(), [&](const ModuleField &f) { return f.name == it.key(); }))
             fields.append({it.key(), secretName.match(it.key()).hasMatch()});
     return fields;

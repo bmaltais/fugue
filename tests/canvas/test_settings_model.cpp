@@ -421,6 +421,27 @@ private slots:
         QCOMPARE(saved.settings.value("image_models").toString(), QStringLiteral("gpt-image-1, dall-e-3"));
     }
 
+    // The `managed` mark of a host Fugue set up is an object, not a text field: it must not show as an empty field in the row.
+    void theManagedMarkIsNotAField() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ProviderInstance row;
+        row.name = QStringLiteral("spark");
+        row.type = QStringLiteral("ssh");
+        row.address = QStringLiteral("ssh://spark");
+        row.settings = QJsonObject{{"helper", QStringLiteral("~/.local/lib/fugue/fugue-helper-cuda")}, {"managed", QJsonObject{{"by", "fugue pair"}, {"host", "spark"}}}};
+        const QString providers = dir.filePath("providers.json");
+        QVERIFY(saveProviderInstances(providers, {row}).isEmpty());
+        SettingsModel model(dir.filePath("settings.json"), providers);
+        QStringList names;
+        for (const QVariant &each : model.providers())
+            if (each.toMap().value("name").toString() == QLatin1String("spark"))
+                for (const QVariant &field : each.toMap().value("fields").toList())
+                    names << field.toMap().value("name").toString();
+        QVERIFY(names.contains(QStringLiteral("helper")));
+        QVERIFY2(!names.contains(QStringLiteral("managed")), qPrintable(names.join(',')));
+    }
+
     // An ssh host (spec 8.7): several can be added, each with its own name; the address is typed as a destination and stored as ssh://<destination>; there is
     // no key; Test connects (a fake ssh that links the tunnel to a local server, no real ssh) and says what answered, or why not.
     void sshHostsAreAddedByDestinationAndTested() {
@@ -536,6 +557,7 @@ private slots:
         QCOMPARE(model.setProviderField(first + 1, "address", "spark"), QString());
         QCOMPARE(model.setProviderField(first + 1, "helper", QFINDTESTDATA("../engine/fake_ssh_helper.sh")), QString());
         QCOMPARE(model.setProviderField(first + 1, "models", ""), QString());
+        QCOMPARE(model.setProviderField(first + 1, "cache", ""), QString()); // with a cache a fresh host starts on an empty models folder (no error)
         model.testProvider("SSH host 2");
         QTRY_COMPARE_WITH_TIMEOUT(model.providerTests().value("SSH host 2").toMap().value("state").toString(), QStringLiteral("error"), 5000);
         QVERIFY2(model.providerTests().value("SSH host 2").toMap().value("noModelFolders").toBool(), qPrintable(model.providerTests().value("SSH host 2").toMap().value("text").toString()));

@@ -376,7 +376,13 @@ QByteArray sshScript(const SshHost &host, const QByteArray &key, int port, const
     if (host.models.isEmpty()) {
         add(QStringLiteral("models="));
         add(QStringLiteral("for m in \"$HOME/ComfyUI/models\" \"$HOME/fugue-models\" \"$HOME/.local/share/omarchy/agent-local/models\"; do if [ -d \"$m\" ]; then models=\"${models:+$models:}$m\"; fi; done"));
-        add(QStringLiteral("if [ -z \"$models\" ]; then echo \"fugue-ssh: no model folders\" >&2; exit 3; fi"));
+        // A host with a fetch cache is a fresh host, not a broken one: the helper starts on an empty ~/fugue-models (it must name a folder, and
+        // may not use the cache as one), and the window says "No models found". With no cache either, there is nothing to fetch into.
+        const QString none = QStringLiteral("echo \"fugue-ssh: no model folders\" >&2; exit 3");
+        if (host.cache.isEmpty())
+            add(QStringLiteral("if [ -z \"$models\" ]; then ") + none + QStringLiteral("; fi"));
+        else
+            add(QStringLiteral("if [ -z \"$models\" ]; then if mkdir -p \"$HOME/fugue-models\" 2>/dev/null; then models=\"$HOME/fugue-models\"; else ") + none + QStringLiteral("; fi; fi"));
     } else {
         add(QStringLiteral("models=") + shellPath(host.models));
     }
