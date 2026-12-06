@@ -454,12 +454,16 @@ void RemoteHelperProvider::submitCold(const JobRequest &request, Reply<QString> 
         emit statusChanged(id, found->status);
         QPointer<RemoteHelperProvider> self(this);
         m_options.ssh->acquire(this, [self, id, request](const SshTunnel &tunnel, const Error &error) {
-            if (!self || !self->m_jobs.contains(id) || self->m_jobs.value(id).status.isTerminal())
+            if (!self)
+                return;
+            if (error.code.isEmpty()) { // the session is up whatever became of this job: the next one joins it
+                self->m_tunnel = tunnel;
+                self->m_tunnelLost = false;
+            }
+            if (!self->m_jobs.contains(id) || self->m_jobs.value(id).status.isTerminal())
                 return; // cancelled meanwhile: the session stays up for the next job
             if (!error.code.isEmpty())
                 return self->fail(id, error);
-            self->m_tunnel = tunnel;
-            self->m_tunnelLost = false;
             // The helper of a session that restarted holds none of the models: the first step waits for them to load again.
             Job &job = self->m_jobs[id];
             job.note = tunnel.generation > 1 ? QStringLiteral("Reloading models…") : QString();
@@ -676,6 +680,8 @@ void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QStr
 }
 
 void RemoteHelperProvider::startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply, const QString &linkedId) {
+    if (!linkedId.isEmpty() && (!m_jobs.contains(linkedId) || m_jobs.value(linkedId).status.isTerminal()))
+        return; // cancelled (or failed) while the host was asked: a job that is over stays over
     const QString id = linkedId.isEmpty() ? QStringLiteral("upload-%1").arg(++m_uploadCount) : linkedId;
     auto upload = std::make_shared<Upload>();
     upload->request = request;
@@ -1530,6 +1536,12 @@ void RemoteHelperProvider::startDone(const QString &why) {
 void RemoteHelperProvider::sessionEnded(const QString &why) {
     m_tunnel = {};
     m_tunnelLost = true;
+    // A cold job (submitCold) that only waits for its session has nothing on the ended one: a late `ended` of the generation before
+    // must not fail it.
+    QSet<QString> waiting;
+    for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it)
+        if (it->hostJob.isEmpty() && it->generation == 0 && !m_uploads.contains(it.key()) && !m_linked.contains(it.key()) && it.key().startsWith(QLatin1String("start-")))
+            waiting.insert(it.key());
     for (const std::shared_ptr<Upload> &upload : std::as_const(m_uploads)) {
         upload->cancelled->store(true);
         if (upload->inFlight)
@@ -1541,6 +1553,8 @@ void RemoteHelperProvider::sessionEnded(const QString &why) {
                                   QStringLiteral("The ssh session to %1 ended%2").arg(m_instance.name, why.isEmpty() ? QStringLiteral(" (it was idle).") : QStringLiteral(": ") + why),
                                   QStringLiteral("The next job starts it again. Check that `ssh %1` works in a terminal.").arg(m_options.ssh->host().destination));
     for (const QString &id : m_jobs.keys()) {
+        if (waiting.contains(id))
+            continue;
         if (!m_jobs.value(id).status.isTerminal())
             fail(id, error);
         m_jobs[id].hostJob.clear(); // an id of the ended helper: it means nothing now, and the next helper's "1" is another job

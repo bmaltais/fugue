@@ -538,6 +538,47 @@ private slots:
         QVERIFY(messages.contains(QStringLiteral("Connecting to gx10…")));
     }
 
+    // A job made for a cold host while the end of the old session is still on its way (`ended` is queued) waits for its own session: the
+    // late end of the old one does not fail it.
+    void aColdJobIsNotFailedByTheLateEndOfTheSessionBeforeIt() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        host.server.on("POST", "/fugue/v1/status", [](const HttpRequest &) { return HttpResponse{200, json({{"state", "done"}})}; });
+        host.server.on("POST", "/fugue/v1/result", [](const HttpRequest &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.insert("idle_timeout_s", QStringLiteral("1"));
+        const auto provider = providerFor(instance);
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY(first.ok());
+        FUGUE_WAIT_COMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(first.value(), r); }).value().state, QStringLiteral("done"), 5000);
+        // With this thread not running events, the session's idle stop ends the session and queues `ended` for it; the next job meets the
+        // session already gone, then the old session's end arrives.
+        QThread::msleep(2200);
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(job.ok(), qPrintable(why(job)));
+        QVERIFY2(job.value().startsWith(QStringLiteral("start-")), qPrintable(job.value()));
+        JobStatus status;
+        FUGUE_WAIT_VERIFY((status = await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value()).state == QLatin1String("done"), 5000);
+        QVERIFY(status.error.code.isEmpty());
+    }
+
+    // A cold job cancelled before its session is up leaves the session usable: the next job does not claim to connect again.
+    void aCancelledColdJobStillLetsTheNextJoinTheSession() {
+        addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY(first.ok());
+        QVERIFY(await<QString>([&](Reply<QString> r) { provider->cancel(first.value(), r); }).ok());
+        QStringList messages;
+        QObject::connect(provider.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { messages << status.message; });
+        const auto session = SshSession::forHost(sshHostOf(instanceFor(QStringLiteral("gx10"))));
+        FUGUE_WAIT_VERIFY(session->current().has_value(), 5000); // its session came up although nobody wanted it
+        const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY(second.ok());
+        QVERIFY2(!second.value().startsWith(QStringLiteral("start-")), qPrintable(second.value()));
+        QTest::qWait(100);
+        QVERIFY2(!messages.contains(QStringLiteral("Connecting to gx10…")), qPrintable(messages.join('|')));
+    }
+
     void aJobFromAnEndedGenerationIsNeverPolledOnTheNewOne() {
         Host &host = addHost(QStringLiteral("gx10"));
         const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));

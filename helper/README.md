@@ -581,8 +581,8 @@ cheap latent-to-RGB projection (a picture of the latent's size, a few ms), `vae`
 with the full VAE each time, `tae` uses the tiny autoencoder of the context's `taesd_path` (without one it is
 `proj`); anything else is none. The interval is every Nth step so that about 8 pictures come (`ceil(steps / 8)`, from
 `sample.steps`). Each picture is written beside `<output_dir>/preview.png` and renamed over it, and a status line
-`{"op": "status", ..., "preview": "<output_dir>/preview.png"}` says it is new. Video models, the one-shot
-mode and video models make none. Over `--serve-http` there is no status line to push: the frames are written the same way, `submit` takes the same
+`{"op": "status", ..., "preview": "<output_dir>/preview.png"}` says it is new. Video models and the one-shot
+mode make none. Over `--serve-http` there is no status line to push: the frames are written the same way, `submit` takes the same
 `"preview"` key (Fugue sends it to a host as to a local helper, from `step_preview`), `status` carries `"preview_seq"` (how many frames the
 job has written, absent before the first) and `GET /fugue/v1/preview/<job>` answers the newest as `image/png`. Fugue polls `status`, and
 fetches the frame when `preview_seq` grew, one request at a time; it keeps a frame only when it is a PNG of at most 8 MB, ends the transfer
