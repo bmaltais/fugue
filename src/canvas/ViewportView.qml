@@ -122,6 +122,9 @@ Item {
         property point at
         property bool moved: false
         onPressed: mouse => {
+            // A number typed and not entered is applied by the field losing the focus, before the drag owns the camera.
+            if (yawField.editing || pitchField.editing)
+                root.forceActiveFocus()
             if (!orbitModel.press(mouse.button, mouse.modifiers, mouse.x, mouse.y)) {
                 mouse.accepted = false
                 return
@@ -294,12 +297,14 @@ Item {
         function shown() { return qsTr("%1°").arg(Math.round(value * 10) / 10) }
         function revert() { dirty = false; input.text = shown() }
         function apply() {
-            if (!dirty)
-                return
-            dirty = false
-            const typed = Number(input.text.replace(/[°\s]/g, "").replace(",", "."))
-            if (input.text.trim() !== "" && isFinite(typed))
-                orbitModel.setAngle(name, typed)
+            if (dirty) {
+                dirty = false
+                const stripped = input.text.replace(/[°\s]/g, "").replace(",", ".")
+                const typed = Number(stripped)
+                if (stripped !== "" && isFinite(typed))
+                    orbitModel.setAngle(name, typed)
+            }
+            // Nothing typed: show the camera as it is now (an Undo or Reset while the field was not edited).
             input.text = shown()
         }
         Connections {
@@ -348,6 +353,21 @@ Item {
                     selectAll()
                 } else {
                     field.apply()
+                }
+            }
+            // The arrows are the field's, not the view's camera keys; Up and Down step the number by a degree (Shift: a tenth).
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                    const step = (event.modifiers & Qt.ShiftModifier ? 0.1 : 1) * (event.key === Qt.Key_Up ? 1 : -1)
+                    field.dirty = false
+                    orbitModel.setAngle(field.name, Math.round((orbitModel.angle(field.name) + step) * 10) / 10)
+                    input.text = field.shown()
+                    input.selectAll()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+                    // At the end of the text the input would let the key through to the view's pan keys: move the cursor here.
+                    input.cursorPosition = Math.max(0, Math.min(input.text.length, input.cursorPosition + (event.key === Qt.Key_Left ? -1 : 1)))
+                    event.accepted = true
                 }
             }
             Keys.onEscapePressed: event => { field.revert(); root.forceActiveFocus(); event.accepted = true }

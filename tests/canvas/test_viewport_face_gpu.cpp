@@ -213,11 +213,37 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_Escape);
         QTRY_COMPARE(yaw->property("text").toString(), QString("10°"));
         QCOMPARE(app.model.undoStack()->count(), steps);
+        // A number typed and not entered is applied when a press in the view takes the focus (before the drag owns the camera).
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(yaw));
+        QTRY_VERIFY(yaw->hasActiveFocus());
+        type("30");
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, (mid + QPointF(0, 40)).toPoint());
+        QTRY_COMPARE(yaw->property("text").toString(), QString("30°"));
+        QCOMPARE(app.model.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 30.0);
+        // Arrow keys in a field do not move the camera; Up steps the number by a degree.
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(yaw));
+        QTRY_VERIFY(yaw->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_Right);
+        QTest::keyClick(app.window, Qt::Key_Left);
+        QTest::keyClick(app.window, Qt::Key_Up);
+        QTRY_COMPARE(yaw->property("text").toString(), QString("31°"));
+        QCOMPARE(app.model.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 31.0);
+        QCOMPARE(app.model.viewCamera("view").value("camera").toMap().value("target_x").toDouble(), 0.0);
+        // Only a degree sign left: nothing is applied.
+        QTest::keyClick(app.window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(app.window, Qt::Key_Backspace);
+        QTest::keyClick(app.window, 0xB0 /* degree sign */);
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QCOMPARE(app.model.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 31.0);
+        // Undo while the field is not edited: it follows, and a focus pass does not bring the old number back.
+        app.model.undoStack()->undo();
+        QTRY_COMPARE(yaw->property("text").toString(), QString("30°"));
+        const int settled = app.model.undoStack()->count();
         // Clicking in and away without typing writes nothing either (the shown number is rounded).
         QTest::mouseClick(app.window, Qt::LeftButton, {}, center(yaw));
         QTRY_VERIFY(yaw->hasActiveFocus());
         QTest::keyClick(app.window, Qt::Key_Return);
-        QCOMPARE(app.model.undoStack()->count(), steps);
+        QCOMPARE(app.model.undoStack()->count(), settled);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
