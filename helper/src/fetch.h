@@ -428,7 +428,8 @@ public:
         const std::string lower = lowerCase(name);
         if (isOnnxFileName(name))
             return true;
-        for (const char *end : {".safetensors", ".gguf", ".sft", ".json"}) {
+        // A .zip is SAM 2.1's bundle (image.segment unpacks two graphs from it, by fixed names: sam_zip.h); nothing else opens one.
+        for (const char *end : {".safetensors", ".gguf", ".sft", ".json", ".zip"}) {
             const size_t length = std::char_traits<char>::length(end);
             if (lower.size() > length && lower.compare(lower.size() - length, length, end) == 0)
                 return true;
@@ -609,7 +610,7 @@ public:
         if (parts < 2)
             return "the name \"" + name + "\" must name the model's folder first (\"diffusion_models/file.gguf\")";
         if (!fetchableName(path.filename().string()))
-            return "the name \"" + name + "\" is not a file type fetched (.safetensors, .gguf, .sft, .onnx and its .onnx.data or .onnx_data weights, and a tokenizer's .json; pickle formats such as .ckpt, .pt, .pth, .pkl and .bin can run code when loaded)";
+            return "the name \"" + name + "\" is not a file type fetched (.safetensors, .gguf, .sft, .onnx and its .onnx.data or .onnx_data weights, SAM 2.1's .zip bundle, and a tokenizer's .json; pickle formats such as .ckpt, .pt, .pth, .pkl and .bin can run code when loaded)";
         if (!m_config.cache.empty()) {
             std::error_code ec;
             const fs::path canonical = fs::weakly_canonical(m_config.cache / path, ec);

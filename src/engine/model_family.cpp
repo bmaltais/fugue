@@ -50,6 +50,7 @@ const QList<Rule> &rules() {
         {{QStringLiteral("seedvr2-model")}, QStringLiteral("SeedVR2"), re(QStringLiteral(""))},
         {{QStringLiteral("upscale-model")}, QStringLiteral("Real-ESRGAN"), re(QStringLiteral("esrgan"))},
         {{QStringLiteral("birefnet-model")}, QStringLiteral("BiRefNet"), re(QStringLiteral(""))},
+        {{QStringLiteral("sam2-model")}, QStringLiteral("SAM 2.1"), re(QStringLiteral(""))},
     };
     return table;
 }

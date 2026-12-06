@@ -111,7 +111,8 @@
     "vae-encode-video",
     "view-3d",
     "object-3d",
-    "remove-background"
+    "remove-background",
+    "segment"
   ],
   "types": [
     {
@@ -378,6 +379,18 @@
       ],
       "folders": [
         "birefnet"
+      ]
+    },
+    {
+      "id": "fugue/sam2-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "SAM 2.1 model",
+      "extensions": [
+        ".zip"
+      ],
+      "folders": [
+        "sam2"
       ]
     }
   ]

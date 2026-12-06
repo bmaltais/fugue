@@ -137,6 +137,25 @@ the graph check, the session's run in `src/onnx_image.h`, and the op in main.cpp
   `fugue-helper-onnx-image-test`, test `onnx-image`).
 - `src/pil_resize.h` gained Pillow's bilinear filter, on bytes and on one plane of floats.
 
+## Select Subject (`image.segment`, SAM 2.1)
+
+A picture and prompts to the mask of the object they name (a gray PNG of the picture's size, spec 8.1), through the same ONNX Runtime. The
+request: `{"op": "segment", "image": IN, "output": OUT, "context": {"model_path"}, "params": {"positive", "negative", "box", "device",
+"invert", "soft"}}`; the capability over `--serve` is `image.segment`, its output `mask.png`. `positive` and `negative` are points, one
+`x y` a line, `box` is `x1 y1 x2 y2` a line (several lines, several objects, one mask), all in the picture's pixels; the model is the
+`.zip` bundle of SAM 2.1's encoder and decoder graphs. The second ONNX image op: the same pattern as Remove Background, with two parts of its own.
+
+- The bundle is unpacked once (`src/sam_zip.h`, under `<cache>/.unpacked`, else `~/.cache/fugue-helper/unpacked`) with the zip reader the
+  engine vendors (miniz): two entries by suffix, written under fixed names, a size cap, no path from the archive used. `test/sam_test.cpp`
+  makes archives with the same library (a bomb, a `..` name, a missing decoder).
+- The embeddings of the last two pictures are kept in the process (`SamEmbeddingCache` in `src/sam.h`, keyed by the bundle and the picture's
+  SHA-256, 128 MB at most), so another click on the same picture opens only the small decoder. It is per process: a one-shot
+  `fugue-helper request.json` keeps nothing, `--serve` and `--serve-http` do.
+- `src/sam.h` holds the parts with no ONNX Runtime (prompts, the choice among the decoder's masks, the mask, the graph checks);
+  `test/sam_test.cpp` tests them against the Segment pack's Python (Pillow 13 and NumPy values copied in)
+  (`cmake --build build-helper-<backend> --target fugue-helper-sam-test && ctest --test-dir build-helper-<backend> -R sam`).
+  `src/sam_run.h` holds the two session runs. No stand-in graph runs in CI: the pack has none, and the real bundle is 117 MB.
+
 ## Object to 3D (`image.object3d`, TripoSplat)
 
 A cut-out of one object (a PNG with alpha) to a Gaussian splat PLY with the predicted camera in its header (spec 8.1 and 14.7),

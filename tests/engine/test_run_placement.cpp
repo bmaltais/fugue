@@ -289,6 +289,7 @@ private slots:
         QCOMPARE(needs.last().handle.value("resource").toString(), QStringLiteral("fugue/vggt-weights"));
         QVERIFY(hostTakesFile(needs.first().model) && hostTakesFile(needs.last().model));
         QVERIFY(hostTakesFile("triposplat/triposplat_flow.onnx.data"));
+        QVERIFY(hostTakesFile("sam2/sam2.1_hiera_tiny_20260221.zip") && !hostTakesFile("a.tar"));
         QVERIFY(!hostTakesFile("a.ckpt") && !hostTakesFile("a.pt") && !hostTakesFile("a.data") && !hostTakesFile("a.bin"));
     }
 

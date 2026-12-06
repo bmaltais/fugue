@@ -102,7 +102,7 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
+add_executable(fugue-helper src/main.cpp src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/sam.h src/sam_run.h src/sam_zip.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7): the helper's own client (src/http_get.h) over OpenSSL, certificates
 # verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that
@@ -125,7 +125,7 @@ else()
   message(WARNING "OpenSSL not found: this fugue-helper cannot fetch models by source (--cache)")
 endif()
 target_link_libraries(fugue-helper PRIVATE fugue_helper_tls)
-# ONNX Runtime for image.reconstruct (VGGT, src/reconstruct.h), image.removebg (BiRefNet, src/birefnet.h) and image.object3d (TripoSplat, src/object3d.h): optional, and only its
+# ONNX Runtime for image.reconstruct (VGGT, src/reconstruct.h), image.removebg (BiRefNet, src/birefnet.h), image.segment (SAM 2.1, src/sam.h) and image.object3d (TripoSplat, src/object3d.h): optional, and only its
 # headers are needed to build. The helper opens libonnxruntime.so.1 itself on first use (dlopen; ORT_API_MANUAL_INIT), so the same binary
 # starts on a host without it and simply does not offer the capabilities; a package lists onnxruntime as an optional dependency. The library must be at least the headers' version
 # (ORT_API_VERSION). ON (the default) uses the headers when they are found; OFF leaves the operation out.
@@ -224,6 +224,16 @@ target_include_directories(fugue-helper-birefnet-test SYSTEM PRIVATE ${sdcpp_SOU
 target_include_directories(fugue-helper-birefnet-test PRIVATE src)
 target_compile_options(fugue-helper-birefnet-test PRIVATE -Wall -Wextra)
 add_test(NAME birefnet COMMAND fugue-helper-birefnet-test)
+
+# image.segment's pure parts (src/sam.h) and the bundle's unpacking (src/sam_zip.h): prompts, the choice among the masks and the mask against the
+# Segment pack's Python, the graph checks, the embeddings' cache, archives made with the zip library the engine vendors (thirdparty/zip.c, miniz,
+# which the helper links through the engine). No ONNX Runtime, no model: not built by default.
+add_executable(fugue-helper-sam-test EXCLUDE_FROM_ALL test/sam_test.cpp src/sam.h src/sam_zip.h src/birefnet.h src/pil_resize.h ${sdcpp_SOURCE_DIR}/thirdparty/zip.c)
+set_source_files_properties(${sdcpp_SOURCE_DIR}/thirdparty/zip.c PROPERTIES COMPILE_OPTIONS "-w") # the vendored C file's warnings are not ours
+target_include_directories(fugue-helper-sam-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-sam-test PRIVATE src)
+target_compile_options(fugue-helper-sam-test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra>)
+add_test(NAME sam COMMAND fugue-helper-sam-test)
 
 # One CPU run of ONNX Runtime on a tiny stand-in graph through the code the op uses (src/onnx_image.h, birefnet.h). It links the library
 # (the helper itself opens it at run time), so it exists only where the headers and the library are found; without them it is not

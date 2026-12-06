@@ -128,6 +128,7 @@ helper opens at run time (`FUGUE_ONNXRUNTIME`, then beside the binary, then `lib
 where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cuda`.
 `image.removebg` (BiRefNet, [helper/README.md](../helper/README.md#remove-background-imageremovebg-birefnet)) uses it too, on the processor or the card, so the
 portable tarballs' CPU library runs Remove Background Mask on an ssh host or a pod with no pack and no Python.
+`image.segment` (SAM 2.1, [helper/README.md](../helper/README.md#select-subject-imagesegment-sam-21)) the same for Segment by Points or Box, with the bundle unpacked once from its `.zip`.
 
 | Target | Build (headers) | Run time |
 |---|---|---|

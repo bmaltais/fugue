@@ -508,6 +508,8 @@ int main() {
                                  "triposplat-parts/triposplat_dinov3.onnx.data", "vggt/vggt_fp16.onnx_data", "vggt/VGGT.ONNX"})
             expect(Fetcher::fetchableName(name), name);
         expect(!Fetcher::fetchableName("x.data") && !Fetcher::fetchableName("x.onnx.pt") && !Fetcher::fetchableName(".onnx"), "only ONNX's own files");
+        expect(Fetcher::fetchableName("sam2/sam2.1_hiera_tiny_20260221.zip") && Fetcher::fetchableName("sam2/A.ZIP") && !Fetcher::fetchableName(".zip"),
+               "SAM 2.1's bundle is a .zip (image.segment unpacks it by fixed names)");
         expect(!Fetcher::fetchableName("a.pkl") && !Fetcher::fetchableName("a.ckpt") && !Fetcher::fetchableName("a.pt") && !Fetcher::fetchableName("a.pth") &&
                    !Fetcher::fetchableName("a.bin") && Fetcher::fetchableName("a.safetensors") && Fetcher::fetchableName("a.GGUF"),
                "pickle formats are not fetched");
