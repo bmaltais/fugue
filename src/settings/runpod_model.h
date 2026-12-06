@@ -36,6 +36,7 @@ class RunPodModel : public QObject {
     Q_PROPERTY(QString startState READ startState NOTIFY questionChanged)       // "", "loading", "ready", "failed"
     Q_PROPERTY(QString questionFor READ questionFor NOTIFY questionChanged)     // the instance the open question is for ("" none)
     Q_PROPERTY(bool podRunning READ podRunning NOTIFY upChanged)           // any RunPod instance has a pod up: the window's quit asks first
+    Q_PROPERTY(bool podStarting READ podStarting NOTIFY upChanged)         // a start is under way or a pod has not finished starting: it cannot be left running by quitting
     Q_PROPERTY(bool stopping READ stopping NOTIFY stoppingChanged)
     Q_PROPERTY(QString stopError READ stopError NOTIFY stoppingChanged)
     Q_PROPERTY(QString podRunningText READ podRunningText NOTIFY upChanged) // "A RunPod pod is running ($0.69/h, $0.14 so far)"
@@ -70,6 +71,7 @@ public:
     QString startState() const { return m_questionState; }
     QString questionFor() const { return m_questionFor; }
     bool podRunning() const;
+    bool podStarting() const;
     bool stopping() const { return m_stopping; }
     bool keyChecking() const { return m_keyChecking; }
     QString stopError() const { return m_stopError; }

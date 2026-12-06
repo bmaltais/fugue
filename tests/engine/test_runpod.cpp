@@ -560,7 +560,8 @@ private slots:
             if (const QString text = QString::fromUtf8(fileText(fakeDir + "/" + name)); text.contains("arg:-p\narg:2222"))
                 argv = text.split('\n');
         QVERIFY(argv.contains("arg:-F") && argv.contains("arg:none"));
-        QVERIFY(argv.contains("arg:StrictHostKeyChecking=accept-new") || argv.contains("arg:StrictHostKeyChecking=yes"));
+        QVERIFY(argv.contains("arg:StrictHostKeyChecking=accept-new")); // the bootstrap alone accepts the pod's host key; every later connection requires it
+        QVERIFY(!argv.contains("arg:StrictHostKeyChecking=yes"));
         QVERIFY(argv.contains("arg:HostKeyAlias=fugue-pod-pod123"));
         QVERIFY(argv.indexOf("arg:IdentitiesOnly=yes") < argv.indexOf("arg:--"));
         QVERIFY(m_install.calls == 1);
@@ -1117,6 +1118,72 @@ private slots:
         pod->reap([&](const QString &why) { reason = why; });
         QTRY_VERIFY(!reason.isEmpty());
         QCOMPARE(m_fake.actionCalls, 1);
+    }
+
+    // Finding 1a: the process that starts a pod goes away (the window quits, `fugue runpod start` is interrupted) before the bootstrap: the
+    // manager's destructor ends the pod at once, so it does not bill until a later reap.
+    void aStartThatIsCutShortEndsItsPodWhenItsManagerGoes() {
+        m_fake.startingPolls = 100000; // the pod never gets past STARTING: the start is still waiting
+        bool called = false;
+        {
+            auto pod = make();
+            pod->start([&](const Result<QJsonObject> &) { called = true; });
+            QTRY_COMPARE(loadRunPodState("RunPod", statePath()).state, QString("starting"));
+            QCOMPARE(m_fake.actionCalls, 0);
+        }
+        QCOMPARE(m_fake.actionCalls, 1);
+        const RunPodState after = loadRunPodState("RunPod", statePath());
+        QCOMPARE(after.state, QString("stopped"));
+        QVERIFY(after.podId.isEmpty());
+        QVERIFY(!called);
+    }
+
+    // Finding 1b: a starting pod records who starts it. Its starter gone (no heartbeat for ownerGoneMs, and no such process) ends it at the next
+    // reap, not after the 20 minutes of the ready timeout; a live starter, or a fresh heartbeat, keeps it.
+    void aStartingPodWhoseStarterIsGoneIsReapedSoon() {
+        const auto write = [&](qint64 pid, int heartbeatAgeSecs) {
+            RunPodState s;
+            s.state = "starting";
+            s.podId = "pod123";
+            s.pricePerHour = 0.69;
+            s.startedAt = m_time.addSecs(-heartbeatAgeSecs - 10);
+            s.lastActivity = s.startedAt;
+            s.ownerPid = pid;
+            s.heartbeat = m_time.addSecs(-heartbeatAgeSecs);
+            QDir().mkpath(QFileInfo(statePath()).path());
+            QVERIFY(writeJsonFile(statePath(), QJsonObject{{"RunPod", s.toJson()}}).isEmpty());
+        };
+        const qint64 gone = 2147483000; // above any pid_max
+        const auto reap = [&]() -> QString {
+            RunPod::Options o = options();
+            o.readyTimeoutMs = 20 * 60000;
+            auto pod = std::make_unique<RunPod>(instance(), nullptr, o);
+            QString reason;
+            bool answered = false;
+            pod->reap([&](const QString &why) { reason = why; answered = true; });
+            if (!QTest::qWaitFor([&] { return answered; }, 5000))
+                return QStringLiteral("no answer");
+            return reason;
+        };
+        write(gone, 60); // the starter was heard of a minute ago
+        QCOMPARE(reap(), QString());
+        write(QCoreApplication::applicationPid(), 600); // silent for ten minutes, but still a process
+        QCOMPARE(reap(), QString());
+        QCOMPARE(m_fake.actionCalls, 0);
+        write(gone, 240);
+        QCOMPARE(reap(), QString("abandoned"));
+        QCOMPARE(m_fake.actionCalls, 1);
+        // A start in progress writes the heartbeat itself.
+        init();
+        m_fake.startingPolls = 100000;
+        {
+            auto pod = make();
+            pod->start([](const Result<QJsonObject> &) {});
+            QTRY_COMPARE(loadRunPodState("RunPod", statePath()).state, QString("starting"));
+            const RunPodState s = loadRunPodState("RunPod", statePath());
+            QCOMPARE(s.ownerPid, QCoreApplication::applicationPid());
+            QVERIFY(s.heartbeat.isValid());
+        }
     }
 
     // A runpod.json that does not read is copied aside and never overwritten; nothing starts.

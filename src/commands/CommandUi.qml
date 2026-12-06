@@ -131,11 +131,13 @@ Item {
         objectName: "quitAsk"
         // Read when the question opens (the pod's state is a file, so a bound property would be a second old)
         property bool pod: false
+        property bool starting: false // a pod that is still starting is ended by quitting: it has no "keep it running"
         readonly property string stopError: App.settings ? App.settings.runpod.stopError : ""
         readonly property bool stopping: App.settings ? App.settings.runpod.stopping : false
         property string podText: ""
         onAboutToShow: {
             pod = App.settings !== null && App.settings.runpod.podRunning
+            starting = pod && App.settings.runpod.podStarting
             podText = pod ? App.settings.runpod.podRunningText : ""
         }
         onOpened: (pod ? quitStop : quitKeep).forceActiveFocus()
@@ -175,6 +177,7 @@ Item {
                 }
                 ThemedButton {
                     objectName: "quitAnyway"
+                    visible: !quitAsk.starting
                     dialogRole: quitAsk.pod ? "extra" : "destructive"
                     text: quitAsk.pod ? qsTr("Keep it running and quit") : qsTr("Quit")
                     danger: !quitAsk.pod

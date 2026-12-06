@@ -180,6 +180,9 @@ struct RunPodState {
     QString layout;          // "volume" (the helper, models and cache are on the network volume) or "disk"
     QString helperBuild;     // the helper's version once installed
     QString watch;           // the pod's watchdog: "ok", "nokey" (it cannot end the pod) or ""
+    // Who is starting the pod (state "starting" only): the process and the last time it said it still is. A pod whose starter is gone is ended by the next reap.
+    qint64 ownerPid = 0;
+    QDateTime heartbeat;
 
     QJsonObject toJson() const;
     static RunPodState fromJson(const QJsonObject &object);
@@ -229,6 +232,9 @@ public:
         int bootstrapTimeoutMs = 90000;    // sshd may lag behind ssh.direct: a refused connection is tried again every bootstrapRetryMs for this long
         int bootstrapRetryMs = 3000;
         int tickMs = 30000;                // between the idle and budget checks of startReaping()
+        int heartbeatMs = 15000;           // a start in progress writes its heartbeat this often
+        int ownerGoneMs = 180000;          // a starting pod whose starter has no heartbeat for this long and is no longer a process is ended by reap()
+        int quitEndMs = 5000;              // ~RunPod waits at most this long for RunPod to end a pod that is still starting
         QString statePath = runPodStatePath();
         QString secretsPath = RunPodSecrets::defaultPath();
         QString keysRoot = runPodKeysRoot();
@@ -331,6 +337,8 @@ private:
     void preflight(std::shared_ptr<Attempt> attempt, std::function<void(const Result<QJsonObject> &)> next);
     void startWorker(std::function<void()> work);
     void pruneKeyFolders();
+    void beat();
+    void endStartingPod();
     void ended(const RunPodState &old, const QString &reason);
 
     ProviderInstance m_instance;
@@ -346,6 +354,8 @@ private:
     QList<QThread *> m_workers;
     QSet<QString> m_helperChecked; // pod ids whose helper was looked at in this process
     bool m_updating = false;
+    bool m_closing = false;    // ~RunPod is ending a pod that is still starting: nothing else begins
+    QTimer m_beat;             // the heartbeat of a start in progress
     std::shared_ptr<std::function<void()>> m_waitStep; // the wait for a starting pod
 };
 

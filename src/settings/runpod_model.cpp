@@ -344,6 +344,16 @@ bool RunPodModel::podRunning() const {
     return false;
 }
 
+// Quitting ends a pod that is still starting (its start cannot go on without this process), so the window offers no "keep it running" for it.
+bool RunPodModel::podStarting() const {
+    for (const auto &entry : m_pods) {
+        const QString state = loadRunPodState(entry.first).state;
+        if (entry.second->busy() || state == QLatin1String("starting") || state == QLatin1String("creating"))
+            return true;
+    }
+    return false;
+}
+
 QString RunPodModel::podRunningText() const {
     double rate = 0, cost = 0;
     bool any = false;

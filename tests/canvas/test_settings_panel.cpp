@@ -1543,6 +1543,37 @@ private slots:
         QTRY_VERIFY(!ask->property("visible").toBool());
         QVERIFY(app.settings.runpod()->podRunning()); // nothing was stopped
     }
+
+    // A pod that is still starting cannot be kept: quitting ends it (~RunPod), so the question has no "Keep it running and quit".
+    void quitOffersNoKeepForAStartingPod() {
+        struct Clean {
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); }
+        } clean;
+        App app(load(emptyDoc), {}, Look{QStringLiteral("tokyo-night"), 12});
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        const QString name = app.settings.providers().last().toMap().value("name").toString();
+        app.window->resize(900, 560);
+        fugue::RunPodState up;
+        up.state = "starting";
+        up.podId = "pod123";
+        up.pricePerHour = 0.69;
+        up.startedAt = QDateTime::currentDateTimeUtc();
+        QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
+        QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), QJsonObject{{name, up.toJson()}}).isEmpty());
+        QVERIFY(app.settings.runpod()->podStarting());
+        QVERIFY(!app.commands.mayCloseWindow());
+        auto *ask = app.window->findChild<QObject *>("quitAsk");
+        QVERIFY(ask);
+        QTRY_VERIFY(ask->property("opened").toBool());
+        QVERIFY(mainItem(app, "quitStopPod")->property("visible").toBool());
+        auto *keep = app.window->findChild<QQuickItem *>("quitAnyway");
+        QVERIFY(keep);
+        QVERIFY(!keep->isVisible());
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!ask->property("visible").toBool());
+    }
 };
 
 FUGUE_TEST_MAIN(TestSettingsPanel, QGuiApplication)

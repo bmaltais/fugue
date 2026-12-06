@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -23,6 +24,8 @@
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <cerrno>
+#include <csignal>
 
 #include "engine/helper_provider.h"
 #include "engine/helper_update.h"
@@ -99,6 +102,8 @@ QString fileProblem(const QString &path) {
         QFile::copy(path, backup);
     return QStringLiteral("%1 does not read (%2); a copy is in %3. Fix or remove it.").arg(path, read.errors().first().message, backup);
 }
+
+bool processAlive(qint64 pid) { return pid > 0 && (::kill(pid_t(pid), 0) == 0 || errno == EPERM); }
 
 bool validPodId(const QString &id) {
     static const QRegularExpression pattern(QStringLiteral("^[a-z0-9]{6,32}$"));
@@ -375,6 +380,10 @@ QJsonObject RunPodState::toJson() const {
         o.insert("helper_build", helperBuild);
         o.insert("watch", watch);
     }
+    if (ownerPid > 0) {
+        o.insert("owner_pid", double(ownerPid));
+        o.insert("heartbeat", textOf(heartbeat));
+    }
     return o;
 }
 
@@ -402,6 +411,8 @@ RunPodState RunPodState::fromJson(const QJsonObject &o) {
     s.layout = o.value("layout").toString();
     s.helperBuild = o.value("helper_build").toString();
     s.watch = o.value("watch").toString();
+    s.ownerPid = qint64(o.value("owner_pid").toDouble());
+    s.heartbeat = timeOf(o.value("heartbeat").toString());
     if (!s.podId.isEmpty() && !validPodId(s.podId)) { // never trust an id from a file to build a URL
         s.podId.clear();
         if (s.state == QLatin1String("starting") || s.state == QLatin1String("ready"))
@@ -490,6 +501,7 @@ RunPod::RunPod(const ProviderInstance &instance, RunPodHttp *http, Options optio
         if (!m_busy)
             reap([](const QString &) {});
     });
+    connect(&m_beat, &QTimer::timeout, this, &RunPod::beat);
 }
 
 RunPod::~RunPod() {
@@ -498,6 +510,49 @@ RunPod::~RunPod() {
         worker->wait();
         delete worker;
     }
+    m_workers.clear();
+    endStartingPod();
+}
+
+// A start that is still provisioning when its manager goes (the window quits, a command is interrupted) must not leave the pod billing: the
+// workers are stopped, then RunPod is asked to end the pod, for a few seconds at most. A hard crash cannot do this; the next reap() covers that.
+void RunPod::endStartingPod() {
+    m_closing = true;
+    m_beat.stop();
+    m_tick.stop();
+    m_waitStep.reset();
+    const RunPodState s = state();
+    if (!m_busy || s.state != QLatin1String("starting") || !validPodId(s.podId) || RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+        return;
+    if (QCoreApplication::instance())
+        QCoreApplication::removePostedEvents(this); // the worker's last words and the poll's next step are not wanted any more
+    QEventLoop loop;
+    auto status = std::make_shared<int>(-1); // -1: no answer yet; the reply may come after this function has returned
+    QTimer limit;
+    limit.setSingleShot(true);
+    connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+    api("POST", QStringLiteral("/pods/") + s.podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [status, &loop](const RunPodReply &reply) {
+        *status = reply.status;
+        if (loop.isRunning())
+            loop.quit();
+    });
+    limit.start(m_options.quitEndMs);
+    if (*status < 0)
+        loop.exec();
+    if (*status == 200 || *status == 202 || *status == 204 || *status == 404)
+        ended(s, QStringLiteral("stopped"));
+}
+
+void RunPod::beat() {
+    const QDateTime time = now();
+    const qint64 pid = QCoreApplication::applicationPid();
+    update([&](RunPodState &st) {
+        if (st.state != QLatin1String("starting"))
+            return false;
+        st.ownerPid = pid;
+        st.heartbeat = time;
+        return true;
+    });
 }
 
 void RunPod::setInstance(const ProviderInstance &instance) {
@@ -559,6 +614,9 @@ Result<QJsonObject> RunPod::keyMissing() const {
 void RunPod::finish(Done done, const Result<QJsonObject> &result) {
     m_busy = false;
     m_waitStep.reset();
+    m_beat.stop();
+    if (m_closing)
+        return;
     done(result);
 }
 
@@ -1100,6 +1158,8 @@ void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     s.describe = state().describe;
     s.transport = QStringLiteral("ssh");
     s.layout = m_settings.volumeId.isEmpty() ? QStringLiteral("disk") : QStringLiteral("volume");
+    s.ownerPid = QCoreApplication::applicationPid();
+    s.heartbeat = s.startedAt;
     if (!save(s))
         return terminateAndFail(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's state could not be saved, so the pod was ended."), stateProblem()));
     emit progress(QStringLiteral("RunPod gave pod %1 (%2, %3 per hour). Waiting for it.").arg(podId, s.gpuId, moneyText(s.pricePerHour)));
@@ -1115,6 +1175,8 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
     auto step = std::make_shared<std::function<void()>>();
     std::weak_ptr<std::function<void()>> weak = step;
     *step = [this, podId, attempt, done, clock, sshWait, weak] {
+        if (m_closing)
+            return;
         const RunPodState s = state();
         if (s.podId != podId || !s.active()) // ended meanwhile (stop, terminate)
             return finish(done, failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before it was ready.")));
@@ -1135,6 +1197,8 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
             });
         };
         api("GET", QStringLiteral("/pods/") + podId, {}, [this, podId, attempt, done, again, clock, sshWait](const RunPodReply &reply) {
+            if (m_closing)
+                return;
             if (reply.status == 404) {
                 ended(state(), QStringLiteral("lost"));
                 return finish(done, failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod no longer has pod %1.").arg(podId)));
@@ -1183,6 +1247,8 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
     // The callbacks hold the step weakly (it would own itself); m_waitStep holds it until the wait ends.
     QTimer::singleShot(0, this, [step] { (*step)(); });
     m_waitStep = step;
+    beat(); // this process is the one starting the pod: if it goes, the next reap() ends the pod
+    m_beat.start(m_options.heartbeatMs);
 }
 
 void RunPod::startWorker(std::function<void()> work) {
@@ -1577,6 +1643,8 @@ void RunPod::reap(std::function<void(const QString &)> done) {
         // Only the ready timeout: a pod that is still coming up is not idle.
         if (!m_busy && s.startedAt.isValid() && s.startedAt.msecsTo(now()) > m_options.readyTimeoutMs)
             reason = QStringLiteral("timeout"); // a start nobody is waiting for any more (its process is gone)
+        else if (!m_busy && s.heartbeat.isValid() && s.heartbeat.msecsTo(now()) > m_options.ownerGoneMs && !processAlive(s.ownerPid))
+            reason = QStringLiteral("abandoned"); // its starter stopped saying it lives, and is no longer a process: no reason to wait for the ready timeout
     } else if (s.state == QLatin1String("ready") && s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60) {
         reason = QStringLiteral("idle");
     }
