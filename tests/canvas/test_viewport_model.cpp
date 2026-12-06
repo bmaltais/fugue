@@ -72,6 +72,27 @@ Document photoGraph() {
     return loaded.value();
 }
 
+// Object to 3D behind a resize and a cut-out group, as the bundled template wires it, and a second picture.
+Document objectGraph() {
+    const Result<Document> loaded = Document::load(R"({"fugue": 1,
+        "groups": {"local/cut": {"name": "Cut", "version": "1.0.0", "inputs": [{"name": "image", "targets": ["alpha.image"]}],
+            "outputs": [{"name": "image", "from": "alpha.image"}], "nodes": {
+            "alpha": {"type": "fugue/mask-to-alpha", "version": "1.0.0"}}}},
+        "graph": {"nodes": {
+        "load": {"type": "fugue/load-image", "version": "1.3.0", "inputs": {"file": "inputs/cat.png"}},
+        "other": {"type": "fugue/load-image", "version": "1.3.0", "inputs": {"file": "inputs/dog.png"}},
+        "scale": {"type": "fugue/resize-megapixels", "version": "1.0.0", "inputs": {"image": {"from": "load.image"}, "megapixels": 1}},
+        "cut": {"type": "local/cut", "version": "1.0.0", "inputs": {"image": {"from": "scale.image"}}},
+        "num": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 7}},
+        "view": {"type": "fugue/object-3d", "version": "1.0.0", "inputs": {"image": {"from": "cut.image"},
+            "azimuth": 30, "elevation": 10, "distance": 1.4, "target_x": 0.2, "lens": {"from": "num.value"}, "seed": 5, "source": "old"}}
+    }}, "layout": {"nodes": {"load": {"pos": [0, 0]}, "other": {"pos": [0, 400]}, "scale": {"pos": [300, 0]}, "cut": {"pos": [600, 0]},
+        "num": {"pos": [600, 400]}, "view": {"pos": [900, 0]}}}})");
+    if (!loaded)
+        qFatal("test graph: %s", qPrintable(loaded.error().message));
+    return loaded.value();
+}
+
 struct Model {
     Registry registry;
     std::unique_ptr<CanvasModel> model;
@@ -296,6 +317,54 @@ private slots:
         m.model->setDocument(graph(QStringLiteral(R"({"from": "num.value"})")));
         QVERIFY(!m.model->viewCamera("view").value("editable").toBool());
         QVERIFY(!m.model->setViewCamera("view", {{"elevation", 5}}));
+    }
+
+    // ---- Object to 3D: another photo is seen from its own view, in the step that brings it (fugue#952) ----
+
+    void anotherPhotoResetsTheCameraOfObjectTo3dInTheSameStep() {
+        Model m;
+        m.model->setDocument(objectGraph());
+        CanvasModel &canvas = *m.model;
+        const auto input = [&](const char *name) { return canvas.document().graph.nodes.value("view").inputs.value(name); };
+        const auto number = [&](const char *name) { return input(name).literal().toDouble(); };
+        const auto moved = [&] { return number("azimuth") == 30 && number("elevation") == 10 && number("distance") == 1.4 && number("target_x") == 0.2; };
+        const auto neutral = [&] { return number("azimuth") == 0 && number("elevation") == 0 && number("distance") == 1 && number("target_x") == 0; };
+        QVERIFY(moved());
+        // Settings and seeds upstream and on the node, and a run that shows another photo: nothing is reset.
+        QCOMPARE(canvas.widgets()->setValue("scale", "megapixels", 2), QString());
+        QCOMPARE(canvas.widgets()->setValue("view", "seed", 6), QString());
+        canvas.setRunState("view", {{"state", "done"}, {"viewPhoto", "another"}, {"viewRun", 1}});
+        QCoreApplication::processEvents();
+        QVERIFY(moved());
+        QCOMPARE(input("source").literal().toString(), QStringLiteral("old"));
+        // The same photo by another way (the resize taken off the wire).
+        QVERIFY(canvas.connectPorts("load", "image", "cut", "image"));
+        QVERIFY(moved());
+        // Another file in the Load Image that feeds it, through the group: one step, linked and untouched numbers left.
+        const int steps = canvas.undoStack()->count();
+        QCOMPARE(canvas.widgets()->setValue("load", "file", "inputs/fox.png"), QString());
+        QVERIFY(neutral());
+        QCOMPARE(input("lens").from().toString(), QStringLiteral("num.value"));
+        QCOMPARE(number("seed"), 6.0);
+        QCOMPARE(canvas.undoStack()->count(), steps + 1);
+        QCOMPARE(canvas.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 0.0);
+        // Undo brings the file and the camera back together; redo takes both again, and resets nothing of its own.
+        canvas.undo();
+        QVERIFY(moved());
+        canvas.redo();
+        QVERIFY(neutral());
+        canvas.undo();
+        // Another source linked into the photo's way.
+        QVERIFY(canvas.connectPorts("other", "image", "cut", "image"));
+        QVERIFY(neutral());
+        canvas.undo();
+        QVERIFY(moved());
+        // Unlinked: no new photo, the camera stays; opening a document resets nothing.
+        QVERIFY(canvas.disconnectInput("view", "image"));
+        QVERIFY(moved());
+        canvas.setDocument(objectGraph());
+        QVERIFY(moved());
+        QVERIFY(!canvas.canUndo());
     }
 
     // ---- a new photo (owner, 2026-12-01: a new photo is not seen through the old one's camera) ----

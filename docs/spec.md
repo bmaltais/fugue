@@ -7223,7 +7223,7 @@ is the photo.
 | `target_x`, `target_y`, `target_z` | The target's offset from the pivot, in pivot depths: + right, + up, + away from the photo's camera. | 0 |
 | `lens` | The focal length over the photo's: 2 is twice as long (half the field). | 1 |
 
-**The camera belongs to its photo (owner, 2026-12-01).** The numbers were set looking at one photo, and mean nothing on another, so
+**The camera belongs to its photo (owner, 2026-12-01).** This is 3D View's way; Object to 3D resets its camera in the edit that brings another photo instead (below, "Object to 3D"). The numbers were set looking at one photo, and mean nothing on another, so
 they reset as the Crop's frame does (12.7). The node keeps an internal input, `source` (text): the identity of the photo its camera
 was set for (the hex of its content hash, `engine/picture_identity.h`). When the cloud of another photo arrives, every camera number
 goes to its neutral value as **one undo step, "Reset view"**, in the node and so in its viewport. The photo's identity is the one the
@@ -7265,6 +7265,27 @@ Crop's `source` (12.7); the GaussianViewer kept one camera per node whatever arr
 the next run of another photo draws that photo's own view and resets again. Two first runs queued one behind the other: the second photo is
 drawn with the starting camera and then the face resets. `effectiveInputs` is not applied to a job linked with the one before it; the 3D
 View does not link today, a kernel that does must apply it.
+
+**Object to 3D: another photo, its own view, in the step that brings it (owner, 2026-12-05).** A node whose type has a
+`fugue/splat` output (its photo is its first `image` input; `engine/photo_origin.h`) does not use `source`: nothing a run shows
+resets its camera, and its kernel draws the numbers as written (a `source` an older file carries is neither read nor part of the key).
+Instead, an **edit** that changes which photo reaches the input sets every camera number to neutral **in the same undo step**:
+`azimuth`, `elevation`, `distance`, `roll`, `target_x`, `target_y`, `target_z`, `lens`; never `aspect`, `width`, `height` or `seed`.
+
+- Which photo reaches the input is read from the graph, with no run: the links are walked back along inputs that take a picture or a
+  video (or any type), into groups, to the sources: the file a Load Image (or another file reader) names, as written, or the node that
+  makes a picture from no picture. A mask input is not followed. So linking another source or output, or picking another file in the
+  Load Image behind a resize and a cut-out group, resets; a setting, a seed, a model, a node put on the way or taken off it with the link
+  kept, and Make group do not. Behind a node that makes a new picture (VAE Decode) its own inputs are not followed.
+- Not reset: opening, undo and redo (they are no edits), paste and duplicate (new nodes bring their numbers), a run, an edit that
+  leaves no photo (unlinked, the file cleared). Linking a photo into an input that had none is a new photo, also the one just unlinked.
+- A linked camera number stays, and so does one the same edit set. At the top level only, as above.
+- In the App view, a picture of other content in the form's picture field sets the form's camera fields it feeds to neutral; the camera
+  numbers the form does not offer are neutral in the copy a run binds while the form's picture differs from the workflow's own.
+- `fugue run`, `--set` and `fugue app` draw the numbers as written or given.
+
+Tests: `tests/canvas/test_viewport_model.cpp` (`anotherPhotoResetsTheCameraOfObjectTo3dInTheSameStep`),
+`tests/apps/test_app_view.cpp` (`anotherPictureResetsTheCamerasOfObjectTo3d`).
 
 **The maths** (`engine/view_camera.h`, plain C++17, the one implementation: the viewport draws with it and the node's
 render must too). The photo's camera is a pinhole at the origin in OpenCV's axes (x right, y down, z forward), with

@@ -446,6 +446,7 @@ private:
         QMap<QString, QJsonValue> values;
         QMap<QString, QString> seedModes;
         QMap<QString, QString> clearedPictures; // by image key: the hash of the picture a clear took out, for its mask
+        QMap<QString, QString> clearedCameraPictures; // the same, for the cameras that start again with a new photo
         QList<app::AppOutput> outputs; // what the tab's app names as its results
         QString run; // waiting or active
         RunClock clock; // its wall-clock time, from run.started (#792)
@@ -534,6 +535,14 @@ private:
     // Before the image `key` takes the picture `path`: the mask painted for it, and a crop the form offers (the same node's),
     // go when the content differs.
     void followPicture(const QString &key, const QString &path);
+    // The camera inputs not linked of every node whose camera starts again with a new photo (engine/photo_origin.h) and whose photo
+    // the picture field feeds.
+    QList<PortRef> camerasOf(const InputBinding &picture) const;
+    // Before the image `key` takes the picture `path`: with other content, the camera fields of the form it feeds go neutral.
+    void followCameras(const QString &key, const QString &path);
+    // The camera numbers the form does not offer were set for the workflow's own picture: with another one given, the bound
+    // copy of a run has them neutral (spec 14.7).
+    void resetOwnCameras(Document &bound, const QMap<QString, QJsonValue> &given);
     // The `crop` and `mask` of the node (a Load Image, or a group instance exposing one's) whose file input `file` takes the
     // picture `path`: those set for a picture of another content and not offered by the form. A run and its compare leave them out.
     QStringList otherPicturesEdits(const QString &node, const QString &file, const QString &path) const;

@@ -949,6 +949,9 @@ private:
     // In endEdit: a 3D view whose camera numbers the edit changed holds them for the photo it shows now, in the same step; while
     // that is not known (a file reopened, another photo picked and not run) `source` stays as it is.
     void recordViewPhotos();
+    // In endEdit: Object to 3D (a splat output) that the edit gave another photo is seen from that photo's own view again, in the same
+    // step (spec 14.7). Opening, undo, redo and a run are no edits, and never come here.
+    void resetCamerasForNewPhotos();
 public:
     // The painted mask of a node (spec 14.4, #174): the node's first input of widget `mask`, empty for
     // a node with none. `maskState` is {input, over, path, editable}: the input's name, the image

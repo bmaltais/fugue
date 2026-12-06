@@ -3000,6 +3000,18 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Taken without the owner: **the button also puts the workflow on Automatic** (review of the first version: a workflow left naming the place would carry it to other computers; Undo restores it); **the setting is in the `preferences` class** (medium-high: a project that inherits preferences keeps the computer's place); **no button on Automatic** (high: there is nothing to set from; Settings sets it back to Automatic).
 - Rule: Learned place (a new row at the end of the hosts group; nothing moved). Floor (24px or more). Primary (no new accent control). Keyboard (the chip is in the popover's Tab order after the choice, Enter and Space press it, and focus goes to the choice when it leaves; the General row is `Choices`).
 
+### 2026-12-05 Object to 3D: a new photo starts at its own view, in the same undo step (owner request; the details decided by the agent, each to confirm)
+
+- Control: none new; the camera numbers of `fugue/object-3d` (spec 14.6).
+- Old: as 3D View: the camera reset when a run showed another photo, as its own step "Reset view", also when only a setting upstream had changed the picture.
+- New: the edit that brings another photo (a link, another file, also behind resize and cut-out; the App view's picture field) sets the camera to neutral in that step. Runs and settings reset nothing. 3D View is unchanged.
+- Decisions:
+  - **The graph says which photo, not the run** (high): the files and sources behind the input. One undo brings back both.
+  - **A template's starting angle goes with its picture** (medium-high): picking your own picture in the template starts at 0, not at its 30.
+  - **Relinking after an unlink is a new photo** (medium): the graph keeps no memory of the one taken off.
+  - **No override at run time** (medium-high): `fugue run --set` with another file draws the numbers as written. 3D View's guard would take the camera away after a setting upstream.
+- Rules met: Stable (nothing moves), Undo (one step).
+
 ### 2026-12-05 Object to 3D: its face (#952 slice 5; the agent decided, each to confirm)
 
 - Control: none new. The node's face is 3D View's (14.6): Make 3D, then the viewport, which draws the splat.
