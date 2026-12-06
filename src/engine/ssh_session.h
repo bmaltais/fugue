@@ -103,6 +103,7 @@ struct SshProblem {
     QString hint;    // what to do
     QString line;    // the line of the output it is about, trimmed and printable
     bool helperMissing = false; // the script found no helper at the path
+    bool noModelFolders = false; // the script found none of the usual model folders and none was set
     bool known = false; // one of the cases below (a host key, a login, a forward...), not just ssh's last line
 };
 SshProblem sshProblem(const QString &log, const SshHost &host);

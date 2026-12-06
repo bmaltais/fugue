@@ -782,6 +782,7 @@ void SettingsModel::testProvider(const QString &name) {
         if (!self)
             return;
         self->m_tests.insert(name, QVariantMap{{"state", check.ok ? "ok" : "error"}, {"text", check.warning.isEmpty() ? check.text : check.text + QLatin1Char('\n') + check.warning}, {"hint", check.hint},
+                                                 {"noModelFolders", check.noModelFolders},
                                                  {"command", check.helperMissing ? QStringLiteral("fugue pair --ssh ") + destination : QString()}});
         emit self->providerTestsChanged();
     }, true);
@@ -980,7 +981,10 @@ QString SettingsModel::addHostFolder(int row, const QString &path) {
         return tr("A folder on the host is an absolute path (or ~/...) with no colon in it.");
     const ProviderInstance &instance = m_instances.at(row);
     const HostFolders shown = hostFolders(instance, HostModelCache::shared().lastKept(instance));
-    if (!shown.configured && !shown.known)
+    // Refused only while a list could exist but was not read; a host with none of the usual folders (its Test said so) or a helper too old
+    // to list has no usual folders to replace, and the typed one is then all there is (the folder list is the only way to set it).
+    const bool nothingToKeep = m_tests.value(instance.name).toMap().value("noModelFolders").toBool() || !HostModelCache::shared().lastKept(instance).supported;
+    if (!shown.configured && !shown.known && !nothingToKeep)
         return tr("Test the host first: its usual model folders are not known yet, and adding one now would replace them.");
     QStringList folders;
     for (const HostFolder &each : shown.folders)

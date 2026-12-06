@@ -764,7 +764,7 @@ private slots:
         checkSshHost(missing, [&](const SshCheck &check) { got = check; done = true; });
         QVERIFY(fugue::test::waitUntil([&] { return done; }, 30000));
         QVERIFY(!got.ok);
-        QVERIFY(got.helperMissing);
+        QVERIFY2(got.helperMissing, qPrintable(got.text + got.hint));
         // A host with no model folders fails too, but that is not a missing helper.
         ProviderInstance folders = instanceFor(QStringLiteral("gx10"));
         folders.settings.remove("models");
@@ -773,6 +773,15 @@ private slots:
         QVERIFY(fugue::test::waitUntil([&] { return done; }, 30000));
         QVERIFY(!got.ok);
         QVERIFY(!got.helperMissing);
+        QVERIFY(got.noModelFolders); // so the window lets the person add the first folder
+        // A later attempt does not carry the earlier one's finding: the helper missing now, the folders no longer.
+        folders.settings.insert("helper", QStringLiteral("~/nowhere/fugue-helper"));
+        folders.settings.insert("models", path(QStringLiteral("gx10/home/ComfyUI/models")));
+        done = false;
+        checkSshHost(folders, [&](const SshCheck &check) { got = check; done = true; });
+        QVERIFY(fugue::test::waitUntil([&] { return done; }, 30000));
+        QVERIFY(got.helperMissing);
+        QVERIFY(!got.noModelFolders);
     }
 
     void noModelFoldersIsSaidByTheScript() {

@@ -221,8 +221,8 @@ private slots:
         QCOMPARE(plan.provider.settings.value("models").toString(), QStringLiteral("/home/bob/weights"));
         QCOMPARE(plan.provider.settings.value("cache").toString(), QStringLiteral("/data/cache"));
         QVERIFY(!plan.cacheDefaulted);
-        // A host whose home is "/" (or ends in a slash) joins cleanly: its own cache is kept as asked, and the default, which is no
-        // safe folder there, is left out without an error.
+        // A host whose home is "/" (or ends in a slash) joins cleanly: its own cache is kept as asked, and the default (/fugue-cache there,
+        // a safe folder) is kept too; an unsafe default would be left out without an error.
         {
             RemoteState rooted = state;
             rooted.home = QStringLiteral("/");

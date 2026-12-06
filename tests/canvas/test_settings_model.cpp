@@ -530,6 +530,17 @@ private slots:
         QCOMPARE(loadProviderInstances(providersFile()).value().at(first).settings.value("models").toString(), modelsRoot + QStringLiteral(":/data/more"));
         QVERIFY(!model.addHostFolder(first + 1, "/data/more").isEmpty()); // "SSH host 2" was never read
         QVERIFY(loadProviderInstances(providersFile()).value().at(first + 1).settings.value("models").toString().isEmpty());
+        // But a host whose Test said it has none of the usual folders (or whose helper cannot list) has nothing to keep: the add is the way in.
+        QVERIFY(model.providerTests().value("SSH host 2").toMap().value("noModelFolders").toBool() == false);
+        QFile::remove(host.filePath("down/fail"));
+        QCOMPARE(model.setProviderField(first + 1, "address", "spark"), QString());
+        QCOMPARE(model.setProviderField(first + 1, "helper", QFINDTESTDATA("../engine/fake_ssh_helper.sh")), QString());
+        QCOMPARE(model.setProviderField(first + 1, "models", ""), QString());
+        model.testProvider("SSH host 2");
+        QTRY_COMPARE_WITH_TIMEOUT(model.providerTests().value("SSH host 2").toMap().value("state").toString(), QStringLiteral("error"), 5000);
+        QVERIFY2(model.providerTests().value("SSH host 2").toMap().value("noModelFolders").toBool(), qPrintable(model.providerTests().value("SSH host 2").toMap().value("text").toString()));
+        QCOMPARE(model.addHostFolder(first + 1, "/data/first"), QString());
+        QCOMPARE(loadProviderInstances(providersFile()).value().at(first + 1).settings.value("models").toString(), QStringLiteral("/data/first"));
 
         // A host that ssh cannot reach says what ssh said and what to do.
         write("down/fail", "ssh: Could not resolve hostname down: Name or service not known\n");

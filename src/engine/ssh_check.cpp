@@ -43,7 +43,9 @@ void checkSshHost(const ProviderInstance &instance, std::function<void(const Ssh
         if (!described.ok())
         {
             SshCheck failed{false, described.error().message, described.error().hint, {}, {}};
-            failed.helperMissing = SshSession::forHost(sshHostOf(instance))->lastProblem().helperMissing;
+            const SshProblem problem = SshSession::forHost(sshHostOf(instance))->lastProblem();
+            failed.helperMissing = problem.helperMissing;
+            failed.noModelFolders = problem.noModelFolders;
             return done(failed);
         }
         rememberPairedHelper(instance, described.value()); // its build, for "Update <host>" (engine/helper_update.h)
