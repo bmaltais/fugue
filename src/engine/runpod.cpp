@@ -1055,6 +1055,7 @@ void RunPod::giveUp(std::shared_ptr<Attempt> attempt, const Result<QJsonObject> 
     RunPodState s = state();
     s.state = QStringLiteral("stopped");
     if (!keepNonce) {
+        s.podId.clear(); // a pod that was recorded and then ended
         s.nonce.clear(); // else the sweep (reap) still looks for a pod this start may have made
         for (const QString &name : {attempt->nonce, attempt->createdId})
             if (!name.isEmpty())
@@ -1142,11 +1143,6 @@ void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
         giveUp(attempt, failure(QStringLiteral("provider_unreachable"), why.errors().first().message + QStringLiteral(" Check the RunPod console for a pod named %1.").arg(attempt->name)), true);
         return;
     }
-    // The key pair made under the nonce now belongs to the pod. A pod whose key cannot be kept could never be reached again: end it.
-    const QString from = m_options.keysRoot + QLatin1Char('/') + attempt->nonce, to = m_options.keysRoot + QLatin1Char('/') + podId;
-    QDir(to).removeRecursively();
-    if (!QDir().rename(from, to))
-        return terminateAndFail(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's ssh key folder could not be kept, so the pod was ended."), to));
     RunPodState s;
     s.state = QStringLiteral("starting");
     s.podId = podId;
@@ -1164,8 +1160,15 @@ void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     s.layout = m_settings.volumeId.isEmpty() ? QStringLiteral("disk") : QStringLiteral("volume");
     s.ownerPid = QCoreApplication::applicationPid();
     s.heartbeat = s.startedAt;
+    // The pod is recorded first (its key pair is still under the nonce, which the record names): a crash after the rename never leaves a key folder
+    // that nothing records.
     if (!save(s))
         return terminateAndFail(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's state could not be saved, so the pod was ended."), stateProblem()));
+    // The key pair made under the nonce now belongs to the pod. A pod whose key cannot be kept could never be reached again: end it.
+    const QString from = m_options.keysRoot + QLatin1Char('/') + attempt->nonce, to = m_options.keysRoot + QLatin1Char('/') + podId;
+    QDir(to).removeRecursively();
+    if (!QDir().rename(from, to))
+        return terminateAndFail(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's ssh key folder could not be kept, so the pod was ended."), to));
     emit progress(QStringLiteral("RunPod gave pod %1 (%2, %3 per hour). Waiting for it.").arg(podId, s.gpuId, moneyText(s.pricePerHour)));
     waitUntilReady(podId, attempt, attempt->done);
 }
@@ -1435,6 +1438,8 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
 void RunPod::pruneKeyFolders() {
     QSet<QString> keep;
     const QJsonObject all = readAll(m_options.statePath);
+    if (all.isEmpty() || !fileProblem(m_options.statePath).isEmpty())
+        return; // a state that does not read records nothing: that is no reason to remove every key folder
     for (auto it = all.begin(); it != all.end(); ++it)
         for (const char *field : {"pod_id", "nonce"})
             keep.insert(it.value().toObject().value(QLatin1String(field)).toString());

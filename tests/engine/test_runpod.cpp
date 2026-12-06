@@ -52,6 +52,7 @@ struct FakeRunPod {
     QString idOverride;
     int actionStatus = 204;
     int actionCalls = 0;
+    std::function<void()> onAction; // called when the pod's action is asked (the state file at that moment can be looked at)
     QString podStatusOverride;
     int extraPages = 0;      // the list is cursor-paginated: this many more pages follow the first (each with a pod that is a stray)
     bool endlessPages = false; // every page says there is another
@@ -85,7 +86,7 @@ struct FakeRunPod {
             pod["ssh"] = QJsonObject{{"direct", direct ? QJsonValue(QJsonObject{{"host", sshHost}, {"port", 2222}, {"username", "root"}}) : QJsonValue(QJsonValue::Null)}};
             return HttpResponse{200, QJsonDocument(pod).toJson()};
         });
-        server.on("POST", "/v2/pods/pod123/action", [this](const HttpRequest &) { ++actionCalls; return HttpResponse{actionStatus, {}}; });
+        server.on("POST", "/v2/pods/pod123/action", [this](const HttpRequest &) { ++actionCalls; if (onAction) onAction(); return HttpResponse{actionStatus, {}}; });
         const auto page = [this](int n) {
             return [this, n](const HttpRequest &) {
                 QJsonArray pods;
@@ -330,6 +331,7 @@ private slots:
         m_fake.idOverride.clear();
         m_fake.actionStatus = 204;
         m_fake.podStatusOverride.clear();
+        m_fake.onAction = nullptr;
         QFile::remove(statePath() + ".corrupt");
         m_time = QDateTime(QDate(2026, 11, 28), QTime(10, 0), QTimeZone::UTC);
         QVERIFY(RunPodSecrets(secretsPath()).setApiKey(QString::fromLatin1(kApiKey)).isEmpty());
@@ -483,6 +485,34 @@ private slots:
         QVERIFY(started.errors().first().message.contains("key folder"));
         QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1);
         QCOMPARE(m_boot.calls, 0);
+    }
+
+    // Finding 4: the pod is recorded (its id saved) before its key folder is renamed from the nonce, so a crash between the two leaves a record of the
+    // pod and no stray folder; the record of a pod that was ended again no longer names it.
+    void thePodIsRecordedBeforeItsKeyFolderIsMovedToItsId() {
+        QVERIFY(QDir().mkpath(keysRoot() + "/pod123/stuck"));
+        QVERIFY(QFile::setPermissions(keysRoot() + "/pod123", QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        QString recorded, folders;
+        m_fake.onAction = [&] {
+            recorded = loadRunPodState("RunPod", statePath()).podId; // when the pod is being ended
+            folders = QDir(keysRoot()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).join(',');
+        };
+        auto pod = make();
+        QVERIFY(!start(*pod).ok());
+        QFile::setPermissions(keysRoot() + "/pod123", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QCOMPARE(recorded, QString("pod123"));
+        QVERIFY2(folders.contains("pod123") && folders.split(',').size() == 2, qPrintable(folders)); // the nonce folder is still there beside the stuck one
+        QVERIFY(loadRunPodState("RunPod", statePath()).podId.isEmpty());
+    }
+
+    // Finding 4: a state file that does not read records nothing; that is no reason to remove the key folders of pods that exist.
+    void aStateThatDoesNotReadPrunesNoKeyFolder() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        QVERIFY(QDir().mkpath(keysRoot() + "/another"));
+        m_fake.onAction = [this] { QFile file(statePath()); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("{not json"); };
+        QVERIFY(run([&](RunPod::Done done) { pod->terminate(done); }).ok());
+        QVERIFY(QFileInfo::exists(keysRoot() + "/another"));
     }
 
     // Nothing is rented when there is no prebuilt helper of this build, or no OpenSSH.
