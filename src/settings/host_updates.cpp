@@ -118,6 +118,9 @@ void HostUpdates::refresh() {
             automatic.append({instance, *managed});
         }
     }
+    for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it) // an install in progress or just ended is of an entry that has no managed mark yet
+        if (!hosts.contains(it.key()) && !it.value().toMap().value("state").toString().isEmpty())
+            hosts.insert(it.key(), it.value());
     if (hosts == m_hosts && automatic.isEmpty())
         return; // asked often (the run queue's changes): nothing to show again
     m_hosts = hosts;
@@ -135,11 +138,22 @@ void HostUpdates::update(const QString &name) {
                 return start(instance, *managed);
 }
 
-void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &managed) {
+void HostUpdates::install(const QString &name) {
+    if (m_running.contains(name) || !m_seams.instances)
+        return;
+    for (const ProviderInstance &instance : m_seams.instances())
+        if (instance.name == name && instance.enabled)
+            if (const std::optional<ManagedHost> target = installTarget(instance))
+                return start(instance, *target, true);
+}
+
+void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &managed, bool install) {
     const QString name = instance.name;
     m_running.insert(name);
+    if (install && !m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
+        setHost(name, {{"offered", false}, {"reason", QString()}}); // an entry with no managed mark has no offer, but the row reads the key
     setHost(name, {{"state", "running"}, {"text", tr("Checking the signed helper build…")}, {"hint", QString()}});
-    QThread *thread = QThread::create([this, instance, managed, name, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
+    QThread *thread = QThread::create([this, instance, managed, name, install, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
         const std::function<bool()> cancelled = [stopping] { return stopping->load(); };
         const auto say = [this, name](const QString &text) {
             QMetaObject::invokeMethod(this, [this, name, text] { setHost(name, {{"text", text}}); }, Qt::QueuedConnection);
@@ -149,7 +163,7 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
         if (!source) {
             outcome.errors = source.errors();
         } else {
-            say(tr("Updating from the %1…").arg(source.value().label));
+            say((install ? tr("Installing from the %1…") : tr("Updating from the %1…")).arg(source.value().label));
             const std::unique_ptr<RemoteShell> shell = seams.shell(managed, cancelled);
             PairCallbacks callbacks;
             callbacks.cancelled = cancelled;
@@ -170,12 +184,13 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
                         return Errors{makeError(QStringLiteral("cancelled"), tr("Fugue was closed before the new helper answered."))};
                 return *verdict;
             };
-            outcome = updateManagedHelper(instance, helperUpdateOptions(instance, managed, source.value()), *shell, seams.providersPath, callbacks);
+            outcome = updateManagedHelper(instance, install ? helperInstallOptions(instance, managed, source.value()) : helperUpdateOptions(instance, managed, source.value()), *shell,
+                                          seams.providersPath, callbacks, install ? UpdateMode::Install : UpdateMode::Upgrade);
         }
-        QMetaObject::invokeMethod(this, [this, name, outcome] {
+        QMetaObject::invokeMethod(this, [this, name, outcome, install] {
             m_running.remove(name);
             if (outcome.ok) {
-                setHost(name, {{"state", "done"}, {"text", tr("Updated: %1 runs this Fugue's helper.").arg(name)}, {"hint", QString()}});
+                setHost(name, {{"state", "done"}, {"text", (install ? tr("Installed: %1 runs this Fugue's helper.") : tr("Updated: %1 runs this Fugue's helper.")).arg(name)}, {"hint", QString()}});
             } else {
                 Error first;
                 for (const Error &error : outcome.errors)
@@ -183,9 +198,9 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
                         first = error;
                         break;
                     }
-                QString text = first.message.isEmpty() ? tr("The update of %1 failed.").arg(name) : first.message;
+                QString text = first.message.isEmpty() ? (install ? tr("The install on %1 failed.") : tr("The update of %1 failed.")).arg(name) : first.message;
                 if (outcome.rolledBack)
-                    text += QLatin1Char(' ') + tr("The previous helper was put back.");
+                    text += QLatin1Char(' ') + (install ? tr("What was installed was removed again.") : tr("The previous helper was put back."));
                 setHost(name, {{"state", "error"}, {"text", text}, {"hint", first.hint}});
             }
             emit finished(name, outcome.ok);

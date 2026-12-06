@@ -20,6 +20,8 @@
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
 #include "engine/atomic_file.h"
+#include "engine/host_folders.h"
+#include "engine/host_models.h"
 #include "engine/node_picture.h"
 #include "engine/json.h"
 #include "engine/model_library.h"
@@ -140,7 +142,7 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         fields.append({QStringLiteral("jump"), false, tr("Jump host"), tr("Optional: a host to go through, as ssh's -J takes it"), false, false});
         fields.append({QStringLiteral("models"), false, tr("Model folders"), tr("On the host, separated by colons; empty is the usual ones (ComfyUI/models, fugue-models)"), false, false});
         fields.append({QStringLiteral("helper"), false, tr("Helper path"), tr("On the host; empty is the first installed of fugue-helper-cuda, -vulkan and -cpu in ~/.local/lib/fugue"), true, false});
-        fields.append({QStringLiteral("cache"), false, tr("Fetch cache"), tr("A folder on the host that model downloads go to; empty is none"), true, false});
+        fields.append({QStringLiteral("cache"), false, tr("Fetch cache"), tr("A folder on the host that model downloads go to; empty is none, and models must already be on the host"), true, false});
         fields.append({QStringLiteral("cache_max_gb"), false, tr("Cache limit (GB)"), tr("Oldest downloads go first; 0 is no limit"), true, false, false, QStringLiteral("0")});
         fields.append({QStringLiteral("idle_timeout_s"), false, tr("Stop when idle (seconds)"), tr("No job for this long ends the helper on the host; 0 is never"), true, false, false, QStringLiteral("600")});
     }
@@ -176,11 +178,16 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
     loadSettings();
     loadProviders();
     // An update that ended may have changed the entry; what a host said (a Test, a run) or update_hosts may change the offers.
-    connect(&m_hostUpdates, &HostUpdates::finished, this, [this] {
+    connect(&m_hostUpdates, &HostUpdates::finished, this, [this](const QString &name, bool ok) {
+        if (ok) { // its Test said there was no helper (or an older one): the new helper answered, so the row is Ready
+            m_tests.insert(name, QVariantMap{{"state", "ok"}, {"text", tr("Installed: the helper answers.")}, {"hint", QString()}, {"command", QString()}});
+            emit providerTestsChanged();
+        }
         loadProviders();
         emit providersChanged();
     });
     connect(this, &SettingsModel::providersChanged, &m_hostUpdates, &HostUpdates::refresh);
+    connect(this, &SettingsModel::providerTestsChanged, this, &SettingsModel::providersChanged); // a Test says whether a row is Ready, and what the host holds
     connect(this, &SettingsModel::changed, &m_hostUpdates, &HostUpdates::refresh);
     connect(this, &SettingsModel::providerTestsChanged, &m_hostUpdates, &HostUpdates::refresh);
     m_hostUpdates.refresh(); // with update_hosts on, a managed host of another build is updated from here, at the start
@@ -687,6 +694,7 @@ QVariantList SettingsModel::providers() const {
         const bool keySet = isRunPod ? !RunPodSecrets().apiKey().isEmpty() : !instance.key.isEmpty(); // RunPod's key is in runpod-secrets.json
         const bool podUp = isRunPod && loadRunPodState(instance.name).active();
         const bool isSsh = instance.type == QLatin1String("ssh");
+        const QString sshTest = m_tests.value(instance.name).toMap().value("state").toString();
         const bool keyRequired = !isSsh && (placement == QLatin1String("cloud") || (instance.type == QLatin1String("fugue-helper") && !instance.address.isEmpty()));
         // What the row says: Off beats everything; else what blocks it (it is "strong"), else Ready.
         QString status = QStringLiteral("ready");
@@ -694,6 +702,10 @@ QVariantList SettingsModel::providers() const {
             status = QStringLiteral("off");
         else if (isSsh && instance.address.isEmpty())
             status = QStringLiteral("needsHost");
+        else if (isSsh && sshTest == QLatin1String("error"))
+            status = QStringLiteral("testFailed");
+        else if (isSsh && sshTest != QLatin1String("ok") && !rememberedPairedHelper(instance))
+            status = QStringLiteral("notTested"); // a destination alone does not say the helper is there: a Test, or an answer remembered, does
         else if (keyRequired && !keySet)
             status = QStringLiteral("needsKey");
         else if (podUp)
@@ -701,7 +713,19 @@ QVariantList SettingsModel::providers() const {
         else if (!missingRequired.isEmpty())
             status = QStringLiteral("needsAccount");
         const QString statusText = status == QLatin1String("off") ? tr("Off") : status == QLatin1String("needsKey") ? tr("Needs a key") : status == QLatin1String("podUp") ? tr("Pod running")
-                                   : status == QLatin1String("needsAccount") ? tr("Needs the account id") : status == QLatin1String("needsHost") ? tr("Needs a destination") : tr("Ready");
+                                   : status == QLatin1String("needsAccount") ? tr("Needs the account id") : status == QLatin1String("needsHost") ? tr("Needs a destination")
+                                   : status == QLatin1String("notTested") ? tr("Not tested") : status == QLatin1String("testFailed") ? tr("Test failed") : tr("Ready");
+        // What the host last said of its model folders and its fetch cache (engine/host_folders.h), kept: nothing is asked here.
+        QVariantList hostFolderRows;
+        QString hostFoldersLine, hostCacheLine;
+        if (isSsh || isRunPod) {
+            const HostModelList kept = HostModelCache::shared().lastKept(instance);
+            const HostFolders folders = hostFolders(instance, kept);
+            for (const HostFolder &folder : folders.folders)
+                hostFolderRows.append(QVariantMap{{"path", folder.path}, {"files", folder.files}, {"known", folders.known}});
+            hostFoldersLine = hostFoldersText(folders, kept);
+            hostCacheLine = hostCacheText(instance, kept);
+        }
         list.append(QVariantMap{{"name", instance.name},
                                 {"type", instance.type},
                                 {"keyUrl", keyUrl},
@@ -718,9 +742,12 @@ QVariantList SettingsModel::providers() const {
                                 {"keyRequired", keyRequired},
                                 {"status", status},
                                 {"statusText", statusText},
-                                {"statusStrong", status != QLatin1String("ready") && status != QLatin1String("off")}, // a running pod bills: it stands out
+                                {"statusStrong", status != QLatin1String("ready") && status != QLatin1String("off") && status != QLatin1String("notTested")}, // a running pod bills: it stands out
                                 {"address", isSsh ? sshDestinationOf(instance.address) : instance.address}, // an ssh host is typed without its scheme
                                 {"ssh", isSsh},
+                                {"hostFolders", hostFolderRows},
+                                {"hostFoldersText", hostFoldersLine},
+                                {"hostCacheText", hostCacheLine},
                                 {"enabled", instance.enabled},
                                 {"keySet", keySet},
                                 {"runpod", isRunPod},
@@ -750,12 +777,15 @@ void SettingsModel::testProvider(const QString &name) {
         return;
     m_tests.insert(name, QVariantMap{{"state", "running"}, {"text", tr("Connecting to %1…").arg(sshDestinationOf(found->address))}, {"hint", QString()}});
     emit providerTestsChanged();
-    checkSshHost(*found, [self = QPointer<SettingsModel>(this), name](const SshCheck &check) {
+    const QString destination = sshDestinationOf(found->address);
+    checkSshHost(*found, [self = QPointer<SettingsModel>(this), name, destination](const SshCheck &check) {
         if (!self)
             return;
-        self->m_tests.insert(name, QVariantMap{{"state", check.ok ? "ok" : "error"}, {"text", check.warning.isEmpty() ? check.text : check.text + QLatin1Char('\n') + check.warning}, {"hint", check.hint}});
+        self->m_tests.insert(name, QVariantMap{{"state", check.ok ? "ok" : "error"}, {"text", check.warning.isEmpty() ? check.text : check.text + QLatin1Char('\n') + check.warning}, {"hint", check.hint},
+                                                 {"noModelFolders", check.noModelFolders},
+                                                 {"command", check.helperMissing ? QStringLiteral("fugue pair --ssh ") + destination : QString()}});
         emit self->providerTestsChanged();
-    });
+    }, true);
 }
 
 QString SettingsModel::saveProviders(const QList<ProviderInstance> &instances) {
@@ -933,11 +963,49 @@ QString SettingsModel::addPreset(const QString &id) {
     added.type = preset.type;
     added.address = preset.address;
     added.name = preset.name;
+    if (preset.type == QLatin1String("ssh"))
+        added.settings.insert(QStringLiteral("cache"), QStringLiteral("~/fugue-cache")); // so models can be fetched onto the host, as onto this computer; empty it to turn off
     for (int n = 2; names.contains(added.name); ++n)
         added.name = QStringLiteral("%1 %2").arg(preset.name).arg(n);
     QList<ProviderInstance> instances = m_instances;
     instances.append(added);
     return saveProviders(instances);
+}
+
+// The model folders of an ssh host's row: what the person sees (the setting, or the host's own ones) is what is written back.
+QString SettingsModel::addHostFolder(int row, const QString &path) {
+    const QString text = path.trimmed();
+    if (row < 0 || row >= m_instances.size())
+        return tr("There is no provider %1.").arg(row + 1);
+    if (text.isEmpty() || text.contains(QLatin1Char(':')) || text.contains(QLatin1Char('\n')) || !(text.startsWith(QLatin1Char('/')) || text.startsWith(QLatin1String("~/"))))
+        return tr("A folder on the host is an absolute path (or ~/...) with no colon in it.");
+    const ProviderInstance &instance = m_instances.at(row);
+    const HostFolders shown = hostFolders(instance, HostModelCache::shared().lastKept(instance));
+    // Refused only while a list could exist but was not read; a host with none of the usual folders (its Test said so) or a helper too old
+    // to list has no usual folders to replace, and the typed one is then all there is (the folder list is the only way to set it).
+    const bool nothingToKeep = m_tests.value(instance.name).toMap().value("noModelFolders").toBool() || !HostModelCache::shared().lastKept(instance).supported;
+    if (!shown.configured && !shown.known && !nothingToKeep)
+        return tr("Test the host first: its usual model folders are not known yet, and adding one now would replace them.");
+    QStringList folders;
+    for (const HostFolder &each : shown.folders)
+        folders << each.path;
+    if (folders.contains(text))
+        return {};
+    folders << text;
+    return setProviderField(row, QStringLiteral("models"), folders.join(QLatin1Char(':')));
+}
+
+QString SettingsModel::removeHostFolder(int row, int index) {
+    if (row < 0 || row >= m_instances.size())
+        return tr("There is no provider %1.").arg(row + 1);
+    const ProviderInstance &instance = m_instances.at(row);
+    QStringList folders;
+    for (const HostFolder &each : hostFolders(instance, HostModelCache::shared().lastKept(instance)).folders)
+        folders << each.path;
+    if (index < 0 || index >= folders.size())
+        return tr("There is no folder %1.").arg(index + 1);
+    folders.removeAt(index);
+    return setProviderField(row, QStringLiteral("models"), folders.join(QLatin1Char(':')));
 }
 
 QString SettingsModel::removeProvider(int row) {

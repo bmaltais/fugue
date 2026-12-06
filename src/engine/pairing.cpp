@@ -60,10 +60,13 @@ QString cleanPath(QString path) {
 
 // `~/x` is the host's home; the rest must be absolute.
 QString expandRoot(const QString &root, const QString &home) {
+    QString base = home; // "/" or "/home/me/" joins as "/x" and "/home/me/x", never "//x"
+    while (base.endsWith(QLatin1Char('/')))
+        base.chop(1);
     if (root == QLatin1String("~"))
-        return cleanPath(home);
+        return base.isEmpty() ? QStringLiteral("/") : base;
     if (root.startsWith(QLatin1String("~/")))
-        return cleanPath(home + root.mid(1));
+        return cleanPath(base + root.mid(1));
     return cleanPath(root);
 }
 
@@ -910,13 +913,19 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.provider.settings.insert(QStringLiteral("jump"), options.jump);
         if (!roots.isEmpty())
             plan.provider.settings.insert(QStringLiteral("models"), roots.join(QLatin1Char(':')));
-        if (!options.cache.isEmpty()) {
-            const QString cache = expandRoot(options.cache, state.home);
-            if (!cache.startsWith(QLatin1Char('/')) || !safeRoot(cache))
-                plan.problems << problem(QStringLiteral("usage"), QStringLiteral("\"%1\" cannot be a cache folder: use an absolute path (or ~/...) of letters, digits and . _ + - @ , = / , not / itself.").arg(show(options.cache)));
-            else
-                plan.provider.settings.insert(QStringLiteral("cache"), cache);
-        }
+        // A NEW ssh entry with no cache of its own gets one, so "Get it on <host>" and uploads are offered as they are on this computer.
+        // The default is only a proposal: the save step drops it for an entry that exists (one whose cache was emptied stays empty), and
+        // it is left out quietly when it is unsafe (a home of "/") or would sit inside or around a model folder, which the helper refuses.
+        plan.cacheDefaulted = options.cache.isEmpty();
+        const QString cache = expandRoot(plan.cacheDefaulted ? QStringLiteral("~/fugue-cache") : options.cache, state.home);
+        const bool usable = cache.startsWith(QLatin1Char('/')) && safeRoot(cache);
+        const bool overlaps = plan.cacheDefaulted && std::any_of(roots.cbegin(), roots.cend(), [&](const QString &root) {
+            return cache == root || cache.startsWith(root + QLatin1Char('/')) || root.startsWith(cache + QLatin1Char('/'));
+        });
+        if (!usable && !plan.cacheDefaulted)
+            plan.problems << problem(QStringLiteral("usage"), QStringLiteral("\"%1\" cannot be a cache folder: use an absolute path (or ~/...) of letters, digits and . _ + - @ , = / , not / itself.").arg(show(options.cache)));
+        else if (usable && !overlaps)
+            plan.provider.settings.insert(QStringLiteral("cache"), cache);
         if (hasErrors(plan.problems))
             return plan;
         plan.steps << remote(QStringLiteral("Make the folders"), QStringLiteral("mkdir -p %1").arg(shellQuote(paths.lib)));
@@ -1136,8 +1145,10 @@ namespace {
 
 // The entry's settings with what this run gives over them. A `helper` path the person set by hand stays (the program was installed at the
 // default place; a note says so), so an upgrade never points the entry somewhere the person did not choose.
-QJsonObject mergedSettings(QJsonObject kept, const QJsonObject &given, QStringList *notes) {
+QJsonObject mergedSettings(QJsonObject kept, const QJsonObject &given, QStringList *notes, bool keepCache = false) {
     for (auto it = given.constBegin(); it != given.constEnd(); ++it) {
+        if (keepCache && it.key() == QLatin1String("cache"))
+            continue; // the cache here was only the default for a new entry: an existing entry's own stays, an emptied one too
         if (it.key() == QLatin1String("helper") && !kept.value(it.key()).toString().isEmpty() && kept.value(it.key()).toString() != it.value().toString()) {
             if (notes)
                 *notes << QStringLiteral("The entry's helper path %1 is kept; the program was installed at %2.").arg(kept.value(it.key()).toString(), it.value().toString());
@@ -1255,7 +1266,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
                 if (const Result<QList<ProviderInstance>> existing = loadProviderInstances(providersPath); existing)
                     for (const ProviderInstance &each : existing.value())
                         if (each.name == provider.name) {
-                            candidate.settings = mergedSettings(each.settings, provider.settings, nullptr);
+                            candidate.settings = mergedSettings(each.settings, provider.settings, nullptr, plan.cacheDefaulted);
                         }
                 const Errors verdict = callbacks.verify(candidate);
                 if (hasErrors(verdict)) {
@@ -1291,7 +1302,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
                     updated.address = provider.address;
                     updated.key = provider.key;
                     updated.enabled = true;
-                    updated.settings = mergedSettings(found->settings, provider.settings, &outcome.notes); // what was given; the rest of the entry stays
+                    updated.settings = mergedSettings(found->settings, provider.settings, &outcome.notes, plan.cacheDefaulted); // what was given; the rest of the entry stays
                     *found = updated;
                     provider = updated;
                 } else {

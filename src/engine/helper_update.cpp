@@ -119,8 +119,29 @@ PairOptions helperUpdateOptions(const ProviderInstance &instance, const ManagedH
     return options;
 }
 
+std::optional<ManagedHost> installTarget(const ProviderInstance &instance) {
+    if (instance.type != QLatin1String("ssh"))
+        return std::nullopt;
+    ManagedHost target;
+    target.host = sshDestinationOf(instance.address);
+    target.ssh = true;
+    target.jump = instance.settings.value(QStringLiteral("jump")).toString();
+    if (target.host.isEmpty() || !SshShell::validHost(target.host) || !validSshDestination(target.host))
+        return std::nullopt;
+    if (!target.jump.isEmpty() && !validSshJump(target.jump))
+        return std::nullopt;
+    return target;
+}
+
+PairOptions helperInstallOptions(const ProviderInstance &instance, const ManagedHost &target, const SignedRelease &source) {
+    PairOptions options = helperUpdateOptions(instance, target, source);
+    for (const QString &root : instance.settings.value(QStringLiteral("models")).toString().split(QLatin1Char(':'), Qt::SkipEmptyParts))
+        options.models << root;
+    return options;
+}
+
 PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOptions &options, RemoteShell &shell, const QString &providersPath,
-                                PairCallbacks callbacks) {
+                                PairCallbacks callbacks, UpdateMode mode) {
     PairOutcome refused;
     const PairHostLock lock(options.host);
     if (!lock.locked()) {
@@ -146,8 +167,12 @@ PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOpti
         return refused;
     }
     if (plan.needsModels || !plan.confirmAddress.isEmpty())
-        return refuse(QStringLiteral("Updating %1 needs a person to choose its model folders or its address.").arg(options.host));
-    if (plan.mode != QLatin1String("upgrade"))
+        return refuse(mode == UpdateMode::Install
+                          ? QStringLiteral("%1 has none of the usual model folders: set this provider's Model folders first, then install.").arg(options.host)
+                          : QStringLiteral("Updating %1 needs a person to choose its model folders or its address.").arg(options.host));
+    if (mode == UpdateMode::Install && plan.mode != QLatin1String("install"))
+        return refuse(QStringLiteral("Fugue's helper is already installed on %1: use Update, or Test to see why it is not used.").arg(options.host));
+    if (mode == UpdateMode::Upgrade && plan.mode != QLatin1String("upgrade"))
         return refuse(QStringLiteral("Fugue's helper is not installed on %1 any more, so there is nothing to update.").arg(options.host));
     if (plan.provider.address != instance.address)
         return refuse(QStringLiteral("%1's address here (%2) is not the one an update would write (%3): it was changed after `fugue pair` set it up.")

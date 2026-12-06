@@ -163,6 +163,70 @@ private slots:
         QCOMPARE(shells, 2);
     }
 
+    // "Install helper" on an ssh row whose host has none: pairing's install, the entry becomes managed; a host that has one is refused.
+    void installPutsTheHelperOnAnSshHostAndMarksTheEntryManaged() {
+        const QString home = m_dir.path() + QStringLiteral("/spark");
+        const QString providers = m_dir.path() + QStringLiteral("/providers-spark.json");
+        QDir().mkpath(home + QStringLiteral("/models"));
+        ProviderInstance row;
+        row.name = QStringLiteral("spark");
+        row.type = QStringLiteral("ssh");
+        row.address = QStringLiteral("ssh://spark");
+        row.settings = QJsonObject{{"models", home + QStringLiteral("/models")}}; // its cache was emptied, to turn it off
+        ProviderInstance local; // not an ssh host: never installed on
+        local.name = QStringLiteral("box");
+        local.type = QStringLiteral("fugue-helper");
+        local.address = QStringLiteral("http://100.64.0.20:8765");
+        QVERIFY(saveProviderInstances(providers, {row, local}).isEmpty());
+        HostUpdates::Seams seams;
+        seams.instances = [providers] {
+            const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providers);
+            return loaded ? loaded.value() : QList<ProviderInstance>();
+        };
+        seams.pins = kPins;
+        QStringList hosts;
+        seams.source = [this](const std::function<bool()> &cancelled) {
+            return fetchHelperMain(kPins, true, m_signer->publicPem(), cancelled, m_github->base(QStringLiteral("helper-main")));
+        };
+        seams.shell = [&](const ManagedHost &managed, const std::function<bool()> &) -> std::unique_ptr<RemoteShell> {
+            hosts << managed.host;
+            return std::make_unique<ScratchShell>(home, m_bin);
+        };
+        seams.verify = [](const ProviderInstance &, std::function<void(const Result<Description> &)> done) {
+            QTimer::singleShot(0, [done] {
+                Description said;
+                said.engineFork = kPins.fork;
+                said.engineGgml = kPins.ggml;
+                done(said);
+            });
+        };
+        seams.providersPath = providers;
+        HostUpdates updates(seams);
+        QSignalSpy finished(&updates, &HostUpdates::finished);
+        updates.install(QStringLiteral("box"));
+        QVERIFY(!updates.running());
+        QVERIFY(hosts.isEmpty());
+        updates.install(QStringLiteral("spark"));
+        QVERIFY(updates.running());
+        QVERIFY(finished.wait(30000));
+        QCOMPARE(finished.last().value(1).toBool(), true);
+        QCOMPARE(hosts, QStringList{QStringLiteral("spark")});
+        QCOMPARE(updates.hosts().value(QStringLiteral("spark")).toMap().value("state").toString(), QStringLiteral("done"));
+        QVERIFY(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString().startsWith(QStringLiteral("Installed")));
+        QCOMPARE(QFileInfo(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")).isExecutable(), true);
+        const Result<QList<ProviderInstance>> saved = loadProviderInstances(providers);
+        QVERIFY(saved);
+        QVERIFY(managedHost(saved.value().first()).has_value()); // updates are kept up from here
+        QCOMPARE(saved.value().first().settings.value("models").toString(), home + QStringLiteral("/models"));
+        QVERIFY(!saved.value().first().settings.contains("cache")); // an entry that exists keeps its (emptied) cache: the default is for new ones
+        // A host that has the helper now is refused: Update does that, and nothing is changed.
+        updates.install(QStringLiteral("spark"));
+        QVERIFY(finished.wait(30000));
+        QCOMPARE(finished.last().value(1).toBool(), false);
+        QVERIFY2(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString().contains(QStringLiteral("already installed")),
+                 qPrintable(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString()));
+    }
+
     // Without a way to tell the window's runs (before the run queue is read), nothing starts on its own.
     void nothingStartsBeforeTheWindowSaysItIsIdle() {
         HostUpdates::Seams seams;

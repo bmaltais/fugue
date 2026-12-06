@@ -470,8 +470,16 @@ SshProblem sshProblem(const QString &log, const SshHost &host) {
     for (const Case &each : cases)
         for (const QString &needle : each.needles)
             for (const QString &line : lines)
-                if (line.contains(needle, Qt::CaseInsensitive))
-                    return {each.message, each.hint, clean(line), true};
+                if (line.contains(needle, Qt::CaseInsensitive)) {
+                    SshProblem found;
+                    found.message = each.message;
+                    found.hint = each.hint;
+                    found.line = clean(line);
+                    found.known = true;
+                    found.helperMissing = each.needles.contains(QStringLiteral("fugue-ssh: no helper at"));
+                    found.noModelFolders = each.needles.contains(QStringLiteral("fugue-ssh: no model folders"));
+                    return found;
+                }
     const QString last = lines.isEmpty() ? QString() : clean(lines.last());
     return {QStringLiteral("ssh to %1 ended.").arg(where), QStringLiteral("Check that `ssh %1 true` works in a terminal.").arg(where), last, false};
 }
@@ -632,6 +640,7 @@ void SshSession::attempt() {
     {
         QMutexLocker locker(&m_lock);
         m_notice.clear();
+        m_problem = {}; // what an earlier attempt said must not stick to this one
     }
     const auto refuse = [this](const QString &why, const QString &hint) {
         m_state = State::Idle;

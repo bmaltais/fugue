@@ -754,6 +754,36 @@ private slots:
         QVERIFY2(described.error().hint.contains(QStringLiteral("Helper path")), qPrintable(why(described)));
     }
 
+    // Install helper is for a host with no helper at the path, not for an old build or any other failure: the check says which.
+    void theCheckSaysWhenTheHelperIsMissingAndOnlyThen() {
+        addHost(QStringLiteral("gx10"));
+        ProviderInstance missing = instanceFor(QStringLiteral("gx10"));
+        missing.settings.insert("helper", QStringLiteral("~/nowhere/fugue-helper"));
+        SshCheck got;
+        bool done = false;
+        checkSshHost(missing, [&](const SshCheck &check) { got = check; done = true; });
+        QVERIFY(fugue::test::waitUntil([&] { return done; }, 30000));
+        QVERIFY(!got.ok);
+        QVERIFY2(got.helperMissing, qPrintable(got.text + got.hint));
+        // A host with no model folders fails too, but that is not a missing helper.
+        ProviderInstance folders = instanceFor(QStringLiteral("gx10"));
+        folders.settings.remove("models");
+        done = false;
+        checkSshHost(folders, [&](const SshCheck &check) { got = check; done = true; });
+        QVERIFY(fugue::test::waitUntil([&] { return done; }, 30000));
+        QVERIFY(!got.ok);
+        QVERIFY(!got.helperMissing);
+        QVERIFY(got.noModelFolders); // so the window lets the person add the first folder
+        // A later attempt does not carry the earlier one's finding: the helper missing now, the folders no longer.
+        folders.settings.insert("helper", QStringLiteral("~/nowhere/fugue-helper"));
+        folders.settings.insert("models", path(QStringLiteral("gx10/home/ComfyUI/models")));
+        done = false;
+        checkSshHost(folders, [&](const SshCheck &check) { got = check; done = true; });
+        QVERIFY(fugue::test::waitUntil([&] { return done; }, 30000));
+        QVERIFY(got.helperMissing);
+        QVERIFY(!got.noModelFolders);
+    }
+
     void noModelFoldersIsSaidByTheScript() {
         addHost(QStringLiteral("gx10"));
         ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
@@ -1109,7 +1139,7 @@ private slots:
         QCOMPARE(written.address, QStringLiteral("ssh://spark"));
         QVERIFY(written.key.isEmpty());
         QCOMPARE(written.settings.value("helper").toString(), installedHelper(QStringLiteral("spark")));
-        QVERIFY(!written.settings.contains("jump") && !written.settings.contains("models") && !written.settings.contains("cache"));
+        QVERIFY(!written.settings.contains("jump") && !written.settings.contains("models"));
         QCOMPARE(entries().size(), 2);
     }
 
