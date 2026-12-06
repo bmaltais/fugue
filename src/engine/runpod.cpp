@@ -227,14 +227,16 @@ Result<QString> makePodKey(const QString &folder) {
     return Result<QString>(line);
 }
 
-// What the helper says through a session on the pod, asked from a worker thread (the session and the provider live on the main one). The session is
-// restarted first, so the helper that answers is the one just installed.
-Result<Description> describeOnPod(QObject *context, const QString &name, const SshHost &host, const std::function<bool()> &cancelled) {
+// What the helper says through a session on the pod, asked from a worker thread (the session and the provider live on the main one). With `restart`
+// the session is restarted first (with `note`, which a job that fails by it says), so the helper that answers is the one just installed; the session
+// is shared with the pod's jobs, so it is never restarted for a look alone.
+Result<Description> describeOnPod(QObject *context, const QString &name, const SshHost &host, const std::function<bool()> &cancelled, bool restart, const QString &note = {}) {
     auto answer = std::make_shared<std::optional<Result<Description>>>();
     auto done = std::make_shared<QSemaphore>();
-    QMetaObject::invokeMethod(context, [name, host, answer, done] {
+    QMetaObject::invokeMethod(context, [name, host, answer, done, restart, note] {
         const std::shared_ptr<SshSession> session = SshSession::forHost(host);
-        session->restart();
+        if (restart)
+            session->restart(note);
         RemoteProviderOptions options;
         options.defaultCapabilities = helperCapabilities();
         options.where = QStringLiteral("the pod");
@@ -1385,7 +1387,7 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
             callbacks.stepStarted = [say](int, const PairStep &step) { say(step.title); };
             callbacks.cancelled = cancelled;
             const auto describe = [&](const ProviderInstance &) -> Result<Description> {
-                const Result<Description> described = options.describe ? options.describe(later) : describeOnPod(this, name, later, cancelled);
+                const Result<Description> described = options.describe ? options.describe(later) : describeOnPod(this, name, later, cancelled, true);
                 if (described)
                     out.helperBuild = described.value().helperVersion;
                 return described;
@@ -1557,8 +1559,11 @@ void RunPod::refresh(Done done) {
 }
 
 void RunPod::updateHelper(const std::function<bool()> &busy) {
+    if (!busy)
+        return;
+    m_runsBusyNow->store(busy()); // the worker's view of the queue, read before the switch
     const RunPodState s = state();
-    if (m_busy || m_updating || !busy || s.state != QLatin1String("ready") || s.transport != QLatin1String("ssh") || m_helperChecked.contains(s.podId) || busy())
+    if (m_busy || m_updating || s.state != QLatin1String("ready") || s.transport != QLatin1String("ssh") || m_helperChecked.contains(s.podId) || m_runsBusyNow->load())
         return;
     const SshHost target = runPodSshHostOf(m_instance.name, s, m_options.keysRoot, false);
     if (target.destination.isEmpty() || !QFileInfo::exists(target.identityFile))
@@ -1568,6 +1573,19 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
     touch(); // the idle stop never ends the pod under its own update
     const auto cancel = m_cancel;
     const std::function<bool()> cancelled = [cancel] { return cancel->load(); };
+    // A run that is queued meanwhile comes first, as for an ssh host's update (HostUpdates): nothing on the pod has changed until the switch.
+    const auto busyNow = m_runsBusyNow;
+    const auto switched = std::make_shared<std::atomic<bool>>(false);
+    const auto yielded = std::make_shared<std::atomic<bool>>(false);
+    const std::function<bool()> stepCancelled = [cancelled, busyNow, switched, yielded] {
+        if (cancelled())
+            return true;
+        if (!switched->load() && busyNow->load()) {
+            yielded->store(true);
+            return true;
+        }
+        return false;
+    };
     const Options options = m_options;
     const QString name = m_instance.name;
     const QString podId = s.podId;
@@ -1575,8 +1593,12 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
         QString note, build;
         bool ok = false, updated = false;
         [&] {
-            const auto ask = [&] { return options.describe ? options.describe(target) : describeOnPod(this, name, target, cancelled); };
-            const Result<Description> described = ask(); // restarts the session: what answers is the helper on the pod now
+            // The first look leaves the session as it is (a job may be using it); after the switch it is restarted, so the new program answers.
+            const auto ask = [&](bool restart) {
+                return options.describe ? options.describe(target)
+                                        : describeOnPod(this, name, target, cancelled, restart, QStringLiteral("%1's helper was just updated, so its session was restarted.").arg(name));
+            };
+            const Result<Description> described = ask(false);
             if (!described)
                 return;
             if (updatedBuildProblems(name, described.value(), thisFugueEnginePins()).isEmpty()) {
@@ -1592,9 +1614,13 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
             }
             const std::unique_ptr<RemoteShell> shell = options.shell ? options.shell(target, cancelled) : std::make_unique<SshShell>(target, cancelled);
             PairCallbacks callbacks;
-            callbacks.cancelled = cancelled;
+            callbacks.cancelled = stepCancelled;
+            callbacks.stepStarted = [switched](int index, const PairStep &step) {
+                if (index >= 0 && step.title.startsWith(QLatin1String("Switch to the new program")))
+                    switched->store(true);
+            };
             const auto verify = [&](const ProviderInstance &) -> Result<Description> {
-                const Result<Description> again = ask();
+                const Result<Description> again = ask(true);
                 if (again)
                     build = again.value().helperVersion;
                 return again;
@@ -1602,11 +1628,15 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
             const PairOptions plan = podInstallOptions(s, source.value());
             const PairOutcome outcome = options.install ? options.install(podId, plan, *shell, verify, callbacks) : runPodInstall(podId, plan, *shell, verify, thisFugueEnginePins(), callbacks);
             ok = updated = outcome.ok;
-            if (!ok)
+            if (!ok && yielded->load())
+                note = QStringLiteral("A run came first: the pod's helper is updated when none is going.");
+            else if (!ok)
                 note = QStringLiteral("Updating the pod's helper failed: %1").arg(outcome.errors.isEmpty() ? QStringLiteral("it did not answer as this build") : outcome.errors.first().message);
         }();
         QMetaObject::invokeMethod(this, [=, this] {
             m_updating = false;
+            if (yielded->load())
+                m_helperChecked.remove(podId); // looked at again when the queue is empty
             if (!note.isEmpty())
                 emit progress(note);
             if (ok && !build.isEmpty() && build != state().helperBuild) {

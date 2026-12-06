@@ -962,6 +962,67 @@ private slots:
         QCOMPARE(m_install.calls, 2);
     }
 
+    // Finding 2: a run that is queued while the update looks or downloads comes first (the pod's session is the run's own): the update gives way before the
+    // switch, is tried again when the queue is empty, and is never cut off once the switch has begun.
+    void aRunThatComesFirstStopsTheHelperUpdateBeforeTheSwitch() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        std::atomic<bool> entered{false}, go{false}, sawCancel{false};
+        int installs = 0;
+        bool current = false, switchFirst = false;
+        auto fresh = [&] {
+            RunPod::Options o = options();
+            o.describe = [&current](const SshHost &) {
+                Description described;
+                described.helperVersion = current ? "10.0.0" : "9.9.9";
+                described.engineFork = current ? thisFugueEnginePins().fork : QStringLiteral("old");
+                described.engineGgml = current ? thisFugueEnginePins().ggml : QStringLiteral("old");
+                return Result<Description>(described);
+            };
+            o.install = [&](const QString &, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks callbacks) {
+                ++installs;
+                entered = true;
+                while (!go)
+                    QThread::msleep(2);
+                PairOutcome outcome;
+                if (switchFirst) { // the switch has begun: a run that comes now waits, it does not cut the update
+                    PairStep step;
+                    step.title = "Switch to the new program";
+                    callbacks.stepStarted(0, step);
+                    QThread::msleep(100);
+                }
+                if (callbacks.cancelled()) {
+                    sawCancel = true;
+                    return outcome;
+                }
+                current = true;
+                outcome.ok = describe(ProviderInstance()).ok();
+                return outcome;
+            };
+            return std::make_unique<RunPod>(instance(), nullptr, o);
+        };
+        auto adopted = fresh();
+        adopted->updateHelper([] { return false; });
+        QTRY_VERIFY(entered.load());
+        adopted->updateHelper([] { return true; }); // a run was queued meanwhile (RunQueue::changed)
+        go = true;
+        QTRY_VERIFY(sawCancel.load());
+        QTRY_VERIFY(!adopted->busy());
+        QCOMPARE(loadRunPodState("RunPod", statePath()).helperBuild, QString("9.9.9")); // not updated
+        // The queue is empty again: the update is tried again, and a run that comes after the switch began does not cut it.
+        entered = false;
+        go = false;
+        sawCancel = false;
+        switchFirst = true;
+        adopted->updateHelper([] { return false; });
+        QTRY_VERIFY(entered.load());
+        adopted->updateHelper([] { return true; });
+        go = true;
+        QTRY_COMPARE(loadRunPodState("RunPod", statePath()).helperBuild, QString("10.0.0"));
+        QVERIFY(!sawCancel.load());
+        QCOMPARE(installs, 2);
+    }
+
     // The default describe of a pod (worker thread -> the main thread's SshSession) reaches the helper through fake ssh.
     void theDefaultDescribeHopReachesTheHelperThroughTheSession() {
         auto pod = make();

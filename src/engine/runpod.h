@@ -354,6 +354,7 @@ private:
     QList<QThread *> m_workers;
     QSet<QString> m_helperChecked; // pod ids whose helper was looked at in this process
     bool m_updating = false;
+    std::shared_ptr<std::atomic<bool>> m_runsBusyNow = std::make_shared<std::atomic<bool>>(true); // the last answer of updateHelper's `busy`
     bool m_closing = false;    // ~RunPod is ending a pod that is still starting: nothing else begins
     QTimer m_beat;             // the heartbeat of a start in progress
     std::shared_ptr<std::function<void()>> m_waitStep; // the wait for a starting pod
