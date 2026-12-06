@@ -10,6 +10,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUndoStack>
+#include <QtMath>
 #include <QtTest>
 
 #include "canvas/canvas_model.h"
@@ -105,6 +106,22 @@ struct Model {
         model = std::make_unique<CanvasModel>(&registry);
     }
 };
+
+// A splat's photo taken looking down by 40 degrees, on Object to 3D's face: its ranges.
+void pitched(ViewOrbit &orbit) {
+    QVariantMap source = kSource;
+    source.insert("pitch", 40.0);
+    orbit.setSource(source);
+    orbit.setFrameWidth(200);
+    orbit.setLimits({{"elevation", QVariantList{-180, 180}}, {"target_x", QVariantList{-2, 2}}});
+}
+
+// One whole drag of (dx, dy) pixels.
+void drag(ViewOrbit &orbit, qreal dx, qreal dy, int modifiers = Qt::NoModifier) {
+    orbit.press(Qt::LeftButton, modifiers, 0, 0);
+    orbit.move(dx, dy, modifiers);
+    orbit.release();
+}
 
 // An orbit ready to drag: the photo's camera known, the frame 400 px wide.
 void ready(ViewOrbit &orbit) {
@@ -203,6 +220,98 @@ private slots:
         QCOMPARE(orbit.cameraValue().azimuth, 77.0);
         QVERIFY(!orbit.release());
         QCOMPARE(committed.count(), 0);
+    }
+
+    // ---- a splat's pitched photo (spec 14.7) -------------------------------------------------
+
+    void aPitchedSplatsDragStopsAtEachPoleAndComesStraightBack() {
+        ViewOrbit orbit;
+        pitched(orbit);
+        drag(orbit, 0, 1000); // down raises: straight down at 90 - 40
+        QCOMPARE(orbit.cameraValue().elevation, 50.0);
+        drag(orbit, 0, -1);
+        QCOMPARE(orbit.cameraValue().elevation, 49.6);
+        drag(orbit, 0, -1000); // straight up at -90 - 40
+        QCOMPARE(orbit.cameraValue().elevation, -130.0);
+        drag(orbit, 0, 1);
+        QCOMPARE(orbit.cameraValue().elevation, -129.6);
+        // A typed number past the pole draws the pole: keys, a touchpad and a drag start there.
+        const auto past = [&] { orbit.setCamera({{"elevation", 120.0}}); };
+        past();
+        QVERIFY(orbit.key(Qt::Key_F, Qt::NoModifier));
+        QCOMPARE(orbit.cameraValue().elevation, 49.0);
+        orbit.flush();
+        past();
+        QVERIFY(orbit.wheel(0, 0, -1, Qt::NoModifier, true));
+        QCOMPARE(orbit.cameraValue().elevation, 49.6);
+        orbit.flush();
+        past();
+        drag(orbit, 0, -1);
+        QCOMPARE(orbit.cameraValue().elevation, 49.6);
+    }
+
+    // Both poles of any photo's pitch are inside Object to 3D's range.
+    void objectTo3dsElevationReachesBothPolesOfAPitchedPhoto() {
+        Model m;
+        m.model->setDocument(objectGraph());
+        QCOMPARE(m.model->viewCamera("view").value("limits").toMap().value("elevation").toList(), (QVariantList{-180.0, 180.0}));
+    }
+
+    void aPitchedSplatTurnsOnItsOwnVerticalAndHomeIsThePhoto() {
+        ViewOrbit orbit;
+        pitched(orbit);
+        const view3d::Source source = orbit.sourceValue();
+        const view3d::Pose photo = view3d::pose(view3d::Camera{}, source);
+        // Camera{} is the photo's: at the origin, looking 40 degrees down (y is down).
+        QVERIFY(std::abs(photo.rotation[1][2] - std::sin(qDegreesToRadians(40.0))) < 1e-9);
+        QVERIFY(std::abs(photo.rotation[0][2]) < 1e-9);
+        drag(orbit, -50, 0);
+        view3d::Camera expected;
+        expected.azimuth = 20;
+        QCOMPARE(orbit.cameraValue(), expected);
+        // A turntable: the camera keeps its height and its tilt.
+        const view3d::Pose turned = view3d::pose(orbit.cameraValue(), source);
+        QVERIFY(std::abs(turned.centre[1] - photo.centre[1]) < 1e-9);
+        QVERIFY(std::abs(turned.rotation[1][2] - photo.rotation[1][2]) < 1e-9);
+        QVERIFY(orbit.key(Qt::Key_Home, Qt::NoModifier));
+        QCOMPARE(orbit.cameraValue(), view3d::Camera{});
+        // The numpad's views are the world's: level, straight down, straight up.
+        const auto view = [&](int key, int modifiers) {
+            orbit.key(key, modifiers | Qt::KeypadModifier);
+            return orbit.cameraValue().elevation;
+        };
+        QCOMPARE(view(Qt::Key_1, Qt::NoModifier), -40.0);
+        QCOMPARE(view(Qt::Key_7, Qt::NoModifier), 50.0);
+        QCOMPARE(view(Qt::Key_7, Qt::ControlModifier), -130.0);
+    }
+
+    void aPitchedSplatsPanDollyAndStrafeFollowTheViewsOwnAxes() {
+        ViewOrbit orbit;
+        pitched(orbit);
+        const view3d::Source source = orbit.sourceValue();
+        const view3d::Pose photo = view3d::pose(view3d::Camera{}, source);
+        // The new target seen from the starting camera: (right, down, forward) of it.
+        const auto seen = [&] {
+            const view3d::Vec3 target = view3d::target(orbit.cameraValue(), source);
+            view3d::Vec3 out{};
+            for (size_t k = 0; k < 3; ++k)
+                for (size_t i = 0; i < 3; ++i)
+                    out[k] += photo.rotation[i][k] * (target[i] - photo.centre[i]);
+            return out;
+        };
+        drag(orbit, 0, 30, Qt::ShiftModifier); // a vertical pan keeps the depth
+        view3d::Vec3 at = seen();
+        QVERIFY(std::abs(at[0]) < 1e-9 && std::abs(at[2] - source.pivot) < 1e-9);
+        QVERIFY(std::abs(at[1] + 30 * source.pivot / source.fy) < 1e-9); // the scene follows the pointer
+        orbit.setCamera({});
+        QVERIFY(orbit.key(Qt::Key_8, Qt::KeypadModifier | Qt::ControlModifier)); // strafe up
+        at = seen();
+        QVERIFY(std::abs(at[0]) < 1e-9 && at[1] < 0 && std::abs(at[2] - source.pivot) < 1e-9);
+        orbit.flush();
+        orbit.setCamera({});
+        QVERIFY(orbit.key(Qt::Key_W, Qt::NoModifier)); // dolly: along the view
+        at = seen();
+        QVERIFY(std::abs(at[0]) < 1e-9 && std::abs(at[1]) < 1e-9 && at[2] > source.pivot);
     }
 
     // ---- the wheel and the keys ------------------------------------------------------------

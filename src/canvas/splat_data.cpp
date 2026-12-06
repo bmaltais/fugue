@@ -32,7 +32,6 @@ SplatSpec splatSpec(const QVariantMap &map) {
     SplatSpec spec;
     spec.file = map.value(QStringLiteral("file")).toString();
     spec.yaw = number(map, "yaw", 0);
-    spec.pitch = std::clamp(number(map, "pitch", 0), -90.0, 90.0);
     view3d::Source &s = spec.source;
     s.width = int(std::clamp(number(map, "width", 0), 0.0, 1e6));
     s.height = int(std::clamp(number(map, "height", 0), 0.0, 1e6));
@@ -41,6 +40,7 @@ SplatSpec splatSpec(const QVariantMap &map) {
     s.cx = number(map, "cx", (s.width - 1) / 2.0);
     s.cy = number(map, "cy", (s.height - 1) / 2.0);
     s.pivot = number(map, "distance", 0);
+    s.pitch = std::clamp(number(map, "pitch", 0), -90.0, 90.0);
     return spec;
 }
 
@@ -93,7 +93,7 @@ std::shared_ptr<SplatData> loadSplat(const SplatSpec &spec, std::uint64_t most) 
             out->error = QString::fromStdString(error);
             return out;
         }
-        cloud = splats::upright(cloud, spec.yaw, spec.pitch, spec.source.pivot);
+        cloud = splats::upright(cloud, spec.yaw, spec.source.pivot);
         fill(*out, cloud);
     } catch (const std::bad_alloc &) {
         out = std::make_shared<SplatData>();

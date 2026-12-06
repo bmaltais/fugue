@@ -27,7 +27,7 @@ class ViewOrbit : public QObject {
     QML_ELEMENT
     // The node's numbers. The same ones again while a gesture runs change nothing; other ones (an undo, a reset) end it, uncommitted.
     Q_PROPERTY(QVariantMap camera READ camera WRITE setCamera NOTIFY cameraChanged)
-    // The photo's camera (points_file's header): {width, height, fx, fy, cx, cy, pivot}.
+    // The photo's camera (points_file's header): {width, height, fx, fy, cx, cy, pivot}, and a splat's pitch.
     Q_PROPERTY(QVariantMap source READ source WRITE setSource NOTIFY sourceChanged)
     // The inputs' ranges: {azimuth: [min, max], elevation: [...], ...}; a name left out keeps the default.
     Q_PROPERTY(QVariantMap limits READ limits WRITE setLimits NOTIFY limitsChanged)
@@ -96,6 +96,11 @@ signals:
 
 private:
     enum class Mode { None, Orbit, Pan, Zoom, Dolly };
+    // The limits a gesture moves in: the node's, narrowed to what the source can show (view3d::reachable). A number from
+    // outside is held in the node's limits only: the source it is drawn with may change after it.
+    view3d::Limits reach() const;
+    // The camera held in reach(): what a gesture starts from, so its first step back from a pole is seen.
+    view3d::Camera held() const;
     void show(const view3d::Camera &camera, bool step);
     // A step (key, wheel): shown at once, committed after a pause.
     void step(const view3d::Camera &camera);

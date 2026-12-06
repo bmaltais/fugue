@@ -92,13 +92,14 @@ public:
 
     // `start` with its box on the matte's (`fits` times), then drawn and scored.
     Framed evaluate(const Trial &at, Framed start, int fits) const {
-        const Cloud cloud = upright(m_saved, at.yaw, at.pitch, at.distance);
+        const Cloud cloud = upright(m_saved, at.yaw, at.distance);
         Framed out = start;
         out.score = 1e9;
         out.iou = 0;
         constexpr int n = kPoseSearchSide;
         const auto draw = [&] {
-            const view3d::Source source{n, n, out.f, out.f, out.cx, out.cy, at.distance};
+            view3d::Source source{n, n, out.f, out.f, out.cx, out.cy, at.distance};
+            source.pitch = at.pitch;
             return render(cloud, source, view3d::Camera{}, n, n);
         };
         for (int i = 0; i < fits; ++i) {

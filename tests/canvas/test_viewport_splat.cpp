@@ -22,7 +22,7 @@ using namespace fugue;
 namespace {
 
 QVariantMap specMap(const QString &file) {
-    return {{"file", file}, {"yaw", 150.0}, {"pitch", 25.0}, {"distance", 4.0}, {"width", 320}, {"height", 240}, {"fx", 300.0}, {"cx", 170.0}};
+    return {{"file", file}, {"yaw", 150.0}, {"distance", 4.0}, {"width", 320}, {"height", 240}, {"fx", 300.0}, {"cx", 170.0}};
 }
 
 view3d::Camera moved() {
@@ -60,7 +60,7 @@ private slots:
         QCOMPARE(data->count(), std::size_t(300));
         QCOMPARE(data->texels.size(), std::size_t(kSplatRow) * 4 * kSplatTexels); // a whole row of the texture
         std::string error;
-        const splats::Cloud cloud = splats::upright(splats::read(spec.file.toStdString(), &error), spec.yaw, spec.pitch, spec.source.pivot);
+        const splats::Cloud cloud = splats::upright(splats::read(spec.file.toStdString(), &error), spec.yaw, spec.source.pivot);
         const view3d::Camera camera = moved();
         const view3d::Pose pose = view3d::pose(camera, spec.source);
         const view3d::Intrinsics view = splats::frameIntrinsics(camera, spec.source, 640, 480);
@@ -165,6 +165,7 @@ private slots:
         QCOMPARE(item.pointCount(), 500);
         QCOMPARE(item.sourceCamera().value("width").toInt(), 320);
         QCOMPARE(item.sourceCamera().value("pivot").toDouble(), 4.0);
+        QCOMPARE(item.sourceCamera().value("pitch").toDouble(), 0.0);
         QVERIFY(item.splatOrder());
         // A moved camera: a new order, made behind the window's back.
         const auto before = item.splatOrder();
@@ -175,6 +176,15 @@ private slots:
         QCOMPARE(item.splatOrder()->indices, sortSplats(*item.splatData(), behind, item.shownSource(), 320, 240)->indices);
         item.setShape({{"aspect", "custom"}, {"width", 640}, {"height", 240}});
         QCOMPARE(item.sourceCamera().value("width").toInt(), 640);
+
+        // The photo's pitch reaches the navigation (ViewOrbit takes this map), in another frame too.
+        QVariantMap pitched = specMap(path);
+        pitched.insert("pitch", 40.0);
+        item.setSplat(pitched);
+        QTRY_COMPARE(item.sourceCamera().value("pitch").toDouble(), 40.0);
+        ViewOrbit orbit;
+        orbit.setSource(item.sourceCamera());
+        QCOMPARE(orbit.sourceValue().pitch, 40.0);
 
         item.setSplat(specMap(dir.filePath("none.ply")));
         QTRY_COMPARE(item.status(), QStringLiteral("error"));
@@ -189,51 +199,6 @@ private slots:
         item.setSplat(specMap(path));
         QVERIFY(item.source().isEmpty());
         QTRY_COMPARE(item.status(), QStringLiteral("ready"));
-    }
-
-    // A photo taken looking down (specMap's pitch): the drags act in the photo's own frame, as on a point cloud.
-    void dragsOnATiltedPhotosSplatBehaveAsOnACloud() {
-        QTemporaryDir dir;
-        PointCloudView item;
-        item.setSmooth(false);
-        item.setSplat(specMap(written(dir, splat_scene::make(100))));
-        QTRY_COMPARE(item.status(), QStringLiteral("ready"));
-        const view3d::Source drawn = item.shownSource(); // what the picture is drawn through
-        ViewOrbit orbit;
-        orbit.setSource(item.sourceCamera());
-        orbit.setLimits({{"elevation", QVariantList{-89, 89}}});
-        orbit.setFrameWidth(drawn.width);
-
-        // No dead zone: a drag reaches both ends of the range, what is drawn is at that elevation, and the way back
-        // moves at once.
-        for (const int way : {1, -1}) {
-            orbit.reset();
-            QVERIFY(orbit.press(Qt::LeftButton, Qt::NoModifier, 0, 0));
-            orbit.move(0, way * 1000, Qt::NoModifier);
-            orbit.release();
-            QCOMPARE(orbit.cameraValue().elevation, way * 89.0);
-            const view3d::Pose end = view3d::pose(orbit.cameraValue(), drawn);
-            QVERIFY(std::abs(end.rotation[1][2] - way * std::sin(89 * 3.14159265358979323846 / 180)) < 1e-9);
-            QVERIFY(orbit.press(Qt::LeftButton, Qt::NoModifier, 0, 0));
-            orbit.move(0, -way * 10, Qt::NoModifier);
-            orbit.release();
-            QCOMPARE(orbit.cameraValue().elevation, way * 85.0);
-        }
-
-        // A vertical pan from the photo's view: the pivot follows the pointer and keeps its depth.
-        orbit.setCamera(cameraMap({}));
-        QVERIFY(orbit.press(Qt::RightButton, Qt::NoModifier, 0, 0));
-        orbit.move(0, 30, Qt::NoModifier);
-        orbit.release();
-        const view3d::Camera panned = orbit.cameraValue();
-        const view3d::Vec3 pivot{0, 0, drawn.pivot};
-        const auto before = view3d::project(view3d::pose({}, drawn), view3d::intrinsics({}, drawn), pivot);
-        const auto after = view3d::project(view3d::pose(panned, drawn), view3d::intrinsics(panned, drawn), pivot);
-        QVERIFY(before && after);
-        QVERIFY(std::abs(after->z - before->z) < 1e-9);
-        QVERIFY(std::abs(after->u - before->u) < 1e-9);
-        QVERIFY(std::abs(after->v - before->v - 30) < 1e-9);
-        QCOMPARE(panned.targetZ, 0.0);
     }
 
     void theLastOneStaysWhileTheNextIsRead() {

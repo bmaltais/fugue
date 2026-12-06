@@ -33,6 +33,9 @@ struct Source {
     // helper's VGGT cloud is 518 points on the longer side); points are drawn this much bigger. Not in the file:
     // points::read works it out from the count.
     double spacing = 1;
+    // Degrees the photo's camera looked down at the pivot, in a world kept level (a Gaussian splat's, 14.7): every
+    // Camera's elevation is counted from it, so Camera{} is the photo's camera. 0 for a cloud.
+    double pitch = 0;
     bool valid() const { return width > 0 && height > 0 && fx > 0 && fy > 0 && pivot > 0; }
 };
 
@@ -140,6 +143,10 @@ std::array<double, 16> clipMatrix(const Camera &camera, const Source &source, do
 // pixels wide.
 double pointSize(const Camera &camera, const Source &source, double sourceZ, double viewZ, double frameWidth);
 
+// `limits` with the elevation narrowed to what `source` can show: its pitch counts into the elevation, which stops at
+// straight up and down, so numbers beyond that would all draw the same picture. The viewport's drags and keys stop there.
+Limits reachable(Limits limits, const Source &source);
+
 // Azimuth and roll wrapped into (-180, 180], then every number held inside the limits.
 Camera clamped(const Camera &camera, const Limits &limits);
 
@@ -159,9 +166,10 @@ Camera strafed(const Camera &from, const Source &source, double right, double up
 // Turns: degrees added to azimuth, elevation and roll.
 Camera turned(const Camera &from, double azimuth, double elevation, double roll, const Limits &limits);
 
-// The six views of Blender's numpad, around the same target and distance, roll level: front is the photo's side.
+// The six views of Blender's numpad, around the same target and distance, roll level: front is the photo's side. The
+// side views are level and Top and Bottom straight down and up in the world, whatever the photo's pitch.
 enum class Side { Front, Back, Right, Left, Top, Bottom };
-Camera facing(const Camera &from, Side side, const Limits &limits);
+Camera facing(const Camera &from, const Source &source, Side side, const Limits &limits);
 
 // One step of a smooth move from `from` toward `to` (the old viewer's damping, Blender's Smooth View): `t` of the
 // way, azimuth and roll the short way round. True in `done` when it is close enough to stop on `to`.

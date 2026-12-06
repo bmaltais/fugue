@@ -458,7 +458,7 @@ QVariantMap PointCloudView::sourceCamera() const {
     const view3d::Source s = shownSource(), photo = photoSource();
     const double scale = s.fx / photo.fx;
     return {{"width", s.width}, {"height", s.height}, {"fx", s.fx}, {"fy", s.fy}, {"cx", s.cx}, {"cy", s.cy}, {"pivot", s.pivot},
-            {"photoWidth", photo.width * scale}, {"photoHeight", photo.height * scale}};
+            {"pitch", s.pitch}, {"photoWidth", photo.width * scale}, {"photoHeight", photo.height * scale}};
 }
 
 void PointCloudView::setStatus(const QString &status, const QString &error) {
