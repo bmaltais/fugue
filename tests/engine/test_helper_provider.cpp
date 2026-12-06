@@ -118,7 +118,7 @@ private slots:
             QCOMPARE(offer.models.size(), 1);
             QVERIFY(offer.models.first().handle.isEmpty()); // models come as files in the job
         }
-        QCOMPARE(capabilities, (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore", "image.reconstruct", "image.removebg", "image.segment", "image.object3d"}));
+        QCOMPARE(capabilities, (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore", "image.reconstruct", "image.removebg", "image.segment", "image.find", "image.object3d"}));
         QCOMPARE(helper->pid(), qint64(0));
         QVERIFY(logLines(m_log).isEmpty());
     }
@@ -130,6 +130,15 @@ private slots:
         const Error lacks = helperLacksCapability("image.segment", "box", "ssh");
         QCOMPARE(lacks.code, QString("capability_unavailable"));
         QVERIFY(lacks.message.contains("can't select an object in a photo") && lacks.message.contains("ONNX Runtime is not installed there") && !lacks.message.contains("CUDA"));
+    }
+
+    void findByTextRoutesToTheHelperAndAnOlderOneIsToldPlainly() {
+        QVERIFY(helperCapabilities().contains("image.find"));
+        QCOMPARE(capabilityLabel("image.find"), QString("find things in a photo by their words"));
+        QCOMPARE(refusedCapability("no capability \"image.find\""), QString("image.find"));
+        const Error lacks = helperLacksCapability("image.find", "box", "ssh");
+        QCOMPARE(lacks.code, QString("capability_unavailable"));
+        QVERIFY(lacks.message.contains("can't find things in a photo by their words") && lacks.message.contains("ONNX Runtime is not installed there") && !lacks.message.contains("CUDA"));
     }
 
     void removeBackgroundRoutesToTheHelperAndAnOlderOneIsToldPlainly() {

@@ -1,0 +1,9 @@
+// Generated from src/data/bert-base-uncased-vocab.txt by CMake: do not edit.
+#include "@CMAKE_CURRENT_SOURCE_DIR@/src/bert_vocab.h"
+
+namespace fugue_helper {
+
+const char kBertUncasedVocab[] = R"FUGUEVOCAB(@FUGUE_BERT_VOCAB@)FUGUEVOCAB";
+const std::size_t kBertUncasedVocabSize = sizeof(kBertUncasedVocab) - 1;
+
+} // namespace fugue_helper

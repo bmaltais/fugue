@@ -13,10 +13,11 @@ namespace fugue_ops {
 const OpSpec &reconstructOp();
 const OpSpec &removebgOp();
 const OpSpec &segmentOp();
+const OpSpec &findOp();
 const OpSpec &object3dOp();
 
 const std::vector<const OpSpec *> &registeredOps() {
-    static const std::vector<const OpSpec *> ops{&reconstructOp(), &removebgOp(), &segmentOp(), &object3dOp()};
+    static const std::vector<const OpSpec *> ops{&reconstructOp(), &removebgOp(), &segmentOp(), &findOp(), &object3dOp()};
     return ops;
 }
 

@@ -107,17 +107,26 @@ inline uint8_t clip8(int32_t in) {
     return uint8_t(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
-// `pixels` is width x height x Channels, row-major. Each pass runs only when its side changes, the horizontal one first,
-// each rounding to 8 bits, as Pillow's ImagingResampleInner does.
+// Which pass Pillow 13 (Resample.c, ImagingResampleInner) runs first: the horizontal one, unless the height shrinks by more than twice the
+// pixels the width does (then the vertical one, which makes the horizontal pass faster). Each pass rounds to its type, so the order shows in the
+// bytes. Pillow 12 and before always ran the horizontal pass first; the first-party packs (Find by Text, Segment, Remove Background) lock Pillow 13.0.0.
+inline bool horizontalFirst(int width, int height, int outWidth, int outHeight) {
+    return !((height - outHeight) > 0 && (height - outHeight) > (width - outWidth) * 2);
+}
+
+// `pixels` is width x height x Channels, row-major. Each pass runs only when its side changes, each rounding to 8 bits, as Pillow's
+// ImagingResampleInner does (the horizontal one first, see horizontalFirst).
 template <int Channels>
 std::vector<uint8_t> resample(const uint8_t *pixels, int width, int height, int outWidth, int outHeight, const Filter &filter) {
     std::vector<uint8_t> current(pixels, pixels + std::size_t(width) * height * Channels);
-    int w = width;
-    if (outWidth != width) {
-        const Coeffs c = coeffs(width, outWidth, filter);
-        std::vector<uint8_t> out(std::size_t(outWidth) * height * Channels);
-        for (int y = 0; y < height; ++y) {
-            const uint8_t *row = current.data() + std::size_t(y) * width * Channels;
+    int w = width, h = height;
+    const auto horizontal = [&] {
+        if (outWidth == w)
+            return;
+        const Coeffs c = coeffs(w, outWidth, filter);
+        std::vector<uint8_t> out(std::size_t(outWidth) * h * Channels);
+        for (int y = 0; y < h; ++y) {
+            const uint8_t *row = current.data() + std::size_t(y) * w * Channels;
             for (int xx = 0; xx < outWidth; ++xx) {
                 const int xmin = c.bounds[std::size_t(xx) * 2], count = c.bounds[std::size_t(xx) * 2 + 1];
                 const int32_t *k = &c.k[std::size_t(xx) * c.ksize];
@@ -132,9 +141,11 @@ std::vector<uint8_t> resample(const uint8_t *pixels, int width, int height, int 
         }
         current.swap(out);
         w = outWidth;
-    }
-    if (outHeight != height) {
-        const Coeffs c = coeffs(height, outHeight, filter);
+    };
+    const auto vertical = [&] {
+        if (outHeight == h)
+            return;
+        const Coeffs c = coeffs(h, outHeight, filter);
         std::vector<uint8_t> out(std::size_t(w) * outHeight * Channels);
         for (int yy = 0; yy < outHeight; ++yy) {
             const int ymin = c.bounds[std::size_t(yy) * 2], count = c.bounds[std::size_t(yy) * 2 + 1];
@@ -150,6 +161,14 @@ std::vector<uint8_t> resample(const uint8_t *pixels, int width, int height, int 
             }
         }
         current.swap(out);
+        h = outHeight;
+    };
+    if (horizontalFirst(width, height, outWidth, outHeight)) {
+        horizontal();
+        vertical();
+    } else {
+        vertical();
+        horizontal();
     }
     return current;
 }
@@ -158,12 +177,14 @@ std::vector<uint8_t> resample(const uint8_t *pixels, int width, int height, int 
 // sum is a double, and each pass stores float32, so the intermediate rounds as Pillow's does.
 inline std::vector<float> resampleFloat(const float *plane, int width, int height, int outWidth, int outHeight, const Filter &filter) {
     std::vector<float> current(plane, plane + std::size_t(width) * height);
-    int w = width;
-    if (outWidth != width) {
-        const Coeffs c = coeffs(width, outWidth, filter);
-        std::vector<float> out(std::size_t(outWidth) * height);
-        for (int y = 0; y < height; ++y) {
-            const float *row = current.data() + std::size_t(y) * width;
+    int w = width, h = height;
+    const auto horizontal = [&] {
+        if (outWidth == w)
+            return;
+        const Coeffs c = coeffs(w, outWidth, filter);
+        std::vector<float> out(std::size_t(outWidth) * h);
+        for (int y = 0; y < h; ++y) {
+            const float *row = current.data() + std::size_t(y) * w;
             for (int xx = 0; xx < outWidth; ++xx) {
                 const int xmin = c.bounds[std::size_t(xx) * 2], count = c.bounds[std::size_t(xx) * 2 + 1];
                 const double *k = &c.kd[std::size_t(xx) * c.ksize];
@@ -175,9 +196,11 @@ inline std::vector<float> resampleFloat(const float *plane, int width, int heigh
         }
         current.swap(out);
         w = outWidth;
-    }
-    if (outHeight != height) {
-        const Coeffs c = coeffs(height, outHeight, filter);
+    };
+    const auto vertical = [&] {
+        if (outHeight == h)
+            return;
+        const Coeffs c = coeffs(h, outHeight, filter);
         std::vector<float> out(std::size_t(w) * outHeight);
         for (int yy = 0; yy < outHeight; ++yy) {
             const int ymin = c.bounds[std::size_t(yy) * 2], count = c.bounds[std::size_t(yy) * 2 + 1];
@@ -190,6 +213,14 @@ inline std::vector<float> resampleFloat(const float *plane, int width, int heigh
             }
         }
         current.swap(out);
+        h = outHeight;
+    };
+    if (horizontalFirst(width, height, outWidth, outHeight)) {
+        horizontal();
+        vertical();
+    } else {
+        vertical();
+        horizontal();
     }
     return current;
 }

@@ -129,6 +129,7 @@ where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cud
 `image.removebg` (BiRefNet, [helper/README.md](../helper/README.md#remove-background-imageremovebg-birefnet)) uses it too, on the processor or the card, so the
 portable tarballs' CPU library runs Remove Background Mask on an ssh host or a pod with no pack and no Python.
 `image.segment` (SAM 2.1, [helper/README.md](../helper/README.md#select-subject-imagesegment-sam-21)) the same for Segment by Points or Box, with the bundle unpacked once from its `.zip`.
+`image.find` (GroundingDINO, [helper/README.md](../helper/README.md#find-by-text-imagefind-groundingdino)) the same for Find by Text, with BERT's vocabulary compiled into the helper.
 
 | Target | Build (headers) | Run time |
 |---|---|---|

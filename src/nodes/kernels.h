@@ -51,5 +51,6 @@ void addView3dKernels(Kernels &kernels);          // view_3d.cpp
 void addObject3dKernels(Kernels &kernels);        // object_3d.cpp
 void addRemoveBackgroundKernels(Kernels &kernels); // remove_background.cpp
 void addSegmentKernels(Kernels &kernels);          // segment.cpp
+void addFindByTextKernels(Kernels &kernels);       // find_by_text.cpp
 
 } // namespace fugue::nodes

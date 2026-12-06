@@ -292,6 +292,8 @@ and 2.6) lets applications distribute them. The GPU driver (libcuda.so.1) is nev
 The binary has OpenSSL linked in (Apache-2.0: OpenSSL-LICENSE-Apache-2.0.txt, OpenSSL-copyright.txt).
 lib/libonnxruntime.so.1 is ONNX Runtime $onnxruntime_version's CPU build, unmodified, from Microsoft's NuGet package
 Microsoft.ML.OnnxRuntime (MIT: onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt).
+The binary holds the bert-base-uncased vocabulary (Apache-2.0, Google Research; the Apache-2.0 text is OpenSSL-LICENSE-Apache-2.0.txt),
+used by the Find by Text op's tokenizer.
 EOF
       ;;
     vulkan | cpu) bundle_libs "$bin" "$dir/lib" libgomp.so ;;

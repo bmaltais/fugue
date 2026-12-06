@@ -112,7 +112,8 @@
     "view-3d",
     "object-3d",
     "remove-background",
-    "segment"
+    "segment",
+    "find-by-text"
   ],
   "types": [
     {
@@ -391,6 +392,18 @@
       ],
       "folders": [
         "sam2"
+      ]
+    },
+    {
+      "id": "fugue/grounding-dino-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "GroundingDINO model",
+      "extensions": [
+        ".onnx"
+      ],
+      "folders": [
+        "grounding-dino"
       ]
     }
   ]

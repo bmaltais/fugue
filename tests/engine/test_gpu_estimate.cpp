@@ -228,6 +228,14 @@ private slots:
         work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024));
         QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
     }
+    void aFindHoldsOnlyItsOwnModelForItsJob() {
+        // GroundingDINO tiny (Find by Text, half precision file): the helper frees the others for it and drops it with the job, as for a Segment.
+        QList<GpuWork> work = klein9b();
+        work << stage("find", "image.find", {file(GpuPart::Own, "grounding-dino-tiny_fp16.onnx", 360393267)});
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 344 + 1500 + kGpuRuntimeMb);
+        work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024));
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
+    }
     void aLoraWorkflowsStagesAreKeyedAsTheHelpersJobs() {
         // The estimate's key of each stage is the one HelperProvider records the job's measured peak under: the context's files,
         // not the LoRAs (the helper is sent them for the encode and the sample only).

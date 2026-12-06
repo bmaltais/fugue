@@ -102,7 +102,12 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/ops/registry.cpp src/ops/reconstruct.cpp src/ops/removebg.cpp src/ops/segment.cpp src/ops/object3d.cpp src/ops/op.h src/ops/onnx_support.h src/ops/segment.h src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/sam.h src/sam_run.h src/sam_zip.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
+# BERT's vocabulary (image.find's tokenizer) compiled in: a raw string in a generated source, so a host needs no file beside the binary.
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/data/bert-base-uncased-vocab.txt FUGUE_BERT_VOCAB)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/data/bert-base-uncased-vocab.txt)
+configure_file(src/data/bert_vocab_data.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/bert_vocab_data.cpp @ONLY)
+
+add_executable(fugue-helper src/main.cpp src/ops/registry.cpp src/ops/reconstruct.cpp src/ops/removebg.cpp src/ops/segment.cpp src/ops/find.cpp src/ops/object3d.cpp src/ops/op.h src/ops/onnx_support.h src/ops/segment.h src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/sam.h src/sam_run.h src/sam_zip.h src/dino.h src/dino_run.h src/wordpiece.h src/wordpiece_tables.h src/bert_vocab.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7): the helper's own client (src/http_get.h) over OpenSSL, certificates
 # verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that
@@ -137,7 +142,7 @@ if(FUGUE_HELPER_ONNXRUNTIME)
     target_compile_definitions(fugue-helper PRIVATE FUGUE_HELPER_ONNX ORT_API_MANUAL_INIT)
     target_link_libraries(fugue-helper PRIVATE ${CMAKE_DL_LIBS})
     # image.object3d writes its splat with the engine's own writer (spec 14.7; plain C++17).
-    target_sources(fugue-helper PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/splat_file.cpp)
+    target_sources(fugue-helper PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/splat_file.cpp ${CMAKE_CURRENT_BINARY_DIR}/bert_vocab_data.cpp)
     target_include_directories(fugue-helper PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
     message(STATUS "fugue-helper: image.reconstruct and image.object3d, with ONNX Runtime's headers in ${FUGUE_ONNXRUNTIME_INCLUDE}")
   else()
@@ -235,6 +240,16 @@ target_include_directories(fugue-helper-sam-test PRIVATE src)
 target_compile_options(fugue-helper-sam-test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra>)
 add_test(NAME sam COMMAND fugue-helper-sam-test)
 
+# image.find's pure parts (src/dino.h) and its tokenizer (src/wordpiece.h, with the vocabulary the helper embeds): the query, the text ids, the
+# picture's input and the decoding of the boxes against the Find by Text pack's Python. No ONNX Runtime, no model: not built by default.
+add_executable(fugue-helper-dino-test EXCLUDE_FROM_ALL test/dino_test.cpp src/dino.h src/wordpiece.h src/wordpiece_tables.h src/pil_resize.h
+  ${CMAKE_CURRENT_BINARY_DIR}/bert_vocab_data.cpp)
+target_include_directories(fugue-helper-dino-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-dino-test PRIVATE src)
+target_compile_definitions(fugue-helper-dino-test PRIVATE FUGUE_DINO_VOCAB_FILE="${CMAKE_CURRENT_SOURCE_DIR}/src/data/bert-base-uncased-vocab.txt")
+target_compile_options(fugue-helper-dino-test PRIVATE -Wall -Wextra)
+add_test(NAME dino COMMAND fugue-helper-dino-test)
+
 # One CPU run of ONNX Runtime on a tiny stand-in graph through the code the op uses (src/onnx_image.h, birefnet.h). It links the library
 # (the helper itself opens it at run time), so it exists only where the headers and the library are found; without them it is not
 # defined, which is its skip. Not built by default.
@@ -246,6 +261,14 @@ if(FUGUE_ONNXRUNTIME_INCLUDE AND FUGUE_ONNXRUNTIME_LIBRARY)
   target_link_libraries(fugue-helper-onnx-image-test PRIVATE ${FUGUE_ONNXRUNTIME_LIBRARY})
   target_compile_options(fugue-helper-onnx-image-test PRIVATE -Wall -Wextra)
   add_test(NAME onnx-image COMMAND fugue-helper-onnx-image-test ${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/tiny-birefnet.onnx)
+  # image.find's run (src/dino_run.h) on the pack's stand-in GroundingDINO graph (test/fixtures/tiny-dino.onnx, made by its tests/make_dino_fixture.py).
+  add_executable(fugue-helper-onnx-dino-test EXCLUDE_FROM_ALL test/onnx_dino_test.cpp src/dino.h src/dino_run.h src/wordpiece.h src/wordpiece_tables.h
+    src/pil_resize.h ${CMAKE_CURRENT_BINARY_DIR}/bert_vocab_data.cpp)
+  target_include_directories(fugue-helper-onnx-dino-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty ${FUGUE_ONNXRUNTIME_INCLUDE})
+  target_include_directories(fugue-helper-onnx-dino-test PRIVATE src)
+  target_link_libraries(fugue-helper-onnx-dino-test PRIVATE ${FUGUE_ONNXRUNTIME_LIBRARY})
+  target_compile_options(fugue-helper-onnx-dino-test PRIVATE -Wall -Wextra)
+  add_test(NAME onnx-dino COMMAND fugue-helper-onnx-dino-test ${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/tiny-dino.onnx)
 else()
   message(STATUS "fugue-helper: no ONNX Runtime library or headers here, so no onnx-image test")
 endif()
