@@ -175,7 +175,7 @@ private slots:
         QVERIFY(all.indexOf("Pause") > all.indexOf("Generate Image"));
         // Typing narrows within the filter.
         search->setQuery("preview");
-        QCOMPARE(names(search->results()), QStringList{"Preview"});
+        QCOMPARE(names(search->results()).first(), QStringLiteral("Preview")); // the node itself first; Find by Text has a Preview output too
         search->setQuery("brightness");
         QCOMPARE(search->count(), 0);
     }
