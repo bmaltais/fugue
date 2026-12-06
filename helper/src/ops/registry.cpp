@@ -1,0 +1,70 @@
+// The table of ops. A new op is its own file in this folder (an `OpSpec` factory) plus a declaration and a line here; main.cpp, `describe`
+// and the model folders read it from here. An explicit table, not self-registration: a static registrar in an object file nothing else
+// references can be dropped by the linker, and a missing op would be a silent one.
+#include "op.h"
+
+#include <algorithm>
+#include <cstdio>
+
+#include "onnx_support.h"
+
+namespace fugue_ops {
+
+const OpSpec &reconstructOp();
+const OpSpec &removebgOp();
+const OpSpec &segmentOp();
+const OpSpec &object3dOp();
+
+const std::vector<const OpSpec *> &registeredOps() {
+    static const std::vector<const OpSpec *> ops{&reconstructOp(), &removebgOp(), &segmentOp(), &object3dOp()};
+    return ops;
+}
+
+const OpSpec *findOpByName(const std::string &op) {
+    for (const OpSpec *spec : registeredOps())
+        if (op == spec->op)
+            return spec;
+    return nullptr;
+}
+
+const OpSpec *findOpByCapability(const std::string &capability) {
+    for (const OpSpec *spec : registeredOps())
+        if (capability == spec->capability)
+            return spec;
+    return nullptr;
+}
+
+bool opAvailable(const OpSpec &spec) {
+    if (spec.needs == Needs::Nothing)
+        return true;
+#ifdef FUGUE_HELPER_ONNX
+    if (!onnxRuntime().ok)
+        return false;
+    if (spec.needs == Needs::OnnxRuntime)
+        return true;
+    // CUDA: the provider is built in, and a device shows (looked once). The model is far too slow on a processor. The provider library and
+    // cuDNN are loaded by the first job, not here: one that does not load fails that job and says so.
+    const std::vector<std::string> providers = Ort::GetAvailableProviders();
+    if (std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") == providers.end())
+        return false;
+    static const bool device = [&spec] {
+        const bool found = cudaDeviceExists();
+        if (!found)
+            std::fprintf(stderr, "fugue-helper: no %s: the NVIDIA driver does not load or shows no device\n", spec.capability);
+        return found;
+    }();
+    return device;
+#else
+    return false;
+#endif
+}
+
+json onnxRuntimeVersion() {
+#ifdef FUGUE_HELPER_ONNX
+    if (onnxRuntime().ok)
+        return onnxRuntime().version;
+#endif
+    return nullptr;
+}
+
+} // namespace fugue_ops
