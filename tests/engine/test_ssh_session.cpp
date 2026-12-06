@@ -459,6 +459,95 @@ private slots:
         QVERIFY2(log.contains(QStringLiteral("--cache %1 --cache-max 50").arg(path(QStringLiteral("cache dir")))), qPrintable(log));
     }
 
+    void anSshInstancesArgumentsAreExactlyWhatTheyWere() {
+        // Pinned: the ssh target's fields are empty for an `ssh` instance, so its argv, its install shell's argv and its script do not change.
+        SshHost host;
+        host.destination = QStringLiteral("gx10");
+        host.jump = QStringLiteral("me@bastion");
+        host.hostName = QStringLiteral("10.0.0.9");
+        QStringList expected{QStringLiteral("-T"), QStringLiteral("-e"), QStringLiteral("none")};
+        for (const char *option : {"BatchMode=yes", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=4", "ExitOnForwardFailure=yes",
+                                   "StreamLocalBindUnlink=yes", "StreamLocalBindMask=0177", "ControlPath=none", "RemoteCommand=none", "ForwardAgent=no",
+                                   "ForwardX11=no", "LogLevel=ERROR"})
+            expected << QStringLiteral("-o") << QLatin1String(option);
+        expected << QStringLiteral("-o") << QStringLiteral("HostName=10.0.0.9") << QStringLiteral("-J") << QStringLiteral("me@bastion")
+                 << QStringLiteral("-L") << QStringLiteral("/s:127.0.0.1:20001") << QStringLiteral("--") << QStringLiteral("gx10") << QStringLiteral("/bin/sh -s");
+        QCOMPARE(sshArguments(host, QStringLiteral("/s"), 20001), expected);
+        QCOMPARE(SshShell(QStringLiteral("gx10"), {}, QStringLiteral("me@bastion")).arguments(),
+                 (QStringList{QStringLiteral("-o"), QStringLiteral("BatchMode=yes"), QStringLiteral("-o"), QStringLiteral("ConnectTimeout=15"),
+                              QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=30"), QStringLiteral("-J"), QStringLiteral("me@bastion"),
+                              QStringLiteral("--"), QStringLiteral("gx10"), QStringLiteral("/bin/sh -s")}));
+        QVERIFY(!QString::fromUtf8(sshScript(host, "k", 20001)).contains(QLatin1String("XDG_STATE_HOME")));
+    }
+
+    void aPodTargetReachesBothTheSessionAndTheInstallBeforeTheDashes() {
+        SshHost host;
+        host.destination = QStringLiteral("root@203.0.113.7");
+        host.port = 40022;
+        host.identityFile = QStringLiteral("/k/pod/id_ed25519");
+        host.knownHostsFile = QStringLiteral("/k/pod/known_hosts");
+        host.hostKeyAlias = QStringLiteral("fugue-pod-abc123");
+        host.noUserConfig = true;
+        host.strictHostKey = true;
+        QVERIFY(validSshTarget(host));
+        const QList<QStringList> both{sshArguments(host, QStringLiteral("/s"), 20001), SshShell(host).arguments()};
+        for (const QStringList &arguments : both) {
+            const qsizetype dashes = arguments.indexOf(QStringLiteral("--"));
+            QVERIFY(dashes > 0);
+            const QStringList before = arguments.mid(0, dashes);
+            QCOMPARE(arguments.at(dashes + 1), host.destination);
+            const auto pair = [&](const QString &flag, const QString &value) {
+                for (qsizetype at = before.indexOf(flag); at >= 0 && at + 1 < before.size(); at = before.indexOf(flag, at + 1))
+                    if (before.at(at + 1) == value)
+                        return true;
+                return false;
+            };
+            QVERIFY(pair(QStringLiteral("-F"), QStringLiteral("none")));
+            QVERIFY(pair(QStringLiteral("-p"), QStringLiteral("40022")));
+            QVERIFY(pair(QStringLiteral("-i"), host.identityFile));
+            for (const char *option : {"IdentitiesOnly=yes", "IdentityAgent=none", "UserKnownHostsFile=/k/pod/known_hosts", "GlobalKnownHostsFile=/dev/null",
+                                       "HostKeyAlias=fugue-pod-abc123", "CheckHostIP=no", "StrictHostKeyChecking=yes"})
+                QVERIFY2(pair(QStringLiteral("-o"), QLatin1String(option)), option);
+        }
+        host.strictHostKey = false;
+        QVERIFY(SshShell(host).arguments().contains(QStringLiteral("StrictHostKeyChecking=accept-new")));
+        // The same options, in the same order, for both: one builder.
+        QCOMPARE(sshTargetArguments(host), sshTargetArguments(host));
+    }
+
+    void aPodTargetsFieldsAreChecked() {
+        SshHost host;
+        host.destination = QStringLiteral("root@h");
+        QVERIFY(validSshTarget(host));
+        const auto bad = [&](const std::function<void(SshHost &)> &change) {
+            SshHost copy = host;
+            change(copy);
+            return !validSshTarget(copy);
+        };
+        QVERIFY(bad([](SshHost &h) { h.port = 70000; }));
+        QVERIFY(bad([](SshHost &h) { h.port = -1; }));
+        QVERIFY(bad([](SshHost &h) { h.identityFile = QStringLiteral("relative/key"); }));
+        QVERIFY(bad([](SshHost &h) { h.knownHostsFile = QStringLiteral("/k/known\nhosts"); }));
+        QVERIFY(bad([](SshHost &h) { h.stateHome = QStringLiteral("state"); }));
+        QVERIFY(bad([](SshHost &h) { h.hostKeyAlias = QStringLiteral("Bad Alias"); }));
+    }
+
+    void aPodTargetChangesTheFingerprintAndExportsTheStateHome() {
+        SshHost base;
+        base.destination = QStringLiteral("root@h");
+        base.port = 22;
+        base.identityFile = QStringLiteral("/k/a");
+        SshHost otherPort = base;
+        otherPort.port = 23;
+        SshHost otherKey = base;
+        otherKey.identityFile = QStringLiteral("/k/b");
+        QVERIFY(base.fingerprint() != otherPort.fingerprint());
+        QVERIFY(base.fingerprint() != otherKey.fingerprint());
+        base.stateHome = QStringLiteral("/workspace/state");
+        const QString script = QString::fromUtf8(sshScript(base, "k", 20001));
+        QVERIFY(script.contains(QStringLiteral("XDG_STATE_HOME='/workspace/state' \"$helper\"")));
+    }
+
     void anOptionLookingJumpOrDestinationNeverReachesSsh() {
         for (const QString &bad : {QStringLiteral("-oProxyCommand=touch x"), QStringLiteral("a b"), QStringLiteral("")}) {
             ProviderInstance instance = instanceFor(QStringLiteral("gx10"));

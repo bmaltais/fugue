@@ -1014,8 +1014,12 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
 
 // --- ssh -------------------------------------------------------------------------------------------
 
-SshShell::SshShell(QString host, std::function<bool()> cancelled, QString jump)
-    : m_host(std::move(host)), m_jump(std::move(jump)), m_cancelled(std::move(cancelled)) {}
+SshShell::SshShell(QString host, std::function<bool()> cancelled, QString jump) : m_cancelled(std::move(cancelled)) {
+    m_target.destination = std::move(host);
+    m_target.jump = std::move(jump);
+}
+
+SshShell::SshShell(SshHost host, std::function<bool()> cancelled) : m_target(std::move(host)), m_cancelled(std::move(cancelled)) {}
 
 bool SshShell::validHost(const QString &host) {
     static const QRegularExpression ok(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._@:-]*$"));
@@ -1025,9 +1029,8 @@ bool SshShell::validHost(const QString &host) {
 QStringList SshShell::arguments() const {
     QStringList arguments{QStringLiteral("-o"), QStringLiteral("BatchMode=yes"), QStringLiteral("-o"), QStringLiteral("ConnectTimeout=15"),
                           QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=30")};
-    if (!m_jump.isEmpty())
-        arguments << QStringLiteral("-J") << m_jump;
-    return arguments << QStringLiteral("--") << m_host << QStringLiteral("/bin/sh -s");
+    arguments << sshTargetArguments(m_target);
+    return arguments << QStringLiteral("--") << m_target.destination << QStringLiteral("/bin/sh -s");
 }
 
 QByteArray SshShell::scriptFor(const QString &command, const QByteArray &payload) {
@@ -1073,6 +1076,11 @@ struct LineSplitter {
 
 RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) {
     RemoteResult result;
+    if (!validSshTarget(m_target)) {
+        result.exitCode = -1;
+        result.err = QStringLiteral("the ssh port, key or known_hosts file is not one ssh can take");
+        return result;
+    }
     QProcess process;
     process.start(sshProgram(), arguments());
     if (!process.waitForStarted(10000)) {

@@ -24,6 +24,7 @@ class QLockFile;
 
 #include "engine/error.h"
 #include "engine/providers.h"
+#include "engine/ssh_session.h"
 
 namespace fugue {
 
@@ -49,6 +50,8 @@ class SshShell : public RemoteShell {
 public:
     // `jump` is ssh's -J (an ssh provider's jump host); empty for none.
     explicit SshShell(QString host, std::function<bool()> cancelled = {}, QString jump = {});
+    // A host with an ssh target (a RunPod pod): reached by the same arguments as its session (sshTargetArguments).
+    explicit SshShell(SshHost host, std::function<bool()> cancelled = {});
     RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override;
     void setCancellable(bool on) override { m_cancellable = on; }
     // A host that ssh could take for an option, or that has a character a config name never has.
@@ -61,8 +64,7 @@ public:
     static QByteArray scriptFor(const QString &command, const QByteArray &payload);
 
 private:
-    QString m_host;
-    QString m_jump;
+    SshHost m_target; // destination, jump and the target fields
     std::function<bool()> m_cancelled;
     bool m_cancellable = true;
 };
