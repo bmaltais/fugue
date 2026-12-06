@@ -681,8 +681,10 @@ QJsonObject RunPod::status() const {
                        {"end_reason", s.endReason},
                        {"last_cost_usd", s.lastCostUsd},
                        {"state_problem", stateProblem()},
-                       {"helper_warning", s.state == QLatin1String("ready") && s.watch == QLatin1String("nokey")
-                                              ? QStringLiteral("RunPod gave this pod no key, so it cannot end itself: it runs until Fugue's window or `fugue runpod stop` ends it") : QString()},
+                       {"helper_warning", s.state != QLatin1String("ready")      ? QString()
+                                          : s.watch == QLatin1String("nokey") ? QStringLiteral("RunPod gave this pod no key, so it cannot end itself: it runs until Fugue's window or `fugue runpod stop` ends it")
+                                          : s.watch == QLatin1String("moved") ? QStringLiteral("RunPod gave this pod another ssh address, so its container may have restarted and lost its watchdog: it runs until Fugue's window or `fugue runpod stop` ends it")
+                                                                              : QString()},
                        {"watch", s.watch},
                        {"pending_cleanup", !s.nonce.isEmpty() && !s.active()}};
 }
@@ -1552,6 +1554,7 @@ void RunPod::refresh(Done done) {
                     return false;
                 st.sshHost = host;
                 st.sshPort = port;
+                st.watch = QStringLiteral("moved"); // another address usually means a restarted container: its disk, and the watchdog on it, are gone
                 return true;
             });
         done(Result<QJsonObject>(this->status()));

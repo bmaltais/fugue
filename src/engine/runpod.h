@@ -179,7 +179,7 @@ struct RunPodState {
     QString sshUser;         // ssh.direct.username
     QString layout;          // "volume" (the helper, models and cache are on the network volume) or "disk"
     QString helperBuild;     // the helper's version once installed
-    QString watch;           // the pod's watchdog: "ok", "nokey" (it cannot end the pod) or ""
+    QString watch;           // the pod's watchdog: "ok", "nokey" (it cannot end the pod), "moved" (the pod's address changed: the container may have restarted without it) or ""
     // Who is starting the pod (state "starting" only): the process and the last time it said it still is. A pod whose starter is gone is ended by the next reap.
     qint64 ownerPid = 0;
     QDateTime heartbeat;

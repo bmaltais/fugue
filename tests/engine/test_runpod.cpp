@@ -1023,6 +1023,23 @@ private slots:
         QCOMPARE(installs, 2);
     }
 
+    // Finding 3: RunPod gives a ready pod another ssh address (a restart: the container disk is cleared, the watchdog with it). The new address is
+    // taken, the watchdog is no longer claimed, and the status warns that the pod cannot end itself.
+    void aPodThatMovedIsNoLongerClaimedToHaveAWatchdog() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        QCOMPARE(loadRunPodState("RunPod", statePath()).watch, QString("ok"));
+        QVERIFY(pod->status().value("helper_warning").toString().isEmpty());
+        m_fake.sshHost = "10.0.0.77";
+        const Result<QJsonObject> refreshed = run([&](RunPod::Done done) { pod->refresh(done); });
+        QVERIFY(refreshed.ok());
+        const RunPodState moved = loadRunPodState("RunPod", statePath());
+        QCOMPARE(moved.sshHost, QString("10.0.0.77"));
+        QVERIFY(moved.watch != QString("ok"));
+        QVERIFY(refreshed->value("helper_warning").toString().contains("another ssh address"));
+        m_fake.sshHost = "10.0.0.9";
+    }
+
     // The default describe of a pod (worker thread -> the main thread's SshSession) reaches the helper through fake ssh.
     void theDefaultDescribeHopReachesTheHelperThroughTheSession() {
         auto pod = make();
