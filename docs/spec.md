@@ -7454,7 +7454,7 @@ are the one statement of what a splat looks like:
 
 **TripoSplat's frame.** Its model has Z up and saves the PLY through [[1, 0, 0], [0, 0, −1], [0, 1, 0]]: the file's
 (x, y, z) is the model's (X, −Z, Y), so −y is up in the file. Its camera looks at the origin from distance r, at
-r · (sin yaw cos pitch, cos yaw cos pitch, sin pitch) in the model's frame. `splats::upright(cloud, yaw, r)` puts the
+r · (sin yaw cos pitch, cos yaw cos pitch, sin pitch) in the model's frame. `splats::upright(cloud, yaw, pitch, r)` puts the
 splats into the photo camera's frame, the world a 3D View's cloud is in: x right, y down, z forward, the object's origin
 at (0, 0, r). It is the file's frame turned about its y axis by 180 − yaw degrees (level), then about the x axis through
 the origin by pitch, and moved r along z. The pivot of the `Source` is r, `Camera{}` is the photo's camera, and 14.6's
