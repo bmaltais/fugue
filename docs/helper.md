@@ -134,7 +134,7 @@ portable tarballs' CPU library runs Remove Background Mask on an ssh host or a p
 
 | Target | Build (headers) | Run time |
 |---|---|---|
-| Arch (`fugue`, `fugue-helper-cuda`), x86_64 | `makedepends_x86_64=('onnxruntime')`, any variant | the user's `onnxruntime-cuda` (on the card) or `onnxruntime-cpu` (`optdepends`); nothing bundled, so the binary CUDA package drops the tarball's copy |
+| Arch (`fugue`, `fugue-helper-cuda`), x86_64 | `depends_x86_64=('onnxruntime>=1.26')` (a hard dependency; any variant) | the user's `onnxruntime-cuda` (on the card) or `onnxruntime-cpu` (the card variant is an `optdepends`); nothing bundled, so the binary CUDA package drops the tarball's copy |
 | Arch, aarch64 | none: Arch Linux ARM has no onnxruntime | no reconstruct |
 | x86_64 tarballs (AppImage, other distributions) | 1.26.0 from NuGet | the CPU build in `lib/`, on the processor |
 | aarch64 CUDA tarball (DGX Spark) | 1.26.0 from NuGet | the aarch64 CPU build in `lib/`, on the processor |

@@ -32,8 +32,7 @@ depends=(
 )
 # image.reconstruct (the 3D View node): the binary opens libonnxruntime.so.1 at run time. The tarball's own CPU copy (lib/) is left out
 # here, so Arch's library (CUDA or CPU) is the one found; the binary takes ONNX Runtime 1.26 or newer (bin/package-helper).
-optdepends=('onnxruntime-cuda: the 3D View node reconstructs a photo, and Object to 3D makes a 3D object, on this card'
-            'onnxruntime-cpu: the 3D View node reconstructs a photo on the processor, slower')
+optdepends=('onnxruntime-cuda: the model nodes (Remove Background, Select, Depth, 3D View, Object to 3D...) run on this card')
 # The CUDA licence lets an application redistribute its libraries only unmodified: no stripping.
 options=('!debug' '!strip' '!lto')
 noextract=('fugue-helper-cuda-x86_64-linux.tar.zst') # unpacked in package(), without the top folder
