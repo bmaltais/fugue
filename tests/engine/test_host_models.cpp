@@ -432,6 +432,20 @@ private slots:
         answer(withFetch(reply(QJsonArray{}), true, 5000, QJsonArray{"huggingface.co", "models.example.org"}));
         refreshed(kept);
         QCOMPARE(hostFetchOffers(hosts, kept, QUrl("https://models.example.org/f.safetensors"), 100).size(), 1);
+        const QUrl release("https://github.com/ZhengPeng7/BiRefNet/releases/download/v1/BiRefNet-general-epoch_244.onnx");
+        QCOMPARE(hostFetchOffers(hosts, kept, release, 100).size(), 0); // a helper that does not list github.com refuses it
+        answer(withFetch(reply(QJsonArray{}), true, 5000, QJsonArray{"huggingface.co", "github.com"}));
+        refreshed(kept);
+        QCOMPARE(hostFetchOffers(hosts, kept, release, 100).size(), 1);
+        QVERIFY(isPinnedGithubReleaseSource(release));
+        for (const char *bad : {"https://github.com/o/r/releases/latest/download/f.onnx", "https://github.com/o/r/releases/download/latest/f.onnx",
+                                "https://github.com/o/r/releases/tag/v1", "https://github.com/o/r/raw/main/f.onnx", "https://github.com/o/r/releases/download/v1/d/f.onnx",
+                                "https://github.com/o/r/releases/download/v1/f.onnx?x=1", "http://github.com/o/r/releases/download/v1/f.onnx",
+                                "https://github.com:444/o/r/releases/download/v1/f.onnx", "https://www.github.com/o/r/releases/download/v1/f.onnx",
+                                "https://github.com/o/r/releases/download/../f.onnx"}) {
+            QVERIFY2(!isPinnedGithubReleaseSource(QUrl(bad)), bad);
+            QCOMPARE(hostFetchOffers(hosts, kept, QUrl(bad), 100).size(), 0);
+        }
         answer(withFetch(reply(QJsonArray{}), false));
         refreshed(kept);
         QCOMPARE(hostFetchOffers(hosts, kept, hubSource(), 100).size(), 0); // its helper has no --cache

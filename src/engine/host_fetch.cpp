@@ -19,6 +19,21 @@ bool isPinnedHubSource(const QUrl &source) {
            source.userInfo().isEmpty() && !source.hasQuery() && !source.hasFragment() && path.match(source.path(QUrl::FullyEncoded)).hasMatch();
 }
 
+bool isPinnedGithubReleaseSource(const QUrl &source) {
+    // https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>: the helper's rule (githubReleasePathOk in helper/src/fetch.h), a fixed tag.
+    static const QRegularExpression path(QStringLiteral("^/[A-Za-z0-9._+~-]+/[A-Za-z0-9._+~-]+/releases/download/([A-Za-z0-9._+~-]+)/[A-Za-z0-9._+~-]+$"));
+    if (source.scheme() != QLatin1String("https") || source.host().toLower() != QLatin1String("github.com") || source.port() >= 0 ||
+        !source.userInfo().isEmpty() || source.hasQuery() || source.hasFragment())
+        return false;
+    const QRegularExpressionMatch match = path.match(source.path(QUrl::FullyEncoded));
+    if (!match.hasMatch() || match.captured(1).compare(QLatin1String("latest"), Qt::CaseInsensitive) == 0)
+        return false;
+    for (const QString &part : source.path(QUrl::FullyEncoded).split(QLatin1Char('/')))
+        if (part == QLatin1String(".") || part == QLatin1String(".."))
+            return false;
+    return true;
+}
+
 bool hostTakesFile(const QString &name) {
     static const QStringList taken{QStringLiteral(".safetensors"), QStringLiteral(".gguf"),      QStringLiteral(".sft"),
                                    QStringLiteral(".json"),        QStringLiteral(".onnx"),      QStringLiteral(".onnx.data"),
@@ -36,6 +51,8 @@ QList<HostFetchOffer> hostFetchOffers(const QList<ProviderInstance> &instances, 
         return offers;
     if (host == QLatin1String("huggingface.co") && !isPinnedHubSource(source))
         return offers; // a moving branch: what the host would get is not what the workflow's hash names
+    if (host == QLatin1String("github.com") && !isPinnedGithubReleaseSource(source))
+        return offers; // a page, a branch file or the moving "latest": not what the workflow's hash names
     for (const ProviderInstance &instance : instances) {
         if (!instance.enabled || !isPairedHelper(instance))
             continue;

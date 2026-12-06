@@ -381,9 +381,11 @@ fails later says why in `fetch_status`'s `error` (`fetch_hash_mismatch`, `fetch_
 What it will and will not do:
 
 - **Sources:** https only, `https://huggingface.co/<owner>/<repo>/resolve/<40-hex commit>/<file>` (a branch name moves, so the hash would
-  not name what arrives) or any path on a `--fetch-hosts` host; no query, no user info, no port but 443, no `..` or encoded slash. A redirect
+  not name what arrives), `https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>` (exactly those six parts, a fixed tag, never
+  `latest`) or any path on a `--fetch-hosts` host; no query, no user info, no port but 443, no `..` or encoded slash. A redirect
   goes only to those hosts and to Hugging Face's own CDN hosts (`cdn-lfs*.hf.co`, `cas-bridge.xethub.hf.co`, `transfer.xethub.hf.co`,
-  `*.cdn.hf.co`; a file really goes to `us.aws.cdn.hf.co`), at most 5 hops, never to http, file or another host. A redirect's signed query is
+  `*.cdn.hf.co`; a file really goes to `us.aws.cdn.hf.co`) and GitHub's asset hosts (`release-assets.githubusercontent.com`, `objects.githubusercontent.com`;
+  a release asset really goes to the first, checked 2026-12), at most 5 hops, never to http, file or another host. A redirect's signed query is
   sent exactly as given, on that hop only. Before connecting, the host name is resolved and refused if any address is private, loopback,
   link-local, carrier-grade NAT or multicast; the helper connects to the address it checked, with the name as the TLS name.
 - **Gated models:** the helper sends no credential and never the key, so a gated or private model answers 401 or 403 and the download fails
