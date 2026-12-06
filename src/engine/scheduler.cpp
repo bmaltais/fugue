@@ -40,6 +40,7 @@
 #include "engine/run_cost.h"
 #include "engine/run_targets.h"
 #include "engine/skills.h"
+#include "engine/trust_store.h"
 #include "engine/spend_ledger.h"
 #include "engine/run_times.h"
 #include "engine/model_library.h"
@@ -1079,6 +1080,9 @@ private:
             return fail(n, error);
         }
 
+        if (const Error refused = packPinnedToHost(n); !refused.code.isEmpty())
+            return fail(n, refused);
+
         const ResolvedInputs resolved = resolveInputs(n);
         if (resolved.problem)
             return fail(n, *resolved.problem);
@@ -1551,6 +1555,20 @@ private:
         Requirement requirement;
         bool runOnStage = false;
     };
+
+    // A pack's program is installed and trusted on this machine only (host-packs design, slice 7): a pack node pinned to an ssh host or a
+    // pod (its own pin, its group's, the workflow's or --provider) is refused, never run here under a host's name. Run on stays advisory:
+    // a pack node it names a host for runs on this machine, as before.
+    Error packPinnedToHost(const NodeRun &n) const {
+        if (n.node->provider.isEmpty() || n.type->packVersion.isEmpty() || TrustStore::isBuiltIn(TrustStore::packOf(n.type->id)))
+            return {};
+        for (const Candidate &candidate : m_candidates)
+            if (candidate.instance.name == n.node->provider && (isPairedHelper(candidate.instance) || usesSshSession(candidate.instance)))
+                return nodeError(QStringLiteral("pack_runs_here_only"),
+                                 QStringLiteral("Node %1 is pinned to %2, but pack nodes run on this machine only.").arg(n.path, candidate.instance.name),
+                                 QStringLiteral("Run it on this machine: remove the host pin from the node (Use host, --on or --provider)."));
+        return {};
+    }
 
     Need placementFor(NodeRun &n) {
         Need placed;
