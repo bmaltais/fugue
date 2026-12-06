@@ -18,6 +18,7 @@
 #include "canvas/view_orbit.h"
 #include "canvas/widget_edit.h"
 #include "engine/document.h"
+#include "engine/photo_origin.h"
 #include "engine/points_file.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
@@ -365,6 +366,51 @@ private slots:
         canvas.setDocument(objectGraph());
         QVERIFY(moved());
         QVERIFY(!canvas.canUndo());
+    }
+
+    // The same picture under another path (Save's "Move images") keeps the camera; other content does not. A path a Text node
+    // gives counts as one typed.
+    void aMovedPictureKeepsTheCameraOfObjectTo3d() {
+        QTemporaryDir folder;
+        QVERIFY(QDir(folder.path()).mkpath("inputs"));
+        const auto write = [&](const QString &name, const char *content) {
+            QFile file(folder.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(content) > 0;
+        };
+        QVERIFY(write("cat.png", "cat") && write("inputs/cat.png", "cat") && write("dog.png", "dog"));
+        Model m;
+        CanvasModel &canvas = *m.model;
+        canvas.setWorkflowFileSource([&] { return folder.filePath("turn.fugue"); });
+        Document document = objectGraph();
+        document.graph.nodes["load"].inputs.insert("file", InputValue::literal(folder.filePath("cat.png")));
+        canvas.setDocument(document);
+        const auto azimuth = [&] { return canvas.document().graph.nodes.value("view").inputs.value("azimuth").literal().toDouble(); };
+        Document moved = canvas.document();
+        moved.graph.nodes["load"].inputs.insert("file", InputValue::literal("inputs/cat.png"));
+        canvas.commitWhole(moved, "Move images");
+        QCOMPARE(canvas.undoStack()->count(), 1);
+        QCOMPARE(azimuth(), 30.0);
+        Document linked = canvas.document();
+        Node name;
+        name.type = "fugue/text";
+        name.version = Version{1, 0, 0};
+        name.inputs.insert("text", InputValue::literal(folder.filePath("cat.png")));
+        linked.graph.nodes.insert("name", name);
+        linked.graph.nodes["load"].inputs.insert("file", InputValue::link({"name", "text"}));
+        canvas.commitWhole(linked, "Link the name");
+        QCOMPARE(azimuth(), 30.0);
+        QCOMPARE(canvas.widgets()->setValue("name", "text", folder.filePath("dog.png")), QString());
+        QCOMPARE(azimuth(), 0.0);
+    }
+
+    // A group that holds itself (a broken file) ends the walk.
+    void aGroupInsideItselfDoesNotHangThePhotoWalk() {
+        Model m;
+        Document document = objectGraph();
+        GroupDefinition &cut = document.groups["local/cut"];
+        cut.nodes["alpha"].type = "local/cut";
+        cut.outputs.first().from = {"alpha", "image"};
+        QVERIFY(photoOrigin(document, m.registry, "view", "image").photos.isEmpty());
     }
 
     // ---- a new photo (owner, 2026-12-01: a new photo is not seen through the old one's camera) ----

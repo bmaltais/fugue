@@ -3,9 +3,15 @@
 
 #include "canvas/canvas_model.h"
 #include "canvas/widget_edit.h"
+#include "engine/file_roots.h"
+#include "engine/hash.h"
+#include "engine/paths.h"
 #include "engine/photo_origin.h"
 #include "engine/picture_identity.h"
 #include "engine/registry.h"
+
+#include <QDateTime>
+#include <QFileInfo>
 
 #include <algorithm>
 #include <cmath>
@@ -161,8 +167,12 @@ void CanvasModel::resetCamerasForNewPhotos() {
         if (input.isEmpty() || was == m_editBefore.document.graph.nodes.cend() || was->type != it->type)
             continue; // a new node (paste, duplicate) brings its own camera
         const QStringList now = photoOrigin(after, *m_registry, it.key(), input).photos;
-        if (now.isEmpty() || now == photoOrigin(m_editBefore.document, *m_registry, it.key(), input).photos)
-            continue; // no photo, or the same one
+        if (now.isEmpty())
+            continue; // no photo
+        const QStringList before = photoOrigin(m_editBefore.document, *m_registry, it.key(), input).photos;
+        // The files are read only when the names differ.
+        if (now == before || photoContents(now) == photoContents(before))
+            continue;
         for (const QString &name : cameraInputs()) {
             const auto number = it->inputs.find(name);
             // A linked number stays, and so does one this very edit set.
@@ -179,6 +189,28 @@ void CanvasModel::resetCamerasForNewPhotos() {
     for (const NodeRow &row : m_rows)
         order << row.id;
     restore({after, order}, false);
+}
+
+QStringList CanvasModel::photoContents(const QStringList &photos) {
+    const QLatin1String file("file:");
+    QStringList out;
+    for (const QString &photo : photos) {
+        QString content = photo;
+        if (photo.startsWith(file)) {
+            const Result<QString> path = inputFilePath(expandHome(photo.mid(file.size())), workflowFile(), QStringLiteral("file"));
+            if (const QFileInfo info(path ? path.value() : QString()); path && info.isFile()) { // never a device
+                QString &hash = m_photoHashes[QStringLiteral("%1|%2|%3").arg(path.value()).arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch())];
+                if (hash.isEmpty())
+                    hash = sha256File(path.value());
+                if (!hash.isEmpty())
+                    content = hash;
+            }
+        }
+        out << content;
+    }
+    out.removeDuplicates();
+    out.sort();
+    return out;
 }
 
 void CanvasModel::recordViewPhotos() {

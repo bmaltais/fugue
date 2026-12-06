@@ -7273,8 +7273,9 @@ Instead, an **edit** that changes which photo reaches the input sets every camer
 `azimuth`, `elevation`, `distance`, `roll`, `target_x`, `target_y`, `target_z`, `lens`; never `aspect`, `width`, `height` or `seed`.
 
 - Which photo reaches the input is read from the graph, with no run: the links are walked back along inputs that take a picture or a
-  video (or any type), into groups, to the sources: the file a Load Image (or another file reader) names, as written, or the node that
-  makes a picture from no picture. A mask input is not followed. So linking another source or output, or picking another file in the
+  video (or any type), into groups, to the sources: the content of the file a Load Image (or another file reader) names (typed, or from a
+  Text node; a file that cannot be read counts by its name), or the node that makes a picture from no picture. So the same picture under
+  another path, as after Save's "Move images", is the same photo. A file name made by any other node counts only by its link. A mask input is not followed. So linking another source or output, or picking another file in the
   Load Image behind a resize and a cut-out group, resets; a setting, a seed, a model, a node put on the way or taken off it with the link
   kept, and Make group do not. Behind a node that makes a new picture (VAE Decode) its own inputs are not followed.
 - Not reset: opening, undo and redo (they are no edits), paste and duplicate (new nodes bring their numbers), a run, an edit that
@@ -7284,7 +7285,7 @@ Instead, an **edit** that changes which photo reaches the input sets every camer
   numbers the form does not offer are neutral in the copy a run binds while the form's picture differs from the workflow's own.
 - `fugue run`, `--set` and `fugue app` draw the numbers as written or given.
 
-Tests: `tests/canvas/test_viewport_model.cpp` (`anotherPhotoResetsTheCameraOfObjectTo3dInTheSameStep`),
+Tests: `tests/canvas/test_viewport_model.cpp` (`anotherPhotoResetsTheCameraOfObjectTo3dInTheSameStep`, `aMovedPictureKeepsTheCameraOfObjectTo3d`),
 `tests/apps/test_app_view.cpp` (`anotherPictureResetsTheCamerasOfObjectTo3d`).
 
 **The maths** (`engine/view_camera.h`, plain C++17, the one implementation: the viewport draws with it and the node's

@@ -19,8 +19,9 @@ class Registry;
 QString cameraPhotoInput(const NodeType &type);
 
 struct PhotoOrigin {
-    // Where the pictures come from, sorted, each once: "file:<path as written>" for a picture file a node reads, "made:<node>.<output>"
-    // for a node that makes a picture from no picture. Empty when no picture reaches the input.
+    // Where the pictures come from, sorted, each once: "file:<path as written>" for a picture file a node reads (also a path a
+    // Text node gives it), "named-by:<node>.<output>" for a path no literal says, "made:<node>.<output>" for a node that makes a
+    // picture from no picture. Empty when no picture reaches the input.
     QStringList photos;
     // The nodes of document.graph the pictures pass through, the sources included (a group instance stands for what is inside it).
     QSet<QString> nodes;

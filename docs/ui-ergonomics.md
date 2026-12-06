@@ -3006,7 +3006,7 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Old: as 3D View: the camera reset when a run showed another photo, as its own step "Reset view", also when only a setting upstream had changed the picture.
 - New: the edit that brings another photo (a link, another file, also behind resize and cut-out; the App view's picture field) sets the camera to neutral in that step. Runs and settings reset nothing. 3D View is unchanged.
 - Decisions:
-  - **The graph says which photo, not the run** (high): the files and sources behind the input. One undo brings back both.
+  - **The graph says which photo, not the run** (high): the content of the files, and the sources, behind the input. One undo brings back both.
   - **A template's starting angle goes with its picture** (medium-high): picking your own picture in the template starts at 0, not at its 30.
   - **Relinking after an unlink is a new photo** (medium): the graph keeps no memory of the one taken off.
   - **No override at run time** (medium-high): `fugue run --set` with another file draws the numbers as written. 3D View's guard would take the camera away after a setting upstream.

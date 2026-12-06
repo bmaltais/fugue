@@ -14,7 +14,7 @@ struct Level {
     const Level *outer = nullptr;
     const Node *instance = nullptr;
     const GroupDefinition *group = nullptr;
-    QString path;
+    QString path = {};
 };
 
 // An inner node's input as it holds in this instance, with the level a link in it reads from.
@@ -46,6 +46,26 @@ struct Walk {
     PhotoOrigin found;
     QSet<QString> seen; // "<level path>|<node>.<output>"
 
+    // A group inside itself, directly or through others (a broken definition): walking it would never end.
+    static bool inside(const Level &level, const GroupDefinition &group) {
+        for (const Level *each = &level; each; each = each->outer)
+            if (each->group == &group)
+                return true;
+        return false;
+    }
+
+    // The file name a link brings when the graph says it (a Text node's text); else the link itself, as a name no file has.
+    QString named(const Level &level, const PortRef &link) const {
+        const Node source = level.nodes.value(link.node);
+        const NodeType *type = registry.nodeTypeFor(source.type, source.version.major);
+        if (type && type->inputs.size() == 1 && type->outputs.size() == 1 && type->inputs.first().type.type.id == QLatin1String("text")) {
+            const InputValue value = held(level, link.node, type->inputs.first().name).first;
+            if (value.kind() == InputValue::Kind::Literal)
+                return value.literal().toString().isEmpty() ? QString() : QStringLiteral("file:") + value.literal().toString();
+        }
+        return QStringLiteral("named-by:") + link.toString();
+    }
+
     void from(const Level &level, const QString &id, const QString &output) {
         const auto node = level.nodes.constFind(id);
         const QString key = level.path + QLatin1Char('|') + id + QLatin1Char('.') + output;
@@ -55,10 +75,12 @@ struct Walk {
         if (!level.outer)
             found.nodes.insert(id);
         if (const auto group = document.groups.constFind(node->type); group != document.groups.cend()) {
+            if (inside(level, *group))
+                return;
             for (const GroupOutput &exposed : group->outputs)
                 if (exposed.name == output) {
-                    const Level inside{group->nodes, &level, &*node, &*group, level.path + QLatin1Char('/') + id};
-                    from(inside, exposed.from.node, exposed.from.port);
+                    const Level within{group->nodes, &level, &*node, &*group, level.path + QLatin1Char('/') + id};
+                    from(within, exposed.from.node, exposed.from.port);
                 }
             return;
         }
@@ -97,9 +119,10 @@ struct Walk {
                     continue;
                 readsFile = true;
                 const auto [value, where] = held(level, id, spec.name);
-                if (value.kind() == InputValue::Kind::Link)
-                    found.photos << QStringLiteral("file:from ") + value.from().toString();
-                else if (const QString file = value.literal().toString(); !file.isEmpty())
+                if (value.kind() == InputValue::Kind::Link) {
+                    if (const QString name = named(*where, value.from()); !name.isEmpty())
+                        found.photos << name;
+                } else if (const QString file = value.literal().toString(); !file.isEmpty())
                     found.photos << QStringLiteral("file:") + file;
             }
         if (!readsFile)

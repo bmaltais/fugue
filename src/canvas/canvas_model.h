@@ -952,6 +952,9 @@ private:
     // In endEdit: Object to 3D (a splat output) that the edit gave another photo is seen from that photo's own view again, in the same
     // step (spec 14.7). Opening, undo, redo and a run are no edits, and never come here.
     void resetCamerasForNewPhotos();
+    // photoOrigin's pictures with each file that can be read named by its content, as the workflow's file reads it now, so the
+    // same picture under another path (Save's "Move images") is the same photo. Hashes are kept by path, size and time.
+    QStringList photoContents(const QStringList &photos);
 public:
     // The painted mask of a node (spec 14.4, #174): the node's first input of widget `mask`, empty for
     // a node with none. `maskState` is {input, over, path, editable}: the input's name, the image
@@ -1660,6 +1663,7 @@ private:
     void carryAdded(qsizetype frameCount, qsizetype panelCount);
 
     std::unique_ptr<QUndoStack> m_undo;
+    QHash<QString, QString> m_photoHashes; // "<path>|<size>|<time>" -> the file's hash (photoContents)
     QHash<QString, QString> m_cropSeen; // a Crop (of the top level) -> the picture a run showed it last, for one with no recorded source
     int m_editDepth = 0;
     Snapshot m_editBefore;
