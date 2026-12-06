@@ -21,6 +21,8 @@ public:
     void setDescribeErrors(const Errors &errors);
 
     void describe(Reply<Description> reply) override;
+    // How many times describe() was asked (a host is asked only when a node may go there).
+    int describes() const { return m_describes; }
     void submit(const JobRequest &request, Reply<QString> reply) override;
     void status(const QString &job, Reply<JobStatus> reply) override;
     void cancel(const QString &job, Reply<QString> reply) override;
@@ -62,6 +64,7 @@ private:
 
     Description m_description;
     Errors m_describeErrors;
+    int m_describes = 0;
     QHash<QString, Job> m_jobs;
     QStringList m_order;
     int m_shutdowns = 0;

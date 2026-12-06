@@ -112,6 +112,8 @@ public:
     // a number or its text; default 600, as 8.8 and 8.10 say; 0 never stops it for idling) is how long it stays warm.
     HelperProvider(const ProviderInstance &instance, QString program, int graceMs = 5000,
                    QObject *parent = nullptr);
+    // The helper's preview mode for a job (settings.json's step_preview; 8.10): empty for none. A host's provider asks the same.
+    static QString previewMode(const QString &capability);
     HelperProvider(const ProviderInstance &instance, StdioLaunch launch, int graceMs = 5000, QObject *parent = nullptr);
     ~HelperProvider() override;
 
@@ -223,7 +225,6 @@ private:
     void updateIdle();
     Error unreachable(const QString &why = {}) const;
     static Error stopped(const QString &why);
-    static QString previewMode(const QString &capability);
     static QList<QByteArray> takeLines(QByteArray &buffer);
     // The speed probe of a job, when it is a sampling job worth measuring.
     static std::optional<Job::Speed> speedProbe(const JobRequest &request);

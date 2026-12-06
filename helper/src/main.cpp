@@ -108,7 +108,8 @@
 // of memory frees the others and is tried once more.
 //
 // --serve-http serves the same jobs as POST /fugue/v1/{describe,models,submit,status,cancel,result,
-// shutdown}, the chunked upload of large inputs (upload_*, upload.h) and GET /fugue/v1/result/<job>/<i>, JSON bodies and a bearer key; the contract is in
+// shutdown}, the chunked upload of large inputs (upload_*, upload.h), GET /fugue/v1/result/<job>/<i> and GET /fugue/v1/preview/<job> (the
+// newest sampling frame, a PNG, when the status has "preview_seq"), JSON bodies and a bearer key; the contract is in
 // README.md. There the host makes each job's work dir, inputs arrive as {"data", "format"}, model
 // files are named by handle ({"name", "sha256", "size"}) and found under --models, and the
 // outputs are fetched as files.
@@ -2821,6 +2822,15 @@ public:
             std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             res.set_content(std::move(bytes), "application/octet-stream");
         });
+        // The newest frame of a sampling job (a PNG): the one `preview_seq` in its status counts; renamed over, so never half written.
+        http.Get(R"(/fugue/v1/preview/([^/]+))", [this](const httplib::Request &req, httplib::Response &res) {
+            const std::string file = previewOf(req.matches[1]);
+            std::ifstream in(file, std::ios::binary);
+            if (file.empty() || !in)
+                return reply(res, {{"error", errorJson("input_invalid", "no job \"" + req.matches[1].str() + "\" with a preview")}}, 404);
+            std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            res.set_content(std::move(bytes), "image/png");
+        });
         if (!socketPath.empty()) {
             std::string why;
             if (!fugue_helper::bindUnixSocket(http, socketPath, why)) {
@@ -2847,6 +2857,7 @@ private:
         json resolved = json::array(); // HTTP: the model handles it named, and the files they became
         std::vector<PendingModel> pending; // HTTP: handles with a sha256, resolved when the job starts
         std::vector<std::string> blobs; // HTTP: the uploaded blobs its inputs name, held in the store until it ends
+        uint64_t previewSeq = 0; // HTTP: the frames of the sampling written so far (status "preview_seq"; the newest is dir/preview.png)
         bool keep = false; // HTTP: "keep_outputs": its stage files stay as blobs, and the result names them
         std::chrono::steady_clock::time_point startedAt; // when the worker began the job (state running)
         std::optional<double> seconds; // from startedAt to its end, a done job's (#603)
@@ -2970,6 +2981,13 @@ private:
     static std::string hostName() {
         char name[256] = {};
         return gethostname(name, sizeof name - 1) == 0 ? name : "";
+    }
+
+    // The frame file of a job that has written one, else empty.
+    std::string previewOf(const std::string &id) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto found = m_jobs.find(id);
+        return found == m_jobs.end() || found->second.previewSeq == 0 ? std::string() : (found->second.dir / "preview.png").string();
     }
 
     std::string fileOf(const std::string &id, size_t index) {
@@ -3338,6 +3356,8 @@ private:
         // What the helper's models take now that it ended, as its result's stats say (#602): an error or a cancel has no result.
         if (job.heldBytes && (job.state == "done" || job.state == "error" || job.state == "cancelled"))
             status["held_vram_mb"] = *job.heldBytes / (1024 * 1024);
+        if (m_models && job.previewSeq > 0)
+            status["preview_seq"] = job.previewSeq;
         return status;
     }
 
@@ -3459,9 +3479,9 @@ private:
             request["video"] = (dir / "video.y4m").string();
         }
 
-        // A frame of the sampling for Fugue's card (stdio only: over HTTP nothing fetches it). An older
-        // helper never reads this key, so a newer Fugue's request still runs there, without frames.
-        if (!m_models && op->second == "sample" && message.value("preview", json()).is_string()) {
+        // A frame of the sampling for Fugue's card: sent on the line (stdio), or counted in the status and fetched from
+        // GET /fugue/v1/preview/<job> (HTTP). An older helper never reads this key, so a newer Fugue's request still runs there, without frames.
+        if (op->second == "sample" && message.value("preview", json()).is_string()) {
             request["preview"] = message["preview"];
             request["preview_file"] = (dir / "preview.png").string();
         }
@@ -3596,6 +3616,7 @@ private:
                 };
                 hooks.preview = [this](const std::string &file) {
                     std::lock_guard<std::mutex> lock(m_mutex);
+                    ++m_jobs[m_current].previewSeq; // over HTTP the status says there is a new frame; stdio sends its file
                     json status = statusOf(m_current, m_jobs[m_current]);
                     status["preview"] = file;
                     say(status);

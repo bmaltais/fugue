@@ -714,7 +714,29 @@ private:
         return m_options.describeOnly.isEmpty() || m_options.describeOnly.contains(instance.name);
     }
 
+    // Whether any node of the run may be placed on an ssh host. Asking a host starts its session (the remote GPU is held for the idle
+    // time, and the helper loads its models again), so a workflow that is set to run on this computer, every AI node of it, leaves
+    // the hosts unasked. A node pinned to an instance needs that one only. What is cached cannot be told before the hosts answer: a
+    // result's key names the engine and host that made it.
+    bool sshHostWanted() const {
+        for (const NodeRun &n : m_nodes) {
+            if (!n.providerKernel)
+                continue;
+            const QString &pin = n.node->provider;
+            if (pin.isEmpty()) {
+                if (n.node->runOn != QLatin1String("local"))
+                    return true;
+                continue;
+            }
+            for (const ProviderEntry &entry : m_providers)
+                if (entry.instance.name == pin && entry.instance.type == QLatin1String("ssh"))
+                    return true;
+        }
+        return false;
+    }
+
     void describeProviders() {
+        const bool sshWanted = sshHostWanted();
         for (int i = 0; i < m_providers.size(); ++i) {
             const ProviderEntry &entry = m_providers.at(i);
             if (!entry.provider || !entry.instance.enabled || !describes(entry.instance))
@@ -723,6 +745,8 @@ private:
             // host nobody wanted (a session is one process's, 8.7): it is left unasked, and a node that would need it ends in an error.
             if (!m_options.onlyInstance.isEmpty() && entry.instance.type == QLatin1String("ssh"))
                 continue;
+            if (!sshWanted && entry.instance.type == QLatin1String("ssh"))
+                continue; // nothing here may run on a host: its session is not started for a run that stays on this computer
             connect(entry.provider.get(), &Provider::statusChanged, this,
                     [this, i](const QString &job, const JobStatus &status) { jobStatus(i, job, status); });
             ++m_describing;

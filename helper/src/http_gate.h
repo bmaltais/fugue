@@ -23,14 +23,14 @@ inline bool sameBytes(const std::string &a, const std::string &b) {
     return diff == 0;
 }
 
-// The operation a path names: "/fugue/v1/<op>" is <op>, "/fugue/v1/result/<job>/<i>" is "result", "/fugue/v1/blob/<sha>" is "blob";
+// The operation a path names: "/fugue/v1/<op>" is <op>, "/fugue/v1/result/<job>/<i>" is "result", "/fugue/v1/blob/<sha>" is "blob", "/fugue/v1/preview/<job>" is "preview";
 // empty for any other path.
 inline std::string operationOf(const std::string &path) {
     const std::string root = "/fugue/v1/";
     if (path.compare(0, root.size(), root) != 0)
         return {};
     const std::string op = path.substr(root.size());
-    return op.compare(0, 7, "result/") == 0 ? "result" : op.compare(0, 5, "blob/") == 0 ? "blob" : op;
+    return op.compare(0, 7, "result/") == 0 ? "result" : op.compare(0, 5, "blob/") == 0 ? "blob" : op.compare(0, 8, "preview/") == 0 ? "preview" : op;
 }
 
 inline void replyJson(httplib::Response &res, const nlohmann::json &body, int status) {

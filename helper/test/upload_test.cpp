@@ -271,6 +271,9 @@ int main() {
         expect(waited && !idle.refusing(), "each upload chunk restarts the idle clock: a pod never ends under an upload");
         expect(countsAsActivity("upload_begin") && countsAsActivity("upload_chunk") && countsAsActivity("upload_status") && countsAsActivity("upload_end"),
                "the upload operations are activity");
+        expect(operationOf("/fugue/v1/preview/7") == "preview" && operationOf("/fugue/v1/result/7/0") == "result" && operationOf("/fugue/v1/status") == "status" &&
+                   countsAsActivity("preview"),
+               "a sampling frame fetch is named by its path and is job activity");
     }
     {
         TempDir dir;

@@ -39,6 +39,9 @@ class QLocalSocket;
 
 namespace fugue {
 
+// How long a cold ssh session may take to come up (ssh, the forward, the helper): an answer from a host that was not up waits this long.
+constexpr int kSshStartTimeoutMs = 30000;
+
 // What makes one session: the settings of an `ssh` instance (providers.json: address "ssh://<destination>", jump, helper, models,
 // cache, cache_max_gb, idle_timeout_s). Two instances with the same of these share a session.
 struct SshHost {
@@ -52,7 +55,7 @@ struct SshHost {
     double cacheMaxGb = 0;
     int idleMs = 600000;      // the session ends this long after the last job activity
     int firstIdleMs = 120000; // ... or this long after it began, when it has not run a job (a picker must not hold a GPU for long)
-    int startTimeoutMs = 30000;
+    int startTimeoutMs = kSshStartTimeoutMs;
 
     QString fingerprint() const;
 };
