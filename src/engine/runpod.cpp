@@ -1310,8 +1310,6 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
             if (timedOut && !out.errors.isEmpty())
                 return endPod(failure(QStringLiteral("provider_unreachable"), QStringLiteral("The pod did not become ready in %1 minutes, so it was ended.").arg(limit / 60000),
                                       QStringLiteral("The helper download may be slow. Try again.")));
-            if (out.errors.isEmpty() && cancelled()) // stopped meanwhile
-                return finish(done, failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before it was ready.")));
             if (!out.errors.isEmpty()) {
                 const Error &first = out.errors.first();
                 return endPod(failure(first.code.isEmpty() ? QStringLiteral("provider_unreachable") : first.code,

@@ -701,7 +701,7 @@ private slots:
         };
         QCOMPARE(field("budget_usd").value("defaultValue").toString(), QString("2"));
         QCOMPARE(field("idle_minutes").value("defaultValue").toString(), QString("10"));
-        QVERIFY(field("image").value("defaultValue").toString().startsWith("ghcr.io/bmaltais/fugue-helper:"));
+        QCOMPARE(field("image").value("defaultValue").toString(), RunPodSettings::defaultImage());
         QCOMPARE(model.setProviderField(added, "image", field("image").value("defaultValue")), QString());
         QCOMPARE(model.setProviderField(added, "budget_usd", "2.00"), QString());
         QCOMPARE(model.setProviderField(added, "idle_minutes", "15"), QString());
