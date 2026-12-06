@@ -281,6 +281,7 @@ signals:
 
 private:
     QVariantMap m_tests;
+    QVariantMap m_testBeforeInstall; // the Test line an install replaced, put back if the install fails
     void loadSettings();
     void loadProviders();
     void pushLive();

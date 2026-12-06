@@ -421,6 +421,39 @@ private slots:
         QCOMPARE(saved.settings.value("image_models").toString(), QStringLiteral("gpt-image-1, dall-e-3"));
     }
 
+    // An install replaces the Test's stale line at once (status "Installing..."), takes the replacement away if it fails, and after a success runs
+    // the Test once more for the folders and the cache.
+    void anInstallReplacesTheStaleTestAndEndsWithOneCheck() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ProviderInstance row;
+        row.name = QStringLiteral("spark");
+        row.type = QStringLiteral("ssh");
+        row.address = QStringLiteral("ssh://spark");
+        const QString providers = dir.filePath("providers.json");
+        QVERIFY(saveProviderInstances(providers, {row}).isEmpty());
+        SettingsModel model(dir.filePath("settings.json"), providers);
+        const auto status = [&] {
+            for (const QVariant &each : model.providers())
+                if (each.toMap().value("name").toString() == QLatin1String("spark"))
+                    return each.toMap().value("status").toString();
+            return QString();
+        };
+        emit model.hostUpdates()->started(QStringLiteral("spark"), true);
+        QCOMPARE(model.providerTests().value("spark").toMap().value("state").toString(), QStringLiteral("installing"));
+        QVERIFY(model.providerTests().value("spark").toMap().value("text").toString().isEmpty());
+        QCOMPARE(status(), QStringLiteral("installing"));
+        emit model.hostUpdates()->finished(QStringLiteral("spark"), false, true); // failed: no Test line before it, so none now
+        QVERIFY(!model.providerTests().contains("spark"));
+        emit model.hostUpdates()->started(QStringLiteral("spark"), true);
+        emit model.hostUpdates()->finished(QStringLiteral("spark"), true, true); // done: one Test follows, for the folders and the cache
+        QCOMPARE(model.providerTests().value("spark").toMap().value("state").toString(), QStringLiteral("running"));
+        QVERIFY(model.providerTests().value("spark").toMap().value("text").toString().contains(QStringLiteral("Connecting")));
+        // An update (not an install) leaves the Test line alone.
+        emit model.hostUpdates()->started(QStringLiteral("spark"), false);
+        QCOMPARE(model.providerTests().value("spark").toMap().value("state").toString(), QStringLiteral("running"));
+    }
+
     // The `managed` mark of a host Fugue set up is an object, not a text field: it must not show as an empty field in the row.
     void theManagedMarkIsNotAField() {
         QTemporaryDir dir;

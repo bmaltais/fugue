@@ -3749,5 +3749,6 @@
   "Could not update the helper on %1: %2": "Could not update the helper on %1: %2",
   "the helper on %1 was just updated and restarted: run it again.": "the helper on %1 was just updated and restarted: run it again.",
   "There is no helper at %1, and Fugue does not install one on its own anywhere but ~/.local/lib/fugue.": "There is no helper at %1, and Fugue does not install one on its own anywhere but ~/.local/lib/fugue.",
-  "Put the helper there, or clear the Helper path in this host's settings and use Install helper.": "Put the helper there, or clear the Helper path in this host's settings and use Install helper."
+  "Put the helper there, or clear the Helper path in this host's settings and use Install helper.": "Put the helper there, or clear the Helper path in this host's settings and use Install helper.",
+  "Installing…": "Installing…"
 }

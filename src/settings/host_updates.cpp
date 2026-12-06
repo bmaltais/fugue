@@ -181,6 +181,7 @@ bool HostUpdates::installAutomatically(const QString &name) {
 void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &managed, bool install, bool automatic) {
     const QString name = instance.name;
     m_running.insert(name);
+    emit started(name, install);
     if (install && !m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
         setHost(name, {{"offered", false}, {"reason", QString()}}); // an entry with no managed mark has no offer, but the row reads the key
     setHost(name, {{"state", "running"}, {"automatic", automatic}, {"text", automatic ? (install ? tr("No helper on %1: installing this Fugue's, on its own. Checking the signed helper build…") : tr("%1's helper is older than this Fugue: updating it on its own. Checking the signed helper build…")).arg(name) : tr("Checking the signed helper build…")}, {"hint", QString()}});
@@ -262,7 +263,7 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
                 if (automatic && !quiet)
                     emit automaticNotice((install ? tr("Could not install the helper on %1: %2") : tr("Could not update the helper on %1: %2")).arg(name, text));
             }
-            emit finished(name, outcome.ok);
+            emit finished(name, outcome.ok, install);
         }, Qt::QueuedConnection);
     });
     m_threads.append(thread);

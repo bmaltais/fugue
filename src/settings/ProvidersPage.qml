@@ -623,7 +623,7 @@ ColumnLayout {
                         objectName: "providerTest-" + row.index
                         look: page.look
                         text: qsTr("Test")
-                        dimmed: row.modelData.address === "" || (row.test !== null && row.test.state === "running")
+                        dimmed: row.modelData.address === "" || (row.test !== null && (row.test.state === "running" || row.test.state === "installing"))
                         tip: row.modelData.address === "" ? qsTr("Set the destination first") : ""
                         onTapped: if (!dimmed) page.model.testProvider(row.modelData.name)
                     }

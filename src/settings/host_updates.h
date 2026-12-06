@@ -74,7 +74,9 @@ public:
 signals:
     void changed();
     // An update ended; `ok` when the host now runs the new helper (the provider entry may have changed: reload it).
-    void finished(const QString &name, bool ok);
+    void finished(const QString &name, bool ok, bool install);
+    // An install or update began (the row's Test line is stale from here on).
+    void started(const QString &name, bool install);
     // An update or install that Fugue started on its own (update_hosts, or the first Test of a host with no helper) ended: one line for
     // the window's notice ("Updated gx10's helper to this Fugue's build." or why it did not).
     void automaticNotice(const QString &line);
