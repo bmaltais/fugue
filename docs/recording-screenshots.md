@@ -9,7 +9,7 @@ settings and templates folder are the test's own, and the templates are the bund
 ```sh
 bin/build test_readme_shots test_canvas_run
 export FUGUE_SHOT_DIR=$PWD/docs/images QT_QPA_PLATFORM=offscreen
-build/test_readme_shots                                   # the ones below
+(cd build && ./test_readme_shots)  # the ones below
 build/test_canvas_mask_node saveTheEditorOnTheTemplatesPicture   # mask-editor.png
 build/test_canvas_run savesFinishedWorkflowsWhenAsked     # results.png, results-light.png
 ```
