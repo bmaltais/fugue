@@ -100,7 +100,7 @@
 //
 // The capability is the operation: text.encode (encode), latent.sample (sample),
 // latent.decode (decode), latent.encode (vae_encode), image.upscale (upscale), image.restore (restore), image.reconstruct
-// (reconstruct, when ONNX Runtime opens), image.removebg (removebg, the same), image.segment (segment, the same), image.object3d (object3d, when it has CUDA). params.context is the request's
+// (reconstruct, when ONNX Runtime opens), image.removebg (removebg, the same), image.segment (segment, the same), image.find (find, the same), image.removeobject (removeobject, the same), image.depth (depth, the same), image.object3d (object3d, when it has CUDA). params.context is the request's
 // "context" and the other params its "params"; inputs.conditioning, .latent, .init_latent,
 // .image, .mask and .frames ({"path"}) are its input files, and its outputs are written into output_dir
 // as conditioning.bin, latent.bin, image.png (an upscale of frames: the folder frames-out/), points.ply, splat.ply, mask.png. Jobs
