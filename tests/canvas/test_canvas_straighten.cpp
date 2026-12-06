@@ -230,8 +230,6 @@ private slots:
         RunApp r(graphOf(write(files.filePath("a.png"), 64, 48)), Look{"catppuccin", 8, "compact"});
         App &app = r.app;
         QVERIFY(app.open());
-        app.model.setRunState("load", {{"state", "cached"}, {"thumbnail", QUrl::fromLocalFile(files.filePath("a.png")).toString()},
-                                       {"thumbnailAspect", 4.0 / 3}, {"thumbnailInfo", "64 x 48"}});
         QQuickItem *load = r.byName("node-load");
         QQuickItem *chip = nullptr;
         QTRY_VERIFY((chip = load->findChild<QQuickItem *>("infoChip")) && chip->isVisible() && chip->width() > 0);
