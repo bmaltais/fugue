@@ -50,6 +50,10 @@
 //                        ONNX Runtime's headers, and only where libonnxruntime.so.1 opens (FUGUE_ONNXRUNTIME names
 //                        another file); refused before loading: model_unsupported (the .onnx file's inputs and
 //                        outputs), model_missing (its weights file is not beside it), input_invalid (picture, device)
+//   {"op": "removebg", "image": IN, "output": OUT}             a picture -> the mask of its subject, a gray PNG of the
+//                        "context": {"model_path"},            picture's size (BiRefNet through ONNX Runtime,
+//                        "params": {"device", "invert",        birefnet.h; white is the subject); threshold 0 keeps
+//                        "threshold"}                          the soft edge. Only where ONNX Runtime opens, as reconstruct
 //
 // A context of a video model (Wan) makes the same operations on video: the library's video
 // options (video_frames, fps, high_noise_*) and sd_generate_video; the latent is the clip's, and
@@ -90,10 +94,10 @@
 //
 // The capability is the operation: text.encode (encode), latent.sample (sample),
 // latent.decode (decode), latent.encode (vae_encode), image.upscale (upscale), image.restore (restore), image.reconstruct
-// (reconstruct, when ONNX Runtime opens), image.object3d (object3d, when it has CUDA). params.context is the request's
+// (reconstruct, when ONNX Runtime opens), image.removebg (removebg, the same), image.object3d (object3d, when it has CUDA). params.context is the request's
 // "context" and the other params its "params"; inputs.conditioning, .latent, .init_latent,
 // .image, .mask and .frames ({"path"}) are its input files, and its outputs are written into output_dir
-// as conditioning.bin, latent.bin, image.png (an upscale of frames: the folder frames-out/), points.ply, splat.ply. Jobs
+// as conditioning.bin, latent.bin, image.png (an upscale of frames: the folder frames-out/), points.ply, splat.ply, mask.png. Jobs
 // run one at a time, in order. Unasked, it writes
 // {"op": "status", "job", "state", "progress", "stage", "error"?, "preview"?} lines as a job moves.
 // A latent.sample submit with "preview" ("proj", "tae" or "vae"; anything else is none) also
@@ -170,7 +174,9 @@
 #include <dlfcn.h>
 
 #include "object3d.h"
+#include "birefnet.h"
 #include "onnxruntime_cxx_api.h"
+#include "onnx_image.h"
 #include "reconstruct.h"
 #endif
 
@@ -1151,20 +1157,18 @@ private:
     const Hooks &m_hooks;
 };
 
-struct VggtOutputs {
-    std::vector<float> pose, depth, confidence;
-    std::string device; // where it ran: cuda or cpu
+// A session on `model`, on CUDA when `cuda` (`device` says where it ended up: cuda or cpu). A CUDA provider that does not start is
+// an error when `cudaRequired`, else the processor's, said in the log. Released by the caller's unique_ptr: the card is the next model's.
+struct OnnxSession {
+    std::unique_ptr<Ort::Session> session;
+    std::string device;
 };
 
-// One session for the job, on CUDA when `cuda`, released before it returns so the card is the next model's.
-VggtOutputs runVggt(const fs::path &model, const std::string &inputName, int inputType, const fugue_helper::VggtInput &input, bool cuda,
-                    bool cudaRequired, const Hooks &hooks) {
-    const std::string file = model.filename().string();
+OnnxSession openOnnxSession(const fs::path &model, bool cuda, bool cudaRequired, const std::string &what) {
     Ort::SessionOptions options;
     options.DisableCpuMemArena(); // the arena keeps every size it grew to: GBs on a model this big
     options.DisableMemPattern();
-    const auto started = std::chrono::steady_clock::now();
-    VggtOutputs out;
+    OnnxSession out;
     out.device = "cpu";
     if (cuda) {
         try {
@@ -1174,15 +1178,31 @@ VggtOutputs runVggt(const fs::path &model, const std::string &inputName, int inp
             if (cudaRequired)
                 fail("input_invalid", std::string("ONNX Runtime's CUDA provider did not start here (") + fugue_helper::cappedReason(e.what()) +
                                           "); Device auto or cpu runs on the processor");
-            std::fprintf(stderr, "fugue-helper: reconstruct on the processor, ONNX Runtime's CUDA provider did not start: %s\n", e.what());
+            std::fprintf(stderr, "fugue-helper: %s on the processor, ONNX Runtime's CUDA provider did not start: %s\n", what.c_str(), e.what());
         }
     }
-    std::unique_ptr<Ort::Session> session;
     try {
-        session = std::make_unique<Ort::Session>(*onnxRuntime().env, model.c_str(), options);
+        out.session = std::make_unique<Ort::Session>(*onnxRuntime().env, model.c_str(), options);
     } catch (const Ort::Exception &e) {
-        failOnnx(e, "loading " + file);
+        failOnnx(e, "loading " + model.filename().string());
     }
+    return out;
+}
+
+struct VggtOutputs {
+    std::vector<float> pose, depth, confidence;
+    std::string device; // where it ran: cuda or cpu
+};
+
+// One session for the job, on CUDA when `cuda`, released before it returns so the card is the next model's.
+VggtOutputs runVggt(const fs::path &model, const std::string &inputName, int inputType, const fugue_helper::VggtInput &input, bool cuda,
+                    bool cudaRequired, const Hooks &hooks) {
+    const std::string file = model.filename().string();
+    const auto started = std::chrono::steady_clock::now();
+    OnnxSession opened = openOnnxSession(model, cuda, cudaRequired, "reconstruct");
+    const std::unique_ptr<Ort::Session> &session = opened.session;
+    VggtOutputs out;
+    out.device = opened.device;
     if (hooks.progress)
         hooks.progress(fugue_helper::kReconstructLoaded);
     const auto loaded = std::chrono::steady_clock::now();
@@ -1324,6 +1344,133 @@ json runReconstruct(const json &request, Contexts &contexts, const Hooks &hooks)
     if (hooks.progress)
         hooks.progress(1.0);
     return {{"outputs", json::array({json{{"points", out}}})}};
+#endif
+}
+
+// image.removebg: BiRefNet through ONNX Runtime (spec 8.1), on the processor or CUDA. The pure parts are birefnet.h, the session's run
+// onnx_image.h. The pattern of an ONNX image op: check the request and the graph before anything loads, one session for the job, the
+// result written whole or not at all.
+json runRemoveBackground(const json &request, Contexts &contexts, const Hooks &hooks) {
+#ifndef FUGUE_HELPER_ONNX
+    (void)request;
+    (void)contexts;
+    (void)hooks;
+    fail("input_invalid", "this fugue-helper was built without ONNX Runtime: it cannot remove a background");
+#else
+    const OnnxRuntime &runtime = onnxRuntime();
+    if (!runtime.ok)
+        fail("input_invalid", "cannot remove a background: " + runtime.why);
+    const json context = request.value("context", json::object());
+    const json params = request.value("params", json::object());
+    const std::string model = context.value("model_path", "");
+    if (model.empty())
+        fail("input_invalid", "\"model_path\" is required for removebg");
+    if (!fugue_helper::isValidUtf8(model))
+        fail("input_invalid", "a model path is not valid UTF-8");
+    const json deviceValue = params.value("device", json("auto"));
+    const std::string device = deviceValue.is_string() ? deviceValue.get<std::string>() : std::string();
+    if (device != "auto" && device != "cuda" && device != "cpu")
+        fail("input_invalid", "device must be auto, cuda or cpu");
+    const json invertValue = params.value("invert", json(false));
+    if (!invertValue.is_boolean())
+        fail("input_invalid", "invert must be true or false");
+    const json thresholdValue = params.value("threshold", json(0.0));
+    if (!thresholdValue.is_number() || !(thresholdValue.get<double>() >= 0.0 && thresholdValue.get<double>() <= 1.0))
+        fail("input_invalid", "threshold must be a number from 0 to 1");
+
+    const fs::path path = model;
+    uintmax_t weights = 0;
+    fugue_helper::OnnxGraph graph;
+    checkModelFile(path, weights, graph, [](const fugue_helper::OnnxGraph &g) { return fugue_helper::birefnetGraphError(g); });
+    const std::string file = path.filename().string();
+    const std::string input = required(request, "image");
+    int width = 0, height = 0, channels = 0;
+    // The size is read from the header and judged before the picture is decoded: a huge one must not take gigabytes first.
+    if (!stbi_info(input.c_str(), &width, &height, &channels))
+        fail("input_invalid", "cannot read the image " + input);
+    if (const std::string why = fugue_helper::birefnetImageError(width, height); !why.empty())
+        fail("input_invalid", why);
+    unsigned char *pixels = stbi_load(input.c_str(), &width, &height, &channels, 4);
+    if (!pixels)
+        fail("input_invalid", "cannot read the image " + input);
+    std::unique_ptr<unsigned char, void (*)(void *)> pixelsOwner(pixels, stbi_image_free);
+    const auto [modelHeight, modelWidth] = fugue_helper::birefnetSize(graph);
+    const std::vector<float> chw = fugue_helper::birefnetInput(pixels, width, height, modelHeight, modelWidth);
+    pixelsOwner.reset();
+    if (hooks.cancelled && hooks.cancelled())
+        fail("cancelled", "removebg was cancelled");
+    if (hooks.progress)
+        hooks.progress(fugue_helper::kBirefnetChecked);
+
+    const std::vector<std::string> providers = Ort::GetAvailableProviders();
+    const bool hasCuda = std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") != providers.end();
+    if (device == "cuda" && !hasCuda)
+        fail("input_invalid", "ONNX Runtime " + runtime.version + " here has no CUDA provider; Device auto or cpu runs on the processor");
+    const bool cuda = device != "cpu" && hasCuda;
+    constexpr size_t kWorkBytes = size_t(3000) << 20; // what a 1024 x 1024 run takes beside the weights (an estimate: not measured)
+    if (cuda)
+        contexts.makeRoom(static_cast<size_t>(weights) + kWorkBytes);
+
+    const auto once = [&]() {
+        const auto started = std::chrono::steady_clock::now();
+        OnnxSession opened = openOnnxSession(path, cuda, device == "cuda", "removebg");
+        if (hooks.progress)
+            hooks.progress(fugue_helper::kBirefnetLoaded);
+        const auto loaded = std::chrono::steady_clock::now();
+        Ort::RunOptions run;
+        fugue_helper::OnnxImageOutput output;
+        {
+            const StopScope stop(hooks, run, "removebg");
+            try {
+                output = fugue_helper::runOnnxImage(*opened.session, graph.inputs.front().name, graph.inputs.front().elemType, chw, modelHeight,
+                                                    modelWidth, graph.outputs.front().name, run);
+            } catch (const Ort::Exception &e) {
+                if (hooks.cancelled && hooks.cancelled())
+                    fail("cancelled", "removebg was cancelled");
+                failOnnx(e, "running " + file);
+            } catch (const fugue_helper::OnnxOutputError &e) {
+                fail("model_unsupported", file + ": " + e.what());
+            }
+        }
+        std::fprintf(stderr, "fugue-helper: removebg on %s: session %.2f s, run %.2f s\n", opened.device.c_str(),
+                     std::chrono::duration<double>(loaded - started).count(),
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - loaded).count());
+        return output; // the session ends here: its device memory goes back
+    };
+    fugue_helper::OnnxImageOutput output;
+    try {
+        output = once();
+    } catch (const Failure &failure) {
+        // The engine's loaded models may hold the memory it needs: free them, and try once more.
+        if (failure.code != "out_of_memory" || !cuda || !contexts.dropOthers(nullptr))
+            throw;
+        output = once();
+    }
+    if (hooks.progress)
+        hooks.progress(fugue_helper::kBirefnetRan);
+    // One value a pixel: the last two dimensions are the plane's, and nothing else is more than 1 long.
+    const size_t rank = output.shape.size();
+    if (rank < 2 || output.shape[rank - 2] < 1 || output.shape[rank - 1] < 1 ||
+        size_t(output.shape[rank - 2]) * size_t(output.shape[rank - 1]) != output.values.size())
+        fail("model_unsupported", file + ": its output is not a plane of one value a pixel");
+    const std::vector<uint8_t> mask =
+        fugue_helper::birefnetMask(output.values.data(), int(output.shape[rank - 1]), int(output.shape[rank - 2]), width, height,
+                                   invertValue.get<bool>(), thresholdValue.get<double>());
+    const std::string out = required(request, "output");
+    const std::string part = out + ".part"; // written beside, then renamed: whole or not there
+    if (!stbi_write_png(part.c_str(), width, height, 1, mask.data(), width)) {
+        removeQuietly(part);
+        fail("helper_failed", "cannot write " + part);
+    }
+    std::error_code ec;
+    fs::rename(part, out, ec);
+    if (ec) {
+        removeQuietly(part);
+        fail("helper_failed", "cannot write " + out + ": " + ec.message());
+    }
+    if (hooks.progress)
+        hooks.progress(1.0);
+    return {{"outputs", json::array({json{{"mask", out}}})}};
 #endif
 }
 
@@ -1698,10 +1845,12 @@ json run(const json &request, Contexts &contexts, const Hooks &hooks = {}) {
         return runRestore(request, contexts, hooks);
     if (op == "reconstruct")
         return runReconstruct(request, contexts, hooks);
+    if (op == "removebg")
+        return runRemoveBackground(request, contexts, hooks);
     if (op == "object3d")
         return runObject3d(request, contexts, hooks);
     if (op != "encode" && op != "sample" && op != "decode" && op != "vae_encode" && op != "generate")
-        fail("input_invalid", "unknown op \"" + op + "\"; use encode, sample, decode, vae_encode, generate, upscale, restore, reconstruct or object3d");
+        fail("input_invalid", "unknown op \"" + op + "\"; use encode, sample, decode, vae_encode, generate, upscale, restore, reconstruct, removebg or object3d");
 
     // A mask is read and checked first, so a wrong one is refused before any model loads.
     const json params = request.value("params", json::object());
@@ -2307,7 +2456,7 @@ private:
     static std::vector<std::string> folders(const std::string &key) {
         static const std::map<std::string, std::vector<std::string>> byKey{
             {"diffusion_model_path", {"diffusion_models", "unet", "checkpoints"}},
-            {"model_path", {"checkpoints", "diffusion_models", "vggt"}},
+            {"model_path", {"checkpoints", "diffusion_models", "vggt", "birefnet"}},
             {"vae_path", {"triposplat-parts", "vae"}},
             {"taesd_path", {"vae_approx", "vae"}},
             {"llm_path", {"text_encoders", "clip"}},
@@ -2871,8 +3020,10 @@ private:
     // image.reconstruct only where ONNX Runtime opens (the library is optional at run time).
     static json capabilities() {
         json list = {"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore"};
-        if (reconstructAvailable())
+        if (reconstructAvailable()) { // ONNX Runtime opens: the ops that run on the processor too
             list.push_back("image.reconstruct");
+            list.push_back("image.removebg");
+        }
         if (object3dAvailable())
             list.push_back("image.object3d");
         return list;
@@ -3433,6 +3584,7 @@ private:
                                                             {"image.upscale", "upscale"},
                                                             {"image.restore", "restore"},
                                                             {"image.reconstruct", "reconstruct"},
+                                                            {"image.removebg", "removebg"},
                                                             {"image.object3d", "object3d"}};
         const std::string capability = message.value("capability", "");
         const auto op = ops.find(capability);
@@ -3457,6 +3609,8 @@ private:
             request["output"] = (dir / "image.png").string();
         else if (op->second == "reconstruct")
             request["output"] = (dir / "points.ply").string();
+        else if (op->second == "removebg")
+            request["output"] = (dir / "mask.png").string();
         else if (op->second == "object3d")
             request["output"] = (dir / "splat.ply").string();
         else if (op->second == "upscale") {
@@ -3649,7 +3803,7 @@ private:
                         if (m_models) { // fetched over HTTP: the file's index, kind and size
                             std::error_code ignored;
                             file = {{"file", job.files.size()},
-                                    {"format", name == "image" ? "png" : name == "video" ? "y4m" : name == "points" || name == "splat" ? "ply" : name},
+                                    {"format", name == "image" || name == "mask" ? "png" : name == "video" ? "y4m" : name == "points" || name == "splat" ? "ply" : name},
                                     {"size", fs::file_size(path.get<std::string>(), ignored)}};
                             if (const auto blob = kept.find(path.get<std::string>()); blob != kept.end())
                                 file["blob"] = blob->second;

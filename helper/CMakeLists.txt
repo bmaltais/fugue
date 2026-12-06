@@ -102,7 +102,7 @@ FetchContent_Declare(sdcpp
   SYSTEM)  # its headers (and thirdparty/: json.hpp, stb) warn under our flags; they are not ours
 FetchContent_MakeAvailable(sdcpp)
 
-add_executable(fugue-helper src/main.cpp src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
+add_executable(fugue-helper src/main.cpp src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7): the helper's own client (src/http_get.h) over OpenSSL, certificates
 # verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that
@@ -125,7 +125,7 @@ else()
   message(WARNING "OpenSSL not found: this fugue-helper cannot fetch models by source (--cache)")
 endif()
 target_link_libraries(fugue-helper PRIVATE fugue_helper_tls)
-# ONNX Runtime for image.reconstruct (VGGT, src/reconstruct.h) and image.object3d (TripoSplat, src/object3d.h): optional, and only its
+# ONNX Runtime for image.reconstruct (VGGT, src/reconstruct.h), image.removebg (BiRefNet, src/birefnet.h) and image.object3d (TripoSplat, src/object3d.h): optional, and only its
 # headers are needed to build. The helper opens libonnxruntime.so.1 itself on first use (dlopen; ORT_API_MANUAL_INIT), so the same binary
 # starts on a host without it and simply does not offer the capabilities; a package lists onnxruntime as an optional dependency. The library must be at least the headers' version
 # (ORT_API_VERSION). ON (the default) uses the headers when they are found; OFF leaves the operation out.
@@ -216,3 +216,26 @@ target_include_directories(fugue-helper-object3d-test SYSTEM PRIVATE ${sdcpp_SOU
 target_include_directories(fugue-helper-object3d-test PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_compile_options(fugue-helper-object3d-test PRIVATE -Wall -Wextra)
 add_test(NAME object3d COMMAND fugue-helper-object3d-test)
+
+# image.removebg's pure parts (src/birefnet.h): Pillow's bilinear resize, BiRefNet's input and mask against the Remove Background pack's
+# Python, the .onnx check. No ONNX Runtime, no model: not built by default.
+add_executable(fugue-helper-birefnet-test EXCLUDE_FROM_ALL test/birefnet_test.cpp src/birefnet.h src/pil_resize.h)
+target_include_directories(fugue-helper-birefnet-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-birefnet-test PRIVATE src)
+target_compile_options(fugue-helper-birefnet-test PRIVATE -Wall -Wextra)
+add_test(NAME birefnet COMMAND fugue-helper-birefnet-test)
+
+# One CPU run of ONNX Runtime on a tiny stand-in graph through the code the op uses (src/onnx_image.h, birefnet.h). It links the library
+# (the helper itself opens it at run time), so it exists only where the headers and the library are found; without them it is not
+# defined, which is its skip. Not built by default.
+find_library(FUGUE_ONNXRUNTIME_LIBRARY onnxruntime)
+if(FUGUE_ONNXRUNTIME_INCLUDE AND FUGUE_ONNXRUNTIME_LIBRARY)
+  add_executable(fugue-helper-onnx-image-test EXCLUDE_FROM_ALL test/onnx_image_test.cpp src/onnx_image.h src/birefnet.h)
+  target_include_directories(fugue-helper-onnx-image-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty ${FUGUE_ONNXRUNTIME_INCLUDE})
+  target_include_directories(fugue-helper-onnx-image-test PRIVATE src)
+  target_link_libraries(fugue-helper-onnx-image-test PRIVATE ${FUGUE_ONNXRUNTIME_LIBRARY})
+  target_compile_options(fugue-helper-onnx-image-test PRIVATE -Wall -Wextra)
+  add_test(NAME onnx-image COMMAND fugue-helper-onnx-image-test ${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/tiny-birefnet.onnx)
+else()
+  message(STATUS "fugue-helper: no ONNX Runtime library or headers here, so no onnx-image test")
+endif()

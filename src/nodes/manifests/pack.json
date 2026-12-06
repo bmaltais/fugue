@@ -110,7 +110,8 @@
     "vae-encode",
     "vae-encode-video",
     "view-3d",
-    "object-3d"
+    "object-3d",
+    "remove-background"
   ],
   "types": [
     {
@@ -365,6 +366,18 @@
       ],
       "folders": [
         "vggt"
+      ]
+    },
+    {
+      "id": "fugue/birefnet-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "BiRefNet model",
+      "extensions": [
+        ".onnx"
+      ],
+      "folders": [
+        "birefnet"
       ]
     }
   ]

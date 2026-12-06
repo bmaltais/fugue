@@ -1,0 +1,23 @@
+{
+  "manifest": 1,
+  "id": "fugue/remove-background",
+  "version": "1.0.0",
+  "name": "Remove Background Mask",
+  "description": "Finds the subject of a picture and gives it as a mask (white is the subject, soft at its edge). Wire the mask to Inpaint, Crop to Mask or Composite Masked, or to Apply Mask as Alpha for a cutout with a transparent background. Invert gives the background instead. BiRefNet through ONNX Runtime in Fugue's helper: it runs on this machine, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
+  "category": "Image/Mask",
+  "keywords": ["background", "remove", "subject", "cutout", "segment", "salient", "birefnet", "rembg", "matte", "mask"],
+  "runtime": {"kind": "builtin"},
+  "capabilities": ["image.removebg"],
+  "inputs": [
+    {"name": "image", "type": "image"},
+    {"name": "model", "type": "fugue/birefnet-model", "label": "Model",
+     "description": "A BiRefNet ONNX file. The catalog has two: the small Swin-T (224 MB, about 10 s on a processor) and the best, Swin-L (1 GB). Their licence (MIT) is shown before the download."},
+    {"name": "invert", "type": "boolean", "default": false, "widget": "toggle", "label": "Invert",
+     "description": "Give the background as the mask instead of the subject."},
+    {"name": "threshold", "type": "number", "default": 0, "min": 0, "max": 1, "step": 0.05, "widget": "slider", "advanced": true,
+     "description": "0 keeps the soft edge. Above 0, everything at least this sure to be the subject becomes 1 and the rest 0."},
+    {"name": "device", "type": "text", "default": "auto", "choices": ["auto", "cpu", "cuda"], "advanced": true,
+     "description": "Auto uses the card when ONNX Runtime has its CUDA provider where the node runs, else the processor."}
+  ],
+  "outputs": [{"name": "mask", "type": "image", "role": "mask", "label": "Mask"}]
+}

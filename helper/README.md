@@ -120,6 +120,23 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
   reconstruct works out of the box on the processor (50 to 90 s a photo on a 12-thread Ryzen 5 5600X with 1.26, against 2.6 s on a 3090). 1.26 is the oldest library any target
   loads (the last CUDA 12 build on NuGet); a newer one (Arch's 1.29, pip's 1.32) loads too.
 
+## Remove Background (`image.removebg`, BiRefNet)
+
+A picture to the mask of its subject (a gray PNG of its size, spec 8.1), through the same ONNX Runtime as reconstruct, on the processor or
+CUDA (listed in `describe` wherever the library opens). The request: `{"op": "removebg", "image": IN, "output": OUT, "context":
+{"model_path"}, "params": {"device", "invert", "threshold"}}`; the capability over `--serve` is `image.removebg`, its output `mask.png`.
+It is the pattern for the next ONNX image ops (segmentation, depth, inpainting): a pure header with the pre- and post-processing and
+the graph check, the session's run in `src/onnx_image.h`, and the op in main.cpp that checks the request, opens the session
+(`openOnnxSession`) and writes the file.
+
+- `src/birefnet.h` holds the parts with no ONNX Runtime (the input from a picture, the mask from the logits, the graph check);
+  `test/birefnet_test.cpp` tests them against the Remove Background pack's Python (Pillow 13 and NumPy values copied in)
+  (`cmake --build build-helper-<backend> --target fugue-helper-birefnet-test && ctest --test-dir build-helper-<backend> -R birefnet`).
+- `test/onnx_image_test.cpp` runs one CPU session of ONNX Runtime on a tiny stand-in graph (`test/fixtures/tiny-birefnet.onnx`, made by
+  the pack's `tests/make_fixture.py`) through `src/onnx_image.h`; it exists only where the library and its headers are found (target
+  `fugue-helper-onnx-image-test`, test `onnx-image`).
+- `src/pil_resize.h` gained Pillow's bilinear filter, on bytes and on one plane of floats.
+
 ## Object to 3D (`image.object3d`, TripoSplat)
 
 A cut-out of one object (a PNG with alpha) to a Gaussian splat PLY with the predicted camera in its header (spec 8.1 and 14.7),
