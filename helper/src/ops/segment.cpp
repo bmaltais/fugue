@@ -139,11 +139,7 @@ json runSegment(const json &request, ModelRoom &contexts, const Hooks &hooks) {
     if (hooks.progress)
         hooks.progress(fugue_helper::kSamChecked);
 
-    const std::vector<std::string> providers = Ort::GetAvailableProviders();
-    const bool hasCuda = std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") != providers.end();
-    if (device == "cuda" && !hasCuda)
-        fail("input_invalid", "ONNX Runtime " + runtime.version + " here has no CUDA provider; Device auto or cpu runs on the processor");
-    const bool cuda = device != "cpu" && hasCuda;
+    const bool cuda = device != "cpu" && cudaProviderOrFail(runtime, device, "segment");
     constexpr size_t kWorkBytes = size_t(2500) << 20; // what a 1024 x 1024 encoder run takes beside the weights (an estimate: not measured)
     if (cuda)
         contexts.makeRoom(static_cast<size_t>(weights) + kWorkBytes);
