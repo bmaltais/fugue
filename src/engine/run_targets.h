@@ -89,8 +89,23 @@ bool applyRunOn(Requirement &requirement, const QString &runOn, const QList<Cand
 using MakeProvider = std::function<Result<std::shared_ptr<Provider>>(const ProviderInstance &)>;
 void describeCandidates(const QList<ProviderInstance> &instances, std::function<void(QList<Candidate>)> done, const MakeProvider &make = {});
 
-// This computer's "Run AI nodes on" (settings.json's run_on, #941; ComputerRunOn, compiler.h) as it can be used now.
-ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances);
+// An enabled instance on another computer: an ssh host, a remote helper, or a RunPod instance (with its pod up or not).
+bool isHostInstance(const ProviderInstance &instance);
+// providers.json's entries as they are written, read without the pods' state and the keys (cheap enough to ask while the window paints);
+// the defaults when there is no file. `unreadable` is set when the file is there and cannot be read (the instances are then empty).
+QList<ProviderInstance> configuredInstancesQuick(bool *unreadable = nullptr);
+
+// The one place AI nodes go on a computer that has no usable GPU: the only enabled host (an ssh host, a RunPod instance, a remote helper)
+// among `instances`, so that "Run AI nodes on: Automatic" works there as it does with a local card. Empty when this computer has a GPU, or
+// there is no host or more than one (then Automatic stays as it was and the person chooses).
+QString soleHostForNoGpu(const QList<ProviderInstance> &instances, bool localHasGpu);
+// Whether this computer has a GPU Fugue can use: NVIDIA, or a Vulkan device that is not a CPU. Found once and kept (it may take seconds on
+// first use). FUGUE_LOCAL_GPU=0 or 1 says it without asking (tests).
+bool localHasUsableGpu();
+
+// This computer's "Run AI nodes on" (settings.json's run_on, #941; ComputerRunOn, compiler.h) as it can be used now. "auto" (the default)
+// is soleHostForNoGpu(instances, localHasGpu) on a computer with no GPU; a choice the person made ("local" or a name) is never replaced.
+ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances, std::optional<bool> localHasGpu = std::nullopt);
 // Over settings.json and providers.json as they are now. A providers.json that cannot be read calls nothing missing: the run says why.
 ComputerRunOn computerRunOn();
 

@@ -29,7 +29,7 @@ Item {
           : differs ? qsTr("Runs on %1: the workflow default cannot run it.").arg(targetName)
           : targetName === qsTr("This computer") ? qsTr("Runs on this computer (the workflow default).")
           : qsTr("Runs on %1, the workflow default.").arg(targetName))
-         + (unwell ? " " + (info.state === "not_running" ? qsTr("It is not running.") : qsTr("It is not answering.")) : "")
+         + (unwell ? " " + (info.state === "not_running" ? qsTr("It is not running: press to start it (it asks first).") : qsTr("It is not answering.")) : "")
          + (routedTo !== "" ? " " + qsTr("Its inputs are sent to %1.").arg(routedTo) : "")
          + " " + (info.source === "default" && !differs && !info.target ? qsTr("Click to choose another place.") : qsTr("Press to choose where this node runs."))
          + (note !== "" ? "\n" + note : "")

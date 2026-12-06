@@ -2246,6 +2246,17 @@ A provider instance is a configured use of a provider module, stored in
   choice, and refuses as a workflow's would. `canvas places` gives its Automatic place a `default` (where it goes, by
   the action's Run on or the setting) and a `default_by` (`action` or `computer`) when there is one, and the PhotoCraft panel names it and reads that place's
   models, cost and consent for Automatic. It is a `preferences` setting ([1.4.2](#142-projects)).
+  **No GPU here, one host (2026-12-06).** On a computer with no usable GPU (`localHasUsableGpu`: no NVIDIA card and no Vulkan device
+  that is not a CPU; `FUGUE_LOCAL_GPU=0|1` says it without asking, for tests) and exactly one enabled host (an ssh host, a remote helper
+  or a RunPod instance, a pod that is not up included: the run then says to start it, 8.12), `auto` means that host
+  (`soleHostForNoGpu`; `computerRunOn`), so such a computer works as one with a card: AI nodes go to its only engine with no setting
+  touched. With two hosts, or a GPU here, Automatic is as before. `local` and a name are the person's choice and are never replaced;
+  a workflow's own Run on and `--on auto` still win. After a Test of an ssh host that answered, Settings > Providers offers **Use <host>
+  for AI nodes**, which sets `run_on` to it.
+  **Start pod in the Run on menus (2026-12-06).** A RunPod instance with no pod up ("not running") has a row **Start pod: <name>…**
+  at the end of the run bar's Default menu, the app page's and Get ready's, and of a node's Run on menu (when the pod could run the
+  node). It places nothing and starts nothing: it opens Settings > Providers and the instance's Start question (`RunOnModel::startPodRequested`,
+  `RunPodModel::prepareStart`), which lists the GPUs and prices before anything is spent (8.12: no automatic start).
 - **Download on run (owner request, 2026-11-28).** A run placed on a host (Run on, or a node's pin) that lacks models it reads is not refused when
   Fugue can say where to get them: after the privacy question of [8.2](#82-provider-instances), if one is needed, the window asks one `Question` that lists
   each missing model (its name, size, the host the source is on, and the host that gets it) with **Download and run** (the default) and **Cancel**. A
@@ -3223,7 +3234,10 @@ it as a module folder and run it with no code of its own in Fugue.
   Search again, with big places switched off, or Add a folder). A folder holding `model_index.json` (a diffusers repo) is skipped.
 - **The first-run setup** (#619; `settings/model_setup.h`, `ModelSetupSheet.qml`). It opens by itself, once, as the main window
   shows, when the session is the Default or a root with no `project.json`, the layered `model_paths` is empty, Fugue's own models
-  folder holds no model file and `models_setup` is unset; never in a project. Two screens: the **consent screen** says why and
+  folder holds no model file and `models_setup` is unset; never in a project, and never while an enabled host (an ssh host, a RunPod
+  instance, a remote helper) is set up: such a computer has no local models by design and the host has them (`hasHostInstance`;
+  the consent screen, opened by a rerun, says "I run on another machine: choose Skip, then add the ssh host or RunPod in Settings
+  > Providers"). Two screens: the **consent screen** says why and
   that only folder names and file sizes are read, lists every place with a switch each (all on), and offers **Search**, **Add a
   folder…** (a manual pick that goes to the results with no search) and **Skip**; only Search searches. The **results** list what
   was found, a switch each (on for a folder with models, off for InvokeAI and for an install with none; "In use" folders first, on),
@@ -3776,7 +3790,7 @@ start. There is no CLI command for it yet.
 **Lifecycle (revised 2026-11-28 after review; coordinator decisions, overturnable).**
 - **No automatic start (v1).** A pod starts only by Start in the window or `fugue runpod start` on a terminal, after a question that lists every candidate GPU in order with its price per hour (from the catalog at that moment; a GPU with no price refuses the start), the
   hour-of-credit rule, the budget, "Community hosts are third parties" for COMMUNITY, and that only an open window (or `fugue runpod status`) ends an idle pod. Nothing remembers the yes. A job placed on a `runpod` instance with no ready pod fails with "Start the RunPod pod first: Settings >
-  Providers or `fugue runpod start`" (`RunPodIdleProvider`); `--allow-remote` never starts a pod. Fallback is only through the listed, priced GPUs; a budget under six minutes of the dearest listed GPU refuses the start.
+  Providers or `fugue runpod start`" (`RunPodIdleProvider`); `--allow-remote` never starts a pod; the window's Run on menus offer **Start pod: <name>…**, which only opens that Start question (8.3). Fallback is only through the listed, priced GPUs; a budget under six minutes of the dearest listed GPU refuses the start.
 - **Start.** The intent (a nonce) is saved first; the pod is named `fugue-helper-<instance>-<nonce>`; `POST /pods` with the image, `FUGUE_HELPER_KEY` (48 hex characters, in `runpod-secrets.json`), `PORT=8765`, `ports ["8765/http"]`, `gpu.minCudaVersion 12.9` (the image is built on CUDA 12.9.1), the volume at `/workspace` and the
   container disk; 120 s for the create. 400, 403 and 409 go to the next GPU; 401, 402, 429 stop with a hint. After a timeout or a 5xx (524 included) the pod list is searched by name three times before "no pod" is said. The pod id must match `^[a-z0-9]{6,32}$` (at creation and when loaded). A volume needs the SECURE cloud and its data center. The default image is
   `ghcr.io/bmaltais/fugue-helper:v<version>` in a release build, `:main` in a development one (never `latest`; paste a digest to pin). A state that cannot be saved ends the pod at once.

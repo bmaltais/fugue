@@ -129,6 +129,10 @@ void isolateFromTheDesktop() {
         qunsetenv("DISPLAY");
     }
     qputenv("QT_QPA_PLATFORMTHEME", "generic");
+    // A test machine (CI has no GPU) is a computer with a GPU unless a test says otherwise: with a lone host and no GPU, "Run AI nodes
+    // on: Automatic" picks that host (run_targets.h, soleHostForNoGpu), which would move every placement test.
+    if (!qEnvironmentVariableIsSet("FUGUE_LOCAL_GPU"))
+        qputenv("FUGUE_LOCAL_GPU", "1");
     qputenv("QT_NO_XDG_DESKTOP_PORTAL", "1");
     // The FFmpeg backend of Qt Multimedia dumps every file it opens to stderr (main.cpp turns it off in the app).
     if (!qEnvironmentVariableIsSet("QT_LOGGING_RULES"))

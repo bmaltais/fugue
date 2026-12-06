@@ -595,6 +595,15 @@ ApplicationWindow {
         }
         win.settingsSheet.present(page)
     }
+    // "Start pod: X" in a Run on menu: X's Start, in Settings > Providers, which asks with the GPU and the price first (spec 8.12: a run never starts a pod).
+    Connections {
+        target: App.runOn
+        function onStartPodRequested(name) {
+            win.openSettings("providers")
+            if (win.appSettingsModel)
+                win.appSettingsModel.runpod.prepareStart(name)
+        }
+    }
     function popOutSettings() {
         const sheet = win.settingsSheet
         // At once, with no fade: a modal popup still going would close the window as it shows.

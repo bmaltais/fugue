@@ -124,9 +124,13 @@ signals:
     void summaryChanged();
     // What to tell the person (a pin that left nodes out).
     void message(const QString &text);
+    // A "Start pod: X" row was picked (value "start:X"): the window opens X's Start in Settings > Providers. Nothing is placed or started here.
+    void startPodRequested(const QString &name);
 
 private:
     QList<ProviderInstance> instances() const;
+    QVariantList podStartEntries(const QStringList &only = {}) const; // `only`: those instances (empty: every one)
+    bool askedToStartPod(const QString &value); // value is "start:X": says so to the window and returns true
     QList<Candidate> candidates() const; // made once per change (instances, answers): the cards ask for them for every node
     void forgetCandidates() { m_candidatesValid = false; }
     QString stateOf(const Candidate &candidate) const;
