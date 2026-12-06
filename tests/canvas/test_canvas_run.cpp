@@ -3363,6 +3363,10 @@ echo '{"outputs": {"text": "painted"}}'
         r.app.model.select({});
         r.app.model.requestFit();
         QTest::qWait(1200); // the thumbnails load
+        // The run's total ("Done in 0:00") floats at the top right and would stretch the trimmed picture to it.
+        if (QQuickItem *pill = item(r.app.window->contentItem(), "runPillBox"))
+            pill->setVisible(false);
+        QTest::qWait(100);
         QVERIFY(readme_shot::graphOnly(r.app.window, r.app.canvas).save(dir + "/" + file));
     }
 
