@@ -130,9 +130,14 @@ private slots:
         QTRY_VERIFY(sized());
         // Settled: no Get ready sheet or banner over the graph (it opens by itself when a model is missing, once the files have
         // been looked at, and says how much disk is free), no picture loading, and the same pixels five times running.
+        // Once settled it stays settled and `last` stays that picture: QTRY_VERIFY evaluates its expression again after it first
+        // holds, and a window can change by then (a tooltip of the rail, 700 ms after the window shows under the pointer), which
+        // failed a different template each full run (#955).
         QImage last;
         int same = 0;
         const auto settled = [&] {
+            if (same >= 5)
+                return true;
             if (app.workflows.readiness()->isOpen()) {
                 app.workflows.readiness()->close();
                 same = 0;
