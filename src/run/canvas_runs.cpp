@@ -2014,7 +2014,7 @@ void CanvasRuns::readNodes() {
         info.savesFile = it->type == QLatin1String("fugue/save-image") || it->type == QLatin1String("fugue/save-video")
                          || it->type == QLatin1String("fugue/save-audio");
         info.compares = it->type == QLatin1String("fugue/compare-images");
-        info.crops = it->type == QLatin1String("fugue/crop");
+        info.crops = it->type == QLatin1String("fugue/crop") || it->type == QLatin1String("fugue/rotate"); // Rotate shows its input too (#953)
         info.waits = it->type == QLatin1String("fugue/pause") ? QStringLiteral("pause")
                      : it->type == QLatin1String("fugue/choose-images") ? QStringLiteral("choose") : QString();
         if (info.crops) {

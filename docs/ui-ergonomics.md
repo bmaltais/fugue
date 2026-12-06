@@ -3059,3 +3059,21 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **The error chip's press stops there** (medium): dragging the canvas by its chip no longer pans it; the chip's tap and the covered card's control are never both fired.
   - **At map zoom ports need no corner rule** (high): the corner exclusion in `portAt` already applies at full detail only (`m_itemRows`), where cards have resize corners.
 - Checked by `test_canvas_widgets` (`aCoveredCardShowsNothingThatTakesThePointer`: wheel, a two-finger pinch, the passive tap) and `test_canvas_run` (the covered player's volume wheel; the real player and the real 3D view take nothing over the card's title), offscreen. Not checked by a person: a real touchpad pinch and wheel.
+
+### 2026-12-06 Straighten in Rotate: a level line drawn on the picture (#953 slice 1; the agent decided, each to confirm)
+
+- Control: the Rotate node's face (`RotateNodeView.qml`, `StraightenView.qml`, `StraightenFrame.qml`: `straightenViewer`, `straightenMouse`, `straightenKept`, `straightenLine`, `straightenChip`) and the node's two new rows, **Straighten** (a number, `angle`) and **Fit** (`crop to fit`, `keep everything`).
+- Old: Rotate turned by quarter turns only and showed no picture.
+- New: the face shows the picture arriving at its input (as Crop's), with the rectangle the angle keeps drawn over it. A plain drag on the picture draws a line; the angle that levels it (or makes it upright) is shown in a chip beside the pointer's line while it is drawn, and written on release as one undo step "Straighten". A line under 8 px is a click and writes nothing. Shift+drag and the middle button pan, as in the large view. While the angle is 0 a small hint says "Drag along the horizon to level it" (not under 160 px wide). A linked angle draws nothing.
+- Convention: Photoshop's Straighten (crop tool) and Lightroom's Angle tool: draw along the horizon, the picture turns, the largest rectangle is kept. Deviation: the picture itself is not turned on the face (a rotated viewer is not worth the cost); the kept frame is drawn turned over the unturned picture, and the result is on a Preview after it.
+- Decisions:
+  - **A plain drag draws the line; panning is Shift or the middle button** (medium-high): the face is at Fit nearly always, so a pan is rare, and a line is the node's one gesture. A mode toggle would be a second control to find.
+  - **The line sets the angle, it does not add to it** (high): the picture on the face is always the unturned input, so the line is measured on it; drawing again replaces.
+  - **At most 45 degrees from a drawn line** (high): a line is read against the nearest axis, as in both reference tools; a larger turn is typed (-180 to 180).
+  - **Crop to fit is the default** (medium-high): the result has no empty corner; keep everything is one choice away and is transparent in the corners.
+  - **No double click and no Escape** (medium): a double click already opens nothing on this node, and a line is undone with Undo (Ctrl+Z).
+  - **Hint text, not a tutorial** (medium): one line, hidden once there is an angle.
+- Targets: the drag has the whole picture as its target (the floor holds); no new button.
+- Rules met: Feedback (the angle while drawing, the kept frame), Undo (one step per line), Stable layout (the hint does not move the picture), Floor.
+- Checked by `test_canvas_straighten` (the drag writes the angle in one step, the kept frame turns, a click writes nothing) offscreen, and by pictures in light and dark. Not checked by a person: a real mouse or pen.
+

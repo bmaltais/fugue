@@ -7,6 +7,8 @@
 #include "engine/paths.h"
 #include "nodes/picture_sizes.h"
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 using namespace fugue;
@@ -67,6 +69,33 @@ bool CanvasModel::setCropRect(const QString &node, const QVariantMap &rect) {
     if (!id.isEmpty() && m_scope.isEmpty()) // at the top level only: a group's definition is every instance's
         widgets()->setText(node, QStringLiteral("source"), id);
     endEdit(tr("Crop"));
+    return true;
+}
+
+bool CanvasModel::isRotate(const QString &node) const {
+    return m_document.graph.nodes.value(node).type == QLatin1String("fugue/rotate");
+}
+
+QVariantMap CanvasModel::straightenAngle(const QString &node) const {
+    if (!isRotate(node))
+        return {};
+    const InputValue value = m_document.graph.nodes.value(node).inputs.value(QStringLiteral("angle"));
+    QVariant number = widgets()->value(node, QStringLiteral("angle"));
+    if (!number.isValid())
+        number = widgets()->spec(node, QStringLiteral("angle")).value("default");
+    return {{"angle", number.toDouble()}, {"editable", value.kind() != InputValue::Kind::Link}};
+}
+
+bool CanvasModel::setStraightenAngle(const QString &node, double angle) {
+    const QVariantMap now = straightenAngle(node);
+    if (now.isEmpty() || !now.value("editable").toBool() || !std::isfinite(angle))
+        return false;
+    const double rounded = std::round(std::clamp(angle, -180.0, 180.0) * 100.0) / 100.0;
+    if (qFuzzyCompare(rounded + 1.0, now.value("angle").toDouble() + 1.0))
+        return false;
+    beginEdit();
+    widgets()->setValue(node, QStringLiteral("angle"), rounded);
+    endEdit(tr("Straighten"));
     return true;
 }
 
