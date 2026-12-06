@@ -65,6 +65,13 @@ enum class Compatibility {
 // item (2.7, mapping). An "any" input takes every type. The compiler reports anything but Compatible as `type_mismatch`.
 Compatibility compatibility(const PortSpec &output, const PortSpec &input);
 
+// Whether a bypassed node's output takes the value of an input (3.5). With `bypassFrom` (the output's manifest `bypass_from`) only
+// that input does, when the types are equal. Without it the types are equal, and a number or a boolean also needs the same
+// name: a number or a boolean is a setting or a measure (Load Image's Width is not its megapixels), so only the input of the
+// same name is the same thing; text, pictures and the rest are what flows through, and the type says enough.
+bool bypassPassesOn(const QString &outputName, const PortSpec &output, const QString &bypassFrom, const QString &inputName,
+                    const PortSpec &input);
+
 // One sentence saying why a link is not compatible, naming both types.
 QString explain(Compatibility result, const PortSpec &output, const PortSpec &input);
 

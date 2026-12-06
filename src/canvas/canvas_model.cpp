@@ -601,6 +601,7 @@ void CanvasModel::portsFromType(NodeRow &row, const Node &node) const {
         port.description = spec.description;
         port.type = spec.type;
         port.role = spec.role;
+        port.bypassFrom = spec.bypassFrom;
         port.kind = m_registry ? m_registry->portKind(spec.type.type) : PortKind::Unknown;
         return port;
     };
@@ -728,7 +729,7 @@ void CanvasModel::layOut(NodeRow &row, const RunInfo *assumed) const {
     // section first, then the named sections in the order they first appear, Advanced last; the manifest's order
     // within each. A manifest may list a plain input between advanced ones (the Sampler's denoise after flow_shift,
     // denoise_mode after it), which gave two "Advanced" headers. row.inputs keeps the manifest's order: bypass and
-    // other rules read it (a bypassed node passes its first input of a type).
+    // other rules read it (a bypassed node passes its first input it may, bypassPassesOn).
     std::vector<Port *> laidOut;
     {
         const auto sectionOf = [](const Port &port) {
@@ -1189,10 +1190,9 @@ QVariantMap CanvasModel::portMap(const NodeRow &row, const Port &port) const {
             map.insert("on", number.toBool());
     }
     if (port.output) {
-        // Bypassed (3.5), the output takes the first input of its type, a list from a list
-        // and one from one, as the engine's bypass does (compiler.cpp).
+        // Bypassed (3.5), the output takes the first input it may (the same rule as the engine's bypass, compiler.cpp).
         for (const Port &input : row.inputs)
-            if (port.type && input.type && input.type->type == port.type->type && input.type->list == port.type->list) {
+            if (port.type && input.type && fugue::bypassPassesOn(port.name, *port.type, port.bypassFrom, input.name, *input.type)) {
                 map.insert("passFrom", input.name);
                 break;
             }

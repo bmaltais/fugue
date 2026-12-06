@@ -53,6 +53,16 @@ Compatibility compatibility(const PortSpec &output, const PortSpec &input) {
     return Compatibility::Compatible;
 }
 
+bool bypassPassesOn(const QString &outputName, const PortSpec &output, const QString &bypassFrom, const QString &inputName,
+                    const PortSpec &input) {
+    if (output != input)
+        return false;
+    if (!bypassFrom.isEmpty())
+        return inputName == bypassFrom;
+    const bool setting = output.type.id == QLatin1String("number") || output.type.id == QLatin1String("boolean");
+    return !setting || outputName == inputName;
+}
+
 QString explain(Compatibility result, const PortSpec &output, const PortSpec &input) {
     switch (result) {
     case Compatibility::Compatible:

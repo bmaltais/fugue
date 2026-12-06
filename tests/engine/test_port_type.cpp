@@ -140,6 +140,26 @@ private slots:
         QVERIFY(side == port("any")); // not part of what the type is
     }
 
+    void bypassPassesAPictureByTypeAndANumberByName() {
+        const PortSpec image{*PortType::parse("image")};
+        const PortSpec number{*PortType::parse("number")};
+        const PortSpec flag{*PortType::parse("boolean")};
+        const PortSpec text{*PortType::parse("text")};
+        QVERIFY(bypassPassesOn("image", image, {}, "source", image));
+        QVERIFY(bypassPassesOn("text", text, {}, "prompt", text));
+        QVERIFY(!bypassPassesOn("image", image, {}, "x", text));
+        QVERIFY(bypassPassesOn("seed", number, {}, "seed", number));
+        QVERIFY(!bypassPassesOn("width", number, {}, "megapixels", number)); // a setting is not what the measure is
+        QVERIFY(bypassPassesOn("value", flag, {}, "value", flag));
+        QVERIFY(!bypassPassesOn("ok", flag, {}, "value", flag));
+        QVERIFY(bypassPassesOn("value", number, "a", "a", number)); // a manifest's bypass_from names the one input
+        QVERIFY(!bypassPassesOn("value", number, "a", "b", number));
+        QVERIFY(!bypassPassesOn("value", number, "a", "a", text));
+        PortSpec list = image;
+        list.list = true;
+        QVERIFY(!bypassPassesOn("image", list, {}, "image", image));
+    }
+
     void reasonsNameBothSides() {
         const QString reason = explain(Compatibility::DifferentType, port("number"), port("text"));
         QVERIFY2(reason.contains("number") && reason.contains("text"), qPrintable(reason));

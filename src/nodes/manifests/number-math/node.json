@@ -58,7 +58,8 @@
     {
       "name": "value",
       "type": "number",
-      "label": "Value"
+      "label": "Value",
+      "bypass_from": "a"
     }
   ]
 }

@@ -95,6 +95,9 @@ struct OutputSpec {
     // Only on an output of type "any" (built-in nodes): the inputs whose link type this output takes (the first one
     // linked), so a Switch's value is an image when an image feeds it (2.3).
     QStringList follows;
+    // The one input a bypassed node passes to this output (3.5), in place of the default (the first input of its type; for a
+    // number or a boolean, the input of the same name). Empty for the default. It must be an input of the same type.
+    QString bypassFrom;
 };
 
 // The most rows a repeating group of inputs takes, and the highest row number (6.1, #714).

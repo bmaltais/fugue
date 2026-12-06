@@ -1299,6 +1299,7 @@ private:
         fugue::PortKind kind = fugue::PortKind::Unknown;
         bool widget = false; // a value input: its row shows its widget when unlinked
         QString widgetType;  // its 6.2 widget, or "model" for a resource input (2.5)
+        QString bypassFrom;  // an output: the one input a bypass passes to it (the manifest's bypass_from; empty: the default rule)
         QString role;        // "mask" on a mask port (6.1, 14.4): drawn as a hollow square
         QString over;        // widget `mask`: the image input it is painted over (6.1)
         bool required = false;

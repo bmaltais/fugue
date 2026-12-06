@@ -408,12 +408,13 @@ std::optional<OutputSpec> readOutput(Reader &r, const QJsonValue &value, int ind
     r.string(o, "role", output.role, where, {}, n);
     r.strings(o, "carries", output.carries, where);
     r.strings(o, "follows", output.follows, where);
+    r.string(o, "bypass_from", output.bypassFrom, where, {}, n);
     if (o.contains("follows") && (!parsed || !parsed->isAny() || output.follows.isEmpty()))
         r.fail(where + QStringLiteral(" has \"follows\" but is not of type \"any\", or names no input."), {}, n);
     readCondition(r, o, "carries_when", output.carriesWhen, where, {}, n);
     if (o.contains("carries_when") && output.carries.isEmpty())
         r.fail(where + QStringLiteral(" has \"carries_when\" but carries nothing."), {}, n);
-    r.unknownFields(o, {"name", "type", "label", "description", "list", "optional", "role", "carries", "follows", "carries_when"},
+    r.unknownFields(o, {"name", "type", "label", "description", "list", "optional", "role", "carries", "follows", "carries_when", "bypass_from"},
                     where, {}, n);
     if (!output.role.isEmpty() && (output.role != QLatin1String(kMaskRole) || !parsed || parsed->id != "image"))
         r.fail(where + QStringLiteral(" has the role \"%1\"; the only role is \"mask\", on an image port.")
@@ -773,6 +774,18 @@ std::optional<NodeType> readManifest(const QJsonObject &manifest, Errors &errors
                            .arg(output.name, name),
                        {}, output.name);
 
+    for (const OutputSpec &output : std::as_const(type.outputs))
+        if (!output.bypassFrom.isEmpty()) {
+            const InputSpec *from = type.input(output.bypassFrom);
+            if (!from)
+                r.fail(QStringLiteral("output %1 has \"bypass_from\" %2, which is not an input of this node.").arg(output.name, output.bypassFrom),
+                       {}, output.name);
+            else if (from->type != output.type)
+                r.fail(QStringLiteral("output %1 has \"bypass_from\" %2, which is an input of another type (%3, not %4).")
+                           .arg(output.name, output.bypassFrom, from->type.toString(), output.type.toString()),
+                       {}, output.name);
+        }
+
     if (r.failed())
         return std::nullopt;
     return type;
@@ -840,6 +853,7 @@ QJsonObject NodeType::toJson() const {
         putIf(out, "description", output.description);
         putIfTrue(out, "optional", output.optional);
         putIf(out, "role", output.role);
+        putIf(out, "bypass_from", output.bypassFrom);
         if (!output.follows.isEmpty())
             out.insert("follows", QJsonArray::fromStringList(output.follows));
         if (!output.carries.isEmpty())

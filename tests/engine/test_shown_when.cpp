@@ -143,6 +143,12 @@ private slots:
         QVERIFY(!NodeType::fromJson(manifest(R"({"blur": [1]})", {})).ok());
         QVERIFY(!NodeType::fromJson(manifest(R"({"nope": ["a"]})", {})).ok());
         QVERIFY(!NodeType::fromJson(manifest(R"({"fill": ["a"]})", R"(, "carries_when": {"linked": "fill"})")).ok());
+        // bypass_from names an input of the output's type (3.5), and is written back.
+        const Result<NodeType> passes = NodeType::fromJson(manifest(R"({"fill": ["a"]})", R"(, "bypass_from": "fill")"));
+        QVERIFY(passes.ok());
+        QCOMPARE(NodeType::fromJson(passes.value().toJson()).value().output("latent")->bypassFrom, QStringLiteral("fill"));
+        QVERIFY(!NodeType::fromJson(manifest(R"({"fill": ["a"]})", R"(, "bypass_from": "nope")")).ok());
+        QVERIFY(!NodeType::fromJson(manifest(R"({"fill": ["a"]})", R"(, "bypass_from": "blur")")).ok());
     }
 };
 
