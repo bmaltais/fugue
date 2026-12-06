@@ -535,12 +535,10 @@ QMap<QString, Bound> Compiler::effective(Scope *scope, const QString &id) const 
             return std::any_of(input.targets.cbegin(), input.targets.cend(),
                                [&](const PortRef &to) { return to.node == id && to.port == QLatin1String("mask"); });
         });
-        if (file != result.constEnd() && mask != result.constEnd() && file->scope != scope && !exposed
-            && !literal(mask->value).isEmpty() && !own.isEmpty()) {
-            const QString given = literal(file->value);
-            if (!given.isEmpty() && given.section(QLatin1Char('/'), -1) != own.section(QLatin1Char('/'), -1))
-                result[QStringLiteral("mask")].value = InputValue::literal(QString());
-        }
+        // A value that came through the face (given, or the group's default) is another picture than the definition's own.
+        if (file != result.constEnd() && mask != result.constEnd() && !file->narrowing.isEmpty() && !exposed
+            && maskLeavesWithPicture(own, literal(file->value), literal(mask->value)))
+            result[QStringLiteral("mask")].value = InputValue::literal(QString());
     }
     // A frame or a camera is bound to its picture at the top level only (12.7, 14.6): a definition is every instance's, so a `source` in it
     // names another instance's picture.

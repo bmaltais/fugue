@@ -42,6 +42,13 @@ inline QString recordedPictureHash(const QString &record, const QString &value) 
     return record.section(QLatin1Char('|'), 1) == value.section(QLatin1Char('/'), -1) ? record.section(QLatin1Char('|'), 0, 0) : QString();
 }
 
+// A mask the group around a Load Image does not expose follows its picture (spec 14.4, #924): true when the instance gives `file` a
+// literal (`given`) that names another file than the definition's own (`own`) and the definition has a `mask` set. Judged by the
+// file's name; a link or an empty file on either side keeps the mask. One rule for the compile and for Ungroup.
+inline bool maskLeavesWithPicture(const QString &own, const QString &given, const QString &mask) {
+    return !mask.isEmpty() && !own.isEmpty() && !given.isEmpty() && given.section(QLatin1Char('/'), -1) != own.section(QLatin1Char('/'), -1);
+}
+
 // A 3D View camera number at the photo's own view.
 inline double neutralCamera(const QString &input) {
     return input == QLatin1String("distance") || input == QLatin1String("lens") ? 1 : 0;

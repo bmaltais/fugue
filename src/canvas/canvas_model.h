@@ -939,6 +939,7 @@ private:
             bool records = false; // the node has the record input (a group instance has none)
         };
         QString file;
+        QString innerFile; // a group instance: the inner Load Image's own file, what its mask was painted on while the instance has none
         QList<Input> inputs;
     };
     PictureBound pictureBound(const QString &node) const;

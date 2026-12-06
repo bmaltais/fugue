@@ -342,6 +342,29 @@ private slots:
         QVERIFY(r.runs->filePicture("load").value("reshapedLink").toBool());
     }
 
+    // An instance with no file of its own is on the definition's picture: the first file picked takes the mask away unless it
+    // holds the same content, as app forms do (#924).
+    void aGroupInstanceWithNoFileFollowsTheDefinitionsPicture() {
+        QTemporaryDir files;
+        const QString inner = write(files.filePath("a.png"), 60, 40), painted = write(files.filePath("a-mask.png"), 60, 40);
+        const QByteArray graph = QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "pic": {"type": "local/pic", "version": "1.0.0", "inputs": {"mask": "%2"}}}},
+          "groups": {"local/pic": {"version": "1.0.0", "name": "Pic",
+            "inputs": [{"name": "file", "targets": ["in.file"]}, {"name": "mask", "targets": ["in.mask"]}],
+            "outputs": [{"name": "image", "from": "in.image"}],
+            "nodes": {"in": {"type": "fugue/load-image", "version": "1.2.0", "inputs": {"file": "%1"}}}}}})").arg(inner, painted).toUtf8();
+        MaskApp r(graph);
+        QVERIFY(r.app.open());
+        const auto mask = [&] { return r.app.model.maskState("pic").value("path").toString(); };
+        QCOMPARE(mask(), painted);
+        QVERIFY(QFile::copy(inner, files.filePath("same.png")));
+        QVERIFY(r.app.model.widgets()->setText("pic", "file", files.filePath("same.png")).isEmpty());
+        QCOMPARE(mask(), painted);
+        QVERIFY(r.app.model.widgets()->setText("pic", "file", QString()).isEmpty());
+        QVERIFY(r.app.model.widgets()->setText("pic", "file", write(files.filePath("b.png"), 80, 40)).isEmpty());
+        QCOMPARE(mask(), QString());
+    }
+
     // Load Image's crop (1.3): its row opens the Crop window on the whole file, OK is one undo step, a downstream mask node has
     // no stand-in of the whole file, the whole picture is stored as none, and another picture takes crop and mask in one step.
     void loadImageIsCroppedInTheCropWindowAndAnotherPictureTakesItAway() {

@@ -104,6 +104,29 @@ class TestGroups : public QObject {
     Q_OBJECT
 
 private slots:
+    void ungroupTakesTheMaskAwayFromAnotherPicture() {
+        const auto inlined = [](const char *faceInputs, const char *instanceInputs) {
+            const QByteArray text = QByteArray("{'fugue': 1, 'graph': {'nodes': {'g': {'type': 'local/pic', 'version': '1.0.0', 'inputs': {")
+                                    + instanceInputs + "}}}}, 'groups': {'local/pic': {'version': '1.0.0', 'name': 'Pic', 'inputs': [" + faceInputs
+                                    + "], 'outputs': [{'name': 'image', 'from': 'l.image'}], 'nodes': {'l': {'type': 'fugue/load-image',"
+                                      " 'version': '1.3.0', 'inputs': {'file': 'in/a.png', 'mask': 'in/m.png', 'mask_source': 'h|m.png'}}}}}}";
+            const Result<Ungrouped> back = ungroup(document(text), "g");
+            if (!back)
+                qFatal("%s", qPrintable(dump(back.errors())));
+            return back->document.graph.nodes.value(back->nodes.first()).inputs;
+        };
+        const char *file = "{'name': 'file', 'targets': ['l.file']}";
+        auto inputs = inlined(file, "'file': 'out/b.png'");
+        QCOMPARE(inputs.value("file").literal().toString(), QStringLiteral("out/b.png"));
+        QVERIFY(!inputs.contains("mask") && !inputs.contains("mask_source"));
+        // The same name, no file, or a mask the face exposes: the mask stays.
+        QVERIFY(inlined(file, "'file': 'x/a.png'").contains("mask"));
+        QVERIFY(inlined(file, "").contains("mask"));
+        QVERIFY(inlined(QByteArray(file) + ", {'name': 'mask', 'targets': ['l.mask']}", "'file': 'out/b.png'").contains("mask"));
+        // A default on the face counts as the instance's picture.
+        QVERIFY(!inlined("{'name': 'file', 'targets': ['l.file'], 'default': 'out/c.png'}", "").contains("mask"));
+    }
+
     void makeGroupTurnsTheBoundaryIntoTheFace() {
         const Registry r = registry();
         const Document before = document(graph);

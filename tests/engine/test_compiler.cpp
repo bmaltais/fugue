@@ -1135,6 +1135,8 @@ void TestCompiler::aMaskTheGroupDoesNotExposeFollowsItsPicture() {
     // The same file, however it is spelled, no file given, or a mask the group exposes: nothing changes.
     QCOMPARE(inputsOf(file, "'file': 'elsewhere/a.png'").value("mask").toString(), QString("inside/a-mask.png"));
     QCOMPARE(inputsOf(file, "").value("mask").toString(), QString("inside/a-mask.png"));
+    // A default of the face is the instance's picture too.
+    QVERIFY(inputsOf("{'name': 'file', 'targets': ['l.file'], 'default': 'outside/c.png'}", "").value("mask").toString().isEmpty());
     const QByteArray both = QByteArray(file) + ", {'name': 'mask', 'targets': ['l.mask']}";
     QCOMPARE(inputsOf(both, "'file': 'outside/b.png'").value("mask").toString(), QString("inside/a-mask.png"));
     QCOMPARE(inputsOf(both, "'file': 'outside/b.png', 'mask': 'outside/m.png'").value("mask").toString(), QString("outside/m.png"));
