@@ -30,6 +30,8 @@ Item {
     property string kind: "video"
     property string label
     property bool expandable: false
+    // The card showing it (CanvasNode), none off the canvas: where another card lies over this one its bar and volume wheel are not its own.
+    property var card: null
     // The picture's corner: the thumbnail's by default; the Compact node card gives the well's (docs/canvas-look.md 20.14).
     property real corner: look.thumbCorner
     property bool autoPlay: false
@@ -162,6 +164,7 @@ Item {
             signal tapped
             width: view.barHeight
             height: view.barHeight
+            containmentMask: CardTopMask { item: button; card: view.card }
             opacity: enabled ? 1 : 0.4
             Accessible.role: Accessible.Button
             Accessible.name: tip
@@ -287,6 +290,7 @@ Item {
             MouseArea {
                 id: volumePointer
                 anchors.fill: parent
+                containmentMask: CardTopMask { item: volumePointer; card: view.card }
                 cursorShape: Qt.PointingHandCursor
                 onPressed: mouse => { view.forceActiveFocus(); view.setVolume(view.along(mouse.x, width)) }
                 onPositionChanged: mouse => { if (pressed) view.setVolume(view.along(mouse.x, width)) }

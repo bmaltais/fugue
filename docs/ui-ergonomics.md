@@ -2941,7 +2941,7 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - New: what is drawn on top wins (high): the last node selected or moved, still selected or not. Where cards overlap, the press, the wheel and the cursor are the canvas's unless the top card has a control there of its own; its resize corner is the canvas's either way (high).
 - A port is not found where a card on top covers the port itself (edges that only touch do not), nor with the pointer on such a card's resize corner. A press a little past a port, onto a neighbour on top, still finds it (high).
 - Rules met: Floor and Primary (no new control).
-- Not covered: the hover help of a hidden row can still show.
+- Not covered then (done 2026-12-05, below): the hover help of a hidden row.
 - Not checked by a person: a real pointer (window tests drive it offscreen).
 
 ### 2026-12-04 A node's width never follows its content
@@ -3048,3 +3048,13 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
   - **Without a GPU it says "The 3D view needs a GPU."** (high), as for a point cloud, instead of drawing on the processor: a render takes 40 to 250 ms, too slow to orbit.
 - Rules met: Feedback ("Reading the 3D…" while it is read and first sorted, errors as sentences), Stable layout.
 
+### 2026-12-05 What a card shows takes the pointer only where the card is on top (#929, #922; the agent decided; each to confirm)
+
+- Control: the 3D view's pinch (`ViewportView.qml`), the video player's bar and volume wheel (`MediaView.qml`), the hover help of a card's rows and footer and its error chip (`CanvasNode.qml`).
+- Old: under another card these still took a touchpad pinch, the volume wheel and a hover tip, and a press on the top card's error chip also reached a control of the card under it.
+- New: one rule, `FugueCanvas.isTopAt` (the card drawn on top at a point): the press (`covers`), the wheel (`cardWheel`), and now the pinch, the volume wheel and the hover help follow it. A control that takes the pointer by itself carries `containmentMask: CardTopMask { item: ...; card: ... }` (`CardTopMask.qml`), so no handler of it is met where its card lies under another; a tip shows only for the hovered (top) node. The error chip's tap takes an exclusive grab (`WithinBounds`), and the canvas no longer counts a tap handler with only a passive grab as a control of the top card (`CanvasModel::takesPointer`).
+- Decisions:
+  - **A mask on each control, not a canvas layer above the cards for the pinch** (medium-high): a layer above the cards would take every pinch (the canvas zoom too) and cannot hand one on; the mask lets Qt skip the handler and the pinch falls to the canvas.
+  - **The error chip's press stops there** (medium): dragging the canvas by its chip no longer pans it; the chip's tap and the covered card's control are never both fired.
+  - **At map zoom ports need no corner rule** (high): the corner exclusion in `portAt` already applies at full detail only (`m_itemRows`), where cards have resize corners.
+- Checked by `test_canvas_widgets` (`aCoveredCardShowsNothingThatTakesThePointer`: wheel, a two-finger pinch, the passive tap) and `test_canvas_run` (the covered player's volume wheel), offscreen. Not checked by a person: a real touchpad pinch and wheel.

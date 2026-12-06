@@ -5,6 +5,8 @@
 // the commands.
 
 #include <QClipboard>
+#include <QQmlComponent>
+#include <QPointingDevice>
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -1010,6 +1012,75 @@ private slots:
         app.model.endMove();
         scroll_checks::wheelAt(app.window, words, -120);
         QTRY_VERIFY(y() > 0);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // #929, #922: what a card shows takes the pointer only where the card is drawn on top, the same rule for the press, the wheel, the
+    // pinch and the hover. A stand-in for a viewer of the card (a pinch, a wheel handler, a tap) under another card gets none of it,
+    // and everything where nothing covers it.
+    void aCoveredCardShowsNothingThatTakesThePointer() {
+        WidgetApp app;
+        QVERIFY(app.open());
+        QQuickItem *card = canvas_test::item(app.window->contentItem(), "node-prompt");
+        QVERIFY(card);
+        QQmlComponent component(&app.engine);
+        component.setData(R"(import QtQuick
+import "qrc:/canvas" as C
+Item {
+    id: stand
+    required property var host
+    property int wheels: 0
+    property bool pinching: false
+    property int passiveTaps: 0
+    containmentMask: C.CardTopMask { item: stand; card: stand.host }
+    WheelHandler { acceptedDevices: PointerDevice.AllDevices; onWheel: ++stand.wheels }
+    PinchHandler { target: null; onActiveChanged: if (active) stand.pinching = true; onActiveScaleChanged: stand.pinching = true; onCentroidChanged: stand.pinching = true }
+    TapHandler { gesturePolicy: TapHandler.DragThreshold; onTapped: ++stand.passiveTaps }
+})", {});
+        std::unique_ptr<QObject> made(component.createWithInitialProperties({{"host", QVariant::fromValue(card)}}));
+        auto *stand = qobject_cast<QQuickItem *>(made.get());
+        QVERIFY2(stand, qPrintable(component.errorString()));
+        stand->setParentItem(card);
+        stand->setSize(card->size());
+
+        const QPoint words = scroll_checks::centerOf(card);
+        const QPointF slot = QPointF(words - app.screen(0, 0)) / app.zoom();
+        QVERIFY(app.model.nodeAt(slot.x(), slot.y()) == QStringLiteral("prompt"));
+        const QPointF local = card->mapFromScene(QPointF(words));
+        QVERIFY(stand->contains(local));
+        scroll_checks::wheelAt(app.window, words, -120);
+        QTRY_COMPARE(stand->property("wheels").toInt(), 1);
+
+        // Another card comes over the point: the stand-in is no longer met there, so it gets neither wheel nor pinch.
+        const QPointF by = slot - QPointF(app.in("all", "name") - app.screen(0, 0)) / app.zoom();
+        app.model.beginMove("all");
+        app.model.moveBy(by.x(), by.y());
+        app.model.endMove();
+        QTRY_COMPARE(app.model.nodeAt(slot.x(), slot.y()), QStringLiteral("all"));
+        QVERIFY(!stand->contains(local));
+        scroll_checks::wheelAt(app.window, words, -120);
+        QTest::qWait(30);
+        QCOMPARE(stand->property("wheels").toInt(), 1);
+        // Two fingers spreading apart on the point (a touch pinch: the same handler takes a touchpad's).
+        const std::unique_ptr<QPointingDevice> screen(QTest::createTouchDevice());
+        const auto pinch = [&] {
+            QTest::touchEvent(app.window, screen.get()).press(0, words - QPoint(10, 0)).press(1, words + QPoint(10, 0));
+            for (int i = 1; i <= 6; ++i)
+                QTest::touchEvent(app.window, screen.get()).move(0, words - QPoint(10 + 6 * i, 0)).move(1, words + QPoint(10 + 6 * i, 0));
+            QTest::touchEvent(app.window, screen.get()).release(0, words - QPoint(46, 0)).release(1, words + QPoint(46, 0));
+        };
+        pinch();
+        QVERIFY(!stand->property("pinching").toBool());
+        // A tap handler that only takes a passive grab at the press is no control of its own: the canvas takes the press over a card under it.
+        QVERIFY(!app.model.takesPointer(stand, QPointF(words)));
+
+        // Moved away again, it is met and takes the pointer as before.
+        app.model.beginMove("all");
+        app.model.moveBy(-600, 0);
+        app.model.endMove();
+        QTRY_VERIFY(stand->contains(local));
+        pinch();
+        QTRY_VERIFY(stand->property("pinching").toBool());
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

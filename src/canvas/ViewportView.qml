@@ -27,6 +27,9 @@ Item {
     property int wheelModifiers: Qt.NoModifier
     // Off on a card of the canvas: the canvas gives it the wheel (wheelBy), and only when its card is on top there.
     property bool ownWheel: true
+    // The card showing it (CanvasNode), none off the canvas: where another card lies over this one the pinch is not its own.
+    property var card: null
+    containmentMask: CardTopMask { item: root; card: root.card }
     property real cornerRadius: 0
     property color cornerColor: "transparent"
     // The photo over the view: shown or not (O), and how strongly.

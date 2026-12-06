@@ -1141,6 +1141,28 @@ private slots:
         r.app.key(Qt::Key_Up);
         QTRY_COMPARE(player->property("volume").toReal(), 1.0);
         QVERIFY(!player->property("muted").toBool());
+        // Another card over the mute button takes the wheel there: the volume it changes is not this player's (#929).
+        {
+            QQuickItem *mute = item(player, "mediaMute");
+            const QPoint at = mute->mapToScene(QPointF(mute->width() / 2, mute->height() / 2)).toPoint();
+            const QPointF world = QPointF(at - r.app.screen(0, 0)) / r.app.zoom();
+            QQuickItem *over = item(r.app.window->contentItem(), "node-save-song");
+            const QPointF by = world - over->mapToScene(QPointF(0, 0)).toPoint() / r.app.zoom() + QPointF(r.app.screen(0, 0)) / r.app.zoom()
+                               - QPointF(over->width() / 2, over->height() / 2);
+            r.app.model.beginMove("save-song");
+            r.app.model.moveBy(by.x(), by.y());
+            r.app.model.endMove();
+            QTRY_COMPARE(r.app.model.nodeAt(world.x(), world.y()), QStringLiteral("save-song"));
+            QWheelEvent wheel(QPointF(at), QPointF(r.app.window->mapToGlobal(at)), {}, QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(r.app.window, &wheel);
+            QTest::qWait(30);
+            QCOMPARE(player->property("volume").toReal(), 1.0);
+            r.app.model.undoStack()->undo();
+            QTRY_VERIFY(r.app.model.nodeAt(world.x(), world.y()) != QStringLiteral("save-song"));
+            QCoreApplication::sendEvent(r.app.window, &wheel);
+            QTRY_COMPARE(player->property("volume").toReal(), 0.95);
+        }
         QVERIFY(item(player, "mediaExpand")->isVisible());
         QQuickItem *songPlayer = item(item(r.app.window->contentItem(), "node-save-song"), "mediaPlayer");
         QVERIFY(songPlayer);

@@ -2172,6 +2172,19 @@ bool CanvasModel::cardUnderAt(qreal x, qreal y) const {
         > 1;
 }
 
+namespace {
+// A tap handler whose policy takes only a passive grab at the press (DragThreshold, ReleaseWithinBounds): the press goes on to
+// whatever lies under it, so it does not keep a press from a card under its own.
+bool passesPress(const QObject *handler) {
+    if (!handler->inherits("QQuickTapHandler"))
+        return false;
+    const QMetaObject *meta = handler->metaObject();
+    const QMetaProperty policy = meta->property(meta->indexOfProperty("gesturePolicy"));
+    const QString key = QString::fromLatin1(policy.enumerator().valueToKey(policy.read(handler).toInt()));
+    return key == QLatin1String("DragThreshold") || key == QLatin1String("ReleaseWithinBounds");
+}
+} // namespace
+
 bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
     if (!item || !item->isVisible() || !item->isEnabled())
         return false;
@@ -2182,7 +2195,8 @@ bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
         if (item->acceptedMouseButtons())
             return true;
         for (const QObject *child : item->children())
-            if (child->inherits("QQuickPointerHandler") && !child->inherits("QQuickHoverHandler") && child->property("enabled").toBool())
+            if (child->inherits("QQuickPointerHandler") && !child->inherits("QQuickHoverHandler") && child->property("enabled").toBool()
+                && !passesPress(child))
                 return true;
     } else if (!inside && item->clip()) {
         return false;
