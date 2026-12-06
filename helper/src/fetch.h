@@ -45,6 +45,7 @@
 
 #include "http_get.h"
 #include "json.hpp"
+#include "onnx_stage.h"
 #include "sha256.h"
 
 namespace fugue_helper {
@@ -424,7 +425,9 @@ public:
     // name the exports give it (<graph>.onnx.data, <graph>.onnx_data). Fugue offers a host fetch or upload only for these too (host_fetch.cpp).
     static bool fetchableName(const std::string &name) {
         const std::string lower = lowerCase(name);
-        for (const char *end : {".safetensors", ".gguf", ".sft", ".json", ".onnx", ".onnx.data", ".onnx_data"}) {
+        if (isOnnxFileName(name))
+            return true;
+        for (const char *end : {".safetensors", ".gguf", ".sft", ".json"}) {
             const size_t length = std::char_traits<char>::length(end);
             if (lower.size() > length && lower.compare(lower.size() - length, length, end) == 0)
                 return true;
@@ -801,6 +804,10 @@ private:
         std::error_code ec;
         for (fs::recursive_directory_iterator it(m_config.cache, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code e2;
+            if (it.depth() == 0 && it->path().filename() == ".staged") { // the helper's staged ONNX folders hold links to files counted elsewhere
+                it.disable_recursion_pending();
+                continue;
+            }
             if (it->is_regular_file(e2) && !it->is_symlink(e2))
                 total += it->file_size(e2);
         }
@@ -881,6 +888,8 @@ private:
         uint64_t size = 0;
         int64_t atime = 0;
         int64_t mtime = 0;
+        uint64_t links = 1; // st_nlink: a file also linked from a staged folder frees no bytes when removed
+        uint64_t freed() const { return links > 1 ? 0 : size; }
     };
     std::vector<Evictable> evictables(const fs::path &keep) {
         std::vector<Evictable> found;
@@ -894,7 +903,7 @@ private:
             if (::stat(path.c_str(), &st) != 0)
                 continue;
             found.push_back({name, path, entry.first, entry.second, static_cast<int64_t>(st.st_atim.tv_sec) * 1000000000 + st.st_atim.tv_nsec,
-                             static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec});
+                             static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec, static_cast<uint64_t>(st.st_nlink)});
         }
         return found;
     }
@@ -902,7 +911,7 @@ private:
     uint64_t evictableBytes(const fs::path &keep) {
         uint64_t total = 0;
         for (const Evictable &each : evictables(keep))
-            total += each.size;
+            total += each.freed();
         return total;
     }
 
@@ -976,7 +985,7 @@ private:
         // A size that cannot fit even with every removable file gone removes nothing: the cache is not emptied for a file that will not come.
         uint64_t gain = 0;
         for (const Evictable &each : candidates)
-            gain += each.size;
+            gain += each.freed();
         if (freeBytes() + gain < need)
             return false;
         std::sort(candidates.begin(), candidates.end(), [](const Evictable &a, const Evictable &b) { return a.atime < b.atime; });
@@ -992,7 +1001,7 @@ private:
                 going.push_back(&each);
             else
                 toRead.push_back(each);
-            projected += each.size;
+            projected += each.freed();
         }
         if (!toRead.empty() || projected < need)
             return false;

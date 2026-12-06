@@ -4,12 +4,18 @@
 // no model, no GPU.
 // Run: cmake --build build-helper-<backend> --target fugue-helper-reconstruct-test && ctest --test-dir build-helper-<backend> -R reconstruct
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
+#include "onnx_stage.h"
 #include "reconstruct.h"
 
 using namespace fugue_helper;
@@ -74,6 +80,44 @@ std::string vggtGraph(const std::string &extra = {}) {
 }
 
 } // namespace
+
+// A graph in one folder and its weights in another are put side by side in a folder of their own, once.
+void stageTest() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path base = fs::temp_directory_path() / ("fugue-stage-test-" + std::to_string(::getpid()));
+    fs::remove_all(base, ec);
+    fs::create_directories(base / "models", ec);
+    fs::create_directories(base / "cache" / "vggt", ec);
+    const auto write = [](const fs::path &file, const std::string &text) { std::ofstream(file, std::ios::binary) << text; };
+    write(base / "models" / "g.onnx", "graph");
+    write(base / "cache" / "vggt" / "g.onnx_data", "weights");
+    OnnxGraph graph;
+    graph.externalFiles = {"g.onnx_data"};
+    expect(weightsMissingBeside(base / "models" / "g.onnx", graph) == std::vector<std::string>{"g.onnx_data"}, "the weights are not beside the graph");
+    expect(weightsMissingBeside(base / "cache" / "vggt" / "g.onnx", graph).empty(), "beside it, none is missing");
+    std::string why;
+    const std::vector<std::pair<std::string, fs::path>> weights{{"g.onnx_data", base / "cache" / "vggt" / "g.onnx_data"}};
+    const std::string staged = stageOnnx(base / "cache" / ".staged", base / "models" / "g.onnx", weights, why);
+    expect(!staged.empty() && why.empty(), "a staged graph");
+    expect(weightsMissingBeside(staged, graph).empty(), "its weights are beside it");
+    expect(fs::file_size(fs::path(staged).parent_path() / "g.onnx_data", ec) == 7 && fs::file_size(staged, ec) == 5, "both are whole");
+    expect(!fs::is_symlink(fs::path(staged).parent_path() / "g.onnx_data", ec), "a link that stays in its folder, never a symlink out of it");
+    expect(stageOnnx(base / "cache" / ".staged", base / "models" / "g.onnx", weights, why) == staged, "the same files find their folder again");
+    write(base / "cache" / "vggt" / "g.onnx_data", "other weights");
+    const std::string again = stageOnnx(base / "cache" / ".staged", base / "models" / "g.onnx", weights, why);
+    expect(!again.empty() && again != staged, "a changed weights file gets a folder of its own");
+    // A folder not used for a while is removed with the next staging.
+    fs::last_write_time(fs::path(staged).parent_path(), fs::file_time_type::clock::now() - std::chrono::hours(24 * 30), ec);
+    stageOnnx(base / "cache" / ".staged", base / "models" / "g.onnx", weights, why);
+    expect(!fs::exists(staged, ec), "a folder unused for a week is removed");
+    // A weights file that cannot be read: the reason is kept in the message.
+    std::string failWhy;
+    fs::remove(base / "cache" / "vggt" / "g.onnx_data", ec);
+    expect(stageOnnx(base / "cache" / ".staged2", base / "models" / "g.onnx", weights, failWhy).empty() && failWhy.find("No such file") != std::string::npos,
+           "a failed placing keeps its cause");
+    fs::remove_all(base, ec);
+}
 
 int main() {
     // ---- Pillow's bicubic resize (Image.resize(size, BICUBIC) on this 7 x 5 picture, Pillow 13.0.0) ----
@@ -213,6 +257,13 @@ int main() {
     expect(!safeExternalLocation("/etc/passwd") && !safeExternalLocation("../x") && !safeExternalLocation("a/../../x") &&
                !safeExternalLocation("") && !safeExternalLocation("a//b"),
            "an absolute path or one that climbs out is refused");
+
+    // ---- the file names and a graph's weights in one folder ----
+    expect(isOnnxFileName("a/M.ONNX") && isOnnxFileName("w.Onnx.Data") && isOnnxFileName("w.onnx_DATA") && isOnnxFileName("v.onnx_data"),
+           "an ONNX name in any letter case");
+    expect(!isOnnxFileName("m.safetensors") && !isOnnxFileName(".onnx") && !isOnnxFileName("m.onnx.bak"), "another name or a bare extension is not");
+    expect(isOnnxGraphName("x/M.ONNX") && !isOnnxGraphName("m.onnx_data"), "a graph is .onnx only");
+    stageTest();
 
     expect(reconstructImageError(832, 480).empty() && reconstructImageError(1, 1).empty(), "any picture up to the limit");
     expect(!reconstructImageError(16385, 10).empty() && !reconstructImageError(0, 5).empty(), "an empty or too large picture is refused");

@@ -211,7 +211,7 @@ add_test(NAME job-refs COMMAND fugue-helper-job-refs-test)
 
 # image.reconstruct's pure parts (src/reconstruct.h): the preprocessing against Pillow's bytes, the camera, the points, the PLY and the
 # .onnx check. No ONNX Runtime, no model: not built by default.
-add_executable(fugue-helper-reconstruct-test EXCLUDE_FROM_ALL test/reconstruct_test.cpp src/reconstruct.h)
+add_executable(fugue-helper-reconstruct-test EXCLUDE_FROM_ALL test/reconstruct_test.cpp src/reconstruct.h src/onnx_stage.h)
 target_include_directories(fugue-helper-reconstruct-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-reconstruct-test PRIVATE src)
 target_compile_options(fugue-helper-reconstruct-test PRIVATE -Wall -Wextra)

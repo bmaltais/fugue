@@ -156,6 +156,7 @@
 #include "job_refs.h"
 #include "model_pick.h"
 #include "model_upload.h"
+#include "onnx_stage.h"
 #include "peak_memory.h"
 #include "restore.h"
 #include "runpod_idle.h"
@@ -2002,7 +2003,66 @@ public:
         const std::string path = resolveFile(key, handle, cancelled);
         if (m_resolvedHook)
             m_resolvedHook(path);
-        return path;
+        return withWeights(path);
+    }
+
+    // Where graphs with weights elsewhere are staged (a folder under the fetch cache); empty: not staged, the job fails on the missing weights.
+    void setStageRoot(fs::path root) { m_stageRoot = std::move(root); }
+
+    // An ONNX graph is read with its weights from its own folder. When a weights file it names is not beside it (the graph is in one root,
+    // the weights fetched into the cache, or the reverse), the folder of a staged copy with both beside each other; else `path` itself, which
+    // the job then refuses by name if the weights are nowhere. The weights are found by the file name the graph gives, in the roots' order.
+    std::string withWeights(const std::string &path) {
+        if (m_stageRoot.empty() || !fugue_helper::isOnnxGraphName(path))
+            return path;
+        std::error_code ec;
+        fugue_helper::OnnxGraph graph;
+        {
+            std::ifstream in(path, std::ios::binary);
+            graph = fugue_helper::readOnnxGraph(in, fs::file_size(path, ec));
+        }
+        if (fugue_helper::weightsMissingBeside(path, graph).empty())
+            return path;
+        std::vector<std::pair<std::string, fs::path>> weights;
+        // Found in the files scanned; once more after a fresh scan (weights fetched just before the job), as resolveFile's second pass does.
+        for (int pass = 0; pass < 2; ++pass) {
+            weights.clear();
+            bool all = true;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (pass == 1)
+                    scan();
+                for (const std::string &location : graph.externalFiles) {
+                    if (!fugue_helper::safeExternalLocation(location))
+                        return path; // refused by the job
+                    const fs::path beside = fs::path(path).parent_path() / location;
+                    if (fs::is_regular_file(beside, ec)) {
+                        weights.emplace_back(location, beside);
+                        continue;
+                    }
+                    const std::string base = fs::path(location).filename().string();
+                    const auto found = std::find_if(m_files.begin(), m_files.end(), [&](const Entry &e) { return e.path.filename() == base && inside(e.path); });
+                    if (found == m_files.end()) {
+                        all = false;
+                        break;
+                    }
+                    weights.emplace_back(location, found->path);
+                }
+            }
+            if (all)
+                break;
+            if (pass == 1)
+                return path;
+        }
+        std::string why;
+        std::string staged;
+        {
+            std::lock_guard<std::mutex> lock(m_stageMutex); // request threads and the job worker: one staging at a time
+            staged = fugue_helper::stageOnnx(m_stageRoot, path, weights, why);
+        }
+        if (staged.empty())
+            fail("helper_failed", why);
+        return staged;
     }
 
     std::string resolveFile(const std::string &key, const json &handle, const std::function<bool()> &cancelled) {
@@ -2147,12 +2207,9 @@ private:
 
     static bool hasModelExtension(const std::string &rel) {
         static const char *const known[] = {".safetensors", ".gguf", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".sft", ".pkl"}; // ModelLibrary::defaultModelExtensions
-        // ONNX models and their external weights, which Fugue's types for them declare (pack.json).
-        for (const char *onnx : {".onnx", ".onnx.data", ".onnx_data"}) {
-            const size_t length = std::char_traits<char>::length(onnx);
-            if (rel.size() > length && rel.compare(rel.size() - length, length, onnx) == 0)
-                return true;
-        }
+        // ONNX models and their external weights, which Fugue's types for them declare (pack.json); any letter case, as fetchableName reads them.
+        if (fugue_helper::isOnnxFileName(rel))
+            return true;
         const std::string ext = fs::path(rel).extension().string();
         if (ext == ".json" && rel.compare(0, 11, "tokenizers/") == 0)
             return true; // a tokenizer's file (MOSS Image) is a model of its own type
@@ -2409,6 +2466,8 @@ private:
     std::vector<Entry> m_files;
     std::mutex m_mutex;
     fs::path m_hashFile;
+    fs::path m_stageRoot;
+    std::mutex m_stageMutex;
     std::map<std::string, Hash> m_hashes;
     std::mutex m_hashMutex;
     struct Family {
@@ -3856,6 +3915,8 @@ int serveHttp(int argc, char **argv) {
     else if (const char *home = std::getenv("HOME"); home && *home)
         state = fs::path(home) / ".local" / "state";
     Models index(roots, state.empty() ? fs::path() : state / "fugue" / "model-hashes.json");
+    if (!cache.empty())
+        index.setStageRoot(fs::path(cache) / ".staged"); // an ONNX graph and its weights from two folders are put together there
     Server server(&index, base);
     fugue_helper::FetchConfig fetchConfig;
     if (!cache.empty()) {

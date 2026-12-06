@@ -3290,7 +3290,7 @@ it as a module folder and run it with no code of its own in Fugue.
   and what a person reads before deciding: `title`, `description`, `scale`, `architecture`,
   `license` (an SPDX id), `license_url`, `commercial` (false when the license forbids it),
   `attribution`, `author` and the `source` page, and optionally `companion`: the id of another entry whose file this one
-  reads from beside it and a person never picks (VGGT's ONNX weights, `.onnx_data`, beside its graph). Get ready lists a
+  reads from beside it and a person never picks (VGGT's ONNX weights, `.onnx_data`, beside its graph). On a host whose graph and weights ended up in different folders (the graph in a `--models` root, the weights fetched into the cache), the helper stages both in one folder under its cache before the job (helper README, "An ONNX graph and its weights"; #954), so readiness's "ready" holds. Get ready lists a
   workflow model's companion with it (from the catalog alone, by the model's hash), and the picker downloads it with the
   model into the model's folder unless it is on disk. A curated version may name its `companion` too (the plain id of an entry, 2026-12-03: Ming-Image's Q8_0 names `ming-ling-tokenizer`), so Get ready lists the tokenizer with a model that is not on disk yet. An entry with no https URL, no 64-digit sha256,
   no size, a file name that is not a plain relative path, or a repeated id is left out and
