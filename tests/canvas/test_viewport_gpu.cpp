@@ -69,7 +69,7 @@ double redCentre(const QImage &image) {
 // The processor render of the item's frame at its size, as an image.
 QImage rendered(const SplatSpec &spec, const view3d::Camera &camera, int width, int height) {
     std::string error;
-    const splats::Cloud cloud = splats::upright(splats::read(spec.file.toStdString(), &error), spec.yaw, spec.pitch, spec.source.pivot);
+    const splats::Cloud cloud = splats::upright(splats::read(spec.file.toStdString(), &error), spec.yaw, spec.source.pivot);
     const splats::Frame frame = splats::render(cloud, spec.source, camera, width, height);
     if (!frame.error.empty())
         qFatal("%s", frame.error.c_str());
@@ -182,7 +182,7 @@ private slots:
         const QString path = dir.filePath("splat.ply");
         std::string error;
         QVERIFY(splats::write(path.toStdString(), splat_scene::make(1500), &error));
-        const QVariantMap map{{"file", path}, {"yaw", 150.0}, {"pitch", 20.0}, {"distance", 4.0}, {"width", 480}, {"height", 360},
+        const QVariantMap map{{"file", path}, {"yaw", 150.0}, {"distance", 4.0}, {"width", 480}, {"height", 360},
                               {"fx", 520.0}, {"cx", 260.0}, {"cy", 170.0}};
         view3d::Camera mixed;
         mixed.azimuth = 40;
@@ -205,14 +205,14 @@ private slots:
         const double fx = 512 / std::tan(photo.value("fov_deg").toDouble() * 3.14159265358979323846 / 360);
         const QVariantMap trial{{"file", real + "/splat.ply"},
                                 {"yaw", photo.value("yaw_deg").toDouble()},
-                                {"pitch", photo.value("pitch_deg").toDouble()},
                                 {"distance", photo.value("distance").toDouble()},
                                 {"width", 1024},
                                 {"height", 1024},
                                 {"fx", fx},
                                 {"cx", 511.5 + photo.value("shift_px_at_1024").toArray().at(0).toDouble()},
                                 {"cy", 511.5 + photo.value("shift_px_at_1024").toArray().at(1).toDouble()}};
-        const view3d::Camera first; // the photo's
+        view3d::Camera first;
+        first.elevation = photo.value("pitch_deg").toDouble();
         view3d::Camera turned = first;
         turned.azimuth = 35;
         view3d::Camera close = turned;
