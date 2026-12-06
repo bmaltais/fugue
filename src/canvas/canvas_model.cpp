@@ -2172,6 +2172,14 @@ bool CanvasModel::cardUnderAt(qreal x, qreal y) const {
         > 1;
 }
 
+bool CanvasModel::drawnAbove(const QString &a, const QString &b) const {
+    const int ra = rowOf(a), rb = rowOf(b);
+    if (ra < 0 || rb < 0)
+        return false;
+    const int upper = m_stack.value(a, 0), lower = m_stack.value(b, 0);
+    return upper > lower || (upper == lower && ra > rb);
+}
+
 bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
     if (!item || !item->isVisible() || !item->isEnabled())
         return false;

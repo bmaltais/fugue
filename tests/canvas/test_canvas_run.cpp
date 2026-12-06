@@ -14,6 +14,7 @@
 #include <QTemporaryDir>
 #include <QImage>
 #include <QJsonDocument>
+#include <QQmlComponent>
 #include <QTimer>
 #include <QUndoStack>
 #include <QtTest>
@@ -979,6 +980,48 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
+    // The chip hangs below its card, over whatever lies there: under a card drawn on top of it it takes nothing (no tap, no tip, no
+    // child), over a card drawn below it it still does (#922).
+    void anErrorChipIsMetOnlyWhereNoCardLiesOverIt() {
+        RunApp r(kGraph, false, fugue::Description{});
+        QVERIFY(r.app.open());
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(r.state("gen"), QString("error"));
+        QQuickItem *card = item(r.app.window->contentItem(), "node-gen");
+        QQuickItem *chip = nullptr;
+        QTRY_VERIFY((chip = item(card, "errorChip")) && chip->isVisible());
+        QVERIFY(chip->clip()); // so its mask reaches its children
+        const QPointF inChip(chip->width() / 2, chip->height() / 2);
+        const QPoint at = chip->mapToScene(inChip).toPoint();
+        const QPointF world = QPointF(at - r.app.screen(0, 0)) / r.app.zoom();
+        QVERIFY(chip->contains(inChip));
+        QQuickItem *list = nullptr;
+        const auto listShown = [&] { return (list = item(r.app.window->contentItem(), "runErrors")) && list->isVisible(); };
+
+        const auto bring = [&](const QString &id) { // the card `id` over the chip's centre, on top
+            QQuickItem *other = item(r.app.window->contentItem(), "node-" + id.toUtf8());
+            const QPointF now = QPointF(other->mapToScene(QPointF(other->width() / 2, other->height() / 2)) - QPointF(r.app.screen(0, 0))) / r.app.zoom();
+            r.app.model.beginMove(id);
+            r.app.model.moveBy(world.x() - now.x(), world.y() - now.y());
+            r.app.model.endMove();
+            QTRY_COMPARE(r.app.model.nodeAt(world.x(), world.y()), id);
+        };
+        bring("words");
+        QVERIFY(!chip->contains(inChip));
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, at);
+        QTest::qWait(30);
+        QVERIFY(!listShown());
+        // The chip's card brought to the front again: the chip is live over the other one.
+        QVERIFY(!r.app.model.drawnAbove("gen", "words"));
+        r.app.model.select({"gen"});
+        QTRY_VERIFY(r.app.model.drawnAbove("gen", "words"));
+        QCOMPARE(r.app.model.nodeAt(world.x(), world.y()), QStringLiteral("words")); // the chip is outside its card: this one is under it
+        QTRY_VERIFY(chip->contains(inChip));
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(listShown());
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // The run's state of `node` in run `run` of this window, from its run folder.
     static QJsonObject ranNode(const RunApp &r, const QString &run, const QString &node, QString *status = nullptr) {
         const fugue::Result<fugue::RunFolder> folder = fugue::RunFolder::open(r.app.dir.path() + "/runs", run);
@@ -1141,6 +1184,36 @@ private slots:
         r.app.key(Qt::Key_Up);
         QTRY_COMPARE(player->property("volume").toReal(), 1.0);
         QVERIFY(!player->property("muted").toBool());
+        // Another card over the mute button takes the wheel there: the volume it changes is not this player's (#929).
+        {
+            QQuickItem *mute = item(player, "mediaMute");
+            const QPoint at = mute->mapToScene(QPointF(mute->width() / 2, mute->height() / 2)).toPoint();
+            const QPointF world = QPointF(at - r.app.screen(0, 0)) / r.app.zoom();
+            QQuickItem *over = item(r.app.window->contentItem(), "node-save-song");
+            const QPointF by = world - over->mapToScene(QPointF(0, 0)).toPoint() / r.app.zoom() + QPointF(r.app.screen(0, 0)) / r.app.zoom()
+                               - QPointF(over->width() / 2, over->height() / 2);
+            r.app.model.beginMove("save-song");
+            r.app.model.moveBy(by.x(), by.y());
+            r.app.model.endMove();
+            QTRY_COMPARE(r.app.model.nodeAt(world.x(), world.y()), QStringLiteral("save-song"));
+            QWheelEvent wheel(QPointF(at), QPointF(r.app.window->mapToGlobal(at)), {}, QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(r.app.window, &wheel);
+            QTest::qWait(30);
+            QCOMPARE(player->property("volume").toReal(), 1.0);
+            r.app.model.undoStack()->undo();
+            QTRY_VERIFY(r.app.model.nodeAt(world.x(), world.y()) != QStringLiteral("save-song"));
+            QCoreApplication::sendEvent(r.app.window, &wheel);
+            QTRY_COMPARE(player->property("volume").toReal(), 0.95);
+        }
+        // Over the card's title the player takes nothing (a mask replaces an item's own bounds): a press there is the canvas's, so it
+        // never reaches a widget of a card under it. The mute button does take it.
+        {
+            const auto sceneOf = [&](QQuickItem *it, QPointF in) { return it->mapToScene(in); };
+            QVERIFY(!r.app.model.takesPointer(card, sceneOf(card, QPointF(card->width() / 2, 4))));
+            QQuickItem *mute = item(player, "mediaMute");
+            QVERIFY(r.app.model.takesPointer(card, sceneOf(mute, QPointF(mute->width() / 2, mute->height() / 2))));
+        }
         QVERIFY(item(player, "mediaExpand")->isVisible());
         QQuickItem *songPlayer = item(item(r.app.window->contentItem(), "node-save-song"), "mediaPlayer");
         QVERIFY(songPlayer);
@@ -3735,6 +3808,22 @@ echo '{"outputs": {"text": "painted"}}'
         event("node.done", "view", {{"points", QJsonObject{{"data", "fugue/points"}, {"path", files.filePath("points.ply")}}}});
         QVERIFY(viewing());
 
+        // The real ViewportView on a real card takes the pointer only in its own area: over the card's title a wheel or press is the
+        // canvas's (its mask once replaced the bounds, so the whole card counted).
+        QQuickItem *card = item(r.app.window->contentItem(), "node-view");
+        QQuickItem *viewport = nullptr;
+        QVERIFY(card);
+        QQmlComponent component(&r.app.engine, QUrl("qrc:/canvas/ViewportView.qml"));
+        std::unique_ptr<QObject> made(component.createWithInitialProperties({{"card", QVariant::fromValue(card)}, {"look", QVariant::fromValue(r.app.theme.look())}}));
+        viewport = qobject_cast<QQuickItem *>(made.get());
+        QVERIFY2(viewport, qPrintable(component.errorString()));
+        viewport->setParentItem(card);
+        viewport->setPosition(QPointF(6, 60));
+        viewport->setSize(QSizeF(100, 60));
+        QVERIFY(viewport->contains(QPointF(5, 5)));
+        QVERIFY(!viewport->contains(viewport->mapFromScene(card->mapToScene(QPointF(card->width() / 2, 4)))));
+        QVERIFY(!r.app.model.takesPointer(card, card->mapToScene(QPointF(card->width() / 2, 4))));
+        QVERIFY(!r.app.model.wheelTargetAt(card, card->mapToScene(QPointF(card->width() / 2, 4))));
         // (a) The camera is not the photo.
         QVERIFY(r.app.model.setViewCamera("view", {{"azimuth", 25.0}}));
         QVERIFY(viewing());

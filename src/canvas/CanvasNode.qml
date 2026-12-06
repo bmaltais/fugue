@@ -79,6 +79,8 @@ Item {
     // (no port marks either). Bound to the tier, never to the zoom.
     property int tier: 0
     property bool hovered: false
+    // The pointer is on this card, the one drawn on top there (hovered is also lit for a list item's source): its hover help.
+    property bool pointed: false
     // The hover help of a port row: its label (a list input's with its count, "References (2)") as the first line, then its
     // description. Plain text: the tooltip is PlainText, since a name may come from a pack.
     function portTip(port) {
@@ -448,7 +450,7 @@ Item {
                     readonly property bool under: node.hoverKey === "o:" + modelData.name
                     readonly property bool sharesRow: modelData.sharesRow === true
                     // On a shared row the pointer is over this output only in the right half.
-                    readonly property bool overMe: outputHover.hovered && (!sharesRow || outputHover.point.position.x >= width / 2)
+                    readonly property bool overMe: node.pointed && outputHover.hovered && (!sharesRow || outputHover.point.position.x >= width / 2)
                     y: modelData.rowTop
                     width: node.width
                     height: modelData.rowHeight
@@ -529,7 +531,7 @@ Item {
                     readonly property bool under: node.hoverKey === "i:" + modelData.name
                     readonly property bool sharesRow: modelData.sharesRow === true
                     // With item rows the port has no row of its own: each item row has its tooltip.
-                    readonly property bool overMe: inputHover.hovered && (!sharesRow || inputHover.point.position.x < width / 2)
+                    readonly property bool overMe: node.pointed && inputHover.hovered && (!sharesRow || inputHover.point.position.x < width / 2)
                     // A value input's row has its widget (widgets/InputWidget.qml, #48) across it, the
                     // label drawn over the widget's well; a linked one shows where its value comes from.
                     readonly property bool hasWidget: modelData.widget
@@ -659,7 +661,7 @@ Item {
                                     width: node.width
                                     height: node.canvasModel.rowHeight
                                     HoverHandler { id: itemHover }
-                                    ToolTip.visible: itemHover.hovered && !face.dragging && itemRow.entry.source !== ""
+                                    ToolTip.visible: node.pointed && itemHover.hovered && !face.dragging && itemRow.entry.source !== ""
                                     ToolTip.delay: node.look.tooltipDelay
                                     ToolTip.text: itemRow.entry.tip + "\n" + itemRow.entry.label + " ← " + itemRow.entry.source
                                                   + "\n" + qsTr("Drag the grip, or Alt+Up and Alt+Down, to change the order.")
@@ -870,6 +872,7 @@ Item {
                     id: viewportComponent
                     ViewportNodeView {
                         objectName: "viewport"
+                        card: node
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
                         look: node.look
@@ -991,6 +994,7 @@ Item {
                     id: mediaComponent
                     MediaView {
                         objectName: "mediaPlayer"
+                        card: node
                         look: node.look
                         kind: node.media.type
                         label: node.media.file || node.media.label || ""
@@ -1133,7 +1137,7 @@ Item {
                     width: node.width
                     height: face.footerBand
                     HoverHandler { id: footerHover }
-                    ToolTip.visible: footerHover.hovered && !face.dragging && face.full && node.footerTip !== ""
+                    ToolTip.visible: node.pointed && footerHover.hovered && !face.dragging && face.full && node.footerTip !== ""
                     ToolTip.delay: node.look.tooltipDelay
                     ToolTip.text: node.footerTip
                     // The words take the band's last 3.5u; over them a hairline: Flat across the box inside its edge, Compact the card's
@@ -1645,12 +1649,16 @@ Item {
                         height: (errorChip.expanded ? errorFull.height : errorText.height) + (errorMore.visible ? errorMore.height + face.u : 0) + 3 * face.u + (installPackChip.visible ? installPackChip.height + face.u : 0)
                         radius: node.look.smallCorner
                         color: node.look.errorChip
+                        // Hangs below the card: met where it is the card on top or nothing is there, so neither its tip nor its tap reaches through another card.
+                        containmentMask: CardTopMask { item: errorChip; card: node; overEmpty: true }
+                        clip: true // so the mask also reaches its children (the full text, More, the install button)
                         // The full text (a missing pack's words are short; the technical text is here).
                         HoverHandler { id: errorHover }
                         ToolTip.visible: errorHover.hovered && node.error !== ""
                         ToolTip.delay: node.look.tooltipDelay
                         ToolTip.text: node.errorDetail !== "" ? node.errorDetail : node.error
-                        TapHandler { gesturePolicy: TapHandler.DragThreshold; onTapped: node.canvasView.showNodeError(node.nodeId) }
+                        // WithinBounds: a press the chip takes goes no further, not on to a card under it (DragThreshold lets it through).
+                        TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: node.canvasView.showNodeError(node.nodeId) }
                         Rectangle {
                             width: 2
                             height: parent.height

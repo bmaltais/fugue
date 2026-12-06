@@ -140,6 +140,16 @@ FocusScope {
         }
         return null
     }
+    // Whether the card `nodeId` is the one drawn on top at `point` of `item` (CardTopMask): what a card shows takes the pointer
+    // only there. The one rule behind the press (covers), the wheel (cardWheel) and the pinch, the volume wheel and the hover
+    // help of a card.
+    // `orEmpty`: no card at the point, or one drawn under this card, is fine too (the error chip hangs below its card).
+    function isTopAt(nodeId, item, point, orEmpty) {
+        const at = canvas.mapFromItem(item, point.x, point.y)
+        const w = toWorld(at.x, at.y)
+        const top = model.nodeAt(w.x, w.y)
+        return top === nodeId || (orEmpty === true && (top === "" || model.drawnAbove(nodeId, top)))
+    }
     // The wheel of what a card shows (a scrolling text, a 3D view, a picture viewer) goes only to the card on top at the point.
     // A text takes the plain wheel while its card is selected (as a 3D view's, #437); a viewer says itself which wheel is its
     // own. Returns whether it was taken; if not, the wheel goes on as if that thing were not there.
@@ -1630,6 +1640,7 @@ FocusScope {
                 detailArea: canvas.detailArea
                 tier: canvas.tier
                 hovered: canvas.hoveredNode === nodeId || canvas.hoverItem.fromNode === nodeId
+                pointed: canvas.hoveredNode === nodeId
                 hoverKey: canvas.hoverPort.node === nodeId ? (canvas.hoverPort.output ? "o:" : "i:") + canvas.hoverPort.port : ""
                 activeCorner: canvas.gesture === "resize" ? (canvas.pressedNode === nodeId ? canvas.resizeCorner : "")
                             : canvas.hoverCorner.node === nodeId ? canvas.hoverCorner.corner : ""
@@ -2082,6 +2093,7 @@ FocusScope {
                         detailArea: Qt.rect(-1e7, -1e7, 2e7, 2e7)
                         tier: 0
                         hovered: canvas.hoveredNode === nodeId
+                        pointed: canvas.hoveredNode === nodeId
                         hoverKey: canvas.hoverPort.node === nodeId
                                   ? (canvas.hoverPort.output ? "o:" : "i:") + canvas.hoverPort.port : ""
                         activeCorner: ""
