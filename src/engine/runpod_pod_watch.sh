@@ -1,16 +1,17 @@
 #!/bin/sh
 # Pod-side watchdog (runpod-ssh design 4). Ends the pod when no Fugue ssh session has been alive for --idle-s, or at --deadline (unix time, 0 = none),
-# using the pod's own key from PID 1's environment. Usage: runpod_pod_watch.sh --idle-s N [--deadline T] [--period MS]
+# using the pod's own key from PID 1's environment. --grace-s G: the idle clock starts G seconds from now (a start is still installing the helper
+# and has no session yet); the grace ends as soon as one live session has been seen. Usage: runpod_pod_watch.sh --idle-s N [--deadline T] [--grace-s G] [--period MS]
 # Env (test seams): FUGUE_POD_WATCH_API (loopback http only), FUGUE_POD_WATCH_ENVIRON (default /proc/1/environ), FUGUE_POD_WATCH_STATUS.
-idle=900 deadline=0 period=30000
+idle=900 deadline=0 period=30000 grace=0
 while [ $# -gt 0 ]; do
   case $1 in
-  --idle-s) idle=$2 ;; --deadline) deadline=$2 ;; --period) period=$2 ;;
+  --idle-s) idle=$2 ;; --deadline) deadline=$2 ;; --period) period=$2 ;; --grace-s) grace=$2 ;;
   *) echo "watch: unknown option $1" >&2; exit 2 ;;
   esac
   shift 2 || { echo "watch: missing value" >&2; exit 2; }
 done
-for n in "$idle" "$deadline" "$period"; do case $n in '' | *[!0-9]*) echo "watch: numbers only" >&2; exit 2 ;; esac; done
+for n in "$idle" "$deadline" "$period" "$grace"; do case $n in '' | *[!0-9]*) echo "watch: numbers only" >&2; exit 2 ;; esac; done
 status=${FUGUE_POD_WATCH_STATUS:-/root/.fugue-pod/watch.status}
 say() { mkdir -p "${status%/*}" 2>/dev/null; printf 'watch=%s %s at=%s\n' "$1" "$2" "$(date +%s)" >"$status" 2>/dev/null; echo "fugue-pod-watch: $1 $2" >&2; }
 snooze() { sleep "$(($1 / 1000)).$(printf %03d $(($1 % 1000)))"; }
@@ -28,7 +29,7 @@ key=$(printf '%s\n' "$vars" | sed -n 's/^RUNPOD_API_KEY=//p' | head -n 1)
 pod=$(printf '%s\n' "$vars" | sed -n 's/^RUNPOD_POD_ID=//p' | head -n 1)
 case $pod in '' | *[!A-Za-z0-9_-]*) key= ;; esac
 if [ -z "$key" ]; then say nokey "environ=$environ"; exit 3; fi
-say ok "idle_s=$idle deadline=$deadline"
+say ok "idle_s=$idle deadline=$deadline grace_s=$grace"
 
 # Same rule as the session script's sweep (ssh_session.cpp): a pid file naming a process that exists and is not a zombie.
 alive() {
@@ -65,10 +66,14 @@ finish() {
   done
 }
 
-last=$(date +%s)
+# The idle clock reads `last`: it starts at now+grace, and a live session sets it to now. So the grace ends the first time a session is seen, and
+# only --idle-s counts after that. A `ready` file in the status folder ends the grace the same way.
+last=$(($(date +%s) + grace)) readyseen=
 while :; do
   now=$(date +%s)
   if alive; then last=$now; fi
+  # Fugue's `ready` marker (touched once the helper install is verified) also ends the grace, and starts the idle clock from now, once.
+  if [ -z "$readyseen" ] && [ -e "${status%/*}/ready" ]; then readyseen=1; [ "$last" -le "$now" ] || last=$now; fi
   if [ "$deadline" -gt 0 ] && [ "$now" -ge "$deadline" ]; then finish budget; fi
   if [ $((now - last)) -ge "$idle" ]; then finish idle; fi
   snooze "$period"

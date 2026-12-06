@@ -175,7 +175,9 @@ struct Fixture {
         ProviderInstance instance;
         instance.name = name;
         instance.type = type;
-        instance.address = type == QLatin1String("ssh") ? QStringLiteral("ssh://%1.example").arg(name) : QStringLiteral("http://%1.example:8787").arg(name);
+        instance.address = type == QLatin1String("ssh")      ? QStringLiteral("ssh://%1.example").arg(name)
+                           : type == QLatin1String("runpod") ? QStringLiteral("ssh://root@%1.example:22").arg(name) // a ready pod is an ssh host
+                                                             : QStringLiteral("http://%1.example:8787").arg(name);
         hosts.append(instance);
         if (!files.isEmpty())
             cache.record(instance, QJsonObject{{"models", files}, {"hashing", 0}});

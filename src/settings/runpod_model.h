@@ -36,6 +36,7 @@ class RunPodModel : public QObject {
     Q_PROPERTY(QString startState READ startState NOTIFY questionChanged)       // "", "loading", "ready", "failed"
     Q_PROPERTY(QString questionFor READ questionFor NOTIFY questionChanged)     // the instance the open question is for ("" none)
     Q_PROPERTY(bool podRunning READ podRunning NOTIFY upChanged)           // any RunPod instance has a pod up: the window's quit asks first
+    Q_PROPERTY(bool podStarting READ podStarting NOTIFY upChanged)         // a start is under way or a pod has not finished starting: it cannot be left running by quitting
     Q_PROPERTY(bool stopping READ stopping NOTIFY stoppingChanged)
     Q_PROPERTY(QString stopError READ stopError NOTIFY stoppingChanged)
     Q_PROPERTY(QString podRunningText READ podRunningText NOTIFY upChanged) // "A RunPod pod is running ($0.69/h, $0.14 so far)"
@@ -58,6 +59,9 @@ public:
     explicit RunPodModel(std::function<QList<ProviderInstance>()> instances, QObject *parent = nullptr);
     void setHttp(RunPodHttp *http) { m_http = http; }
     void setOptions(const RunPod::Options &options) { m_options = options; }
+    // How to tell that a run is going or waiting: a ready pod whose helper is another build is updated only while it is false (spec 8.12).
+    // Asked again here and at every refresh(); a pod is looked at once per process.
+    void setBusy(std::function<bool()> busy);
 
     int tick() const { return m_tick; }
     QVariantList gpus() const { return m_gpus; }
@@ -67,6 +71,7 @@ public:
     QString startState() const { return m_questionState; }
     QString questionFor() const { return m_questionFor; }
     bool podRunning() const;
+    bool podStarting() const;
     bool stopping() const { return m_stopping; }
     bool keyChecking() const { return m_keyChecking; }
     QString stopError() const { return m_stopError; }
@@ -177,6 +182,7 @@ private:
     bool m_keyChecking = false;
     quint64 m_keyAsk = 0;
     RunPod::Options m_options;
+    std::function<bool()> m_runsBusy;
     std::map<QString, std::unique_ptr<RunPod>> m_pods;
     QTimer m_timer;
     int m_tick = 0;

@@ -111,7 +111,7 @@ refuses the run, and the message names the flag.
 
 ## RunPod
 
-RunPod needs no terminal: the key, the GPU, Start and Stop are all in Settings > Providers. RunPod rents GPUs by the second. Fugue starts one pod that runs its helper image, uses it as long as you want, and
+RunPod needs no terminal: the key, the GPU, Start and Stop are all in Settings > Providers. RunPod rents GPUs by the second. Fugue starts one pod from RunPod's base image, installs its own helper on it over ssh (OpenSSH must be on this computer), uses it as long as you want, and
 ends it. Fugue uses RunPod's v2 API only. You can add **RunPod** more than once (for example a cheap
 GPU and a big one); each entry has its own name, pod and settings, and all share the one API key. Two entries
 cannot use the same network volume.
@@ -132,14 +132,14 @@ cannot use the same network volume.
    a pod runs. Without one, each new pod downloads its models again. **Make a volume** takes a size, in the data
    center chosen above (not Any), and asks with the monthly price before it creates it. A volume fixes the data center.
 6. **Budget per session (USD)** (default 2; 0 is no limit) ends the pod when it has cost that much. **Stop when
-   idle (minutes)** (default 10) ends it after that long with no job, while Fugue is open.
+   idle (minutes)** (default 10) ends it after that long with no job. With Fugue closed, the pod ends itself that long after the last connection.
 7. **Advanced** holds the cloud (**Secure**, the default and needed for volumes, or **Community**: third-party
-   hosts, cheaper, no uptime guarantee), the image, the container disk (default 40 GB, lost when the pod ends) and
+   hosts, cheaper, no uptime guarantee), the base image (any image that starts sshd from `PUBLIC_KEY`, with CUDA 12.9 or newer), the container disk (default 40 GB, lost when the pod ends) and
    the name.
 8. Press **Start**. The question lists each GPU it may rent, in order, with its price per hour, and the budget. It
-   opens on **Cancel**; press **Start** to go on.
+   opens on **Cancel**; press **Start** to go on. Without a network volume it also says that the pod downloads Fugue's helper (about 630 MB) at every start.
 9. **Log** shows what Fugue and RunPod say while the pod boots. RunPod says nothing while it pulls the image, which
-   can take minutes. When the pod is ready the row shows its GPU, its price per hour and its cost so far.
+   can take minutes; then Fugue installs its helper on the pod. When the pod is ready the row shows its GPU, its price per hour and its cost so far.
 10. In your workflow, choose **RunPod** as the **Default for AI nodes** (or for one node) and press **Run**. Say yes
     to the privacy question, then **Download and run** for the models the pod lacks.
 
@@ -152,9 +152,10 @@ A run never starts a pod: a run placed on RunPod with no pod up stops with "Star
 - **Stop** ends the pod and its billing. The network volume, and the models on it, are kept. A stopped pod is
   ended, not paused: the next **Start** makes a new pod.
 - Three things end a pod for you. Fugue's **Stop when idle** and **Budget per session** work only while a Fugue
-  window is open (or when a `fugue runpod` command runs). The pod's own helper also ends the pod after 15 minutes
-  with no job, even with Fugue closed, when RunPod gives the pod its key (`RUNPOD_API_KEY` and `RUNPOD_POD_ID`,
-  which RunPod normally sets). **Stop** is still the sure way: press it when you are done.
+  window is open (or when a `fugue runpod` command runs). A small watchdog Fugue starts on the pod also ends it after
+  **Stop when idle** minutes with no Fugue connected, even with Fugue closed, and when the budget is spent, when
+  RunPod gives the pod its key (`RUNPOD_API_KEY` and `RUNPOD_POD_ID`, which RunPod normally sets; if not, the row
+  warns that the pod cannot end itself). **Stop** is still the sure way: press it when you are done.
 - Quitting Fugue with a pod up asks: **Stop it and quit** (the default), or **Keep it running and quit**.
 - The network volume costs money each month until you delete it at RunPod.
 
@@ -314,7 +315,7 @@ Fugue is local-first: your pictures, masks, audio, video and prompts leave this 
   General > Get new templates** is on, a check of the fugue-workflows repository on GitHub about every six hours. Neither
   sends your pictures or prompts. A host you set up with `fugue pair` downloads its helper from the release, after
   checking its signature.
-- On RunPod, TLS ends at RunPod's proxy and Cloudflare. Community hosts are third parties.
+- On RunPod, the data goes to the pod over ssh and RunPod runs the machine. Community hosts are third parties.
 - From the command line, `fugue run` refuses with `consent_needed` until you have said yes in the window, or you
   pass `--allow-remote <service>` for that one run.
 
@@ -325,13 +326,9 @@ pods:read)".** The key can start pods but not read them. Make a key with read ac
 **Settings > Providers > RunPod > Key**. Fugue checks a new key against the running pod before it keeps it.
 
 **A run warns "linked_jobs_off: …its stages run one at a time."** The helper on that machine is another engine
-build than your Fugue. The run works, one node at a time. On RunPod it means the pod's image is older than your
-Fugue: start a new pod. On a managed host press **Update <name>** in Settings > Providers, or run `fugue pair
+build than your Fugue. The run works, one node at a time. On RunPod Fugue updates the pod's helper when no run is going; or stop the pod and start it again. On a managed host press **Update <name>** in Settings > Providers, or run `fugue pair
 --ssh <host> --upgrade` (an SSH host) or `fugue pair <host>` (a paired helper); on a host you set up by hand,
 install the helper of your Fugue's release (above).
-
-**"…the pod's helper is too old to send them in parts".** The job's files are over 70 MB and the pod's image
-predates uploads in parts. Start the pod again from a newer image, or use a machine of your own.
 
 **"the host key of <host> is not known yet".** Run `ssh <host>` once in a terminal, check the fingerprint and
 accept it. If it says the host key has changed, Fugue will not connect: check that it is the right machine, then

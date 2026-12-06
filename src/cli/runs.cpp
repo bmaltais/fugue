@@ -581,7 +581,7 @@ int work(const QString &runId, Context &context) {
     // Not from a lane's run: it never uses an ssh host, and the ask would start a session, so a second helper, on a host nobody wanted.
     if (lane.isLocal())
         for (const ProviderInstance &instance : registeredInstances(context.registry)) {
-            if (!instance.enabled || instance.type != QLatin1String("ssh"))
+            if (!instance.enabled || !usesSshSession(instance))
                 continue;
             QStringList names;
             for (const UnverifiedUse &use : HostModelCache::shared().unverified(instance))

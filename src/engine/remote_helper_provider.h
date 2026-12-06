@@ -123,9 +123,6 @@ public:
     static void setTimingForTest(int pollMs, int retryMs);
 
 protected:
-    // A job whose files go inline (the host has no upload, or none is needed): an error refuses it before anything is sent. `bytes` is
-    // what goes inline as raw bytes; `cannotUpload`: a file was large enough to upload but the host's describe has no "upload".
-    virtual Error inlineRefused(qint64 bytes, bool cannotUpload) const;
     // Each chunk of an upload as it goes (a RunPod pod counts it as activity).
     virtual void transferring() {}
 
@@ -175,7 +172,7 @@ private:
     void submitNow(const JobRequest &request, const QHash<QString, QString> &blobs, Answer answer);
     // `linkedId`: the id of a linked job that has one already (submitLinked), else the job gets the host's.
     void submitAs(const QString &linkedId, const JobRequest &request, Reply<QString> reply);
-    void submitInline(const JobRequest &request, bool cannotUpload, Reply<QString> reply, const QString &linkedId = {});
+    void submitInline(const JobRequest &request, Reply<QString> reply, const QString &linkedId = {});
     void startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply, const QString &linkedId = {});
     void submitLinked(const JobRequest &request, const QStringList &reads, Reply<QString> reply);
     void resolveLinked();

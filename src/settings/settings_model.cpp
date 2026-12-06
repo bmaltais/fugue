@@ -124,14 +124,14 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         const auto tr = [](const char *text) { return QCoreApplication::translate("fugue::SettingsModel", text); };
         fields.append({QStringLiteral("volume_id"), false, tr("Network volume"), tr("Its id, from RunPod or Make a volume below; empty for none"), false, false});
         fields.append({QStringLiteral("datacenter"), false, tr("Data center"), tr("Where the pod starts, such as EU-RO-1; empty is any data center. A network volume fixes it."), false, false});
-        fields.append({QStringLiteral("idle_minutes"), false, tr("Stop when idle (minutes)"), tr("No job for this long ends the pod, while Fugue is open"), false, false, false,
+        fields.append({QStringLiteral("idle_minutes"), false, tr("Stop when idle (minutes)"), tr("No job for this long ends the pod; with Fugue closed, the pod ends itself that long after the last connection"), false, false, false,
                        QString::number(defaults.idleMinutes)});
         fields.append({QStringLiteral("budget_usd"), false, tr("Budget per session (USD)"), tr("The pod is ended when it has cost this; 0 is no limit"), false, false, false,
                        QString::number(defaults.budgetUsd)});
         fields.append({QStringLiteral("gpus"), false, tr("GPU types"), tr("Ids in order of preference, separated by commas"), true, false});
         fields.append({QStringLiteral("cloud"), false, tr("Cloud"), tr("Secure: RunPod's data centers; network volumes need it. Community: third-party hosts, cheaper, no uptime guarantee"),
                        true, false, false, defaults.cloud});
-        fields.append({QStringLiteral("image"), false, tr("Image"), tr("The helper image the pod runs; a @sha256 digest pins it"), true, false, false, RunPodSettings::defaultImage()});
+        fields.append({QStringLiteral("image"), false, tr("Image"), tr("The base image the pod starts from; Fugue installs its helper on it over ssh. A @sha256 digest pins it"), true, false, false, RunPodSettings::defaultImage()});
         fields.append({QStringLiteral("container_disk_gb"), false, tr("Container disk (GB)"), tr("Lost when the pod ends; models on a volume are kept"), true, false, false,
                        QString::number(defaults.containerDiskGb)});
     }

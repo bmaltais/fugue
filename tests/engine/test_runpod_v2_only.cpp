@@ -1,7 +1,7 @@
 // The guard for the owner's rule (2026-11-28): "We should only use v2 APIs." Every RunPod call goes to RunPod's v2 REST API,
 // https://api.runpod.io/v2 (docs.runpod.io/api-reference-v2/openapi.json). No GraphQL, no rest.runpod.io, no v1, no other API host.
 // It reads src/, helper/src/ and packaging/ (sources, json, shell, templates) line by line and fails on any RunPod host that is not the v2 API,
-// a link a person opens (console, docs) or a pod's proxy; on a GraphQL endpoint or query; and, in a file that talks to RunPod, on a path
+// or a link a person opens (console, docs); on a GraphQL endpoint or query; and, in a file that talks to RunPod, on a path
 // literal that is not /v2 (a bare base such as "https://api.runpod.io" gets its path added in code, so the paths are checked too).
 // plantedViolationsAreCaught proves each kind is caught and that a comment merely saying "no GraphQL" is not.
 
@@ -40,9 +40,8 @@ QStringList lineViolations(const QString &line, bool runpodFile) {
         } else if (name == QStringLiteral("runpod.io")) {
             if (!after.isEmpty() && after.startsWith(QLatin1Char('/')) && !after.startsWith(QStringLiteral("/console")))
                 why << QStringLiteral("runpod.io path other than /console (%1)").arg(after);
-        } else if (name != QStringLiteral("console.runpod.io") && name != QStringLiteral("docs.runpod.io") && name != QStringLiteral("proxy.runpod.net")
-                   && !name.endsWith(QStringLiteral(".proxy.runpod.net"))) {
-            why << QStringLiteral("RunPod host %1 is not the v2 API, console, docs or a pod proxy").arg(name);
+        } else if (name != QStringLiteral("console.runpod.io") && name != QStringLiteral("docs.runpod.io")) {
+            why << QStringLiteral("RunPod host %1 is not the v2 API, console or docs").arg(name);
         }
     }
     static const QRegularExpression graphql(QStringLiteral("/graphql\\b|graphql\\s*\\(|graphql\\?|\\b(?:query|mutation)\\s*\\{"), kI);
@@ -88,7 +87,7 @@ private slots:
     void theSourcesAreScanned() {
         QDirIterator it(sourceRoot() + QStringLiteral("/src"), {"*.cpp"}, QDir::Files, QDirIterator::Subdirectories);
         QVERIFY2(it.hasNext(), qPrintable(sourceRoot()));
-        QVERIFY(QFileInfo(sourceRoot() + QStringLiteral("/helper/src/runpod_idle.h")).exists());
+        QVERIFY(QFileInfo(sourceRoot() + QStringLiteral("/src/engine/runpod.cpp")).exists());
     }
 
     void theSourcesCallOnlyTheV2Api() {
@@ -106,7 +105,7 @@ private slots:
         QVERIFY(caught(QStringLiteral("QUrl(\"https://rest.runpod.io/v1/pods\")")));
         QVERIFY(caught(QStringLiteral("host = \"api.runpod.ai\"")));
         QVERIFY(caught(QStringLiteral("QUrl(\"https://evil.runpod.io/x\")")));
-        QVERIFY(caught(QStringLiteral("https://x-8765.notproxy.runpod.net/")));
+        QVERIFY(caught(QStringLiteral("https://x-8765.proxy.runpod.net/")));
         QVERIFY(caught(QStringLiteral("https://x.runpod.net/")));
         QVERIFY(caught(QStringLiteral("https://runpod.io/api/v1")));
         // A bare base with the version added in code.
@@ -125,7 +124,6 @@ private slots:
         QVERIFY(!caught(QStringLiteral("static const QString kApiDefault = \"https://api.runpod.io/v2\";")));
         QVERIFY(!caught(QStringLiteral("std::string apiBase = \"https://api.runpod.io\";")));
         QVERIFY(!caught(QStringLiteral("options.target = \"/v2/pods/\" + id + \"/action\";")));
-        QVERIFY(!caught(QStringLiteral("https://<podId>-8765.proxy.runpod.net")));
         QVERIFY(!caught(QStringLiteral("https://console.runpod.io/user/settings, runpod.io/console/pods, docs.runpod.io/pods/troubleshooting")));
         QVERIFY(!caught(QStringLiteral("target = \"/fugue/v1/describe\";")));
     }

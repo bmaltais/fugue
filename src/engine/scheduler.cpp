@@ -729,7 +729,7 @@ private:
                 continue;
             }
             for (const ProviderEntry &entry : m_providers)
-                if (entry.instance.name == pin && entry.instance.type == QLatin1String("ssh"))
+                if (entry.instance.name == pin && usesSshSession(entry.instance))
                     return true;
         }
         return false;
@@ -743,9 +743,9 @@ private:
                 continue;
             // A run in one instance's lane (spec 9.2) never uses an ssh host, and asking one starts its session, so a second helper on a
             // host nobody wanted (a session is one process's, 8.7): it is left unasked, and a node that would need it ends in an error.
-            if (!m_options.onlyInstance.isEmpty() && entry.instance.type == QLatin1String("ssh"))
+            if (!m_options.onlyInstance.isEmpty() && usesSshSession(entry.instance))
                 continue;
-            if (!sshWanted && entry.instance.type == QLatin1String("ssh"))
+            if (!sshWanted && usesSshSession(entry.instance))
                 continue; // nothing here may run on a host: its session is not started for a run that stays on this computer
             connect(entry.provider.get(), &Provider::statusChanged, this,
                     [this, i](const QString &job, const JobStatus &status) { jobStatus(i, job, status); });

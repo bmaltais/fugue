@@ -89,7 +89,7 @@ and packs:
 
 ## OpenSSL
 
-The helper's `fetch` and the pod's idle stop speak https over OpenSSL (`src/http_get.h`). A binary that NEEDs `libssl.so.3` does not
+The helper's `fetch` speaks https over OpenSSL (`src/http_get.h`). A binary that NEEDs `libssl.so.3` does not
 start on a host with only OpenSSL 4 (`libssl.so.4`: Fedora 45, Arch; found with v0.1.0-test9), and one built against 4 would not start
 on Ubuntu or Debian. So the tarballs link it statically (`-DFUGUE_HELPER_STATIC_OPENSSL=ON`, set by `bin/package-helper`), and
 `bin/package-helper` fails when the binary NEEDs `libssl` or `libcrypto` or the build did not link the `.a` files. The Arch packages
@@ -125,7 +125,7 @@ deleted; with every CA bundle removed the fetch fails with the message above.
 `image.reconstruct` (VGGT, [helper/README.md](../helper/README.md#reconstruct-imagereconstruct-vggt)) runs through ONNX Runtime, which the
 helper opens at run time (`FUGUE_ONNXRUNTIME`, then beside the binary, then `lib/`, then the system's). Where each target gets it:
 `image.object3d` (TripoSplat, [helper/README.md](../helper/README.md#object-to-3d-imageobject3d-triposplat)) uses the same library, only
-where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cuda` and the RunPod image.
+where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cuda`.
 
 | Target | Build (headers) | Run time |
 |---|---|---|
@@ -133,7 +133,6 @@ where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cud
 | Arch, aarch64 | none: Arch Linux ARM has no onnxruntime | no reconstruct |
 | x86_64 tarballs (AppImage, other distributions) | 1.26.0 from NuGet | the CPU build in `lib/`, on the processor |
 | aarch64 CUDA tarball (DGX Spark) | 1.26.0 from NuGet | the aarch64 CPU build in `lib/`, on the processor |
-| RunPod image | the CUDA tarball's binary | ONNX Runtime 1.26.0's CUDA 12 build in `/opt/onnxruntime/lib` with cuDNN 9 from NVIDIA's `cudnn-runtime` base: on the card |
 
 - **Source.** `bin/package-helper` downloads Microsoft's NuGet package `Microsoft.ML.OnnxRuntime` (pinned version and sha256, about
   130 MB, kept with the other tool downloads): its `build/native/include` headers and its `runtimes/linux-{x64,arm64}/native/libonnxruntime.so`,
@@ -142,7 +141,7 @@ where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cud
 - **Version.** The headers set the oldest library the helper accepts (the C API version), so they are the oldest any target loads: 1.26.0,
   the last release with a CUDA 12 build on NuGet (`Microsoft.ML.OnnxRuntime.Gpu.Linux`; 1.27 and later are CUDA 13, which the CUDA 12.9
   image does not have). A newer library loads too: Arch's 1.29, pip's 1.32 through `FUGUE_ONNXRUNTIME`. Move the version in
-  `bin/package-helper` and `helper.Dockerfile` together.
+  `bin/package-helper`.
 - **Why the CPU build in the tarballs.** The GPU build adds about 370 MB unpacked (its CUDA provider alone is 344 MB) and needs cuDNN 9
   (about 1 GB more), which few hosts outside Arch have; a reconstruct is one run per photo (the node keeps the cloud), so the processor's
   minute is acceptable (1.26.0's CPU build on a 12-thread Ryzen 5 5600X: 50 to 90 s with other work running, 2026-11-30; 1.32's took
@@ -150,7 +149,7 @@ where it has the CUDA provider: of the targets below, Arch with `onnxruntime-cud
   with it on 2026-11-30 was 627 MB. A user with a GPU build of ONNX Runtime (1.26 or
   newer, with cuDNN 9) points `FUGUE_ONNXRUNTIME` at its `libonnxruntime.so.1`; Device `auto` then runs on the card.
 - **cuDNN.** NVIDIA's cuDNN licence (Supplement) lets an application redistribute the runtime `.so` files, unmodified and incorporated in the
-  application. Fugue ships none: the tarballs use the processor, and the RunPod image takes cuDNN from NVIDIA's own image.
+  application. Fugue ships none: the tarballs use the processor.
 - **aarch64 GPU.** pip's `onnxruntime-gpu` 1.32 has an aarch64 wheel (CUDA 13); a DGX Spark with cuDNN 9 could use its library through
   `FUGUE_ONNXRUNTIME` (not tried).
 
@@ -172,7 +171,7 @@ and Attachment A (2.6) lists, for Linux, "CUDA Runtime: libcudart.so, libcudart_
 these files that have version number or architecture specific information embedded in the file name" (`libcudart.so.12`).
 So the three files are copied byte for byte (`cp -L`, no `patchelf`, no strip) and the helper binary is the application
 that carries them; the tarball is not the toolkit as a stand-alone product (1.2, limitation 2). `libcuda.so` is not on the list
-and is never shipped. The CUDA image's own licence (NGC Deep Learning Container License) covers the image, not the files taken
+and is never shipped. The CUDA build image's own licence (NGC Deep Learning Container License) covers the image, not the files taken
 from it.
 
 ## Sizes and times

@@ -207,7 +207,7 @@ PairedVerdict pairedVerdict(const ReadinessPlan &plan, const Document &document,
     // timeout (30 s) before that describe begins: a cold probe waits for it, or the host would be called silent while it is still starting.
     bool sshAsked = false;
     for (const ProviderInstance &instance : request.instances)
-        sshAsked = sshAsked || (instance.enabled && instance.type == QLatin1String("ssh") && isPairedHelper(instance));
+        sshAsked = sshAsked || (instance.enabled && usesSshSession(instance) && isPairedHelper(instance));
     limit.start(12000 + (sshAsked ? kSshStartTimeoutMs : 0));
     if (!wait->verdict)
         loop.exec();

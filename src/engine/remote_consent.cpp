@@ -76,7 +76,7 @@ QString effectiveAddress(const ProviderInstance &instance) {
     // Cloudflare's API is the default of a `cloudflare` instance, for the same reason.
     if (instance.type == QLatin1String("cloudflare"))
         return cloudflareAddress(instance);
-    // A RunPod pod's proxy address is made up when it starts, but it is RunPod's whether or not a pod is up: always off-machine.
+    // A RunPod pod's ssh address is made up when it starts, but it is RunPod's whether or not a pod is up: always off-machine.
     if (instance.type == QLatin1String("runpod"))
         return QStringLiteral("https://api.runpod.io");
     static const QStringList builtin{QStringLiteral("omarchy"), QStringLiteral("http"), QStringLiteral("fugue-helper")};
@@ -96,7 +96,7 @@ QString hostOf(const ProviderInstance &instance) {
     if (instance.type == QLatin1String("runpod")) {
         const QStringList gpus = RunPodSettings::fromInstance(instance).gpus;
         const bool community = RunPodSettings::fromInstance(instance).cloud == QLatin1String("COMMUNITY");
-        return QStringLiteral("a RunPod pod on %1%2; RunPod's proxy and Cloudflare terminate the TLS and see the traffic")
+        return QStringLiteral("a RunPod pod on %1%2; RunPod runs the machine, and the data goes to it over ssh")
             .arg(gpus.isEmpty() ? QStringLiteral("a GPU of your choice") : gpus.first(), community ? QStringLiteral(", on third-party Community hosts") : QString());
     }
     const QString address = effectiveAddress(instance).trimmed();

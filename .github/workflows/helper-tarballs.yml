@@ -4,8 +4,7 @@ name: Helper tarballs
 # that has no fugue-helper package (docs/helper.md, issue #334), and fugue-helper-cuda-aarch64-linux.tar.zst for an aarch64
 # NVIDIA host such as a DGX Spark (`build-aarch64`, on an arm runner). bin/package-helper builds each x86_64 one in an Ubuntu
 # 22.04 container on the hosted runner, so the glibc floor is the AppImage's (2.35); compiling CUDA needs no GPU.
-# A v* tag adds the four files and their checksum files to the release package.yml makes, and attests each tarball (build provenance, which
-# helper-image.yml verifies before it builds an image from one); release-sums.yml then writes and signs
+# A v* tag adds the four files and their checksum files to the release package.yml makes, and attests each tarball (build provenance); release-sums.yml then writes and signs
 # the SHA256SUMS that install.sh and `fugue pair` read;
 # a pull request that changes the script or this file builds them without uploading (only the CUDA tarball is kept for a day, for
 # `cuda-package`). `cuda-package` repackages the x86_64 CUDA tarball as the pacman package fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst
@@ -284,8 +283,7 @@ jobs:
           pattern: helper-*
           path: parts
       - name: Attest the tarballs
-        # Tags only (this whole job is). helper-image.yml verifies it with `gh attestation verify --signer-workflow`: an image is built
-        # only from a tarball this workflow made. The digest attested is the file's, which is the one uploaded below (a clobber keeps it).
+        # Tags only (this whole job is). The digest attested is the file's, which is the one uploaded below (a clobber keeps it).
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: parts/*/*.tar.zst

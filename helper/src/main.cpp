@@ -160,7 +160,6 @@
 #include "onnx_stage.h"
 #include "peak_memory.h"
 #include "restore.h"
-#include "runpod_idle.h"
 #include "serve_flags.h"
 #include "sha256.h"
 #include "stage_reads.h"
@@ -2554,8 +2553,6 @@ public:
 
     // Over HTTP: the downloads by source (`fetch`, fetch.h); null: the helper fetches nothing.
     void setFetcher(fugue_helper::Fetcher *fetcher) { m_fetcher = fetcher; }
-    // Over HTTP on a RunPod pod: the idle stop (runpod_idle.h) is told of each request that counts as activity.
-    void setIdleStop(fugue_helper::IdleStop *idle) { m_idle = idle; }
     // --idle-exit: told each keyed request (http_gate.h), so one that counts as activity restarts its clock.
     void setIdleExit(fugue_helper::IdleExit *idleExit) { m_idleExit = idleExit; }
     // Over HTTP: the blob store of the chunked uploads (upload.h); a job's input may name one of its blobs. Null: no uploads.
@@ -2716,9 +2713,8 @@ public:
         worker.detach();
         httplib::Server http;
         http.set_payload_max_length(512u * 1024 * 1024);
-        // Before the body is read (it may be 512 MB): the key, the pod's idle clock and its refusal of new work while it is being ended,
-        // and the size of an upload chunk (http_gate.h).
-        http.set_pre_routing_handler(fugue_helper::keyedGate(key, m_idle, m_blobs ? m_blobs->chunkMost() : 0, [this](const std::string &op) {
+        // Before the body is read (it may be 512 MB): the key and the size of an upload chunk (http_gate.h).
+        http.set_pre_routing_handler(fugue_helper::keyedGate(key, m_blobs ? m_blobs->chunkMost() : 0, [this](const std::string &op) {
             if (m_idleExit)
                 m_idleExit->admit(op);
         }, m_blobs ? fugue_helper::chunkArrival(*m_blobs, m_modelUploads) : std::function<void(const std::string &)>()));
@@ -2774,12 +2770,6 @@ public:
             }
             if (m_blobs && m_blobs->enabled()) // the client sends inputs over a few MB by upload_* (upload.h), in chunks of at most chunk_most
                 described["upload"] = m_blobs->info();
-            if (m_idle) { // Fugue warns when the pod will not end itself (failed)
-                const fugue_helper::IdleInfo info = m_idle->info();
-                described["idle_stop"] = {{"enabled", true}, {"minutes", info.minutes}, {"state", info.state}};
-                if (!info.failed.empty())
-                    described["idle_stop"]["failed"] = info.failed;
-            }
             return described;
         });
         post("models", [this](const json &body) {
@@ -2873,7 +2863,6 @@ private:
         bool cancel = false;
     };
 
-    fugue_helper::IdleStop *m_idle = nullptr;
     fugue_helper::IdleExit *m_idleExit = nullptr;
     fugue_helper::BlobStore *m_blobs = nullptr;
     fugue_helper::ModelUploads *m_modelUploads = nullptr;
@@ -3739,7 +3728,6 @@ void logToStderr(enum sd_log_level_t level, const char *text, void *) {
 // --serve-http: reads the key and the model roots, then serves until killed.
 int serveHttp(int argc, char **argv) {
     std::string address, keyFile, models, cache, fetchHosts, fetchTestBase, blobDir, socketPath;
-    fugue_helper::IdleConfig idleConfig;
     bool exitOnStdinEof = false;
     long idleExitSeconds = 0;
     double cacheMaxGb = 0;
@@ -3788,14 +3776,6 @@ int serveHttp(int argc, char **argv) {
                 return 2;
             }
         }
-        else if (flag == "--idle-terminate-minutes")
-            idleConfig.idleMinutes = std::atoi(value.c_str());
-        else if (flag == "--runpod-key-file")
-            idleConfig.keyFile = value;
-        else if (flag == "--runpod-pod-id")
-            idleConfig.podId = value;
-        else if (flag == "--runpod-api-base")
-            idleConfig.apiBase = value; // a test option: IdleStop::check allows only a loopback one
         else {
             std::fprintf(stderr, "fugue-helper: unknown option %s\n", flag.c_str());
             return 2;
@@ -3804,7 +3784,7 @@ int serveHttp(int argc, char **argv) {
     const bool onSocket = !socketPath.empty();
     const bool listenOk = onSocket ? address.empty() && port == 0 : !address.empty() && port > 0 && port <= 65535;
     if (!listenOk || keyFile.empty() || models.empty()) {
-        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
+        std::fprintf(stderr, "usage: fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
         return 2;
     }
     if (onSocket) {
@@ -3813,15 +3793,6 @@ int serveHttp(int argc, char **argv) {
             std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
             return 1;
         }
-    }
-    if (idleConfig.idleMinutes != 0 || !idleConfig.keyFile.empty() || !idleConfig.podId.empty()) {
-        std::string why;
-        if (!fugue_helper::IdleStop::check(idleConfig, fugue_helper::Fetcher::tlsBuilt(), why)) {
-            std::fprintf(stderr, "fugue-helper: %s\n", why.c_str());
-            return 2;
-        }
-        if (idleConfig.apiBase != "https://api.runpod.io")
-            std::fprintf(stderr, "fugue-helper: WARNING: --runpod-api-base is a TEST option: the pod would be ended through %s\n", idleConfig.apiBase.c_str());
     }
     struct stat info {};
     if (stat(keyFile.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
@@ -3975,13 +3946,6 @@ int serveHttp(int argc, char **argv) {
     } else {
         std::fprintf(stderr, "fugue-helper: cannot use %s for uploads, so job inputs come inline only\n", blobDir.empty() ? "(no folder)" : blobDir.c_str());
     }
-    std::unique_ptr<fugue_helper::IdleStop> idle;
-    if (idleConfig.idleMinutes > 0) {
-        idle = std::make_unique<fugue_helper::IdleStop>(idleConfig, [&server, &fetcher] { return server.busy() || fetcher.working(); });
-        server.setIdleStop(idle.get());
-        idle->start();
-        std::fprintf(stderr, "fugue-helper: this pod is ended after %d idle minutes (pod %s)\n", idleConfig.idleMinutes, idleConfig.podId.c_str());
-    }
     if (idleExitSeconds > 0) {
         // Never freed: its thread looks at it (and at server and fetcher, which main's return would free) until the process ends.
         auto *idleExit = new fugue_helper::IdleExit(std::chrono::seconds(idleExitSeconds), [&server, &fetcher] { return server.busy() || fetcher.working(); });
@@ -4067,7 +4031,7 @@ int main(int argc, char **argv) {
         return serveOnSocket(argc, argv);
     }
     if (argc != 2) {
-        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve [--socket PATH [--idle-exit SECONDS]] | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--idle-terminate-minutes N --runpod-key-file FILE --runpod-pod-id ID] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
+        std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve [--socket PATH [--idle-exit SECONDS]] | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
         return 2;
     }
     sd_set_log_callback(logToStderr, nullptr);

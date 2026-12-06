@@ -40,7 +40,7 @@ glibc_floor=2.35
 # ONNX Runtime for image.reconstruct (helper/CMakeLists.txt FUGUE_HELPER_ONNXRUNTIME): Microsoft's NuGet package Microsoft.ML.OnnxRuntime, which
 # holds the C/C++ headers and the CPU library for linux-x64 and linux-arm64 (github.com/microsoft/onnxruntime's release tarballs answer 404
 # since 2026-11). The headers set the oldest library the helper takes (its C API version), so this is the oldest release any target needs:
-# 1.26 is the last with a CUDA 12 GPU build on NuGet (the RunPod image's, helper.Dockerfile), and Arch has 1.29. Every tarball carries that
+# 1.26 is the last with a CUDA 12 GPU build on NuGet, and Arch has 1.29. Every tarball carries that
 # release's CPU library in lib/, so the 3D View works without installing anything (on the processor); docs/helper.md.
 onnxruntime_version=1.26.0
 onnxruntime_sha256=50cc3772668f04b8373ad65a36793f94699bc4e818f6e691fc68f1578c38ce42

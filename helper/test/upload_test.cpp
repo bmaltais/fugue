@@ -19,7 +19,7 @@
 
 #include "http_gate.h"
 #include "model_upload.h"
-#include "runpod_idle.h"
+#include "serve_flags.h"
 #include "sha256.h"
 #include "upload.h"
 
@@ -69,10 +69,10 @@ struct Helper {
     std::thread thread;
     int port = 0;
 
-    Helper(BlobConfig config, IdleStop *idle = nullptr, BlobStore::Clock clock = [] { return steady_clock::now(); },
+    Helper(BlobConfig config, BlobStore::Clock clock = [] { return steady_clock::now(); },
            std::function<void(const std::string &)> arrived = nullptr)
         : store(std::move(config), std::move(clock)) {
-        server.set_pre_routing_handler(keyedGate(kKey, idle, store.chunkMost(), nullptr, std::move(arrived)));
+        server.set_pre_routing_handler(keyedGate(kKey, store.chunkMost(), nullptr, std::move(arrived)));
         installUploadRoutes(server, store);
         port = server.bind_to_any_port("127.0.0.1");
         thread = std::thread([this] { server.listen_after_bind(); });
@@ -250,25 +250,6 @@ int main() {
                "upload_cancel ends an upload");
     }
     {
-        TempDir dir;
-        IdleConfig idleConfig;
-        idleConfig.idleMinutes = 15;
-        idleConfig.podId = "podabc123";
-        idleConfig.apiBase = "http://127.0.0.1:9"; // never called: the pod is never idle here
-        steady_clock::time_point now = steady_clock::now();
-        IdleStop idle(idleConfig, [] { return false; }, [&now] { return now; });
-        Helper helper(config(dir.path), &idle);
-        const std::string bytes = bytesOf(9000, 'g');
-        const std::string sha = shaOf(bytes);
-        helper.post("upload_begin", {{"sha256", sha}, {"size", bytes.size()}});
-        bool waited = true;
-        for (size_t at = 0; at < bytes.size(); at += 4096) { // a slow upload: 14 minutes between its chunks
-            now += minutes(14);
-            helper.chunk(sha, at, bytes.substr(at, 4096));
-            now += minutes(14);
-            waited = waited && idle.step() == IdleStop::Outcome::Waiting;
-        }
-        expect(waited && !idle.refusing(), "each upload chunk restarts the idle clock: a pod never ends under an upload");
         expect(countsAsActivity("upload_begin") && countsAsActivity("upload_chunk") && countsAsActivity("upload_status") && countsAsActivity("upload_end"),
                "the upload operations are activity");
         expect(operationOf("/fugue/v1/preview/7") == "preview" && operationOf("/fugue/v1/result/7/0") == "result" && operationOf("/fugue/v1/status") == "status" &&
@@ -320,7 +301,7 @@ int main() {
         BlobConfig two = config(dir.path);
         two.openMost = 2;
         two.idleSlot = std::chrono::minutes(5);
-        Helper helper(two, nullptr, [&now] { return now; });
+        Helper helper(two, [&now] { return now; });
         const std::string a = bytesOf(6000, 'i'), b = bytesOf(6000, 'j'), c = bytesOf(6000, 'k');
         for (const std::string *each : {&a, &b}) {
             helper.post("upload_begin", {{"sha256", shaOf(*each)}, {"size", 6000}});
@@ -345,7 +326,7 @@ int main() {
         steady_clock::time_point now = steady_clock::now();
         BlobConfig stale = config(dir.path);
         stale.stale = std::chrono::seconds(60);
-        Helper helper(stale, nullptr, [&now] { return now; });
+        Helper helper(stale, [&now] { return now; });
         const std::string a = bytesOf(6000, 'l');
         helper.post("upload_begin", {{"sha256", shaOf(a)}, {"size", 6000}});
         helper.chunk(shaOf(a), 0, a.substr(0, 4096));
@@ -370,7 +351,7 @@ int main() {
     {
         TempDir dir, work;
         steady_clock::time_point now = steady_clock::now();
-        Helper helper(config(dir.path, 10000), nullptr, [&now] { return now; });
+        Helper helper(config(dir.path, 10000), [&now] { return now; });
         const std::string bytes = bytesOf(4000, 'n');
         const fs::path output = work.path / "latent.bin";
         std::ofstream(output, std::ios::binary) << bytes;
@@ -399,7 +380,7 @@ int main() {
         steady_clock::time_point now = steady_clock::now();
         BlobConfig leased = config(dir.path, 10000);
         leased.uploadLease = minutes(15);
-        Helper helper(leased, nullptr, [&now] { return now; });
+        Helper helper(leased, [&now] { return now; });
         const std::string a = bytesOf(6000, 'q');
         helper.send(a, 4096);
         expect(code(helper.send(bytesOf(6000, 'r'), 4096).second) == "upload_quota", "an uploaded blob is kept until the submit that names it comes");
@@ -428,7 +409,7 @@ int main() {
         ModelUploads models(fetcher, 4096, 1);
         BlobStore store(config(dir.path / "blobs"));
         httplib::Server server;
-        server.set_pre_routing_handler(keyedGate(kKey, nullptr, store.chunkMost()));
+        server.set_pre_routing_handler(keyedGate(kKey, store.chunkMost()));
         installUploadRoutes(server, store, &models);
         const int port = server.bind_to_any_port("127.0.0.1");
         std::thread serving([&] { server.listen_after_bind(); });
@@ -596,7 +577,7 @@ int main() {
         std::atomic<bool> told{false};
         std::string toldId;
         std::mutex toldMutex;
-        server.set_pre_routing_handler(keyedGate(kKey, nullptr, store.chunkMost(), nullptr, [&](const std::string &id) {
+        server.set_pre_routing_handler(keyedGate(kKey, store.chunkMost(), nullptr, [&](const std::string &id) {
             std::lock_guard<std::mutex> lock(toldMutex);
             toldId = id;
             told = true;

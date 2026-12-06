@@ -29,6 +29,13 @@ RunPodModel::RunPodModel(std::function<QList<ProviderInstance>()> instances, QOb
     });
 }
 
+void RunPodModel::setBusy(std::function<bool()> busy) {
+    m_runsBusy = std::move(busy);
+    if (m_runsBusy)
+        for (const auto &[name, pod] : m_pods)
+            pod->updateHelper(m_runsBusy);
+}
+
 void RunPodModel::refresh() {
     const QList<ProviderInstance> instances = m_instances();
     std::map<QString, std::unique_ptr<RunPod>> kept;
@@ -55,6 +62,7 @@ void RunPodModel::refresh() {
         kept.emplace(instance.name, std::move(pod));
     }
     m_pods = std::move(kept);
+    setBusy(m_runsBusy);
     if (any)
         m_timer.start();
     else
@@ -333,6 +341,16 @@ bool RunPodModel::podRunning() const {
     for (const auto &entry : m_pods)
         if (loadRunPodState(entry.first).recorded() || entry.second->busy()) // a pod, or a start that may have made one
             return true;
+    return false;
+}
+
+// Quitting ends a pod that is still starting (its start cannot go on without this process), so the window offers no "keep it running" for it.
+bool RunPodModel::podStarting() const {
+    for (const auto &entry : m_pods) {
+        const QString state = loadRunPodState(entry.first).state;
+        if (entry.second->busy() || state == QLatin1String("starting") || state == QLatin1String("creating"))
+            return true;
+    }
     return false;
 }
 

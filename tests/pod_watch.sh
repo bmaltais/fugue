@@ -39,6 +39,23 @@ reset; run --idle-s 0 --deadline 1 || fail "budget"
 reset; run --idle-s 1000 --deadline 1 || fail "deadline: exit $?"
 grep -q 'reason=budget' "$work/status" || fail "deadline reason"
 
+# the grace period: the idle clock starts after it (a start still installing has no session yet), the deadline does not wait for it
+reset; rc=0; T=2 run --idle-s 0 --grace-s 60 || rc=$?; [ "$rc" = 124 ] || fail "grace: exit $rc"; [ ! -e "$work/calls" ] || fail "grace: called the API"
+reset; run --idle-s 0 --grace-s 1 || fail "grace end: exit $?"; grep -q 'reason=idle' "$work/status" || fail "grace end reason"
+reset; run --idle-s 0 --grace-s 60 --deadline 1 || fail "grace deadline: exit $?"; grep -q 'reason=budget' "$work/status" || fail "grace deadline reason"
+
+# the grace ends at the first live session: it then goes away, and idle (1 s) fires long before the grace (600 s)
+reset; mkdir "$work/tmp/fugue-ssh.a"; sleep 30 & live=$!; echo $live >"$work/tmp/fugue-ssh.a/pid"
+( sleep 1; kill $live ) & rc=0; T=8 run --idle-s 1 --grace-s 600 || rc=$?; [ "$rc" = 0 ] || fail "grace after a session: exit $rc"
+grep -q 'reason=idle' "$work/status" || fail "grace after a session: no idle"
+# a pid file that never held a live process: still the grace
+reset; mkdir "$work/tmp/fugue-ssh.a"; echo 999999 >"$work/tmp/fugue-ssh.a/pid"
+rc=0; T=2 run --idle-s 0 --grace-s 60 || rc=$?; [ "$rc" = 124 ] || fail "grace, no live pid: exit $rc"
+
+# the `ready` marker (next to the status file) ends the grace: idle fires 1 s later; without it the grace still holds
+reset; touch "$work/ready"; run --idle-s 1 --grace-s 600 || fail "ready marker: exit $?"; grep -q 'reason=idle' "$work/status" || fail "ready marker: no idle"
+rm -f "$work/ready"; reset; rc=0; T=2 run --idle-s 0 --grace-s 600 || rc=$?; [ "$rc" = 124 ] || fail "no marker: exit $rc"
+
 # a live session keeps the pod; a zombie or a dead pid does not
 reset; mkdir "$work/tmp/fugue-ssh.a"; sleep 30 & live=$!; echo $live >"$work/tmp/fugue-ssh.a/pid"
 rc=0; T=2 run --idle-s 1 || rc=$?; [ "$rc" = 124 ] || fail "live: exit $rc"; [ ! -e "$work/calls" ] || fail "live: called the API"

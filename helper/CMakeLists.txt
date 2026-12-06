@@ -104,7 +104,7 @@ FetchContent_MakeAvailable(sdcpp)
 
 add_executable(fugue-helper src/main.cpp src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
-# TLS for `fetch` (src/fetch.h, spec 8.7) and the pod's idle stop: the helper's own client (src/http_get.h) over OpenSSL, certificates
+# TLS for `fetch` (src/fetch.h, spec 8.7): the helper's own client (src/http_get.h) over OpenSSL, certificates
 # verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that
 # it fetches nothing (a package should depend on openssl). FUGUE_HELPER_STATIC_OPENSSL links libssl.a and libcrypto.a instead (the
 # portable tarballs, bin/package-helper: one binary for hosts with OpenSSL 3, 4 or none); tls_trust.h then finds the host's CA bundle
@@ -172,17 +172,8 @@ target_link_libraries(fugue-helper-fetch-test PRIVATE fugue_helper_tls)
 target_compile_options(fugue-helper-fetch-test PRIVATE -Wall -Wextra)
 add_test(NAME fetch COMMAND fugue-helper-fetch-test)
 
-# The pod's idle stop (src/runpod_idle.h) against a fake RunPod API on loopback: not built by default.
-add_executable(fugue-helper-idle-test EXCLUDE_FROM_ALL test/idle_test.cpp src/runpod_idle.h src/http_get.h)
-target_include_directories(fugue-helper-idle-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
-target_include_directories(fugue-helper-idle-test PRIVATE src)
-target_link_libraries(fugue-helper-idle-test PRIVATE Threads::Threads)
-target_link_libraries(fugue-helper-idle-test PRIVATE fugue_helper_tls)
-target_compile_options(fugue-helper-idle-test PRIVATE -Wall -Wextra)
-add_test(NAME idle-stop COMMAND fugue-helper-idle-test)
-
 # The options for a session someone else starts (src/serve_flags.h): stdin EOF, idle exit, the Unix socket, no shared port. No engine: not built by default.
-add_executable(fugue-helper-serve-flags-test EXCLUDE_FROM_ALL test/serve_flags_test.cpp src/serve_flags.h src/runpod_idle.h)
+add_executable(fugue-helper-serve-flags-test EXCLUDE_FROM_ALL test/serve_flags_test.cpp src/serve_flags.h)
 target_include_directories(fugue-helper-serve-flags-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-serve-flags-test PRIVATE src)
 target_link_libraries(fugue-helper-serve-flags-test PRIVATE Threads::Threads)
@@ -193,7 +184,7 @@ add_test(NAME serve-flags COMMAND fugue-helper-serve-flags-test)
 add_test(NAME serve-flags-binary COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/flags_smoke.sh $<TARGET_FILE:fugue-helper>)
 
 # The chunked upload (src/upload.h) behind the helper's door (src/http_gate.h), on loopback: no engine.
-add_executable(fugue-helper-upload-test EXCLUDE_FROM_ALL test/upload_test.cpp src/upload.h src/model_upload.h src/fetch.h src/http_gate.h src/runpod_idle.h src/sha256.h)
+add_executable(fugue-helper-upload-test EXCLUDE_FROM_ALL test/upload_test.cpp src/upload.h src/model_upload.h src/fetch.h src/http_gate.h src/serve_flags.h src/sha256.h)
 target_include_directories(fugue-helper-upload-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-upload-test PRIVATE src)
 target_link_libraries(fugue-helper-upload-test PRIVATE Threads::Threads)

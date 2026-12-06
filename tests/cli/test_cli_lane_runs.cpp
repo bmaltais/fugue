@@ -542,6 +542,37 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(sshSessions() >= 1, 20000);
     }
 
+    // The same for a RunPod pod that is ready: it is reached by an ssh session, so a lane's run never starts one either.
+    void aLaneRunStartsNoSshSessionOnAReadyPod() {
+        const QJsonObject pod{{"name", "pod"}, {"type", "runpod"}};
+        write(path("config/fugue/providers.json"),
+              QJsonDocument(QJsonObject{{"providers", QJsonArray{QJsonObject{{"name", "gx10"}, {"type", "fugue-helper"}, {"address", m_host->address()}, {"key", FakeHost::key}}, pod}}}).toJson());
+        write(path("state/fugue/runpod.json"),
+              QJsonDocument(QJsonObject{{"pod", QJsonObject{{"state", "ready"}, {"pod_id", "pod123"}, {"transport", "ssh"}, {"ssh_host", "10.0.0.9"}, {"ssh_port", 2222},
+                                                            {"ssh_user", "root"}, {"layout", "disk"}}}}).toJson());
+        write(path("config/fugue/runpod-pods/pod123/id_ed25519"), "PRIVATE\n");
+        write(path("ssh/root@10.0.0.9/home/.keep"), {});
+        ProviderInstance instance;
+        instance.name = "pod";
+        instance.type = "runpod";
+        instance.address = "ssh://root@10.0.0.9:2222";
+        UnverifiedUse use;
+        use.name = "model.safetensors";
+        use.size = 1234;
+        use.expects = "sha256:" + QString(64, 'a');
+        HostModelCache(path("state/fugue/host_models")).addUnverified(instance, use);
+
+        const Started lane = start("stage.fugue");
+        QCOMPARE(lane.lane, QString("gx10"));
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->nodes.size(), 1, 45000);
+        QTest::qWait(500);
+        QCOMPARE(sshSessions(), 0);
+        const Started local = start("auto.fugue");
+        QCOMPARE(local.lane, QString("local"));
+        QTRY_COMPARE_WITH_TIMEOUT(statusOf(local.id), QString("running"), 45000);
+        QTRY_VERIFY_WITH_TIMEOUT(sshSessions() >= 1, 20000);
+    }
+
     // A run that waits says which run it waits for, and that is the run of its own lane (not a local run that has nothing to do with it).
     void theWaitingMessageNamesTheRunOfItsOwnLane() {
         const Started local = start("hold.fugue");
