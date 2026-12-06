@@ -190,8 +190,12 @@ Item {
             TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: { button.forceActiveFocus(); button.tapped() } }
             HoverHandler { cursorShape: button.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
             // A disabled item gets no hover (#281): while off, a handler on the parent stands in, in its coordinates.
+            // The bar's handler is the bar's, not the button's mask: it asks the canvas itself.
+            function onTop(at: point): bool {
+                return !view.card || view.card.lensCopy || !view.card.canvasView || view.card.canvasView.isTopAt(view.card.nodeId, button.parent, at)
+            }
             readonly property bool tipOver: enabled ? hoverTip.hovered
-                : offHover.hovered && offHover.point.position.x >= x && offHover.point.position.x < x + width
+                : offHover.hovered && onTop(offHover.point.position) && offHover.point.position.x >= x && offHover.point.position.x < x + width
                   && offHover.point.position.y >= y && offHover.point.position.y < y + height
             ToolTip.visible: tipOver && button.tip !== ""
             ToolTip.delay: App.theme.look.tooltipDelay

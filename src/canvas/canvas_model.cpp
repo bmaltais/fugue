@@ -2173,7 +2173,7 @@ bool CanvasModel::cardUnderAt(qreal x, qreal y) const {
 }
 
 namespace {
-// A tap handler whose policy takes only a passive grab at the press (DragThreshold, ReleaseWithinBounds): the press goes on to
+// A tap handler whose policy takes only a passive grab at the press (DragThreshold): the press goes on to
 // whatever lies under it, so it does not keep a press from a card under its own.
 bool passesPress(const QObject *handler) {
     if (!handler->inherits("QQuickTapHandler"))
@@ -2181,7 +2181,7 @@ bool passesPress(const QObject *handler) {
     const QMetaObject *meta = handler->metaObject();
     const QMetaProperty policy = meta->property(meta->indexOfProperty("gesturePolicy"));
     const QString key = QString::fromLatin1(policy.enumerator().valueToKey(policy.read(handler).toInt()));
-    return key == QLatin1String("DragThreshold") || key == QLatin1String("ReleaseWithinBounds");
+    return key == QLatin1String("DragThreshold");
 }
 } // namespace
 

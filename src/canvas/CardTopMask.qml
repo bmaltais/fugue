@@ -8,7 +8,11 @@ import QtQuick
 QtObject {
     required property Item item
     property var card: null
+    // Where nothing else is drawn: a part hanging out of its card (the error chip) is met over empty canvas too.
+    property bool overEmpty: false
+    // A mask replaces the item's own bounds, which the C++ hit tests (takesPointer, wheelTargetAt) ask: so they are kept.
     function contains(point: point): bool {
-        return !card || card.lensCopy || !card.canvasView || card.canvasView.isTopAt(card.nodeId, item, point)
+        return point.x >= 0 && point.y >= 0 && point.x < item.width && point.y < item.height
+            && (!card || card.lensCopy || !card.canvasView || card.canvasView.isTopAt(card.nodeId, item, point, overEmpty))
     }
 }

@@ -14,6 +14,7 @@
 #include <QTemporaryDir>
 #include <QImage>
 #include <QJsonDocument>
+#include <QQmlComponent>
 #include <QTimer>
 #include <QUndoStack>
 #include <QtTest>
@@ -1162,6 +1163,14 @@ private slots:
             QTRY_VERIFY(r.app.model.nodeAt(world.x(), world.y()) != QStringLiteral("save-song"));
             QCoreApplication::sendEvent(r.app.window, &wheel);
             QTRY_COMPARE(player->property("volume").toReal(), 0.95);
+        }
+        // Over the card's title the player takes nothing (a mask replaces an item's own bounds): a press there is the canvas's, so it
+        // never reaches a widget of a card under it. The mute button does take it.
+        {
+            const auto sceneOf = [&](QQuickItem *it, QPointF in) { return it->mapToScene(in); };
+            QVERIFY(!r.app.model.takesPointer(card, sceneOf(card, QPointF(card->width() / 2, 4))));
+            QQuickItem *mute = item(player, "mediaMute");
+            QVERIFY(r.app.model.takesPointer(card, sceneOf(mute, QPointF(mute->width() / 2, mute->height() / 2))));
         }
         QVERIFY(item(player, "mediaExpand")->isVisible());
         QQuickItem *songPlayer = item(item(r.app.window->contentItem(), "node-save-song"), "mediaPlayer");
@@ -3757,6 +3766,22 @@ echo '{"outputs": {"text": "painted"}}'
         event("node.done", "view", {{"points", QJsonObject{{"data", "fugue/points"}, {"path", files.filePath("points.ply")}}}});
         QVERIFY(viewing());
 
+        // The real ViewportView on a real card: its own area is the only place it takes the pointer: over the card's title a wheel or press is the canvas's
+        // (its mask once replaced the bounds, so the whole card counted).
+        QQuickItem *card = item(r.app.window->contentItem(), "node-view");
+        QQuickItem *viewport = nullptr;
+        QVERIFY(card);
+        QQmlComponent component(&r.app.engine, QUrl("qrc:/canvas/ViewportView.qml"));
+        std::unique_ptr<QObject> made(component.createWithInitialProperties({{"card", QVariant::fromValue(card)}, {"look", QVariant::fromValue(r.app.theme.look())}}));
+        viewport = qobject_cast<QQuickItem *>(made.get());
+        QVERIFY2(viewport, qPrintable(component.errorString()));
+        viewport->setParentItem(card);
+        viewport->setPosition(QPointF(6, 60));
+        viewport->setSize(QSizeF(100, 60));
+        QVERIFY(viewport->contains(QPointF(5, 5)));
+        QVERIFY(!viewport->contains(viewport->mapFromScene(card->mapToScene(QPointF(card->width() / 2, 4)))));
+        QVERIFY(!r.app.model.takesPointer(card, card->mapToScene(QPointF(card->width() / 2, 4))));
+        QVERIFY(!r.app.model.wheelTargetAt(card, card->mapToScene(QPointF(card->width() / 2, 4))));
         // (a) The camera is not the photo.
         QVERIFY(r.app.model.setViewCamera("view", {{"azimuth", 25.0}}));
         QVERIFY(viewing());
