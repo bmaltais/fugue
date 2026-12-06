@@ -118,9 +118,18 @@ private slots:
             QCOMPARE(offer.models.size(), 1);
             QVERIFY(offer.models.first().handle.isEmpty()); // models come as files in the job
         }
-        QCOMPARE(capabilities, (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore", "image.reconstruct", "image.removebg", "image.object3d"}));
+        QCOMPARE(capabilities, (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore", "image.reconstruct", "image.removebg", "image.segment", "image.object3d"}));
         QCOMPARE(helper->pid(), qint64(0));
         QVERIFY(logLines(m_log).isEmpty());
+    }
+
+    void selectSubjectRoutesToTheHelperAndAnOlderOneIsToldPlainly() {
+        QVERIFY(helperCapabilities().contains("image.segment"));
+        QCOMPARE(capabilityLabel("image.segment"), QString("select an object in a photo"));
+        QCOMPARE(refusedCapability("no capability \"image.segment\""), QString("image.segment"));
+        const Error lacks = helperLacksCapability("image.segment", "box", "ssh");
+        QCOMPARE(lacks.code, QString("capability_unavailable"));
+        QVERIFY(lacks.message.contains("can't select an object in a photo") && lacks.message.contains("ONNX Runtime is not installed there") && !lacks.message.contains("CUDA"));
     }
 
     void removeBackgroundRoutesToTheHelperAndAnOlderOneIsToldPlainly() {

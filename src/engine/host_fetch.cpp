@@ -37,7 +37,7 @@ bool isPinnedGithubReleaseSource(const QUrl &source) {
 bool hostTakesFile(const QString &name) {
     static const QStringList taken{QStringLiteral(".safetensors"), QStringLiteral(".gguf"),      QStringLiteral(".sft"),
                                    QStringLiteral(".json"),        QStringLiteral(".onnx"),      QStringLiteral(".onnx.data"),
-                                   QStringLiteral(".onnx_data")};
+                                   QStringLiteral(".onnx_data"),   QStringLiteral(".zip")};
     const QString lower = name.toLower();
     return std::any_of(taken.cbegin(), taken.cend(), [&lower](const QString &ext) { return lower.endsWith(ext); });
 }

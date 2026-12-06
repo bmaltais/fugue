@@ -92,7 +92,7 @@ jobs:
         if: github.event_name != 'push' || github.ref_type == 'tag'
         run: |
           # ctest runs every registered test: each must be built, or it fails as "Could not find executable".
-          cmake --build build-helper-vulkan --target fugue-helper-restore-test fugue-helper-fetch-test fugue-helper-upload-test fugue-helper-job-refs-test fugue-helper-serve-flags-test fugue-helper-reconstruct-test fugue-helper-object3d-test fugue-helper-birefnet-test
+          cmake --build build-helper-vulkan --target fugue-helper-restore-test fugue-helper-fetch-test fugue-helper-upload-test fugue-helper-job-refs-test fugue-helper-serve-flags-test fugue-helper-reconstruct-test fugue-helper-object3d-test fugue-helper-birefnet-test fugue-helper-sam-test
           ctest --test-dir build-helper-vulkan --output-on-failure
 
       - name: Compiler cache use

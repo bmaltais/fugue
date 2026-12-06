@@ -50,6 +50,12 @@
 //                        ONNX Runtime's headers, and only where libonnxruntime.so.1 opens (FUGUE_ONNXRUNTIME names
 //                        another file); refused before loading: model_unsupported (the .onnx file's inputs and
 //                        outputs), model_missing (its weights file is not beside it), input_invalid (picture, device)
+//   {"op": "segment", "image": IN, "output": OUT}             a picture and prompts -> the mask of the object they name, a gray
+//                        "context": {"model_path"},            PNG of the picture's size (SAM 2.1 through ONNX Runtime,
+//                        "params": {"positive", "negative",    sam.h; model_path is the bundle's .zip, unpacked once under
+//                        "box", "device", "invert", "soft"}}   the cache). positive, negative: points, one "x y" a line, in the
+//                        picture's pixels; box: "x1 y1 x2 y2" a line (several lines, several objects, one mask). The embeddings
+//                        of the last two pictures are kept, so a new point costs the decoder alone. Where ONNX Runtime opens
 //   {"op": "removebg", "image": IN, "output": OUT}             a picture -> the mask of its subject, a gray PNG of the
 //                        "context": {"model_path"},            picture's size (BiRefNet through ONNX Runtime,
 //                        "params": {"device", "invert",        birefnet.h; white is the subject); threshold 0 keeps
@@ -94,7 +100,7 @@
 //
 // The capability is the operation: text.encode (encode), latent.sample (sample),
 // latent.decode (decode), latent.encode (vae_encode), image.upscale (upscale), image.restore (restore), image.reconstruct
-// (reconstruct, when ONNX Runtime opens), image.removebg (removebg, the same), image.object3d (object3d, when it has CUDA). params.context is the request's
+// (reconstruct, when ONNX Runtime opens), image.removebg (removebg, the same), image.segment (segment, the same), image.object3d (object3d, when it has CUDA). params.context is the request's
 // "context" and the other params its "params"; inputs.conditioning, .latent, .init_latent,
 // .image, .mask and .frames ({"path"}) are its input files, and its outputs are written into output_dir
 // as conditioning.bin, latent.bin, image.png (an upscale of frames: the folder frames-out/), points.ply, splat.ply, mask.png. Jobs
@@ -178,6 +184,9 @@
 #include "onnxruntime_cxx_api.h"
 #include "onnx_image.h"
 #include "reconstruct.h"
+#include "sam.h"
+#include "sam_run.h"
+#include "sam_zip.h"
 #endif
 
 // stb and json.hpp come from stable-diffusion.cpp's thirdparty/, a system include folder here
@@ -1474,6 +1483,219 @@ json runRemoveBackground(const json &request, Contexts &contexts, const Hooks &h
 #endif
 }
 
+// Where bundles (a SAM 2.1 .zip) are unpacked: set from --cache; else the user's cache folder.
+fs::path &samUnpackRoot() {
+    static fs::path root;
+    return root;
+}
+
+#ifdef FUGUE_HELPER_ONNX
+// The SAM embeddings of the last pictures, kept between jobs (a click after a click on the same picture runs the decoder alone).
+fugue_helper::SamEmbeddingCache &samEmbeddings() {
+    static fugue_helper::SamEmbeddingCache cache;
+    return cache;
+}
+#endif
+
+// image.segment: SAM 2.1 through ONNX Runtime (spec 8.1), on the processor or CUDA. The pure parts are sam.h (prompts, choice among the
+// masks, the mask) and sam_zip.h (the bundle), the runs sam_run.h. The encoder runs once per picture: its embeddings are kept for the
+// last two (by the bundle's and the picture's identity), so a change of points is the decoder's work alone.
+json runSegment(const json &request, Contexts &contexts, const Hooks &hooks) {
+#ifndef FUGUE_HELPER_ONNX
+    (void)request;
+    (void)contexts;
+    (void)hooks;
+    fail("input_invalid", "this fugue-helper was built without ONNX Runtime: it cannot segment");
+#else
+    const OnnxRuntime &runtime = onnxRuntime();
+    if (!runtime.ok)
+        fail("input_invalid", "cannot segment: " + runtime.why);
+    const json context = request.value("context", json::object());
+    const json params = request.value("params", json::object());
+    const std::string model = context.value("model_path", "");
+    if (model.empty())
+        fail("input_invalid", "\"model_path\" is required for segment");
+    if (!fugue_helper::isValidUtf8(model))
+        fail("input_invalid", "a model path is not valid UTF-8");
+    const json deviceValue = params.value("device", json("auto"));
+    const std::string device = deviceValue.is_string() ? deviceValue.get<std::string>() : std::string();
+    if (device != "auto" && device != "cuda" && device != "cpu")
+        fail("input_invalid", "device must be auto, cuda or cpu");
+    for (const char *flag : {"invert", "soft"})
+        if (!params.value(flag, json(false)).is_boolean())
+            fail("input_invalid", std::string(flag) + " must be true or false");
+    std::string texts[3];
+    int index = 0;
+    for (const char *name : {"positive", "negative", "box"}) {
+        const json value = params.value(name, json(""));
+        if (!value.is_string())
+            fail("input_invalid", std::string(name) + " must be text");
+        texts[index++] = value.get<std::string>();
+    }
+
+    const fs::path bundle = model;
+    std::error_code ec;
+    if (!fs::is_regular_file(bundle, ec))
+        fail("model_missing", "no model file " + bundle.string());
+    const std::string file = bundle.filename().string();
+    const std::string input = required(request, "image");
+    int width = 0, height = 0, channels = 0;
+    // The size is read from the header and judged before the picture is decoded: a huge one must not take gigabytes first.
+    if (!stbi_info(input.c_str(), &width, &height, &channels))
+        fail("input_invalid", "cannot read the image " + input);
+    if (const std::string why = fugue_helper::birefnetImageError(width, height); !why.empty())
+        fail("input_invalid", why);
+    fugue_helper::SamPrompts prompts;
+    if (const std::string why = fugue_helper::samParsePrompts(texts[0], texts[1], texts[2], width, height, prompts); !why.empty())
+        fail("input_invalid", why);
+
+    // The bundle's two graphs, unpacked once; each is checked like any ONNX model before anything loads.
+    fs::path root = samUnpackRoot();
+    if (root.empty()) {
+        const char *xdg = std::getenv("XDG_CACHE_HOME");
+        const char *home = std::getenv("HOME");
+        if (xdg && *xdg)
+            root = fs::path(xdg) / "fugue-helper";
+        else if (home && *home)
+            root = fs::path(home) / ".cache" / "fugue-helper";
+        else
+            fail("input_invalid", "no cache folder to unpack " + file + " in (no --cache, XDG_CACHE_HOME or HOME)");
+        root /= "unpacked";
+    }
+    fs::create_directories(root, ec);
+    std::string why;
+    const fugue_helper::SamUnpacked unpacked = fugue_helper::samUnpack(bundle, root, why);
+    if (unpacked.encoder.empty())
+        fail("model_unsupported", why);
+    uintmax_t weights = 0;
+    fugue_helper::OnnxGraph encoderGraph, decoderGraph;
+    checkModelFile(unpacked.encoder, weights, encoderGraph, [](const fugue_helper::OnnxGraph &g) { return fugue_helper::samEncoderGraphError(g); });
+    checkModelFile(unpacked.decoder, weights, decoderGraph,
+                   [&](const fugue_helper::OnnxGraph &g) { return fugue_helper::samDecoderGraphError(g, encoderGraph); });
+    if (hooks.cancelled && hooks.cancelled())
+        fail("cancelled", "segment was cancelled");
+    if (hooks.progress)
+        hooks.progress(fugue_helper::kSamChecked);
+
+    const std::vector<std::string> providers = Ort::GetAvailableProviders();
+    const bool hasCuda = std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") != providers.end();
+    if (device == "cuda" && !hasCuda)
+        fail("input_invalid", "ONNX Runtime " + runtime.version + " here has no CUDA provider; Device auto or cpu runs on the processor");
+    const bool cuda = device != "cpu" && hasCuda;
+    constexpr size_t kWorkBytes = size_t(2500) << 20; // what a 1024 x 1024 encoder run takes beside the weights (an estimate: not measured)
+    if (cuda)
+        contexts.makeRoom(static_cast<size_t>(weights) + kWorkBytes);
+
+    // The embeddings: kept ones, or the encoder's run on this picture.
+    std::string key;
+    {
+        std::ifstream in(input, std::ios::binary);
+        if (!in)
+            fail("input_invalid", "cannot read the image " + input);
+        Sha256 hash;
+        std::vector<unsigned char> chunk(1u << 20);
+        while (in) {
+            in.read(reinterpret_cast<char *>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
+            hash.update(chunk.data(), static_cast<size_t>(in.gcount()));
+        }
+        key = fugue_helper::samFolder("", bundle).filename().string() + "|" + hash.hex();
+    }
+    std::shared_ptr<const fugue_helper::SamEmbedding> embedding = samEmbeddings().find(key);
+    if (!embedding) {
+        unsigned char *pixels = stbi_load(input.c_str(), &width, &height, &channels, 4);
+        if (!pixels)
+            fail("input_invalid", "cannot read the image " + input);
+        std::unique_ptr<unsigned char, void (*)(void *)> pixelsOwner(pixels, stbi_image_free);
+        const auto [modelHeight, modelWidth] = fugue_helper::birefnetSize(encoderGraph);
+        const std::vector<float> chw = fugue_helper::birefnetInput(pixels, width, height, modelHeight, modelWidth);
+        pixelsOwner.reset();
+        const auto encodeOnce = [&]() {
+            const auto started = std::chrono::steady_clock::now();
+            OnnxSession opened = openOnnxSession(unpacked.encoder, cuda, device == "cuda", "segment");
+            if (hooks.progress)
+                hooks.progress(fugue_helper::kSamLoaded);
+            const auto loaded = std::chrono::steady_clock::now();
+            Ort::RunOptions run;
+            fugue_helper::SamEmbedding result;
+            {
+                const StopScope stop(hooks, run, "segment");
+                try {
+                    result = fugue_helper::runSamEncoder(*opened.session, encoderGraph, chw, modelHeight, modelWidth, run);
+                } catch (const Ort::Exception &e) {
+                    if (hooks.cancelled && hooks.cancelled())
+                        fail("cancelled", "segment was cancelled");
+                    failOnnx(e, "running " + file + " (encoder)");
+                } catch (const fugue_helper::OnnxOutputError &e) {
+                    fail("model_unsupported", file + ": " + e.what());
+                }
+            }
+            std::fprintf(stderr, "fugue-helper: segment encoder on %s: session %.2f s, run %.2f s\n", opened.device.c_str(),
+                         std::chrono::duration<double>(loaded - started).count(),
+                         std::chrono::duration<double>(std::chrono::steady_clock::now() - loaded).count());
+            return result; // the session ends here: its device memory goes back
+        };
+        fugue_helper::SamEmbedding fresh;
+        try {
+            fresh = encodeOnce();
+        } catch (const Failure &failure) {
+            // The engine's loaded models may hold the memory it needs: free them, and try once more.
+            if (failure.code != "out_of_memory" || !cuda || !contexts.dropOthers(nullptr))
+                throw;
+            fresh = encodeOnce();
+        }
+        samEmbeddings().put(key, fresh);
+        embedding = std::make_shared<const fugue_helper::SamEmbedding>(std::move(fresh));
+    } else if (hooks.progress) {
+        hooks.progress(fugue_helper::kSamLoaded);
+    }
+    if (hooks.progress)
+        hooks.progress(fugue_helper::kSamEncoded);
+
+    // The decoder: one small session for the job, run once per object (twice for a box that needs its centre as a point).
+    OnnxSession opened = openOnnxSession(unpacked.decoder, cuda, device == "cuda", "segment");
+    Ort::RunOptions run;
+    fugue_helper::SamPlane union_;
+    {
+        const StopScope stop(hooks, run, "segment");
+        const auto decode = [&](const fugue_helper::SamObject &object) {
+            std::vector<float> coords, labels;
+            fugue_helper::samDecoderPrompts(object, width, height, coords, labels);
+            try {
+                return fugue_helper::runSamDecoder(*opened.session, decoderGraph, *embedding, std::move(coords), std::move(labels), run);
+            } catch (const Ort::Exception &e) {
+                if (hooks.cancelled && hooks.cancelled())
+                    fail("cancelled", "segment was cancelled");
+                failOnnx(e, "running " + file + " (decoder)");
+            } catch (const fugue_helper::OnnxOutputError &e) {
+                fail("model_unsupported", file + ": " + e.what());
+            }
+        };
+        for (const fugue_helper::SamObject &object : fugue_helper::samObjects(prompts)) {
+            fugue_helper::samUnion(union_, fugue_helper::samLook(decode, object, width, height));
+            if (hooks.cancelled && hooks.cancelled())
+                fail("cancelled", "segment was cancelled");
+        }
+    }
+    if (hooks.progress)
+        hooks.progress(fugue_helper::kSamDecoded);
+    const std::vector<uint8_t> mask = fugue_helper::samMask(union_, width, height, params.value("invert", false), params.value("soft", false));
+    const std::string out = required(request, "output");
+    const std::string part = out + ".part"; // written beside, then renamed: whole or not there
+    if (!stbi_write_png(part.c_str(), width, height, 1, mask.data(), width)) {
+        removeQuietly(part);
+        fail("helper_failed", "cannot write " + part);
+    }
+    fs::rename(part, out, ec);
+    if (ec) {
+        removeQuietly(part);
+        fail("helper_failed", "cannot write " + out + ": " + ec.message());
+    }
+    if (hooks.progress)
+        hooks.progress(1.0);
+    return {{"outputs", json::array({json{{"mask", out}}})}};
+#endif
+}
+
 // image.object3d: TripoSplat through ONNX Runtime on CUDA (spec 8.1); the pure parts are object3d.h.
 #ifdef FUGUE_HELPER_ONNX
 struct ObjectModels {
@@ -1847,10 +2069,12 @@ json run(const json &request, Contexts &contexts, const Hooks &hooks = {}) {
         return runReconstruct(request, contexts, hooks);
     if (op == "removebg")
         return runRemoveBackground(request, contexts, hooks);
+    if (op == "segment")
+        return runSegment(request, contexts, hooks);
     if (op == "object3d")
         return runObject3d(request, contexts, hooks);
     if (op != "encode" && op != "sample" && op != "decode" && op != "vae_encode" && op != "generate")
-        fail("input_invalid", "unknown op \"" + op + "\"; use encode, sample, decode, vae_encode, generate, upscale, restore, reconstruct, removebg or object3d");
+        fail("input_invalid", "unknown op \"" + op + "\"; use encode, sample, decode, vae_encode, generate, upscale, restore, reconstruct, removebg, segment or object3d");
 
     // A mask is read and checked first, so a wrong one is refused before any model loads.
     const json params = request.value("params", json::object());
@@ -2362,6 +2586,8 @@ private:
         const std::string ext = fs::path(rel).extension().string();
         if (ext == ".json" && rel.compare(0, 11, "tokenizers/") == 0)
             return true; // a tokenizer's file (MOSS Image) is a model of its own type
+        if (ext == ".zip" && rel.compare(0, 5, "sam2/") == 0)
+            return true; // a SAM 2.1 bundle (encoder and decoder graphs in a zip; image.segment unpacks it)
         std::string lower;
         for (const char c : ext)
             lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2456,7 +2682,7 @@ private:
     static std::vector<std::string> folders(const std::string &key) {
         static const std::map<std::string, std::vector<std::string>> byKey{
             {"diffusion_model_path", {"diffusion_models", "unet", "checkpoints"}},
-            {"model_path", {"checkpoints", "diffusion_models", "vggt", "birefnet"}},
+            {"model_path", {"checkpoints", "diffusion_models", "vggt", "birefnet", "sam2"}},
             {"vae_path", {"triposplat-parts", "vae"}},
             {"taesd_path", {"vae_approx", "vae"}},
             {"llm_path", {"text_encoders", "clip"}},
@@ -3023,6 +3249,7 @@ private:
         if (reconstructAvailable()) { // ONNX Runtime opens: the ops that run on the processor too
             list.push_back("image.reconstruct");
             list.push_back("image.removebg");
+            list.push_back("image.segment");
         }
         if (object3dAvailable())
             list.push_back("image.object3d");
@@ -3585,6 +3812,7 @@ private:
                                                             {"image.restore", "restore"},
                                                             {"image.reconstruct", "reconstruct"},
                                                             {"image.removebg", "removebg"},
+                                                            {"image.segment", "segment"},
                                                             {"image.object3d", "object3d"}};
         const std::string capability = message.value("capability", "");
         const auto op = ops.find(capability);
@@ -3609,7 +3837,7 @@ private:
             request["output"] = (dir / "image.png").string();
         else if (op->second == "reconstruct")
             request["output"] = (dir / "points.ply").string();
-        else if (op->second == "removebg")
+        else if (op->second == "removebg" || op->second == "segment")
             request["output"] = (dir / "mask.png").string();
         else if (op->second == "object3d")
             request["output"] = (dir / "splat.ply").string();
@@ -4061,8 +4289,10 @@ int serveHttp(int argc, char **argv) {
     else if (const char *home = std::getenv("HOME"); home && *home)
         state = fs::path(home) / ".local" / "state";
     Models index(roots, state.empty() ? fs::path() : state / "fugue" / "model-hashes.json");
-    if (!cache.empty())
+    if (!cache.empty()) {
         index.setStageRoot(fs::path(cache) / ".staged"); // an ONNX graph and its weights from two folders are put together there
+        samUnpackRoot() = fs::path(cache) / ".unpacked"; // a SAM 2.1 bundle's graphs are unpacked there
+    }
     Server server(&index, base);
     fugue_helper::FetchConfig fetchConfig;
     if (!cache.empty()) {

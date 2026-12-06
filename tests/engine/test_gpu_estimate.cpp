@@ -220,6 +220,14 @@ private slots:
         work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024));
         QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
     }
+    void aSegmentHoldsOnlyItsOwnBundleForItsJob() {
+        // SAM 2.1 (Select Subject, base+ bundle): the helper frees the others for it and drops it with the job, as for a Remove Background.
+        QList<GpuWork> work = klein9b();
+        work << stage("pick", "image.segment", {file(GpuPart::Own, "sam2.1_hiera_base_plus_20260221.zip", 271998747)});
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 259 + 2500 + kGpuRuntimeMb);
+        work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024));
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
+    }
     void aLoraWorkflowsStagesAreKeyedAsTheHelpersJobs() {
         // The estimate's key of each stage is the one HelperProvider records the job's measured peak under: the context's files,
         // not the LoRAs (the helper is sent them for the encode and the sample only).

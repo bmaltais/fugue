@@ -428,7 +428,8 @@ public:
         const std::string lower = lowerCase(name);
         if (isOnnxFileName(name))
             return true;
-        for (const char *end : {".safetensors", ".gguf", ".sft", ".json"}) {
+        // A .zip is SAM 2.1's bundle (image.segment unpacks two graphs from it, by fixed names: sam_zip.h); nothing else opens one.
+        for (const char *end : {".safetensors", ".gguf", ".sft", ".json", ".zip"}) {
             const size_t length = std::char_traits<char>::length(end);
             if (lower.size() > length && lower.compare(lower.size() - length, length, end) == 0)
                 return true;
