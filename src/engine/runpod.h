@@ -228,7 +228,7 @@ public:
     struct Options {
         int pollMs = 3000;                 // between looks at a starting pod
         int readyTimeoutMs = 20 * 60000;   // a pod that is not ready by then (ssh port, bootstrap and install included) is ended (it would bill for nothing)
-        int sshDirectTimeoutMs = 180000;   // a RUNNING pod that has no public ssh port by then is ended
+        int sshDirectTimeoutMs = 120000;   // a RUNNING pod that has no public ssh port by then is ended (and another made in another data center)
         int bootstrapTimeoutMs = 90000;    // sshd may lag behind ssh.direct: a refused connection is tried again every bootstrapRetryMs for this long
         int bootstrapRetryMs = 3000;
         int tickMs = 30000;                // between the idle and budget checks of startReaping()
@@ -329,6 +329,7 @@ private:
     void findPod(std::shared_ptr<Attempt> attempt, int tries, const QString &why);
     QDateTime now() const;
     double costOf(const RunPodState &state) const;
+    void beginCreate(std::shared_ptr<Attempt> attempt);
     void create(std::shared_ptr<Attempt> attempt);
     void created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod);
     void adopt(const RunPodState &state, Done done);

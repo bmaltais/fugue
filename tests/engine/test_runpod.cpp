@@ -57,6 +57,9 @@ struct FakeRunPod {
     int extraPages = 0;      // the list is cursor-paginated: this many more pages follow the first (each with a pod that is a stray)
     bool endlessPages = false; // every page says there is another
     bool dcNoArray = false;  // ... and EU-RO-1 comes without a gpuAvailability array
+    QString defaultDc = "US-KS-2"; // the data center a create with no dataCenterIds lands in
+    QStringList noDirectDcs;       // a pod made in one of these never gets ssh.direct
+    QString podDc;                 // the data center of the pod made last
     bool dcCatalog = false;  // GET /v2/catalog/datacenters answers the three data centers below (else 404)
 
     bool start() {
@@ -69,6 +72,7 @@ struct FakeRunPod {
                 return HttpResponse{400, R"({"title":"Bad Request","detail":"no capacity for this GPU"})", "application/problem+json"};
             pollsSeen = 0;
             podGone = false;
+            podDc = body.contains("dataCenterIds") ? body.value("dataCenterIds").toArray().at(0).toString() : defaultDc;
             lastName = body.value("name").toString();
             if (createStatus && !createMakes)
                 return HttpResponse{createStatus, "oops", "text/plain"};
@@ -82,7 +86,8 @@ struct FakeRunPod {
                 return HttpResponse{404, R"({"detail":"no such pod"})"};
             const bool running = ++pollsSeen > startingPolls;
             QJsonObject pod{{"id", "pod123"}, {"status", !podStatusOverride.isEmpty() ? podStatusOverride : running ? "RUNNING" : "STARTING"}};
-            const bool direct = !neverDirect && pollsSeen > startingPolls + noDirectPolls;
+            pod["dataCenterId"] = podDc;
+            const bool direct = !neverDirect && !noDirectDcs.contains(podDc) && pollsSeen > startingPolls + noDirectPolls;
             pod["ssh"] = QJsonObject{{"direct", direct ? QJsonValue(QJsonObject{{"host", sshHost}, {"port", 2222}, {"username", "root"}}) : QJsonValue(QJsonValue::Null)}};
             return HttpResponse{200, QJsonDocument(pod).toJson()};
         });
@@ -327,6 +332,8 @@ private slots:
         m_fake.createStatus = m_fake.actionCalls = 0;
         m_fake.createMakes = false;
         m_fake.dcCatalog = false;
+        m_fake.noDirectDcs.clear();
+        m_fake.defaultDc = "US-KS-2";
         m_fake.dcNoArray = false;
         m_fake.idOverride.clear();
         m_fake.actionStatus = 204;
@@ -438,6 +445,60 @@ private slots:
         QCOMPARE(m_boot.calls, 0);
         QCOMPARE(pod.status().value("state").toString(), QString("stopped"));
         QVERIFY(!QFileInfo::exists(keysRoot() + "/pod123"));
+    }
+
+    // The public ssh port depends on the data center: a pod without one is ended and the same GPU is asked for again in the data centers the catalog
+    // lists for it, minus the bad one.
+    void aPodWithNoPublicSshPortIsReplacedInAnotherDataCenter() {
+        m_fake.dcCatalog = true;
+        m_fake.noDirectDcs = {"US-KS-2"};
+        RunPod::Options o = options();
+        o.sshDirectTimeoutMs = 100;
+        RunPod pod(instance({{"volume_id", ""}, {"datacenter", ""}}), nullptr, o);
+        QStringList progress;
+        connect(&pod, &RunPod::progress, this, [&](const QString &line) { progress << line; });
+        const Result<QJsonObject> started = start(pod);
+        QVERIFY2(started.ok(), qPrintable(started.errors().value(0).message));
+        QCOMPARE(started->value("state").toString(), QString("ready"));
+        const QList<HttpRequest> creates = m_fake.server.requestsTo("POST", "/v2/pods");
+        QCOMPARE(creates.size(), 3); // the A100 refused, the 4090 in US-KS-2 (no ssh port), the 4090 again
+        const QJsonObject first = QJsonDocument::fromJson(creates.at(1).body).object(), second = QJsonDocument::fromJson(creates.at(2).body).object();
+        QVERIFY(!first.contains("dataCenterIds"));
+        QCOMPARE(second.value("gpu").toObject().value("id").toString(), QString("NVIDIA GeForce RTX 4090"));
+        QCOMPARE(second.value("dataCenterIds").toArray(), (QJsonArray{"AP-JP-1", "EU-RO-1"})); // listed for the GPU, without US-KS-2
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1); // the first pod was ended; the second is the ready one
+        QVERIFY(!progress.filter("No public ssh port in US-KS-2; ending that pod and trying another data center.").isEmpty());
+    }
+
+    // A data center the person (or the volume) chose is the only one allowed: no retry elsewhere.
+    void aChosenDataCenterIsNeverLeftForAPodWithoutASshPort() {
+        m_fake.dcCatalog = true;
+        m_fake.noDirectDcs = {"EU-RO-1"};
+        RunPod::Options o = options();
+        o.sshDirectTimeoutMs = 100;
+        RunPod pod(instance(), nullptr, o); // datacenter EU-RO-1
+        const Result<QJsonObject> started = start(pod);
+        QVERIFY(!started.ok());
+        QVERIFY(started.errors().first().message.contains("no public ssh port"));
+        QCOMPARE(m_fake.posts("/v2/pods"), 1);
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1);
+    }
+
+    // At most three pods per start, and every one of them ended.
+    void noMoreThanThreePodsAreMadeForOneStart() {
+        m_fake.dcCatalog = true;
+        m_fake.neverDirect = true; // every data center
+        RunPod::Options o = options();
+        o.sshDirectTimeoutMs = 100;
+        RunPod pod(instance({{"volume_id", ""}, {"datacenter", ""}, {"gpus", "NVIDIA GeForce RTX 4090"}}), nullptr, o);
+        const Result<QJsonObject> started = start(pod);
+        QVERIFY(!started.ok());
+        QVERIFY(started.errors().first().message.contains("no public ssh port"));
+        QCOMPARE(m_fake.posts("/v2/pods"), 3);
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 3); // each pod was ended
+        QCOMPARE(pod.status().value("state").toString(), QString("stopped"));
+        QVERIFY(!QFileInfo::exists(keysRoot() + "/pod123"));
+        QVERIFY(QDir(keysRoot()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
     }
 
     // sshd may lag behind ssh.direct: a refused connect is tried again; one that never works ends the pod.

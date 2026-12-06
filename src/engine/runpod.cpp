@@ -869,8 +869,15 @@ struct RunPod::Attempt {
     QString createdId; // the pod that was made, once it is
     std::optional<SignedRelease> source; // the verified prebuilt helper, fetched before anything is rented
     QStringList refused; // why each GPU was not given
+    int pods = 0;        // pods made by this start (a pod without a public ssh port is ended and another is made elsewhere, up to kMaxPodsPerStart)
+    QStringList badDataCenters; // data centers whose pod got no public ssh port
+    std::optional<QList<RunPodDataCenter>> catalog; // the data centers' stock, fetched when the first pod has to be replaced
     Done done;
 };
+
+namespace {
+constexpr int kMaxPodsPerStart = 3;
+}
 
 QString defaultRunPodGpu(const QList<RunPodGpu> &catalog, int minGb) {
     const RunPodGpu *best = nullptr, *roomy = nullptr;
@@ -969,22 +976,7 @@ void RunPod::start(Done done, std::optional<RunPodQuote> shown) {
         attempt->nonce = hexKey().left(12);
         attempt->name = QStringLiteral("fugue-helper-%1-%2").arg(runPodSlug(m_instance.name), attempt->nonce);
         attempt->done = done;
-        const auto begin = [this, done, attempt] {
-            // The intent first: a crash between the request and its answer leaves a record that names the pod it may have made.
-            RunPodState intent = state();
-            intent.state = QStringLiteral("creating");
-            intent.podId.clear();
-            intent.nonce = attempt->nonce;
-            intent.startedAt = now();
-            if (!save(intent))
-                return finish(done, failure(QStringLiteral("permission_denied"), QStringLiteral("The state could not be saved, so nothing was started."), stateProblem()));
-            // The pod's key pair, made under the nonce before the create (the pod id is not known yet); created() renames the folder.
-            const Result<QString> pub = makePodKey(m_options.keysRoot + QLatin1Char('/') + attempt->nonce);
-            if (!pub)
-                return giveUp(attempt, Result<QJsonObject>(pub.errors()));
-            attempt->pubKey = pub.value();
-            create(attempt);
-        };
+        const auto begin = [this, attempt] { beginCreate(attempt); };
         const auto proceed = [this, done, attempt, begin] {
             if (m_settings.dataCenter.isEmpty())
                 return begin();
@@ -1025,6 +1017,24 @@ void RunPod::start(Done done, std::optional<RunPodQuote> shown) {
             proceed();
         });
     });
+}
+
+void RunPod::beginCreate(std::shared_ptr<Attempt> attempt) {
+    const Done done = attempt->done;
+    // The intent first: a crash between the request and its answer leaves a record that names the pod it may have made.
+    RunPodState intent = state();
+    intent.state = QStringLiteral("creating");
+    intent.podId.clear();
+    intent.nonce = attempt->nonce;
+    intent.startedAt = now();
+    if (!save(intent))
+        return finish(done, failure(QStringLiteral("permission_denied"), QStringLiteral("The state could not be saved, so nothing was started."), stateProblem()));
+    // The pod's key pair, made under the nonce before the create (the pod id is not known yet); created() renames the folder.
+    const Result<QString> pub = makePodKey(m_options.keysRoot + QLatin1Char('/') + attempt->nonce);
+    if (!pub)
+        return giveUp(attempt, Result<QJsonObject>(pub.errors()));
+    attempt->pubKey = pub.value();
+    create(attempt);
 }
 
 void RunPod::adopt(const RunPodState &existing, Done done) {
@@ -1084,8 +1094,21 @@ void RunPod::create(std::shared_ptr<Attempt> attempt) {
                      {"env", QJsonObject{{"PUBLIC_KEY", attempt->pubKey}}}};
     if (!m_settings.volumeId.isEmpty())
         body.insert("mounts", QJsonObject{{"network", QJsonArray{QJsonObject{{"volumeId", m_settings.volumeId}, {"path", "/workspace"}}}}});
-    if (!m_settings.dataCenter.isEmpty())
+    if (!m_settings.dataCenter.isEmpty()) {
         body.insert("dataCenterIds", QJsonArray{m_settings.dataCenter});
+    } else if (!attempt->badDataCenters.isEmpty()) {
+        // A pod here had no public ssh port: only the data centers the catalog lists this GPU in, minus every bad one.
+        QJsonArray allowed;
+        for (const RunPodDataCenter &dc : attempt->catalog.value_or(QList<RunPodDataCenter>()))
+            if ((!dc.hasStock || dc.stockOf(gpu) != QLatin1String("NONE")) && !attempt->badDataCenters.contains(dc.id, Qt::CaseInsensitive))
+                allowed.append(dc.id);
+        if (allowed.isEmpty()) {
+            attempt->refused << QStringLiteral("%1: no other data center lists it").arg(gpu);
+            ++attempt->index;
+            return create(attempt);
+        }
+        body.insert("dataCenterIds", allowed);
+    }
     api("POST", QStringLiteral("/pods"), compactJson(body), [this, attempt, gpu](const RunPodReply &reply) {
         const QJsonObject pod = QJsonDocument::fromJson(reply.body).object();
         if ((reply.status == 200 || reply.status == 201) && !pod.value("id").toString().isEmpty())
@@ -1121,6 +1144,7 @@ void RunPod::findPod(std::shared_ptr<Attempt> attempt, int tries, const QString 
 void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     const QString podId = pod.value("id").toString();
     attempt->createdId = podId;
+    ++attempt->pods;
     static const QRegularExpression plausible(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
     const auto terminateAndFail = [this, attempt, podId](const Result<QJsonObject> &why) {
         api("POST", QStringLiteral("/pods/") + podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, attempt, podId, why](const RunPodReply &reply) {
@@ -1237,17 +1261,45 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
                     emit progress(QStringLiteral("The pod runs; waiting for its public ssh port."));
                     return again();
                 }
-                // It does not come (Community hosts and some data centers have none). Another GPU would be another paid pod: end this one.
-                emit progress(QStringLiteral("RunPod gave the pod no public ssh port; ending it."));
+                // It does not come (some data centers have none). The same data center would give the same: end this pod and ask elsewhere.
                 const qint64 seconds = sshWait->elapsed() / 1000;
-                return stop([this, done, seconds](const Result<QJsonObject> &ended) {
+                const QString where = pod.value("dataCenterId").toString().trimmed();
+                const auto giveUpHere = [this, done, seconds] {
+                    emit progress(QStringLiteral("RunPod gave the pod no public ssh port; ending it."));
+                    stop([this, done, seconds](const Result<QJsonObject> &ended) {
+                        if (!ended)
+                            return finish(done, ended);
+                        finish(done, failure(QStringLiteral("provider_unreachable"),
+                                             QStringLiteral("RunPod gave this pod no public ssh port, which Fugue needs (Community hosts and some data centers have none). The pod was ended after %1 s (about %2).")
+                                                 .arg(seconds).arg(moneyText(state().lastCostUsd)),
+                                             QStringLiteral("Use the Secure cloud, or another data center.")));
+                    }, QStringLiteral("lost"));
+                };
+                // Only a start that chose no data center can move; an adopted pod (no candidates) is only ended.
+                if (!m_settings.dataCenter.isEmpty() || where.isEmpty() || attempt->candidates.isEmpty() || attempt->pods >= kMaxPodsPerStart)
+                    return giveUpHere();
+                emit progress(QStringLiteral("No public ssh port in %1; ending that pod and trying another data center.").arg(where));
+                stop([this, attempt, where](const Result<QJsonObject> &ended) {
                     if (!ended)
-                        return finish(done, ended);
-                    finish(done, failure(QStringLiteral("provider_unreachable"),
-                                         QStringLiteral("RunPod gave this pod no public ssh port, which Fugue needs (Community hosts and some data centers have none). The pod was ended after %1 s (about %2).")
-                                             .arg(seconds).arg(moneyText(state().lastCostUsd)),
-                                         QStringLiteral("Use the Secure cloud, or another data center.")));
+                        return finish(attempt->done, ended);
+                    attempt->badDataCenters << where;
+                    attempt->nonce = hexKey().left(12); // a new pod, a new key pair and name
+                    attempt->name = QStringLiteral("fugue-helper-%1-%2").arg(runPodSlug(m_instance.name), attempt->nonce);
+                    attempt->createdId.clear();
+                    const auto again = [this, attempt] { beginCreate(attempt); };
+                    if (attempt->catalog)
+                        return again();
+                    dataCenters([this, attempt, again](const Result<QList<RunPodDataCenter>> &list) {
+                        if (!list)
+                            return giveUp(attempt, failure(QStringLiteral("provider_unreachable"),
+                                                           QStringLiteral("RunPod gave the pod no public ssh port, and the data centers could not be listed to try another (%1). The pod was ended.")
+                                                               .arg(list.errors().value(0).message),
+                                                           QStringLiteral("Use the Secure cloud, or another data center.")));
+                        attempt->catalog = list.value();
+                        again();
+                    });
                 }, QStringLiteral("lost"));
+                return;
             }
             provision(podId, attempt, user, host, port, done, clock);
         });
