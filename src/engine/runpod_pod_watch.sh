@@ -1,7 +1,7 @@
 #!/bin/sh
 # Pod-side watchdog (runpod-ssh design 4). Ends the pod when no Fugue ssh session has been alive for --idle-s, or at --deadline (unix time, 0 = none),
 # using the pod's own key from PID 1's environment. --grace-s G: the idle clock starts G seconds from now (a start is still installing the helper
-# and has no session yet). Usage: runpod_pod_watch.sh --idle-s N [--deadline T] [--grace-s G] [--period MS]
+# and has no session yet); the grace ends as soon as one live session has been seen. Usage: runpod_pod_watch.sh --idle-s N [--deadline T] [--grace-s G] [--period MS]
 # Env (test seams): FUGUE_POD_WATCH_API (loopback http only), FUGUE_POD_WATCH_ENVIRON (default /proc/1/environ), FUGUE_POD_WATCH_STATUS.
 idle=900 deadline=0 period=30000 grace=0
 while [ $# -gt 0 ]; do
@@ -66,6 +66,8 @@ finish() {
   done
 }
 
+# The idle clock reads `last`: it starts at now+grace, and a live session sets it to now. So the grace ends the first time a session is seen, and
+# only --idle-s counts after that.
 last=$(($(date +%s) + grace))
 while :; do
   now=$(date +%s)
