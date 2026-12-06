@@ -1385,12 +1385,15 @@ json runRemoveBackground(const json &request, Contexts &contexts, const Hooks &h
     const std::string file = path.filename().string();
     const std::string input = required(request, "image");
     int width = 0, height = 0, channels = 0;
+    // The size is read from the header and judged before the picture is decoded: a huge one must not take gigabytes first.
+    if (!stbi_info(input.c_str(), &width, &height, &channels))
+        fail("input_invalid", "cannot read the image " + input);
+    if (const std::string why = fugue_helper::birefnetImageError(width, height); !why.empty())
+        fail("input_invalid", why);
     unsigned char *pixels = stbi_load(input.c_str(), &width, &height, &channels, 4);
     if (!pixels)
         fail("input_invalid", "cannot read the image " + input);
     std::unique_ptr<unsigned char, void (*)(void *)> pixelsOwner(pixels, stbi_image_free);
-    if (const std::string why = fugue_helper::birefnetImageError(width, height); !why.empty())
-        fail("input_invalid", why);
     const auto [modelHeight, modelWidth] = fugue_helper::birefnetSize(graph);
     const std::vector<float> chw = fugue_helper::birefnetInput(pixels, width, height, modelHeight, modelWidth);
     pixelsOwner.reset();
