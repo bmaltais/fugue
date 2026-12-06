@@ -637,7 +637,7 @@ private slots:
         QVERIFY2(error.hint.contains("`fugue pair gx10`"), qPrintable(error.hint));
         QVERIFY2(error.hint.contains("onnxruntime-cpu"), qPrintable(error.hint));
         QVERIFY(helperLacksCapability(QStringLiteral("image.reconstruct"), QStringLiteral("box"), QStringLiteral("ssh")).hint.contains("fugue pair --ssh box --upgrade"));
-        QVERIFY(helperLacksCapability(QStringLiteral("latent.sample"), QStringLiteral("pod"), QStringLiteral("runpod")).hint.contains("helper image"));
+        QVERIFY(helperLacksCapability(QStringLiteral("latent.sample"), QStringLiteral("pod"), QStringLiteral("runpod")).hint.contains("updates the pod"));
     }
 
     void modelMissingAndOutOfMemoryKeepTheirCodes() {
