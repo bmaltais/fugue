@@ -67,11 +67,13 @@ finish() {
 }
 
 # The idle clock reads `last`: it starts at now+grace, and a live session sets it to now. So the grace ends the first time a session is seen, and
-# only --idle-s counts after that.
-last=$(($(date +%s) + grace))
+# only --idle-s counts after that. A `ready` file in the status folder ends the grace the same way.
+last=$(($(date +%s) + grace)) readyseen=
 while :; do
   now=$(date +%s)
   if alive; then last=$now; fi
+  # Fugue's `ready` marker (touched once the helper install is verified) also ends the grace, and starts the idle clock from now, once.
+  if [ -z "$readyseen" ] && [ -e "${status%/*}/ready" ]; then readyseen=1; [ "$last" -le "$now" ] || last=$now; fi
   if [ "$deadline" -gt 0 ] && [ "$now" -ge "$deadline" ]; then finish budget; fi
   if [ $((now - last)) -ge "$idle" ]; then finish idle; fi
   snooze "$period"

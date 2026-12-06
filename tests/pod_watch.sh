@@ -52,6 +52,10 @@ grep -q 'reason=idle' "$work/status" || fail "grace after a session: no idle"
 reset; mkdir "$work/tmp/fugue-ssh.a"; echo 999999 >"$work/tmp/fugue-ssh.a/pid"
 rc=0; T=2 run --idle-s 0 --grace-s 60 || rc=$?; [ "$rc" = 124 ] || fail "grace, no live pid: exit $rc"
 
+# the `ready` marker (next to the status file) ends the grace: idle fires 1 s later; without it the grace still holds
+reset; touch "$work/ready"; run --idle-s 1 --grace-s 600 || fail "ready marker: exit $?"; grep -q 'reason=idle' "$work/status" || fail "ready marker: no idle"
+rm -f "$work/ready"; reset; rc=0; T=2 run --idle-s 0 --grace-s 600 || rc=$?; [ "$rc" = 124 ] || fail "no marker: exit $rc"
+
 # a live session keeps the pod; a zombie or a dead pid does not
 reset; mkdir "$work/tmp/fugue-ssh.a"; sleep 30 & live=$!; echo $live >"$work/tmp/fugue-ssh.a/pid"
 rc=0; T=2 run --idle-s 1 || rc=$?; [ "$rc" = 124 ] || fail "live: exit $rc"; [ ! -e "$work/calls" ] || fail "live: called the API"

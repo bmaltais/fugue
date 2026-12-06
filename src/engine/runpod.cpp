@@ -1454,7 +1454,12 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
                                               ? options.install(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, callbacks)
                                               : runPodInstall(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, thisFugueEnginePins(), callbacks);
             if (!installed.ok)
-                out.errors = installed.errors.isEmpty() ? Errors{makeError(QStringLiteral("setup_failed"), QStringLiteral("The helper could not be installed on the pod."))} : installed.errors;
+                out.errors = installed.errors.isEmpty() ? Errors{makeError(QStringLiteral("setup_failed"), QStringLiteral("The helper could not be installed on the pod."))} : installed.errors; else {
+                // The install ran over plain ssh, which the watchdog cannot see: tell it the start is done so its grace ends now. Best effort.
+                const RemoteResult marked = installShell->run(QStringLiteral("touch %1").arg(fugue::shellQuote(m_options.home + QStringLiteral("/.fugue-pod/ready"))), {}, [](const QString &) {});
+                if (marked.exitCode != 0)
+                    say(QStringLiteral("The pod's watchdog could not be told the helper is ready; its start grace runs out by itself."));
+            }
         }();
         const bool timedOut = clock->elapsed() > limit;
         QMetaObject::invokeMethod(this, [=, this] {

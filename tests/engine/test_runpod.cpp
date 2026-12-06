@@ -167,6 +167,10 @@ class FakeShell : public RemoteShell {
 public:
     explicit FakeShell(FakeBootstrap *state) : m_state(state) {}
     RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override {
+        if (command.startsWith("touch ")) { // the ready marker after the install: not a bootstrap
+            m_state->scripts << command;
+            return {0, {}, {}};
+        }
         ++m_state->calls;
         m_state->scripts << command;
         m_state->payloadSize = stdinBytes.size();
@@ -522,6 +526,20 @@ private slots:
         QVERIFY(!QFileInfo::exists(keysRoot() + "/pod123"));
     }
 
+    // The watchdog's start grace ends once the helper is verified: a `touch .../.fugue-pod/ready` runs after a good install, never after a failed one.
+    void aGoodInstallTouchesTheReadyMarker() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        QVERIFY(m_boot.scripts.last().startsWith("touch ") && m_boot.scripts.last().contains("/.fugue-pod/ready"));
+    }
+    void aFailedInstallDoesNotTouchTheReadyMarker() {
+        m_install.fail = true;
+        auto pod = make();
+        QVERIFY(!start(*pod).ok());
+        for (const QString &script : std::as_const(m_boot.scripts))
+            QVERIFY(!script.contains("/.fugue-pod/ready"));
+    }
+
     // A helper that does not install (or does not answer) leaves a useless pod: it is ended and the reason is the person's.
     void aFailedInstallEndsThePod() {
         m_install.fail = true;
@@ -649,7 +667,7 @@ private slots:
         // The argv: the pod target, before the destination.
         QStringList argv;
         for (const QString &name : QDir(fakeDir).entryList({"ssh.*.log"}, QDir::Files))
-            if (const QString text = QString::fromUtf8(fileText(fakeDir + "/" + name)); text.contains("arg:-p\narg:2222"))
+            if (const QString text = QString::fromUtf8(fileText(fakeDir + "/" + name)); text.contains("arg:-p\narg:2222") && text.contains("accept-new"))
                 argv = text.split('\n');
         QVERIFY(argv.contains("arg:-F") && argv.contains("arg:none"));
         QVERIFY(argv.contains("arg:StrictHostKeyChecking=accept-new")); // the bootstrap alone accepts the pod's host key; every later connection requires it
