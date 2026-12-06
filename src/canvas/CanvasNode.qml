@@ -1673,8 +1673,22 @@ Item {
                         height: (errorChip.expanded ? errorFull.height : errorText.height) + (errorMore.visible ? errorMore.height + face.u : 0) + 3 * face.u + (installPackChip.visible ? installPackChip.height + face.u : 0)
                         radius: node.look.smallCorner
                         color: node.look.errorChip
-                        // Hangs below the card: met where it is the card on top or nothing is there, so neither its tip nor its tap reaches through another card.
-                        containmentMask: CardTopMask { item: errorChip; card: node; overEmpty: true }
+                        // Hangs below the card: part of the card's hit shape, so neither its tip nor its tap reaches through another card.
+                        containmentMask: CardTopMask { item: errorChip; card: node }
+                        // The model hit-tests the chip as part of this card (CanvasModel::setErrorChip); a magnifier's copy is not a card.
+                        readonly property real reportedY: visible ? y : 0
+                        readonly property real reportedHeight: visible ? height : 0
+                        onReportedYChanged: reportChip()
+                        onReportedHeightChanged: reportChip()
+                        Component.onCompleted: reportChip()
+                        // Kept in properties: `node` is already gone when the chip is destroyed.
+                        readonly property string reportedId: node.lensCopy ? "" : node.nodeId
+                        readonly property var reportedModel: node.canvasModel
+                        Component.onDestruction: if (reportedId !== "" && reportedModel) reportedModel.setErrorChip(reportedId, 0, 0)
+                        function reportChip() {
+                            if (!node.lensCopy && node.canvasModel)
+                                node.canvasModel.setErrorChip(node.nodeId, reportedY, reportedHeight)
+                        }
                         clip: true // so the mask also reaches its children (the full text, More, the install button)
                         // The full text (a missing pack's words are short; the technical text is here).
                         HoverHandler { id: errorHover }

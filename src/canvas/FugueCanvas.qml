@@ -130,9 +130,9 @@ FocusScope {
         const card = topCard(w)
         return card !== null && !model.takesPointer(card, canvas.mapToItem(null, px, py))
     }
-    // The card drawn on top at the world point, or null.
+    // The card that takes the pointer at the world point (on top by its body or its error chip), or null.
     function topCard(w) {
-        const top = model.nodeAt(w.x, w.y)
+        const top = model.cardOwnerAt(w.x, w.y)
         for (let i = 0; i < nodes.count; ++i) {
             const card = nodes.itemAt(i) as CanvasNode
             if (card && card.nodeId === top)
@@ -140,15 +140,13 @@ FocusScope {
         }
         return null
     }
-    // Whether the card `nodeId` is the one drawn on top at `point` of `item` (CardTopMask): what a card shows takes the pointer
-    // only there. The one rule behind the press (covers), the wheel (cardWheel) and the pinch, the volume wheel and the hover
-    // help of a card.
-    // `orEmpty`: no card at the point, or one drawn under this card, is fine too (the error chip hangs below its card).
-    function isTopAt(nodeId, item, point, orEmpty) {
+    // Whether the card `nodeId` is the one that takes the pointer at `point` of `item` (CardTopMask): what a card shows takes
+    // the pointer only there. The one rule behind the press (covers), the wheel (cardWheel) and the pinch, the volume wheel and
+    // the hover help of a card. The model owns it (CanvasModel::cardOnTopAt): the error chip is part of its card there.
+    function isTopAt(nodeId, item, point) {
         const at = canvas.mapFromItem(item, point.x, point.y)
         const w = toWorld(at.x, at.y)
-        const top = model.nodeAt(w.x, w.y)
-        return top === nodeId || (orEmpty === true && (top === "" || model.drawnAbove(nodeId, top)))
+        return model.cardOnTopAt(nodeId, w.x, w.y)
     }
     // The wheel of what a card shows (a scrolling text, a 3D view, a picture viewer) goes only to the card on top at the point.
     // A text takes the plain wheel while its card is selected (as a 3D view's, #437); a viewer says itself which wheel is its

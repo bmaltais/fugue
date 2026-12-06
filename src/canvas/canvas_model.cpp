@@ -1,4 +1,5 @@
 #include "canvas/canvas_model.h"
+#include "canvas/card_stack.h"
 
 #include <QRegularExpression>
 #include "canvas/input_links.h"
@@ -286,6 +287,7 @@ void CanvasModel::loadLevel(const Document &document, const QVariantMap *view) {
     // The run state is the level left's: an inner node's id may be an outer one's (the runs give the new level's at documentReset).
     m_run.clear();
     m_rows.clear();
+    m_errorChips.clear(); // ids repeat across workflows and groups: a chip of the old card is no hit area of a new one
     m_rowOf.clear();
     m_selected.clear();
     m_drag.clear();
@@ -2092,46 +2094,56 @@ bool CanvasModel::disconnectPort(const QString &nodeId, const QString &port, boo
 
 // --- hit tests ---------------------------------------------------------------
 
-// The row drawn on top at a point (-1: none): the highest in the stacking order, the later row between equals, as the cards are drawn.
-int CanvasModel::topRowAt(const QPointF &at) const {
-    int top = -1;
-    for (int i = 0; i < int(m_rows.size()); ++i) {
-        const NodeRow &row = m_rows[size_t(i)];
-        if (QRectF(row.pos, QSizeF(row.shownWidth(), row.height)).contains(at)
-            && (top < 0 || m_stack.value(row.id, 0) >= m_stack.value(m_rows[size_t(top)].id, 0)))
-            top = i;
+// The cards as the stacking module reads them (card_stack.h), by row.
+fugue::cardstack::Cards CanvasModel::cardShapes() const {
+    fugue::cardstack::Cards cards;
+    cards.reserve(m_rows.size());
+    for (const NodeRow &row : m_rows) {
+        fugue::cardstack::Card card;
+        card.body = QRectF(row.pos, QSizeF(row.shownWidth(), row.height));
+        card.frame = QRectF(row.pos, QSizeF(row.width, row.height));
+        if (const auto chip = m_errorChips.constFind(row.id); chip != m_errorChips.constEnd() && chip->height() > 0)
+            card.chip = QRectF(row.pos + chip->topLeft(), QSizeF(row.shownWidth(), chip->height()));
+        card.stack = m_stack.value(row.id, 0);
+        card.collapsed = row.collapsed;
+        cards.push_back(card);
     }
-    return top;
+    return cards;
+}
+
+int CanvasModel::topRowAt(const QPointF &at) const {
+    return fugue::cardstack::topAt(cardShapes(), at);
+}
+
+void CanvasModel::setErrorChip(const QString &node, qreal y, qreal height) {
+    if (height <= 0) {
+        m_errorChips.remove(node);
+        return;
+    }
+    m_errorChips.insert(node, QRectF(0, y, 0, height));
+}
+
+QString CanvasModel::cardOwnerAt(qreal x, qreal y) const {
+    const int top = fugue::cardstack::ownerAt(cardShapes(), QPointF(x, y));
+    return top < 0 ? QString() : m_rows[size_t(top)].id;
+}
+
+bool CanvasModel::cardOnTopAt(const QString &node, qreal x, qreal y) const {
+    return !node.isEmpty() && cardOwnerAt(x, y) == node;
 }
 
 QVariantMap CanvasModel::portAt(qreal x, qreal y, qreal radius) const {
     const QPointF at(x, y);
     QVariantMap best;
     qreal bestDistance = radius;
+    const fugue::cardstack::Cards cards = cardShapes();
     // The card the pointer is on, and whether it is on that card's resize corner (at full detail), a square as the canvas's.
-    const int overPointer = topRowAt(at);
-    const bool onCorner = m_itemRows && !resizeCornerAt(x, y, std::max(4 * unit(), 1.2 * radius)).isEmpty();
-    // Drawn over: the later in the stacking order, the later row between equals.
-    const auto above = [this](int a, int b) {
-        const int upper = m_stack.value(m_rows[size_t(a)].id, 0), lower = m_stack.value(m_rows[size_t(b)].id, 0);
-        return upper > lower || (upper == lower && a > b);
-    };
+    const int overPointer = fugue::cardstack::topAt(cards, at);
+    const bool onCorner = m_itemRows && !fugue::cardstack::cornerAt(cards, at, std::max(4 * unit(), 1.2 * radius)).isEmpty();
     for (int i = 0; i < int(m_rows.size()); ++i) {
         const NodeRow &row = m_rows[size_t(i)];
-        // A port is not there to find where a card on top covers it (an edge that only touches it does not), nor from the resize
-        // corner of such a card, so that the corner still resizes.
-        const auto hidden = [&](const QPointF &port) {
-            if (onCorner && above(overPointer, i))
-                return true;
-            for (int k = 0; k < int(m_rows.size()); ++k) {
-                const NodeRow &other = m_rows[size_t(k)];
-                const QRectF card(other.pos, QSizeF(other.shownWidth(), other.height));
-                if (k != i && port.x() > card.left() && port.x() < card.right() && port.y() > card.top() && port.y() < card.bottom()
-                    && above(k, i))
-                    return true;
-            }
-            return false;
-        };
+        // A port is not there to find where a card on top covers it, nor from the resize corner of such a card.
+        const auto hidden = [&](const QPointF &port) { return fugue::cardstack::portHidden(cards, i, port, onCorner, overPointer); };
         if (row.collapsed || !QRectF(row.pos, QSizeF(row.width, row.height)).adjusted(-radius, 0, radius, 0).contains(at))
             continue;
         for (const bool output : {false, true}) {
@@ -2166,18 +2178,12 @@ QVariantMap CanvasModel::portAt(qreal x, qreal y, qreal radius) const {
 }
 
 bool CanvasModel::cardUnderAt(qreal x, qreal y) const {
-    return std::count_if(m_rows.begin(), m_rows.end(), [at = QPointF(x, y)](const NodeRow &row) {
-               return QRectF(row.pos, QSizeF(row.shownWidth(), row.height)).contains(at);
-           })
-        > 1;
+    return fugue::cardstack::countAt(cardShapes(), QPointF(x, y)) > 1;
 }
 
 bool CanvasModel::drawnAbove(const QString &a, const QString &b) const {
     const int ra = rowOf(a), rb = rowOf(b);
-    if (ra < 0 || rb < 0)
-        return false;
-    const int upper = m_stack.value(a, 0), lower = m_stack.value(b, 0);
-    return upper > lower || (upper == lower && ra > rb);
+    return ra >= 0 && rb >= 0 && fugue::cardstack::above(cardShapes(), ra, rb);
 }
 
 bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
@@ -2427,18 +2433,11 @@ std::pair<qreal, qreal> CanvasModel::pinnedSize(const QJsonObject &entry) const 
 // --- resizing (#49) ----------------------------------------------------------------
 
 QVariantMap CanvasModel::resizeCornerAt(qreal x, qreal y, qreal size) const {
-    const QString id = nodeAt(x, y);
-    if (id.isEmpty())
+    int row = -1;
+    const QString corner = fugue::cardstack::cornerAt(cardShapes(), QPointF(x, y), size, &row);
+    if (corner.isEmpty())
         return {};
-    const NodeRow &row = m_rows[size_t(rowOf(id))];
-    if (row.collapsed)
-        return {};
-    const qreal reach = std::min({size, row.width / 2, row.height / 2});
-    const bool west = x < row.pos.x() + reach, east = x >= row.pos.x() + row.width - reach;
-    const bool north = y < row.pos.y() + reach, south = y >= row.pos.y() + row.height - reach;
-    if (!(west || east) || !(north || south))
-        return {};
-    return {{"node", id}, {"corner", QString(north ? "n" : "s") + (west ? "w" : "e")}};
+    return {{"node", m_rows[size_t(row)].id}, {"corner", corner}};
 }
 
 void CanvasModel::beginResize(const QString &node, const QString &corner) {
