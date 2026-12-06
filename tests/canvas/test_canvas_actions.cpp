@@ -882,8 +882,9 @@ private slots:
         QCOMPARE(r.actions->whyNotSelect("select-subject", false), QStringLiteral("Needs a newer Fugue."));
     }
 
-    // The licences of a download: by the model's hash, so a pack's catalog that names the same file says nothing; a model no catalog lists is
-    // "not stated"; two entries of one hash are both shown; a long one is cut.
+    // The licences of a download: by the model's hash, so a pack's catalog that names the same file says nothing; two entries of one hash are
+    // both shown; a long one is cut. Fugue's own catalog lists this model (Remove Background runs as a built-in node), so it always has its
+    // licence, with what it asks, and the pack entries below add to it.
     void theLicencesOfADownloadAreThoseOfTheHash() {
         Rig r;
         r.addRepositoryTemplate("remove-background-action");
@@ -896,19 +897,21 @@ private slots:
                                     {"size", 10}, {"sha256", sha}, {"license", license}};
             writeFile(folder + "/a.json", QJsonDocument(QJsonObject{{"catalog", 1}, {"models", QJsonArray{model}}}).toJson());
         };
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License not stated.")); // not "License: license not stated."
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License: MIT, credit the author.")); // the name only changes nothing
         list("aaa", "other", QString(64, 'b'), "Public domain"); // the name only
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License not stated.")); // not "License: license not stated."
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License: MIT, credit the author.")); // the name only changes nothing
         list("bbb", "real", hash, "MIT");
-        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License: MIT."));
+        QCOMPARE(r.actions->downloadLicense("remove-background-action"), QStringLiteral("License: MIT, credit the author; MIT."));
         list("aab", "claims", hash, "Do\nanything " + QString(300, 'x'));
         QString sentence = r.actions->downloadLicense("remove-background-action");
         QVERIFY(sentence.startsWith("License: ") && sentence.endsWith('.'));
         const QStringList both = sentence.mid(9, sentence.size() - 10).split("; ");
-        QCOMPARE(both.size(), 2);
+        QCOMPARE(both.size(), 3);
         QVERIFY(both.contains("MIT"));
-        QCOMPARE(both.first().size(), 80);
-        QVERIFY(both.first().startsWith("Do anything xxx"));
+        QVERIFY(both.contains("MIT, credit the author"));
+        const auto cut = std::find_if(both.begin(), both.end(), [](const QString &one) { return one.startsWith("Do anything xxx"); });
+        QVERIFY(cut != both.end());
+        QCOMPARE(cut->size(), 80);
         // What the licence asks is never cut: one of Fugue's own, with a long name.
         const ModelCatalog catalog = ModelCatalog::load();
         const CatalogModel *krea = catalog.find("krea2-identity-edit-v2-r128");
