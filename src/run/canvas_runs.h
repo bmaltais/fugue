@@ -46,6 +46,7 @@
 
 #include "engine/live_text.h"
 #include "canvas/widget_edit.h"
+#include "run/question_ledger.h"
 #include "run/run_clock.h"
 #include "run/run_service.h"
 
@@ -133,7 +134,7 @@ public:
     Q_INVOKABLE void toggleFreeze();
 
     bool busy() const { return !m_order.isEmpty(); }
-    bool asking() const { return !m_remoteAsks.isEmpty() || !m_budgetAsks.isEmpty() || !m_downloadAsks.isEmpty(); }
+    bool asking() const { return m_questions.any(); }
     bool running() const { return pillRun() != nullptr; }
     int count() const { return int(m_order.size()); }
     // A run of any tab is going (what `running` meant before the pill was the shown tab's): the Escape key's reading of "a graph run goes".
@@ -503,28 +504,7 @@ private:
     void noteTabStates();
     QString m_runsOn;                                // the last runsOn() told
     void noteRunsOn();
-    struct RemoteAsk {
-        QString run;
-        QJsonArray services;
-        int revision = 0; // of the question as shown, given back with the answer
-    };
-    QList<RemoteAsk> m_remoteAsks; // runs waiting for the off-machine question (#404), oldest first
-    struct BudgetAsk {
-        QString run;
-        QJsonArray services; // BudgetFigure::toJson of each service asked about
-        int revision = 0;    // of the question as shown, given back with the answer
-    };
-    QList<BudgetAsk> m_budgetAsks; // runs waiting for the budget question (#403 part 4), oldest first
-    QHash<QString, int> m_answeredBudget; // run -> the budget question revision answered here, until its run.done (a late copy is dropped)
-    struct DownloadAsk {
-        QString run;
-        QJsonObject plan;
-        int revision = 0;
-        bool downloading = false;
-        QJsonObject progress; // the last run.downloading event
-    };
-    QList<DownloadAsk> m_downloadAsks; // runs waiting for the download question, or for the downloads it started, oldest first
-    QHash<QString, int> m_answeredRevision; // run -> the question revision answered here, until its run.done (a late copy is dropped)
+    QuestionLedger m_questions; // the remote, budget and download questions the runs wait on
     QHash<QString, QString> m_tabOf; // run id -> tab id
     QHash<QString, QString> m_endedTabOf; // the same for runs that ended, for a warning said later (`run.warnings`, #814); the last few
     QStringList m_order;
