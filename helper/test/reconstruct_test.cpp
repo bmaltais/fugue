@@ -111,6 +111,11 @@ void stageTest() {
     fs::last_write_time(fs::path(staged).parent_path(), fs::file_time_type::clock::now() - std::chrono::hours(24 * 30), ec);
     stageOnnx(base / "cache" / ".staged", base / "models" / "g.onnx", weights, why);
     expect(!fs::exists(staged, ec), "a folder unused for a week is removed");
+    // A weights file that cannot be read: the reason is kept in the message.
+    std::string failWhy;
+    fs::remove(base / "cache" / "vggt" / "g.onnx_data", ec);
+    expect(stageOnnx(base / "cache" / ".staged2", base / "models" / "g.onnx", weights, failWhy).empty() && failWhy.find("No such file") != std::string::npos,
+           "a failed placing keeps its cause");
     fs::remove_all(base, ec);
 }
 

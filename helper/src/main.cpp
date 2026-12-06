@@ -2024,25 +2024,42 @@ public:
         if (fugue_helper::weightsMissingBeside(path, graph).empty())
             return path;
         std::vector<std::pair<std::string, fs::path>> weights;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            for (const std::string &location : graph.externalFiles) {
-                if (!fugue_helper::safeExternalLocation(location))
-                    return path; // refused by the job
-                const fs::path beside = fs::path(path).parent_path() / location;
-                if (fs::is_regular_file(beside, ec)) {
-                    weights.emplace_back(location, beside);
-                    continue;
+        // Found in the files scanned; once more after a fresh scan (weights fetched just before the job), as resolveFile's second pass does.
+        for (int pass = 0; pass < 2; ++pass) {
+            weights.clear();
+            bool all = true;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (pass == 1)
+                    scan();
+                for (const std::string &location : graph.externalFiles) {
+                    if (!fugue_helper::safeExternalLocation(location))
+                        return path; // refused by the job
+                    const fs::path beside = fs::path(path).parent_path() / location;
+                    if (fs::is_regular_file(beside, ec)) {
+                        weights.emplace_back(location, beside);
+                        continue;
+                    }
+                    const std::string base = fs::path(location).filename().string();
+                    const auto found = std::find_if(m_files.begin(), m_files.end(), [&](const Entry &e) { return e.path.filename() == base && inside(e.path); });
+                    if (found == m_files.end()) {
+                        all = false;
+                        break;
+                    }
+                    weights.emplace_back(location, found->path);
                 }
-                const std::string base = fs::path(location).filename().string();
-                const auto found = std::find_if(m_files.begin(), m_files.end(), [&](const Entry &e) { return e.path.filename() == base && inside(e.path); });
-                if (found == m_files.end())
-                    return path;
-                weights.emplace_back(location, found->path);
             }
+            if (all)
+                break;
+            if (pass == 1)
+                return path;
         }
         std::string why;
-        const std::string staged = fugue_helper::stageOnnx(m_stageRoot, path, weights, why);
+        std::string staged;
+        {
+            std::lock_guard<std::mutex> lock(m_stageMutex); // request threads and the job worker: one staging at a time
+            staged = fugue_helper::stageOnnx(m_stageRoot, path, weights, why);
+        }
         if (staged.empty())
             fail("helper_failed", why);
         return staged;
@@ -2450,6 +2467,7 @@ private:
     std::mutex m_mutex;
     fs::path m_hashFile;
     fs::path m_stageRoot;
+    std::mutex m_stageMutex;
     std::map<std::string, Hash> m_hashes;
     std::mutex m_hashMutex;
     struct Family {

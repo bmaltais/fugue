@@ -400,7 +400,7 @@ What it will and will not do:
   `CACHE/.staged/<key>/` (hard links, else copies: a symlink out of the folder is refused by newer ONNX Runtimes), and the job loads the graph
   from there. The folder is found again for the same files, and removed after a week unused. With no `--cache` nothing is staged and the job
   fails with `model_missing` naming the weights. A weights file is matched by name only (the helper has no hash for it), so two exports with the
-  same weights name in different folders can pair wrongly: the first in the roots' order wins.
+  same weights name in different folders can pair wrongly: the first in the roots' order wins. Weights in a models root on another filesystem than `--cache` are copied whole into `.staged` (hard links need one filesystem) and kept up to 7 days; the cache's size count and eviction leave `.staged` out.
 - **Integrity:** the size must be the file's; the bytes are hashed as they arrive into `DIR/.parts/<sha256>.part`, which is renamed into place
   only when the sha256 is the one asked for (else deleted). A break of the connection is resumed with a Range request (that part is kept; a
   part that is whole is renamed with no request; a server that cannot do ranges restarts the file); a mismatch, a refusal, a cancel or a failure

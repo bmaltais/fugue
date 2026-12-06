@@ -52,7 +52,7 @@ inline std::vector<std::string> weightsMissingBeside(const std::filesystem::path
 
 // A folder under `stageRoot` holding `graphFile` and each of `weights` ({location, file}) under the name the graph gives it; its graph, or
 // empty with `why`. Made once: the same graph and files (by path, size and time) find their folder again. A folder not used for `keepDays`
-// is removed.
+// is removed. Not safe to call at once for one key from two threads: the caller serialises it (Models::withWeights).
 inline std::string stageOnnx(const std::filesystem::path &stageRoot, const std::filesystem::path &graphFile,
                              const std::vector<std::pair<std::string, std::filesystem::path>> &weights, std::string &why, int keepDays = 7) {
     namespace fs = std::filesystem;
@@ -92,8 +92,9 @@ inline std::string stageOnnx(const std::filesystem::path &stageRoot, const std::
         if (!ec)
             fs::rename(part, to, ec);
         if (ec) {
+            const std::string cause = ec.message();
             fs::remove(part, ec);
-            why = "cannot place " + to.filename().string() + " beside the graph in " + dir.string() + ": " + ec.message();
+            why = "cannot place " + to.filename().string() + " beside the graph in " + dir.string() + ": " + cause;
             return false;
         }
         return true;
