@@ -347,7 +347,7 @@ private slots:
         QCOMPARE(started->value("pod_id").toString(), QString("pod123"));
         QCOMPARE(started->value("gpu_id").toString(), QString("NVIDIA GeForce RTX 4090"));
         QCOMPARE(started->value("price_per_hour").toDouble(), 0.69); // the catalog's price of the GPU given, not the pod object's 9.99
-        QCOMPARE(started->value("address").toString(), QString("ssh://root@10.0.0.9:2222"));
+        QCOMPARE(started->value("ssh").toString(), QString("ssh://root@10.0.0.9:2222"));
 
         const QList<HttpRequest> creates = m_fake.server.requestsTo("POST", "/v2/pods");
         QCOMPARE(creates.size(), 2); // the A100, refused, then the 4090
@@ -1036,9 +1036,12 @@ private slots:
         QVERIFY(text.contains("an hour of credit"));
         QVERIFY(text.contains("$5.00"));
         QVERIFY(!text.contains("Community hosts are third parties"));
+        QVERIFY(text.contains("network volume keeps Fugue's helper"));
+        QVERIFY(text.contains("watchdog on the pod"));
         QCOMPARE(got->value().highest, 1.64);
         QVERIFY(hostOf(instance({{"cloud", "COMMUNITY"}, {"volume_id", ""}})).contains("Community"));
-        QVERIFY(hostOf(instance()).contains("Cloudflare"));
+        QVERIFY(hostOf(instance()).contains("over ssh"));
+        QVERIFY(!hostOf(instance()).contains("Cloudflare"));
         QVERIFY(consentFingerprint(instance({{"image", "ghcr.io/x/y@sha256:abc"}})) != consentFingerprint(instance()));
     }
 

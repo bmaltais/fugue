@@ -615,7 +615,7 @@ QJsonObject RunPod::status() const {
                        {"budget_usd", s.active() ? s.budgetUsd : m_settings.budgetUsd},
                        {"idle_minutes", s.active() ? s.idleMinutes : m_settings.idleMinutes},
                        {"idle_in_s", double(idleIn)},
-                       {"address", runPodAddress(s)},
+                       {"ssh", runPodAddress(s)},
                        {"volume_id", s.active() ? s.volumeId : m_settings.volumeId},
                        {"image", m_settings.image},
                        {"end_reason", s.endReason},
@@ -849,6 +849,9 @@ Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<
         quote.text += QStringLiteral("The pod is placed in data center %1; a GPU RunPod lists no stock of there is tried last. ").arg(settings.dataCenter);
     if (settings.cloud == QLatin1String("COMMUNITY"))
         quote.text += QStringLiteral("Community hosts are third parties. ");
+    quote.text += settings.volumeId.isEmpty()
+                      ? QStringLiteral("Without a network volume the pod downloads Fugue's helper (about 630 MB, under a minute) at every start, and models fetched on it are lost when it ends. A volume keeps both. ")
+                      : QStringLiteral("The network volume keeps Fugue's helper and the models fetched on the pod. ");
     quote.text += QStringLiteral("Billed per second until the pod is stopped. RunPod needs at least an hour of credit (up to %1) on the account. ").arg(moneyText(quote.highest));
     quote.text += settings.budgetUsd > 0 ? QStringLiteral("The pod is ended when it has cost %1. ").arg(moneyText(settings.budgetUsd)) : QStringLiteral("No budget is set. ");
     quote.text += QStringLiteral("An idle pod is ended by the open Fugue window and, with no window open, by a watchdog on the pod itself after the idle time; stop it yourself when you are done.");

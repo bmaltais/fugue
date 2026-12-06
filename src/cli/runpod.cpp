@@ -238,7 +238,7 @@ Reply runpodStart(const Command &command, Context &context) {
     QObject::connect(&pod, &RunPod::progress, [&context](const QString &text) { context.log(text); });
     const Result<QJsonObject> started = wait([&](RunPod::Done done) { pod.start(done, quoted->value()); });
     if (started)
-        context.log(QStringLiteral("The pod bills until it is stopped. Only an open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes; the helper's own idle stop is not built yet. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
+        context.log(QStringLiteral("The pod bills until it is stopped. An open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes, and a watchdog on the pod ends it that long after the last Fugue connection closes. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
     return answer(started);
 }
 
