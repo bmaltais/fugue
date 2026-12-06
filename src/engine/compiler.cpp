@@ -521,6 +521,27 @@ QMap<QString, Bound> Compiler::effective(Scope *scope, const QString &id) const 
             }
         }
     }
+    // A mask the group does not expose belongs to the picture the definition holds (spec 14.4, "the mask belongs to the picture"): an
+    // instance that gives the exposed `file` another picture runs without it, in this compile only (the definition is every
+    // instance's). Judged by the file's name, as the instance and the definition write it: a link or no file of either keeps the mask.
+    if (scope->definition && node.type == QLatin1String("fugue/load-image")) {
+        const auto file = result.constFind(QStringLiteral("file"));
+        const auto mask = result.constFind(QStringLiteral("mask"));
+        const auto literal = [](const InputValue &value) {
+            return value.kind() == InputValue::Kind::Literal ? value.literal().toString() : QString();
+        };
+        const QString own = literal(node.inputs.value(QStringLiteral("file")));
+        const bool exposed = std::any_of(scope->definition->inputs.cbegin(), scope->definition->inputs.cend(), [&](const GroupInput &input) {
+            return std::any_of(input.targets.cbegin(), input.targets.cend(),
+                               [&](const PortRef &to) { return to.node == id && to.port == QLatin1String("mask"); });
+        });
+        if (file != result.constEnd() && mask != result.constEnd() && file->scope != scope && !exposed
+            && !literal(mask->value).isEmpty() && !own.isEmpty()) {
+            const QString given = literal(file->value);
+            if (!given.isEmpty() && given.section(QLatin1Char('/'), -1) != own.section(QLatin1Char('/'), -1))
+                result[QStringLiteral("mask")].value = InputValue::literal(QString());
+        }
+    }
     // A frame or a camera is bound to its picture at the top level only (12.7, 14.6): a definition is every instance's, so a `source` in it
     // names another instance's picture.
     if (scope->definition && !pictureBoundInputs(node.type).isEmpty())
@@ -717,7 +738,7 @@ NodeType Compiler::faceOf(Scope *child, const Node &instance) const {
     for (const GroupOutput &output : child->definition->outputs) {
         const Source source = resolve(child, output.from);
         if (source.status == Source::Status::Ok)
-            face.outputs << OutputSpec{output.name, source.spec, {}, {}, false, {}, {}, {}, {}}; // a group output carries nothing (#429)
+            face.outputs << OutputSpec{output.name, source.spec, {}, {}, false, {}, {}, {}, {}, {}}; // a group output carries nothing (#429)
     }
     return face;
 }
