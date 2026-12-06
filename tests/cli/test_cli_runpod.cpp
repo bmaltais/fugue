@@ -69,10 +69,10 @@ class TestCliRunPod : public QObject {
         QVERIFY(writeJsonFile(config() + "/providers.json", QJsonObject{{"providers", QJsonArray{runpod}}}).isEmpty());
     }
 
-    void writePod(const QDateTime &lastActivity) {
+    void writePod(const QDateTime &lastActivity, const QString &podId = QStringLiteral("pod123")) {
         RunPodState pod;
         pod.state = "ready";
-        pod.podId = "pod123";
+        pod.podId = podId;
         pod.gpuId = "NVIDIA GeForce RTX 4090";
         pod.gpuName = "RTX 4090";
         pod.pricePerHour = 0.5;
@@ -126,6 +126,13 @@ private slots:
         QVERIFY(outcome.firstHint().contains("per second"));
         QVERIFY(outcome.firstHint().contains("1. NVIDIA GeForce RTX 4090"));
         QVERIFY(outcome.firstHint().contains("an hour of credit"));
+        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
+    }
+
+    void startDoesNotReportAPodRunPodNoLongerHas() {
+        writePod(QDateTime::currentDateTimeUtc(), "gone404"); // recorded as ready; RunPod answers 404 (its watchdog ended it)
+        const Outcome outcome = fugue({"runpod", "start"});
+        QCOMPARE(outcome.firstCode(), QString("needs_confirmation")); // a new start is asked for, not "ready"
         QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
     }
 
