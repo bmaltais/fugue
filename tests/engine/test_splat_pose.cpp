@@ -54,9 +54,8 @@ private slots:
     void fitsTheFramingAndThePoseOfAKnownCamera() {
         const Cloud saved = bars();
         constexpr int w = 400, h = 300;
-        view3d::Source truth{w, h, 700, 700, 230, 140, 3.0};
-        truth.pitch = 20;
-        const Frame frame = render(upright(saved, 35, 3.0), truth, view3d::Camera{}, w, h);
+        const view3d::Source truth{w, h, 700, 700, 230, 140, 3.0};
+        const Frame frame = render(upright(saved, 35, 20, 3.0), truth, view3d::Camera{}, w, h);
         QVERIFY2(frame.error.empty(), frame.error.c_str());
         const Matte matte{w, h, frame.rgb, frame.alpha};
 
@@ -66,7 +65,7 @@ private slots:
         QVERIFY2(std::abs(fitted.yaw - 35) < 3, qPrintable(QString::number(fitted.yaw)));
         QVERIFY2(std::abs(fitted.pitch - 20) < 3, qPrintable(QString::number(fitted.pitch)));
         // The pose's Source draws over the photo where the object is.
-        const Frame again = render(upright(saved, fitted.yaw, fitted.distance), fitted.source(w, h), view3d::Camera{}, w, h);
+        const Frame again = render(upright(saved, fitted.yaw, fitted.pitch, fitted.distance), fitted.source(w, h), view3d::Camera{}, w, h);
         int both = 0, either = 0;
         for (std::size_t i = 0; i < again.alpha.size(); ++i) {
             both += again.alpha[i] > 0.5f && matte.alpha[i] > 0.5f;
@@ -81,31 +80,6 @@ private slots:
         QCOMPARE(fitted.iou, 0.0);
         QCOMPARE(fitted.yaw, 10.0);
         QCOMPARE(fitted.pitch, 5.0);
-    }
-
-    void aPitchedSourceCountsTheElevationFromThePhotos() {
-        view3d::Source source{100, 100, 100, 100, 50, 50, 2};
-        view3d::Source pitched = source;
-        pitched.pitch = 25;
-        view3d::Camera camera;
-        camera.elevation = 25;
-        const view3d::Pose a = view3d::pose(camera, source), b = view3d::pose(view3d::Camera{}, pitched);
-        for (int i = 0; i < 3; ++i)
-            QCOMPARE(a.centre[std::size_t(i)], b.centre[std::size_t(i)]);
-    }
-
-    void theElevationAGestureReachesStopsAtThePoles() {
-        view3d::Source source{100, 100, 100, 100, 50, 50, 2};
-        view3d::Limits node;
-        node.minElevation = -89;
-        node.maxElevation = 89;
-        QCOMPARE(view3d::reachable(node, source).maxElevation, 89.0); // a cloud: the node's own
-        source.pitch = 25;
-        QCOMPARE(view3d::reachable(node, source).maxElevation, 65.0);
-        QCOMPARE(view3d::reachable(node, source).minElevation, -89.0);
-        source.pitch = -25;
-        QCOMPARE(view3d::reachable(node, source).maxElevation, 89.0);
-        QCOMPARE(view3d::reachable(node, source).minElevation, -65.0);
     }
 
     void aCancelEndsTheSearchBeforeItsNextRender() {

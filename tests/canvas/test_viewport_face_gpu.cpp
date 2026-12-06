@@ -46,14 +46,13 @@ QString madeUpCloud(const QString &folder) {
     return path;
 }
 
-// The splat the face shows: the trial's through its predicted camera, or a made-up one; `elevation` its photo's.
-QVariantMap splatMap(const QString &folder, double *elevation) {
+// The splat the face shows: the trial's through its predicted camera, or a made-up one.
+QVariantMap splatMap(const QString &folder) {
     const QString real = qEnvironmentVariable("FUGUE_GPU_SHOT_SPLAT");
     if (real.isEmpty()) {
         const QString path = QDir(folder).filePath("splat.ply");
         splats::write(path.toStdString(), splat_scene::make(1500), nullptr);
-        *elevation = 10;
-        return {{"file", path}, {"yaw", 150.0}, {"distance", 4.0}, {"width", 480}, {"height", 360}, {"fx", 520.0}};
+        return {{"file", path}, {"yaw", 150.0}, {"pitch", 10.0}, {"distance", 4.0}, {"width", 480}, {"height", 360}, {"fx", 520.0}};
     }
     QFile file(real + "/camera.json");
     if (!file.open(QIODevice::ReadOnly))
@@ -61,8 +60,8 @@ QVariantMap splatMap(const QString &folder, double *elevation) {
     const QJsonObject photo = QJsonDocument::fromJson(file.readAll()).object();
     const double fx = 512 / std::tan(photo.value("fov_deg").toDouble() * 3.14159265358979323846 / 360);
     const QJsonArray shift = photo.value("shift_px_at_1024").toArray();
-    *elevation = photo.value("pitch_deg").toDouble();
     return {{"file", real + "/splat.ply"},   {"yaw", photo.value("yaw_deg").toDouble()},
+            {"pitch", photo.value("pitch_deg").toDouble()},
             {"distance", photo.value("distance").toDouble()},
             {"width", 1024},                 {"height", 1024},
             {"fx", fx},                      {"cx", 511.5 + shift.at(0).toDouble()},
@@ -140,7 +139,6 @@ private slots:
         QTest::addColumn<QString>("type");
         QTest::newRow("dark") << QString() << QStringLiteral("fugue/view-3d");
         QTest::newRow("light") << QStringLiteral("catppuccin-latte") << QStringLiteral("fugue/view-3d");
-        // Object to 3D: the splat's pitch is its Source's, so the camera numbers start at 0.
         QTest::newRow("object-dark") << QString() << QStringLiteral("fugue/object-3d");
         QTest::newRow("object-light") << QStringLiteral("catppuccin-latte") << QStringLiteral("fugue/object-3d");
     }
@@ -150,7 +148,6 @@ private slots:
             QSKIP("needs a GPU: set FUGUE_GPU_SHOT to a folder (bin/gpu-shot)");
         QFETCH(QString, theme);
         QFETCH(QString, type);
-        const bool object = type == QLatin1String("fugue/object-3d");
         QDir().mkpath(shots);
         App app(load(QString(R"({"fugue": 1, "graph": {"nodes": {
             "view": {"type": "%1", "version": "1.0.0", "inputs": {}}}},
@@ -164,8 +161,7 @@ private slots:
         QMetaObject::invokeMethod(app.canvas, "applyView");
         if (app.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
             QSKIP("the software scene graph draws no splats");
-        double elevation = 0;
-        const QVariantMap splat = splatMap(app.dir.path(), &elevation);
+        const QVariantMap splat = splatMap(app.dir.path());
         const QString photo = app.dir.filePath("photo.png");
         QImage plain(480, 480, QImage::Format_RGB32);
         plain.fill(QColor(90, 110, 140));
@@ -181,13 +177,8 @@ private slots:
         };
         show({});
         QVERIFY(shot("-before"));
-        QVariantMap posed = splat;
-        if (object) {
-            posed.insert("pitch", elevation);
-            elevation = 0;
-        }
-        app.model.setViewCamera("view", {{"elevation", elevation}, {"azimuth", 25}});
-        show({{"splat", posed}, {"overlay", QUrl::fromLocalFile(photo).toString()}});
+        app.model.setViewCamera("view", {{"azimuth", 25}});
+        show({{"splat", splat}, {"overlay", QUrl::fromLocalFile(photo).toString()}});
         app.model.select({"view"});
         QQuickItem *viewport = nullptr;
         QTRY_VERIFY((viewport = canvas_test::item(app.window->contentItem(), "viewport")));

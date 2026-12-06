@@ -33,9 +33,6 @@ struct Source {
     // helper's VGGT cloud is 518 points on the longer side); points are drawn this much bigger. Not in the file:
     // points::read works it out from the count.
     double spacing = 1;
-    // Degrees the photo's camera looked down at the pivot, in a world kept level (a Gaussian splat's, 14.7): every
-    // Camera's elevation is counted from it, so Camera{} is the photo's camera. 0 for a cloud.
-    double pitch = 0;
     bool valid() const { return width > 0 && height > 0 && fx > 0 && fy > 0 && pivot > 0; }
 };
 
@@ -142,11 +139,6 @@ std::array<double, 16> clipMatrix(const Camera &camera, const Source &source, do
 // them a side), for a point at source depth `sourceZ` seen at view depth `viewZ`, in pixels of a frame `frameWidth`
 // pixels wide.
 double pointSize(const Camera &camera, const Source &source, double sourceZ, double viewZ, double frameWidth);
-
-// `limits` with the elevation narrowed to what `source` can show: its pitch counts into the elevation, which stops at
-// straight up and down, so numbers beyond that would all draw the same picture. The viewport's drags and keys stop there.
-// With no pitch (a point cloud) the limits are unchanged.
-Limits reachable(Limits limits, const Source &source);
 
 // Azimuth and roll wrapped into (-180, 180], then every number held inside the limits.
 Camera clamped(const Camera &camera, const Limits &limits);

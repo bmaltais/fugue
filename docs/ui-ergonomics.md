@@ -3000,6 +3000,14 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Taken without the owner: **the button also puts the workflow on Automatic** (review of the first version: a workflow left naming the place would carry it to other computers; Undo restores it); **the setting is in the `preferences` class** (medium-high: a project that inherits preferences keeps the computer's place); **no button on Automatic** (high: there is nothing to set from; Settings sets it back to Automatic).
 - Rule: Learned place (a new row at the end of the hosts group; nothing moved). Floor (24px or more). Primary (no new accent control). Keyboard (the chip is in the popover's Tab order after the choice, Enter and Space press it, and focus goes to the choice when it leaves; the General row is `Choices`).
 
+### 2026-12-05 Object to 3D: the camera moves exactly as in 3D View (owner)
+
+- Control: the viewport on the node, and `azimuth`, `elevation`, `roll`, the target and `distance` of `fugue/object-3d`.
+- Old: the splat's world was kept level and the photo's tilt added to `elevation` when drawing, so `azimuth` turned about the object's true vertical. The drags did not know the tilt: with a photo taken looking down, the elevation had dead stretches, pan and dolly went along the wrong axes, and turning a strongly tilted photo looked nearly straight down.
+- New: the tilt is part of the splats; the camera orbits in the photo's own frame, as 3D View does with its clouds. This reverses "turn about the object's true vertical" (owner, 2026-12-05).
+- Cost: for a tilted photo the object's vertical leans from the turning axis, so a full turn is not a level turntable; `elevation` and `roll` correct a view by hand.
+- Rules met: Convention (one navigation for both 3D nodes).
+
 ### 2026-12-05 Object to 3D: a new photo starts at its own view, in the same undo step (owner request; the details decided by the agent, each to confirm)
 
 - Control: none new; the camera numbers of `fugue/object-3d` (spec 14.6).
@@ -3020,7 +3028,7 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Convention: Blender's viewport navigation, as 14.6. Deviation: none new.
 - Decisions:
   - **One-up on ComfyUI** (high): ComfyUI drops the camera TripoSplat predicts, so its first view is an arbitrary one. Here the first view is the photo's own, fitted to its matte, the object is framed in a viewport on the node's face, and the memory and time are said before Run. Left at parity: the sampler's settings (20 steps), 262,144 Gaussians, background removal as its own node.
-  - **Neutral numbers are the photo's view** (medium-high): Elevation counts from the photo's own pitch, as every camera number of 3D View does, rather than defaulting to a number that differs per photo. The other way (absolute elevation, set to the predicted pitch after the run) would write into the workflow from a run.
+  - **Neutral numbers are the photo's view** (medium-high): every camera number counts from the photo's camera, as 3D View's do, rather than defaulting to a number that differs per photo. The other way (absolute elevation, set to the predicted pitch after the run) would write into the workflow from a run.
   - **The mask is the object** (medium): white where the object covers the view, not 3D View's blank areas, as an object on black is what an edit model is shown and what a composite needs.
 - Rules met: Feedback (the run's progress, errors as sentences), Stable layout, keyboard (Make 3D and the viewport as 14.6).
 

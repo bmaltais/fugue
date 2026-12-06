@@ -78,12 +78,11 @@ Frame render(const Cloud &cloud, const view3d::Source &source, const view3d::Cam
 // TripoSplat's saved frame to the view's world. TripoSplat's model has Z up; its PLY is saved through
 // [[1,0,0],[0,0,-1],[0,1,0]], so in the file -y is up and (x, y, z) = (X, -Z, Y) of the model's. Its camera looks at
 // the origin from distance r, yaw and pitch, at r (sin yaw cos pitch, cos yaw cos pitch, sin pitch) in the model's
-// frame. The view's world is that camera's with the pitch left out (level): x right, y down, z forward, the object's
-// origin at (0, 0, r). It is the file's frame turned about its y axis by 180 - yaw degrees and moved r along z, so
-// the splats stay upright and azimuth is a turntable about the object's own vertical. In it, with a Source of pivot r
-// and Source::pitch = pitch (degrees), which view3d::pose adds to every Camera's elevation:
-//   the photo's camera is Camera{};
-//   TripoSplat-Training's yaw + a, pitch + e is azimuth = -a, elevation = e.
-Cloud upright(const Cloud &saved, double yawDegrees, double distance);
+// frame. The view's world is that camera's own: x right, y down, z forward, the object's origin at (0, 0, r). It is the
+// file's frame turned about its y axis by 180 - yaw degrees (level), then about x by pitch, and moved r along z. So a
+// Source of pivot r sees it as a point cloud of the photo is seen (14.6): Camera{} is the photo's camera, and azimuth
+// and elevation orbit in the photo's frame (as VGGT's clouds do; a photo taken looking down turns about an axis that
+// leans from the object's vertical by that much). TripoSplat's pitch + e at the same yaw is elevation = e.
+Cloud upright(const Cloud &saved, double yawDegrees, double pitchDegrees, double distance);
 
 } // namespace fugue::splats

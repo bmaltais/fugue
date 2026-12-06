@@ -322,24 +322,30 @@ Frame render(const Cloud &cloud, const view3d::Source &source, const view3d::Cam
     return frame;
 }
 
-Cloud upright(const Cloud &saved, double yawDegrees, double distance) {
+Cloud upright(const Cloud &saved, double yawDegrees, double pitchDegrees, double distance) {
     Cloud out = saved;
     if (!saved.whole())
         return out;
-    // A turn about y by 180 - yaw degrees: x' = x cos t + z sin t, z' = -x sin t + z cos t.
-    const double t = (180.0 - yawDegrees) * 3.14159265358979323846 / 180.0;
-    const double c = std::cos(t), s = std::sin(t);
-    const double hw = std::cos(t / 2), hy = std::sin(t / 2); // the same turn as a quaternion (hw, 0, hy, 0)
+    // A turn about y by 180 - yaw degrees: x' = x cos t + z sin t, z' = -x sin t + z cos t. Then one about x by the
+    // photo's pitch p: y' = y cos p - z sin p, z' = y sin p + z cos p.
+    const double radians = 3.14159265358979323846 / 180.0;
+    const double t = (180.0 - yawDegrees) * radians, p = pitchDegrees * radians;
+    const double c = std::cos(t), s = std::sin(t), cp = std::cos(p), sp = std::sin(p);
+    const double hw = std::cos(t / 2), hy = std::sin(t / 2); // the first turn as a quaternion (hw, 0, hy, 0)
+    const double pw = std::cos(p / 2), px = std::sin(p / 2); // the second, (pw, px, 0, 0)
     for (std::size_t i = 0; i < saved.count(); ++i) {
-        const double x = saved.xyz[i * 3], z = saved.xyz[i * 3 + 2];
+        const double x = saved.xyz[i * 3], y = saved.xyz[i * 3 + 1], z = saved.xyz[i * 3 + 2];
+        const double level = -s * x + c * z; // its depth from the object's origin, before the pitch
         out.xyz[i * 3] = float(c * x + s * z);
-        out.xyz[i * 3 + 2] = float(-s * x + c * z + distance);
+        out.xyz[i * 3 + 1] = float(cp * y - sp * level);
+        out.xyz[i * 3 + 2] = float(sp * y + cp * level + distance);
         const double w = saved.rotation[i * 4], qx = saved.rotation[i * 4 + 1], qy = saved.rotation[i * 4 + 2],
                      qz = saved.rotation[i * 4 + 3];
-        out.rotation[i * 4] = float(hw * w - hy * qy);
-        out.rotation[i * 4 + 1] = float(hw * qx + hy * qz);
-        out.rotation[i * 4 + 2] = float(hw * qy + hy * w);
-        out.rotation[i * 4 + 3] = float(hw * qz - hy * qx);
+        const double a = hw * w - hy * qy, b = hw * qx + hy * qz, d = hw * qy + hy * w, e = hw * qz - hy * qx;
+        out.rotation[i * 4] = float(pw * a - px * b);
+        out.rotation[i * 4 + 1] = float(pw * b + px * a);
+        out.rotation[i * 4 + 2] = float(pw * d - px * e);
+        out.rotation[i * 4 + 3] = float(pw * e + px * d);
     }
     return out;
 }

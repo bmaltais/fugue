@@ -30,16 +30,14 @@ struct Matte {
     std::vector<float> rgb, alpha;
 };
 
-// The camera that lays the splat over the photo: upright(cloud, yaw, distance) seen through a Source of the photo's
-// size with this focal length and principal point (pixels), `distance` as its pivot and `pitch` as its pitch.
+// The camera that lays the splat over the photo: upright(cloud, yaw, pitch, distance) seen through a Source of the
+// photo's size with this focal length and principal point (pixels) and `distance` as its pivot.
 struct PhotoPose {
     double yaw = 0, pitch = 0, distance = 0;
     double fx = 0, cx = 0, cy = 0;
     double iou = 0; // of the render's silhouette and the matte, at the search's size
     view3d::Source source(int width, int height) const {
-        view3d::Source s{width, height, fx, fx, cx, cy, distance};
-        s.pitch = pitch;
-        return s;
+        return {width, height, fx, fx, cx, cy, distance};
     }
 };
 

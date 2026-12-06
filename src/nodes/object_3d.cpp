@@ -211,6 +211,9 @@ public:
         return inputs;
     }
 
+    // The frame the camera orbits in is part of the result: views drawn turning about the object's vertical are not reused.
+    QString keyExtraFor(const NodeContext &) const override { return QStringLiteral("orbit:photo"); }
+
     Requirement requirement(const NodeType &, const Values &) const override {
         Requirement requirement;
         requirement.capability = kCapability;
@@ -320,7 +323,7 @@ public:
         source = view3d::framed(source, shape);
         const int width = size->width, height = size->height;
         // "photo" scales a large photo down; framed() leaves it as it is, and render() scales the pinhole to the size.
-        const splats::Frame frame = splats::render(splats::upright(saved, fitted.yaw, fitted.distance), source, cameraOf(context), width, height);
+        const splats::Frame frame = splats::render(splats::upright(saved, fitted.yaw, fitted.pitch, fitted.distance), source, cameraOf(context), width, height);
         if (!frame.error.empty())
             return makeError(QStringLiteral("node_failed"), QString::fromStdString(frame.error));
 
