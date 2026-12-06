@@ -1651,6 +1651,7 @@ Item {
                         color: node.look.errorChip
                         // Hangs below the card: met where it is the card on top or nothing is there, so neither its tip nor its tap reaches through another card.
                         containmentMask: CardTopMask { item: errorChip; card: node; overEmpty: true }
+                        clip: true // so the mask also reaches its children (the full text, More, the install button)
                         // The full text (a missing pack's words are short; the technical text is here).
                         HoverHandler { id: errorHover }
                         ToolTip.visible: errorHover.hovered && node.error !== ""

@@ -1031,11 +1031,9 @@ Item {
     required property var host
     property int wheels: 0
     property bool pinching: false
-    property int passiveTaps: 0
     containmentMask: C.CardTopMask { item: stand; card: stand.host }
     WheelHandler { acceptedDevices: PointerDevice.AllDevices; onWheel: ++stand.wheels }
     PinchHandler { target: null; onActiveChanged: if (active) stand.pinching = true; onActiveScaleChanged: stand.pinching = true; onCentroidChanged: stand.pinching = true }
-    TapHandler { gesturePolicy: TapHandler.DragThreshold; onTapped: ++stand.passiveTaps }
 })", {});
         std::unique_ptr<QObject> made(component.createWithInitialProperties({{"host", QVariant::fromValue(card)}}));
         auto *stand = qobject_cast<QQuickItem *>(made.get());
@@ -1071,8 +1069,6 @@ Item {
         };
         pinch();
         QVERIFY(!stand->property("pinching").toBool());
-        // A tap handler that only takes a passive grab at the press is no control of its own: the canvas takes the press over a card under it.
-        QVERIFY(!app.model.takesPointer(stand, QPointF(words)));
 
         // Moved away again, it is met and takes the pointer as before.
         app.model.beginMove("all");

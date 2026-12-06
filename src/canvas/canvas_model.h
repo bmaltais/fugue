@@ -637,6 +637,8 @@ public:
     // Where cards overlap (FugueCanvas): whether a card lies under another at a point, and whether something of `item` (the
     // card on top) takes a press at a point of the scene: a mouse area, a control, a tap handler.
     Q_INVOKABLE bool cardUnderAt(qreal x, qreal y) const;
+    // Whether card `a` is drawn over card `b` (the stacking order, then the row order between equals, as portAt reads it).
+    Q_INVOKABLE bool drawnAbove(const QString &a, const QString &b) const;
     Q_INVOKABLE bool takesPointer(QQuickItem *item, const QPointF &scene) const;
     // What a wheel at the point moves on this card, or null: the scroll bar of a text that scrolls in its slot, or a viewer
     // that leaves its wheel to the canvas (ownWheel false).
