@@ -333,6 +333,31 @@ void ViewOrbit::level() {
         step(clamped(out, reach()));
 }
 
+qreal ViewOrbit::angle(const QString &which) const {
+    if (which == QLatin1String("yaw"))
+        return m_camera.azimuth;
+    if (which == QLatin1String("pitch"))
+        return m_camera.elevation;
+    return which == QLatin1String("roll") ? m_camera.roll : 0;
+}
+
+qreal ViewOrbit::setAngle(const QString &which, qreal degrees) {
+    if (dragging() || !std::isfinite(degrees))
+        return angle(which);
+    Camera out = held();
+    if (which == QLatin1String("yaw"))
+        out.azimuth = degrees;
+    else if (which == QLatin1String("pitch"))
+        out.elevation = degrees;
+    else if (which == QLatin1String("roll"))
+        out.roll = degrees;
+    else
+        return 0;
+    step(clamped(out, reach()));
+    flush();
+    return angle(which);
+}
+
 void ViewOrbit::flush() {
     m_commit.stop();
     if (m_camera == m_committed)

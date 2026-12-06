@@ -3,7 +3,7 @@
   "id": "fugue/object-3d",
   "version": "1.0.0",
   "name": "Object to 3D",
-  "description": "Makes a 3D object of one cut-out photo and shows it from another camera. TripoSplat turns the photo into a few hundred thousand soft points (a Gaussian splat); the node finds where the photo's camera was, so the first view is the photo's own, and then draws the object from the camera its numbers say (Azimuth: turn around it, Elevation: up or down, Distance: closer or further, and more under Advanced). Drag in the view on the node to move the camera: the numbers follow. Use the view as the angle reference for an edit model. The splat of a photo is kept, so moving the camera again draws at once without running the model. Needs an NVIDIA card with onnxruntime-cuda: about 30 s and 4.3 GB of video memory on an RTX 3090.",
+  "description": "Makes a 3D object of one cut-out photo and shows it from another camera. TripoSplat turns the photo into a few hundred thousand soft points (a Gaussian splat); the node finds where the photo's camera was, so the first view is the photo's own, and then draws the object from the camera its numbers say (Yaw: turn around it, Pitch: up or down, Distance: closer or further, and more under Advanced). Drag in the view on the node to move the camera: the numbers follow. Use the view as the angle reference for an edit model. The splat of a photo is kept, so moving the camera again draws at once without running the model. Needs an NVIDIA card with onnxruntime-cuda: about 30 s and 4.3 GB of video memory on an RTX 3090.",
   "category": "Image/Transform",
   "keywords": [
     "3d",
@@ -43,24 +43,24 @@
     {
       "name": "azimuth",
       "type": "number",
-      "label": "Azimuth",
+      "label": "Yaw",
       "default": 0,
       "min": -180,
       "max": 180,
       "step": 1,
       "widget": "slider",
-      "description": "Degrees the object turns on its own upright axis as the camera goes around it; + moves the camera to its own right. 0 is the photo's view."
+      "description": "Yaw: degrees the object turns on its own upright axis as the camera goes around it; + moves the camera to its own right. 0 is the photo's view."
     },
     {
       "name": "elevation",
       "type": "number",
-      "label": "Elevation",
+      "label": "Pitch",
       "default": 0,
       "min": -180,
       "max": 180,
       "step": 1,
       "widget": "slider",
-      "description": "Degrees the camera rises (+) or sinks from where the photo was taken. 0 is the photo's view. It stops looking straight down or straight up: a photo taken looking down by 40 degrees is straight down at 50 and straight up at -130."
+      "description": "Pitch: degrees the camera rises (+) or sinks from where the photo was taken. 0 is the photo's view. It stops looking straight down or straight up: a photo taken looking down by 40 degrees is straight down at 50 and straight up at -130."
     },
     {
       "name": "distance",
