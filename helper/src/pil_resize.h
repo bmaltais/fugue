@@ -109,7 +109,7 @@ inline uint8_t clip8(int32_t in) {
 
 // Which pass Pillow 13 (Resample.c, ImagingResampleInner) runs first: the horizontal one, unless the height shrinks by more than twice the
 // pixels the width does (then the vertical one, which makes the horizontal pass faster). Each pass rounds to its type, so the order shows in the
-// bytes. Pillow 12 and before always ran the horizontal pass first; the Find by Text and Segment packs lock Pillow 13.0.0.
+// bytes. Pillow 12 and before always ran the horizontal pass first; the first-party packs (Find by Text, Segment, Remove Background) lock Pillow 13.0.0.
 inline bool horizontalFirst(int width, int height, int outWidth, int outHeight) {
     return !((height - outHeight) > 0 && (height - outHeight) > (width - outWidth) * 2);
 }
