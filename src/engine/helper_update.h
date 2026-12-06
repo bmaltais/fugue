@@ -18,6 +18,7 @@
 #include "engine/provider.h"
 #include "engine/providers.h"
 #include "engine/release_signing.h"
+#include "engine/runpod.h"
 
 namespace fugue {
 
@@ -88,6 +89,23 @@ PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOpti
 std::optional<ManagedHost> installTarget(const ProviderInstance &instance);
 // Like helperUpdateOptions for an install on `target`: the entry's own model folders (the host's usual ones when it has none).
 PairOptions helperInstallOptions(const ProviderInstance &instance, const ManagedHost &target, const SignedRelease &source);
+
+// The pairing options of the helper install on a RunPod pod (spec "RunPod as an ssh host" 3.2): a release install only (Build is never
+// offered for a pod), ssh (no unit, key or address), from the verified `source`. With a network volume (`state.volumeId`) the helper
+// lives in /workspace/fugue/lib with the models and cache beside it in /workspace; without one it is in the default folder and the models
+// and cache are under ~/fugue. The pod is no provider entry: runPodInstall takes the save step out.
+PairOptions podInstallOptions(const RunPodState &state, const SignedRelease &source);
+
+// What the pod's helper says of itself, asked by the verify of runPodInstall for the helper it just installed (a session on the pod,
+// restarted first). `candidate` is the plan's entry: its `helper` setting is the program that was installed.
+using PodDescribe = std::function<Result<Description>(const ProviderInstance &candidate)>;
+
+// Installs or upgrades the helper on pod `podId` through `shell` (planPairing, then runPairing without its save step), holding the
+// PairHostLock `runpod-<podId>`. Then it asks `describe` and the helper must report `expected` (updatedBuildProblems); another answer, or
+// none, puts the previous helper back (on a first install: removes it), as a host update does. Refused with `usage`: options that are not
+// an ssh release install (Build), or a plan that needs a person (no model folders, an address).
+PairOutcome runPodInstall(const QString &podId, const PairOptions &options, RemoteShell &shell, const PodDescribe &describe, const EnginePins &expected,
+                          PairCallbacks callbacks = {});
 
 // After an update: the helper must report `expected` (an update that answers with another build is a failure, and is put back).
 Errors updatedBuildProblems(const QString &name, const Description &described, const EnginePins &expected);

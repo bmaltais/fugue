@@ -140,6 +140,78 @@ PairOptions helperInstallOptions(const ProviderInstance &instance, const Managed
     return options;
 }
 
+PairOptions podInstallOptions(const RunPodState &state, const SignedRelease &source) {
+    PairOptions options;
+    options.host = QStringLiteral("runpod-") + state.podId;
+    options.name = options.host;
+    options.ssh = true;
+    options.source = PairOptions::Source::Release;
+    options.releaseBase = source.base;
+    options.releaseLabel = source.label;
+    options.assetSha256 = source.sha256;
+    if (state.volumeId.isEmpty()) {
+        options.models << QStringLiteral("~/fugue/models");
+        options.cache = QStringLiteral("~/fugue/cache");
+    } else {
+        options.libDir = QStringLiteral("/workspace/fugue/lib");
+        options.models << QStringLiteral("/workspace/models");
+        options.cache = QStringLiteral("/workspace/cache");
+    }
+    return options;
+}
+
+PairOutcome runPodInstall(const QString &podId, const PairOptions &options, RemoteShell &shell, const PodDescribe &describe, const EnginePins &expected,
+                          PairCallbacks callbacks) {
+    PairOutcome refused;
+    if (podId.isEmpty() || !options.ssh || options.source != PairOptions::Source::Release || options.remove) {
+        refused.errors << makeError(QStringLiteral("usage"), QStringLiteral("A pod's helper is only installed from a release, over ssh."),
+                                    QStringLiteral("Nothing was changed."));
+        return refused;
+    }
+    const PairHostLock lock(QStringLiteral("runpod-") + podId);
+    if (!lock.locked()) {
+        refused.errors << lock.busy();
+        return refused;
+    }
+    const Result<RemoteState> detected = detectRemote(shell, options.models, {}, options.libDir);
+    if (!detected) {
+        refused.errors = detected.errors();
+        return refused;
+    }
+    PairPlan plan = planPairing(options, detected.value());
+    if (!plan.ok()) {
+        refused.errors = plan.problems;
+        return refused;
+    }
+    if (plan.needsModels || !plan.confirmAddress.isEmpty()) {
+        refused.errors << makeError(QStringLiteral("usage"), QStringLiteral("The pod's install needs a person to choose its model folders."), QStringLiteral("Nothing was changed."));
+        return refused;
+    }
+    // No provider entry, so no save step (the verify of runPairing lives there): the check runs here, and the marker of this run stays
+    // until it passed, so a failed check can still put the previous helper back.
+    const PairStep cleanup = plan.cleanup;
+    plan.cleanup = {};
+    plan.steps.removeIf([](const PairStep &step) { return step.kind == PairStep::Kind::SaveProvider; });
+    callbacks.verify = nullptr;
+    callbacks.confirmRollback = nullptr;
+    PairOutcome outcome = runPairing(plan, shell, QString(), callbacks);
+    if (!outcome.ok)
+        return outcome;
+    const Result<Description> described = describe(plan.provider);
+    const Errors problems = described ? updatedBuildProblems(options.name, described.value(), expected) : described.errors();
+    if (hasErrors(problems)) {
+        outcome.ok = false;
+        outcome.errors << problems;
+        const PairOutcome back = rollbackPairing(plan, shell, callbacks);
+        outcome.rolledBack = back.rolledBack;
+        outcome.errors << back.errors;
+        return outcome;
+    }
+    if (!cleanup.command.isEmpty())
+        shell.run(cleanup.command, {}, {}); // best effort: a marker left over is removed by the next switch
+    return outcome;
+}
+
 PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOptions &options, RemoteShell &shell, const QString &providersPath,
                                 PairCallbacks callbacks, UpdateMode mode) {
     PairOutcome refused;
@@ -153,7 +225,7 @@ PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOpti
                                     QStringLiteral("Nothing was changed. Run `fugue pair %1%2` in a terminal to settle it.").arg(options.ssh ? QStringLiteral("--ssh ") : QString(), options.host));
         return refused;
     };
-    const Result<RemoteState> detected = detectRemote(shell, {});
+    const Result<RemoteState> detected = detectRemote(shell, {}, {}, options.libDir);
     if (!detected) {
         refused.errors = detected.errors();
         return refused;
