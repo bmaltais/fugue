@@ -86,6 +86,7 @@ private:
     Seams m_seams;
     QVariantMap m_hosts;
     QSet<QString> m_autoTried; // name + the build it reported, for the automatic updates
+    std::shared_ptr<std::atomic<bool>> m_busyNow = std::make_shared<std::atomic<bool>>(true); // the last answer of `busy`, read by the worker
     QSet<QString> m_installTried; // hosts whose helper was installed on its own once in this process
     QSet<QString> m_running;
     std::shared_ptr<std::atomic<bool>> m_stopping;

@@ -50,6 +50,13 @@ class TestHostUpdates : public QObject {
         return QString::fromUtf8(program.readAllStandardOutput()).trimmed();
     }
 
+    static QString hostProgramSaysAt(const QString &home) {
+        QProcess program;
+        program.start(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda"), QStringList());
+        program.waitForFinished();
+        return QString::fromUtf8(program.readAllStandardOutput()).trimmed();
+    }
+
     QList<ProviderInstance> entries() const {
         const Result<QList<ProviderInstance>> loaded = loadProviderInstances(m_providers);
         return loaded ? loaded.value() : QList<ProviderInstance>();
@@ -88,7 +95,7 @@ private slots:
         publish(QStringLiteral("new"));
     }
 
-    void automaticOnlyWhenOnAndIdleAWrongBuildIsPutBackOnceThenTheClickWorks() {
+    void aPairedHostIsNeverUpdatedOnItsOwnAWrongBuildIsPutBackThenTheClickWorks() {
         bool automatic = false, busy = true;
         EnginePins answered{QString(40, QLatin1Char('1')), kPins.ggml}; // the new helper answers, as another build
         int shells = 0;
@@ -123,19 +130,18 @@ private slots:
         HostUpdates updates(seams);
         QSignalSpy finished(&updates, &HostUpdates::finished);
 
-        // update_hosts off: offered, never started. The hand-made entry is never offered, never touched.
+        // update_hosts on and idle: a paired (systemd) host is still not updated on its own, its restart would end other computers' jobs.
+        // The hand-made entry is never offered, never touched.
         updates.refresh();
         QVERIFY(!updates.hosts().contains(QStringLiteral("box")));
         QVERIFY(updates.hosts().value(QStringLiteral("gx10")).toMap().value("offered").toBool());
-        QVERIFY(!updates.running());
-        // On, but a run is going or waiting: still nothing.
         automatic = true;
+        busy = false;
         updates.refresh();
         QVERIFY(!updates.running());
         QCOMPARE(shells, 0);
-        // Idle: it starts. The new helper answers as another build than the update installed: a failure, put back.
-        busy = false;
-        updates.refresh();
+        // The click, with a new helper that answers as another build than the update installed: a failure, put back.
+        updates.update(QStringLiteral("gx10"));
         QVERIFY(updates.running());
         QVERIFY(finished.wait(30000));
         QCOMPARE(finished.first().value(1).toBool(), false);
@@ -143,11 +149,6 @@ private slots:
         QCOMPARE(gx10.value("state").toString(), QStringLiteral("error"));
         QVERIFY2(gx10.value("text").toString().contains(QStringLiteral("put back")), qPrintable(gx10.value("text").toString()));
         QCOMPARE(hostProgramSays(), QStringLiteral("old"));
-        QCOMPARE(shells, 1);
-
-        // Asked again with the same build: the automatic update is not tried in a loop.
-        updates.refresh();
-        QVERIFY(!updates.running());
         QCOMPARE(shells, 1);
 
         // The person's click, with a helper that answers as this build.
@@ -250,6 +251,7 @@ private slots:
             return loaded ? loaded.value() : QList<ProviderInstance>();
         };
         seams.pins = kPins;
+        seams.automatic = [] { return true; };
         bool signedRelease = false;
         int sources = 0;
         seams.source = [this, &signedRelease, &sources](const std::function<bool()> &cancelled) {
@@ -298,7 +300,8 @@ private slots:
             if (each.name == QLatin1String("gx10"))
                 gx10 = each;
         QVERIFY(managedHost(gx10).has_value());
-        gx10.address = QStringLiteral("http://100.64.0.30:8765"); // a paired helper (the scratch one's address is a loopback)
+        gx10.type = QStringLiteral("ssh"); // only an ssh host is updated on its own
+        gx10.address = QStringLiteral("ssh://gx10");
         HostUpdates::Seams seams;
         seams.instances = [gx10] { return QList<ProviderInstance>{gx10}; };
         seams.automatic = [] { return true; };
@@ -331,6 +334,147 @@ private slots:
         QVERIFY(session->restartNote().isEmpty());
         session->restart(QStringLiteral("it was just updated"));
         QCOMPARE(session->restartNote(), QStringLiteral("it was just updated"));
+        session->clearRestartNote();
+        QVERIFY(session->restartNote().isEmpty());
+    }
+
+    // update_hosts off: no automatic install (the chip is the manual one); a helper path of the person's own is not guessed at.
+    void noAutomaticInstallWhenOffOrWhenTheHelperPathIsTheirOwn() {
+        const QString providers = m_dir.path() + QStringLiteral("/providers-path.json");
+        ProviderInstance plain;
+        plain.name = QStringLiteral("plain");
+        plain.type = QStringLiteral("ssh");
+        plain.address = QStringLiteral("ssh://plain");
+        ProviderInstance custom = plain;
+        custom.name = QStringLiteral("custom");
+        custom.address = QStringLiteral("ssh://custom");
+        custom.settings = QJsonObject{{"helper", QStringLiteral("/opt/fugue/helper")}};
+        QVERIFY(saveProviderInstances(providers, {plain, custom}).isEmpty());
+        bool automatic = false;
+        int sources = 0;
+        HostUpdates::Seams seams;
+        seams.instances = [providers] {
+            const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providers);
+            return loaded ? loaded.value() : QList<ProviderInstance>();
+        };
+        seams.automatic = [&automatic] { return automatic; };
+        seams.pins = kPins;
+        seams.source = [&sources](const std::function<bool()> &) {
+            ++sources;
+            return Result<SignedRelease>(makeError(QStringLiteral("download_failed"), QStringLiteral("nothing here")));
+        };
+        HostUpdates updates(seams);
+        QVERIFY(!updates.installAutomatically(QStringLiteral("plain"))); // off
+        automatic = true;
+        QVERIFY(!updates.installAutomatically(QStringLiteral("custom")));
+        QCOMPARE(updates.hosts().value(QStringLiteral("custom")).toMap().value("state").toString(), QStringLiteral("error"));
+        QVERIFY(updates.hosts().value(QStringLiteral("custom")).toMap().value("text").toString().contains(QStringLiteral("/opt/fugue/helper")));
+        QCOMPARE(sources, 0);
+        QVERIFY(updates.installAutomatically(QStringLiteral("plain")));
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.running(), 10000);
+        QCOMPARE(sources, 1);
+    }
+
+    // An ssh host that Fugue installed is updated on its own, but a run that starts before the switch comes first (nothing on the host has
+    // changed yet); the update is tried again once the queue is empty. A failure that repeats at every launch makes no notice.
+    void anSshHostGivesWayToARunAndIsUpdatedAfterwards() {
+        const QString home = m_dir.path() + QStringLiteral("/way");
+        const QString providers = m_dir.path() + QStringLiteral("/providers-way.json");
+        QDir().mkpath(home + QStringLiteral("/models"));
+        ProviderInstance row;
+        row.name = QStringLiteral("way");
+        row.type = QStringLiteral("ssh");
+        row.address = QStringLiteral("ssh://way");
+        row.settings = QJsonObject{{"models", home + QStringLiteral("/models")}};
+        QVERIFY(saveProviderInstances(providers, {row}).isEmpty());
+        bool automatic = false, busy = false, stall = false;
+        QSemaphore gate;
+        int sources = 0;
+        HostUpdates::Seams seams;
+        seams.instances = [providers] {
+            const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providers);
+            return loaded ? loaded.value() : QList<ProviderInstance>();
+        };
+        seams.automatic = [&automatic] { return automatic; };
+        seams.busy = [&busy] { return busy; };
+        seams.pins = kPins;
+        seams.known = [](const ProviderInstance &) {
+            Description old;
+            old.engineFork = QString(40, QLatin1Char('1'));
+            old.engineGgml = kPins.ggml;
+            return std::optional<Description>(old);
+        };
+        seams.source = [this, &sources, &stall, &gate](const std::function<bool()> &cancelled) {
+            ++sources;
+            if (stall)
+                gate.tryAcquire(1, 10000);
+            return fetchHelperMain(kPins, true, m_signer->publicPem(), cancelled, m_github->base(QStringLiteral("helper-main")));
+        };
+        seams.shell = [&](const ManagedHost &, const std::function<bool()> &) -> std::unique_ptr<RemoteShell> { return std::make_unique<ScratchShell>(home, m_bin); };
+        seams.verify = [](const ProviderInstance &, std::function<void(const Result<Description> &)> done) {
+            QTimer::singleShot(0, [done] {
+                Description said;
+                said.engineFork = kPins.fork;
+                said.engineGgml = kPins.ggml;
+                done(said);
+            });
+        };
+        seams.providersPath = providers;
+        HostUpdates updates(seams);
+        QSignalSpy finished(&updates, &HostUpdates::finished);
+        QSignalSpy notices(&updates, &HostUpdates::automaticNotice);
+        updates.install(QStringLiteral("way")); // by the click: the entry is managed from here
+        QVERIFY(finished.wait(30000));
+        QVERIFY(finished.last().value(1).toBool());
+        const int installed = finished.count();
+
+        automatic = true;
+        stall = true;
+        updates.refresh(); // idle: starts, and waits in the source
+        QVERIFY(updates.running());
+        busy = true; // a run starts
+        updates.refresh();
+        gate.release();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), installed + 1, 20000);
+        QVERIFY(!finished.last().value(1).toBool());
+        QCOMPARE(updates.hosts().value(QStringLiteral("way")).toMap().value("state").toString(), QStringLiteral("error"));
+        QCOMPARE(notices.count(), 0); // it gave way: nothing to tell
+        QCOMPARE(hostProgramSaysAt(home), QStringLiteral("new")); // untouched (the install put this one)
+        stall = false;
+        busy = false; // the run ended
+        updates.refresh();
+        QVERIFY(updates.running()); // tried again
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), installed + 2, 30000);
+        QVERIFY(finished.last().value(1).toBool());
+        QCOMPARE(notices.count(), 1);
+        Q_UNUSED(sources);
+    }
+
+    // A dev build with no matching prebuilt helper, or a host that is off, makes no notice at each launch (the row still says why).
+    void aFailureThatRepeatsAtEveryLaunchMakesNoNotice() {
+        for (const char *code : {"no_prebuilt_helper", "provider_unreachable"}) {
+            const QString providers = m_dir.path() + QStringLiteral("/providers-quiet.json");
+            ProviderInstance row;
+            row.name = QStringLiteral("quiet");
+            row.type = QStringLiteral("ssh");
+            row.address = QStringLiteral("ssh://quiet");
+            QVERIFY(saveProviderInstances(providers, {row}).isEmpty());
+            HostUpdates::Seams seams;
+            seams.instances = [providers] {
+                const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providers);
+                return loaded ? loaded.value() : QList<ProviderInstance>();
+            };
+            seams.automatic = [] { return true; };
+            seams.pins = kPins;
+            seams.source = [code](const std::function<bool()> &) { return Result<SignedRelease>(makeError(QString::fromLatin1(code), QStringLiteral("no"))); };
+            HostUpdates updates(seams);
+            QSignalSpy finished(&updates, &HostUpdates::finished);
+            QSignalSpy notices(&updates, &HostUpdates::automaticNotice);
+            QVERIFY(updates.installAutomatically(QStringLiteral("quiet")));
+            QVERIFY(finished.wait(10000));
+            QCOMPARE(updates.hosts().value(QStringLiteral("quiet")).toMap().value("state").toString(), QStringLiteral("error"));
+            QCOMPARE(notices.count(), 0);
+        }
     }
 
     // Without a way to tell the window's runs (before the run queue is read), nothing starts on its own.

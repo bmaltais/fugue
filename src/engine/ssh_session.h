@@ -146,6 +146,7 @@ public:
     // The note of the last restart() that gave one ("gx10 was just updated ..."), until a session is up again; empty otherwise. A job that
     // fails because its session ended says this instead of the generic line. Any thread.
     QString restartNote() const;
+    void clearRestartNote();
     // The tunnel of the generation that is up now. Any thread.
     std::optional<SshTunnel> current() const;
     bool isCurrent(quint64 generation) const;

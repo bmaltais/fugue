@@ -21,7 +21,9 @@ void verifyUpdated(const ProviderInstance &candidate, std::function<void(const R
     if (candidate.type == QLatin1String("ssh")) {
         // A job that fails because of it says so (SshSession::restartNote), not "the session ended".
         SshSession::forHost(sshHostOf(candidate))->restart(QCoreApplication::translate("fugue::HostUpdates", "the helper on %1 was just updated and restarted: run it again.").arg(candidate.name));
-        checkSshHost(candidate, [done = std::move(done)](const SshCheck &check) {
+        checkSshHost(candidate, [done = std::move(done), host = sshHostOf(candidate)](const SshCheck &check) {
+            if (!check.ok)
+                SshSession::forHost(host)->clearRestartNote(); // the new helper did not come up: a later failure is not "just updated"
             done(check.ok && check.described ? Result<Description>(*check.described)
                                              : Result<Description>(makeError(QStringLiteral("provider_unreachable"), check.text, check.hint)));
         });
@@ -100,6 +102,7 @@ void HostUpdates::setHost(const QString &name, const QVariantMap &fields) {
 }
 
 void HostUpdates::refresh() {
+    m_busyNow->store(m_seams.busy()); // the worker's view of the queue, for the check before the switch
     const QList<ProviderInstance> instances = m_seams.instances ? m_seams.instances() : QList<ProviderInstance>();
     QVariantMap hosts;
     QList<QPair<ProviderInstance, ManagedHost>> automatic;
@@ -116,7 +119,8 @@ void HostUpdates::refresh() {
             host.insert(QStringLiteral("state"), QString());
         hosts.insert(instance.name, host);
         const QString tried = instance.name + QLatin1Char('|') + (known ? known->engineFork + QLatin1Char('/') + known->engineGgml : QString());
-        if (offer.offered && m_seams.automatic() && m_running.isEmpty() && automatic.isEmpty() && !m_seams.busy() && !m_autoTried.contains(tried)) {
+        // On its own only an ssh host: a paired systemd helper is restarted by its update, which would end the jobs other computers run on it.
+        if (offer.offered && instance.type == QLatin1String("ssh") && m_seams.automatic() && m_running.isEmpty() && automatic.isEmpty() && !m_seams.busy() && !m_autoTried.contains(tried)) {
             m_autoTried.insert(tried);
             automatic.append({instance, *managed});
         }
@@ -151,11 +155,22 @@ void HostUpdates::install(const QString &name) {
 }
 
 bool HostUpdates::installAutomatically(const QString &name) {
-    if (m_installTried.contains(name) || m_running.contains(name) || !m_seams.instances)
-        return false;
+    if (m_installTried.contains(name) || m_running.contains(name) || !m_seams.instances || !m_seams.automatic())
+        return false; // update_hosts off: the chip is the manual install
     for (const ProviderInstance &instance : m_seams.instances())
         if (instance.name == name && instance.enabled)
             if (const std::optional<ManagedHost> target = installTarget(instance)) {
+                // A helper path the person set that is not the default one: an install at the default path would not be found and would be
+                // rolled back. Said on the row; the person's own path is not guessed.
+                const QString path = instance.settings.value(QStringLiteral("helper")).toString().trimmed();
+                if (!path.isEmpty() && !path.startsWith(QStringLiteral("~/.local/lib/fugue/fugue-helper-"))) {
+                    m_installTried.insert(name);
+                    if (!m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
+                        m_hosts.insert(name, QVariantMap{{"offered", false}, {"reason", QString()}});
+                    setHost(name, {{"state", "error"}, {"text", tr("There is no helper at %1, and Fugue does not install one on its own anywhere but ~/.local/lib/fugue.").arg(path)},
+                                   {"hint", tr("Put the helper there, or clear the Helper path in this host's settings and use Install helper.")}});
+                    return false;
+                }
                 m_installTried.insert(name);
                 start(instance, *target, true, true);
                 return true;
@@ -169,12 +184,25 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
     if (install && !m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
         setHost(name, {{"offered", false}, {"reason", QString()}}); // an entry with no managed mark has no offer, but the row reads the key
     setHost(name, {{"state", "running"}, {"automatic", automatic}, {"text", automatic ? (install ? tr("No helper on %1: installing this Fugue's, on its own. Checking the signed helper build…") : tr("%1's helper is older than this Fugue: updating it on its own. Checking the signed helper build…")).arg(name) : tr("Checking the signed helper build…")}, {"hint", QString()}});
-    QThread *thread = QThread::create([this, instance, managed, name, install, automatic, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
+    QThread *thread = QThread::create([this, instance, managed, name, install, automatic, busyNow = m_busyNow, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
         const std::function<bool()> cancelled = [stopping] { return stopping->load(); };
         const auto say = [this, name](const QString &text) {
             QMetaObject::invokeMethod(this, [this, name, text] { setHost(name, {{"text", text}}); }, Qt::QueuedConnection);
         };
         PairOutcome outcome;
+        // An update that Fugue started on its own gives way to a run that starts before the switch (nothing on the host has changed
+        // until then); from the switch on it is finished or put back, as for the click.
+        auto switched = std::make_shared<std::atomic<bool>>(false);
+        auto yielded = std::make_shared<std::atomic<bool>>(false);
+        const std::function<bool()> stepCancelled = [cancelled, busyNow, switched, yielded, automatic] {
+            if (cancelled())
+                return true;
+            if (automatic && !switched->load() && busyNow->load()) {
+                yielded->store(true);
+                return true;
+            }
+            return false;
+        };
         const Result<SignedRelease> source = seams.source(cancelled);
         if (!source) {
             outcome.errors = source.errors();
@@ -182,8 +210,12 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             say((install ? tr("Installing from the %1…") : tr("Updating from the %1…")).arg(source.value().label));
             const std::unique_ptr<RemoteShell> shell = seams.shell(managed, cancelled);
             PairCallbacks callbacks;
-            callbacks.cancelled = cancelled;
-            callbacks.stepStarted = [&say](int index, const PairStep &step) { say(index < 0 ? tr("Putting the previous helper back…") : step.title); };
+            callbacks.cancelled = stepCancelled;
+            callbacks.stepStarted = [&say, switched](int index, const PairStep &step) {
+                if (index >= 0 && step.title.startsWith(QLatin1String("Switch to the new program")))
+                    switched->store(true);
+                say(index < 0 ? tr("Putting the previous helper back…") : step.title);
+            };
             // The check runs on the window's thread (its providers and sessions live there); this thread waits for it, or for the quit.
             callbacks.verify = [this, &seams, &cancelled, &pins, &name](const ProviderInstance &candidate) -> Errors {
                 auto verdict = std::make_shared<Errors>();
@@ -203,8 +235,12 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             outcome = updateManagedHelper(instance, install ? helperInstallOptions(instance, managed, source.value()) : helperUpdateOptions(instance, managed, source.value()), *shell,
                                           seams.providersPath, callbacks, install ? UpdateMode::Install : UpdateMode::Upgrade);
         }
-        QMetaObject::invokeMethod(this, [this, name, outcome, install, automatic] {
+        QMetaObject::invokeMethod(this, [this, name, outcome, install, automatic, yielded = yielded->load()] {
             m_running.remove(name);
+            if (yielded)
+                for (const QString &key : QSet<QString>(m_autoTried)) // a run came first: tried again when the queue is empty
+                    if (key.startsWith(name + QLatin1Char('|')))
+                        m_autoTried.remove(key);
             if (outcome.ok) {
                 const QString done = (install ? tr("Installed: %1 runs this Fugue's helper.") : tr("Updated: %1 runs this Fugue's helper.")).arg(name);
                 setHost(name, {{"state", "done"}, {"text", automatic ? done + QLatin1Char(' ') + tr("Fugue did it on its own.") : done}, {"hint", QString()}});
@@ -221,7 +257,9 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
                 if (outcome.rolledBack)
                     text += QLatin1Char(' ') + (install ? tr("What was installed was removed again.") : tr("The previous helper was put back."));
                 setHost(name, {{"state", "error"}, {"text", text}, {"hint", first.hint}});
-                if (automatic)
+                // Quiet on every launch: a dev build with no matching prebuilt helper, a host that is off, a run that came first.
+                const bool quiet = yielded || first.code == QLatin1String("no_prebuilt_helper") || first.code == QLatin1String("provider_unreachable");
+                if (automatic && !quiet)
                     emit automaticNotice((install ? tr("Could not install the helper on %1: %2") : tr("Could not update the helper on %1: %2")).arg(name, text));
             }
             emit finished(name, outcome.ok);

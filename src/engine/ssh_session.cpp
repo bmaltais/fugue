@@ -610,6 +610,11 @@ SshProblem SshSession::lastProblem() const {
     return m_problem;
 }
 
+void SshSession::clearRestartNote() {
+    QMutexLocker locker(&m_lock);
+    m_restartNote.clear();
+}
+
 QString SshSession::restartNote() const {
     QMutexLocker locker(&m_lock);
     return m_restartNote;
