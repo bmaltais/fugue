@@ -38,7 +38,7 @@ constexpr qint64 kReconstructWorkMb = 750;
 // BiRefNet (Remove Background) at its 1024 x 1024: working memory beside the weights, which the node names. An estimate (an NVIDIA
 // card's measured peak is still to be recorded): the helper's own room for it is the same number.
 constexpr qint64 kRemoveBackgroundWorkMb = 3000;
-// SAM 2.1 (Select Subject) at its 1024 x 1024: the encoder's working memory beside the bundle's weights (the node names the .zip, a little
+// SAM 2.1 (Segment by Points or Box) at its 1024 x 1024: the encoder's working memory beside the bundle's weights (the node names the .zip, a little
 // over the graphs it holds). An estimate, as BiRefNet's: not measured on a card yet.
 constexpr qint64 kSegmentWorkMb = 2500;
 // TripoSplat (Object to 3D) loads one of its five graphs at a time: 4.3 GB at the peak with the catalog's files (DINOv3 the

@@ -406,9 +406,9 @@ void bundle() {
     expect(fs::path(got.encoder).filename() == "encoder.onnx" && fs::path(got.encoder).parent_path().parent_path() == root, "inside a folder of its own under the root");
     expect(!fs::exists(fs::path(got.encoder).parent_path() / "readme.txt") && folders(fs::path(got.encoder).parent_path()) == 2, "nothing else is unpacked");
     // A second call finds them (the files are not read again: damage one and see it kept).
-    write(got.encoder, "TOUCHED");
+    write(got.encoder, "TOUCHED-BYTES");
     const SamUnpacked again = samUnpack(good, root, why);
-    expect(again.encoder == got.encoder && read(again.encoder) == "TOUCHED", "a bundle is unpacked once");
+    expect(again.encoder == got.encoder && read(again.encoder) == "TOUCHED-BYTES", "a bundle is unpacked once");
 
     expect(samUnpack(scratch / "missing.zip", root, why).encoder.empty() && why.find("is not a zip file") != std::string::npos, "a missing file is not a bundle");
     write(scratch / "text.zip", "this is not an archive at all");
@@ -416,7 +416,7 @@ void bundle() {
 
     makeZip(scratch / "noDecoder.zip", {{"a.encoder.onnx", "E"}});
     expect(samUnpack(scratch / "noDecoder.zip", root, why).encoder.empty() && why.find("no *.encoder.onnx and *.decoder.onnx") != std::string::npos, "a bundle without a decoder");
-    expect(!fs::exists(fs::path(samFolder(root, scratch / "noDecoder.zip")) / "encoder.onnx"), "and leaves no half bundle");
+    expect(folders(root) == 2, "and leaves nothing of it (only the first bundle's folder and key file are there)");
 
     makeZip(scratch / "dup.zip", {{"a.encoder.onnx", "E"}, {"b.encoder.onnx", "E2"}, {"a.decoder.onnx", "D"}});
     expect(samUnpack(scratch / "dup.zip", root, why).encoder.empty() && why.find("more than one") != std::string::npos, "two encoders are refused");
@@ -438,8 +438,33 @@ void bundle() {
     makeZip(scratch / "bomb.zip", {{"a.encoder.onnx", std::string(4 << 20, '\0')}, {"a.decoder.onnx", "D"}});
     expect(fs::file_size(scratch / "bomb.zip") < (64u << 10), "the bomb is small on disk (" + std::to_string(fs::file_size(scratch / "bomb.zip")) + " bytes for 4 MiB)");
     expect(samUnpack(scratch / "bomb.zip", root, why, 1 << 20).encoder.empty() && why.find("too large") != std::string::npos, "an entry over the cap is refused before it is read");
-    expect(!fs::exists(samFolder(root, scratch / "bomb.zip") / "encoder.onnx.part") && !fs::exists(samFolder(root, scratch / "bomb.zip") / "encoder.onnx"), "and nothing of it is written");
+    expect(!fs::exists(samKeyFile(root, scratch / "bomb.zip")), "and nothing of it is written (not even hashed)");
     expect(!samUnpack(scratch / "bomb.zip", root, why, 8 << 20).encoder.empty(), "the same under a cap that holds it is unpacked");
+
+    // Two helpers on one bundle: a part another process is writing is never touched, and a graph cut short is unpacked again.
+    makeZip(scratch / "race.zip", {{"r.encoder.onnx", "ENCODER-R"}, {"r.decoder.onnx", "DECODER-R"}});
+    const SamUnpacked race = samUnpack(scratch / "race.zip", root, why);
+    const fs::path raceDir = fs::path(race.encoder).parent_path();
+    write(raceDir / "encoder.onnx.part.999.0", "somebody else is writing");
+    fs::remove(race.encoder);
+    const SamUnpacked second = samUnpack(scratch / "race.zip", root, why);
+    expect(second.encoder == race.encoder && read(second.encoder) == "ENCODER-R" && read(raceDir / "encoder.onnx.part.999.0") == "somebody else is writing",
+           "another process's part file is left alone and the graph is unpacked beside it");
+    write(race.decoder, "DEC");
+    const SamUnpacked healed = samUnpack(scratch / "race.zip", root, why);
+    expect(read(healed.decoder) == "DECODER-R", "a graph whose size is not the archive's is unpacked again");
+    write(race.encoder, "XXXXXXXXX"); // the same size, other bytes: kept (the size is what is checked)
+    expect(read(samUnpack(scratch / "race.zip", root, why).encoder) == "XXXXXXXXX", "a graph of the right size is kept");
+    fs::copy_file(scratch / "race.zip", scratch / "race-copy.zip");
+    expect(fs::path(samUnpack(scratch / "race-copy.zip", root, why).encoder).parent_path() == raceDir, "the same bundle at another path finds the same folder (by its SHA-256)");
+    samForget(race.encoder);
+    expect(!fs::exists(raceDir), "a folder that failed its checks is forgotten");
+    const SamUnpacked again2 = samUnpack(scratch / "race.zip", root, why);
+    expect(read(again2.encoder) == "ENCODER-R", "and the next job unpacks it again");
+    fs::remove_all(raceDir);
+    const SamUnpacked noRoom = samUnpack(scratch / "race.zip", root, why, kSamMaxPart, 7, uint64_t(1) << 62);
+    expect(noRoom.encoder.empty() && noRoom.code == "disk_full" && why.find("no room to unpack race.zip") == 0 && !fs::exists(raceDir / "encoder.onnx"),
+           "no room on the disk: refused before a byte is written, as disk_full");
 
     // Old folders go: one not used for a week is removed by the next unpack.
     const fs::path stale = root / "sam-0000000000000000";

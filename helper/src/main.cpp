@@ -1566,12 +1566,17 @@ json runSegment(const json &request, Contexts &contexts, const Hooks &hooks) {
     std::string why;
     const fugue_helper::SamUnpacked unpacked = fugue_helper::samUnpack(bundle, root, why);
     if (unpacked.encoder.empty())
-        fail("model_unsupported", why);
+        fail(unpacked.code, why);
     uintmax_t weights = 0;
     fugue_helper::OnnxGraph encoderGraph, decoderGraph;
-    checkModelFile(unpacked.encoder, weights, encoderGraph, [](const fugue_helper::OnnxGraph &g) { return fugue_helper::samEncoderGraphError(g); });
-    checkModelFile(unpacked.decoder, weights, decoderGraph,
-                   [&](const fugue_helper::OnnxGraph &g) { return fugue_helper::samDecoderGraphError(g, encoderGraph); });
+    try {
+        checkModelFile(unpacked.encoder, weights, encoderGraph, [](const fugue_helper::OnnxGraph &g) { return fugue_helper::samEncoderGraphError(g); });
+        checkModelFile(unpacked.decoder, weights, decoderGraph,
+                       [&](const fugue_helper::OnnxGraph &g) { return fugue_helper::samDecoderGraphError(g, encoderGraph); });
+    } catch (const Failure &) {
+        fugue_helper::samForget(unpacked.encoder); // a graph that fails its checks is not kept: the next job unpacks the bundle again
+        throw;
+    }
     if (hooks.cancelled && hooks.cancelled())
         fail("cancelled", "segment was cancelled");
     if (hooks.progress)
@@ -1598,7 +1603,7 @@ json runSegment(const json &request, Contexts &contexts, const Hooks &hooks) {
             in.read(reinterpret_cast<char *>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
             hash.update(chunk.data(), static_cast<size_t>(in.gcount()));
         }
-        key = fugue_helper::samFolder("", bundle).filename().string() + "|" + hash.hex();
+        key = fs::path(unpacked.encoder).parent_path().filename().string() + "|" + hash.hex();
     }
     std::shared_ptr<const fugue_helper::SamEmbedding> embedding = samEmbeddings().find(key);
     if (!embedding) {
@@ -2586,7 +2591,7 @@ private:
         const std::string ext = fs::path(rel).extension().string();
         if (ext == ".json" && rel.compare(0, 11, "tokenizers/") == 0)
             return true; // a tokenizer's file (MOSS Image) is a model of its own type
-        if (ext == ".zip" && rel.compare(0, 5, "sam2/") == 0)
+        if (fugue_helper::lowerAscii(ext) == ".zip" && rel.compare(0, 5, "sam2/") == 0)
             return true; // a SAM 2.1 bundle (encoder and decoder graphs in a zip; image.segment unpacks it)
         std::string lower;
         for (const char c : ext)
