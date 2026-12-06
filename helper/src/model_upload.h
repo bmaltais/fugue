@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -40,6 +41,9 @@ public:
     static constexpr const char *kPrefix = "model-";
     static constexpr std::chrono::minutes kFailureKept{2};
 
+    using Clock = std::chrono::steady_clock;
+    // The clock the idle slot is measured on (a test moves it instead of sleeping; set it before the first begin).
+    void useClock(std::function<Clock::time_point()> clock) { m_clock = std::move(clock); }
     explicit ModelUploads(Fetcher &fetcher, uint64_t chunkMost = 32ull << 20, size_t openMost = 2, std::chrono::milliseconds idleSlot = std::chrono::seconds(120))
         : m_fetcher(fetcher), m_chunkMost(chunkMost), m_openMost(openMost), m_idleSlot(idleSlot) {
         // Before room is made for anything: an upload no request has touched for idleSlot gives its promised room back (its part stays).
@@ -79,7 +83,7 @@ public:
             if (const auto found = m_uploads.find(id); found != m_uploads.end()) {
                 if (found->second->size != size || found->second->name != name)
                     return error("input_invalid", "an upload of " + sha + " with another size or name is under way");
-                found->second->touched = std::chrono::steady_clock::now();
+                found->second->touched = clockNow();
                 return answer(id, "receiving", found->second->received, size);
             }
         }
@@ -144,7 +148,7 @@ public:
                 return error("upload_busy", std::to_string(m_uploads.size()) + " uploads are under way; finish or cancel one first");
             }
             upload->hash = std::move(hash);
-            upload->touched = std::chrono::steady_clock::now();
+            upload->touched = clockNow();
             upload->received = have;
             m_uploads[id] = upload;
         }
@@ -154,7 +158,7 @@ public:
     void arriving(const std::string &id) override {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (const auto found = m_uploads.find(id); found != m_uploads.end())
-            found->second->touched = std::chrono::steady_clock::now();
+            found->second->touched = clockNow();
     }
 
     json chunk(const std::string &id, const std::string &offsetText, const std::string &bytes) override {
@@ -281,7 +285,7 @@ private:
         uint64_t owed = 0; // room reserved in the cache for the bytes still to come
         std::atomic<uint64_t> received{0};
         Sha256 hash;
-        std::chrono::steady_clock::time_point touched;
+        Clock::time_point touched;
         bool gone = false;
         std::atomic<bool> working{false}; // a chunk is being taken
         bool released = false; // its promised room was given back while it was quiet
@@ -297,7 +301,7 @@ private:
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_uploads.size() < m_openMost)
             return true;
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = clockNow();
         for (const auto &[id, upload] : m_uploads)
             if (now - upload->touched >= m_idleSlot)
                 return true;
@@ -306,7 +310,7 @@ private:
     // The reason an end failed, kept for a short time: a second end that waited on the mutex meanwhile finds no upload, and says why.
     json failed(const std::string &id, json why) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = clockNow();
         for (auto it = m_failures.begin(); it != m_failures.end();)
             it = now - it->second.second > kFailureKept ? m_failures.erase(it) : std::next(it);
         m_failures[id] = {why, now};
@@ -315,7 +319,7 @@ private:
     json failureOf(const std::string &id) {
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto found = m_failures.find(id);
-        return found != m_failures.end() && std::chrono::steady_clock::now() - found->second.second <= kFailureKept ? found->second.first : json();
+        return found != m_failures.end() && clockNow() - found->second.second <= kFailureKept ? found->second.first : json();
     }
     static json noUpload(const std::string &id) {
         std::string shown;
@@ -361,7 +365,7 @@ private:
     }
     void releaseIdle() {
         std::lock_guard<std::mutex> lock(m_mutex);
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = clockNow();
         for (const auto &[id, upload] : m_uploads) {
             if (upload->working || now - upload->touched < m_idleSlot)
                 continue;
@@ -379,11 +383,11 @@ private:
     }
     void touch(const std::shared_ptr<Upload> &upload) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        upload->touched = std::chrono::steady_clock::now();
+        upload->touched = clockNow();
     }
     // Under m_mutex: the upload idle longest gives up its slot when it has been idle for idleSlot; its part stays to be resumed.
     bool freeSlot() {
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = clockNow();
         std::shared_ptr<Upload> oldest;
         for (const auto &[id, upload] : m_uploads)
             if (now - upload->touched >= m_idleSlot && (!oldest || upload->touched < oldest->touched))
@@ -404,6 +408,9 @@ private:
         m_fetcher.releaseOwed(upload->owed);
         m_uploads.erase(kPrefix + upload->sha);
     }
+
+    Clock::time_point clockNow() const { return m_clock(); }
+    std::function<Clock::time_point()> m_clock = [] { return Clock::now(); };
 
     Fetcher &m_fetcher;
     uint64_t m_chunkMost;

@@ -519,7 +519,11 @@ int main() {
         fetchConfig.reserveBytes = 0;
         fetchConfig.maxBytes = 10000;
         Fetcher fetcher(fetchConfig);
-        ModelUploads models(fetcher, 4096, 4, std::chrono::milliseconds(1000)); // a loaded machine has a second between two calls here
+        ModelUploads models(fetcher, 4096, 4, std::chrono::milliseconds(1000));
+        // The idle slot runs on a clock the test moves, so a loaded machine cannot let it lapse early and no sleep is waited.
+        std::atomic<int64_t> movedMs{0};
+        const auto start = std::chrono::steady_clock::now();
+        models.useClock([&] { return start + std::chrono::milliseconds(movedMs.load()); });
         const std::string x = bytesOf(8000, 'x'), y = bytesOf(5000, 'y');
         const auto begin = [&](const std::string &bytes, const std::string &name) {
             return models.begin({{"sha256", shaOf(bytes)}, {"size", bytes.size()}, {"kind", "model"}, {"name", name}});
@@ -528,7 +532,7 @@ int main() {
         expect(!models.chunk("model-" + shaOf(x), "0", x.substr(0, 4096)).contains("error"), "x sends one chunk and goes quiet");
         expect(code(begin(y, "loras/y.safetensors")) == "upload_quota", "while x is not idle its room is kept");
         expect(fetcher.info().value("free_bytes", uint64_t(0)) == 2000, "the room told counts what the quiet upload owes, until it is swept");
-        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        movedMs += 1200; // past the idle slot
         fetcher.refreshRoom(); // what `models` and `fetch_status` do before they tell the room
         expect(fetcher.info().value("free_bytes", uint64_t(0)) == 5904, "the room told no longer counts a quiet upload's room");
         expect(begin(y, "loras/y.safetensors").value("state", "") == "receiving", "a begin that fits only after the release succeeds");
