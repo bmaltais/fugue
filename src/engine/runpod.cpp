@@ -1,10 +1,9 @@
 #include "engine/runpod.h"
 
-#include "fugue_version.h"
-
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,15 +14,22 @@
 #include <QCryptographicHash>
 #include <QIODevice>
 #include <QLockFile>
+#include <QProcess>
 #include <QRegularExpression>
+#include <QSemaphore>
 #include <QSet>
+#include <QStandardPaths>
+#include <QThread>
 #include <QUrlQuery>
 
 #include <algorithm>
 
+#include "engine/helper_provider.h"
+#include "engine/helper_update.h"
 #include "engine/json.h"
 #include "engine/pack_secrets.h"
 #include "engine/paths.h"
+#include "engine/remote_helper_provider.h"
 #include "engine/remote_request.h"
 
 namespace fugue {
@@ -181,6 +187,108 @@ private:
     bool m_direct = (remote::noProxyForClearText(m_network), true); // a clear-text (loopback) address never goes through a proxy
 };
 
+
+// A word for a POSIX shell.
+QString shellQuote(const QString &text) { return QLatin1Char('\'') + QString(text).replace(QLatin1Char('\''), QStringLiteral("'\\''")) + QLatin1Char('\''); }
+
+QString keygenProgram() {
+    const QString program = qEnvironmentVariable("FUGUE_SSH_KEYGEN");
+    return program.isEmpty() ? QStringLiteral("ssh-keygen") : program;
+}
+
+// The pod's own key pair in `folder` (0700; the key 0600): ed25519, no passphrase. Answers the public line. A failure leaves no folder.
+Result<QString> makePodKey(const QString &folder) {
+    const auto fail = [&folder](const QString &message) {
+        QDir(folder).removeRecursively();
+        return Result<QString>(makeError(QStringLiteral("permission_denied"), message, QStringLiteral("Nothing was rented.")));
+    };
+    const QString root = QFileInfo(folder).path();
+    const QFileDevice::Permissions ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+    if (!QDir().mkpath(root) || !QFile::setPermissions(root, ownerOnly) || !QDir().mkpath(folder) || !QFile::setPermissions(folder, ownerOnly))
+        return fail(QStringLiteral("The folder for the pod's ssh key could not be made."));
+    const QString key = folder + QStringLiteral("/id_ed25519");
+    QProcess keygen;
+    keygen.start(keygenProgram(), {QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("ed25519"), QStringLiteral("-N"), QString(), QStringLiteral("-C"), QStringLiteral("fugue-pod"),
+                                   QStringLiteral("-f"), key});
+    if (!keygen.waitForFinished(15000) || keygen.exitStatus() != QProcess::NormalExit || keygen.exitCode() != 0) {
+        keygen.kill();
+        return fail(QStringLiteral("ssh-keygen could not make the pod's ssh key: %1").arg(QString::fromUtf8(keygen.readAllStandardError()).simplified()));
+    }
+    QFile::setPermissions(key, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QFile pub(key + QStringLiteral(".pub"));
+    const QString line = pub.open(QIODevice::ReadOnly) ? QString::fromUtf8(pub.readAll()).trimmed() : QString();
+    if (!line.startsWith(QLatin1String("ssh-ed25519 ")) || line.contains(QLatin1Char('\n')))
+        return fail(QStringLiteral("ssh-keygen made no public key."));
+    return Result<QString>(line);
+}
+
+// What the helper says through a session on the pod, asked from a worker thread (the session and the provider live on the main one). The session is
+// restarted first, so the helper that answers is the one just installed.
+Result<Description> describeOnPod(QObject *context, const QString &name, const SshHost &host, const std::function<bool()> &cancelled) {
+    auto answer = std::make_shared<std::optional<Result<Description>>>();
+    auto done = std::make_shared<QSemaphore>();
+    QMetaObject::invokeMethod(context, [name, host, answer, done] {
+        const std::shared_ptr<SshSession> session = SshSession::forHost(host);
+        session->restart();
+        RemoteProviderOptions options;
+        options.defaultCapabilities = helperCapabilities();
+        options.where = QStringLiteral("the pod");
+        options.ssh = session;
+        ProviderInstance instance;
+        instance.name = name;
+        instance.type = QStringLiteral("runpod");
+        instance.address = QStringLiteral("ssh://") + host.destination;
+        const auto provider = std::make_shared<RemoteHelperProvider>(instance, options);
+        provider->describe([provider, answer, done](const Result<Description> &described) {
+            *answer = described;
+            QTimer::singleShot(0, [provider] {}); // the provider goes after its own reply handler has returned
+            done->release();
+        });
+    }, Qt::QueuedConnection);
+    while (!done->tryAcquire(1, 100))
+        if (cancelled())
+            return Result<Description>(makeError(QStringLiteral("cancelled"), QStringLiteral("Stopped before the helper answered.")));
+    return **answer;
+}
+
+// The one script of the bootstrap (design 2.4), run as `sh -s` through SshShell with the watchdog on its stdin. Everything it writes goes to
+// the container disk (<home>/.fugue-pod), never the volume. It prints "fugue-pod: <name>=<value>" lines.
+QString bootstrapScript(const RunPodLayout &layout, const QString &home, int idleSeconds, qint64 deadline) {
+    QStringList folders{layout.lib, layout.models, layout.cache};
+    if (!layout.stateHome.isEmpty())
+        folders << layout.stateHome;
+    QStringList quoted;
+    for (const QString &folder : std::as_const(folders))
+        quoted << shellQuote(folder);
+    return QStringLiteral(R"sh(umask 077
+d=%1
+mkdir -p "$d" %2 || { echo "fugue-pod: could not make the folders" >&2; exit 11; }
+cat >"$d/watch.sh" && chmod 700 "$d/watch.sh" || exit 12
+environ=${FUGUE_POD_WATCH_ENVIRON:-/proc/1/environ}
+vars=$(tr '\0' '\n' <"$environ" 2>/dev/null)
+if printf '%s\n' "$vars" | grep -q '^RUNPOD_API_KEY=.' && printf '%s\n' "$vars" | grep -q '^RUNPOD_POD_ID=.'; then
+  if [ -f "$d/watch.pid" ] && kill -0 "$(cat "$d/watch.pid" 2>/dev/null)" 2>/dev/null; then :
+  else
+    export FUGUE_POD_WATCH_STATUS="$d/watch.status"
+    if command -v setsid >/dev/null 2>&1; then
+      setsid nohup /bin/sh "$d/watch.sh" --idle-s %3 --deadline %4 </dev/null >"$d/watch.log" 2>&1 &
+    else
+      nohup /bin/sh "$d/watch.sh" --idle-s %3 --deadline %4 </dev/null >"$d/watch.log" 2>&1 &
+    fi
+    echo $! >"$d/watch.pid"
+  fi
+  echo "fugue-pod: watch=ok"
+else
+  echo "fugue-pod: watch=nokey"
+fi
+if [ -x %5 ]; then echo "fugue-pod: helper=present"; else echo "fugue-pod: helper=none"; fi
+)sh")
+        .arg(shellQuote(home + QStringLiteral("/.fugue-pod")), quoted.join(QLatin1Char(' ')))
+        .arg(idleSeconds)
+        .arg(deadline)
+        .arg(shellQuote(layout.lib + QStringLiteral("/fugue-helper-cuda")));
+}
+
 } // namespace
 
 QString runPodDetail(const RunPodReply &reply) { return detailOf(reply); }
@@ -190,12 +298,6 @@ std::unique_ptr<RunPodHttp> makeRunPodHttp() { return std::make_unique<QtRunPodH
 QString moneyText(double usd) { return QStringLiteral("$") + QString::number(usd, 'f', usd < 0.1 ? 3 : 2); }
 
 // --- settings and secrets ------------------------------------------------------------
-
-QString RunPodSettings::defaultImage() { return defaultImage(FUGUE_RELEASE_BUILD_FLAG != 0, QStringLiteral(FUGUE_VERSION)); }
-
-QString RunPodSettings::defaultImage(bool release, const QString &version) {
-    return QStringLiteral("ghcr.io/bmaltais/fugue-helper:") + (release && !version.isEmpty() ? QStringLiteral("v") + version : QStringLiteral("main"));
-}
 
 QString RunPodSettings::problem() const {
     if (!volumeId.isEmpty() && cloud != QLatin1String("SECURE"))
@@ -243,21 +345,6 @@ Errors RunPodSecrets::setApiKey(const QString &key) {
     return key.trimmed().isEmpty() ? store.clear(kSecretGroup, QStringLiteral("api_key")) : store.set(kSecretGroup, QStringLiteral("api_key"), key.trimmed());
 }
 
-QString RunPodSecrets::podKey(const QString &podId) const {
-    const QString name = secretName(podId);
-    const Result<QMap<QString, StoredSecret>> values = PackSecretStore(m_path).values(kSecretGroup, {name});
-    return values ? values.value().value(name).value : QString();
-}
-
-Errors RunPodSecrets::setPodKey(const QString &podId, const QString &key) {
-    QDir().mkpath(QFileInfo(m_path).path());
-    QLockFile lock(m_path + QStringLiteral(".lock"));
-    lock.setStaleLockTime(10000);
-    if (!lock.tryLock(5000))
-        return {makeError(QStringLiteral("permission_denied"), QStringLiteral("The RunPod secrets file is locked by another process."), QStringLiteral("Try again in a moment."))};
-    return PackSecretStore(m_path).set(kSecretGroup, secretName(podId), key);
-}
-
 Errors RunPodSecrets::clearPodKey(const QString &podId) {
     QDir().mkpath(QFileInfo(m_path).path());
     QLockFile lock(m_path + QStringLiteral(".lock"));
@@ -278,6 +365,15 @@ QJsonObject RunPodState::toJson() const {
                   {"last_cost_usd", lastCostUsd}};
     if (!describe.isEmpty())
         o.insert("describe", describe);
+    if (!transport.isEmpty()) {
+        o.insert("transport", transport);
+        o.insert("ssh_host", sshHost);
+        o.insert("ssh_port", sshPort);
+        o.insert("ssh_user", sshUser);
+        o.insert("layout", layout);
+        o.insert("helper_build", helperBuild);
+        o.insert("watch", watch);
+    }
     return o;
 }
 
@@ -298,6 +394,13 @@ RunPodState RunPodState::fromJson(const QJsonObject &o) {
     s.endReason = o.value("end_reason").toString();
     s.lastCostUsd = o.value("last_cost_usd").toDouble();
     s.describe = o.value("describe").toObject();
+    s.transport = o.value("transport").toString();
+    s.sshHost = o.value("ssh_host").toString();
+    s.sshPort = o.value("ssh_port").toInt();
+    s.sshUser = o.value("ssh_user").toString();
+    s.layout = o.value("layout").toString();
+    s.helperBuild = o.value("helper_build").toString();
+    s.watch = o.value("watch").toString();
     if (!s.podId.isEmpty() && !validPodId(s.podId)) { // never trust an id from a file to build a URL
         s.podId.clear();
         if (s.state == QLatin1String("starting") || s.state == QLatin1String("ready"))
@@ -308,21 +411,45 @@ RunPodState RunPodState::fromJson(const QJsonObject &o) {
 
 RunPodState loadRunPodState(const QString &instance, const QString &path) { return RunPodState::fromJson(readAll(path).value(instance).toObject()); }
 
-QString runPodAddress(const RunPodState &state) { return state.state == QLatin1String("ready") && !state.podId.isEmpty() ? RunPod::proxyAddress(state.podId) : QString(); }
-
-QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &statePath, const RunPodSecrets &secrets) {
-    for (ProviderInstance &instance : instances) {
-        if (instance.type != QLatin1String("runpod") || !instance.enabled)
-            continue;
-        const RunPodState state = loadRunPodState(instance.name, statePath);
-        const QString key = state.state == QLatin1String("ready") ? secrets.podKey(state.podId) : QString();
-        if (!key.isEmpty()) {
-            instance.address = runPodAddress(state);
-            instance.key = key;
-        }
-    }
-    return instances;
+QString runPodAddress(const RunPodState &state) {
+    if (state.state != QLatin1String("ready") || state.transport != QLatin1String("ssh") || state.sshHost.isEmpty())
+        return {};
+    return QStringLiteral("ssh://%1@%2:%3").arg(state.sshUser, state.sshHost).arg(state.sshPort);
 }
+
+QString runPodKeysRoot() { return configDir() + QStringLiteral("/runpod-pods"); }
+
+RunPodLayout runPodLayout(bool volume, const QString &workspace, const QString &home) {
+    if (volume)
+        return {workspace + QStringLiteral("/fugue/lib"), workspace + QStringLiteral("/models"), workspace + QStringLiteral("/cache"), workspace + QStringLiteral("/state")};
+    return {home + QStringLiteral("/.local/lib/fugue"), home + QStringLiteral("/fugue/models"), home + QStringLiteral("/fugue/cache"), QString()};
+}
+
+SshHost runPodSshHostOf(const QString &instanceName, const RunPodState &state, const QString &keysRoot, bool firstConnect) {
+    SshHost host;
+    host.name = instanceName;
+    static const QRegularExpression user(QStringLiteral("^[a-z_][a-z0-9_-]*$"));
+    if (!validPodId(state.podId) || !user.match(state.sshUser).hasMatch() || !SshShell::validHost(state.sshHost) || state.sshPort < 1 || state.sshPort > 65535)
+        return host;
+    host.destination = state.sshUser + QLatin1Char('@') + state.sshHost;
+    host.port = state.sshPort;
+    const QString folder = keysRoot + QLatin1Char('/') + state.podId;
+    host.identityFile = folder + QStringLiteral("/id_ed25519");
+    host.knownHostsFile = folder + QStringLiteral("/known_hosts");
+    host.hostKeyAlias = QStringLiteral("fugue-pod-") + state.podId.toLower();
+    host.noUserConfig = true;
+    host.strictHostKey = !firstConnect;
+    const RunPodLayout layout = runPodLayout(state.layout == QLatin1String("volume"));
+    host.helper = layout.lib + QStringLiteral("/fugue-helper-cuda");
+    host.models = layout.models;
+    host.cache = layout.cache;
+    host.stateHome = layout.stateHome;
+    host.idleMs = std::max(1, state.idleMinutes) * 60000;
+    host.firstIdleMs = 120000;
+    return host;
+}
+
+QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &) { return instances; }
 
 // --- the manager ---------------------------------------------------------------------
 
@@ -340,7 +467,13 @@ RunPod::RunPod(const ProviderInstance &instance, RunPodHttp *http, Options optio
     });
 }
 
-RunPod::~RunPod() = default;
+RunPod::~RunPod() {
+    m_cancel->store(true);
+    for (QThread *worker : std::as_const(m_workers)) {
+        worker->wait();
+        delete worker;
+    }
+}
 
 void RunPod::setInstance(const ProviderInstance &instance) {
     m_instance = instance;
@@ -360,11 +493,6 @@ QString runPodSlug(const QString &instanceName) {
 QString RunPod::apiBase() {
     const QString base = loopbackEnv("FUGUE_RUNPOD_API");
     return base.isEmpty() ? kApiDefault : base;
-}
-
-QString RunPod::proxyAddress(const QString &podId) {
-    const QString base = loopbackEnv("FUGUE_RUNPOD_PROXY");
-    return base.isEmpty() ? QStringLiteral("https://%1-%2.proxy.runpod.net").arg(podId).arg(kRunPodHelperPort) : base + QLatin1Char('/') + podId;
 }
 
 QDateTime RunPod::now() const { return utcNow(m_options.clock); }
@@ -468,7 +596,9 @@ QJsonObject RunPod::status() const {
                        {"end_reason", s.endReason},
                        {"last_cost_usd", s.lastCostUsd},
                        {"state_problem", stateProblem()},
-                       {"helper_warning", s.state == QLatin1String("ready") ? m_helperWarning : QString()},
+                       {"helper_warning", s.state == QLatin1String("ready") && s.watch == QLatin1String("nokey")
+                                              ? QStringLiteral("RunPod gave this pod no key, so it cannot end itself: it runs until Fugue's window or `fugue runpod stop` ends it") : QString()},
+                       {"watch", s.watch},
                        {"pending_cleanup", !s.nonce.isEmpty() && !s.active()}};
 }
 
@@ -645,9 +775,11 @@ struct RunPod::Attempt {
     QStringList candidates;
     QMap<QString, double> prices; // the catalog's price per hour of each candidate: what the person was shown and said yes to
     int index = 0;
-    QString podKey;
     QString nonce;
     QString name;
+    QString pubKey;    // the per-pod ssh key's public line, given to the pod as PUBLIC_KEY
+    QString createdId; // the pod that was made, once it is
+    std::optional<SignedRelease> source; // the verified prebuilt helper, fetched before anything is rented
     QStringList refused; // why each GPU was not given
     Done done;
 };
@@ -694,7 +826,7 @@ Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<
         quote.text += QStringLiteral("Community hosts are third parties. ");
     quote.text += QStringLiteral("Billed per second until the pod is stopped. RunPod needs at least an hour of credit (up to %1) on the account. ").arg(moneyText(quote.highest));
     quote.text += settings.budgetUsd > 0 ? QStringLiteral("The pod is ended when it has cost %1. ").arg(moneyText(settings.budgetUsd)) : QStringLiteral("No budget is set. ");
-    quote.text += QStringLiteral("An idle pod is ended by the open Fugue window and, with no window open, by the helper on the pod itself after 15 idle minutes; stop it yourself when you are done.");
+    quote.text += QStringLiteral("An idle pod is ended by the open Fugue window and, with no window open, by a watchdog on the pod itself after the idle time; stop it yourself when you are done.");
     return Result<RunPodQuote>(quote);
 }
 
@@ -743,7 +875,6 @@ void RunPod::start(Done done, std::optional<RunPodQuote> shown) {
             attempt->candidates << gpu.id;
             attempt->prices.insert(gpu.id, gpu.pricePerHour);
         }
-        attempt->podKey = hexKey();
         attempt->nonce = hexKey().left(12);
         attempt->name = QStringLiteral("fugue-helper-%1-%2").arg(runPodSlug(m_instance.name), attempt->nonce);
         attempt->done = done;
@@ -756,38 +887,51 @@ void RunPod::start(Done done, std::optional<RunPodQuote> shown) {
             intent.startedAt = now();
             if (!save(intent))
                 return finish(done, failure(QStringLiteral("permission_denied"), QStringLiteral("The state could not be saved, so nothing was started."), stateProblem()));
+            // The pod's key pair, made under the nonce before the create (the pod id is not known yet); created() renames the folder.
+            const Result<QString> pub = makePodKey(m_options.keysRoot + QLatin1Char('/') + attempt->nonce);
+            if (!pub)
+                return giveUp(attempt, Result<QJsonObject>(pub.errors()));
+            attempt->pubKey = pub.value();
             create(attempt);
         };
-        if (m_settings.dataCenter.isEmpty())
-            return begin();
-        // A data center was chosen: the global catalog's stock says nothing about it, so its own is asked and decides the order only: a GPU with
-        // stock first, the others after, never a refusal (RunPod's answer to the create is the one that says no).
-        emit progress(QStringLiteral("Checking the stock in %1.").arg(m_settings.dataCenter));
-        dataCenters([this, done, attempt, begin](const Result<QList<RunPodDataCenter>> &list) {
-            const QString where = m_settings.dataCenter;
-            if (!list) {
-                emit progress(QStringLiteral("Could not check the stock in %1 (%2); the GPUs are tried in order.").arg(where, list.errors().first().message));
+        const auto proceed = [this, done, attempt, begin] {
+            if (m_settings.dataCenter.isEmpty())
                 return begin();
-            }
-            const RunPodDataCenter *dc = findDataCenter(list.value(), where);
-            if (!dc) {
-                emit progress(QStringLiteral("RunPod lists no data center %1; asking for it anyway.").arg(where));
-                return begin();
-            }
-            // The data center's own stock decides the order, never whether to try: a GPU with stock goes first, one with none (or that its list
-            // does not name) goes last, each group in the person's order. RunPod's answer, not this list, says no.
-            m_settings.dataCenter = dc->id; // the id as RunPod lists it
-            const QStringList none = outOfStock(dc, attempt->candidates);
-            if (!none.isEmpty()) {
-                QStringList first;
-                for (const QString &id : attempt->candidates)
-                    if (!none.contains(id))
-                        first << id;
-                attempt->candidates = first + none;
-                for (const QString &id : none)
-                    emit progress(QStringLiteral("%1 has no stock listed in %2: tried last.").arg(id, dc->id));
-            }
-            begin();
+            // A data center was chosen: the global catalog's stock says nothing about it, so its own is asked and decides the order only: a GPU with
+            // stock first, the others after, never a refusal (RunPod's answer to the create is the one that says no).
+            emit progress(QStringLiteral("Checking the stock in %1.").arg(m_settings.dataCenter));
+            dataCenters([this, done, attempt, begin](const Result<QList<RunPodDataCenter>> &list) {
+                const QString where = m_settings.dataCenter;
+                if (!list) {
+                    emit progress(QStringLiteral("Could not check the stock in %1 (%2); the GPUs are tried in order.").arg(where, list.errors().first().message));
+                    return begin();
+                }
+                const RunPodDataCenter *dc = findDataCenter(list.value(), where);
+                if (!dc) {
+                    emit progress(QStringLiteral("RunPod lists no data center %1; asking for it anyway.").arg(where));
+                    return begin();
+                }
+                // The data center's own stock decides the order, never whether to try: a GPU with stock goes first, one with none (or that its list
+                // does not name) goes last, each group in the person's order. RunPod's answer, not this list, says no.
+                m_settings.dataCenter = dc->id; // the id as RunPod lists it
+                const QStringList none = outOfStock(dc, attempt->candidates);
+                if (!none.isEmpty()) {
+                    QStringList first;
+                    for (const QString &id : attempt->candidates)
+                        if (!none.contains(id))
+                            first << id;
+                    attempt->candidates = first + none;
+                    for (const QString &id : none)
+                        emit progress(QStringLiteral("%1 has no stock listed in %2: tried last.").arg(id, dc->id));
+                }
+                begin();
+            });
+        };
+        // Before anything is rented: ssh and ssh-keygen run, and a prebuilt helper of this build exists (so the pod can be made useful).
+        preflight(attempt, [this, done, proceed](const Result<QJsonObject> &ok) {
+            if (!ok)
+                return finish(done, ok);
+            proceed();
         });
     });
 }
@@ -802,21 +946,30 @@ void RunPod::adopt(const RunPodState &existing, Done done) {
             return start(done);
         }
         m_busy = true;
-        const QString key = RunPodSecrets(m_options.secretsPath).podKey(found.podId);
-        if (key.isEmpty()) {
-            finish(done, failure(QStringLiteral("provider_unreachable"), QStringLiteral("The key of pod %1 is not kept here.").arg(found.podId),
-                                 QStringLiteral("Terminate it (`fugue runpod terminate`) and start again.")));
-            return;
+        if (found.state == QLatin1String("ready")) // up and installed (or a pod an older Fugue started, which this one can only end)
+            return finish(done, Result<QJsonObject>(status()));
+        // A start that did not finish (its process died): it goes on from the ssh port, if its key pair is still here.
+        if (found.transport != QLatin1String("ssh") || !QFileInfo::exists(m_options.keysRoot + QLatin1Char('/') + found.podId + QStringLiteral("/id_ed25519"))) {
+            emit progress(QStringLiteral("The unfinished pod has no key kept here; ending it."));
+            return stop([this, done](const Result<QJsonObject> &ended) {
+                finish(done, ended ? failure(QStringLiteral("provider_unreachable"), QStringLiteral("A start that did not finish left a pod this Fugue cannot reach; it was ended."),
+                                             QStringLiteral("Start again."))
+                                   : ended);
+            }, QStringLiteral("lost"));
         }
-        waitUntilReady(found.podId, key, done);
+        waitUntilReady(found.podId, std::make_shared<Attempt>(), done);
     });
 }
 
 void RunPod::giveUp(std::shared_ptr<Attempt> attempt, const Result<QJsonObject> &why, bool keepNonce) {
     RunPodState s = state();
     s.state = QStringLiteral("stopped");
-    if (!keepNonce)
+    if (!keepNonce) {
         s.nonce.clear(); // else the sweep (reap) still looks for a pod this start may have made
+        for (const QString &name : {attempt->nonce, attempt->createdId})
+            if (!name.isEmpty())
+                QDir(m_options.keysRoot + QLatin1Char('/') + name).removeRecursively(); // the key pair of a pod that is not
+    }
     save(s);
     m_busy = false;
     attempt->done(why);
@@ -829,13 +982,14 @@ void RunPod::create(std::shared_ptr<Attempt> attempt) {
                                        QStringLiteral("Add another GPU type, try the other cloud, or try again later.")));
     const QString gpu = attempt->candidates.at(attempt->index);
     emit progress(QStringLiteral("Asking RunPod for %1 (%2 of %3).").arg(gpu).arg(attempt->index + 1).arg(attempt->candidates.size()));
+    // Only sshd listens: 22/tcp is what gives the pod a public ssh port (ssh.direct). The base image starts sshd with PUBLIC_KEY.
     QJsonObject body{{"name", attempt->name},
                      {"image", m_settings.image},
-                     {"gpu", QJsonObject{{"id", gpu}, {"count", 1}, {"minCudaVersion", "12.9"}}}, // the image is built on CUDA 12.9.1
+                     {"gpu", QJsonObject{{"id", gpu}, {"count", 1}, {"minCudaVersion", "12.9"}}}, // the helper tarball is built on CUDA 12.9.1
                      {"cloud", m_settings.cloud},
                      {"disk", m_settings.containerDiskGb},
-                     {"ports", QJsonArray{QStringLiteral("%1/http").arg(kRunPodHelperPort)}},
-                     {"env", QJsonObject{{"FUGUE_HELPER_KEY", attempt->podKey}, {"PORT", QString::number(kRunPodHelperPort)}}}};
+                     {"ports", QJsonArray{QStringLiteral("22/tcp")}},
+                     {"env", QJsonObject{{"PUBLIC_KEY", attempt->pubKey}}}};
     if (!m_settings.volumeId.isEmpty())
         body.insert("mounts", QJsonObject{{"network", QJsonArray{QJsonObject{{"volumeId", m_settings.volumeId}, {"path", "/workspace"}}}}});
     if (!m_settings.dataCenter.isEmpty())
@@ -873,8 +1027,8 @@ void RunPod::findPod(std::shared_ptr<Attempt> attempt, int tries, const QString 
 }
 
 void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
-    RunPodSecrets secrets(m_options.secretsPath);
     const QString podId = pod.value("id").toString();
+    attempt->createdId = podId;
     static const QRegularExpression plausible(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
     const auto terminateAndFail = [this, attempt, podId](const Result<QJsonObject> &why) {
         api("POST", QStringLiteral("/pods/") + podId + QStringLiteral("/action"), compactJson(QJsonObject{{"action", "terminate"}}), [this, attempt, podId, why](const RunPodReply &reply) {
@@ -889,16 +1043,20 @@ void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     };
     if (!validPodId(podId)) {
         const Result<QJsonObject> why = failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod gave a pod id this Fugue does not accept (%1), so it was not used.").arg(podId.left(40)));
-        if (plausible.match(podId).hasMatch())
+        if (plausible.match(podId).hasMatch()) {
+            attempt->createdId.clear(); // not a folder name to touch
             return terminateAndFail(why); // still an id one can end by
+        }
         // Not even that: the intent stays, and the sweep ends the pod by its name.
+        attempt->createdId.clear();
         giveUp(attempt, failure(QStringLiteral("provider_unreachable"), why.errors().first().message + QStringLiteral(" Check the RunPod console for a pod named %1.").arg(attempt->name)), true);
         return;
     }
-    if (const Errors saved = secrets.setPodKey(podId, attempt->podKey); !saved.isEmpty()) {
-        // The key cannot be kept, so the pod could never be reached again: do not leave it running.
-        return terminateAndFail(Result<QJsonObject>(saved));
-    }
+    // The key pair made under the nonce now belongs to the pod. A pod whose key cannot be kept could never be reached again: end it.
+    const QString from = m_options.keysRoot + QLatin1Char('/') + attempt->nonce, to = m_options.keysRoot + QLatin1Char('/') + podId;
+    QDir(to).removeRecursively();
+    if (!QDir().rename(from, to))
+        return terminateAndFail(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's ssh key folder could not be kept, so the pod was ended."), to));
     RunPodState s;
     s.state = QStringLiteral("starting");
     s.podId = podId;
@@ -912,38 +1070,34 @@ void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     s.idleMinutes = m_settings.idleMinutes;
     s.volumeId = m_settings.volumeId;
     s.describe = state().describe;
-    if (!save(s)) {
-        secrets.clearPodKey(podId);
+    s.transport = QStringLiteral("ssh");
+    s.layout = m_settings.volumeId.isEmpty() ? QStringLiteral("disk") : QStringLiteral("volume");
+    if (!save(s))
         return terminateAndFail(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's state could not be saved, so the pod was ended."), stateProblem()));
-    }
     emit progress(QStringLiteral("RunPod gave pod %1 (%2, %3 per hour). Waiting for it.").arg(podId, s.gpuId, moneyText(s.pricePerHour)));
-    waitUntilReady(podId, attempt->podKey, attempt->done);
+    waitUntilReady(podId, attempt, attempt->done);
 }
 
-void RunPod::probeHelper(const QString &podId, const QString &podKey, std::function<void(bool, const QJsonObject &)> answered) {
-    m_http->send("POST", QUrl(proxyAddress(podId) + QStringLiteral("/fugue/v1/describe")), "{}", podKey.toUtf8(), [answered = std::move(answered)](const RunPodReply &reply) {
-        const QJsonObject object = QJsonDocument::fromJson(reply.body).object();
-        answered(reply.status == 200 && !object.isEmpty(), object);
-    });
-}
-
-void RunPod::waitUntilReady(const QString &podId, const QString &podKey, Done done) {
+// What a start waits for, in order: RUNNING with a public ssh port (ssh.direct), then the bootstrap and the helper install over ssh (provision).
+// readyTimeoutMs is the limit of all of it.
+void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attempt, Done done) {
     auto clock = std::make_shared<QElapsedTimer>();
     clock->start();
+    auto sshWait = std::make_shared<QElapsedTimer>(); // since the pod first ran without a public ssh port
     auto step = std::make_shared<std::function<void()>>();
     std::weak_ptr<std::function<void()>> weak = step;
-    *step = [this, podId, podKey, done, clock, weak] {
+    *step = [this, podId, attempt, done, clock, sshWait, weak] {
         const RunPodState s = state();
         if (s.podId != podId || !s.active()) // ended meanwhile (stop, terminate)
             return finish(done, failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before it was ready.")));
         if (clock->elapsed() > m_options.readyTimeoutMs) {
-            emit progress(QStringLiteral("The pod did not answer in time; ending it so it does not bill for nothing."));
+            emit progress(QStringLiteral("The pod did not become ready in time; ending it so it does not bill for nothing."));
             return stop([this, done](const Result<QJsonObject> &ended) {
                 if (!ended)
                     return finish(done, ended); // it could not be ended: say that, not that it was
                 finish(done, failure(QStringLiteral("provider_unreachable"),
                                      QStringLiteral("The pod did not become ready in %1 minutes, so it was ended.").arg(m_options.readyTimeoutMs / 60000),
-                                     QStringLiteral("The image may still be downloading on that machine, or the helper failed to start. Try again, or another GPU.")));
+                                     QStringLiteral("The image may still be downloading on that machine. Try again, or another GPU.")));
             }, QStringLiteral("stopped"));
         }
         const auto again = [this, weak] {
@@ -952,12 +1106,13 @@ void RunPod::waitUntilReady(const QString &podId, const QString &podKey, Done do
                     (*next)();
             });
         };
-        api("GET", QStringLiteral("/pods/") + podId, {}, [this, podId, podKey, done, again](const RunPodReply &reply) {
+        api("GET", QStringLiteral("/pods/") + podId, {}, [this, podId, attempt, done, again, clock, sshWait](const RunPodReply &reply) {
             if (reply.status == 404) {
                 ended(state(), QStringLiteral("lost"));
                 return finish(done, failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod no longer has pod %1.").arg(podId)));
             }
-            const QString podStatus = QJsonDocument::fromJson(reply.body).object().value("status").toString();
+            const QJsonObject pod = QJsonDocument::fromJson(reply.body).object();
+            const QString podStatus = pod.value("status").toString();
             if (reply.status == 200 && (podStatus == QLatin1String("ERROR") || podStatus == QLatin1String("TERMINATED") || podStatus == QLatin1String("EXITED"))) {
                 const Result<QJsonObject> why = failure(QStringLiteral("provider_unreachable"), QStringLiteral("The pod stopped (RunPod says %1) before it was ready.").arg(podStatus),
                                                         QStringLiteral("The image may not start on that GPU (CUDA version). Try another GPU."));
@@ -972,22 +1127,29 @@ void RunPod::waitUntilReady(const QString &podId, const QString &podKey, Done do
                 emit progress(reply.status == 200 ? QStringLiteral("RunPod says the pod is %1.").arg(podStatus.toLower()) : QStringLiteral("Waiting for RunPod."));
                 return again();
             }
-            probeHelper(podId, podKey, [this, podId, done, again](bool up, const QJsonObject &described) {
-                if (!up) {
-                    emit progress(QStringLiteral("The pod runs; waiting for the helper to answer."));
+            const QJsonObject direct = pod.value("ssh").toObject().value("direct").toObject();
+            const QString host = direct.value("host").toString().trimmed(), user = direct.value("username").toString().trimmed();
+            const int port = int(numberOf(direct.value("port"), 0));
+            if (host.isEmpty() || port <= 0 || user.isEmpty()) {
+                if (!sshWait->isValid())
+                    sshWait->start();
+                if (sshWait->elapsed() <= m_options.sshDirectTimeoutMs) {
+                    emit progress(QStringLiteral("The pod runs; waiting for its public ssh port."));
                     return again();
                 }
-                RunPodState s = state();
-                if (s.podId != podId)
-                    return finish(done, failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before it was ready.")));
-                s.state = QStringLiteral("ready");
-                s.describe = described;
-                s.lastActivity = now();
-                save(s);
-                emit progress(QStringLiteral("The helper answers. Ready."));
-                // A create that was sent twice, or whose answer was lost, may have made another pod: end every other one of this start's name.
-                sweep(podId, [this, done](bool) { finish(done, Result<QJsonObject>(status())); });
-            });
+                // It does not come (Community hosts and some data centers have none). Another GPU would be another paid pod: end this one.
+                emit progress(QStringLiteral("RunPod gave the pod no public ssh port; ending it."));
+                const qint64 seconds = sshWait->elapsed() / 1000;
+                return stop([this, done, seconds](const Result<QJsonObject> &ended) {
+                    if (!ended)
+                        return finish(done, ended);
+                    finish(done, failure(QStringLiteral("provider_unreachable"),
+                                         QStringLiteral("RunPod gave this pod no public ssh port, which Fugue needs (Community hosts and some data centers have none). The pod was ended after %1 s (about %2).")
+                                             .arg(seconds).arg(moneyText(state().lastCostUsd)),
+                                         QStringLiteral("Use the Secure cloud, or another data center.")));
+                }, QStringLiteral("lost"));
+            }
+            provision(podId, attempt, user, host, port, done, clock);
         });
     };
     // The callbacks hold the step weakly (it would own itself); m_waitStep holds it until the wait ends.
@@ -995,18 +1157,213 @@ void RunPod::waitUntilReady(const QString &podId, const QString &podKey, Done do
     m_waitStep = step;
 }
 
+void RunPod::startWorker(std::function<void()> work) {
+    QThread *worker = QThread::create(std::move(work));
+    m_workers << worker;
+    connect(worker, &QThread::finished, this, [this, worker] {
+        m_workers.removeOne(worker);
+        worker->deleteLater();
+    });
+    worker->start();
+}
+
+// Before a pod is rented: OpenSSH is here, and a prebuilt helper of this build exists. Either one missing refuses the start, spending nothing.
+void RunPod::preflight(std::shared_ptr<Attempt> attempt, std::function<void(const Result<QJsonObject> &)> next) {
+    if (QStandardPaths::findExecutable(sshProgram()).isEmpty() || QStandardPaths::findExecutable(keygenProgram()).isEmpty())
+        return next(failure(QStringLiteral("usage"), QStringLiteral("RunPod needs OpenSSH (ssh and ssh-keygen) on this computer."), QStringLiteral("Install it and start again. Nothing was rented.")));
+    emit progress(QStringLiteral("Checking that a prebuilt Fugue helper of this build exists."));
+    const auto cancel = m_cancel;
+    const auto source = m_options.helperSource;
+    startWorker([this, attempt, next, cancel, source] {
+        const Result<SignedRelease> found = source ? source()
+                                                   : fetchHelperUpdateSource(thisFugueReleaseTag(), thisFugueEnginePins(), releasePublicKeyPem(), [cancel] { return cancel->load(); });
+        QMetaObject::invokeMethod(this, [this, attempt, next, found] {
+            if (!found)
+                return next(failure(QStringLiteral("usage"),
+                                    QStringLiteral("No prebuilt Fugue helper of this build exists yet, and a pod needs one. Use a release build, or wait for helper-main."),
+                                    found.errors().first().message));
+            attempt->source = found.value();
+            next(Result<QJsonObject>(QJsonObject()));
+        }, Qt::QueuedConnection);
+    });
+}
+
+// The pod runs with a public ssh port: bootstrap it over ssh (the watchdog, the folders), install Fugue's helper there, and call it ready.
+// A failed step ends the pod (it bills while it is not useful). The ssh work blocks, so it is one worker thread; its progress and its end come
+// back to this thread.
+void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, const QString &user, const QString &host, int port, Done done, std::shared_ptr<QElapsedTimer> clock) {
+    const auto endPod = [this, done](const Result<QJsonObject> &why) {
+        emit progress(why.errors().isEmpty() ? QStringLiteral("The pod is not usable; ending it.") : why.errors().first().message);
+        stop([this, done, why](const Result<QJsonObject> &ended) { finish(done, ended ? why : ended); }, QStringLiteral("lost"));
+    };
+    emit progress(QStringLiteral("The pod runs; ssh at %1:%2.").arg(host).arg(port));
+    update([&](RunPodState &st) {
+        if (st.podId != podId)
+            return false;
+        st.transport = QStringLiteral("ssh");
+        st.sshHost = host;
+        st.sshPort = port;
+        st.sshUser = user;
+        return true;
+    });
+    const RunPodState snapshot = state();
+    if (snapshot.podId != podId || !snapshot.active())
+        return finish(done, failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before it was ready.")));
+    const SshHost first = runPodSshHostOf(m_instance.name, snapshot, m_options.keysRoot, true);
+    if (first.destination.isEmpty())
+        return endPod(failure(QStringLiteral("provider_unreachable"), QStringLiteral("RunPod's ssh address for the pod (%1@%2:%3) is not one Fugue can use, so the pod was ended.").arg(user, host).arg(port)));
+    QFile watchScript(QStringLiteral(":/fugue/pod/runpod_pod_watch.sh"));
+    if (!watchScript.open(QIODevice::ReadOnly))
+        return endPod(failure(QStringLiteral("internal"), QStringLiteral("Fugue's own pod watchdog script is missing, so the pod was ended.")));
+    const QByteArray watchBytes = watchScript.readAll();
+    const RunPodLayout layout = runPodLayout(snapshot.layout == QLatin1String("volume"), m_options.workspace, m_options.home);
+    const qint64 deadline = snapshot.budgetUsd > 0 && snapshot.pricePerHour > 0 ? snapshot.startedAt.toSecsSinceEpoch() + qint64(snapshot.budgetUsd / snapshot.pricePerHour * 3600) : 0;
+    const QString script = bootstrapScript(layout, m_options.home, snapshot.idleMinutes * 60, deadline);
+
+    auto stopFlag = std::make_shared<std::atomic<bool>>(false);
+    m_provisionStop = stopFlag;
+    const auto cancel = m_cancel;
+    const int limit = m_options.readyTimeoutMs;
+    const std::function<bool()> cancelled = [cancel, stopFlag, clock, limit] { return cancel->load() || stopFlag->load() || clock->elapsed() > limit; };
+    const Options options = m_options;
+    const QString name = m_instance.name;
+    const auto say = [this, cancel](const QString &line) {
+        if (!cancel->load())
+            QMetaObject::invokeMethod(this, [this, line] { emit progress(line); }, Qt::QueuedConnection);
+    };
+    startWorker([=, this] {
+        struct Outcome {
+            Errors errors;
+            QString watch, helperBuild;
+        } out;
+        const auto fail = [&out](const QString &message, const QString &hint = {}) { out.errors << makeError(QStringLiteral("provider_unreachable"), message, hint); };
+        const auto shellFor = [&](const SshHost &target) -> std::unique_ptr<RemoteShell> {
+            return options.shell ? options.shell(target, cancelled) : std::make_unique<SshShell>(target, cancelled);
+        };
+        QString helper;
+        [&] {
+            // 1. The bootstrap: the first connect. sshd may lag behind ssh.direct, so a refused connection is tried again for a while.
+            const std::unique_ptr<RemoteShell> shell = shellFor(first);
+            QElapsedTimer tries;
+            tries.start();
+            for (;;) {
+                const RemoteResult result = shell->run(script, watchBytes, [&](const QString &line) {
+                    static const QString prefix = QStringLiteral("fugue-pod: ");
+                    if (!line.startsWith(prefix))
+                        return;
+                    const QString item = line.mid(prefix.size()).trimmed();
+                    if (item.startsWith(QLatin1String("watch=")))
+                        out.watch = item.mid(6);
+                    else if (item.startsWith(QLatin1String("helper=")))
+                        helper = item.mid(7);
+                });
+                if (result.exitCode == 0)
+                    break;
+                const QString detail = result.err.simplified().right(300);
+                if (cancelled() || result.exitCode != 255 || tries.elapsed() > options.bootstrapTimeoutMs) {
+                    fail(QStringLiteral("Fugue could not set up the pod over ssh (%1).").arg(detail.isEmpty() ? QStringLiteral("exit %1").arg(result.exitCode) : detail),
+                         QStringLiteral("The pod's sshd may not have started. Try again."));
+                    return;
+                }
+                say(QStringLiteral("Waiting for the pod's ssh server."));
+                for (int slept = 0; slept < options.bootstrapRetryMs && !cancelled(); slept += 50)
+                    QThread::msleep(50);
+            }
+            if (cancelled())
+                return;
+            say(out.watch == QLatin1String("ok") ? QStringLiteral("The pod's watchdog runs: it ends the pod when no Fugue is connected.")
+                                                 : QStringLiteral("RunPod gave this pod no key, so it cannot end itself."));
+            // 2. The helper. Pairing's release plan: nothing for a current helper on the volume, an upgrade for another build, else an install.
+            if (!attempt->source) {
+                const Result<SignedRelease> fetched = options.helperSource ? options.helperSource()
+                                                                          : fetchHelperUpdateSource(thisFugueReleaseTag(), thisFugueEnginePins(), releasePublicKeyPem(), cancelled);
+                if (!fetched) {
+                    fail(QStringLiteral("No prebuilt Fugue helper of this build exists yet, and the pod needs one."), fetched.errors().first().message);
+                    return;
+                }
+                attempt->source = fetched.value();
+            }
+            say(helper == QLatin1String("present") ? QStringLiteral("Fugue's helper is already on the pod; checking its build.")
+                                                   : QStringLiteral("Installing Fugue's helper on the pod (about 630 MB)..."));
+            const SshHost later = runPodSshHostOf(name, snapshot, options.keysRoot, false);
+            const std::unique_ptr<RemoteShell> installShell = shellFor(later);
+            PairCallbacks callbacks;
+            callbacks.stepStarted = [say](int, const PairStep &step) { say(step.title); };
+            callbacks.cancelled = cancelled;
+            const auto describe = [&](const ProviderInstance &) -> Result<Description> {
+                const Result<Description> described = options.describe ? options.describe(later) : describeOnPod(this, name, later, cancelled);
+                if (described)
+                    out.helperBuild = described.value().helperVersion;
+                return described;
+            };
+            const PairOutcome installed = options.install
+                                              ? options.install(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, callbacks)
+                                              : runPodInstall(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, thisFugueEnginePins(), callbacks);
+            if (!installed.ok)
+                out.errors = installed.errors.isEmpty() ? Errors{makeError(QStringLiteral("setup_failed"), QStringLiteral("The helper could not be installed on the pod."))} : installed.errors;
+        }();
+        const bool timedOut = clock->elapsed() > limit;
+        QMetaObject::invokeMethod(this, [=, this] {
+            const RunPodState current = state();
+            if (current.podId != podId || !current.active())
+                return finish(done, failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before it was ready.")));
+            if (timedOut && !out.errors.isEmpty())
+                return endPod(failure(QStringLiteral("provider_unreachable"), QStringLiteral("The pod did not become ready in %1 minutes, so it was ended.").arg(limit / 60000),
+                                      QStringLiteral("The helper download may be slow. Try again.")));
+            if (out.errors.isEmpty() && cancelled()) // stopped meanwhile
+                return finish(done, failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before it was ready.")));
+            if (!out.errors.isEmpty()) {
+                const Error &first = out.errors.first();
+                return endPod(failure(first.code.isEmpty() ? QStringLiteral("provider_unreachable") : first.code,
+                                      first.message + QStringLiteral(" The pod was ended so it does not bill for nothing."), first.hint));
+            }
+            const bool saved = update([&](RunPodState &st) {
+                if (st.podId != podId)
+                    return false;
+                st.state = QStringLiteral("ready");
+                st.watch = out.watch;
+                st.helperBuild = out.helperBuild;
+                st.lastActivity = now();
+                return true;
+            });
+            if (!saved)
+                return endPod(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's state could not be saved, so the pod was ended."), stateProblem()));
+            emit progress(out.helperBuild.isEmpty() ? QStringLiteral("The helper answers. Ready.") : QStringLiteral("Helper %1 answers. Ready.").arg(out.helperBuild));
+            // A create that was sent twice, or whose answer was lost, may have made another pod: end every other one of this start's name.
+            sweep(podId, [this, done](bool) { finish(done, Result<QJsonObject>(status())); });
+        }, Qt::QueuedConnection);
+    });
+}
+
+// Removes the key folder of every pod this Fugue no longer records (an instance's pod, or the nonce of a start in progress).
+void RunPod::pruneKeyFolders() {
+    QSet<QString> keep;
+    const QJsonObject all = readAll(m_options.statePath);
+    for (auto it = all.begin(); it != all.end(); ++it)
+        for (const char *field : {"pod_id", "nonce"})
+            keep.insert(it.value().toObject().value(QLatin1String(field)).toString());
+    const QDir root(m_options.keysRoot);
+    for (const QString &name : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (!keep.contains(name))
+            QDir(root.filePath(name)).removeRecursively();
+}
+
 // --- stop ----------------------------------------------------------------------------
 
 void RunPod::ended(const RunPodState &old, const QString &reason) {
     RunPodState s = old;
     const double cost = costOf(old);
-    RunPodSecrets(m_options.secretsPath).clearPodKey(old.podId);
+    RunPodSecrets(m_options.secretsPath).clearPodKey(old.podId); // a pod an older Fugue started
+    m_provisionStop->store(true);                                // an install that is still going on it stops
     s.state = QStringLiteral("stopped");
     s.podId.clear();
     s.endedAt = now();
     s.endReason = reason;
     s.lastCostUsd = cost;
     save(s);
+    if (validPodId(old.podId))
+        QDir(m_options.keysRoot + QLatin1Char('/') + old.podId).removeRecursively();
+    pruneKeyFolders();
 }
 
 void RunPod::stop(Done done, const QString &reason) {
@@ -1091,17 +1448,19 @@ void RunPod::refresh(Done done) {
             ended(s, QStringLiteral("lost"));
         else if (reply.status == 200 && (podStatus == QLatin1String("EXITED") || podStatus == QLatin1String("ERROR")))
             return stop([done](const Result<QJsonObject> &result) { done(result); }, QStringLiteral("lost")); // it still exists: end it, never forget it
-        const QString podKey = s.state == QLatin1String("ready") ? RunPodSecrets(m_options.secretsPath).podKey(s.podId) : QString();
-        if (reply.status != 200 || podKey.isEmpty()) {
-            m_helperWarning.clear();
-            return done(Result<QJsonObject>(this->status()));
-        }
-        // The helper's own idle stop says in describe (not activity) when it cannot end the pod: that is money, so the status row says it.
-        probeHelper(s.podId, podKey, [this, done](bool up, const QJsonObject &described) {
-            if (up)
-                m_helperWarning = described.value("idle_stop").toObject().value("failed").toString();
-            done(Result<QJsonObject>(this->status()));
-        });
+        // RunPod may give a pod another ssh address or port (a restart on the same host): the next session reads the new one.
+        const QJsonObject direct = QJsonDocument::fromJson(reply.body).object().value("ssh").toObject().value("direct").toObject();
+        const QString host = direct.value("host").toString().trimmed();
+        const int port = int(numberOf(direct.value("port"), 0));
+        if (reply.status == 200 && s.state == QLatin1String("ready") && s.transport == QLatin1String("ssh") && !host.isEmpty() && port > 0 && (host != s.sshHost || port != s.sshPort))
+            update([&](RunPodState &st) {
+                if (st.podId != s.podId)
+                    return false;
+                st.sshHost = host;
+                st.sshPort = port;
+                return true;
+            });
+        done(Result<QJsonObject>(this->status()));
     });
 }
 
@@ -1163,6 +1522,8 @@ void RunPod::sweep(const QString &keepId, std::function<void(bool)> done) {
                         st.state = QStringLiteral("stopped");
                     return true;
                 });
+            if (!*failed)
+                pruneKeyFolders();
             done(!*failed);
         };
         if (kill.isEmpty())

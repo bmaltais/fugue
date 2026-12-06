@@ -1,22 +1,22 @@
 #pragma once
 
-// The RunPod provider's pod manager (spec 8.12, epic #735): it rents one GPU pod that runs the
-// fugue-helper image, waits until the helper answers through RunPod's https proxy, and ends the pod again. The jobs then go to
-// that pod as to any paired fugue-helper (remote_helper_provider.h).
+// The RunPod provider's pod manager (spec 8.12, epic #735): it rents one GPU pod from a stock RunPod image, waits for its public ssh
+// port (ssh.direct), installs Fugue's helper over ssh, and ends the pod again. The jobs then go to that pod through an ssh session as to
+// any ssh host (runpod-ssh design in the workbench).
 //
 // What it does, and what it never does:
 //   - Calls only RunPod's REST v2 API (https://api.runpod.io/v2), through an injectable RunPodHttp, with `Authorization: Bearer
-//     <key>`, and the helper's own address (https://<podId>-8765.proxy.runpod.net) with the pod's key. A test replaces both
-//     addresses with a loopback server ($FUGUE_RUNPOD_API, $FUGUE_RUNPOD_PROXY; ignored unless the host is loopback).
-//   - Keeps the API key and each pod's helper key in runpod-secrets.json (config folder, 0600), never in providers.json. The
-//     pod id and what is needed to find the pod again after a restart are in runpod.json in the state folder.
+//     <key>`. A test replaces the address with a loopback server ($FUGUE_RUNPOD_API, ignored unless the host is loopback).
+//   - Keeps the API key in runpod-secrets.json (config folder, 0600), never in providers.json. Each pod has its own ssh key pair and
+//     known_hosts in <config>/runpod-pods/<podId>/ (0700). The pod id, its ssh address and what is needed to find the pod again after a
+//     restart are in runpod.json in the state folder.
 //   - "Stop" ends the pod with RunPod's terminate action and keeps the network volume: a stopped pod can lose its GPU to
 //     another renter and then cannot resume (docs.runpod.io/pods/troubleshooting/zero-gpus), so a start always creates a new
 //     pod on the same volume. Container disk is lost either way.
 //   - Idle and budget are enforced from Fugue's side, by reap(): whoever runs it (the window every 30 s, any `fugue runpod`
-//     command) ends a pod that has had no job for `idle_minutes` or has cost its session budget. Between Fugue processes the
-//     pod's own helper ends it after FUGUE_HELPER_IDLE_MINUTES (15) idle minutes, when RunPod gives the pod RUNPOD_API_KEY and
-//     RUNPOD_POD_ID (packaging/docker/helper-entrypoint.sh, `--idle-terminate-minutes`).
+//     command) ends a pod that has had no job for `idle_minutes` or has cost its session budget. Between Fugue processes a small
+//     watchdog on the pod (runpod_pod_watch.sh, started by the bootstrap) ends it `idle_minutes` after the last ssh session, or at the
+//     budget's deadline, with the pod's own RUNPOD_API_KEY.
 
 #include <QDateTime>
 #include <QJsonObject>
@@ -27,20 +27,27 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <atomic>
 #include <functional>
 #include <optional>
 #include <memory>
 
 #include "engine/clock.h"
+#include "engine/pairing.h"
 #include "engine/provider.h"
 #include "engine/providers.h"
+#include "engine/release_signing.h"
 #include "engine/result.h"
+#include "engine/ssh_session.h"
 
+class QElapsedTimer;
 class QNetworkAccessManager;
+class QThread;
 
 namespace fugue {
 
-constexpr int kRunPodHelperPort = 8765;
+// The image a pod starts from: RunPod's own, measured to run sshd from PUBLIC_KEY, with curl, tar, zstd and CUDA 12.9. A release tag, never `latest`.
+inline const QString kRunPodDefaultImage = QStringLiteral("runpod/base:2.1.1-cuda1290-ubuntu2404");
 
 struct RunPodReply {
     int status = 0; // 0: nothing answered
@@ -62,7 +69,7 @@ std::unique_ptr<RunPodHttp> makeRunPodHttp();
 
 // What an instance's providers.json entry says (every field optional).
 struct RunPodSettings {
-    QString image;          // default ghcr.io/bmaltais/fugue-helper:<this Fugue's version>
+    QString image;          // default kRunPodDefaultImage
     QStringList gpus;       // GPU type ids, in order of preference
     QString cloud = QStringLiteral("SECURE");
     QString volumeId;       // a network volume, mounted at /workspace
@@ -75,10 +82,7 @@ struct RunPodSettings {
     QString problem() const;
 
     static RunPodSettings fromInstance(const ProviderInstance &instance);
-    // A release build: ghcr.io/bmaltais/fugue-helper:v<version> (the tag the image workflow pushes for a release tag); a development build: :main.
-    // Never :latest. `release` and `version` are given for tests; the no-argument form reads this build's.
-    static QString defaultImage();
-    static QString defaultImage(bool release, const QString &version);
+    static QString defaultImage() { return kRunPodDefaultImage; }
 };
 
 struct RunPodGpu {
@@ -121,15 +125,14 @@ QList<RunPodGpu> gpusAt(QList<RunPodGpu> catalog, const RunPodDataCenter *dc);
 // A start only moves these last; it never refuses on them.
 QStringList outOfStock(const RunPodDataCenter *dc, const QStringList &wanted);
 
-// The keys. One RunPod account key for every runpod instance; one helper key per pod.
+// The RunPod account key, one for every runpod instance. (A pod's own ssh key pair is a folder, runPodKeysRoot().)
 class RunPodSecrets {
 public:
     static QString defaultPath(); // <config folder>/runpod-secrets.json
     explicit RunPodSecrets(QString path = defaultPath());
     QString apiKey() const;
     Errors setApiKey(const QString &key); // empty clears it
-    QString podKey(const QString &podId) const;
-    Errors setPodKey(const QString &podId, const QString &key);
+    // A pod that an older Fugue started kept its helper key here: only the clean-up of it stays.
     Errors clearPodKey(const QString &podId);
 
 private:
@@ -167,6 +170,15 @@ struct RunPodState {
     QString endReason;       // "idle", "budget", "stopped", "terminated", "lost"
     double lastCostUsd = 0;  // what the last session cost
     QJsonObject describe;    // the helper's last describe answer: what a stopped pod is placed by
+    // How a pod is reached (not secret; the key pair is in runPodKeysRoot()/<podId>/). Empty `transport`: a pod an older Fugue started
+    // from the helper image, which this Fugue can only end ("legacy").
+    QString transport;       // "ssh"
+    QString sshHost;         // ssh.direct.host
+    int sshPort = 0;         // ssh.direct.port
+    QString sshUser;         // ssh.direct.username
+    QString layout;          // "volume" (the helper, models and cache are on the network volume) or "disk"
+    QString helperBuild;     // the helper's version once installed
+    QString watch;           // the pod's watchdog: "ok", "nokey" (it cannot end the pod) or ""
 
     QJsonObject toJson() const;
     static RunPodState fromJson(const QJsonObject &object);
@@ -176,12 +188,25 @@ struct RunPodState {
 
 QString runPodStatePath();
 RunPodState loadRunPodState(const QString &instance, const QString &path = runPodStatePath());
-// The address a ready pod's helper answers at, empty when there is none.
+// "ssh://<user>@<host>:<port>" of a ready pod that was started over ssh (display text), empty when there is none.
 QString runPodAddress(const RunPodState &state);
-// A providers.json list where each `runpod` instance that has a ready pod carries its helper's address and key, so the rest of Fugue
-// takes it for a paired fugue-helper (isPairedHelper). Other instances are returned as they are.
-QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &statePath = runPodStatePath(),
-                                               const RunPodSecrets &secrets = RunPodSecrets());
+// Where a pod keeps its ssh key pair and known_hosts: <config folder>/runpod-pods. One folder per pod id (0700).
+QString runPodKeysRoot();
+// Where the pod's helper, models, cache and state are: on the network volume (/workspace) or on the container disk.
+struct RunPodLayout {
+    QString lib;       // the helper's folder (PairOptions.libDir; empty: pairing's default)
+    QString models;
+    QString cache;
+    QString stateHome; // XDG_STATE_HOME; empty: the helper's default
+};
+// `workspace` and `home` are /workspace and /root on a pod; a test gives its own.
+RunPodLayout runPodLayout(bool volume, const QString &workspace = QStringLiteral("/workspace"), const QString &home = QStringLiteral("/root"));
+// The ssh target of a pod that has `state` (state.sshHost etc.): its destination, port, key pair and known_hosts in keysRoot/<podId>/, the layout
+// of runPodLayout and the session's idle time. The destination is empty when the state does not name a valid host. `firstConnect` (the
+// bootstrap alone) accepts the pod's host key into its known_hosts; every later connection requires it.
+SshHost runPodSshHostOf(const QString &instanceName, const RunPodState &state, const QString &keysRoot = runPodKeysRoot(), bool firstConnect = false);
+// Nothing resolves a pod to an address yet: that comes with the ssh provider of a pod.
+QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &statePath = runPodStatePath());
 
 // Dollars as people read them: "$0.69".
 QString moneyText(double usd);
@@ -194,11 +219,22 @@ class RunPod : public QObject {
 public:
     struct Options {
         int pollMs = 3000;                 // between looks at a starting pod
-        int readyTimeoutMs = 20 * 60000;   // a pod that is not answering by then is ended (it would bill for nothing)
+        int readyTimeoutMs = 20 * 60000;   // a pod that is not ready by then (ssh port, bootstrap and install included) is ended (it would bill for nothing)
+        int sshDirectTimeoutMs = 180000;   // a RUNNING pod that has no public ssh port by then is ended
+        int bootstrapTimeoutMs = 90000;    // sshd may lag behind ssh.direct: a refused connection is tried again every bootstrapRetryMs for this long
+        int bootstrapRetryMs = 3000;
         int tickMs = 30000;                // between the idle and budget checks of startReaping()
         QString statePath = runPodStatePath();
         QString secretsPath = RunPodSecrets::defaultPath();
+        QString keysRoot = runPodKeysRoot();
+        QString workspace = QStringLiteral("/workspace"); // the network volume's mount on the pod, and the pod's home (tests: scratch folders)
+        QString home = QStringLiteral("/root");
         Clock clock;
+        // Seams (all blocking, called on a worker thread; empty: the real one).
+        std::function<Result<SignedRelease>()> helperSource;                                    // the verified prebuilt helper; refuses the start when there is none
+        std::function<std::unique_ptr<RemoteShell>(const SshHost &, std::function<bool()>)> shell; // ssh to the pod
+        std::function<PairOutcome(const QString &podId, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks)> install; // runPodInstall
+        std::function<Result<Description>(const SshHost &)> describe; // the helper on the pod answers, through a session
     };
 
     // `http` is kept by the caller (or null: the Qt one).
@@ -250,9 +286,8 @@ public:
     // The words before a start: the GPU, its price, "billed per second", and that RunPod needs an hour of credit.
     QString costNotice(double pricePerHour) const;
 
-    // The URLs: the API's (RunPod's, or $FUGUE_RUNPOD_API at a loopback host) and a pod's helper.
+    // The API's URL (RunPod's, or $FUGUE_RUNPOD_API at a loopback host).
     static QString apiBase();
-    static QString proxyAddress(const QString &podId);
 
     const ProviderInstance &instance() const { return m_instance; }
     // The settings changed (providers.json was saved): the next start uses them. A pod that is up keeps what it started with.
@@ -282,8 +317,11 @@ private:
     void create(std::shared_ptr<Attempt> attempt);
     void created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod);
     void adopt(const RunPodState &state, Done done);
-    void waitUntilReady(const QString &podId, const QString &podKey, Done done);
-    void probeHelper(const QString &podId, const QString &podKey, std::function<void(bool, const QJsonObject &)> answered);
+    void waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attempt, Done done);
+    void provision(const QString &podId, std::shared_ptr<Attempt> attempt, const QString &user, const QString &host, int port, Done done, std::shared_ptr<QElapsedTimer> clock);
+    void preflight(std::shared_ptr<Attempt> attempt, std::function<void(const Result<QJsonObject> &)> next);
+    void startWorker(std::function<void()> work);
+    void pruneKeyFolders();
     void ended(const RunPodState &old, const QString &reason);
 
     ProviderInstance m_instance;
@@ -294,7 +332,9 @@ private:
     bool m_busy = false;
     QTimer m_tick;
     QDateTime m_touched;
-    QString m_helperWarning; // what the pod's own helper says in describe about its idle stop failing (idle_stop.failed); empty when fine
+    std::shared_ptr<std::atomic<bool>> m_cancel = std::make_shared<std::atomic<bool>>(false); // set by the destructor: workers stop
+    std::shared_ptr<std::atomic<bool>> m_provisionStop = std::make_shared<std::atomic<bool>>(false); // set when the pod ends: the install on it stops
+    QList<QThread *> m_workers;
     std::shared_ptr<std::function<void()>> m_waitStep; // the wait for a starting pod
 };
 
