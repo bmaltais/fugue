@@ -47,13 +47,14 @@ alive() {
 post() {
   printf 'header = "Authorization: Bearer %s"\n' "$key" |
     curl -K - --proto "=$proto" -sS -o /dev/null -w '%{http_code}' --max-time 30 -X POST -H 'Content-Type: application/json' \
-      -d "{\"action\":\"$1\"}" "$api/v2/pods/$pod/action" 2>/dev/null || printf 000
+      -d "{\"action\":\"$1\"}" "$api/v2/pods/$pod/action" 2>/dev/null
 }
 
 finish() {
   action=terminate wait=$period
   while :; do
     code=$(post "$action")
+    code=${code:-000}
     case $code in
     2??) say ended "reason=$1 action=$action"; exit 0 ;;
     400 | 401 | 403) if [ "$action" = terminate ]; then action=stop; say retry "reason=$1 http=$code fallback=stop"; continue; fi ;;
