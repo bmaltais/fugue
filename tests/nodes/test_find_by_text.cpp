@@ -149,18 +149,18 @@ private slots:
         const vips::VImage preview = out->value("preview").media().image().value();
         QCOMPARE(preview.width(), 40);
         QCOMPARE(preview.height(), 30);
-        // The picture was a dark gray (10 / 255); the first box's edge is drawn in the first colour, red (230, 60, 60).
+        // The picture was a dark gray (10 / 255); the second box has its inside left alone (the labels sit above the boxes); the first box's edge is drawn in the first colour, red (230, 60, 60).
         const std::vector<double> edge = preview.getpoint(1, 10);
-        QVERIFY(std::abs(edge[0] - 230.0) < 2 && std::abs(edge[1] - 60.0) < 2);
-        const std::vector<double> inside = preview.getpoint(10, 10);
-        QVERIFY(std::abs(inside[0] - 10.0) < 2);
+        QVERIFY(std::abs(edge[0] - 230.0 / 255) < 0.01 && std::abs(edge[1] - 60.0 / 255) < 0.01); // float 0..1
+        const std::vector<double> inside = preview.getpoint(30, 22);
+        QVERIFY(std::abs(inside[0] - 10.0 / 255) < 0.01);
         // No match: the boxes text is empty and the preview is the picture.
         const QString none = written("none.json", "[]");
         const QString emptyBoxes = written("empty.txt", "");
         const Result<Values> nothing = kernel().outputs(c, selection(), JobResult{QJsonObject{{"boxes", QJsonObject{{"path", emptyBoxes}}}, {"matches", QJsonObject{{"path", none}}}}});
         QVERIFY(nothing.ok());
         QCOMPARE(nothing->value("boxes").text(), QString());
-        QVERIFY(std::abs(nothing->value("preview").media().image().value().avg() - 10.0) < 2);
+        QVERIFY(std::abs(nothing->value("preview").media().image().value().avg() - 10.0 / 255) < 0.01);
         QVERIFY(!kernel().outputs(c, selection(), JobResult{}).ok()); // a helper that wrote nothing
     }
 
