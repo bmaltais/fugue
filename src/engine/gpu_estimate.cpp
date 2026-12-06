@@ -35,6 +35,9 @@ constexpr qint64 kTiledDecodeWorkMb = 1024;   // the least a decode in tiles nee
 constexpr qint64 kUpscaleWorkMb = 1024;       // an upscale or a restore runs in tiles: about this much at any size
 // VGGT's reconstruct (3D View) of one photo at its 518 px: 3.4 GB at the peak, less the 2.4 GB of weights and the runtime's 256 MB.
 constexpr qint64 kReconstructWorkMb = 750;
+// BiRefNet (Remove Background) at its 1024 x 1024: working memory beside the weights, which the node names. An estimate (an NVIDIA
+// card's measured peak is still to be recorded): the helper's own room for it is the same number.
+constexpr qint64 kRemoveBackgroundWorkMb = 3000;
 // TripoSplat (Object to 3D) loads one of its five graphs at a time: 4.3 GB at the peak with the catalog's files (DINOv3 the
 // largest), 262,144 Gaussians; less the runtime's 256 MB and the 18 MB graph the node names.
 constexpr qint64 kObject3dWorkMb = 3850;
@@ -54,8 +57,9 @@ bool upscales(const QString &capability) { return capability == QLatin1String("i
 bool restores(const QString &capability) { return capability == QLatin1String("image.restore"); }
 bool reconstructs(const QString &capability) { return capability == QLatin1String("image.reconstruct"); }
 bool objects3d(const QString &capability) { return capability == QLatin1String("image.object3d"); }
+bool removesBackground(const QString &capability) { return capability == QLatin1String("image.removebg"); }
 // A job whose context the helper loads alone (makeRoom frees every other model) and drops when the job ends.
-bool alone(const QString &capability) { return restores(capability) || reconstructs(capability) || objects3d(capability); }
+bool alone(const QString &capability) { return restores(capability) || reconstructs(capability) || removesBackground(capability) || objects3d(capability); }
 
 // The size a stage is taken to work at: its own, else a 1024 x 1024 picture (a size the check cannot know before the run, as one
 // a number node computes, is most often about a megapixel).
@@ -108,6 +112,8 @@ std::pair<qint64, qint64> workOf(const GpuWork &work) {
         return {kUpscaleWorkMb, kUpscaleWorkMb};
     if (reconstructs(work.capability))
         return {kReconstructWorkMb, kReconstructWorkMb};
+    if (removesBackground(work.capability))
+        return {kRemoveBackgroundWorkMb, kRemoveBackgroundWorkMb};
     if (objects3d(work.capability))
         return {kObject3dWorkMb, kObject3dWorkMb};
     return {0, 0};

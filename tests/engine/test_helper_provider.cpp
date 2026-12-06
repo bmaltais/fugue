@@ -118,9 +118,21 @@ private slots:
             QCOMPARE(offer.models.size(), 1);
             QVERIFY(offer.models.first().handle.isEmpty()); // models come as files in the job
         }
-        QCOMPARE(capabilities, (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore", "image.reconstruct", "image.object3d"}));
+        QCOMPARE(capabilities, (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore", "image.reconstruct", "image.removebg", "image.object3d"}));
         QCOMPARE(helper->pid(), qint64(0));
         QVERIFY(logLines(m_log).isEmpty());
+    }
+
+    void removeBackgroundRoutesToTheHelperAndAnOlderOneIsToldPlainly() {
+        // The capability is the helper's, so the node runs on this machine's, an ssh host's and a pod's (capability routing, spec 8.1); a
+        // helper that lacks it (older, or no ONNX Runtime) is told as such, with no word of an NVIDIA card: it runs on the processor.
+        QVERIFY(helperCapabilities().contains("image.removebg"));
+        QCOMPARE(capabilityLabel("image.removebg"), QString("find the subject of a photo"));
+        QCOMPARE(refusedCapability("no capability \"image.removebg\""), QString("image.removebg"));
+        const Error lacks = helperLacksCapability("image.removebg", "box", "ssh");
+        QCOMPARE(lacks.code, QString("capability_unavailable"));
+        QVERIFY(lacks.message.contains("ONNX Runtime is not installed there"));
+        QVERIFY(!lacks.message.contains("CUDA") && lacks.hint.contains("onnxruntime-cpu") && lacks.hint.contains("fugue pair --ssh box --upgrade"));
     }
 
     void aModelPickerListsNothingOfTheHelpers() {

@@ -212,6 +212,14 @@ private slots:
         work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024));
         QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
     }
+    void aRemoveBackgroundHoldsOnlyItsOwnModelForItsJob() {
+        // BiRefNet (Remove Background Mask, Swin-L): like a reconstruct, the helper frees the others for it and drops it with the job.
+        QList<GpuWork> work = klein9b();
+        work << stage("cut", "image.removebg", {file(GpuPart::Own, "BiRefNet-general-epoch_244.onnx", 972666916)});
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 928 + 3000 + kGpuRuntimeMb);
+        work << stage("decode2", "latent.decode", klein9b().first().files, QSize(1024, 1024));
+        QCOMPARE(estimateGpuMemory(work, {rtx3090()}).first().stages.last().heldMb, 321 + 2831 + kGpuRuntimeMb);
+    }
     void aLoraWorkflowsStagesAreKeyedAsTheHelpersJobs() {
         // The estimate's key of each stage is the one HelperProvider records the job's measured peak under: the context's files,
         // not the LoRAs (the helper is sent them for the encode and the sample only).

@@ -1,5 +1,6 @@
 // Pillow's resize of 8-bit pictures (src/libImaging/Resample.c), ported with its fixed-point arithmetic so the bytes are
-// Pillow's: image.reconstruct (VGGT, bicubic) and image.object3d (TripoSplat, Lanczos) were checked against it.
+// Pillow's: image.reconstruct (VGGT, bicubic), image.object3d (TripoSplat, Lanczos) and image.removebg (BiRefNet, bilinear on
+// 8-bit pictures and on one plane of floats) were checked against it.
 #pragma once
 
 #include <algorithm>
@@ -39,6 +40,13 @@ inline double sinc(double x) {
 
 inline double lanczosWeight(double x) { return -3.0 <= x && x < 3.0 ? sinc(x) * sinc(x / 3) : 0.0; }
 
+inline double bilinearWeight(double x) {
+    if (x < 0.0)
+        x = -x;
+    return x < 1.0 ? 1.0 - x : 0.0;
+}
+
+constexpr Filter kBilinear{bilinearWeight, 1.0};
 constexpr Filter kBicubic{bicubicWeight, 2.0};
 constexpr Filter kLanczos{lanczosWeight, 3.0};
 
@@ -48,6 +56,7 @@ struct Coeffs {
     int ksize = 0;
     std::vector<int> bounds; // xmin, count per output pixel
     std::vector<int32_t> k;
+    std::vector<double> kd; // the same weights as doubles (normalize_coeffs is skipped for the float types), ksize per output pixel
 };
 
 inline Coeffs coeffs(int inSize, int outSize, const Filter &filter) {
@@ -60,6 +69,7 @@ inline Coeffs coeffs(int inSize, int outSize, const Filter &filter) {
     c.ksize = int(std::ceil(support)) * 2 + 1;
     c.bounds.resize(size_t(outSize) * 2);
     c.k.assign(size_t(outSize) * c.ksize, 0);
+    c.kd.assign(size_t(outSize) * c.ksize, 0.0);
     std::vector<double> pre(size_t(c.ksize));
     for (int xx = 0; xx < outSize; ++xx) {
         const double center = 0.0 + (xx + 0.5) * scale;
@@ -83,6 +93,7 @@ inline Coeffs coeffs(int inSize, int outSize, const Filter &filter) {
                 pre[size_t(x)] /= ww;
         for (int x = 0; x < c.ksize; ++x) {
             const double v = pre[size_t(x)];
+            c.kd[size_t(xx) * c.ksize + x] = v;
             c.k[size_t(xx) * c.ksize + x] = v < 0 ? int32_t(-0.5 + v * (1 << kPrecisionBits)) : int32_t(0.5 + v * (1 << kPrecisionBits));
         }
         c.bounds[size_t(xx) * 2] = xmin;
@@ -143,7 +154,57 @@ std::vector<uint8_t> resample(const uint8_t *pixels, int width, int height, int 
     return current;
 }
 
+// The same for one plane of float32 (Pillow's mode "F", ImagingResampleHorizontal_32bpc): the weights are the doubles, each
+// sum is a double, and each pass stores float32, so the intermediate rounds as Pillow's does.
+inline std::vector<float> resampleFloat(const float *plane, int width, int height, int outWidth, int outHeight, const Filter &filter) {
+    std::vector<float> current(plane, plane + std::size_t(width) * height);
+    int w = width;
+    if (outWidth != width) {
+        const Coeffs c = coeffs(width, outWidth, filter);
+        std::vector<float> out(std::size_t(outWidth) * height);
+        for (int y = 0; y < height; ++y) {
+            const float *row = current.data() + std::size_t(y) * width;
+            for (int xx = 0; xx < outWidth; ++xx) {
+                const int xmin = c.bounds[std::size_t(xx) * 2], count = c.bounds[std::size_t(xx) * 2 + 1];
+                const double *k = &c.kd[std::size_t(xx) * c.ksize];
+                double s = 0.0;
+                for (int x = 0; x < count; ++x)
+                    s += double(row[x + xmin]) * k[x];
+                out[std::size_t(y) * outWidth + xx] = float(s);
+            }
+        }
+        current.swap(out);
+        w = outWidth;
+    }
+    if (outHeight != height) {
+        const Coeffs c = coeffs(height, outHeight, filter);
+        std::vector<float> out(std::size_t(w) * outHeight);
+        for (int yy = 0; yy < outHeight; ++yy) {
+            const int ymin = c.bounds[std::size_t(yy) * 2], count = c.bounds[std::size_t(yy) * 2 + 1];
+            const double *k = &c.kd[std::size_t(yy) * c.ksize];
+            for (int x = 0; x < w; ++x) {
+                double s = 0.0;
+                for (int y = 0; y < count; ++y)
+                    s += double(current[std::size_t(y + ymin) * w + x]) * k[y];
+                out[std::size_t(yy) * w + x] = float(s);
+            }
+        }
+        current.swap(out);
+    }
+    return current;
+}
+
 } // namespace pil_detail
+
+// Pillow's bilinear resize of RGB (`Image.resize(size, Image.BILINEAR)`): `rgb` is width x height x 3.
+inline std::vector<uint8_t> resizeBilinear(const uint8_t *rgb, int width, int height, int outWidth, int outHeight) {
+    return pil_detail::resample<3>(rgb, width, height, outWidth, outHeight, pil_detail::kBilinear);
+}
+
+// Pillow's bilinear resize of one plane of float32 (`Image.fromarray(a, "F").resize(size, Image.BILINEAR)`).
+inline std::vector<float> resizeBilinearPlane(const float *plane, int width, int height, int outWidth, int outHeight) {
+    return pil_detail::resampleFloat(plane, width, height, outWidth, outHeight, pil_detail::kBilinear);
+}
 
 // Pillow's bicubic resize of RGB: `rgb` is width x height x 3; the result is outWidth x outHeight x 3.
 inline std::vector<uint8_t> resizeBicubic(const uint8_t *rgb, int width, int height, int outWidth, int outHeight) {
