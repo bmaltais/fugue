@@ -45,6 +45,7 @@
 
 #include "http_get.h"
 #include "json.hpp"
+#include "onnx_stage.h"
 #include "sha256.h"
 
 namespace fugue_helper {
@@ -424,7 +425,9 @@ public:
     // name the exports give it (<graph>.onnx.data, <graph>.onnx_data). Fugue offers a host fetch or upload only for these too (host_fetch.cpp).
     static bool fetchableName(const std::string &name) {
         const std::string lower = lowerCase(name);
-        for (const char *end : {".safetensors", ".gguf", ".sft", ".json", ".onnx", ".onnx.data", ".onnx_data"}) {
+        if (isOnnxFileName(name))
+            return true;
+        for (const char *end : {".safetensors", ".gguf", ".sft", ".json"}) {
             const size_t length = std::char_traits<char>::length(end);
             if (lower.size() > length && lower.compare(lower.size() - length, length, end) == 0)
                 return true;
