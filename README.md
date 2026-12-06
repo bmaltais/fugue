@@ -19,7 +19,7 @@ Fugue is a v0.1 test release, so expect rough edges. Join the [Discord](https://
 ## What you can do
 
 - **Start from a template.** File > Templates… lists ready-to-run workflows: pictures from a prompt, edits,
-  inpainting and outpainting, upscaling, 3D, video and songs (more than 80 come with Fugue). New templates arrive
+  inpainting and outpainting, upscaling, 3D, video and songs (more than 70 come with Fugue, plus the canvas actions). New templates arrive
   online without a new release, and community templates submitted by users are marked as such.
 - **Get ready in one step.** A template's models and packs are listed on one sheet, with sizes and where they go,
   and nothing downloads before you say yes. Models you already have (a ComfyUI models folder, for example) are used
