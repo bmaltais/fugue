@@ -3254,6 +3254,70 @@ echo '{"outputs": {"text": "painted"}}'
     // on the nodes as <dir>/results.png and results-light.png (#94). The provider is the fake one, and
     // the picture it hands back is the one the z-image-turbo template ships as its preview (made with
     // Fugue from this very prompt, no one's own).
+    // Not a check: the frames of the README header (docs/recording-screenshots.md, scripts/make-header.sh).
+    // Skips unless FUGUE_HEADER_DIR names a folder. The text-to-image template's canvas with its nodes
+    // taken away one by one (frame-0..6, the last one is the whole graph), then the finished run with the
+    // fake provider handing back the template's own preview picture (frame-result).
+    void savesHeaderFrames() {
+        const QString dir = qEnvironmentVariable("FUGUE_HEADER_DIR");
+        if (dir.isEmpty())
+            QSKIP("set FUGUE_HEADER_DIR to save the README header frames");
+        const QString base = QFINDTESTDATA("../../templates/text-to-image");
+        QFile file(base + "/workflow.fugue");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto crop = [](RunApp &r) {
+            const QImage shot = test_support::grab(r.app.window).convertToFormat(QImage::Format_ARGB32);
+            const QRect area = QRectF(r.app.canvas->mapToScene(QPointF(0, 0)), QSizeF(r.app.canvas->width(), r.app.canvas->height())).toRect();
+            return shot.copy(area.intersected(shot.rect()));
+        };
+        const auto prepare = [](RunApp &r) {
+            r.app.window->resize(1700, 760);
+            r.app.workflows.dismissPendingTrust();
+            r.app.workflows.dismissNotice();
+            QTest::qWait(300);
+            r.app.model.select({});
+            r.app.model.requestFit();
+            QTest::qWait(800);
+        };
+        {
+            RunApp r(file.readAll(), false, imageDescription(), Look{{}, 8});
+            QVERIFY(r.app.open());
+            prepare(r);
+            // Building order is the reverse of this list.
+            const QStringList order{"save", "preview", "generate", "size", "prompt", "style", "subject"};
+            int frame = order.size();
+            QVERIFY(crop(r).save(QString("%1/frame-%2.png").arg(dir).arg(frame)));
+            for (const QString &id : order) {
+                --frame;
+                r.app.model.select({id});
+                r.app.model.deleteSelection();
+                QTest::qWait(250);
+                if (frame > 0)
+                    QVERIFY(crop(r).save(QString("%1/frame-%2.png").arg(dir).arg(frame)));
+            }
+        }
+        QFile again(base + "/workflow.fugue");
+        QVERIFY(again.open(QIODevice::ReadOnly));
+        QByteArray bytes;
+        {
+            QBuffer buffer(&bytes);
+            buffer.open(QIODevice::WriteOnly);
+            QVERIFY(QImage(base + "/preview.webp").save(&buffer, "PNG"));
+        }
+        RunApp r(again.readAll(), false, imageDescription(), Look{{}, 8});
+        QVERIFY(r.app.open());
+        prepare(r);
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(r.jobs().size(), 1);
+        r.onFake([&](FakeProvider &f) { f.finish(f.jobs().at(0), {{"image.png", bytes}}); });
+        QTRY_COMPARE(finished.size(), 1);
+        QTest::qWait(300);
+        r.app.model.select({});
+        QTest::qWait(1200);
+        QVERIFY(crop(r).save(dir + "/frame-result.png"));
+    }
+
     void savesFinishedWorkflowsWhenAsked_data() {
         QTest::addColumn<QString>("theme");
         QTest::addColumn<QString>("file");

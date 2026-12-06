@@ -26,6 +26,7 @@ build/test_canvas_run savesFinishedWorkflowsWhenAsked     # results.png, results
 | `mask-paint-node.png` | `test_readme_shots paintMaskNode` |
 | `mask-group.png` | `test_readme_shots maskGroup` (inside Inpaint (crop and stitch)) |
 | `inpaint-result.png` | not a test: the sample, a real result of the template and their difference side by side, from a `fugue run` on the 3090 (ImageMagick) |
+| `header.webp` (and `header.webm`, not referenced) | not a test: `scripts/make-header.sh` (runs `test_canvas_run savesHeaderFrames`: the text-to-image template's real window, nodes taken away one by one, then the finished run with the fake provider's picture; ImageMagick and ffmpeg lay the frames next to the brand wordmark) |
 | `menubar-out.png`, `menubar-handle-hover.png`, `menubar-in.png`, `menubar-in-menu.png` | `test_chrome_window picturesOfTheBarOutAndIn` (top-left crops for reading, not committed) |
 
 The graph shots are trimmed to the nodes in the test (`tests/readme_shot.h`). The results come

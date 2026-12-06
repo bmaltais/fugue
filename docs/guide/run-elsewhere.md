@@ -18,15 +18,16 @@ what to do when something goes wrong. The exact rules are in the [spec](../spec.
 | **Paired helper** | A helper that runs all the time as a service on a machine on your tailnet. | Tailscale, systemd, an NVIDIA GPU. | Your machine. |
 | **RunPod** | A GPU pod rented from RunPod, which you start and stop. | A RunPod account with credit, and its API key. | Billed per second while the pod is up. |
 
-SSH hosts, signed helper downloads and host updates are new on main: the installed v0.1.0-test8 does not have
-them yet; they come in the next release. Settings also offers an **Omarchy
-host** (the model servers of another machine paired through omarchy-local-ai) and a **Fugue helper** at an address
+Settings also offers an **Omarchy host** (the model servers of another machine paired through omarchy-local-ai) and a **Fugue helper** at an address
 and key you set up yourself ([helper/README.md](../../helper/README.md#paired-host---serve-http)).
 
 ## What moves where
 
-- Only the AI nodes follow the choice: Text Encode, Sampler, VAE Decode, VAE Encode, Upscale with Model and
-  Restore Image. Loading a picture, previews, saves and text nodes stay on this computer.
+- Only the AI nodes follow the choice: the ones that run a model on Fugue's helper: Text Encode, Sampler,
+  VAE Decode, VAE Encode, Upscale with Model, Restore Image and 3D View, and Object to 3D where ONNX Runtime has its
+  CUDA provider (Arch with `onnxruntime-cuda`, or the RunPod image; an SSH host on the release tarball has the CPU
+  build only). Generate Image is not one of them: it needs a model server or a cloud service. Loading a picture, previews,
+  saves and most text nodes stay on this computer.
 - A machine reads models from its own model folders. One it lacks can be downloaded there when you run (below).
 - A paired or SSH host's model folders may be laid out like ComfyUI's `models` (`loras/`, `vae/`, ...), or be a
   folder of one type named after it (`.../lora`, `.../loras`, `.../vae`), with any folders inside.
@@ -229,10 +230,10 @@ fugue pair --ssh gpu-box --remove [--uninstall]      # remove the entry here (an
   never changed.
 
 By hand, for a host without an NVIDIA GPU (the Vulkan and CPU helpers) or without `fugue pair`, from the release of
-your Fugue (the tag, such as `v0.1.0-test8`; `fugue --version` says which). On the host:
+your Fugue (the tag, such as `v0.1.0-test18`; `fugue --version` prints it without the v). On the host:
 
 ```sh
-tag=v0.1.0-test8                                     # your Fugue's release
+tag=v0.1.0-test18                                    # your Fugue's release
 asset=fugue-helper-cuda-x86_64-linux.tar.zst         # or -vulkan-x86_64, -cpu-x86_64, cuda-aarch64 for a DGX Spark
 curl -fLO "https://github.com/bmaltais/fugue/releases/download/$tag/$asset"
 curl -fLO "https://github.com/bmaltais/fugue/releases/download/$tag/SHA256SUMS"
@@ -300,6 +301,11 @@ Fugue is local-first: your pictures, masks, audio, video and prompts leave this 
   changing the cloud, the first GPU or the image.
 - What leaves is the inputs of the nodes placed there. Models are downloaded by the machine itself, from Hugging
   Face. Keys stay in `~/.config/fugue` (mode 0600) and are never written into a workflow or an export.
+- Fugue itself reaches out for two things you did not put in a workflow: the downloads you start with **Install** or
+  **Download** (models come from Hugging Face and the other sources the model list names), and, while **Settings >
+  General > Get new templates** is on, a check of the fugue-workflows repository on GitHub about every six hours. Neither
+  sends your pictures or prompts. A host you set up with `fugue pair` downloads its helper from the release, after
+  checking its signature.
 - On RunPod, TLS ends at RunPod's proxy and Cloudflare. Community hosts are third parties.
 - From the command line, `fugue run` refuses with `consent_needed` until you have said yes in the window, or you
   pass `--allow-remote <service>` for that one run.
