@@ -2930,15 +2930,16 @@ private slots:
         const QString packs = fugue::packsDir();
         FUGUE_REQUIRE_TEST_HOME(packs);
         QDir(packs).removeRecursively();
-        // Run n waits for the file preview<n> in the node's folder, shows step.png, then waits
-        // for result<n>: the test decides when each step happens.
+        // Each run waits for the file `preview` in the node's folder, shows step.png, then waits for `result`: the
+        // test decides when each step happens, and removes both files between the runs. (The folder is read-only to
+        // the program, so it cannot count its runs there: a script that did ran its second run straight through on
+        // the first run's files, and the test saw a finished node under load, #939.)
         const QByteArray script = QByteArray(R"(cat > /dev/null
-n=$(( $(cat "$FUGUE_NODE_DIR/count" 2>/dev/null || echo 0) + 1 )); echo $n > "$FUGUE_NODE_DIR/count"
 wait_for() { for i in $(seq 1 400); do [ -e "$FUGUE_NODE_DIR/$1" ] && return; sleep 0.05; done; }
-wait_for preview$n
-echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg== | base64 -d > step$n.png
-echo '{"op": "preview", "image": {"path": "step'$n'.png"}}'
-wait_for result$n
+wait_for preview
+echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg== | base64 -d > step.png
+echo '{"op": "preview", "image": {"path": "step.png"}}'
+wait_for result
 echo '{"outputs": {"text": "painted"}}'
 )");
         QVERIFY(writeToolsPack(packs, "paint", script, "1.0.0", {{"deterministic", false}}));
@@ -2964,26 +2965,27 @@ echo '{"outputs": {"text": "painted"}}'
         r.runs->start();
         QTRY_COMPARE(r.state("paint"), QStringLiteral("running"));
         QVERIFY(r.role("paint", NodeList::Thumbnail).toString().isEmpty());
-        touch("preview1");
+        touch("preview");
         QTRY_VERIFY(!r.role("paint", NodeList::Thumbnail).toString().isEmpty());
         const QString first = r.role("paint", NodeList::Thumbnail).toString();
         QVERIFY(!QImage(QUrl(first).toLocalFile()).isNull());
         QCOMPARE(r.state("paint"), QStringLiteral("running"));
         QVERIFY(!r.role("paint", NodeList::ThumbnailDim).toBool());
-        touch("result1");
+        touch("result");
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(finished.at(0).at(1).toString(), QStringLiteral("ok"));
         QCOMPARE(r.role("paint", NodeList::Thumbnail).toString(), first);
         QVERIFY(!r.role("paint", NodeList::ThumbnailDim).toBool());
 
+        QVERIFY(QFile::remove(dir + "preview") && QFile::remove(dir + "result"));
         r.runs->start();
         QTRY_COMPARE(r.state("paint"), QStringLiteral("running"));
         QCOMPARE(r.role("paint", NodeList::Thumbnail).toString(), first);
         QVERIFY(r.role("paint", NodeList::ThumbnailDim).toBool());
-        touch("preview2");
+        touch("preview");
         QTRY_VERIFY(r.role("paint", NodeList::Thumbnail).toString() != first);
         QVERIFY(!r.role("paint", NodeList::ThumbnailDim).toBool());
-        touch("result2");
+        touch("result");
         QTRY_COMPARE(finished.size(), 2);
         QVERIFY(r.app.warnings.isEmpty());
         r.close();
