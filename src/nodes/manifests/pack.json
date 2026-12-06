@@ -113,7 +113,9 @@
     "object-3d",
     "remove-background",
     "segment",
-    "find-by-text"
+    "find-by-text",
+    "remove-object",
+    "depth"
   ],
   "types": [
     {
@@ -404,6 +406,30 @@
       ],
       "folders": [
         "grounding-dino"
+      ]
+    },
+    {
+      "id": "fugue/lama-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "LaMa model",
+      "extensions": [
+        ".onnx"
+      ],
+      "folders": [
+        "lama"
+      ]
+    },
+    {
+      "id": "fugue/depth-anything-model",
+      "version": 1,
+      "kind": "resource",
+      "name": "Depth Anything model",
+      "extensions": [
+        ".onnx"
+      ],
+      "folders": [
+        "depth-anything"
       ]
     }
   ]

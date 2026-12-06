@@ -25,6 +25,25 @@ struct OnnxImageOutput {
     std::vector<int64_t> shape;
 };
 
+// An output tensor as floats (a float16 one converted) with its shape; OnnxOutputError when it is neither.
+inline OnnxImageOutput readOnnxOutput(const Ort::Value &value, const std::string &outputName) {
+    const Ort::TensorTypeAndShapeInfo info = value.GetTensorTypeAndShapeInfo();
+    OnnxImageOutput out;
+    out.shape = info.GetShape();
+    const std::size_t count = info.GetElementCount();
+    out.values.resize(count);
+    if (info.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+        std::memcpy(out.values.data(), value.GetTensorData<float>(), count * sizeof(float));
+    } else if (info.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+        const Ort::Float16_t *values = value.GetTensorData<Ort::Float16_t>();
+        for (std::size_t i = 0; i < count; ++i)
+            out.values[i] = values[i].ToFloat();
+    } else {
+        throw OnnxOutputError("its output \"" + outputName + "\" is not float");
+    }
+    return out;
+}
+
 // Runs `session` on `chw` ([3][height][width] floats; float16 when the graph's input `elemType` is 10) and reads the output
 // `outputName` as floats. An Ort::Exception from the run is the caller's to say (a cancel terminates `run`).
 inline OnnxImageOutput runOnnxImage(Ort::Session &session, const std::string &inputName, int elemType, const std::vector<float> &chw, int height,
@@ -45,21 +64,7 @@ inline OnnxImageOutput runOnnxImage(Ort::Session &session, const std::string &in
     const char *inputNames[] = {inputName.c_str()};
     const char *outputNames[] = {outputName.c_str()};
     std::vector<Ort::Value> results = session.Run(run, inputNames, &tensor, 1, outputNames, 1);
-    const Ort::TensorTypeAndShapeInfo info = results[0].GetTensorTypeAndShapeInfo();
-    OnnxImageOutput out;
-    out.shape = info.GetShape();
-    const std::size_t count = info.GetElementCount();
-    out.values.resize(count);
-    if (info.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
-        std::memcpy(out.values.data(), results[0].GetTensorData<float>(), count * sizeof(float));
-    } else if (info.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
-        const Ort::Float16_t *values = results[0].GetTensorData<Ort::Float16_t>();
-        for (std::size_t i = 0; i < count; ++i)
-            out.values[i] = values[i].ToFloat();
-    } else {
-        throw OnnxOutputError("its output \"" + outputName + "\" is not float");
-    }
-    return out;
+    return readOnnxOutput(results[0], outputName);
 }
 
 } // namespace fugue_helper

@@ -97,19 +97,20 @@ QString photoIdentity(const NodeContext &context) {
     return image.isMedia() ? pictureIdentity(image.media().hash()) : QString();
 }
 
-Result<QString> pictureFile(const NodeContext &context) {
-    const Value image = context.input(QStringLiteral("image"));
+Result<QString> pictureFile(const NodeContext &context, const QString &input, const QString &fileName) {
+    const Value image = context.input(input);
     if (!image.isMedia())
-        return makeInputError(QStringLiteral("missing_input"), QStringLiteral("image"), QStringLiteral("No photo is given."));
+        return makeInputError(QStringLiteral("missing_input"), input,
+                              input == QLatin1String("image") ? QStringLiteral("No photo is given.") : QStringLiteral("No %1 is given.").arg(input));
     const QString path = image.media().path();
     if (!path.isEmpty() && QFileInfo(path).suffix().compare(QLatin1String("png"), Qt::CaseInsensitive) == 0)
         return path;
-    const Result<Pixels> pixels = pixelsOf(image, QStringLiteral("image"));
+    const Result<Pixels> pixels = pixelsOf(image, input);
     if (!pixels)
         return pixels.errors();
     if (!initVips())
         return vipsUnavailable();
-    const QString out = QDir(context.workDir).filePath(QStringLiteral("photo.png"));
+    const QString out = QDir(context.workDir).filePath(fileName);
     try {
         const vips::VImage picture = vips::VImage::new_from_memory(const_cast<float *>(pixels->data.data()), pixels->data.size() * sizeof(float),
                                                                     pixels->width, pixels->height, pixels->channels, VIPS_FORMAT_FLOAT);

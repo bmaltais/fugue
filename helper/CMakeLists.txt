@@ -107,7 +107,7 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/data/bert-base-uncased-vocab.txt FUGUE
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/data/bert-base-uncased-vocab.txt)
 configure_file(src/data/bert_vocab_data.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/bert_vocab_data.cpp @ONLY)
 
-add_executable(fugue-helper src/main.cpp src/ops/registry.cpp src/ops/reconstruct.cpp src/ops/removebg.cpp src/ops/segment.cpp src/ops/find.cpp src/ops/object3d.cpp src/ops/op.h src/ops/onnx_support.h src/ops/segment.h src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/sam.h src/sam_run.h src/sam_zip.h src/dino.h src/dino_run.h src/wordpiece.h src/wordpiece_tables.h src/bert_vocab.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
+add_executable(fugue-helper src/main.cpp src/ops/registry.cpp src/ops/reconstruct.cpp src/ops/removebg.cpp src/ops/segment.cpp src/ops/find.cpp src/ops/removeobject.cpp src/ops/depth.cpp src/ops/object3d.cpp src/ops/op.h src/ops/onnx_support.h src/ops/segment.h src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/sam.h src/sam_run.h src/sam_zip.h src/dino.h src/dino_run.h src/wordpiece.h src/wordpiece_tables.h src/bert_vocab.h src/lama.h src/lama_run.h src/depth.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7): the helper's own client (src/http_get.h) over OpenSSL, certificates
 # verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that
@@ -250,6 +250,20 @@ target_compile_definitions(fugue-helper-dino-test PRIVATE FUGUE_DINO_VOCAB_FILE=
 target_compile_options(fugue-helper-dino-test PRIVATE -Wall -Wextra)
 add_test(NAME dino COMMAND fugue-helper-dino-test)
 
+# image.removeobject's pure parts (src/lama.h) and image.depth's (src/depth.h): the model's inputs, the result laid over the picture, the size the picture is
+# looked at and the depth picture against the LaMa Fill and Depth packs' Python (test/lama_depth_reference.h, made by test/gen_lama_depth_reference.py), the
+# .onnx checks. No ONNX Runtime, no model: not built by default.
+add_executable(fugue-helper-lama-test EXCLUDE_FROM_ALL test/lama_test.cpp src/lama.h src/pil_resize.h test/lama_depth_reference.h)
+target_include_directories(fugue-helper-lama-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-lama-test PRIVATE src test)
+target_compile_options(fugue-helper-lama-test PRIVATE -Wall -Wextra)
+add_test(NAME lama COMMAND fugue-helper-lama-test)
+add_executable(fugue-helper-depth-test EXCLUDE_FROM_ALL test/depth_test.cpp src/depth.h src/birefnet.h src/pil_resize.h test/lama_depth_reference.h)
+target_include_directories(fugue-helper-depth-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
+target_include_directories(fugue-helper-depth-test PRIVATE src test)
+target_compile_options(fugue-helper-depth-test PRIVATE -Wall -Wextra)
+add_test(NAME depth COMMAND fugue-helper-depth-test)
+
 # One CPU run of ONNX Runtime on a tiny stand-in graph through the code the op uses (src/onnx_image.h, birefnet.h). It links the library
 # (the helper itself opens it at run time), so it exists only where the headers and the library are found; without them it is not
 # defined, which is its skip. Not built by default.
@@ -269,6 +283,14 @@ if(FUGUE_ONNXRUNTIME_INCLUDE AND FUGUE_ONNXRUNTIME_LIBRARY)
   target_link_libraries(fugue-helper-onnx-dino-test PRIVATE ${FUGUE_ONNXRUNTIME_LIBRARY})
   target_compile_options(fugue-helper-onnx-dino-test PRIVATE -Wall -Wextra)
   add_test(NAME onnx-dino COMMAND fugue-helper-onnx-dino-test ${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/tiny-dino.onnx)
+  # image.removeobject's and image.depth's runs (src/lama_run.h, onnx_image.h) on the packs' stand-in graphs (test/fixtures/tiny-lama.onnx and tiny-depth.onnx).
+  add_executable(fugue-helper-onnx-lama-depth-test EXCLUDE_FROM_ALL test/onnx_lama_depth_test.cpp src/lama.h src/lama_run.h src/depth.h src/birefnet.h
+    src/onnx_image.h src/pil_resize.h)
+  target_include_directories(fugue-helper-onnx-lama-depth-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty ${FUGUE_ONNXRUNTIME_INCLUDE})
+  target_include_directories(fugue-helper-onnx-lama-depth-test PRIVATE src)
+  target_link_libraries(fugue-helper-onnx-lama-depth-test PRIVATE ${FUGUE_ONNXRUNTIME_LIBRARY})
+  target_compile_options(fugue-helper-onnx-lama-depth-test PRIVATE -Wall -Wextra)
+  add_test(NAME onnx-lama-depth COMMAND fugue-helper-onnx-lama-depth-test ${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/tiny-lama.onnx ${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/tiny-depth.onnx)
 else()
   message(STATUS "fugue-helper: no ONNX Runtime library or headers here, so no onnx-image test")
 endif()

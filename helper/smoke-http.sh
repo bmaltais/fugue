@@ -60,9 +60,9 @@ check "the 401 body" unauthorized "$(curl -s -X POST -d '{}' "$url/describe" | p
 describe="$(curl -s "${auth[@]}" -X POST -d '{}' "$url/describe")"
 check "describe" "1 sdcpp False True" "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["protocol"], d["engine"], d["shares_filesystem"], d["free_memory_bytes"] > 0)' "$describe")"
 check "describe capabilities" "text.encode latent.sample latent.decode latent.encode image.upscale image.restore" "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["capabilities"][:6]))' "$describe")"
-# The ONNX ops (image.reconstruct, image.removebg, image.segment, image.find, and image.object3d with a CUDA device) only where ONNX Runtime opened,
+# The ONNX ops (image.reconstruct, image.removebg, image.segment, image.find, image.removeobject, image.depth, and image.object3d with a CUDA device) only where ONNX Runtime opened,
 # and then build.onnxruntime is its version.
-check "describe: the ONNX ops with build.onnxruntime" "True" "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); c=d["capabilities"][6:]; onnx={"image.reconstruct","image.removebg","image.segment","image.find","image.object3d"}; print(set(c) <= onnx and (c == []) == (d["build"].get("onnxruntime") is None) and (c == [] or "image.reconstruct" in c))' "$describe")"
+check "describe: the ONNX ops with build.onnxruntime" "True" "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); c=d["capabilities"][6:]; onnx={"image.reconstruct","image.removebg","image.segment","image.find","image.removeobject","image.depth","image.object3d"}; print(set(c) <= onnx and (c == []) == (d["build"].get("onnxruntime") is None) and (c == [] or "image.reconstruct" in c))' "$describe")"
 # A tarball carries ONNX Runtime beside the binary (bin/package-helper): FUGUE_SMOKE_ONNXRUNTIME=<that version> checks that it opened.
 if [[ -n ${FUGUE_SMOKE_ONNXRUNTIME:-} ]]; then
   check "describe: image.reconstruct on ONNX Runtime $FUGUE_SMOKE_ONNXRUNTIME" "True $FUGUE_SMOKE_ONNXRUNTIME" "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("image.reconstruct" in d["capabilities"], d["build"].get("onnxruntime"))' "$describe")"

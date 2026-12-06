@@ -118,7 +118,7 @@ private slots:
             QCOMPARE(offer.models.size(), 1);
             QVERIFY(offer.models.first().handle.isEmpty()); // models come as files in the job
         }
-        QCOMPARE(capabilities, (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore", "image.reconstruct", "image.removebg", "image.segment", "image.find", "image.object3d"}));
+        QCOMPARE(capabilities, (QStringList{"text.encode", "latent.sample", "latent.decode", "latent.encode", "image.upscale", "image.restore", "image.reconstruct", "image.removebg", "image.segment", "image.find", "image.removeobject", "image.depth", "image.object3d"}));
         QCOMPARE(helper->pid(), qint64(0));
         QVERIFY(logLines(m_log).isEmpty());
     }
@@ -139,6 +139,18 @@ private slots:
         const Error lacks = helperLacksCapability("image.find", "box", "ssh");
         QCOMPARE(lacks.code, QString("capability_unavailable"));
         QVERIFY(lacks.message.contains("can't find things in a photo by their words") && lacks.message.contains("ONNX Runtime is not installed there") && !lacks.message.contains("CUDA"));
+    }
+
+    void removeObjectAndDepthRouteToTheHelperAndAnOlderOneIsToldPlainly() {
+        const struct { const char *capability, *label; } cases[] = {{"image.removeobject", "remove an object from a photo"}, {"image.depth", "make a depth picture of a photo"}};
+        for (const auto &c : cases) {
+            QVERIFY(helperCapabilities().contains(c.capability));
+            QCOMPARE(capabilityLabel(c.capability), QString(c.label));
+            QCOMPARE(refusedCapability(QStringLiteral("no capability \"%1\"").arg(c.capability)), QString(c.capability));
+            const Error lacks = helperLacksCapability(c.capability, "box", "ssh");
+            QCOMPARE(lacks.code, QString("capability_unavailable"));
+            QVERIFY(lacks.message.contains(QStringLiteral("can't %1").arg(c.label)) && lacks.message.contains("ONNX Runtime is not installed there") && !lacks.message.contains("CUDA"));
+        }
     }
 
     void removeBackgroundRoutesToTheHelperAndAnOlderOneIsToldPlainly() {

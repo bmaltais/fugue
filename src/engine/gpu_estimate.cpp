@@ -44,6 +44,10 @@ constexpr qint64 kSegmentWorkMb = 2500;
 // GroundingDINO tiny (Find by Text) at its 800 x 800, one run for each phrase: the working memory beside the model file's weights. An
 // estimate: not measured on a card yet (the pack's own note says the full-precision file needs about 4 GB in all).
 constexpr qint64 kFindWorkMb = 1500;
+// LaMa (Remove Object) at its 512 x 512 and Depth Anything V2 Small (Depth Estimate) at 832: the working memory beside the model file's weights.
+// Estimates: not measured on a card yet.
+constexpr qint64 kRemoveObjectWorkMb = 2000;
+constexpr qint64 kDepthWorkMb = 1500;
 // TripoSplat (Object to 3D) loads one of its five graphs at a time: 4.3 GB at the peak with the catalog's files (DINOv3 the
 // largest), 262,144 Gaussians; less the runtime's 256 MB and the 18 MB graph the node names.
 constexpr qint64 kObject3dWorkMb = 3850;
@@ -66,8 +70,11 @@ bool objects3d(const QString &capability) { return capability == QLatin1String("
 bool removesBackground(const QString &capability) { return capability == QLatin1String("image.removebg"); }
 bool segments(const QString &capability) { return capability == QLatin1String("image.segment"); }
 bool finds(const QString &capability) { return capability == QLatin1String("image.find"); }
+bool removesObjects(const QString &capability) { return capability == QLatin1String("image.removeobject"); }
+bool estimatesDepth(const QString &capability) { return capability == QLatin1String("image.depth"); }
 // A job whose context the helper loads alone (makeRoom frees every other model) and drops when the job ends.
-bool alone(const QString &capability) { return restores(capability) || reconstructs(capability) || removesBackground(capability) || segments(capability) || finds(capability) || objects3d(capability); }
+bool alone(const QString &capability) { return restores(capability) || reconstructs(capability) || removesBackground(capability) || segments(capability) || finds(capability) || removesObjects(capability) ||
+                                                     estimatesDepth(capability) || objects3d(capability); }
 
 // The size a stage is taken to work at: its own, else a 1024 x 1024 picture (a size the check cannot know before the run, as one
 // a number node computes, is most often about a megapixel).
@@ -126,6 +133,10 @@ std::pair<qint64, qint64> workOf(const GpuWork &work) {
         return {kSegmentWorkMb, kSegmentWorkMb};
     if (finds(work.capability))
         return {kFindWorkMb, kFindWorkMb};
+    if (removesObjects(work.capability))
+        return {kRemoveObjectWorkMb, kRemoveObjectWorkMb};
+    if (estimatesDepth(work.capability))
+        return {kDepthWorkMb, kDepthWorkMb};
     if (objects3d(work.capability))
         return {kObject3dWorkMb, kObject3dWorkMb};
     return {0, 0};

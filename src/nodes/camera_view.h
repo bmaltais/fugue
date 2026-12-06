@@ -23,8 +23,10 @@ view3d::FrameShape shapeOf(const NodeContext &context); // `aspect`, `width`, `h
 PictureSizes viewSizes(const NodeContext &context);
 Error aspectError(const NodeContext &context);
 QString photoIdentity(const NodeContext &context);
-// The photo as a file the helper reads (stb_image): a PNG as it is, anything else written as an 8-bit PNG.
-Result<QString> pictureFile(const NodeContext &context);
+// The photo (the input `input`, "image" unless said) as a file the helper reads (stb_image): a PNG as it is, anything else written as an
+// 8-bit PNG named `fileName` in the node's work folder.
+Result<QString> pictureFile(const NodeContext &context, const QString &input = QStringLiteral("image"),
+                            const QString &fileName = QStringLiteral("photo.png"));
 // The files a catalog model needs (its companions) that are not here: model_missing on `model`.
 std::optional<Error> companionMissing(const NodeContext &context, const QJsonObject &model, const QString &modelPath);
 // `from` copied to `to` whole or not at all (a .part file renamed over it).

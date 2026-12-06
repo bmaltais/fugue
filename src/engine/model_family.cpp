@@ -52,6 +52,8 @@ const QList<Rule> &rules() {
         {{QStringLiteral("birefnet-model")}, QStringLiteral("BiRefNet"), re(QStringLiteral(""))},
         {{QStringLiteral("sam2-model")}, QStringLiteral("SAM 2.1"), re(QStringLiteral(""))},
         {{QStringLiteral("grounding-dino-model")}, QStringLiteral("GroundingDINO"), re(QStringLiteral(""))},
+        {{QStringLiteral("lama-model")}, QStringLiteral("LaMa"), re(QStringLiteral(""))},
+        {{QStringLiteral("depth-anything-model")}, QStringLiteral("Depth Anything"), re(QStringLiteral(""))},
     };
     return table;
 }
