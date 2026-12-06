@@ -6,8 +6,9 @@
 //
 // The helper is a server a client talks to, so the client does not choose where it goes:
 // - Only https. A source is one of an allow-list: `https://huggingface.co/<owner>/<repo>/resolve/<40 hex>/<path>` (a commit,
-//   never a moving branch), or a host of --fetch-hosts. A redirect goes only to those hosts and Hugging Face's own CDN hosts,
-//   never to http (the --fetch-test-base option of the tests allows one loopback origin and nothing else).
+//   never a moving branch), a GitHub release asset (`https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>`, a named
+//   tag (not a guarantee: the sha256 is, required), never "latest"), or a host of --fetch-hosts. A redirect goes only to those hosts, Hugging Face's own CDN hosts and GitHub's asset hosts
+//   (release-assets.githubusercontent.com, objects.githubusercontent.com), never to http (the --fetch-test-base option of the tests allows one loopback origin and nothing else).
 // - The name is a relative path under the cache, never "..", never a link out of it; the declared size is the file's size and
 //   the declared sha256 its content: bytes are hashed as they arrive and the file is renamed into place only when both match.
 // - It never sends the helper's key anywhere, and sends no credential of its own (a gated Hugging Face model is not reachable).
@@ -412,9 +413,9 @@ public:
         ::utimensat(AT_FDCWD, path.c_str(), times, 0);
     }
 
-    // The sources a client may name, for the client to show ("huggingface.co" and the --fetch-hosts).
+    // The sources a client may name, for the client to show ("huggingface.co", "github.com" and the --fetch-hosts).
     json allowedHosts() const {
-        json hosts = json::array({"huggingface.co"});
+        json hosts = json::array({"huggingface.co", "github.com"});
         for (const std::string &host : m_config.extraHosts)
             hosts.push_back(host);
         return hosts;
@@ -635,9 +636,11 @@ public:
             return "the source names a port; only the standard https port is used";
         if (url.host == "huggingface.co")
             return hubPathOk(url.path) ? std::string() : "a huggingface.co source must be /<owner>/<repo>/resolve/<40-hex commit>/<file>";
+        if (url.host == "github.com")
+            return githubReleasePathOk(url.path) ? std::string() : "a github.com source must be /<owner>/<repo>/releases/download/<tag>/<asset> (a tag, never \"latest\")";
         if (isExtraHost(url.host))
             return {};
-        return "the host " + url.host + " is not allowed (huggingface.co" + extraList() + ")";
+        return "the host " + url.host + " is not allowed (huggingface.co, github.com" + extraList() + ")";
     }
 
     // "" when a redirect may go to `url` (the Location, made absolute), else why not.
@@ -648,7 +651,9 @@ public:
             return "a redirect to " + url.scheme + " is refused";
         if (url.port != 0 && url.port != 443)
             return "a redirect to a port is refused";
-        if (isHubHost(url.host) || isExtraHost(url.host))
+        if (url.host == "github.com") // a release download may be redirected within github.com (a renamed repository), never to another page
+            return githubReleasePathOk(url.path) ? std::string() : "a redirect to a github.com page that is not a release download is refused";
+        if (isHubHost(url.host) || isGithubAssetHost(url.host) || isExtraHost(url.host))
             return {};
         return "a redirect to " + url.host + " is refused";
     }
@@ -670,6 +675,30 @@ public:
             return false;
         return std::none_of(parts.begin() + 4, parts.end(), [](const std::string &part) { return part.empty(); });
     }
+
+    // `/<owner>/<repo>/releases/download/<tag>/<asset>`: exactly these six parts, none empty or ".."; the tag is a fixed release, never the
+    // moving "latest" (that address is `/releases/latest/download/`, which has another shape, and a tag named "latest" is refused too).
+    static bool githubReleasePathOk(const std::string &path) {
+        std::vector<std::string> parts;
+        size_t start = 1;
+        while (start <= path.size()) {
+            const size_t end = path.find('/', start);
+            parts.push_back(path.substr(start, end == std::string::npos ? std::string::npos : end - start));
+            if (end == std::string::npos)
+                break;
+            start = end + 1;
+        }
+        if (path.empty() || path[0] != '/' || parts.size() != 6 || parts[2] != "releases" || parts[3] != "download")
+            return false;
+        for (const std::string &part : parts)
+            if (part.empty() || part == "." || part == ".." || part.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+~") != std::string::npos)
+                return false;
+        return lowerCase(parts[4]) != "latest";
+    }
+
+    // Where GitHub redirects a release asset to (checked against the live site, 2026-12: release-assets.githubusercontent.com; objects.githubusercontent.com
+    // before): exactly these two hosts, no wildcard.
+    static bool isGithubAssetHost(const std::string &host) { return host == "release-assets.githubusercontent.com" || host == "objects.githubusercontent.com"; }
 
     // Hugging Face's own hosts: the site and the CDNs its downloads are redirected to (checked against the live site, 2026-11).
     static bool isHubHost(const std::string &host) {

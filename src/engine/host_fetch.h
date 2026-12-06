@@ -39,6 +39,8 @@ HostFetchFn hostFetchFunction(const HostModelCache &cache);
 
 // A Hugging Face source Fugue sends: https://huggingface.co/<owner>/<repo>/resolve/<40 hex>/<file> (a commit, not a branch).
 bool isPinnedHubSource(const QUrl &source);
+// A GitHub release asset at a fixed tag: https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>, never "latest".
+bool isPinnedGithubReleaseSource(const QUrl &source);
 
 struct HostFetchJob {
     QString name;    // on the host: "<folder>/<file>", the folder as the host's layout names it ("diffusion_models/z.gguf")

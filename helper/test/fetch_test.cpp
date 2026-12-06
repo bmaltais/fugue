@@ -449,12 +449,28 @@ int main() {
         expect(!fetcher.checkSource("https://huggingface.co/o/r/resolve/" + commit + "/%2e%2e/f.gguf").empty(), "an encoded .. is refused");
         expect(!fetcher.checkSource("https://example.org/f.gguf").empty(), "another host is refused");
         expect(fetcher.checkSource("https://models.example.org/any/path/f.gguf").empty(), "a --fetch-hosts host is allowed");
+        const std::string rel = "https://github.com/ZhengPeng7/BiRefNet/releases/download/v1/BiRefNet-general-epoch_244.onnx";
+        expect(fetcher.checkSource(rel).empty(), "a GitHub release asset URL is allowed");
+        expect(fetcher.checkSource("https://github.com/o/r/releases/download/v1.2.3-rc.1/a_b.onnx.data").empty(), "a tag and asset with . _ - are allowed");
+        for (const char *bad : {"https://github.com/o/r/releases/latest/download/f.onnx", "https://github.com/o/r/releases/download/latest/f.onnx",
+                                "https://github.com/o/r/releases/download/LATEST/f.onnx", "https://github.com/o/r/releases/tag/v1", "https://github.com/o/r/raw/main/f.onnx",
+                                "https://github.com/o/r/archive/refs/tags/v1.zip", "https://github.com/o/r/releases/download/v1", "https://github.com/o/r/releases/download/v1/",
+                                "https://github.com/o/r/releases/download/v1/d/f.onnx", "https://github.com/o/r/releases/download//f.onnx", "https://github.com//r/releases/download/v1/f.onnx",
+                                "https://github.com/o/r/releases/download/../f.onnx", "https://github.com/o/r/releases/download/v1/%2e%2e", "https://github.com/o/r/releases/download/v1/f.onnx?x=1",
+                                "http://github.com/o/r/releases/download/v1/f.onnx", "https://github.com:444/o/r/releases/download/v1/f.onnx", "https://user@github.com/o/r/releases/download/v1/f.onnx",
+                                "https://www.github.com/o/r/releases/download/v1/f.onnx", "https://github.com.evil.org/o/r/releases/download/v1/f.onnx",
+                                "https://objects.githubusercontent.com/github-production-release-asset/1/x", "https://raw.githubusercontent.com/o/r/main/f.onnx"})
+            expect(!fetcher.checkSource(bad).empty(), std::string("the source ") + bad + " is refused");
         SourceUrl cdn;
-        for (const char *redirect : {"https://us.aws.cdn.hf.co/x", "https://cas-bridge.xethub.hf.co/x", "https://cdn-lfs.hf.co/x", "https://huggingface.co/api/resolve-cache/x", "https://models.example.org/x"}) {
+        for (const char *redirect : {"https://us.aws.cdn.hf.co/x", "https://cas-bridge.xethub.hf.co/x", "https://cdn-lfs.hf.co/x", "https://huggingface.co/api/resolve-cache/x", "https://models.example.org/x",
+                                     "https://release-assets.githubusercontent.com/github-production-release-asset/1/x", "https://objects.githubusercontent.com/github-production-release-asset/1/x",
+                                     "https://github.com/o/r/releases/download/v1/f.onnx"}) {
             parseSourceUrl(redirect, cdn);
             expect(fetcher.checkRedirect(cdn).empty(), std::string("a redirect to ") + redirect + " is allowed");
         }
-        for (const char *redirect : {"http://huggingface.co/x", "https://evil.org/x", "https://evilhf.co/x", "https://cdn.hf.co.evil.org/x", "https://huggingface.co:444/x"}) {
+        for (const char *redirect : {"https://github.com/o/r/blob/main/f.onnx", "https://github.com/login", "https://evil.githubusercontent.com/x", "https://githubusercontent.com/x",
+                                     "https://raw.githubusercontent.com/o/r/main/f", "https://release-assets.githubusercontent.com.evil.org/x", "http://objects.githubusercontent.com/x",
+                                     "https://objects.githubusercontent.com:8443/x", "http://huggingface.co/x", "https://evil.org/x", "https://evilhf.co/x", "https://cdn.hf.co.evil.org/x", "https://huggingface.co:444/x"}) {
             parseSourceUrl(redirect, cdn);
             expect(!fetcher.checkRedirect(cdn).empty(), std::string("a redirect to ") + redirect + " is refused");
         }
