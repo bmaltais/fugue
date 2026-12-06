@@ -99,6 +99,42 @@ private slots:
         QCOMPARE(ssh->describes(), 2);
     }
 
+    // A RunPod pod reached over ssh is a lane (`--on`, `--provider`): its session is started and its describe asked, as for automatic
+    // placement, or its capabilities are unknown and the node it was named for is refused (#977). Another ssh host stays unasked.
+    void aSshLaneInstanceIsDescribedAndAnotherSshHostIsNot() {
+        m_world->providers.clear();
+        ProviderInstance pod;
+        pod.name = QStringLiteral("RunPod");
+        pod.type = QStringLiteral("runpod");
+        pod.address = QStringLiteral("ssh://root@pod.example:22");
+        const auto podProvider = std::make_shared<FakeProvider>(imageDescription({"flux"}));
+        m_world->providers.append(ProviderEntry{pod, podProvider});
+        ProviderInstance host;
+        host.name = QStringLiteral("gx10");
+        host.type = QStringLiteral("ssh");
+        host.address = QStringLiteral("ssh://gx10");
+        const auto hostProvider = std::make_shared<FakeProvider>(imageDescription({"flux"}));
+        m_world->providers.append(ProviderEntry{host, hostProvider});
+        RunOptions options;
+        options.onlyInstance = QStringLiteral("RunPod");
+        options.remoteAllowed = {"RunPod", "gx10"};
+        const RunFolder folder = m_world->folder();
+        Run run(generateOn("RunPod"), folder, m_world->environment(), options);
+        run.start();
+        QElapsedTimer timer;
+        timer.start();
+        int done = 0;
+        while (!run.isFinished() && timer.elapsed() < 10000) {
+            QTest::qWait(5);
+            const QStringList jobs = podProvider->jobs();
+            for (; done < jobs.size(); ++done)
+                podProvider->finish(jobs.at(done), picture);
+        }
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
+        QCOMPARE(podProvider->describes(), 1);
+        QCOMPARE(hostProvider->describes(), 0);
+    }
+
     void aNodeOnTheLanesInstanceRuns() {
         const Ran ran = runAnswering(generateOn("pod"), only("pod"));
         QCOMPARE(ran.outcome.status, RunStatus::Ok);
