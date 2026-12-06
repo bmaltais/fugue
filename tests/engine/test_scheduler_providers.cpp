@@ -1274,6 +1274,29 @@ private slots:
         QTRY_VERIFY(run.isFinished());
     }
 
+    void aPackNodePinnedToAHostIsRefusedInPlainWordsAndStartsNothing() {
+        World world;
+        const auto local = world.provider("This machine", {"any"});
+        const auto host = pairedHelper(world, "gx10");
+        Result<NodeType> type = NodeType::fromJson(json("{'manifest': 1, 'id': 'io.example.tools/shrink', 'version': '1.0.0', 'name': 'Shrink',"
+                                                        " 'runtime': {'kind': 'command', 'entry': './shrink'},"
+                                                        " 'inputs': [], 'outputs': [{'name': 'text', 'type': 'text'}]}"));
+        QVERIFY(type.ok());
+        type->packVersion = QStringLiteral("1.0.0");
+        QVERIFY(!hasErrors(world.registry.add(*type)));
+        world.registry.setPackVersion("io.example.tools", QStringLiteral("1.0.0"));
+        QJsonObject g = node("io.example.tools/shrink", {});
+        g.insert("provider", "gx10");
+        Run run(world.graph(QJsonObject{{"g", g}, {"s", node("fugue/save", {{"value", from("g.text")}})}}), world.folder(), world.environment());
+        run.start();
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Failed);
+        QCOMPARE(run.outcome().errors.first().code, QStringLiteral("pack_runs_here_only"));
+        QVERIFY(run.outcome().errors.first().message.contains(QStringLiteral("pack nodes run on this machine only")));
+        QCOMPARE(host->jobs().size(), 0);
+        QCOMPARE(local->jobs().size(), 0);
+    }
+
     // --- model files that are not on this machine (#395) ---
 
     void anAppWhoseModelIsOnlyOnThePairedHelperRunsThereAndRunJsonSaysSo() {
