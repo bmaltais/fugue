@@ -299,6 +299,11 @@ Fugue is local-first: your pictures, masks, audio, video and prompts leave this 
   changing the cloud, the first GPU or the image.
 - What leaves is the inputs of the nodes placed there. Models are downloaded by the machine itself, from Hugging
   Face. Keys stay in `~/.config/fugue` (mode 0600) and are never written into a workflow or an export.
+- Fugue itself reaches out for two things you did not put in a workflow: the downloads you start with **Install** or
+  **Download** (models come from Hugging Face and the other sources the model list names), and, while **Settings >
+  General > Get new templates** is on, a check of the fugue-workflows repository on GitHub about every six hours. Neither
+  sends your pictures or prompts. A host you set up with `fugue pair` downloads its helper from the release, after
+  checking its signature.
 - On RunPod, TLS ends at RunPod's proxy and Cloudflare. Community hosts are third parties.
 - From the command line, `fugue run` refuses with `consent_needed` until you have said yes in the window, or you
   pass `--allow-remote <service>` for that one run.
