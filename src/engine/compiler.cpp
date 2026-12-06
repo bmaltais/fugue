@@ -1102,15 +1102,16 @@ bool Compiler::findCycles() {
 }
 
 // What a link to output `port` of a bypassed node carries (3.5): the value of
-// the first input, in declaration order, with the same type; empty when there
-// is none, or when that input has no value and no default.
+// the first input, in declaration order, that bypassPassesOn takes (the output's
+// `bypass_from`, else the same type, a number or boolean by name too); empty when
+// there is none, or when that input has no value and no default.
 InputValue Compiler::bypassValue(const QString &path, const QString &port, int depth) const {
     const Flat &flat = *m_flat.constFind(path);
     const OutputSpec *output = flat.spec().output(port);
     if (!output || depth > m_flat.size())
         return {};
     for (const InputSpec &input : flat.spec().inputs) {
-        if (!bypassPassesOn(output->name, output->type, input.name, input.type))
+        if (!bypassPassesOn(output->name, output->type, output->bypassFrom, input.name, input.type))
             continue;
         if (flat.inputs.contains(input.name))
             return rewire(flat.inputs.value(input.name), depth + 1);

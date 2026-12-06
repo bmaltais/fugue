@@ -905,6 +905,13 @@ private slots:
         QVERIFY(!port(edit, "outputs", "width").contains("passFrom")); // not `steps` (#956)
     }
 
+    void aManifestsBypassFromNamesTheInputADottedLineComesFrom() {
+        CanvasModel canvas(&m_registry);
+        canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {
+            "math": {"type": "fugue/number-math", "version": "1.0.0", "inputs": {}, "mode": "bypass"}}}})"));
+        QCOMPARE(port(node(canvas, "math"), "outputs", "value").value("passFrom").toString(), QString("a"));
+    }
+
     void nodesTheLayoutDoesNotPlaceGoInColumns() {
         CanvasModel canvas(&m_registry);
         canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {

@@ -151,6 +151,16 @@ private slots:
         QVERIFY(gen.inputs.value("height").isEmpty());
     }
 
+    // Number Math declares `bypass_from: a`, so a bypassed one still hands its first number on (the Upscale template's wide and tall).
+    void aBypassedNumberMathPassesItsAOn() {
+        const QJsonObject nodes{{"wide", node("fugue/number-math", {{"a", 640}, {"b", 2}}, "bypass")},
+                                {"gen", node("fugue/generate-image", {{"prompt", "a fox"}, {"width", from("wide.value")}})},
+                                {"save", node("fugue/save-image", {{"image", from("gen.image")}, {"name", "out"}})}};
+        const Compilation compiled = compile(load(workflow(QJsonObject{}, nodes)), m_registry, allowUnset());
+        QVERIFY(compiled.ok());
+        QCOMPARE(compiled->nodes.value("gen").inputs.value("width").literal().toInt(), 640);
+    }
+
     void aDefaultOfFalseStartsTheStageOff() {
         const Document document = load(workflow(appBlock({sw("scale", {"up"}, {{"default", false}})}), pictureStage()));
         const App app = appOfDocument(document);

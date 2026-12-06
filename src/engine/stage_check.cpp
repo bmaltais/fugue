@@ -143,9 +143,15 @@ QList<Problem> problemsOf(const Document &document, const Registry &registry, co
         for (const CompiledLink &link : reference->nodes.value(path).links())
             if (stage.contains(link.from.node)) {
                 direct = true;
+                // A number or boolean output takes only the input of its own name (3.5), so "of that type" would not say why.
+                const auto source = reference->nodes.constFind(link.from.node);
+                const NodeType *sourceType = source == reference->nodes.constEnd() ? nullptr : registry.nodeTypeFor(source->type, source->version.major);
+                const OutputSpec *sourceOutput = sourceType ? sourceType->output(link.from.port) : nullptr;
+                const bool setting = sourceOutput && (sourceOutput->type.type.id == QLatin1String("number") || sourceOutput->type.type.id == QLatin1String("boolean"));
                 problems << Problem{QStringLiteral("starved|%1|%2").arg(path, link.input),
-                                    QStringLiteral("%1: %2 would get nothing on its input \"%3\", because the bypassed %4 has no input of that type to pass on.")
-                                        .arg(head, named(document, registry, path), link.input, named(document, registry, link.from.node)),
+                                    QStringLiteral("%1: %2 would get nothing on its input \"%3\", because the bypassed %4 has no input %5.")
+                                        .arg(head, named(document, registry, path), link.input, named(document, registry, link.from.node),
+                                             setting ? QStringLiteral("to pass on to it") : QStringLiteral("of that type to pass on")),
                                     QStringLiteral("Put a Switch after the stage so that its other side feeds %1 when the switch is off (give the Switch's condition to this input's targets), or list the nodes that make that input too.")
                                         .arg(named(document, registry, path))};
                 break;
