@@ -415,7 +415,9 @@ Item {
                 Accessible.role: Accessible.Button
                 Accessible.name: text
                 MouseArea {
+                    id: chipArea
                     anchors.fill: parent
+                    containmentMask: CardTopMask { item: chipArea; card: view.card }
                     cursorShape: Qt.PointingHandCursor
                     onClicked: zoomChip.modelData.id === "fit" ? view.fit() : view.actualSize()
                 }

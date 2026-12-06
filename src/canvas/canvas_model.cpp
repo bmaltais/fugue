@@ -2189,11 +2189,15 @@ bool CanvasModel::takesPointer(QQuickItem *item, const QPointF &scene) const {
     if (inside && !words) {
         // A plain Item takes mouse buttons only because a pointer handler on it asked (any handler, a HoverHandler too: a card's
         // rows each have one for their hover help), so such an item is judged by its handlers below, never by the buttons (#957).
-        const QMetaObject *base = item->metaObject();
-        while (base && QByteArray(base->className()).contains("_QML_"))
-            base = base->superClass();
-        if (item->acceptedMouseButtons() && base != &QQuickItem::staticMetaObject)
-            return true;
+        if (item->acceptedMouseButtons()) {
+            // Also a Rectangle or an Image (Thumbnail's info chip): the same, they only paint.
+            const QMetaObject *base = item->metaObject();
+            while (base && std::strstr(base->className(), "_QML_"))
+                base = base->superClass();
+            const QByteArrayView name = base ? QByteArrayView(base->className()) : QByteArrayView();
+            if (name != "QQuickItem" && name != "QQuickRectangle" && name != "QQuickImage")
+                return true;
+        }
         for (const QObject *child : item->children())
             if (child->inherits("QQuickPointerHandler") && !child->inherits("QQuickHoverHandler") && child->property("enabled").toBool())
                 return true;

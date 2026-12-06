@@ -312,7 +312,9 @@ Item {
                         color: node.look.label
                         font.pixelSize: 14
                         MouseArea {
+                            id: foldArea
                             anchors.fill: parent
+                            containmentMask: CardTopMask { item: foldArea; card: node }
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 node.canvasModel.select([node.nodeId], "replace")

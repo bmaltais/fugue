@@ -187,25 +187,18 @@ private slots:
             QCOMPARE(app.model.nodeAt(w.x(), w.y()), QStringLiteral("turn"));
             QVERIFY(app.model.cardUnderAt(w.x(), w.y()));
             const QPointF inCanvas = app.canvas->mapFromScene(QPointF(target));
-            // Model seam: the top card has nothing of its own under the point (else the log names what takes it).
-            if (app.model.takesPointer(turn, QPointF(target))) {
-                // Name the item that takes the point: the deepest one under it with a handler.
-                QStringList who;
-                QList<QQuickItem *> todo{turn};
-                while (!todo.isEmpty()) {
-                    QQuickItem *at = todo.takeFirst();
-                    if (at->isVisible() && at->isEnabled() && at->contains(at->mapFromScene(QPointF(target)))
-                        && at->acceptedMouseButtons() != Qt::NoButton)
-                        {
-                        QStringList chain;
-                        for (QQuickItem *up = at; up && up != turn->parentItem(); up = up->parentItem())
-                            chain << QString("%1[%2]%3x%4@%5,%6").arg(up->metaObject()->className(), up->objectName()).arg(up->width()).arg(up->height()).arg(up->x()).arg(up->y());
-                        who << chain.join(" < ");
-                    }
-                    todo << at->childItems();
-                }
-                QFAIL(qPrintable(QString("selected %1: the top card takes the point: %2").arg(selected).arg(who.join(", "))));
+            // Model seam: the top card has nothing of its own under the point (its rows' hover handlers are not controls).
+            QVERIFY2(!app.model.takesPointer(turn, QPointF(target)), qPrintable(QString("selected %1: the top card takes the point").arg(selected)));
+            // And the top card's own control there still takes the press.
+            QQuickItem *own = nullptr;
+            for (QList<QQuickItem *> todo{turn}; !todo.isEmpty();) {
+                QQuickItem *at = todo.takeFirst();
+                if (at->objectName() == "inputWidget" && at->isVisible() && at->width() > 0)
+                    own = at;
+                todo << at->childItems();
             }
+            QVERIFY(own);
+            QVERIFY(app.model.takesPointer(turn, QPointF(own->mapToScene(QPointF(own->width() / 2, own->height() / 2)))));
             QVariant covers;
             QVERIFY(QMetaObject::invokeMethod(app.canvas, "covers", Q_RETURN_ARG(QVariant, covers), Q_ARG(QVariant, inCanvas.x()),
                                               Q_ARG(QVariant, inCanvas.y())));
@@ -229,6 +222,37 @@ private slots:
             QVERIFY2(app.model.nodeRect("turn").y() > before.y() + 10, qPrintable(QString("selected %1: the card did not move").arg(selected)));
             QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
         }
+    }
+
+    // #957: the thumbnail's info chip is a Rectangle with a hover handler only: where another card lies over it, it takes no press.
+    void aCoveredInfoChipTakesNoPress() {
+        QTemporaryDir files;
+        RunApp r(graphOf(write(files.filePath("a.png"), 64, 48)), Look{"catppuccin", 8, "compact"});
+        App &app = r.app;
+        QVERIFY(app.open());
+        app.model.setRunState("load", {{"state", "cached"}, {"thumbnail", QUrl::fromLocalFile(files.filePath("a.png")).toString()},
+                                       {"thumbnailAspect", 4.0 / 3}, {"thumbnailInfo", "64 x 48"}});
+        QQuickItem *load = r.byName("node-load");
+        QQuickItem *chip = nullptr;
+        QTRY_VERIFY((chip = load->findChild<QQuickItem *>("infoChip")) && chip->isVisible() && chip->width() > 0);
+        QQuickItem *turn = r.byName("node-turn");
+        QQuickItem *dot = item(turn, "inputDot-image");
+        QVERIFY(turn && dot);
+        const QPoint target = chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2)).toPoint();
+        QVERIFY(!app.model.takesPointer(load, QPointF(target))); // alone, the chip is a hover target only: no control of its own
+        const QPoint rowAt = dot->mapToScene(QPointF(dot->width() / 2, dot->height() / 2)).toPoint();
+        const QPoint middle = turn->mapToScene(QPointF(turn->width() / 2, 0)).toPoint();
+        app.model.beginMove("turn");
+        app.model.moveBy((target.x() - middle.x()) / app.zoom(), (target.y() - rowAt.y()) / app.zoom());
+        app.model.endMove();
+        QTest::qWait(50);
+        const QPointF w = QPointF(target - app.screen(0, 0)) / app.zoom();
+        QCOMPARE(app.model.nodeAt(w.x(), w.y()), QStringLiteral("turn"));
+        QVERIFY(!app.model.takesPointer(turn, QPointF(target)));
+        const QPointF inCanvas = app.canvas->mapFromScene(QPointF(target));
+        QVariant covers;
+        QVERIFY(QMetaObject::invokeMethod(app.canvas, "covers", Q_RETURN_ARG(QVariant, covers), Q_ARG(QVariant, inCanvas.x()), Q_ARG(QVariant, inCanvas.y())));
+        QVERIFY(covers.toBool());
     }
 
     // The pictures of the change (FUGUE_SHOT_DIR=<dir> FUGUE_SHOT_THEME=catppuccin FUGUE_SHOT_TAG=dark; the light ones catppuccin-latte):
