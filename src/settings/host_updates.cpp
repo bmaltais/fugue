@@ -19,7 +19,8 @@ namespace {
 // that answers would be the old program the session still runs.
 void verifyUpdated(const ProviderInstance &candidate, std::function<void(const Result<Description> &)> done) {
     if (candidate.type == QLatin1String("ssh")) {
-        SshSession::forHost(sshHostOf(candidate))->restart();
+        // A job that fails because of it says so (SshSession::restartNote), not "the session ended".
+        SshSession::forHost(sshHostOf(candidate))->restart(QCoreApplication::translate("fugue::HostUpdates", "the helper on %1 was just updated and restarted: run it again.").arg(candidate.name));
         checkSshHost(candidate, [done = std::move(done)](const SshCheck &check) {
             done(check.ok && check.described ? Result<Description>(*check.described)
                                              : Result<Description>(makeError(QStringLiteral("provider_unreachable"), check.text, check.hint)));
@@ -58,6 +59,8 @@ HostUpdates::HostUpdates(Seams seams, QObject *parent) : QObject(parent), m_seam
         m_seams.busy = [] { return true; };
     if (!m_seams.pins)
         m_seams.pins = thisFugueEnginePins();
+    // A host that said another build (a run, a Test, a probe) is looked at again at once, not only when the queue or Settings change.
+    connect(pairedHelperNotifier(), SIGNAL(changed()), this, SLOT(refresh()), Qt::QueuedConnection);
     if (!m_seams.source) {
         const EnginePins pins = *m_seams.pins;
         m_seams.source = [pins](const std::function<bool()> &cancelled) { return fetchHelperUpdateSource(thisFugueReleaseTag(), pins, releasePublicKeyPem(), cancelled); };
@@ -126,7 +129,7 @@ void HostUpdates::refresh() {
     m_hosts = hosts;
     emit changed();
     for (const auto &[instance, managed] : std::as_const(automatic))
-        start(instance, managed);
+        start(instance, managed, false, true);
 }
 
 void HostUpdates::update(const QString &name) {
@@ -147,13 +150,26 @@ void HostUpdates::install(const QString &name) {
                 return start(instance, *target, true);
 }
 
-void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &managed, bool install) {
+bool HostUpdates::installAutomatically(const QString &name) {
+    if (m_installTried.contains(name) || m_running.contains(name) || !m_seams.instances)
+        return false;
+    for (const ProviderInstance &instance : m_seams.instances())
+        if (instance.name == name && instance.enabled)
+            if (const std::optional<ManagedHost> target = installTarget(instance)) {
+                m_installTried.insert(name);
+                start(instance, *target, true, true);
+                return true;
+            }
+    return false;
+}
+
+void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &managed, bool install, bool automatic) {
     const QString name = instance.name;
     m_running.insert(name);
     if (install && !m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
         setHost(name, {{"offered", false}, {"reason", QString()}}); // an entry with no managed mark has no offer, but the row reads the key
-    setHost(name, {{"state", "running"}, {"text", tr("Checking the signed helper build…")}, {"hint", QString()}});
-    QThread *thread = QThread::create([this, instance, managed, name, install, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
+    setHost(name, {{"state", "running"}, {"automatic", automatic}, {"text", automatic ? (install ? tr("No helper on %1: installing this Fugue's, on its own. Checking the signed helper build…") : tr("%1's helper is older than this Fugue: updating it on its own. Checking the signed helper build…")).arg(name) : tr("Checking the signed helper build…")}, {"hint", QString()}});
+    QThread *thread = QThread::create([this, instance, managed, name, install, automatic, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
         const std::function<bool()> cancelled = [stopping] { return stopping->load(); };
         const auto say = [this, name](const QString &text) {
             QMetaObject::invokeMethod(this, [this, name, text] { setHost(name, {{"text", text}}); }, Qt::QueuedConnection);
@@ -187,10 +203,13 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             outcome = updateManagedHelper(instance, install ? helperInstallOptions(instance, managed, source.value()) : helperUpdateOptions(instance, managed, source.value()), *shell,
                                           seams.providersPath, callbacks, install ? UpdateMode::Install : UpdateMode::Upgrade);
         }
-        QMetaObject::invokeMethod(this, [this, name, outcome, install] {
+        QMetaObject::invokeMethod(this, [this, name, outcome, install, automatic] {
             m_running.remove(name);
             if (outcome.ok) {
-                setHost(name, {{"state", "done"}, {"text", (install ? tr("Installed: %1 runs this Fugue's helper.") : tr("Updated: %1 runs this Fugue's helper.")).arg(name)}, {"hint", QString()}});
+                const QString done = (install ? tr("Installed: %1 runs this Fugue's helper.") : tr("Updated: %1 runs this Fugue's helper.")).arg(name);
+                setHost(name, {{"state", "done"}, {"text", automatic ? done + QLatin1Char(' ') + tr("Fugue did it on its own.") : done}, {"hint", QString()}});
+                if (automatic)
+                    emit automaticNotice(install ? tr("Installed Fugue's helper on %1.").arg(name) : tr("Updated %1's helper to this Fugue's build; its session was restarted.").arg(name));
             } else {
                 Error first;
                 for (const Error &error : outcome.errors)
@@ -202,6 +221,8 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
                 if (outcome.rolledBack)
                     text += QLatin1Char(' ') + (install ? tr("What was installed was removed again.") : tr("The previous helper was put back."));
                 setHost(name, {{"state", "error"}, {"text", text}, {"hint", first.hint}});
+                if (automatic)
+                    emit automaticNotice((install ? tr("Could not install the helper on %1: %2") : tr("Could not update the helper on %1: %2")).arg(name, text));
             }
             emit finished(name, outcome.ok);
         }, Qt::QueuedConnection);

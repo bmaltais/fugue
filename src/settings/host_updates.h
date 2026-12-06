@@ -54,15 +54,20 @@ public:
     ~HostUpdates() override;
 
     QVariantMap hosts() const { return m_hosts; }
-    // Reads the entries and what each host last said again; starts the automatic updates when update_hosts is on.
-    Q_INVOKABLE void refresh();
     // Updates the host of this entry now (the person's click). Nothing for an entry that is not managed or already updating.
     Q_INVOKABLE void update(const QString &name);
     // Installs the helper on the ssh host of this entry now (Settings' "Install helper", when a Test said there is none): the same run as
     // update(), in pairing's install mode (engine/helper_update.h UpdateMode::Install), with the host's own model folders. Nothing for an
     // entry that is not an ssh host, or already running. On success the entry is managed, so updates are offered for it from then on.
     Q_INVOKABLE void install(const QString &name);
+    // The first Test of a host found no helper: installs it on its own, once per host in a process (a failure shows its error and the
+    // chip stays for a retry; it is not tried again). Returns whether an install was started.
+    bool installAutomatically(const QString &name);
     bool running() const;
+public slots:
+    // Reads the entries and what each host last said again; starts the automatic updates when update_hosts is on.
+    void refresh();
+public:
     // How to tell that a run is going or waiting (the window's run queue); refresh() follows.
     void setBusy(std::function<bool()> busy);
 
@@ -70,14 +75,18 @@ signals:
     void changed();
     // An update ended; `ok` when the host now runs the new helper (the provider entry may have changed: reload it).
     void finished(const QString &name, bool ok);
+    // An update or install that Fugue started on its own (update_hosts, or the first Test of a host with no helper) ended: one line for
+    // the window's notice ("Updated gx10's helper to this Fugue's build." or why it did not).
+    void automaticNotice(const QString &line);
 
 private:
     void setHost(const QString &name, const QVariantMap &fields);
-    void start(const ProviderInstance &instance, const ManagedHost &managed, bool install = false);
+    void start(const ProviderInstance &instance, const ManagedHost &managed, bool install = false, bool automatic = false);
 
     Seams m_seams;
     QVariantMap m_hosts;
     QSet<QString> m_autoTried; // name + the build it reported, for the automatic updates
+    QSet<QString> m_installTried; // hosts whose helper was installed on its own once in this process
     QSet<QString> m_running;
     std::shared_ptr<std::atomic<bool>> m_stopping;
     QList<QThread *> m_threads;

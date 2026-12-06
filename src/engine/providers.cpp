@@ -18,6 +18,7 @@
 
 #include <algorithm>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -498,6 +499,26 @@ QMutex &memoLock() {
 
 } // namespace
 
+namespace {
+
+class PairedNotifier : public QObject {
+    Q_OBJECT
+signals:
+    void changed();
+};
+
+} // namespace
+
+QObject *pairedHelperNotifier() {
+    static PairedNotifier *notifier = [] {
+        auto *made = new PairedNotifier; // lives for the process
+        if (QCoreApplication::instance())
+            made->moveToThread(QCoreApplication::instance()->thread());
+        return made;
+    }();
+    return notifier;
+}
+
 void rememberPairedHelper(const ProviderInstance &instance, const Description &description) {
     if (!isPairedHelper(instance) || description.engine.isEmpty())
         return;
@@ -540,6 +561,9 @@ void rememberPairedHelper(const ProviderInstance &instance, const Description &d
         out.write(QJsonDocument(all).toJson(QJsonDocument::Compact));
         out.commit();
     }
+    lock.unlock();
+    if (before.value("build") != entry.value("build") || before.value("address") != entry.value("address"))
+        QMetaObject::invokeMethod(pairedHelperNotifier(), "changed", Qt::QueuedConnection); // Settings checks whether the host is to be updated
 }
 
 std::optional<Description> rememberedPairedHelper(const ProviderInstance &instance) {
@@ -719,3 +743,5 @@ Result<Selection> selectProvider(const QList<Candidate> &all, const Requirement 
 }
 
 } // namespace fugue
+
+#include "providers.moc"

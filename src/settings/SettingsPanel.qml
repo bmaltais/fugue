@@ -428,7 +428,7 @@ FocusScope {
                         key: "update_hosts"
                         origin: panel.model.origins["update_hosts"] ?? ""
                         onUseDefaultRequested: panel.apply(panel.model.useDefault("update_hosts"))
-                        note: qsTr("A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed.")
+                        note: qsTr("A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed. A new ssh host with no helper gets one when you first Test it.")
                         head: SettingsParts.Toggle {
                             objectName: "updateHosts"
                             text: qsTr("Update my hosts")

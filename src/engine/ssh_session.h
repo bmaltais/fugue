@@ -142,7 +142,10 @@ public:
     // Ends the generation that is up, as the idle stop ends it (its jobs fail as the session's end); the next acquire starts a new
     // one. After a host update (engine/helper_update.h): the helper that answers is then the new program, not the one still running.
     // Any thread.
-    void restart();
+    void restart(const QString &note = {});
+    // The note of the last restart() that gave one ("gx10 was just updated ..."), until a session is up again; empty otherwise. A job that
+    // fails because its session ended says this instead of the generic line. Any thread.
+    QString restartNote() const;
     // The tunnel of the generation that is up now. Any thread.
     std::optional<SshTunnel> current() const;
     bool isCurrent(quint64 generation) const;
@@ -202,6 +205,7 @@ private:
     std::optional<SshTunnel> m_current; // guarded by m_lock
     SshProblem m_problem;               // guarded by m_lock
     QString m_notice;                   // guarded by m_lock
+    QString m_restartNote;              // guarded by m_lock
 };
 
 } // namespace fugue

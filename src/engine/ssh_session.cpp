@@ -587,7 +587,11 @@ void SshSession::touch() {
     }, Qt::QueuedConnection);
 }
 
-void SshSession::restart() {
+void SshSession::restart(const QString &note) {
+    if (!note.isEmpty()) {
+        QMutexLocker locker(&m_lock);
+        m_restartNote = note;
+    }
     QMetaObject::invokeMethod(this, [this] { stop(); }, Qt::QueuedConnection);
 }
 
@@ -604,6 +608,11 @@ bool SshSession::isCurrent(quint64 generation) const {
 SshProblem SshSession::lastProblem() const {
     QMutexLocker locker(&m_lock);
     return m_problem;
+}
+
+QString SshSession::restartNote() const {
+    QMutexLocker locker(&m_lock);
+    return m_restartNote;
 }
 
 QString SshSession::notice() const {
@@ -796,6 +805,7 @@ void SshSession::becameUp() {
         QMutexLocker locker(&m_lock);
         m_current = m_tunnel;
         m_problem = {};
+        m_restartNote.clear();
     }
     armIdle();
     settle({});

@@ -64,10 +64,10 @@
 // | fetch_templates  | true or false: fetch new templates from   | true                     |
 // |                  | fugue-workflows on its own (11.10, #699); |                          |
 // |                  | off: bundled and your own only            |                          |
-// | update_hosts     | true or false: update the helper of a host| false                    |
-// |                  | `fugue pair` set up when it is another    |                          |
-// |                  | engine build (8.7); off: Settings offers  |                          |
-// |                  | Update <host>                             |                          |
+// | update_hosts     | true or false: update the helper of a host| true                     |
+// |                  | `fugue pair` or Install helper set up when|                          |
+// |                  | it is another engine build (8.7); off:    |                          |
+// |                  | Settings offers Update <host>             |                          |
 // | run_on          | "auto", "local" or a provider instance's| "auto"                   |
 // |                  | name: where AI nodes run on this computer |                          |
 // |                  | for a workflow left on Automatic (8.3,    |                          |
@@ -116,7 +116,7 @@ struct Settings {
     double lookSpacing = 0.5; // the kit's gaps and padding, 0 to 1; 0.5 as designed
     bool hoverMagnifier = false; // the hover magnifier (#74), off unless set (#123)
     bool fetchTemplates = true;  // fetch new templates from fugue-workflows on its own (#699)
-    bool updateHosts = false;    // update a managed host's helper on its own when its build differs (8.7)
+    bool updateHosts = true;     // update a managed host's helper on its own when its build differs (8.7)
     QString runOn = QStringLiteral("auto"); // "Run AI nodes on" of this computer: "auto", "local" or a provider instance's name (#941)
     QString photocraftCompanion; // the PhotoCraft companion's command line as written; empty: fugue-photocraft on PATH (#847)
     QString startWith = QStringLiteral("graph"); // what a start with nothing open shows: the graph alone, or the Apps or Templates window over it

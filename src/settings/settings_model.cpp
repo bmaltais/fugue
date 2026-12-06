@@ -785,6 +785,9 @@ void SettingsModel::testProvider(const QString &name) {
                                                  {"noModelFolders", check.noModelFolders},
                                                  {"command", check.helperMissing ? QStringLiteral("fugue pair --ssh ") + destination : QString()}});
         emit self->providerTestsChanged();
+        // A host with no helper: install it on its own, once per host in a process; the chip below is the retry (spec 8.7).
+        if (check.helperMissing)
+            self->m_hostUpdates.installAutomatically(name);
     }, true);
 }
 

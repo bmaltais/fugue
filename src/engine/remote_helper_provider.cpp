@@ -252,7 +252,8 @@ Error RemoteHelperProvider::unreachable(const QString &why) const {
         // What ssh said that explains it (a forward refused, a host key) is more use than "connection closed".
         const SshProblem problem = m_options.ssh->lastProblem();
         const bool current = m_tunnel.valid() && m_options.ssh->isCurrent(m_tunnel.generation);
-        const QString reason = current ? why : QStringLiteral("the ssh session ended (it starts again on the next job).");
+        const QString note = current ? QString() : m_options.ssh->restartNote(); // an update of the helper ended it on purpose
+        const QString reason = current ? why : !note.isEmpty() ? note : QStringLiteral("the ssh session ended (it starts again on the next job).");
         return makeError(QStringLiteral("provider_unreachable"),
                          QStringLiteral("%1 (%2): %3%4").arg(m_instance.name, m_instance.address, reason,
                                                               problem.known ? QStringLiteral(" ") + problem.message + (problem.line.isEmpty() ? QString() : QStringLiteral(" ssh said: ") + problem.line) : QString()),

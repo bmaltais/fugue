@@ -8,6 +8,7 @@
 
 #include "pairing_fakes.h"
 #include "engine/providers_file.h"
+#include "engine/ssh_session.h"
 #include "settings/host_updates.h"
 
 using namespace fugue;
@@ -225,6 +226,111 @@ private slots:
         QCOMPARE(finished.last().value(1).toBool(), false);
         QVERIFY2(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString().contains(QStringLiteral("already installed")),
                  qPrintable(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString()));
+    }
+
+    // The first Test of an ssh host with no helper installs it on its own: once per host in a process, a failure is shown (and not tried
+    // again: the chip is the retry), a success says so in one line for the window, and a host that is not ssh is left alone.
+    void installAutomaticallyOnceAFailureIsNotRetriedASuccessIsNoticed() {
+        const QString home = m_dir.path() + QStringLiteral("/lab");
+        const QString providers = m_dir.path() + QStringLiteral("/providers-lab.json");
+        QDir().mkpath(home + QStringLiteral("/models"));
+        ProviderInstance row;
+        row.name = QStringLiteral("lab");
+        row.type = QStringLiteral("ssh");
+        row.address = QStringLiteral("ssh://lab");
+        row.settings = QJsonObject{{"models", home + QStringLiteral("/models")}};
+        ProviderInstance local;
+        local.name = QStringLiteral("box");
+        local.type = QStringLiteral("fugue-helper");
+        local.address = QStringLiteral("http://100.64.0.20:8765");
+        QVERIFY(saveProviderInstances(providers, {row, local}).isEmpty());
+        HostUpdates::Seams seams;
+        seams.instances = [providers] {
+            const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providers);
+            return loaded ? loaded.value() : QList<ProviderInstance>();
+        };
+        seams.pins = kPins;
+        bool signedRelease = false;
+        int sources = 0;
+        seams.source = [this, &signedRelease, &sources](const std::function<bool()> &cancelled) {
+            ++sources;
+            if (!signedRelease)
+                return Result<SignedRelease>(makeError(QStringLiteral("download_failed"), QStringLiteral("no signed release")));
+            return fetchHelperMain(kPins, true, m_signer->publicPem(), cancelled, m_github->base(QStringLiteral("helper-main")));
+        };
+        seams.shell = [&](const ManagedHost &, const std::function<bool()> &) -> std::unique_ptr<RemoteShell> { return std::make_unique<ScratchShell>(home, m_bin); };
+        seams.verify = [](const ProviderInstance &, std::function<void(const Result<Description> &)> done) {
+            QTimer::singleShot(0, [done] {
+                Description said;
+                said.engineFork = kPins.fork;
+                said.engineGgml = kPins.ggml;
+                done(said);
+            });
+        };
+        seams.providersPath = providers;
+        HostUpdates updates(seams);
+        QSignalSpy finished(&updates, &HostUpdates::finished);
+        QSignalSpy notices(&updates, &HostUpdates::automaticNotice);
+        QVERIFY(!updates.installAutomatically(QStringLiteral("box"))); // not an ssh host
+        QVERIFY(updates.installAutomatically(QStringLiteral("lab")));
+        QVERIFY(updates.hosts().value(QStringLiteral("lab")).toMap().value("text").toString().contains(QStringLiteral("on its own")));
+        QVERIFY(finished.wait(30000));
+        QCOMPARE(finished.last().value(1).toBool(), false);
+        QCOMPARE(updates.hosts().value(QStringLiteral("lab")).toMap().value("state").toString(), QStringLiteral("error"));
+        QCOMPARE(notices.count(), 1);
+        QVERIFY(notices.first().first().toString().contains(QStringLiteral("no signed release")));
+        // Not tried in a loop, though the Test finds no helper again; the chip's click (install) is the retry.
+        QVERIFY(!updates.installAutomatically(QStringLiteral("lab")));
+        QCOMPARE(sources, 1);
+        signedRelease = true;
+        updates.install(QStringLiteral("lab"));
+        QVERIFY(finished.wait(30000));
+        QVERIFY2(finished.last().value(1).toBool(), qPrintable(updates.hosts().value(QStringLiteral("lab")).toMap().value("text").toString()));
+        QCOMPARE(notices.count(), 1); // a click is not an automatic run: no notice
+    }
+
+    // Another build heard from a host (a run, a Test) starts the update at once, no Settings poll needed; the automatic run says so in
+    // its notice, and a job that fails after the session was restarted for it says why.
+    void aHostThatSaidAnotherBuildIsUpdatedAtOnceAndTheRestartSaysWhy() {
+        const QString fork = QString(40, QLatin1Char('2'));
+        ProviderInstance gx10;
+        for (const ProviderInstance &each : entries())
+            if (each.name == QLatin1String("gx10"))
+                gx10 = each;
+        QVERIFY(managedHost(gx10).has_value());
+        gx10.address = QStringLiteral("http://100.64.0.30:8765"); // a paired helper (the scratch one's address is a loopback)
+        HostUpdates::Seams seams;
+        seams.instances = [gx10] { return QList<ProviderInstance>{gx10}; };
+        seams.automatic = [] { return true; };
+        seams.busy = [] { return false; };
+        seams.pins = kPins;
+        int sources = 0;
+        seams.source = [&sources](const std::function<bool()> &) {
+            ++sources;
+            return Result<SignedRelease>(makeError(QStringLiteral("download_failed"), QStringLiteral("nothing here")));
+        };
+        HostUpdates updates(seams);
+        QSignalSpy notices(&updates, &HostUpdates::automaticNotice);
+        updates.refresh();
+        QCOMPARE(sources, 0); // nothing remembered: not known
+        Description said;
+        said.engine = QStringLiteral("engine-old");
+        said.engineFork = fork;
+        said.engineGgml = kPins.ggml;
+        rememberPairedHelper(gx10, said);
+        QTRY_COMPARE_WITH_TIMEOUT(sources, 1, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(notices.count(), 1, 10000);
+        QVERIFY(notices.first().first().toString().contains(QStringLiteral("Could not update")));
+
+        const auto session = SshSession::forHost([] {
+            SshHost host;
+            host.name = QStringLiteral("gx10");
+            host.destination = QStringLiteral("gx10");
+            return host;
+        }());
+        QVERIFY(session->restartNote().isEmpty());
+        session->restart(QStringLiteral("it was just updated"));
+        QCOMPARE(session->restartNote(), QStringLiteral("it was just updated"));
     }
 
     // Without a way to tell the window's runs (before the run queue is read), nothing starts on its own.

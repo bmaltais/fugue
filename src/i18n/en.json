@@ -7,7 +7,6 @@
   "Use %1 for AI nodes": "Use %1 for AI nodes",
   "Run the AI nodes of every workflow left on Automatic here": "Run the AI nodes of every workflow left on Automatic here",
   "AI nodes": "AI nodes",
-
   "%1 model files": "%1 model files",
   ", limit %1": ", limit %1",
   ". No models in %1": ". No models in %1",
@@ -3004,7 +3003,7 @@
   "What to do": "What to do",
   "gx10 or user@host": "gx10 or user@host",
   "no GPU reported": "no GPU reported",
-  "A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed.": "A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed.",
+  "A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed. A new ssh host with no helper gets one when you first Test it.": "A host you set up with `fugue pair` whose helper is another build than this Fugue's is updated on its own, from the signed prebuilt helper; a helper that does not answer is put back. Off: Settings > Providers offers Update on its row. Hosts you set up by hand are never changed. A new ssh host with no helper gets one when you first Test it.",
   "Checking the signed helper build…": "Checking the signed helper build…",
   "Fugue was closed before the new helper answered.": "Fugue was closed before the new helper answered.",
   "Helper": "Helper",
@@ -3740,5 +3739,13 @@
   "Straighten": "Straighten",
   "Drag along the horizon to level it": "Drag along the horizon to level it",
   "Yaw": "Yaw",
-  "Pitch": "Pitch"
+  "Pitch": "Pitch",
+  "No helper on %1: installing this Fugue's, on its own. Checking the signed helper build…": "No helper on %1: installing this Fugue's, on its own. Checking the signed helper build…",
+  "%1's helper is older than this Fugue: updating it on its own. Checking the signed helper build…": "%1's helper is older than this Fugue: updating it on its own. Checking the signed helper build…",
+  "Fugue did it on its own.": "Fugue did it on its own.",
+  "Installed Fugue's helper on %1.": "Installed Fugue's helper on %1.",
+  "Updated %1's helper to this Fugue's build; its session was restarted.": "Updated %1's helper to this Fugue's build; its session was restarted.",
+  "Could not install the helper on %1: %2": "Could not install the helper on %1: %2",
+  "Could not update the helper on %1: %2": "Could not update the helper on %1: %2",
+  "the helper on %1 was just updated and restarted: run it again.": "the helper on %1 was just updated and restarted: run it again."
 }
