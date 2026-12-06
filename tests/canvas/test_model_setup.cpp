@@ -213,13 +213,18 @@ private slots:
             file.write(json);
         };
         writeProviders("{\"providers\": [{\"name\": \"gx10\", \"type\": \"ssh\", \"address\": \"ssh://gx10\", \"enabled\": false}]}");
+        qputenv("FUGUE_LOCAL_GPU", "0"); // no GPU here
         QVERIFY(setup.shouldOffer()); // a disabled host does not count
         writeProviders("{\"providers\": [{\"name\": \"gx10\", \"type\": \"ssh\", \"address\": \"ssh://gx10\"}]}");
         QVERIFY(!setup.shouldOffer());
         QVERIFY(!setup.maybeOffer());
+        qputenv("FUGUE_LOCAL_GPU", "1"); // a GPU here: its local folder search is still wanted
+        QVERIFY(setup.shouldOffer());
+        qputenv("FUGUE_LOCAL_GPU", "0");
         setup.show(false);
         QVERIFY(setup.isOpen()); // asked for, it opens
         setup.skip();
+        qputenv("FUGUE_LOCAL_GPU", "1");
         QFile::remove(providers);
     }
     void itNeverOpensByItselfInAProject() {

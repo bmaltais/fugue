@@ -143,8 +143,9 @@ bool ModelSetup::shouldOffer() const {
         return false;
     if (!currentSettings().modelPaths.isEmpty())
         return false;
-    // A computer whose engine is a host (ssh, RunPod) has no local models by design: the host has them (Settings > Providers).
-    if (hasHostInstance())
+    // A computer with no GPU whose engine is a host (ssh, RunPod) has no local models by design: the host has them (Settings > Providers).
+    // With a GPU here the local folder search is still wanted.
+    if (hasHostInstance() && !localHasUsableGpu())
         return false;
     const QString own = finderResolve(dataDir() + QStringLiteral("/models"), env()); // empty: it leads into a network mount: not looked at
     return own.isEmpty() || !hasModelFile(own);

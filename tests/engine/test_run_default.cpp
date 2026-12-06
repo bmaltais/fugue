@@ -130,6 +130,35 @@ private slots:
         QCOMPARE(computerRunOn("pod", {ssh, pod}, false).target, QString("pod"));
         QCOMPARE(computerRunOn("gone", {ssh}, false).missing, QString("gone"));
     }
+    void anIntegratedGpuIsNotAGpuForAiNodesButABigUnifiedOneIs() {
+        GpuDevice device;
+        device.kind = GpuDevice::Kind::Discrete;
+        device.heapMb = 8 * 1024;
+        QVERIFY(gpuCountsAsUsable(device));
+        device.kind = GpuDevice::Kind::Unified;
+        device.heapMb = 2 * 1024; // a laptop's iGPU
+        QVERIFY(!gpuCountsAsUsable(device));
+        device.heapMb = 96 * 1024; // Strix Halo, GB10
+        QVERIFY(gpuCountsAsUsable(device));
+        device.kind = GpuDevice::Kind::Cpu;
+        QVERIFY(!gpuCountsAsUsable(device));
+    }
+    void theLocalGpuSettingReadsTheUsualWords() {
+        for (const char *no : {"0", "false", "No", "OFF", " off "})
+            QCOMPARE(parseLocalGpuSetting(no), std::optional<bool>(false));
+        for (const char *yes : {"1", "TRUE", "yes", "On"})
+            QCOMPARE(parseLocalGpuSetting(yes), std::optional<bool>(true));
+        QVERIFY(!parseLocalGpuSetting("").has_value());
+        QVERIFY(!parseLocalGpuSetting("maybe").has_value());
+    }
+    void readingOnlyTheMissingNameNeverAsksTheGpu() {
+        struct Restore {
+            ~Restore() { qputenv("FUGUE_LOCAL_GPU", "1"); }
+        } restore;
+        qputenv("FUGUE_LOCAL_GPU", "garbage"); // not a word: the probe would run for real if asked; `true` skips it
+        QCOMPARE(computerRunOn("gone", {}, true).missing, QString("gone"));
+        QCOMPARE(computerRunOn("auto", {}, true).target, QString());
+    }
     void theWholeChainFollowsTheLoneHostWhenThisComputerHasNoGpu() {
         struct Restore {
             ~Restore() { qputenv("FUGUE_LOCAL_GPU", "1"); }

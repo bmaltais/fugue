@@ -18,6 +18,7 @@
 #include "engine/error.h"
 #include "engine/host_models.h"
 #include "engine/model_library.h"
+#include "engine/gpu_memory.h"
 #include "engine/providers.h"
 #include "engine/scheduler.h"
 #include "../../helper/src/stage_reads.h"
@@ -100,14 +101,18 @@ QList<ProviderInstance> configuredInstancesQuick(bool *unreadable = nullptr);
 // there is no host or more than one (then Automatic stays as it was and the person chooses).
 QString soleHostForNoGpu(const QList<ProviderInstance> &instances, bool localHasGpu);
 // Whether this computer has a GPU Fugue can use: NVIDIA, or a Vulkan device that is not a CPU. Found once and kept (it may take seconds on
-// first use). FUGUE_LOCAL_GPU=0 or 1 says it without asking (tests).
+// first use). FUGUE_LOCAL_GPU (0/1, false/true, no/yes, off/on) says it without asking (tests).
 bool localHasUsableGpu();
+// Whether a Vulkan device is a GPU for AI nodes: a discrete card, or unified memory with a heap of 16 GB or more (not an integrated or virtual one).
+bool gpuCountsAsUsable(const GpuDevice &device);
+// FUGUE_LOCAL_GPU's text: 0/false/no/off is none, 1/true/yes/on is present (any case); anything else: unset.
+std::optional<bool> parseLocalGpuSetting(const QByteArray &text);
 
 // This computer's "Run AI nodes on" (settings.json's run_on, #941; ComputerRunOn, compiler.h) as it can be used now. "auto" (the default)
 // is soleHostForNoGpu(instances, localHasGpu) on a computer with no GPU; a choice the person made ("local" or a name) is never replaced.
 ComputerRunOn computerRunOn(const QString &setting, const QList<ProviderInstance> &instances, std::optional<bool> localHasGpu = std::nullopt);
 // Over settings.json and providers.json as they are now. A providers.json that cannot be read calls nothing missing: the run says why.
-ComputerRunOn computerRunOn();
+ComputerRunOn computerRunOn(std::optional<bool> localHasGpu = std::nullopt);
 
 // The Run on that applies, the one place the order is decided: `asked` (`--on`), else the workflow's graph.run_on, else this computer's
 // setting, else Automatic. "auto" at either of the first two is Automatic itself, not "ask the next". Empty: Automatic. What is saved and

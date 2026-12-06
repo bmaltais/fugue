@@ -668,15 +668,29 @@ QString soleHostForNoGpu(const QList<ProviderInstance> &instances, bool localHas
     return found;
 }
 
+bool gpuCountsAsUsable(const GpuDevice &device) {
+    // An integrated or virtual GPU (a laptop's) is too small for AI nodes; a unified-memory machine with a big heap (Strix Halo, GB10) is not.
+    return device.kind == GpuDevice::Kind::Discrete || (device.kind == GpuDevice::Kind::Unified && device.heapMb >= 16 * 1024);
+}
+
+std::optional<bool> parseLocalGpuSetting(const QByteArray &text) {
+    const QByteArray said = text.trimmed().toLower();
+    if (said == "0" || said == "false" || said == "no" || said == "off")
+        return false;
+    if (said == "1" || said == "true" || said == "yes" || said == "on")
+        return true;
+    return std::nullopt;
+}
+
 bool localHasUsableGpu() {
-    const QByteArray said = qgetenv("FUGUE_LOCAL_GPU");
-    if (!said.isEmpty())
-        return said != "0";
+    if (const std::optional<bool> said = parseLocalGpuSetting(qgetenv("FUGUE_LOCAL_GPU")))
+        return *said;
+    // Asked on first need (a lone host and Automatic), never at start-up, and kept.
     static const bool has = [] {
         if (hasNvidiaGpu())
             return true;
         const std::optional<GpuDevice> device = GpuMemoryProbe().device();
-        return device && device->kind != GpuDevice::Kind::Cpu;
+        return device && gpuCountsAsUsable(*device);
     }();
     return has;
 }
@@ -715,7 +729,7 @@ QList<ProviderInstance> configuredInstancesQuick(bool *unreadable) {
     return instances;
 }
 
-ComputerRunOn computerRunOn() {
+ComputerRunOn computerRunOn(std::optional<bool> localHasGpu) {
     const QString setting = currentSettings().runOn;
     if (setting == QLatin1String("local"))
         return {setting, {}};
@@ -724,7 +738,7 @@ ComputerRunOn computerRunOn() {
     // Cannot be read now: the run says why. A name is not told missing, and nothing is preferred.
     if (unreadable)
         return setting.isEmpty() || setting == QLatin1String("auto") ? ComputerRunOn{} : ComputerRunOn{setting, {}};
-    return computerRunOn(setting, instances);
+    return computerRunOn(setting, instances, localHasGpu);
 }
 
 QString effectiveRunOn(const QString &asked, const QString &workflow) {
