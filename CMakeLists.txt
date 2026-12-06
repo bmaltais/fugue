@@ -98,6 +98,9 @@ foreach(catalog ${fugue_catalogs})
   list(APPEND fugue_catalog_files src/catalog/${catalog})
 endforeach()
 qt_add_resources(fugue_engine fugue_catalogs PREFIX /fugue/catalog FILES ${fugue_catalog_files})
+# The pod-side watchdog the RunPod bootstrap sends (runpod-ssh design 4): :/fugue/pod/runpod_pod_watch.sh.
+set_source_files_properties(src/engine/runpod_pod_watch.sh PROPERTIES QT_RESOURCE_ALIAS runpod_pod_watch.sh)
+qt_add_resources(fugue_engine fugue_pod_watch PREFIX /fugue/pod FILES src/engine/runpod_pod_watch.sh)
 # The prompt templates (spec 14.2, #140) are compiled in the same way: src/prompts/*.json under :/fugue/prompts.
 file(GLOB fugue_prompt_files CONFIGURE_DEPENDS RELATIVE ${CMAKE_SOURCE_DIR}/src/prompts src/prompts/*.json)
 set(fugue_prompt_sources)
@@ -600,6 +603,7 @@ add_test(NAME packaging_pins COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pins.sh ${CM
 add_test(NAME release_sums COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_sums.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME appimage_pointer COMMAND bash ${CMAKE_SOURCE_DIR}/tests/appimage_pointer.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME sign_sums COMMAND bash ${CMAKE_SOURCE_DIR}/tests/sign_sums.sh ${CMAKE_SOURCE_DIR})
+add_test(NAME pod_watch COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pod_watch.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME install_helper COMMAND bash ${CMAKE_SOURCE_DIR}/tests/install_helper.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME package_helper_lock COMMAND bash ${CMAKE_SOURCE_DIR}/tests/package_helper_lock.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME apprun COMMAND bash ${CMAKE_SOURCE_DIR}/packaging/appimage/test-apprun.sh)
