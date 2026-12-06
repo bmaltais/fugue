@@ -1,13 +1,19 @@
 {
   "manifest": 1,
   "id": "fugue/rotate",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Rotate",
-  "description": "Turn an image clockwise by a quarter turn, 180 degrees or three quarters.",
+  "description": "Turn an image clockwise by a quarter turn, 180 degrees or three quarters, then straighten it by any angle. Draw a line along the horizon on the picture to level it. The result is cut to the largest rectangle with no empty corner, or kept whole with transparent corners.",
   "category": "Image/Transform",
+  "picture": "result",
   "keywords": [
     "turn",
-    "orientation"
+    "orientation",
+    "straighten",
+    "level",
+    "tilt",
+    "horizon",
+    "angle"
   ],
   "runtime": {
     "kind": "builtin"
@@ -29,6 +35,27 @@
         "180 degrees",
         "270 degrees"
       ]
+    },
+    {
+      "name": "angle",
+      "type": "number",
+      "label": "Straighten",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 0.1,
+      "description": "Degrees clockwise, after the turn above. Draw a line along the horizon on the picture to set it."
+    },
+    {
+      "name": "fit",
+      "type": "text",
+      "label": "Fit",
+      "default": "crop to fit",
+      "choices": [
+        "crop to fit",
+        "keep everything"
+      ],
+      "description": "Crop to fit cuts the largest rectangle of the picture's shape with no empty corner. Keep everything keeps the whole turned picture; its corners are transparent."
     }
   ],
   "outputs": [

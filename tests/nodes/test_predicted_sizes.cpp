@@ -119,6 +119,9 @@ private slots:
         agree("fugue/rotate", {{"rotation", QString("90 degrees")}}, 30, 20);
         agree("fugue/rotate", {{"rotation", QString("180 degrees")}}, 30, 20);
         agree("fugue/rotate", {{"rotation", QString("none")}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("none")}, {"angle", 7.5}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("90 degrees")}, {"angle", -12.0}, {"fit", QString("crop to fit")}}, 30, 20);
+        agree("fugue/rotate", {{"rotation", QString("none")}, {"angle", 20.0}, {"fit", QString("keep everything")}}, 30, 20);
         agree("fugue/flip", {{"direction", QString("vertically")}}, 30, 20);
         agree("fugue/invert", {}, 30, 20);
         agree("fugue/blur", {{"radius", 2}, {"sigma", 1.0}}, 30, 20);

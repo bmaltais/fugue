@@ -23,10 +23,12 @@
 #include "engine/edge_fill.h"
 #include "engine/mask_ops.h"
 #include "engine/picture_identity.h"
+#include "engine/straighten.h"
 #include "engine/vips.h"
 #include "nodes/picture_sizes.h"
 #include "nodes/pixel_io.h"
 #include "nodes/resample.h"
+#include "nodes/straighten_pixels.h"
 
 namespace fugue::nodes {
 
@@ -632,15 +634,37 @@ public:
     }
 };
 
-// ComfyUI's ImageRotate: torch.rot90(k, dims=[2, 1]) turns clockwise.
+// ComfyUI's ImageRotate: torch.rot90(k, dims=[2, 1]) turns clockwise. Then Straighten (#953): any angle, clockwise, about the centre,
+// cut to the largest rectangle of the picture's shape or the whole turned picture with transparent corners.
 class RotateKernel : public NodeKernel {
 public:
+    static constexpr double kMaxAngle = 180.0;
+
+    static double angleOf(const NodeContext &context) {
+        const double angle = context.input("angle").number();
+        return std::isfinite(angle) ? std::clamp(angle, -kMaxAngle, kMaxAngle) : 0.0;
+    }
+    static bool keepsAll(const NodeContext &context) { return context.input("fit").text().startsWith(QLatin1String("keep")); }
+
     PictureSizes outputSizes(const NodeContext &context) const override {
         const std::optional<QSize> in = inputSize(context);
         const QString rotation = context.input("rotation").text();
         if (!in || rotation.isEmpty())
             return {};
-        return ps::passedSizes(rotation.startsWith(QLatin1String("90")) || rotation.startsWith(QLatin1String("270")) ? in->transposed() : *in);
+        const QSize turned = rotation.startsWith(QLatin1String("90")) || rotation.startsWith(QLatin1String("270")) ? in->transposed() : *in;
+        const double angle = angleOf(context);
+        if (straighten::wrapped(angle) == 0.0 || !turned.isValid() || turned.width() > ps::kMaxSide || turned.height() > ps::kMaxSide)
+            return ps::passedSizes(turned);
+        return ps::passedSizes(keepsAll(context) ? straighten::expandedSize(turned, angle) : straighten::keptSize(turned, angle));
+    }
+
+    // Kept whole, a turned picture can pass the largest side: the early error of this node.
+    Errors check(const NodeContext &context) const override {
+        const PictureSizes sizes = outputSizes(context);
+        const auto image = sizes.constFind(QStringLiteral("image"));
+        if (image == sizes.cend() || !ps::tooBig(*image) || !keepsAll(context) || straighten::wrapped(angleOf(context)) == 0.0)
+            return {}; // a picture that is only cut or turned by quarters keeps the size it came with, as Crop's does
+        return {ps::tooBigError(QStringLiteral("angle"), QStringLiteral("This angle"), *image)};
     }
 
     Result<Values> run(const NodeContext &context) override {
@@ -652,27 +676,38 @@ public:
         const int turns = rotation.startsWith(QLatin1String("90")) ? 1
                           : rotation.startsWith(QLatin1String("180")) ? 2
                           : rotation.startsWith(QLatin1String("270")) ? 3 : 0;
-        if (turns == 0)
+        const double angle = angleOf(context);
+        const bool straightens = straighten::wrapped(angle) != 0.0;
+        if (turns == 0 && !straightens)
             return Values{{"image", context.input("image")}};
-        const bool swap = turns != 2;
-        Pixels out(swap ? in.height : in.width, swap ? in.width : in.height, in.channels);
-        for (int y = 0; y < in.height; ++y)
-            for (int x = 0; x < in.width; ++x) {
-                int ox = 0, oy = 0;
-                if (turns == 1) {
-                    ox = in.height - 1 - y;
-                    oy = x;
-                } else if (turns == 2) {
-                    ox = in.width - 1 - x;
-                    oy = in.height - 1 - y;
-                } else {
-                    ox = y;
-                    oy = in.width - 1 - x;
+        Pixels turned = in;
+        if (turns != 0) {
+            const bool swap = turns != 2;
+            turned = Pixels(swap ? in.height : in.width, swap ? in.width : in.height, in.channels);
+            for (int y = 0; y < in.height; ++y)
+                for (int x = 0; x < in.width; ++x) {
+                    int ox = 0, oy = 0;
+                    if (turns == 1) {
+                        ox = in.height - 1 - y;
+                        oy = x;
+                    } else if (turns == 2) {
+                        ox = in.width - 1 - x;
+                        oy = in.height - 1 - y;
+                    } else {
+                        ox = y;
+                        oy = in.width - 1 - x;
+                    }
+                    for (int ch = 0; ch < in.channels; ++ch)
+                        turned.at(ox, oy, ch) = in.at(x, y, ch);
                 }
-                for (int ch = 0; ch < in.channels; ++ch)
-                    out.at(ox, oy, ch) = in.at(x, y, ch);
-            }
-        return imageOutput(std::move(out));
+        }
+        if (straightens) {
+            const QSize size = keepsAll(context) ? straighten::expandedSize(QSize(turned.width, turned.height), angle) : QSize();
+            if (size.width() > ps::kMaxSide || size.height() > ps::kMaxSide)
+                return ps::tooBigError(QStringLiteral("angle"), QStringLiteral("This angle"), size);
+            turned = straightened(turned, angle, keepsAll(context));
+        }
+        return imageOutput(std::move(turned));
     }
 };
 
