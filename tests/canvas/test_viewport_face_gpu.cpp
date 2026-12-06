@@ -135,6 +135,92 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // Yaw and Pitch on the viewport: they read the camera as it moves, and a typed number is one undo step the node shows.
+    void theYawAndPitchFieldsReadADragAndTypeAStep_data() {
+        QTest::addColumn<QString>("theme");
+        QTest::newRow("dark") << QString();
+        QTest::newRow("light") << QStringLiteral("catppuccin-latte");
+    }
+    void theYawAndPitchFieldsReadADragAndTypeAStep() {
+        QFETCH(QString, theme);
+        // With FUGUE_GPU_SHOT set the face is also saved (the fields draw without a GPU; the points do not).
+        const QString shots = qEnvironmentVariable("FUGUE_GPU_SHOT");
+        App app(load(R"({"fugue": 1, "graph": {"nodes": {
+            "view": {"type": "fugue/view-3d", "version": "1.0.0", "inputs": {"azimuth": 10}}}},
+          "layout": {"nodes": {"view": {"pos": [40, 10], "size": [400, 0]}},
+                     "view": {"center": [300, 300], "zoom": 1}}})"),
+                {}, canvas_test::Look{theme});
+        QVERIFY(app.open());
+        app.window->resize(1000, 800);
+        QTest::qWait(50);
+        QMetaObject::invokeMethod(app.canvas, "applyView");
+        QImage plain(480, 270, QImage::Format_RGB32);
+        plain.fill(Qt::gray);
+        const QString photo = app.dir.filePath("photo.png");
+        plain.save(photo);
+        app.model.setRunState("view", {{"state", "cached"}, {"thumbnail", QUrl::fromLocalFile(photo).toString()},
+                                       {"viewport", QVariantMap{{"points", madeUpCloud(app.dir.path())}}}});
+        app.model.select({"view"});
+        QQuickItem *viewport = nullptr;
+        QTRY_VERIFY((viewport = canvas_test::item(app.window->contentItem(), "viewport")));
+        QTRY_COMPARE_WITH_TIMEOUT(canvas_test::item(viewport, "pointCloud")->property("status").toString(), QString("ready"), 10000);
+        const QPointF mid = viewport->mapToScene(QPointF(viewport->width() / 2, viewport->height() / 2));
+        const auto shot = [&](const char *what) {
+            if (shots.isEmpty())
+                return;
+            QDir().mkpath(shots);
+            QVERIFY(readme_shot::graphOnly(app.window, app.canvas).save(shots + "/yaw-pitch-" + QTest::currentDataTag() + "-" + what + ".png"));
+        };
+        QTest::mouseMove(app.window, QPoint(2, 2));
+        QTest::qWait(100);
+        shot("rest");
+        QTest::mouseMove(app.window, mid.toPoint());
+        QQuickItem *yaw = nullptr;
+        QQuickItem *pitch = nullptr;
+        QTRY_VERIFY((yaw = canvas_test::item(viewport, "viewportYaw")) && yaw->isVisible());
+        pitch = canvas_test::item(viewport, "viewportPitch");
+        QVERIFY(pitch);
+        QCOMPARE(yaw->property("text").toString(), QString("10°"));
+        QCOMPARE(pitch->property("text").toString(), QString("0°"));
+        const auto center = [&](QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint(); };
+        const auto type = [&](const char *text) {
+            for (const char *c = text; *c; ++c)
+                QTest::keyClick(app.window, *c);
+        };
+        const int before = app.model.undoStack()->count();
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(pitch));
+        QTRY_VERIFY(pitch->hasActiveFocus());
+        type("25,5");
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_COMPARE(pitch->property("text").toString(), QString("25.5°"));
+        QCOMPARE(app.model.undoStack()->count(), before + 1);
+        QCOMPARE(app.model.undoStack()->undoText(), QStringLiteral("Move view"));
+        QCOMPARE(app.model.viewCamera("view").value("camera").toMap().value("elevation").toDouble(), 25.5);
+        QCOMPARE(app.model.viewCamera("view").value("camera").toMap().value("azimuth").toDouble(), 10.0);
+        QTest::qWait(100);
+        shot("typed");
+        // Past the node's limit it is held there, and shown as held.
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(pitch));
+        QTRY_VERIFY(pitch->hasActiveFocus());
+        type("120");
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_COMPARE(pitch->property("text").toString(), QString("89°"));
+        // Escape puts the typed text back and writes nothing.
+        const int steps = app.model.undoStack()->count();
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(yaw));
+        QTRY_VERIFY(yaw->hasActiveFocus());
+        type("-40");
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_COMPARE(yaw->property("text").toString(), QString("10°"));
+        QCOMPARE(app.model.undoStack()->count(), steps);
+        // Clicking in and away without typing writes nothing either (the shown number is rounded).
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, center(yaw));
+        QTRY_VERIFY(yaw->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QCOMPARE(app.model.undoStack()->count(), steps);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     void theFaceShowsASplat_data() {
         QTest::addColumn<QString>("theme");
         QTest::addColumn<QString>("type");

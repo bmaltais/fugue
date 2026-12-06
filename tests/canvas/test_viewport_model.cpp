@@ -257,6 +257,39 @@ private slots:
         QCOMPARE(m.model->viewCamera("view").value("limits").toMap().value("elevation").toList(), (QVariantList{-180.0, 180.0}));
     }
 
+    // A typed Yaw or Pitch (the viewport's fields, the same numbers as a drag): one step, held where a drag is held.
+    void aTypedAngleIsOneStepHeldWhereADragIsHeld() {
+        ViewOrbit orbit;
+        ready(orbit);
+        orbit.setLimits({{"elevation", QVariantList{-45, 60}}});
+        QSignalSpy committed(&orbit, &ViewOrbit::committed);
+        QCOMPARE(orbit.setAngle("yaw", 190), -170.0); // wraps
+        QCOMPARE(committed.count(), 1);
+        QCOMPARE(orbit.setAngle("yaw", -170), -170.0); // nothing changed: no step
+        QCOMPARE(committed.count(), 1);
+        QCOMPARE(orbit.setAngle("pitch", 80), 60.0); // held at the node's limit
+        QCOMPARE(orbit.setAngle("pitch", -100), -45.0);
+        QCOMPARE(orbit.setAngle("pitch", std::nan("")), -45.0);
+        QCOMPARE(orbit.setAngle("lens", 2), 0.0); // not an angle
+        QCOMPARE(committed.count(), 3);
+        QCOMPARE(orbit.cameraValue().azimuth, -170.0); // the other numbers stay
+        QCOMPARE(orbit.cameraValue().lens, 1.0);
+        // A drag goes on from what was typed, and typing is refused during it.
+        orbit.press(Qt::LeftButton, Qt::NoModifier, 0, 0);
+        orbit.move(-50, 0, Qt::NoModifier);
+        QCOMPARE(orbit.setAngle("yaw", 0), orbit.angle("yaw"));
+        orbit.release();
+        QCOMPARE(orbit.angle("yaw"), -150.0);
+    }
+
+    void aTypedPitchStopsAtThePolesOfAPitchedPhoto() {
+        ViewOrbit orbit;
+        pitched(orbit);
+        QCOMPARE(orbit.setAngle("pitch", 170), 50.0);   // straight down
+        QCOMPARE(orbit.setAngle("pitch", -170), -130.0); // straight up
+        QCOMPARE(orbit.setAngle("roll", 200), -160.0);
+    }
+
     void aPitchedSplatTurnsOnItsOwnVerticalAndHomeIsThePhoto() {
         ViewOrbit orbit;
         pitched(orbit);

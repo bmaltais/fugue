@@ -281,6 +281,93 @@ Item {
         }
     }
 
+    // A camera angle as a number: what it reads now (live, also while a drag or a key moves it) and, typed, where it goes
+    // (Photoshop's 3D rotation fields; Blender's number fields: Enter applies, Escape puts it back). Applying is
+    // ViewOrbit.setAngle, one undo step, held where a drag is held. Nothing is written unless a digit was typed.
+    component AngleField: Rectangle {
+        id: field
+        required property string name // "yaw" or "pitch"
+        required property string title
+        property real value: orbitModel.angle(name)
+        property bool dirty: false
+        readonly property bool editing: input.activeFocus
+        function shown() { return qsTr("%1°").arg(Math.round(value * 10) / 10) }
+        function revert() { dirty = false; input.text = shown() }
+        function apply() {
+            if (!dirty)
+                return
+            dirty = false
+            const typed = Number(input.text.replace(/[°\s]/g, "").replace(",", "."))
+            if (input.text.trim() !== "" && isFinite(typed))
+                orbitModel.setAngle(name, typed)
+            input.text = shown()
+        }
+        Connections {
+            target: orbitModel
+            function onCameraChanged() {
+                field.value = orbitModel.angle(field.name)
+                if (!input.activeFocus)
+                    input.text = field.shown()
+            }
+        }
+        implicitWidth: label.implicitWidth + input.implicitWidth + 3 * root.look.unit
+        implicitHeight: Math.max(label.implicitHeight, input.implicitHeight) + root.look.unit
+        radius: root.look.smallCorner
+        color: input.activeFocus ? Qt.rgba(0.1, 0.35, 0.65, 0.85) : Qt.rgba(0, 0, 0, 0.6)
+        Accessible.role: Accessible.EditableText
+        Accessible.name: title
+        Text {
+            id: label
+            anchors.left: parent.left
+            anchors.leftMargin: root.look.unit
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: field.title
+            color: Qt.rgba(1, 1, 1, 0.7)
+            font.pixelSize: root.look.captionSize
+        }
+        TextInput {
+            id: input
+            objectName: "viewport" + field.name.charAt(0).toUpperCase() + field.name.slice(1)
+            anchors.left: label.right
+            anchors.leftMargin: root.look.unit / 2
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(implicitWidth, 6 * root.look.unit)
+            text: field.shown()
+            color: "white"
+            selectionColor: Qt.rgba(1, 1, 1, 0.35)
+            font.pixelSize: root.look.captionSize
+            selectByMouse: true
+            enabled: root.active
+            inputMethodHints: Qt.ImhFormattedNumbersOnly
+            onTextEdited: field.dirty = true
+            onAccepted: { field.apply(); root.forceActiveFocus() }
+            onActiveFocusChanged: {
+                if (activeFocus) {
+                    root.pressed()
+                    selectAll()
+                } else {
+                    field.apply()
+                }
+            }
+            Keys.onEscapePressed: event => { field.revert(); root.forceActiveFocus(); event.accepted = true }
+        }
+    }
+
+    Row {
+        objectName: "viewportAngles"
+        visible: root.active && root.width >= 30 * root.look.unit
+                 && (hover.hovered || root.activeFocus || orbitModel.dragging || yawField.editing || pitchField.editing)
+        anchors.right: parent.right
+        anchors.rightMargin: root.look.unit
+        anchors.top: parent.top
+        anchors.topMargin: root.look.unit
+        spacing: root.look.unit / 2
+        z: 1
+        AngleField { id: yawField; name: "yaw"; title: qsTr("Yaw") }
+        AngleField { id: pitchField; name: "pitch"; title: qsTr("Pitch") }
+    }
+
     // The card's rounded corners (a GPU item cannot be clipped to a radius), and the focus ring.
     ShaderEffect {
         z: 10

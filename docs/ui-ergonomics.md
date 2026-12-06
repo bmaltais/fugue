@@ -3078,3 +3078,20 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Feedback (the angle while drawing, the kept frame), Undo (one step per line), Stable layout (the hint does not move the picture), Floor.
 - Checked by `test_canvas_straighten` (the drag writes the angle in one step, the kept frame turns, a click writes nothing) offscreen, and by pictures in light and dark. Not checked by a person: a real mouse or pen.
 
+### 2026-12-06 Yaw and Pitch on the 3D View (#953 slice 2; the agent decided, each to confirm)
+
+- Control: two fields at the top right of the viewport (`ViewportView.qml`: `viewportAngles`, `viewportYaw`, `viewportPitch`, an `AngleField`), and the labels of the node's `azimuth` and `elevation` rows, now **Yaw** and **Pitch** (3D View and Object to 3D; Camera Move keeps Azimuth and Elevation, its sign and stops are the LoRA's).
+- Old: the camera was set by dragging or by the two slider rows; nothing said the angle while dragging, and a precise angle meant finding the row.
+- New: the fields read Yaw and Pitch in degrees as the camera moves (drag, key, wheel, undo) and take a typed number (Enter applies, Escape puts it back; a comma is a point). A typed number is one undo step "Move view", held at the poles. They show on hover, focus and while dragging, with the Reset and Photo chips, not on a narrow view.
+- Reference (Blender manual, 3D Viewport > Navigation, from memory, not fetched in this session: the numpad orbit steps of 15 degrees, and the viewport has no field for the view's rotation; Photoshop's 3D panel: the camera's Orbit by dragging and the Properties panel's X, Y and Z rotation fields, typed). Matched: the 15 degree numpad step and 1 degree keys (as before), a typed rotation in degrees, Escape cancelling a field (Blender's number fields). Better: the angle is read live while dragging (neither tool does in the viewport), typing and dragging are the same node numbers so they never disagree, a typed number is one undo step and is held where a drag is held, and the same two numbers are node inputs a workflow, the CLI or a link set without the window.
+- Decisions (agent, to confirm):
+  - **Two fields over the view, not new rows** (medium-high): the node already has Yaw and Pitch rows with sliders; the fields are where the hand already is, and live while dragging, so they are an addition and no second control for the same thing. Roll keeps Shift+Home and its row.
+  - **Yaw and Pitch are `azimuth` and `elevation` under new labels** (high): no input, file or cache key changes. The turntable (2026-12-05) is untouched: nothing in `view_orbit` changes how a drag turns; `setAngle` only sets an absolute number.
+  - **Pitch is the number the node keeps, counted from the photo's own camera** (medium): on Object to 3D it is not the absolute tilt of the camera in the object's world (the splat's pitch is known only after a run, and the number must stay what the node writes). The tooltip of the row says so.
+  - **Fields show on hover and focus** (medium): the same rule as Reset and Photo, so the face at rest is unchanged; the readout during a drag is the point.
+  - **No Apply on leaving a field unless a digit was typed** (high): the shown number is rounded to a tenth, applying it would nudge the camera.
+  - **Dragging refuses a typed number** (high): the drag owns the camera until it ends.
+- Targets: the fields are small, like the Reset and Photo chips beside them (under the 24 px floor); the floor is held by the whole view being the drag's target and by the node's Yaw and Pitch rows.
+- Rules met: Feedback (live angle), Predictable undo, Stable layout (the fields sit over the picture, nothing moves), Keyboard (Enter and Escape in a field; the fields are reached by a click, not by Tab, the rows being the keyboard route).
+- Checked offscreen by `test_viewport_model` and `test_viewport_face_gpu` (the fields in the real window, dark and light, a typed number and its undo step). Not checked: a real GPU view, a real mouse, a screen reader reading the fields.
+

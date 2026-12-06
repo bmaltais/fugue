@@ -43,24 +43,24 @@
     {
       "name": "azimuth",
       "type": "number",
-      "label": "Azimuth",
+      "label": "Yaw",
       "default": 0,
       "min": -180,
       "max": 180,
       "step": 1,
       "widget": "slider",
-      "description": "Degrees the object turns on its own upright axis as the camera goes around it; + moves the camera to its own right. 0 is the photo's view."
+      "description": "Yaw: degrees the object turns on its own upright axis as the camera goes around it; + moves the camera to its own right. 0 is the photo's view."
     },
     {
       "name": "elevation",
       "type": "number",
-      "label": "Elevation",
+      "label": "Pitch",
       "default": 0,
       "min": -180,
       "max": 180,
       "step": 1,
       "widget": "slider",
-      "description": "Degrees the camera rises (+) or sinks from where the photo was taken. 0 is the photo's view. It stops looking straight down or straight up: a photo taken looking down by 40 degrees is straight down at 50 and straight up at -130."
+      "description": "Pitch: degrees the camera rises (+) or sinks from where the photo was taken. 0 is the photo's view. It stops looking straight down or straight up: a photo taken looking down by 40 degrees is straight down at 50 and straight up at -130."
     },
     {
       "name": "distance",

@@ -78,6 +78,13 @@ public:
     // Home: the photo's own view. Level: roll back to 0.
     Q_INVOKABLE void reset();
     Q_INVOKABLE void level();
+    // A number typed for one angle ("yaw": azimuth, "pitch": elevation, "roll"), in degrees: shown and committed at once as one
+    // step, the other numbers as they are. Yaw and roll wrap, the pitch is held between the poles the view can reach (the
+    // node's limits; a splat's, from its photo's pitch). Returns the number the camera has now, which is not what was asked
+    // when it was held or wrapped; the old one when it is not a number or a drag is going on (0 for another name).
+    Q_INVOKABLE qreal setAngle(const QString &which, qreal degrees);
+    // The angle as a person reads it, the same names: yaw, pitch, roll.
+    Q_INVOKABLE qreal angle(const QString &which) const;
     // Commits a run of steps now (focus leaving the view).
     Q_INVOKABLE void flush();
 

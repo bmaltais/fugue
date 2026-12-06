@@ -60,5 +60,7 @@
   "No 3D object yet": "Intet 3D-objekt endnu",
   "Straighten": "Ret op",
   "Drag along the horizon to level it": "Træk langs horisonten for at rette billedet op",
-  "%1°": "%1°"
+  "%1°": "%1°",
+  "Yaw": "Yaw",
+  "Pitch": "Pitch"
 }
