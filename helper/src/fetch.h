@@ -361,7 +361,7 @@ public:
     }
 
     // One download by "name", or (no name) the cache and every download this run knows.
-    // A download is queued or running (the idle stop of the pod does not end the pod under it, runpod_idle.h).
+    // A download is queued or running (--idle-exit does not end the helper under it).
     bool working() const {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (const auto &entry : m_fetches)

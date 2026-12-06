@@ -3,7 +3,7 @@
 // The options that make a helper started by someone else's session (an ssh session, spec 8.7 "An SSH host") safe to leave running:
 //   --exit-on-stdin-eof   the helper ends, as on SIGTERM, when its stdin closes (the session's end, or ssh dying). It reads no job data there.
 //   --idle-exit SECONDS   the helper ends after that long with no job queued or running, no download, and no request that counts as activity
-//                         (the same rule as the pod's idle stop, runpod_idle.h: countsAsActivity). It only exits: it never calls RunPod.
+//                         (countsAsActivity). It only exits.
 //   --socket PATH         serve HTTP on a Unix socket (0600) in an existing folder that is the user's own and mode 0700; removed on exit.
 //                         (With --serve, the provider protocol on it instead: a helper that outlives a command-line call, main.cpp serveSocket.)
 // and one fix for every listener: no SO_REUSEPORT, so a second helper on the same port fails to bind instead of sharing it.
@@ -30,9 +30,12 @@
 #include <unistd.h>
 
 #include "httplib.h"
-#include "runpod_idle.h"
 
 namespace fugue_helper {
+
+// Whether a request is a person working (restarts the --idle-exit clock). describe, models, fetch_status and shutdown are what Fugue polls
+// while it is merely connected, so they must not keep a helper alive for ever.
+inline bool countsAsActivity(const std::string &op) { return op != "describe" && op != "models" && op != "fetch_status" && op != "shutdown"; }
 
 // Reads `fd` until end of file (or an error) and throws what it reads away: it only learns when the other end is gone. Then `onEof` runs.
 // The thread is detached; `fd` must stay open for the life of the process (stdin).
