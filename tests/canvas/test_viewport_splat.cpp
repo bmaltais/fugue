@@ -165,6 +165,7 @@ private slots:
         QCOMPARE(item.pointCount(), 500);
         QCOMPARE(item.sourceCamera().value("width").toInt(), 320);
         QCOMPARE(item.sourceCamera().value("pivot").toDouble(), 4.0);
+        QCOMPARE(item.sourceCamera().value("pitch").toDouble(), 0.0);
         QVERIFY(item.splatOrder());
         // A moved camera: a new order, made behind the window's back.
         const auto before = item.splatOrder();
@@ -175,6 +176,15 @@ private slots:
         QCOMPARE(item.splatOrder()->indices, sortSplats(*item.splatData(), behind, item.shownSource(), 320, 240)->indices);
         item.setShape({{"aspect", "custom"}, {"width", 640}, {"height", 240}});
         QCOMPARE(item.sourceCamera().value("width").toInt(), 640);
+
+        // The photo's pitch reaches the navigation (ViewOrbit takes this map), in another frame too.
+        QVariantMap pitched = specMap(path);
+        pitched.insert("pitch", 40.0);
+        item.setSplat(pitched);
+        QTRY_COMPARE(item.sourceCamera().value("pitch").toDouble(), 40.0);
+        ViewOrbit orbit;
+        orbit.setSource(item.sourceCamera());
+        QCOMPARE(orbit.sourceValue().pitch, 40.0);
 
         item.setSplat(specMap(dir.filePath("none.ply")));
         QTRY_COMPARE(item.status(), QStringLiteral("error"));

@@ -100,6 +100,11 @@ private slots:
         node.minElevation = -89;
         node.maxElevation = 89;
         QCOMPARE(view3d::reachable(node, source).maxElevation, 89.0); // a cloud: the node's own
+        view3d::Limits wide;
+        wide.minElevation = -180;
+        wide.maxElevation = 180; // Object to 3D's: a photo taken level stops at the poles too
+        QCOMPARE(view3d::reachable(wide, source).minElevation, -90.0);
+        QCOMPARE(view3d::reachable(wide, source).maxElevation, 90.0);
         source.pitch = 25;
         QCOMPARE(view3d::reachable(node, source).maxElevation, 65.0);
         QCOMPARE(view3d::reachable(node, source).minElevation, -89.0);

@@ -247,12 +247,13 @@ private slots:
         from.targetX = 0.2;
         from.distance = 2;
         from.roll = 30;
-        const Camera right = facing(from, Side::Right, wide);
+        const Source cloud{100, 100, 100, 100, 50, 50, 2};
+        const Camera right = facing(from, cloud, Side::Right, wide);
         QVERIFY(near(right.azimuth, 90) && near(right.roll, 0) && near(right.targetX, 0.2) && near(right.distance, 2));
-        QVERIFY(near(facing(from, Side::Top, wide).elevation, 90));
+        QVERIFY(near(facing(from, cloud, Side::Top, wide).elevation, 90));
         Limits pack;
         pack.maxElevation = 60;
-        QVERIFY(near(facing(from, Side::Top, pack).elevation, 60));
+        QVERIFY(near(facing(from, cloud, Side::Top, pack).elevation, 60));
     }
 
     void aSmoothMoveTakesTheShortWayAndStops() {

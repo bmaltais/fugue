@@ -7373,7 +7373,7 @@ orbit at 0.4 degree a pixel, a 15 degree numpad step); the owner's GaussianViewe
 | Zoom (distance) | Ctrl + middle or left drag (up comes closer); the wheel (forward comes closer, 1.1 a notch); a pinch; Ctrl + two fingers | Numpad +, − | Blender |
 | Dolly (camera and target forward) | Ctrl+Shift + middle or left drag (up is forward) | W, S, Up, Down: 2% of the distance | Blender's Shift+Ctrl+MMB; the old viewer's W, S |
 | Roll | | Shift + Numpad 4, 6: 15 degrees; Z, C: 1 degree | Blender; the old viewer |
-| Views | | Numpad 1, 3, 7: front (the photo's side), right, top; with Ctrl back, left, bottom; roll level | Blender |
+| Views | | Numpad 1, 3, 7: front (the photo's side), right, top; with Ctrl back, left, bottom; roll level (on a pitched splat these are the world's level, top and bottom, 14.7) | Blender |
 | The photo's own view | Reset | Home, Numpad 0 | Blender's Home and camera view |
 | Level (roll 0) | | Shift+Home | the old viewer's Reset roll; Blender's menu-only Reset Roll |
 | Target back on the pivot | | Numpad . | Blender's View Selected |
@@ -7462,10 +7462,17 @@ origin at (0, 0, r), and the pivot of the `Source` is r. In that level world the
 `Camera{}` is the photo's camera, 14.6's contract holds for a splat too, `azimuth` is a turntable about the object's own
 vertical, and TripoSplat-Training's yaw + a, pitch + e is `azimuth` = −a, `elevation` = e. The framing the model's crop
 leaves out (a focal length and a principal point fitted to the matte) goes into the `Source`. The sum is held within
-straight up and down, never over the pole (the picture would turn upside down). So with a photo taken looking down by 20°,
-`elevation` above 70 draws straight down: the viewport's drags and keys stop there (`view3d::reachable`), while the
-number's range stays the node's, the pitch being known only after a run (the `Top` and `Bottom` views are as far as the
-node's range reaches).
+straight up and down, never over the pole (the picture would turn upside down). So with a photo taken looking down by
+40°, `elevation` 50 is straight down and −130 straight up: Object to 3D's `elevation` runs from −180 to 180 to hold both
+for any pitch, the pitch being known only after a run.
+
+**Navigating a pitched view** (`canvas/view_orbit.h`). The item's source map carries `pitch`, and every gesture of 14.6
+works on the elevation with the pitch in it: drags, keys and the wheel stop at the two poles (`view3d::reachable`), and
+the first step back is seen, also after a typed number past a pole; a horizontal orbit changes `azimuth` alone, a
+turntable about the true vertical through the target (the object's origin until it is panned); pan, dolly and strafe go
+along the view's own right, down and forward axes, so a pan keeps the target's depth; the numpad's front, back, right
+and left views are level (`elevation` = −pitch), Top and Bottom straight down and up; Home and Numpad 0 are the photo's
+view.
 
 **The pose search** (`engine/splat_pose.h`, on the processor, by the node). In the square 1.25 times the matte's box
 (alpha over 0.5), drawn at 256 x 256: the framing first (the box of the render's silhouette put on the matte's by scaling

@@ -56,11 +56,11 @@
       "type": "number",
       "label": "Elevation",
       "default": 0,
-      "min": -89,
-      "max": 89,
+      "min": -180,
+      "max": 180,
       "step": 1,
       "widget": "slider",
-      "description": "Degrees the camera rises (+) or sinks from where the photo was taken. 0 is the photo's view."
+      "description": "Degrees the camera rises (+) or sinks from where the photo was taken. 0 is the photo's view. It stops looking straight down or straight up: a photo taken looking down by 40 degrees is straight down at 50 and straight up at -130."
     },
     {
       "name": "distance",

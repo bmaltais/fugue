@@ -3000,6 +3000,18 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Taken without the owner: **the button also puts the workflow on Automatic** (review of the first version: a workflow left naming the place would carry it to other computers; Undo restores it); **the setting is in the `preferences` class** (medium-high: a project that inherits preferences keeps the computer's place); **no button on Automatic** (high: there is nothing to set from; Settings sets it back to Automatic).
 - Rule: Learned place (a new row at the end of the hosts group; nothing moved). Floor (24px or more). Primary (no new accent control). Keyboard (the chip is in the popover's Tab order after the choice, Enter and Space press it, and focus goes to the choice when it leaves; the General row is `Choices`).
 
+### 2026-12-05 Object to 3D: a turntable about the true vertical, with the photo's pitch in every gesture (owner)
+
+- Control: the viewport on the node, and `elevation` of `fugue/object-3d`.
+- Old: `azimuth` turned about the object's true vertical, but the photo's pitch never reached the viewport's gestures: elevation drags had dead stretches as wide as the pitch, a drag stayed stuck after the pole, and pan, dolly and strafe went along the wrong axes. `elevation` ran from -89 to 89, so with a pitched photo one pole was out of reach.
+- Tried and rejected by the owner (2026-12-05): orbiting in the photo camera's own frame, as 3D View does with its clouds (merge c24e3e0c, reverted). With photos taken looking down by 35 to 45 degrees, left and right then turned about an axis leaning that much from the object's vertical.
+- New: the turntable about the true vertical stays, and every gesture knows the pitch (spec 14.7). `elevation` runs from -180 to 180 and the viewport holds it between the two poles. 3D View is unchanged.
+- Decisions (agent, to confirm):
+  - **The slider's range is wider than what one photo uses** (medium): the pitch is known only after a run, and a typed number past a pole draws the pole.
+  - **Numpad views are the world's** (medium-high): front, back and the sides are level, Top and Bottom straight down and up, as Blender's; Home is the photo's view.
+- Convention: Blender's turntable orbit and numpad views. Deviation: none new.
+- Rules met: Stable layout, keyboard (as 14.6).
+
 ### 2026-12-05 Object to 3D: a new photo starts at its own view, in the same undo step (owner request; the details decided by the agent, each to confirm)
 
 - Control: none new; the camera numbers of `fugue/object-3d` (spec 14.6).

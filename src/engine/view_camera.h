@@ -145,7 +145,6 @@ double pointSize(const Camera &camera, const Source &source, double sourceZ, dou
 
 // `limits` with the elevation narrowed to what `source` can show: its pitch counts into the elevation, which stops at
 // straight up and down, so numbers beyond that would all draw the same picture. The viewport's drags and keys stop there.
-// With no pitch (a point cloud) the limits are unchanged.
 Limits reachable(Limits limits, const Source &source);
 
 // Azimuth and roll wrapped into (-180, 180], then every number held inside the limits.
@@ -167,9 +166,10 @@ Camera strafed(const Camera &from, const Source &source, double right, double up
 // Turns: degrees added to azimuth, elevation and roll.
 Camera turned(const Camera &from, double azimuth, double elevation, double roll, const Limits &limits);
 
-// The six views of Blender's numpad, around the same target and distance, roll level: front is the photo's side.
+// The six views of Blender's numpad, around the same target and distance, roll level: front is the photo's side. The
+// side views are level and Top and Bottom straight down and up in the world, whatever the photo's pitch.
 enum class Side { Front, Back, Right, Left, Top, Bottom };
-Camera facing(const Camera &from, Side side, const Limits &limits);
+Camera facing(const Camera &from, const Source &source, Side side, const Limits &limits);
 
 // One step of a smooth move from `from` toward `to` (the old viewer's damping, Blender's Smooth View): `t` of the
 // way, azimuth and roll the short way round. True in `done` when it is close enough to stop on `to`.

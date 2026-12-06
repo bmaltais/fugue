@@ -195,6 +195,12 @@ private slots:
         inside.azimuth = -70;
         inside.distance = 0.2;
         compare(splatSpec(map), map, QSize(480, 360), {{"neutral", {}}, {"mixed", mixed}, {"inside", inside}}, shots, "splat-", false);
+        // A pitched photo: the pitch is in the GPU's camera as in the processor's, past the pole too.
+        QVariantMap tilted = map;
+        tilted.insert("pitch", 40.0);
+        view3d::Camera past = mixed;
+        past.elevation = 80;
+        compare(splatSpec(tilted), tilted, QSize(480, 360), {{"neutral", {}}, {"mixed", mixed}, {"past", past}}, shots, "pitched-", false);
 
         const QString real = qEnvironmentVariable("FUGUE_GPU_SHOT_SPLAT");
         if (real.isEmpty())

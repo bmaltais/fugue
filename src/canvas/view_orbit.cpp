@@ -41,9 +41,9 @@ std::optional<Camera> keyed(const Camera &from, const Source &source, const Limi
         case Qt::Key_6: return shift ? turned(from, 0, 0, step, limits) : ctrl ? strafed(from, source, pan, 0, limits) : turned(from, step, 0, 0, limits);
         case Qt::Key_8: return ctrl ? strafed(from, source, 0, pan, limits) : turned(from, 0, step, 0, limits);
         case Qt::Key_2: return ctrl ? strafed(from, source, 0, -pan, limits) : turned(from, 0, -step, 0, limits);
-        case Qt::Key_1: return facing(from, ctrl ? Side::Back : Side::Front, limits);
-        case Qt::Key_3: return facing(from, ctrl ? Side::Left : Side::Right, limits);
-        case Qt::Key_7: return facing(from, ctrl ? Side::Bottom : Side::Top, limits);
+        case Qt::Key_1: return facing(from, source, ctrl ? Side::Back : Side::Front, limits);
+        case Qt::Key_3: return facing(from, source, ctrl ? Side::Left : Side::Right, limits);
+        case Qt::Key_7: return facing(from, source, ctrl ? Side::Bottom : Side::Top, limits);
         case Qt::Key_Plus:
             if (ctrl)
                 return std::nullopt;
@@ -150,6 +150,7 @@ void ViewOrbit::setSource(const QVariantMap &source) {
     s.cx = source.value("cx").toDouble();
     s.cy = source.value("cy").toDouble();
     s.pivot = source.value("pivot", 1.0).toDouble();
+    s.pitch = source.value("pitch").toDouble();
     m_source = s;
     emit sourceChanged();
 }
@@ -197,6 +198,8 @@ void ViewOrbit::show(const Camera &camera, bool step) {
     emit cameraChanged();
 }
 
+Camera ViewOrbit::held() const { return clamped(m_camera, reach()); }
+
 void ViewOrbit::step(const Camera &camera) {
     if (camera == m_camera)
         return;
@@ -225,7 +228,7 @@ bool ViewOrbit::press(int button, int modifiers, qreal x, qreal y) {
     m_precise = false;
     m_anchor = m_last = QPointF(x, y);
     m_dragStart = m_camera;
-    m_anchorCamera = clamped(m_camera, reach()); // a number past the pole drags from the pole
+    m_anchorCamera = held(); // a number past the pole drags from the pole
     emit draggingChanged();
     return true;
 }
@@ -238,7 +241,7 @@ void ViewOrbit::move(qreal x, qreal y, int modifiers) {
         // The speed changes from here: measure from here, so the view does not jump.
         m_precise = precise;
         m_anchor = m_last;
-        m_anchorCamera = m_camera;
+        m_anchorCamera = held();
     }
     m_last = QPointF(x, y);
     dragTo(x, y);
@@ -285,33 +288,33 @@ bool ViewOrbit::wheel(qreal angleY, qreal pixelX, qreal pixelY, int modifiers, b
     if (touchpad) {
         // Blender's trackpad: two fingers orbit, with Shift pan, with Ctrl zoom.
         if (ctrl)
-            step(zoomed(m_camera, std::exp(-pixelY * 0.01), reach()));
+            step(zoomed(held(), std::exp(-pixelY * 0.01), reach()));
         else if (shift)
-            step(panned(m_camera, m_source, pixelX, pixelY, m_frameWidth, reach()));
+            step(panned(held(), m_source, pixelX, pixelY, m_frameWidth, reach()));
         else
-            step(orbited(m_camera, pixelX, pixelY, kOrbitDegreesPerPixel, reach()));
+            step(orbited(held(), pixelX, pixelY, kOrbitDegreesPerPixel, reach()));
         return true;
     }
     if (angleY == 0)
         return false;
     const double notches = angleY / 120.0 * (shift ? kPrecision : 1);
-    step(zoomed(m_camera, std::pow(kWheelFactor, -notches), reach())); // forward: closer
+    step(zoomed(held(), std::pow(kWheelFactor, -notches), reach())); // forward: closer
     return true;
 }
 
 void ViewOrbit::pinch(qreal scale) {
     if (scale > 0 && !dragging())
-        step(zoomed(m_camera, 1 / scale, reach()));
+        step(zoomed(held(), 1 / scale, reach()));
 }
 
 bool ViewOrbit::handles(int key, int modifiers) const {
-    return keyed(m_camera, m_source, reach(), key, modifiers).has_value();
+    return keyed(held(), m_source, reach(), key, modifiers).has_value();
 }
 
 bool ViewOrbit::key(int key, int modifiers) {
     if (dragging())
         return false;
-    const auto next = keyed(m_camera, m_source, reach(), key, modifiers);
+    const auto next = keyed(held(), m_source, reach(), key, modifiers);
     if (!next)
         return false;
     step(*next);
@@ -324,7 +327,7 @@ void ViewOrbit::reset() {
 }
 
 void ViewOrbit::level() {
-    Camera out = m_camera;
+    Camera out = held();
     out.roll = 0;
     if (!dragging())
         step(clamped(out, reach()));
