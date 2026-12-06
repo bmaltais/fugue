@@ -24,6 +24,7 @@ void FakeProvider::setDescription(const Description &description) { m_descriptio
 void FakeProvider::setDescribeErrors(const Errors &errors) { m_describeErrors = errors; }
 
 void FakeProvider::describe(Reply<Description> reply) {
+    ++m_describes;
     later(std::move(reply), m_describeErrors.isEmpty() ? Result<Description>(m_description)
                                                        : Result<Description>(m_describeErrors));
 }

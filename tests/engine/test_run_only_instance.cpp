@@ -78,6 +78,27 @@ private slots:
         m_other = m_world->provider("other", {"flux"}, "https://other.example.ts.net");
     }
 
+    // An ssh host is asked (its session started: the remote GPU held for minutes, the models loaded again) only when a node may go there.
+    void anSshHostIsNotAskedWhenTheWorkflowRunsOnThisComputer() {
+        ProviderInstance instance;
+        instance.name = QStringLiteral("gx10");
+        instance.type = QStringLiteral("ssh");
+        instance.address = QStringLiteral("ssh://gx10");
+        const auto ssh = std::make_shared<FakeProvider>(imageDescription({"flux"}));
+        m_world->providers.append(ProviderEntry{instance, ssh});
+        const QJsonObject nodes{{"g", node("fugue/generate", {{"prompt", "a cat"}}, {})}, {"s", node("fugue/save", {{"value", from("g.text")}})}};
+        RunOptions options;
+        options.remoteAllowed = {"pod", "other", "gx10"};
+        QCOMPARE(runAnswering(m_world->graph(nodes, QStringLiteral("local")), options).outcome.status, RunStatus::Ok);
+        QCOMPARE(ssh->describes(), 0);
+        QVERIFY(ssh->jobs().isEmpty());
+        // Automatic may use it, so it is asked as ever; so is a node pinned to it.
+        QCOMPARE(runAnswering(m_world->graph(nodes), options).outcome.status, RunStatus::Ok);
+        QCOMPARE(ssh->describes(), 1);
+        QCOMPARE(runAnswering(generateOn("gx10"), options).outcome.status, RunStatus::Ok);
+        QCOMPARE(ssh->describes(), 2);
+    }
+
     void aNodeOnTheLanesInstanceRuns() {
         const Ran ran = runAnswering(generateOn("pod"), only("pod"));
         QCOMPARE(ran.outcome.status, RunStatus::Ok);

@@ -141,6 +141,10 @@ private:
         JobResult result;
         bool polling = false;   // a status request is out, or the result is being fetched
         int failures = 0;       // polls in a row that did not reach the host
+        quint64 previewSeq = 0;  // the host's count of sampling frames it holds (status "preview_seq"; 0: it has none, or is older)
+        quint64 previewSeen = 0; // the count of the frame last fetched
+        bool previewBusy = false; // a frame is being fetched
+        QString note;            // a line shown while the job has made no progress yet ("Reloading models..."), until its first step
         quint64 generation = 0; // an ssh host: the session generation the host's id belongs to (the helper numbers jobs from 1 in each process)
     };
 
@@ -231,7 +235,10 @@ private:
     void poll();
     void fetch(const QString &job);
     void change(const QString &job, const JobStatus &status);
+    void submitCold(const JobRequest &request, Reply<QString> reply);
     void fail(const QString &job, const Error &error);
+    // Fetches the newest sampling frame of a running job (GET /fugue/v1/preview/<job>) when the host says there is one not seen yet.
+    void fetchPreview(const QString &id);
 
     ProviderInstance m_instance;
     RemoteProviderOptions m_options;

@@ -239,6 +239,7 @@ that died with such a line last in its log as `out_of_memory` (`HelperProvider::
 | `POST /fugue/v1/status`, `/cancel` `{"job"}` | as over stdio |
 | `POST /fugue/v1/result` `{"job"}` | `{"outputs": {NAME: {"file": i, "format": "png\|conditioning\|latent\|y4m\|ply", "size"} or a list}, "used", "stats"?}`; `stats` is `{"peak_vram_mb", "held_vram_mb", "seconds"}`, each when it can be told (`seconds`: the job's own time, from its start on the worker to its end, for the run time estimate of a job sent before its node began): the device memory the job held at its peak (what was free while the helper last held no model, less the least free while the job ran, sampled every 50 ms; the runtime's own context is not in it, another program's use during the job moves it), and what the helper's loaded models took when it ended (`src/peak_memory.h`) |
 | `GET /fugue/v1/result/<job>/<i>` | the bytes of output file `i`, `application/octet-stream` |
+| `GET /fugue/v1/preview/<job>` | the newest sampling frame of the job, a PNG (`image/png`); 404 when the job has none. The `status` of a job that has written frames carries `"preview_seq"`, their count: Fugue asks for the frame only when it grew ([Step previews](#step-previews-latentsample)) |
 | `POST /fugue/v1/shutdown` `{}` | `{}`; does nothing |
 | `POST /fugue/v1/upload_begin`, `upload_chunk`, `upload_status`, `upload_end`, `upload_cancel` | the chunked upload of large inputs: [Uploads](#uploads-735) |
 
@@ -580,9 +581,14 @@ cheap latent-to-RGB projection (a picture of the latent's size, a few ms), `vae`
 with the full VAE each time, `tae` uses the tiny autoencoder of the context's `taesd_path` (without one it is
 `proj`); anything else is none. The interval is every Nth step so that about 8 pictures come (`ceil(steps / 8)`, from
 `sample.steps`). Each picture is written beside `<output_dir>/preview.png` and renamed over it, and a status line
-`{"op": "status", ..., "preview": "<output_dir>/preview.png"}` says it is new. Video models, the one-shot
-mode and `--serve-http` make none. The key and the status field are ignored by a helper and a Fugue that do not
-know them. Pin move: `sd_set_preview_callback`, `sd_get_preview_info` and the `U8 [C,W,H]` frames are in
+`{"op": "status", ..., "preview": "<output_dir>/preview.png"}` says it is new. Video models and the one-shot
+mode make none. Over `--serve-http` there is no status line to push: the frames are written the same way, `submit` takes the same
+`"preview"` key (Fugue sends it to a host as to a local helper, from `step_preview`), `status` carries `"preview_seq"` (how many frames the
+job has written, absent before the first) and `GET /fugue/v1/preview/<job>` answers the newest as `image/png`. Fugue polls `status`, and
+fetches the frame when `preview_seq` grew, one request at a time; it keeps a frame only when it is a PNG of at most 8 MB, ends the transfer
+past that, follows no redirect, and sends the key as for any request. A failed or odd frame is no error: the run goes on without it. The
+key and the status fields are ignored by a helper and a Fugue that do not know them: an older helper gives a newer Fugue no frames, and
+an older Fugue never asks a newer helper for one. Pin move: `sd_set_preview_callback`, `sd_get_preview_info` and the `U8 [C,W,H]` frames are in
 `stable-diffusion.h` of the pin (checked at `3b12781`); a `proj` mode that does not know the model's latent
 (it logs "No latent to RGB projection known") gives no pictures, and the run is not affected.
 

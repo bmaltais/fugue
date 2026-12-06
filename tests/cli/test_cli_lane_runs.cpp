@@ -532,15 +532,14 @@ private slots:
         QCOMPARE(lane.lane, QString("gx10"));
         QTRY_COMPARE_WITH_TIMEOUT(m_host->nodes.size(), 1, 45000); // past the place where a local worker would have asked
         QTest::qWait(500);
-        // `fugue run` itself asks every host about the files kept for it (its own process and session, gone with it): that is the one. The
-        // lane's worker, and the scheduler it runs, ask no ssh host.
-        QCOMPARE(sshSessions(), 1);
+        // Nothing of this run may go to an ssh host (its node is pinned to gx10), so neither `fugue run` nor the lane's worker starts a session.
+        QCOMPARE(sshSessions(), 0);
         // The control, which shows that a session is told from none here: a local run with a node that is placed by itself (so its
-        // scheduler asks every provider, the ssh host too) starts one in its worker, as the lane's did before.
+        // scheduler asks every provider, the ssh host too) starts one.
         const Started local = start("auto.fugue");
         QCOMPARE(local.lane, QString("local"));
         QTRY_COMPARE_WITH_TIMEOUT(statusOf(local.id), QString("running"), 45000);
-        QTRY_VERIFY_WITH_TIMEOUT(sshSessions() >= 2, 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(sshSessions() >= 1, 20000);
     }
 
     // A run that waits says which run it waits for, and that is the run of its own lane (not a local run that has nothing to do with it).

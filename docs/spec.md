@@ -2844,6 +2844,12 @@ runs (a systemd user unit, `helper/fugue-helper.service`); Fugue never starts or
   output folder, so the nodes downstream see the same `{"path"}` as with the local helper. A stage's
   conditioning or latent file made on one machine therefore feeds the next stage on the other: a workflow
   can mix the machines (encode on the host, sample here), only if both have the same model.
+- A sampling on a host shows its steps as a local one does (8.10, `step_preview`): the submit carries the same `"preview"` key, the
+  host's `status` carries `"preview_seq"` once it has written frames, and Fugue fetches the newest with
+  `GET /fugue/v1/preview/<job>` when that count grew (one request at a time, a PNG of at most 8 MB, no redirect, the key as for any request).
+  An older helper has no such field: it gives no frames and no error.
+- A job for an ssh host whose session is not up says what it waits for on the run pill: "Connecting to <host>…" while the session starts,
+  then "Reloading models…" until the first step when the session is a restart (the helper of the new session has no model loaded).
 - Models go as handles, `{name, sha256, size?}`, in place of paths: the stage nodes do not look for the
   files on this machine, and so do not run the checks that read them (parts that do not fit, LoRAs that do
   not fit, 2.5). The host does not run them either: a set of files that does not fit fails at its load, as

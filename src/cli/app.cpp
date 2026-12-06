@@ -32,6 +32,7 @@
 #include "engine/document.h"
 #include "engine/file_roots.h"
 #include "engine/providers.h"
+#include "engine/ssh_session.h"
 #include "engine/readiness.h"
 #include "engine/paired_placement.h"
 #include "engine/registry.h"
@@ -202,7 +203,12 @@ PairedVerdict pairedVerdict(const ReadinessPlan &plan, const Document &document,
         if (wait->loop)
             wait->loop->quit();
     });
-    limit.start(12000); // a describe on a paired host gives up after 10 s of silence
+    // A describe on a paired host gives up after 10 s of silence. An ssh host with no session up starts one first, which may take its start
+    // timeout (30 s) before that describe begins: a cold probe waits for it, or the host would be called silent while it is still starting.
+    bool sshAsked = false;
+    for (const ProviderInstance &instance : request.instances)
+        sshAsked = sshAsked || (instance.enabled && instance.type == QLatin1String("ssh") && isPairedHelper(instance));
+    limit.start(12000 + (sshAsked ? kSshStartTimeoutMs : 0));
     if (!wait->verdict)
         loop.exec();
     wait->loop = nullptr;

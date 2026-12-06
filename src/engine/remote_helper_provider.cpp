@@ -431,7 +431,51 @@ JobRequest withHostJobs(JobRequest request, const QHash<QString, QString> &hostJ
 void RemoteHelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
     if (const QStringList linked = linkedJobsOf(request); !linked.isEmpty())
         return submitLinked(request, linked, std::move(reply));
+    if (tunneled() && tunnelDown())
+        return submitCold(request, std::move(reply));
     submitAs({}, request, std::move(reply));
+}
+
+// A job for an ssh host with no session up: the session starts first (ssh, the helper, its models), which takes seconds with nothing else to
+// show. The job has an id of its own at once ("start-N", as a linked job has) so the run can show "Connecting to <host>..." meanwhile.
+void RemoteHelperProvider::submitCold(const JobRequest &request, Reply<QString> reply) {
+    const QString id = QStringLiteral("start-%1").arg(++m_linkCount);
+    Job job;
+    job.outputDir = request.outputDir;
+    job.status.state = QStringLiteral("running");
+    job.status.stage = QStringLiteral("connecting");
+    job.status.message = QStringLiteral("Connecting to %1…").arg(m_instance.name);
+    m_jobs.insert(id, job);
+    later(std::move(reply), Result<QString>(id));
+    QTimer::singleShot(0, this, [this, id, request] {
+        const auto found = m_jobs.constFind(id);
+        if (found == m_jobs.constEnd() || found->status.isTerminal())
+            return;
+        emit statusChanged(id, found->status);
+        QPointer<RemoteHelperProvider> self(this);
+        m_options.ssh->acquire(this, [self, id, request](const SshTunnel &tunnel, const Error &error) {
+            if (!self)
+                return;
+            if (error.code.isEmpty()) { // the session is up whatever became of this job: the next one joins it
+                self->m_tunnel = tunnel;
+                self->m_tunnelLost = false;
+            }
+            if (!self->m_jobs.contains(id) || self->m_jobs.value(id).status.isTerminal())
+                return; // cancelled meanwhile: the session stays up for the next job
+            if (!error.code.isEmpty())
+                return self->fail(id, error);
+            // The helper of a session that restarted holds none of the models: the first step waits for them to load again.
+            Job &job = self->m_jobs[id];
+            job.note = tunnel.generation > 1 ? QStringLiteral("Reloading models…") : QString();
+            job.status.message = job.note;
+            job.status.stage = QStringLiteral("starting");
+            emit self->statusChanged(id, job.status);
+            self->submitAs(id, request, [self, id](const Result<QString> &sent) {
+                if (self && !sent)
+                    self->fail(id, sent.error());
+            });
+        });
+    });
 }
 
 // A job that reads the output of jobs queued on this host (linked jobs, helper/README.md): it has an id of its own at once ("link-N"), so the
@@ -629,10 +673,15 @@ void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QStr
         message.insert("model", request.model);
     if (request.keepOutputs) // the next stages run there too: the stage files stay as blobs, and the result names them
         message.insert("keep_outputs", true);
+    // The picture of the sampling (8.10), as the local helper is asked: a key a helper without it ignores, so it gives no frames.
+    if (const QString preview = HelperProvider::previewMode(request.capability); !preview.isEmpty())
+        message.insert("preview", preview);
     post(QStringLiteral("submit"), message, std::move(answer), true);
 }
 
 void RemoteHelperProvider::startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply, const QString &linkedId) {
+    if (!linkedId.isEmpty() && (!m_jobs.contains(linkedId) || m_jobs.value(linkedId).status.isTerminal()))
+        return; // cancelled (or failed) while the host was asked: a job that is over stays over
     const QString id = linkedId.isEmpty() ? QStringLiteral("upload-%1").arg(++m_uploadCount) : linkedId;
     auto upload = std::make_shared<Upload>();
     upload->request = request;
@@ -1093,12 +1142,52 @@ void RemoteHelperProvider::poll() {
             if (status.state == QLatin1String("done"))
                 return fetch(id); // polling stays set until the files are here
             job.polling = false;
+            // A host that has frames of the sampling counts them; an older one has no such field and gives none.
+            job.previewSeq = quint64(answer->value("preview_seq").toDouble());
             if (status.state != job.status.state || status.progress != job.status.progress || status.stage != job.status.stage)
                 change(id, status);
+            if (job.previewSeq > job.previewSeen)
+                fetchPreview(id);
         });
     }
     if (!active)
         m_poll.stop();
+}
+
+namespace {
+constexpr qint64 kMaxPreviewBytes = qint64(8) << 20; // a frame of the sampling is a small picture: more is cut off
+}
+
+void RemoteHelperProvider::fetchPreview(const QString &id) {
+    Job &job = m_jobs[id];
+    if (job.previewBusy || job.hostJob.isEmpty() || tunnelDown() || !keyVerified()) // not asked while the key needs a look: the next poll will
+        return;
+    job.previewBusy = true;
+    const quint64 seq = job.previewSeq;
+    QPointer<RemoteHelperProvider> self(this);
+    QNetworkReply *reply = request(QStringLiteral("GET"), QStringLiteral("/fugue/v1/preview/%1").arg(QString::fromLatin1(QUrl::toPercentEncoding(job.hostJob))), {});
+    // A host that sends more than a frame can be is cut off, so a body is never taken whole into memory.
+    connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64) {
+        if (received > kMaxPreviewBytes)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [self, id, seq, reply] {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray bytes = reply->readAll();
+        reply->deleteLater();
+        if (!self || !self->m_jobs.contains(id))
+            return;
+        Job &job = self->m_jobs[id];
+        job.previewBusy = false;
+        job.previewSeen = seq; // a frame that did not come is not asked for again until the host has a newer one
+        static const QByteArray png("\x89PNG\r\n\x1a\n");
+        if (status != 200 || bytes.isEmpty() || bytes.size() > kMaxPreviewBytes || !bytes.startsWith(png) || job.status.isTerminal())
+            return; // a missing or odd frame is no error: the run goes on without it
+        JobStatus shown = job.status;
+        shown.preview = bytes;
+        job.status = shown; // not change(): a status request may be out, and that one is still polling
+        emit self->statusChanged(id, shown);
+    });
 }
 
 void RemoteHelperProvider::fail(const QString &job, const Error &error) {
@@ -1111,13 +1200,15 @@ void RemoteHelperProvider::fail(const QString &job, const Error &error) {
 void RemoteHelperProvider::change(const QString &job, const JobStatus &status) {
     Job &held = m_jobs[job];
     held.status = status;
+    if (held.status.message.isEmpty() && held.status.progress == 0 && !held.note.isEmpty() && !status.isTerminal())
+        held.status.message = held.note; // what the person waits for until the first step (submitCold)
     held.polling = false;
     if (status.isTerminal()) {
         touch();
         if (!m_linked.isEmpty())
             resolveLinkedLater(); // the jobs that read this one end with it
     }
-    emit statusChanged(job, status);
+    emit statusChanged(job, held.status);
 }
 
 namespace {
@@ -1445,6 +1536,12 @@ void RemoteHelperProvider::startDone(const QString &why) {
 void RemoteHelperProvider::sessionEnded(const QString &why) {
     m_tunnel = {};
     m_tunnelLost = true;
+    // A cold job (submitCold) that only waits for its session has nothing on the ended one: a late `ended` of the generation before
+    // must not fail it.
+    QSet<QString> waiting;
+    for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it)
+        if (it->hostJob.isEmpty() && it->generation == 0 && !m_uploads.contains(it.key()) && !m_linked.contains(it.key()) && it.key().startsWith(QLatin1String("start-")))
+            waiting.insert(it.key());
     for (const std::shared_ptr<Upload> &upload : std::as_const(m_uploads)) {
         upload->cancelled->store(true);
         if (upload->inFlight)
@@ -1456,6 +1553,8 @@ void RemoteHelperProvider::sessionEnded(const QString &why) {
                                   QStringLiteral("The ssh session to %1 ended%2").arg(m_instance.name, why.isEmpty() ? QStringLiteral(" (it was idle).") : QStringLiteral(": ") + why),
                                   QStringLiteral("The next job starts it again. Check that `ssh %1` works in a terminal.").arg(m_options.ssh->host().destination));
     for (const QString &id : m_jobs.keys()) {
+        if (waiting.contains(id))
+            continue;
         if (!m_jobs.value(id).status.isTerminal())
             fail(id, error);
         m_jobs[id].hostJob.clear(); // an id of the ended helper: it means nothing now, and the next helper's "1" is another job

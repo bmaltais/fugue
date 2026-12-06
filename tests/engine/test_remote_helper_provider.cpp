@@ -71,6 +71,15 @@ public:
                       return HttpResponse{200, bytes, "application/octet-stream"};
                   });
     }
+    // GET /fugue/v1/preview/<job>: the newest sampling frame, answered with the bearer key.
+    void preview(const QByteArray &job, const QByteArray &bytes) {
+        server.on("GET", "/fugue/v1/preview/" + job, [bytes](const HttpRequest &request) {
+            if (request.headers.value("authorization") != "Bearer " + kKey)
+                return failure(401, QStringLiteral("unauthorized"), QStringLiteral("Bad key."));
+            return HttpResponse{200, bytes, "image/png"};
+        });
+    }
+    int previewRequests(const QByteArray &job) const { return int(server.requestsTo("GET", "/fugue/v1/preview/" + job).size()); }
     QJsonObject last(const QByteArray &name) const {
         const QList<HttpRequest> sent = server.requestsTo("POST", "/fugue/v1/" + name);
         return sent.isEmpty() ? QJsonObject() : parsed(sent.last().body);
@@ -454,6 +463,66 @@ private slots:
         QCOMPARE(result->outputs.value("note").toString(), QStringLiteral("text"));
         QCOMPARE(result->used.value("seed").toInt(), 7);
         QCOMPARE(result->stats.value("seconds").toDouble(), 2.5); // the host's own time of the job reaches the run time estimate (#603)
+    }
+
+    // Step previews of a host (8.7): the status counts the frames, the provider fetches the newest when the count grows, and an older host
+    // (no count) is never asked.
+    void aSamplingFrameOfAHostReachesTheJobStatus() {
+        const QByteArray png = QByteArray("\x89PNG\r\n\x1a\n") + QByteArray("frame bytes"); // the signature is what is checked
+        Host host;
+        int polls = 0;
+        host.op("submit", [](const QJsonObject &) { return HttpResponse{200, json({{"job", "j1"}})}; });
+        host.op("status", [&polls](const QJsonObject &) {
+            ++polls;
+            return HttpResponse{200, json(polls < 6 ? QJsonObject{{"state", "running"}, {"progress", 0.5}, {"preview_seq", 1}}
+                                                    : QJsonObject{{"state", "done"}, {"progress", 1.0}})};
+        });
+        host.op("result", [](const QJsonObject &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        host.preview("j1", png);
+        const auto remote = provider(host);
+        QList<JobStatus> seen;
+        connect(remote.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { seen.append(status); });
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { remote->submit(sample(newDir("outP")), r); });
+        QVERIFY(job.ok());
+        QCOMPARE(waitDone(*remote, *job).state, QStringLiteral("done"));
+        QVERIFY(std::any_of(seen.cbegin(), seen.cend(), [&](const JobStatus &s) { return s.preview == png; }));
+        QCOMPARE(host.previewRequests("j1"), 1); // the same count is not fetched again
+        const QString mode = HelperProvider::previewMode(QStringLiteral("latent.sample"));
+        QCOMPARE(host.last("submit").value("preview").toString(), mode); // asked as a local helper is
+    }
+
+    void aHostWithoutFramesIsNeverAskedForOneAndABadFrameIsIgnored() {
+        Host host;
+        int polls = 0;
+        host.op("submit", [](const QJsonObject &) { return HttpResponse{200, json({{"job", "j1"}})}; });
+        host.op("status", [&polls](const QJsonObject &) {
+            ++polls;
+            return HttpResponse{200, json(polls < 4 ? QJsonObject{{"state", "running"}, {"progress", 0.5}} : QJsonObject{{"state", "done"}})};
+        });
+        host.op("result", [](const QJsonObject &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        host.preview("j1", "<html>not a picture</html>");
+        const auto remote = provider(host);
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { remote->submit(sample(newDir("outQ")), r); });
+        QVERIFY(job.ok());
+        QCOMPARE(waitDone(*remote, *job).state, QStringLiteral("done"));
+        QCOMPARE(host.previewRequests("j1"), 0);
+
+        Host odd;
+        int again = 0;
+        odd.op("submit", [](const QJsonObject &) { return HttpResponse{200, json({{"job", "j1"}})}; });
+        odd.op("status", [&again](const QJsonObject &) {
+            ++again;
+            return HttpResponse{200, json(again < 4 ? QJsonObject{{"state", "running"}, {"progress", 0.5}, {"preview_seq", 1}} : QJsonObject{{"state", "done"}})};
+        });
+        odd.op("result", [](const QJsonObject &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        odd.preview("j1", "<html>not a picture</html>");
+        const auto other = provider(odd);
+        QList<JobStatus> seen;
+        connect(other.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { seen.append(status); });
+        const Result<QString> second = await<QString>([&](Reply<QString> r) { other->submit(sample(newDir("outR")), r); });
+        QVERIFY(second.ok());
+        QCOMPARE(waitDone(*other, *second).state, QStringLiteral("done")); // no error from the bad frame
+        QVERIFY(std::none_of(seen.cbegin(), seen.cend(), [](const JobStatus &s) { return !s.preview.isEmpty(); }));
     }
 
     // A video latent's decode (#105) is a video file of its own, in the engine's output folder too.

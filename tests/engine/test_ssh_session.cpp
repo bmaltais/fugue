@@ -510,11 +510,73 @@ private slots:
         const QString firstKey = keyOf(QStringLiteral("gx10"));
         const Result<QString> again = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
         QVERIFY2(again.ok(), qPrintable(why(again)));
-        QCOMPARE(starts(QStringLiteral("gx10")), 2);
-        QVERIFY(keyOf(QStringLiteral("gx10")) != firstKey);
+        FUGUE_WAIT_COMPARE(starts(QStringLiteral("gx10")), 2, 5000); // a job of a cold host has its id at once; the session starts behind it
+        FUGUE_WAIT_VERIFY(keyOf(QStringLiteral("gx10")) != firstKey, 5000);
         QVERIFY(argumentsOf(QStringLiteral("gx10"), 0).at(argumentsOf(QStringLiteral("gx10"), 0).indexOf(QStringLiteral("-L")) + 1) !=
                 argumentsOf(QStringLiteral("gx10"), 1).at(argumentsOf(QStringLiteral("gx10"), 1).indexOf(QStringLiteral("-L")) + 1));
         QCOMPARE(host.rejected, 0);
+    }
+
+    // A cold session says what it waits for, and a restart says the models load again (spec 8.7).
+    void aColdStartSaysConnectingAndARestartSaysReloadingModels() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QStringList messages;
+        QObject::connect(provider.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { messages << status.message; });
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(first.ok(), qPrintable(why(first)));
+        FUGUE_WAIT_VERIFY(host.server.requestsTo("POST", "/fugue/v1/status").size() >= 1, 5000);
+        QVERIFY2(messages.contains(QStringLiteral("Connecting to gx10…")), qPrintable(messages.join('|')));
+        QVERIFY(!messages.contains(QStringLiteral("Reloading models…"))); // the first session loads nothing again
+        const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        ::kill(pids.first().toInt(), SIGKILL);
+        FUGUE_WAIT_VERIFY(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(first.value(), r); }).value().isTerminal(), 5000);
+        messages.clear();
+        const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(second.ok(), qPrintable(why(second)));
+        FUGUE_WAIT_VERIFY(messages.contains(QStringLiteral("Reloading models…")), 5000);
+        QVERIFY(messages.contains(QStringLiteral("Connecting to gx10…")));
+    }
+
+    // A job made for a cold host while the end of the old session is still on its way (`ended` is queued) waits for its own session: the
+    // late end of the old one does not fail it.
+    void aColdJobIsNotFailedByTheLateEndOfTheSessionBeforeIt() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        host.server.on("POST", "/fugue/v1/status", [](const HttpRequest &) { return HttpResponse{200, json({{"state", "done"}})}; });
+        host.server.on("POST", "/fugue/v1/result", [](const HttpRequest &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        instance.settings.insert("idle_timeout_s", QStringLiteral("1"));
+        const auto provider = providerFor(instance);
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY(first.ok());
+        FUGUE_WAIT_COMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(first.value(), r); }).value().state, QStringLiteral("done"), 5000);
+        // With this thread not running events, the session's idle stop ends the session and queues `ended` for it; the next job meets the
+        // session already gone, then the old session's end arrives.
+        QThread::msleep(2200);
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(job.ok(), qPrintable(why(job)));
+        QVERIFY2(job.value().startsWith(QStringLiteral("start-")), qPrintable(job.value()));
+        JobStatus status;
+        FUGUE_WAIT_VERIFY((status = await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value()).state == QLatin1String("done"), 5000);
+        QVERIFY(status.error.code.isEmpty());
+    }
+
+    // A cold job cancelled before its session is up leaves the session usable: the next job does not claim to connect again.
+    void aCancelledColdJobStillLetsTheNextJoinTheSession() {
+        addHost(QStringLiteral("gx10"));
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY(first.ok());
+        QVERIFY(await<QString>([&](Reply<QString> r) { provider->cancel(first.value(), r); }).ok());
+        QStringList messages;
+        QObject::connect(provider.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { messages << status.message; });
+        const auto session = SshSession::forHost(sshHostOf(instanceFor(QStringLiteral("gx10"))));
+        FUGUE_WAIT_VERIFY(session->current().has_value(), 5000); // its session came up although nobody wanted it
+        const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY(second.ok());
+        QVERIFY2(!second.value().startsWith(QStringLiteral("start-")), qPrintable(second.value()));
+        QTest::qWait(100);
+        QVERIFY2(!messages.contains(QStringLiteral("Connecting to gx10…")), qPrintable(messages.join('|')));
     }
 
     void aJobFromAnEndedGenerationIsNeverPolledOnTheNewOne() {
@@ -522,6 +584,7 @@ private slots:
         const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
         const Result<QString> job = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
         QVERIFY(job.ok());
+        FUGUE_WAIT_VERIFY(host.server.requestsTo("POST", "/fugue/v1/status").size() >= 1, 5000); // the session starts behind the job's id
         const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         ::kill(pids.first().toInt(), SIGKILL);
         FUGUE_WAIT_VERIFY(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().isTerminal(), 5000);
@@ -554,7 +617,9 @@ private slots:
         FUGUE_WAIT_VERIFY(!await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); }).ok(), 3000); // it knows
         const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
         QVERIFY2(second.ok(), qPrintable(why(second)));
-        QCOMPARE(second.value(), QStringLiteral("s2-1")); // the host's "1" again, another job
+        QVERIFY(second.value() != first.value()); // the host's "1" again, another job: a cold host's job has an id of its own (start-N)
+        QVERIFY(second.value().startsWith(QStringLiteral("start-")));
+        FUGUE_WAIT_COMPARE(host.server.requestsTo("POST", "/fugue/v1/submit").size(), qsizetype(2), 5000);
         QCOMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(first.value(), r); }).value().state, QStringLiteral("done")); // not replaced
 
         JobRequest reads = sample();
