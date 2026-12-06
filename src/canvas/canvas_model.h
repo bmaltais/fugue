@@ -62,6 +62,7 @@
 // - Text size: FugueCanvas binds textSize to the theme's; rows and titles follow it.
 
 #include "canvas/canvas_gesture.h"
+#include "canvas/card_stack.h"
 #include "engine/control_panel.h"
 #include "canvas/group_edit.h"
 #include "canvas/link_jump.h"
@@ -639,6 +640,13 @@ public:
     Q_INVOKABLE bool cardUnderAt(qreal x, qreal y) const;
     // Whether card `a` is drawn over card `b` (the stacking order, then the row order between equals, as portAt reads it).
     Q_INVOKABLE bool drawnAbove(const QString &a, const QString &b) const;
+    // The card that takes the pointer at a world point: the one on top by its body or its error chip ("": none).
+    Q_INVOKABLE QString cardOwnerAt(qreal x, qreal y) const;
+    // Whether card `node` takes the pointer there (CardTopMask asks, through FugueCanvas.isTopAt).
+    Q_INVOKABLE bool cardOnTopAt(const QString &node, qreal x, qreal y) const;
+    // The window reports where a card's error chip hangs, from the card's top left (y, height; 0 height: none), as it is
+    // part of the card's hit shape (card_stack.h).
+    Q_INVOKABLE void setErrorChip(const QString &node, qreal y, qreal height);
     Q_INVOKABLE bool takesPointer(QQuickItem *item, const QPointF &scene) const;
     // What a wheel at the point moves on this card, or null: the scroll bar of a text that scrolls in its slot, or a viewer
     // that leaves its wheel to the canvas (ownWheel false).
@@ -1370,6 +1378,8 @@ private:
     int m_stackTop = 0;
     void raise(const QString &node);
     int topRowAt(const QPointF &at) const;
+    fugue::cardstack::Cards cardShapes() const;
+    QHash<QString, QRectF> m_errorChips; // node -> (0, y, 0, height) of its error chip, as the window reports it
 
     struct NodeRow {
         QString id;
