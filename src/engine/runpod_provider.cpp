@@ -34,6 +34,10 @@ Error RunPodIdleProvider::notRunning() const {
     if (m_legacy)
         return makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1's pod was started by an older Fugue and cannot be used by this one.").arg(m_instance.name),
                          QStringLiteral("Stop it (Settings > Providers or `fugue runpod stop`) and start a new one."));
+    // A ready pod bills while this says nothing is there: its ssh key folder is gone, so no session can reach it, and only Stop ends it.
+    if (const RunPodState state = loadRunPodState(m_instance.name); state.state == QLatin1String("ready") && state.transport == QLatin1String("ssh"))
+        return makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1's pod is running (and billing), but its ssh key is gone, so Fugue cannot reach it.").arg(m_instance.name),
+                         QStringLiteral("Stop it (Settings > Providers or `fugue runpod stop`) and start again."));
     return makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1 has no pod running.").arg(m_instance.name),
                      QStringLiteral("Start the RunPod pod first: Settings > Providers or `fugue runpod start`. A run never starts one, and --allow-remote does not either."));
 }

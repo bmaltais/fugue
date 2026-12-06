@@ -935,6 +935,15 @@ private slots:
         QDir(keysRoot() + "/pod123").removeRecursively();
         QVERIFY(resolveRunPodInstances({instance()}, statePath()).first().address.isEmpty());
         QVERIFY(dynamic_cast<RunPodIdleProvider *>(createProvider(instance()).value().get()));
+        // ... and it says so, not "no pod running": the pod is still there, and billing (finding 6).
+        Result<Description> said = Result<Description>(Description());
+        bool answered = false;
+        const std::shared_ptr<Provider> idle = createProvider(instance()).value();
+        idle->describe([&](const Result<Description> &result) { said = result; answered = true; });
+        QTRY_VERIFY(answered);
+        QVERIFY(!said.ok());
+        QVERIFY2(said.errors().first().message.contains("ssh key is gone"), qPrintable(said.errors().first().message));
+        QVERIFY(said.errors().first().hint.contains("Stop it"));
     }
 
     void aPodAnOlderFugueStartedCanOnlyBeEnded() {
