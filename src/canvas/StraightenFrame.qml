@@ -22,6 +22,8 @@ Item {
     property real zoom: 1
     property real angle: 0
     property bool editable: true
+    // The CanvasNode showing it (none off the canvas): a press reaches the pointer only where that card is drawn on top (CardTopMask, #957).
+    property var card: null
     property bool hint: true // say how to draw the line while there is none and the angle is 0
     readonly property real minLine: 8
 
@@ -101,6 +103,7 @@ Item {
         id: pointer
         objectName: "straightenMouse"
         anchors.fill: parent
+        containmentMask: CardTopMask { item: pointer; card: frame.card }
         acceptedButtons: Qt.LeftButton
         cursorShape: frame.editable ? Qt.CrossCursor : Qt.ArrowCursor
         enabled: frame.editable

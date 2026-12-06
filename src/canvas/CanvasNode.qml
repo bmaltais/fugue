@@ -312,7 +312,9 @@ Item {
                         color: node.look.label
                         font.pixelSize: 14
                         MouseArea {
+                            id: foldArea
                             anchors.fill: parent
+                            containmentMask: CardTopMask { item: foldArea; card: node }
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 node.canvasModel.select([node.nodeId], "replace")
@@ -583,6 +585,7 @@ Item {
                             canvasView: node.canvasView
                             nodeItem: face
                             row: input
+                            card: node
                         }
                     }
                     Text {
@@ -962,6 +965,7 @@ Item {
                     id: cropComponent
                     CropNodeView {
                         objectName: "cropViewer"
+                        card: node
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
                         look: node.look
@@ -979,6 +983,7 @@ Item {
                     id: straightenComponent
                     RotateNodeView {
                         objectName: "straightenView"
+                        card: node
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
                         look: node.look
@@ -1030,6 +1035,7 @@ Item {
                     id: compareComponent
                     CompareNodeView {
                         objectName: "compareViewer"
+                        card: node
                         canvasModel: node.canvasModel
                         nodeId: node.nodeId
                         compare: node.compare

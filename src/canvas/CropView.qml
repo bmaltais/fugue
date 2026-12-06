@@ -23,6 +23,8 @@ Item {
     // A rounded frame, as CompareView's (the Compact node card).
     property real cornerRadius: 0
     property color cornerColor: "transparent"
+    // The CanvasNode showing it (none off the canvas): see CardTopMask.
+    property var card: null
 
     signal committed(var rect)
     signal changing(var rect) // at every step of a drag, as CropFrame's
@@ -42,6 +44,7 @@ Item {
         wheelModifiers: root.wheelModifiers
         cornerRadius: root.cornerRadius
         cornerColor: root.cornerColor
+        card: root.card
         onPressed: root.pressed()
         onActivated: root.activated()
     }
@@ -58,6 +61,7 @@ Item {
             rect: root.rect
             ratio: root.ratio
             editable: root.editable
+            card: root.card
             onCommitted: r => root.committed(r)
             onChanging: r => root.changing(r)
             onPressed: root.pressed()

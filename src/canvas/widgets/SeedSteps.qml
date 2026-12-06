@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import ".."
 
 // A Fixed seed's − and + beside its dice (spec 6.2, docs/ui-ergonomics.md 2026-12-01): a press adds or takes away 1, one undo step each
 // (WidgetEdit::stepSeed), and stops at the ends of the seed's range, where its button is dimmed and does nothing. Each has a 24 px press
@@ -48,6 +49,7 @@ Item {
         MouseArea {
             id: area
             anchors.fill: parent
+            containmentMask: CardTopMask { item: area; card: step.host.card }
             hoverEnabled: true
             preventStealing: true
             cursorShape: step.usable ? Qt.PointingHandCursor : Qt.ArrowCursor

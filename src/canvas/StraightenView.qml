@@ -21,6 +21,8 @@ Item {
     // A rounded frame, as CompareView's (the Compact node card).
     property real cornerRadius: 0
     property color cornerColor: "transparent"
+    // The CanvasNode showing it (none off the canvas): see CardTopMask.
+    property var card: null
 
     signal committed(real angle)
     signal pressed
@@ -38,6 +40,7 @@ Item {
         wheelModifiers: root.wheelModifiers
         cornerRadius: root.cornerRadius
         cornerColor: root.cornerColor
+        card: root.card
         onPressed: root.pressed()
     }
     Loader {
@@ -51,6 +54,7 @@ Item {
             zoom: viewer.imageScale
             angle: root.angle
             editable: root.editable
+            card: root.card
             onCommitted: a => root.committed(a)
             onPressed: root.pressed()
         }

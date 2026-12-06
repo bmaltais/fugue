@@ -29,6 +29,8 @@ Item {
     id: frame
     required property CanvasLook look
     property size imageSize: Qt.size(0, 0)
+    // The CanvasNode showing it (none off the canvas): a press reaches the pointer only where that card is drawn on top (CardTopMask, #957).
+    property var card: null
     property real originX: 0
     property real originY: 0
     property real zoom: 1
@@ -145,6 +147,7 @@ Item {
         id: pointer
         objectName: "cropMouse"
         anchors.fill: parent
+        containmentMask: CardTopMask { item: pointer; card: frame.card }
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton
         cursorShape: cursorOf(pressed ? handle : hovered)
