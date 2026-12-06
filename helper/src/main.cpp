@@ -2713,8 +2713,7 @@ public:
         worker.detach();
         httplib::Server http;
         http.set_payload_max_length(512u * 1024 * 1024);
-        // Before the body is read (it may be 512 MB): the key, the pod's idle clock and its refusal of new work while it is being ended,
-        // and the size of an upload chunk (http_gate.h).
+        // Before the body is read (it may be 512 MB): the key and the size of an upload chunk (http_gate.h).
         http.set_pre_routing_handler(fugue_helper::keyedGate(key, m_blobs ? m_blobs->chunkMost() : 0, [this](const std::string &op) {
             if (m_idleExit)
                 m_idleExit->admit(op);
