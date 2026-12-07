@@ -22,7 +22,11 @@ Item {
     id: row
     property CanvasLook look: App.theme.look // App.theme.look unless a host gives another
     property string label
+    property string accessibleName // what a screen reader says for the header; the label when empty
     property string glyph
+    property string note // dim words after the name on the same line ("Text models" then "omarchy-local-ai")
+    property string subtitle // one dim line under the name; the header is taller while it is set
+    property var chips: [] // short words for what it offers, drawn as small pills before the status (not buttons)
     property string detail // the dim "where" column; may be empty when the name already says it
     property string where // the same, in full, for the glyph's tooltip and the accessible description
     property real detailWidth: 0
@@ -78,11 +82,13 @@ Item {
     Item {
         id: head
         width: parent.width
-        height: (row.narrow ? 13 : 10) * row.look.unit
+        height: (row.narrow || row.subtitle !== "" ? 13 : 10) * row.look.unit
         activeFocusOnTab: (row.tabStop && row.enabled) || activeFocus // Qt refuses to switch it off for the item that has the focus
         Accessible.role: Accessible.Button
-        Accessible.name: row.label
-        Accessible.description: [row.where !== "" ? row.where : row.detail, row.status].filter(t => t !== "").join(", ")
+        Accessible.name: row.accessibleName !== "" ? row.accessibleName : row.label
+        // Each part once: the place (or the instance's own name), the product, the subtitle, the chips, the status.
+        Accessible.description: [row.where !== "" ? row.where : row.detail, row.note, row.subtitle, row.chips.join(", "), row.status]
+                                    .filter((t, i, all) => t !== "" && all.indexOf(t) === i).join(". ")
         Accessible.expandable: true
         Accessible.expanded: row.expanded
         Accessible.onPressAction: row.expandRequested(!row.expanded)
@@ -121,14 +127,42 @@ Item {
                 Layout.minimumWidth: Math.min(nameText.implicitWidth, 16 * row.look.unit)
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 0.5 * row.look.unit
-                Text {
-                    id: nameText
+                RowLayout {
                     Layout.fillWidth: true
-                    text: row.label
+                    spacing: row.look.unit
+                    Text {
+                        id: nameText
+                        Layout.fillWidth: row.note === ""
+                        Layout.minimumWidth: Math.min(implicitWidth, 16 * row.look.unit)
+                        text: row.label
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: row.look.text
+                        font.pixelSize: Math.round(row.look.textSize * 7 / 6)
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: row.note !== ""
+                        text: "· " + row.note
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: row.look.label
+                        font.pixelSize: row.look.labelSize
+                    }
+                }
+                Text {
+                    id: subtitleText
+                    Layout.fillWidth: true
+                    visible: row.subtitle !== ""
+                    text: row.subtitle
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    color: row.look.text
-                    font.pixelSize: Math.round(row.look.textSize * 7 / 6)
+                    color: row.look.label
+                    font.pixelSize: row.look.labelSize
+                    HoverHandler { id: subtitleHover }
+                    ToolTip.visible: subtitleHover.hovered && subtitleText.truncated
+                    ToolTip.delay: row.look.tooltipDelay
+                    ToolTip.text: row.subtitle
                 }
                 Text { // a narrow row says its status here
                     Layout.fillWidth: true
@@ -149,6 +183,33 @@ Item {
                 elide: row.detailElide
                 color: row.look.label
                 font.pixelSize: row.look.labelSize
+            }
+            Row {
+                visible: !row.narrow && row.chips.length > 0 && width + 40 * row.look.unit < row.width
+                spacing: row.look.unit
+                Layout.alignment: Qt.AlignVCenter
+                Repeater {
+                    model: row.chips
+                    Rectangle {
+                        id: pill
+                        required property string modelData
+                        width: pillText.implicitWidth + 3 * row.look.unit
+                        height: pillText.implicitHeight + row.look.unit
+                        radius: height / 2
+                        color: "transparent"
+                        border.width: 1
+                        border.color: row.look.label
+                        opacity: 0.8
+                        Text {
+                            id: pillText
+                            anchors.centerIn: parent
+                            text: pill.modelData
+                            textFormat: Text.PlainText
+                            color: row.look.label
+                            font.pixelSize: Math.round(row.look.labelSize * 0.9)
+                        }
+                    }
+                }
             }
             Text {
                 id: statusText

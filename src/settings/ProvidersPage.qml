@@ -8,7 +8,8 @@ import "../canvas"
 import "../kit/KitKeys.js" as KitKeys
 
 // The Providers page of the settings panel (spec 8.2, 8.8), on the Drift kit: a search box, then one line per service in a list
-// (glyph, name, where it runs, its status, its switch), one of them open at a time to show its settings in a tray, and a closed row
+// (name, what it offers, its status, its switch) in a card per machine (heading: This computer, gx10, RunPod, Cloud services), one of them
+// open at a time to show its settings in a tray, and a closed row
 // "Add a service" that holds the well-known services (provider_presets.h). The search filters the list and the catalogue as you
 // type (SettingsModel.providerMatches). A cloud service opens on its Key; its name, address and rare settings sit under Advanced. A key
 // shows only whether it is set: typing one sends it to the model once, and it is never shown (the eye shows what is being typed, not
@@ -34,6 +35,7 @@ ColumnLayout {
     property var keep: null // {name, part}: the focus to put back once the list is made again
     property string tabName // the last header used: the only one Tab stops on
     property int removeRow: -1
+    property string keepMachine // the machine whose heading has the focus again once the cards are made again (after a move by key)
 
     readonly property string query: search.text.trim()
     readonly property bool searching: query !== ""
@@ -44,24 +46,33 @@ ColumnLayout {
     readonly property bool nothing: searching && shownNames.length === 0 && shownPresets.length === 0
     readonly property string tabRow: shownNames.includes(tabName) ? tabName : (shownNames.length > 0 ? shownNames[0] : "")
 
-    // The shared "where" column: as wide as the widest word, at most 22u.
-    function whereWord(placement) { return (presets.find(p => p.placement === placement) ?? {placementText: ""}).placementText }
-    TextMetrics { id: tmCloud; font.pixelSize: page.look.labelSize; text: page.whereWord("cloud") }
-    TextMetrics { id: tmMachine; font.pixelSize: page.look.labelSize; text: page.whereWord("machine") }
-    TextMetrics { id: tmNetwork; font.pixelSize: page.look.labelSize; text: page.whereWord("network") }
-    readonly property real detailWidth: Math.min(22 * u, Math.ceil(Math.max(tmCloud.advanceWidth, tmMachine.advanceWidth, tmNetwork.advanceWidth)))
+    // The machines in order, each with its services (the model's rows, which the engine keeps together): [{id, title, kind, meta, members}].
+    readonly property var machineGroups: {
+        const groups = []
+        for (const entry of model.providers) {
+            if (entry.machineFirst)
+                groups.push({id: entry.machineId, title: entry.machineTitle, kind: entry.machineKind, meta: entry.machineMeta, members: []})
+            groups[groups.length - 1].members.push(entry)
+        }
+        return groups
+    }
 
     // --- state, kept by name ------------------------------------------------------------------
 
-    function indexOfName(name) {
-        for (let i = 0; i < rows.count; ++i) {
-            const r = rows.itemAt(i) as KitDisclosureRow
-            if (r && r.rowKey === name)
-                return i
+    function allRows() {
+        const found = []
+        for (let g = 0; g < machines.count; ++g) {
+            const card = machines.itemAt(g)
+            for (let k = 0; card && k < card.serviceRepeater.count; ++k) {
+                const r = card.serviceRepeater.itemAt(k) as KitDisclosureRow
+                if (r)
+                    found.push(r)
+            }
         }
-        return -1
+        return found
     }
-    function rowByName(name) { return rows.itemAt(indexOfName(name)) as KitDisclosureRow }
+    function indexOfName(name) { return allRows().find(r => r.rowKey === name)?.index ?? -1 }
+    function rowByName(name) { return allRows().find(r => r.rowKey === name) ?? null }
     function findPart(item, objectName) {
         if (item.objectName === objectName && item.visible)
             return item
@@ -97,7 +108,7 @@ ColumnLayout {
         keep = null
         if (at < 0)
             return
-        const r = rows.itemAt(at) as KitDisclosureRow
+        const r = allRows().find(row => row.index === at)
         const target = part === "header" ? r.header : (findPart(r, part.replace("-#", "-" + at)) ?? r.header)
         const focusable = target.input ?? target // a field's text input, else the item itself
         focusable.forceActiveFocus(Qt.OtherFocusReason)
@@ -111,6 +122,13 @@ ColumnLayout {
         if (!ok && rename)
             page.carry(rename.to, rename.from)
         return ok
+    }
+    function moveMachine(card, delta) {
+        if (page.searching || page.locked || card.index + delta < 0 || card.index + delta >= page.machineGroups.length)
+            return
+        page.keepMachine = card.modelData.id
+        if (!page.edit(() => page.model.moveMachine(card.modelData.members[0].row, delta)))
+            page.keepMachine = ""
     }
     function carry(from, to) {
         if (expandedName === from)
@@ -309,42 +327,13 @@ ColumnLayout {
 
     // --- the list ------------------------------------------------------------------------------
 
-    KitGroup {
-        objectName: "providerList"
-        Layout.fillWidth: true
-        Layout.topMargin: 3 * page.u
-        look: page.look
-        KitRow {
-            objectName: "providerEmpty"
-            look: page.look
-            visible: page.model.providers.length === 0 && !page.nothing
-            label: qsTr("No service yet")
-            hint: qsTr("Add one below")
-        }
-        KitRow {
-            objectName: "providerNoMatch"
-            look: page.look
-            visible: page.nothing || (page.searching && page.model.providers.length > 0 && page.shownNames.length === 0)
-            label: page.nothing ? qsTr("Nothing matches \"%1\"").arg(page.query) : qsTr("None of your services match")
-            KitChip {
-                objectName: "providerClearSearch"
-                look: page.look
-                visible: page.nothing
-                text: qsTr("Clear search")
-                onTapped: { search.text = ""; search.focusField() }
-            }
-        }
-        Repeater {
-            id: rows
-            model: page.model.providers
-            onItemAdded: (index, item) => {
-                if (page.keep && (item as KitDisclosureRow).rowKey === page.keep.name)
-                    Qt.callLater(page.restoreFocus)
-            }
-            delegate: KitDisclosureRow {
-                id: row
-                required property var modelData
-                required property int index
+    // The rows of a machine's card: one Component, made by each machine's Repeater below with that entry's map as `modelData`.
+    Component {
+        id: serviceRow
+        KitDisclosureRow {
+            id: row
+            required property var modelData
+            readonly property int index: modelData.row // its place in the whole list, which the model's setters take
                 readonly property bool cloud: modelData.cloud === true
                 readonly property string keyUrl: WebLink.address(modelData.keyUrl ?? "") // only a plain web address, in its encoded form; else empty, and no "Get a key"
                 readonly property bool advancedShown: page.advancedOpen[modelData.name] === true
@@ -364,11 +353,12 @@ ColumnLayout {
                 bodyName: "providerBody-" + index
                 look: page.look
                 visible: !page.searching || page.shownNames.includes(modelData.name)
-                label: modelData.name
-                glyph: modelData.placement === "cloud" ? "cloud" : modelData.placement === "machine" ? "monitor" : "server"
-                detail: modelData.placementText.toLowerCase() === modelData.name.toLowerCase() ? "" : modelData.placementText
-                where: modelData.placementText
-                detailWidth: page.detailWidth
+                label: modelData.offerTitle
+                accessibleName: modelData.offerTitle === modelData.machineTitle ? modelData.offerTitle : qsTr("%1 on %2").arg(modelData.offerTitle).arg(modelData.machineTitle)
+                note: modelData.serviceTitle
+                subtitle: modelData.serviceLine
+                chips: modelData.chips
+                where: modelData.name !== modelData.offerTitle ? modelData.name : ""
                 status: modelData.statusText
                 statusStrong: modelData.statusStrong
                 expanded: page.expandedName === modelData.name
@@ -378,7 +368,7 @@ ColumnLayout {
                 onStepRequested: delta => page.step(modelData.name, delta)
                 onMoveRequested: delta => {
                     const to = row.index + delta
-                    if (!page.searching && !page.locked && to >= 0 && to < page.model.providers.length)
+                    if (!page.searching && !page.locked && !(delta < 0 ? row.modelData.machineFirst : row.modelData.machineLast))
                         page.edit(() => page.model.moveProvider(row.index, to))
                 }
                 onShownChanged: if (page.revealName === modelData.name) page.host.showAll(row, header.height + shown)
@@ -789,9 +779,9 @@ ColumnLayout {
                             look: page.look
                             glyph: "arrow-up"
                             round: true
-                            dimmed: row.index === 0 || page.searching || page.locked
+                            dimmed: row.modelData.machineFirst || page.searching || page.locked
                             tip: page.locked ? qsTr("Fix providers.json first") : page.searching ? qsTr("Clear the search to change the order")
-                                 : row.index === 0 ? qsTr("Already first") : qsTr("Move up")
+                                 : row.modelData.machineFirst ? qsTr("Already first on %1").arg(row.modelData.machineTitle) : qsTr("Move up")
                             onTapped: if (!dimmed) page.edit(() => page.model.moveProvider(row.index, row.index - 1))
                         }
                         KitChip {
@@ -799,9 +789,9 @@ ColumnLayout {
                             look: page.look
                             glyph: "arrow-down"
                             round: true
-                            dimmed: row.index >= page.model.providers.length - 1 || page.searching || page.locked
+                            dimmed: row.modelData.machineLast || page.searching || page.locked
                             tip: page.locked ? qsTr("Fix providers.json first") : page.searching ? qsTr("Clear the search to change the order")
-                                 : row.index >= page.model.providers.length - 1 ? qsTr("Already last") : qsTr("Move down")
+                                 : row.modelData.machineLast ? qsTr("Already last on %1").arg(row.modelData.machineTitle) : qsTr("Move down")
                             onTapped: if (!dimmed) page.edit(() => page.model.moveProvider(row.index, row.index + 1))
                         }
                     }
@@ -817,6 +807,148 @@ ColumnLayout {
                         Accessible.name: qsTr("Remove %1").arg(row.modelData.name)
                         // A stored key is lost with it: ask, with Keep as the answer a stray Enter gives. Nothing stored, nothing lost.
                         onTapped: if (!dimmed) page.askRemove(row.index, row.modelData.keySet)
+                    }
+                }
+        }
+    }
+
+    // --- the list ------------------------------------------------------------------------------
+
+    // One card per machine, its heading first (This computer, gx10-f5f4, RunPod, Cloud services), then its services. The engine orders the
+    // list by machine as it loads it, so the cards come in the order a run tries them.
+    ColumnLayout {
+        objectName: "providerList"
+        Layout.fillWidth: true
+        Layout.topMargin: 3 * page.u
+        spacing: 3 * page.u
+        KitGroup {
+            Layout.fillWidth: true
+            look: page.look
+            visible: page.model.providers.length === 0 || page.nothing || (page.searching && page.shownNames.length === 0)
+            KitRow {
+                objectName: "providerEmpty"
+                look: page.look
+                visible: page.model.providers.length === 0 && !page.nothing
+                label: qsTr("No service yet")
+                hint: qsTr("Add one below")
+            }
+            KitRow {
+                objectName: "providerNoMatch"
+                look: page.look
+                visible: page.nothing || (page.searching && page.model.providers.length > 0 && page.shownNames.length === 0)
+                label: page.nothing ? qsTr("Nothing matches \"%1\"").arg(page.query) : qsTr("None of your services match")
+                KitChip {
+                    objectName: "providerClearSearch"
+                    look: page.look
+                    visible: page.nothing
+                    text: qsTr("Clear search")
+                    onTapped: { search.text = ""; search.focusField() }
+                }
+            }
+        }
+        Repeater {
+            id: machines
+            model: page.machineGroups
+            delegate: KitGroup {
+                id: card
+                required property var modelData
+                required property int index
+                property alias serviceRepeater: serviceRows
+                Layout.fillWidth: true
+                look: page.look
+                visible: !page.searching || card.modelData.members.some(m => page.shownNames.includes(m.name))
+                Item { // the heading: the machine's name and what is true of all its services
+                    id: heading
+                    objectName: "providerMachine-" + card.index
+                    width: parent.width
+                    height: 9 * page.u
+                    activeFocusOnTab: false // Tab walks the rows; a heading is reached with Up and Down from its first row, or by a click
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: card.modelData.title
+                    Accessible.description: qsTr("Alt+Up or Alt+Down moves %1 and its services").arg(card.modelData.title)
+                    Component.onCompleted: if (page.keepMachine === card.modelData.id) {
+                        page.keepMachine = ""
+                        Qt.callLater(() => heading.forceActiveFocus(Qt.OtherFocusReason))
+                    }
+                    Keys.onPressed: event => {
+                        if ((event.modifiers & Qt.AltModifier) && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                            page.moveMachine(card, event.key === Qt.Key_Up ? -1 : 1)
+                            event.accepted = true
+                        }
+                    }
+                    TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: heading.forceActiveFocus(Qt.MouseFocusReason) }
+                    Rectangle { // the focus ring, as a row's
+                        anchors { fill: parent; margins: page.u }
+                        radius: Math.min(page.look.params.cornerWell * page.u, height / 2)
+                        color: "transparent"
+                        border.width: heading.activeFocus && FocusInput.keyboard ? 2 : 0
+                        border.color: page.look.accent
+                    }
+                    RowLayout {
+                        anchors {
+                            fill: parent
+                            leftMargin: page.look.params.rowPadLeft * page.u
+                            rightMargin: page.look.params.rowPadRight * page.u
+                        }
+                        spacing: page.look.params.rowGap * page.u
+                        Glyph {
+                            look: page.look
+                            name: card.modelData.kind === "cloud" || card.modelData.kind === "runpod" ? "cloud" : card.modelData.kind === "machine" ? "monitor" : "server"
+                            color: page.look.label
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                        Text {
+                            text: card.modelData.title
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            color: page.look.text
+                            font.pixelSize: Math.round(page.look.textSize * 7 / 6)
+                            font.bold: true
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            text: card.modelData.meta !== "" ? "· " + card.modelData.meta : ""
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            color: page.look.label
+                            font.pixelSize: page.look.labelSize
+                        }
+                        Row { // the whole machine moves, with its services: the order of the cards is the order a run tries them
+                            spacing: page.u
+                            visible: page.machineGroups.length > 1 && !page.searching
+                            Layout.alignment: Qt.AlignVCenter
+                            KitChip {
+                                objectName: "providerMachineUp-" + card.index
+                                look: page.look
+                                glyph: "arrow-up"
+                                round: true
+                                dimmed: card.index === 0 || page.locked
+                                tip: page.locked ? qsTr("Fix providers.json first") : card.index === 0 ? qsTr("Already first") : qsTr("Move %1 up").arg(card.modelData.title)
+                                Accessible.name: qsTr("Move %1 up").arg(card.modelData.title)
+                                onTapped: if (!dimmed) page.moveMachine(card, -1)
+                            }
+                            KitChip {
+                                objectName: "providerMachineDown-" + card.index
+                                look: page.look
+                                glyph: "arrow-down"
+                                round: true
+                                dimmed: card.index >= page.machineGroups.length - 1 || page.locked
+                                tip: page.locked ? qsTr("Fix providers.json first") : card.index >= page.machineGroups.length - 1 ? qsTr("Already last") : qsTr("Move %1 down").arg(card.modelData.title)
+                                Accessible.name: qsTr("Move %1 down").arg(card.modelData.title)
+                                onTapped: if (!dimmed) page.moveMachine(card, 1)
+                            }
+                        }
+                    }
+                }
+                Repeater {
+                    id: serviceRows
+                    model: card.modelData.members
+                    delegate: serviceRow
+                    onItemAdded: (index, item) => {
+                        if (page.keep && (item as KitDisclosureRow).rowKey === page.keep.name)
+                            Qt.callLater(page.restoreFocus)
                     }
                 }
             }

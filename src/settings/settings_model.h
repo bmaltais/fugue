@@ -267,6 +267,8 @@ public:
     QString runOnMissing() const;
     Q_INVOKABLE QString removeProvider(int row);
     Q_INVOKABLE QString moveProvider(int row, int to);
+    // The machine of the entry at `row`, as a block, one machine up (-1) or down (1).
+    Q_INVOKABLE QString moveMachine(int row, int delta);
 
     // The keymap page: opens keybindings.json in the user's editor, first writing an empty
     // diff when there is none, and reads it again into the registry.

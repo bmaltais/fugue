@@ -870,6 +870,7 @@ private slots:
     void theRowsWorkByKeysAndKeepTheirStateByName() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("replicate"), QString()); // a second cloud service: a service moves only inside its machine's card
         QCOMPARE(app.settings.addPreset("fal"), QString());
         const int fal = app.settings.providers().size() - 1;
         QVERIFY(fal >= 1);

@@ -66,6 +66,31 @@ QList<Candidate> localAndHost(bool hostAnswers) {
     return {local, host};
 }
 
+// The owner's providers.json, entry by entry (a copy of the shape of test3's file): the model servers here and on the gx10, Fugue's own helper
+// here, a RunPod entry with no pod up, and the helper `fugue pair` set up on the gx10. `gx10First` is the order after the person moved the
+// gx10's group above This computer: its two entries first, each machine's together (orderByMachine).
+QList<Candidate> ownersList(bool gx10First) {
+    CapabilityOffer text{QStringLiteral("text.generate"), {model("qwen")}};
+    Candidate here = candidate("This machine", {text});
+    here.instance.type = QStringLiteral("omarchy");
+    Candidate gx10Servers = candidate("gx10-f5f4", {text});
+    gx10Servers.instance.type = QStringLiteral("omarchy");
+    gx10Servers.instance.address = QStringLiteral("https://gx10-f5f4.taild10b64.ts.net");
+    Candidate helper = candidate("Fugue helper", {generate({model("any")})});
+    helper.instance.type = QStringLiteral("fugue-helper"); // no address: the process on this computer, on this filesystem
+    Candidate pod = candidate("RunPod", {});
+    pod.instance.type = QStringLiteral("runpod");
+    pod.description = Result<Description>(makeError("provider_unreachable", "Not asked."));
+    Candidate gx10Helper = candidate("gx10-helper", {generate({model("any")})});
+    gx10Helper.instance.type = QStringLiteral("fugue-helper");
+    gx10Helper.instance.address = QStringLiteral("http://100.84.169.13:8787");
+    gx10Helper.instance.settings = QJsonObject{{"managed", QJsonObject{{"by", "fugue pair"}, {"host", "gx10-f5f4"}}}};
+    gx10Helper.description.value().sharesFilesystem = false;
+    if (gx10First)
+        return {gx10Servers, gx10Helper, here, helper, pod};
+    return {here, gx10Servers, helper, pod, gx10Helper};
+}
+
 QStringList strings(const QJsonArray &array) {
     QStringList list;
     for (const QJsonValue &value : array)
@@ -536,6 +561,29 @@ private slots:
         requirement.runLocal = true;
         QCOMPARE(selectProvider({lan, module, mine}, requirement)->instance, QStringLiteral("This machine"));
         QVERIFY(!selectProvider({lan, module}, requirement));
+    }
+
+    // Spec 8.7 (#395): a paired helper never takes over a run that can be local. The order of the list must not change that: with the gx10's
+    // group above This computer (the order the Providers page now lets the person choose), Automatic still sends image work, whose model
+    // files are here, to Fugue's own helper. The model servers are the person's order: gx10-f5f4 above This machine serves text.
+    void aPairedHelperAboveThisComputerDoesNotTakeAutomaticWorkThatCanBeLocal() {
+        for (const bool gx10First : {false, true}) {
+            QCOMPARE(selectProvider(ownersList(gx10First), wants("image.generate"))->instance, QStringLiteral("Fugue helper"));
+        }
+        QCOMPARE(selectProvider(ownersList(false), wants("text.generate"))->instance, QStringLiteral("This machine"));
+        QCOMPARE(selectProvider(ownersList(true), wants("text.generate"))->instance, QStringLiteral("gx10-f5f4"));
+    }
+
+    // The files are not here: the paired helper takes it, in either order, and it is still the only choice when it is all there is.
+    void aPairedHelperTakesWorkWhoseFilesAreNotHereInEitherOrder() {
+        for (const bool gx10First : {false, true}) {
+            Requirement requirement = wants("image.generate");
+            requirement.modelsElsewhere = true;
+            QCOMPARE(selectProvider(ownersList(gx10First), requirement)->instance, QStringLiteral("gx10-helper"));
+        }
+        QList<Candidate> onlyHost = ownersList(true);
+        onlyHost.removeAt(3); // no Fugue helper here: a computer with no GPU
+        QCOMPARE(selectProvider(onlyHost, wants("image.generate"))->instance, QStringLiteral("gx10-helper"));
     }
 
     void modelFilesHereKeepTheOrderEvenWithAPairedHelper() {
