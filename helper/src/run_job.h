@@ -1,7 +1,7 @@
 // One job in a child process of the helper: how a job whose op may use CUDA still runs on CUDA after Fugue's ONNX CUDA add-on was installed
 // beside a helper that had opened ONNX Runtime already (ONNX Runtime loads once per process, and a second one in the same process is unsafe:
-// onnx_addon.h onnxAddonNewer). main.cpp's worker hands the job's one-shot request to `/proc/self/exe --run-job --parent PID
-// [--cache DIR]`, which loads the add-on fresh, prints {"progress": x} lines on stdout as it goes, and writes its reply to a descriptor of
+// onnx_addon.h onnxAddonNewer). main.cpp's worker hands the job's one-shot request to `fugue-helper --run-job --parent PID
+// [--cache DIR]` (its own binary, /proc/self/exe, under its own name), which loads the add-on fresh, prints {"progress": x} lines on stdout as it goes, and writes its reply to a descriptor of
 // its own. The parent relays the progress, kills the child on cancel, and keeps every file, blob and work folder of the job, as it does for
 // a job it runs itself. Pure parts here (the rule, the reader) and the child (RunJobChild); Linux only.
 #pragma once
@@ -10,7 +10,6 @@
 #include <spawn.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <fcntl.h>
@@ -42,21 +41,36 @@ inline double progressOfLine(std::string_view line) {
 }
 
 // A child's stdout, read in pieces as they come: each whole {"progress": x} line goes to `progress`. Anything else an engine prints there is
-// passed over; the reply comes on its own descriptor (RunJobChild), so no output can hide or fake it.
+// passed over; the reply comes on its own descriptor (RunJobChild), so no output can hide or fake it. A line longer than kMaxLine is dropped
+// as it comes, not kept: a progress line is a few bytes, so a longer one is engine text, which is passed over anyway, and the job goes on.
 class ProgressLines {
 public:
+    static constexpr std::size_t kMaxLine = std::size_t(1) << 20;
+
     void feed(std::string_view bytes, const std::function<void(double)> &progress) {
-        m_partial.append(bytes);
-        std::string::size_type end;
-        while ((end = m_partial.find('\n')) != std::string::npos) {
-            if (const double done = progressOfLine(std::string_view(m_partial).substr(0, end)); done >= 0 && progress)
+        for (;;) {
+            const std::string_view::size_type end = bytes.find('\n');
+            const std::string_view piece = bytes.substr(0, end);
+            if (!m_dropping && m_partial.size() + piece.size() > kMaxLine) {
+                m_partial.clear();
+                m_partial.shrink_to_fit();
+                m_dropping = true;
+            }
+            if (!m_dropping)
+                m_partial.append(piece);
+            if (end == std::string_view::npos)
+                return;
+            if (const double done = m_dropping ? -1 : progressOfLine(m_partial); done >= 0 && progress)
                 progress(done);
-            m_partial.erase(0, end + 1);
+            m_partial.clear();
+            m_dropping = false;
+            bytes.remove_prefix(end + 1);
         }
     }
 
 private:
     std::string m_partial;
+    bool m_dropping = false; // in a line past kMaxLine, until its newline
 };
 
 // How a child ended, as waitpid's status says: "exited with 3", "was killed by signal 9 (Killed)".
@@ -87,20 +101,20 @@ constexpr int kRunJobRequestFd = 3;
 constexpr int kRunJobReplyFd = 4;
 
 // The child's own start (`--run-job --parent PID`): it dies with the thread that started it (PR_SET_PDEATHSIG), and ends at once when that
-// parent ended before it could say so. Without posix_spawn_file_actions_addclosefrom_np (glibc before 2.34) it also closes what it inherited
-// beyond its request and reply.
+// parent ended before it could say so.
 inline bool runJobChildStart(pid_t parent) {
     ::prctl(PR_SET_PDEATHSIG, SIGKILL);
-    if (::getppid() != parent)
-        return false;
-#if !(defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34)))
-    ::syscall(SYS_close_range, unsigned(kRunJobReplyFd + 1), ~0U, 0U);
-#endif
-    return true;
+    return ::getppid() == parent;
+}
+
+// Kills a child RunJobChild started and every process it started in turn (its process group, which is its own): a grandchild left holding
+// its stdout would keep the parent's read from ending.
+inline void killRunJob(pid_t pid) {
+    ::kill(-pid, SIGKILL);
 }
 
 // One child running a job: started by posix_spawn (glibc's is clone(CLONE_VM | CLONE_VFORK) and exec, so a big helper with many threads
-// is neither copied nor left with a lock another thread held), with stdin /dev/null, stdout a pipe (out()), stderr shared, the request on
+// is neither copied nor left with a lock another thread held), in a process group of its own (killRunJob), with stdin /dev/null, stdout a pipe (out()), stderr shared, the request on
 // kRunJobRequestFd, the reply on kRunJobReplyFd and no other descriptor (the helper's sockets and files stay its own). However the caller
 // leaves (an exception too), the child is killed and reaped and every descriptor closed.
 class RunJobChild {
@@ -110,7 +124,7 @@ public:
     RunJobChild &operator=(const RunJobChild &) = delete;
     ~RunJobChild() {
         if (m_pid > 0) {
-            ::kill(m_pid, SIGKILL);
+            killRunJob(m_pid);
             wait();
         }
         for (int fd : {m_out, m_request, m_reply})
@@ -118,8 +132,8 @@ public:
                 ::close(fd);
     }
 
-    // Starts `args` (args[0] the program) with `request` to read. False with `why` when it could not.
-    bool start(const std::vector<std::string> &args, std::string_view request, std::string &why) {
+    // Starts `program` with `args` (args[0] the name it shows, as in ps) and `request` to read. False with `why` when it could not.
+    bool start(const char *program, const std::vector<std::string> &args, std::string_view request, std::string &why) {
         int pipeFds[2] = {-1, -1};
         m_request = high(::memfd_create("fugue-run-job-request", MFD_CLOEXEC));
         m_reply = high(::memfd_create("fugue-run-job-reply", MFD_CLOEXEC));
@@ -140,29 +154,36 @@ public:
         for (const std::string &arg : args)
             argv.push_back(const_cast<char *>(arg.c_str()));
         argv.push_back(nullptr);
-        // Every source is 10 or above (high()), so no dup2 below overwrites one that a later one reads.
+        // Every source is 10 or above (high()), so no dup2 below overwrites one that a later one reads. addclosefrom_np needs glibc 2.34
+        // (the helper's floor is 2.35, its Ubuntu 22.04 build); glibc closes by /proc/self/fd where the kernel has no close_range.
+        // Each setup call's error stops the start: a child without one of them would keep the helper's descriptors or signal mask.
         posix_spawn_file_actions_t actions;
         posix_spawnattr_t attributes;
         ::posix_spawn_file_actions_init(&actions);
         ::posix_spawnattr_init(&attributes);
-        ::posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-        ::posix_spawn_file_actions_adddup2(&actions, writeEnd, STDOUT_FILENO);
-        ::posix_spawn_file_actions_adddup2(&actions, m_request, kRunJobRequestFd);
-        ::posix_spawn_file_actions_adddup2(&actions, m_reply, kRunJobReplyFd);
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
-        ::posix_spawn_file_actions_addclosefrom_np(&actions, kRunJobReplyFd + 1);
-#endif
         sigset_t none;
         ::sigemptyset(&none);
-        ::posix_spawnattr_setsigmask(&attributes, &none); // the helper blocks SIGINT and SIGTERM in its threads for its sigwait
-        ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
+        int failed = 0;
+        for (const int step : {::posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0),
+                               ::posix_spawn_file_actions_adddup2(&actions, writeEnd, STDOUT_FILENO),
+                               ::posix_spawn_file_actions_adddup2(&actions, m_request, kRunJobRequestFd),
+                               ::posix_spawn_file_actions_adddup2(&actions, m_reply, kRunJobReplyFd),
+                               ::posix_spawn_file_actions_addclosefrom_np(&actions, kRunJobReplyFd + 1),
+                               // the helper blocks SIGINT and SIGTERM in its threads for its sigwait
+                               ::posix_spawnattr_setsigmask(&attributes, &none),
+                               ::posix_spawnattr_setpgroup(&attributes, 0),
+                               ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETPGROUP)})
+            if (failed == 0)
+                failed = step;
+        const bool prepared = failed == 0;
         pid_t pid = -1;
-        const int failed = ::posix_spawn(&pid, argv[0], &actions, &attributes, argv.data(), environ);
+        if (prepared)
+            failed = ::posix_spawn(&pid, program, &actions, &attributes, argv.data(), environ);
         ::posix_spawn_file_actions_destroy(&actions);
         ::posix_spawnattr_destroy(&attributes);
         ::close(writeEnd);
         if (failed != 0) {
-            why = std::strerror(failed);
+            why = (prepared ? "" : "cannot prepare its start: ") + std::string(std::strerror(failed));
             return false;
         }
         m_pid = pid;
