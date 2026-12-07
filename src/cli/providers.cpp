@@ -16,6 +16,7 @@ namespace fugue::cli {
 
 namespace {
 
+// The JSON value (spec: `fugue provider list`): kept as scripts read it.
 QString placementName(Placement placement) {
     switch (placement) {
     case Placement::ThisMachine:
@@ -26,6 +27,13 @@ QString placementName(Placement placement) {
         break;
     }
     return QStringLiteral("cloud");
+}
+
+// The words of the text line, as the window says them (#1003): this computer, and a RunPod pod is a rented GPU, not a cloud service.
+QString placementWords(const ProviderInstance &instance, Placement placement) {
+    if (instance.type == QLatin1String("runpod"))
+        return QStringLiteral("rented GPU");
+    return placement == Placement::ThisMachine ? QStringLiteral("this computer") : placementName(placement);
 }
 
 } // namespace
@@ -45,7 +53,7 @@ Reply providerList(const Command &, Context &) {
                           {"address", instance.address},
                           {"placement", placementName(placement)},
                           {"bills_per_job", mayBillPerJob(instance)}};
-        QString text = QStringLiteral("%1  %2  %3%4").arg(instance.name, instance.type, placementName(placement), instance.enabled ? QString() : QStringLiteral("  (off)"));
+        QString text = QStringLiteral("%1  %2  %3%4").arg(instance.name, instance.type, placementWords(instance, placement), instance.enabled ? QString() : QStringLiteral("  (off)"));
         if (mayBillPerJob(instance)) {
             const Spend spend = ledger.spend(instance.name);
             const std::optional<NanoUsd> budget = monthlyBudget(instance);

@@ -121,7 +121,7 @@ Error helperLacksCapability(const QString &capability, const QString &host, cons
                       capability == QLatin1String("image.segment") || capability == QLatin1String("image.find") ||
                       capability == QLatin1String("image.removeobject") || capability == QLatin1String("image.depth");
     const QString work = capabilityLabel(capability);
-    const QString who = host.isEmpty() ? QStringLiteral("The helper on this machine") : QStringLiteral("The helper on %1").arg(host);
+    const QString who = host.isEmpty() ? QStringLiteral("The helper on this computer") : QStringLiteral("The helper on %1").arg(host);
     QString message = QStringLiteral("%1 can't %2: it is older than this Fugue").arg(who, work);
     message += cudaOnnx ? QStringLiteral(", or ONNX Runtime with CUDA is not installed or does not start there.")
                : onnx   ? QStringLiteral(", or ONNX Runtime is not installed there.")
@@ -283,7 +283,7 @@ qint64 HelperProvider::heldOnThisMachineMb() {
 }
 
 void HelperProvider::noteHeld(qint64 mb) {
-    if (m_launch.describeOverProtocol) // a module of its own is not this machine's helper
+    if (m_launch.describeOverProtocol) // a module of its own is not this computer's helper
         return;
     const QMutexLocker lock(&heldLock());
     if (mb > 0)
@@ -340,7 +340,7 @@ void HelperProvider::describe(Reply<Description> reply) {
         return send(QJsonObject{{"op", "describe"}}, [this, reply](const Result<QJsonObject> &answer) {
             if (!answer)
                 return reply(Result<Description>(answer.errors()));
-            // A stdio provider is a process on this machine: it shares the filesystem unless it says not.
+            // A stdio provider is a process on this computer: it shares the filesystem unless it says not.
             QJsonObject described = answer.value();
             if (!described.contains("shares_filesystem"))
                 described.insert("shares_filesystem", true);
@@ -353,7 +353,7 @@ void HelperProvider::describe(Reply<Description> reply) {
     description.engine = kEngine;
     for (const QString &capability : helperCapabilities()) {
         OfferedModel files;
-        files.title = QStringLiteral("Model files on this machine");
+        files.title = QStringLiteral("Model files on this computer");
         files.status = ModelStatus::Ready;
         description.capabilities.append(CapabilityOffer{capability, {files}});
     }
@@ -369,7 +369,7 @@ void HelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
             return later(std::move(reply), Result<QString>(unreachable(why)));
     }
     const std::optional<Job::Speed> speed = speedProbe(request);
-    const QString work = m_launch.describeOverProtocol ? QString() : peakWork(request); // a module of its own is not this machine's helper
+    const QString work = m_launch.describeOverProtocol ? QString() : peakWork(request); // a module of its own is not this computer's helper
     QJsonObject message{{"op", "submit"},
                         {"capability", request.capability},
                         {"model", request.model},

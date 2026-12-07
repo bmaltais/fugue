@@ -3,7 +3,7 @@
   "id": "fugue/remove-background",
   "version": "1.0.0",
   "name": "Remove Background Mask",
-  "description": "Finds the subject of a picture and gives it as a mask (white is the subject, soft at its edge). Wire the mask to Inpaint, Crop to Mask or Composite Masked, or to Apply Mask as Alpha for a cutout with a transparent background. Invert gives the background instead. BiRefNet through ONNX Runtime in Fugue's helper: it runs on this machine, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
+  "description": "Finds the subject of a picture and gives it as a mask (white is the subject, soft at its edge). Wire the mask to Inpaint, Crop to Mask or Composite Masked, or to Apply Mask as Alpha for a cutout with a transparent background. Invert gives the background instead. BiRefNet through ONNX Runtime in Fugue's helper: it runs on this computer, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
   "category": "Image/Mask",
   "keywords": ["background", "remove", "subject", "cutout", "segment", "salient", "birefnet", "rembg", "matte", "mask"],
   "runtime": {"kind": "builtin"},

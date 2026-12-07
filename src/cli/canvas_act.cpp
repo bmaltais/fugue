@@ -50,7 +50,7 @@ using canvas::ActionEntry;
 
 Error usageProblem(const QString &message, const QString &hint = {}) { return makeError(QStringLiteral("usage"), message, hint); }
 
-// The actions of this machine: a file named on the command line first, then the template library, then the ones compiled into Fugue.
+// The actions of this computer: a file named on the command line first, then the template library, then the ones compiled into Fugue.
 QList<ActionEntry> allActions(Context &context, const QString &file = {}) {
     QList<canvas::ActionSource> sources;
     if (!file.isEmpty())
@@ -564,7 +564,7 @@ Reply canvasAct(const Command &command, Context &context) {
         for (const MissingModel &model : absent)
             names << model.handle.value(QStringLiteral("name")).toString();
         Error error = makeError(QStringLiteral("model_missing"),
-                                QStringLiteral("%1 needs %2 model(s) that are not on this machine: %3.").arg(action.name).arg(absent.size()).arg(names.join(QStringLiteral(", "))),
+                                QStringLiteral("%1 needs %2 model(s) that are not on this computer: %3.").arg(action.name).arg(absent.size()).arg(names.join(QStringLiteral(", "))),
                                 download(*chosen) + QStringLiteral(" (or put the files in the models folder)."));
         if (!uses)
             for (const OnDiskUse &use : lacking(absent, context).uses)

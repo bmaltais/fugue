@@ -1461,7 +1461,7 @@ private slots:
         QTRY_VERIFY(run.isFinished());
         QCOMPARE(run.outcome().status, RunStatus::Failed);
         QCOMPARE(run.outcome().errors.first().code, QStringLiteral("pack_runs_here_only"));
-        QVERIFY(run.outcome().errors.first().message.contains(QStringLiteral("pack nodes run on this machine only")));
+        QVERIFY(run.outcome().errors.first().message.contains(QStringLiteral("pack nodes run on this computer only")));
         QCOMPARE(host->jobs().size(), 0);
         QCOMPARE(local->jobs().size(), 0);
     }

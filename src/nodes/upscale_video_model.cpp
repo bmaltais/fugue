@@ -178,9 +178,9 @@ public:
     Requirement requirement(const NodeType &, const Values &) const override { return upscaleRequirement(); }
 
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
-        if (!selection.sharesFilesystem) // the frames are folders on this machine's disk
+        if (!selection.sharesFilesystem) // the frames are folders on this computer's disk
             return makeError(QStringLiteral("capability_unavailable"),
-                             QStringLiteral("Upscale Video with Model needs a helper on this machine: the frames are passed as folders."),
+                             QStringLiteral("Upscale Video with Model needs a helper on this computer: the frames are passed as folders."),
                              QStringLiteral("Use a helper on this computer, or upscale the frames as images."));
         const Result<QJsonObject> params = upscaleParams(context, selection);
         if (!params)

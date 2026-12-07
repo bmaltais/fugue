@@ -405,7 +405,7 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
         const QString held = value.toString();
         QVariantList choices{WidgetEdit::noStyleRow(held)};
         if (!held.isEmpty() && !styles.find(held))
-            choices << QVariantMap{{"value", held}, {"text", tr("%1 (not on this machine)").arg(held)}};
+            choices << QVariantMap{{"value", held}, {"text", tr("%1 (not on this computer)").arg(held)}};
         choices += WidgetEdit::styleRows(styles, held);
         value = held;
         field.insert("kind", QStringLiteral("choice"));

@@ -3,7 +3,7 @@
   "id": "fugue/remove-object",
   "version": "1.0.0",
   "name": "LaMa Fill",
-  "description": "Fills the masked part of a picture from its surroundings with LaMa, a model made for removing objects. Only the masked pixels change. It is a base, not a finished edit: feed it to an edit model or use it as it is for a plain object removal. The model works at 512 x 512, so give it a crop around the mask (Canvas Region) for a large picture. LaMa through ONNX Runtime in Fugue's helper: it runs on this machine, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
+  "description": "Fills the masked part of a picture from its surroundings with LaMa, a model made for removing objects. Only the masked pixels change. It is a base, not a finished edit: feed it to an edit model or use it as it is for a plain object removal. The model works at 512 x 512, so give it a crop around the mask (Canvas Region) for a large picture. LaMa through ONNX Runtime in Fugue's helper: it runs on this computer, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
   "category": "Image/Mask",
   "keywords": ["lama", "remove", "object", "inpaint", "fill", "erase", "pre-fill", "cleanup"],
   "runtime": {"kind": "builtin"},

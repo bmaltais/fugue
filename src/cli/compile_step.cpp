@@ -289,9 +289,9 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
                                 : plan.allDownloadable()
                                     ? QStringLiteral("Run again with %1 to have %2 %3%4, or choose another place for the nodes (Run on).")
                                           .arg(flags.join(QStringLiteral(" ")), hosts,
-                                               fetches && uploads ? QStringLiteral("download them (%1) and take the files this computer sends (%2: they leave this machine)")
+                                               fetches && uploads ? QStringLiteral("download them (%1) and take the files this computer sends (%2: they leave this computer)")
                                                                         .arg(sizeText(plan.totalBytes()), sizeText(plan.uploadBytes()))
-                                               : uploads          ? QStringLiteral("take the files this computer sends (%1: they leave this machine)").arg(sizeText(plan.uploadBytes()))
+                                               : uploads          ? QStringLiteral("take the files this computer sends (%1: they leave this computer)").arg(sizeText(plan.uploadBytes()))
                                                                   : QStringLiteral("download them (%1)").arg(sizeText(plan.totalBytes())),
                                                toConfirm ? QStringLiteral(" and use its own files of the same names") : QString())
                                     : QStringLiteral("Put the files in the host's model folder, or choose another place for the nodes (Run on). Fugue downloads only "
@@ -307,7 +307,7 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
         return {};
     if (fetches)
         context.log(QStringLiteral("%1 downloads %2 model(s), %3, before the run:").arg(hosts).arg(plan.toFetch().size()).arg(sizeText(plan.totalBytes())));
-    if (uploads) // what leaves this machine is named: the person asked for it with the flag, and the log says which files
+    if (uploads) // what leaves this computer is named: the person asked for it with the flag, and the log says which files
         context.log(QStringLiteral("This computer sends %1 file(s), %2, to %3 before the run:").arg(plan.toUpload().size()).arg(sizeText(plan.uploadBytes()), hosts));
     for (const QString &line : plan.lines())
         context.log(QStringLiteral("  ") + line);

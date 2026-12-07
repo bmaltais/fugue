@@ -629,7 +629,7 @@ private:
 
     // run.json while the run goes. Its end (the final status, `ended`, run.done) is
     // RunFolder::finish's, in finish() below.
-    // A paired helper did the node's work in this run: not a cache hit (nothing ran), not a module on this machine.
+    // A paired helper did the node's work in this run: not a cache hit (nothing ran), not a module on this computer.
     bool ranRemotely(const NodeRun &n) const {
         if (!n.selection || n.selection->sharesFilesystem)
             return false;
@@ -1226,7 +1226,7 @@ private:
             // Its own persistent program, which holds memory between runs (7.3).
             if (const QString program = residentProgramKey(*n.type); !program.isEmpty())
                 n.models.append(program);
-            // Under validate a model file that is not on this machine is a warning (8.5, 8.9); a
+            // Under validate a model file that is not on this computer is a warning (8.5, 8.9); a
             // kernel that needs the file reports model_missing as its error.
             if (m_dry) {
                 warnMissingModels(n);
@@ -1564,17 +1564,17 @@ private:
         bool runOnStage = false;
     };
 
-    // A pack's program is installed and trusted on this machine only (host-packs design, slice 7): a pack node pinned to an ssh host or a
+    // A pack's program is installed and trusted on this computer only (host-packs design, slice 7): a pack node pinned to an ssh host or a
     // pod (its own pin, its group's, the workflow's or --provider) is refused, never run here under a host's name. Run on stays advisory:
-    // a pack node it names a host for runs on this machine, as before.
+    // a pack node it names a host for runs on this computer, as before.
     Error packPinnedToHost(const NodeRun &n) const {
         if (n.node->provider.isEmpty() || n.type->packVersion.isEmpty() || TrustStore::isBuiltIn(TrustStore::packOf(n.type->id)))
             return {};
         for (const Candidate &candidate : m_candidates)
             if (candidate.instance.name == n.node->provider && (isPairedHelper(candidate.instance) || usesSshSession(candidate.instance)))
                 return nodeError(QStringLiteral("pack_runs_here_only"),
-                                 QStringLiteral("Node %1 is pinned to %2, but pack nodes run on this machine only.").arg(n.path, candidate.instance.name),
-                                 QStringLiteral("Run it on this machine: remove the host pin from the node (Use host, --on or --provider)."));
+                                 QStringLiteral("Node %1 is pinned to %2, but pack nodes run on this computer only.").arg(n.path, candidate.instance.name),
+                                 QStringLiteral("Run it on this computer: remove the host pin from the node (Use host, --on or --provider)."));
         return {};
     }
 
@@ -1584,7 +1584,7 @@ private:
         requirement = n.providerKernel->requirement(*n.type, n.inputs);
         requirement.nodePin = n.node->provider;
         requirement.workflowPin.clear();
-        // The workflow's "Run on" (#405): a helper's stage goes to the host it names, or stays on this machine. The node's own pin wins.
+        // The workflow's "Run on" (#405): a helper's stage goes to the host it names, or stays on this computer. The node's own pin wins.
         placed.runOnStage = applyRunOn(requirement, n.node->runOn, m_candidates); // a target that cannot run the node leaves it on Automatic
         // A node that takes its model files in the job and whose files are not here can only run on a paired host (#395).
         QStringList missingHashes;

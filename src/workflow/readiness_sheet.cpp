@@ -678,7 +678,7 @@ void ReadinessSheet::publish() {
     const bool onlyOptional = parts.isEmpty() && downloads == 0 && fetches == 0 && uses == 0 && m_plan.problems.isEmpty() && !m_plan.optionalModels.isEmpty();
     view["headline"] = onlyOptional ? tr("Nothing is needed to run. Models only another branch uses can be downloaded below.")
                        : onlyUses ? tr("Nothing to download: Fugue will use %n files you already have.", nullptr, uses)
-                       : parts.isEmpty() ? (m_plan.problems.isEmpty() ? tr("There is nothing to get ready.") : tr("Nothing here can be made ready from this machine."))
+                       : parts.isEmpty() ? (m_plan.problems.isEmpty() ? tr("There is nothing to get ready.") : tr("Nothing here can be made ready from this computer."))
                                          : tr("Fugue will %1.").arg(joinParts(parts));
     view["hasDownloads"] = downloads > 0 || fetches > 0;
     view["resumes"] = paused > 0; // the retry button says Resume while a kept part is left

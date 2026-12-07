@@ -3,7 +3,7 @@
   "id": "fugue/find-by-text",
   "version": "1.0.0",
   "name": "Find by Text",
-  "description": "Finds what you name in words and gives a box around each match, in the picture's pixels. Wire Boxes to the Box input of Segment by Points or Box to get the mask of what the words name (one object per box, joined in one mask); Preview shows what was found. GroundingDINO tiny through ONNX Runtime in Fugue's helper: it runs on this machine, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
+  "description": "Finds what you name in words and gives a box around each match, in the picture's pixels. Wire Boxes to the Box input of Segment by Points or Box to get the mask of what the words name (one object per box, joined in one mask); Preview shows what was found. GroundingDINO tiny through ONNX Runtime in Fugue's helper: it runs on this computer, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
   "category": "Image/Mask",
   "keywords": [
     "find",

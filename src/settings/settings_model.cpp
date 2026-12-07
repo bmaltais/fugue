@@ -911,7 +911,7 @@ QVariantList SettingsModel::providers() const {
                                 {"keywords", keywords},
                                 {"freeTier", freeTier},
                                 {"placement", placement},
-                                {"placementText", providerPlacementText(placement)},
+                                {"placementText", providerPlacementText(placement, instance.type)},
                                 {"host", QUrl(instance.address).host()},
                                 {"keyRequired", keyRequired},
                                 {"status", status},

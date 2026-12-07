@@ -155,7 +155,7 @@ void NeedsModel::setPlan(const ReadinessPlan &plan) {
         const QString kind = item.toMap().value("kind").toString();
         return kind != QLatin1String("optional") && kind != QLatin1String("hosted");
     });
-    QString headline = counts.isEmpty() ? (!anyBlocking || covered > 0 ? QString() : tr("This app cannot be made ready from this machine."))
+    QString headline = counts.isEmpty() ? (!anyBlocking || covered > 0 ? QString() : tr("This app cannot be made ready from this computer."))
                                         : tr("This app needs %1.").arg(counts.join(tr(" and ")));
     if (covered > 0 && counts.isEmpty())
         headline = tr("This app needs %n models, and you have them on disk.", nullptr, covered);

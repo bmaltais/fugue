@@ -150,7 +150,7 @@ Placement placementOf(const ProviderInstance &instance) {
 namespace {
 Placement placementOfHost(const ProviderInstance &instance, const QString &host) {
     if (host.isEmpty())
-        return Placement::ThisMachine; // no address: this machine (a module that runs as a program here, or the model servers of 8.7)
+        return Placement::ThisMachine; // no address: this computer (a module that runs as a program here, or the model servers of 8.7)
     if (isLoopbackHost(host))
         return Placement::ThisMachine;
     // An omarchy instance is a host omarchy-local-ai paired with (8.7); a fugue-helper has no pairing step, so it is judged by its
@@ -266,7 +266,7 @@ Error consentNeededError(const QList<RemoteUse> &uses) {
         parts << QStringLiteral("%1 (%2): %3").arg(use.instance, use.host, sendsText(use.sends));
     }
     Error error = makeError(QStringLiteral("consent_needed"),
-                            QStringLiteral("This run would send data off this machine, and you have not allowed that: %1.").arg(parts.join(QStringLiteral("; "))),
+                            QStringLiteral("This run would send data off this computer, and you have not allowed that: %1.").arg(parts.join(QStringLiteral("; "))),
                             QStringLiteral("Answer yes when the window asks, or pass --allow-remote <instance> to `fugue run` or `fugue app run` to allow it for that run."));
     for (const QString &name : names)
         error.valid.append(name);

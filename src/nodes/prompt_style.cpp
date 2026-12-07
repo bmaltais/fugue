@@ -22,7 +22,7 @@ std::optional<Error> unknownStyle(const Values &inputs) {
     // A known style always has a text, so an empty one here means the id names nothing.
     if (id.isEmpty() || !resolvedStyle(id, styleUseOf(text("use")), {text("description"), text("keep"), text("negative")}).description.trimmed().isEmpty())
         return std::nullopt;
-    return makeError(QStringLiteral("node_failed"), QStringLiteral("The style \u201c%1\u201d is not on this machine, and Description is empty.").arg(id),
+    return makeError(QStringLiteral("node_failed"), QStringLiteral("The style \u201c%1\u201d is not on this computer, and Description is empty.").arg(id),
                      QStringLiteral("Pick a style, or type the description."));
 }
 

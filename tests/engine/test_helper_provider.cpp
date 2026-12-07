@@ -313,7 +313,7 @@ private slots:
         QCOMPARE(over.state, QStringLiteral("error"));
         QCOMPARE(over.error.code, QStringLiteral("capability_unavailable"));
         QVERIFY2(!over.error.message.contains("no capability"), qPrintable(over.error.message));
-        QVERIFY2(over.error.message.contains("The helper on this machine can't make a point cloud from a photo"), qPrintable(over.error.message));
+        QVERIFY2(over.error.message.contains("The helper on this computer can't make a point cloud from a photo"), qPrintable(over.error.message));
         QVERIFY2(over.error.message.contains("ONNX Runtime"), qPrintable(over.error.message));
         QVERIFY2(over.error.hint.contains("onnxruntime-cuda"), qPrintable(over.error.hint));
         QVERIFY2(over.error.hint.contains("Update the helper"), qPrintable(over.error.hint));
