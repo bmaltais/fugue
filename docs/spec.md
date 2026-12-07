@@ -6097,9 +6097,13 @@ window with "This is not an app." and an Open in Fugue button.
   `Icon` the copy of the preview in `$XDG_DATA_HOME/fugue/app-icons/` or `fugue`, `StartupWMClass=fugue-app-<key>`,
   `X-Fugue-App=true`). `<ref>` is the template's id when the catalog has that folder, else an absolute path; `<key>` is the id, or
   a path's file stem with a short hash of the path. An entry opens the session it was made in: in a project the file is
-  `fugue-app-<project>-<key>.desktop` (`<project>` is `p` and a short hash of the root's real path) and `Exec` names
-  `--project <root>` (`--home <root>` for a root without `project.json`), so the Default's entry of the same app and the project's are
-  two entries that never replace or remove each other. The app's window sets its application id (Wayland app_id, desktop file name) to
+  `fugue-app-<project>-<key>.desktop` (`<project>` is `p` and a short hash of the root's real path), its `Name` is followed by the
+  project's name in brackets, and `Exec` names `--project <root>`, so the Default's entry of the same app and the project's are
+  two entries that never replace or remove each other. A root without `project.json` (a scratch `--home`) writes its entries in its own
+  `data/` with `--home <root>`, never in the person's menu. A line break in a path is written as the spec's `\n`. At the full window's
+  start (`LauncherEntries::tidy()`) the menu's Fugue entries are tidied: one of a project whose root has no `project.json` any more
+  (deleted or moved) or of a bare root goes with its icon, and one made before entries named their session (`Exec=fugue --app <ref>`,
+  the Default's) gets `--project default`. The app's window sets its application id (Wayland app_id, desktop file name) to
   the same name (`LauncherEntries::desktopName(ref, fugueHome())`), which ties the window to its entry in the launcher and the task bar. Remove deletes the entry and its icon
   copy and touches nothing else. The buttons are absent for a tab that has no file and no template folder (a new workflow: nothing
   a launcher could start).

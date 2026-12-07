@@ -15,6 +15,7 @@
 #include <QQuickStyle>
 #include <QtTest>
 
+#include "../fugue_home_variables.h"
 #include "../disk_pack.h"
 #include "canvas_app.h"
 #include "engine/fugue_home.h"
@@ -30,11 +31,6 @@ using namespace fugue;
 namespace {
 
 const QByteArray emptyDoc = R"({"fugue": 1, "graph": {"nodes": {}}})";
-
-const char *const kVariables[] = {"FUGUE_HOME", "FUGUE_PROJECT", "FUGUE_BASE_XDG_CONFIG_HOME", "FUGUE_BASE_XDG_DATA_HOME",
-                                  "FUGUE_BASE_XDG_STATE_HOME", "FUGUE_BASE_XDG_CACHE_HOME", "FUGUE_BASE_XDG_RUNTIME_DIR",
-                                  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-                                  "TMPDIR", "CUDA_CACHE_PATH", "__GL_SHADER_DISK_CACHE_PATH"};
 
 QQuickItem *visibleItem(QQuickItem *from, const QString &name) {
     for (QQuickItem *child : from->childItems()) {
@@ -226,7 +222,7 @@ private slots:
     void init() {
         m_launched.clear();
         m_closed = 0;
-        for (const char *variable : kVariables) {
+        for (const char *variable : kFugueHomeVariables) {
             if (qEnvironmentVariableIsSet(variable))
                 m_saved.insert(variable, qgetenv(variable));
             else

@@ -120,11 +120,71 @@ private slots:
         QVERIFY(name.startsWith("fugue-app-p") && name.endsWith("-flux"));
         QCOMPARE(name, LauncherEntries::desktopName("flux", project + "/")); // the window, started by the entry, names itself the same
         QCOMPARE(line(read(inProject.entryPath("flux")), "StartupWMClass"), name);
+        QCOMPARE(line(read(inProject.entryPath("flux")), "Name"), QStringLiteral("Flux (my project)")); // apart from the Default's in the menu
+        QCOMPARE(line(read(inDefault.entryPath("flux")), "Name"), QStringLiteral("Flux"));
         QVERIFY(inProject.remove("flux").isEmpty());
         QVERIFY(!inProject.has("flux"));
         QVERIFY(inDefault.has("flux") && inRoot.has("flux")); // removing in the project leaves the others
         QVERIFY(inDefault.remove("flux").isEmpty());
         QVERIFY(inRoot.has("flux"));
+    }
+
+    void aProjectsEntriesGoToThePersonsMenuAndABareRootKeepsItsOwn() {
+        QTemporaryDir data;
+        const QByteArray saved = qEnvironmentVariableIsSet("XDG_DATA_HOME") ? qgetenv("XDG_DATA_HOME") : QByteArray();
+        qputenv("XDG_DATA_HOME", data.filePath("menu").toLocal8Bit()); // the person's menu, here a scratch one
+        const QString project = data.filePath("project");
+        const QString bare = data.filePath("bare");
+        QVERIFY(QDir().mkpath(project) && QDir().mkpath(bare));
+        QVERIFY(QFile(project + "/project.json").open(QIODevice::WriteOnly));
+        const LauncherEntries inProject({}, "fugue", project);
+        const LauncherEntries inRoot({}, "fugue", bare);
+        saved.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", saved);
+        QVERIFY(inProject.entryPath("flux").startsWith(data.filePath("menu/applications/")));
+        QVERIFY(inRoot.entryPath("flux").startsWith(bare + "/data/applications/")); // a scratch --home never reaches the menu
+    }
+
+    void tidyingRemovesGoneProjectsAndBareRootsAndNamesTheDefaultInOldEntries() {
+        QTemporaryDir data;
+        const QString share = data.filePath("share");
+        const QString gone = data.filePath("gone");
+        const QString kept = data.filePath("kept\nproject"); // a line break in a path stays one line, escaped
+        for (const QString &root : {gone, kept}) {
+            QVERIFY(QDir().mkpath(root));
+            QVERIFY(QFile(root + "/project.json").open(QIODevice::WriteOnly));
+        }
+        const QString picture = data.filePath("preview.png");
+        QVERIFY(QImage(8, 8, QImage::Format_RGB32).save(picture));
+        const LauncherEntries inGone(share, "fugue", gone);
+        const LauncherEntries inKept(share, "fugue", kept);
+        const LauncherEntries inRoot(share, "fugue", data.filePath("bare")); // as the release before this one wrote them, into the menu
+        QVERIFY(inGone.add({"flux", "Flux", {}, picture}).isEmpty());
+        QVERIFY(inKept.add({"flux", "Flux", {}, {}}).isEmpty());
+        QVERIFY(inRoot.add({"flux", "Flux", {}, {}}).isEmpty());
+        QCOMPARE(read(inKept.entryPath("flux")).count('\n'), 9); // nine lines, the path's break escaped in Exec
+        QVERIFY(line(read(inKept.entryPath("flux")), "Exec").contains("kept\\nproject"));
+        const QString goneEntry = inGone.entryPath("flux"), goneIcon = inGone.iconPath("flux", "png");
+        QVERIFY(QFileInfo::exists(goneIcon));
+        QVERIFY(QDir(gone).removeRecursively()); // deleted, or moved: the entry would only fail
+        auto write = [&](const QString &name, const QByteArray &text) {
+            QFile file(share + "/applications/" + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text);
+        };
+        // Before entries named their session: the Default's, with a quoted program.
+        write("fugue-app-old.desktop", "[Desktop Entry]\nName=Old\nExec=\"/opt/My Fugue/fugue\" --app \"/home/me/My Apps/old.fugue\"\n"
+                                       "StartupWMClass=fugue-app-old\nX-Fugue-App=true\n");
+        write("fugue-app-theirs.desktop", "[Desktop Entry]\nName=Theirs\nExec=fugue --home /nowhere --app x\n"); // not Fugue's
+        LauncherEntries::tidy(share);
+        QVERIFY(!QFileInfo::exists(goneEntry));
+        QVERIFY(!QFileInfo::exists(goneIcon));
+        QVERIFY(!inRoot.has("flux"));
+        QVERIFY(inKept.has("flux"));
+        const QString old = read(share + "/applications/fugue-app-old.desktop");
+        QCOMPARE(line(old, "Exec"), QStringLiteral("\"/opt/My Fugue/fugue\" --project default --app \"/home/me/My Apps/old.fugue\""));
+        QCOMPARE(line(old, "Name"), QStringLiteral("Old"));
+        QVERIFY(QFileInfo::exists(share + "/applications/fugue-app-theirs.desktop"));
+        QVERIFY(QFileInfo::exists(picture));
     }
 
     void anEntryNamesAnAppThatItsWindowMustResolve() {

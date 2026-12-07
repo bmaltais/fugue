@@ -6,7 +6,7 @@
 // file, http and https addresses to `xdg-open` in the ordinary session's environment instead (userEnvironment(), engine/project.h, the one
 // rule for the person's programs). Without a root, or without xdg-open on PATH, nothing is routed: Qt's own opener.
 //
-// C++ opens with openOutside(), which says whether a program could be started. QML's Qt.openUrlExternally goes through
+// C++ opens with openOutside(), which says whether a program could be started for it. QML's Qt.openUrlExternally goes through
 // QDesktopServices::openUrl, which the route takes over too, but which then always answers yes (a URL handler cannot answer).
 
 class QUrl;
@@ -17,7 +17,8 @@ namespace fugue {
 // taken back when the application object goes.
 void openOutsideInProjects();
 
-// Opens `url`: through the route when it is installed, else with QDesktopServices::openUrl. False when nothing could be started.
+// Opens `url`: through the route when it is installed, else with QDesktopServices::openUrl. False when nothing could be started, or
+// when `url` is a file the person set no program to show (xdg-mime's default for its type; nothing is started then).
 bool openOutside(const QUrl &url);
 
 } // namespace fugue

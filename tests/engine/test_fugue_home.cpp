@@ -10,6 +10,7 @@
 
 #include <vector>
 
+#include "../fugue_home_variables.h"
 #include "engine/file_roots.h"
 #include "engine/fugue_home.h"
 #include "engine/paths.h"
@@ -18,13 +19,6 @@
 using namespace fugue;
 
 namespace {
-
-const char *const kVariables[] = {"FUGUE_HOME",   "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-                                  "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-                                  "TMPDIR",       "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
-                                  "CUDA_CACHE_PATH", "__GL_SHADER_DISK_CACHE_PATH", "PIPEWIRE_RUNTIME_DIR",
-                                  "PULSE_RUNTIME_PATH", "FUGUE_BASE_UNSET", "FUGUE_BASE_XDG_RUNTIME_DIR", "FUGUE_BASE_XDG_DATA_HOME",
-                                  "FUGUE_BASE_TMPDIR", "FUGUE_BASE_CUDA_CACHE_PATH"};
 
 // argv as applyFugueHome takes it: writable strings.
 struct Args {
@@ -55,7 +49,7 @@ class TestFugueHome : public QObject {
 
 private slots:
     void init() {
-        for (const char *variable : kVariables) {
+        for (const char *variable : kFugueHomeVariables) {
             if (qEnvironmentVariableIsSet(variable))
                 m_saved.insert(variable, qgetenv(variable));
             else
@@ -187,6 +181,25 @@ private slots:
         const QProcessEnvironment env = baseEnvironment(QProcessEnvironment::systemEnvironment());
         QVERIFY(!env.contains("XDG_RUNTIME_DIR")); // never a /tmp/runtime-* the person did not have
         QVERIFY(!env.contains("TMPDIR"));
+    }
+
+    void startedInAnOlderFuguesProjectItsFoldersAreNotTheSessions() {
+        // An older Fugue's project environment: the root's folders and the XDG records, no FUGUE_BASE_UNSET.
+        QTemporaryDir dir;
+        const QString old = dir.filePath("old");
+        qunsetenv("FUGUE_BASE_UNSET");
+        qputenv("FUGUE_HOME", old.toLocal8Bit());
+        qputenv("XDG_DATA_HOME", (old + "/data").toLocal8Bit());
+        qputenv("FUGUE_BASE_XDG_DATA_HOME", dir.filePath("share").toLocal8Bit());
+        qputenv("TMPDIR", (old + "/tmp").toLocal8Bit());
+        qputenv("CUDA_CACHE_PATH", (old + "/cache/gpu").toLocal8Bit());
+        qputenv("__GL_SHADER_DISK_CACHE_PATH", "/my/gl"); // the person's own, outside the root
+        QVERIFY(setFugueHome(dir.filePath("root"), nullptr));
+        const QProcessEnvironment env = baseEnvironment(QProcessEnvironment::systemEnvironment());
+        QCOMPARE(env.value("XDG_DATA_HOME"), dir.filePath("share")); // the older Fugue's record
+        QVERIFY(!env.contains("TMPDIR"));
+        QVERIFY(!env.contains("CUDA_CACHE_PATH"));
+        QCOMPARE(env.value("__GL_SHADER_DISK_CACHE_PATH"), QString("/my/gl"));
     }
 
     void theOptionIsTakenOutOfArgvWhereverItIs() {

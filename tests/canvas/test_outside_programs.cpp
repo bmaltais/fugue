@@ -24,7 +24,7 @@ class InProject {
 public:
     InProject() {
         for (const char *name : {"FUGUE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "FUGUE_BASE_XDG_DATA_HOME", "FUGUE_BASE_XDG_CONFIG_HOME", "PATH",
-                                 "STAND_IN_OUT"})
+                                 "STAND_IN_OUT", "SET_DATA", "SHOWN_BY"})
             m_saved.append({name, qEnvironmentVariableIsSet(name), qgetenv(name)});
         QDir().mkpath(base("data"));
         qputenv("FUGUE_HOME", root().toUtf8());
@@ -42,14 +42,19 @@ public:
     QString out() const { return m_dir.filePath("said"); }
     // A program named `name` first on PATH that writes the folders it was started in, and its argument, to out().
     void standIn(const QString &name) const {
+        script(name, "printf '%s\\n' \"$XDG_DATA_HOME\" \"$XDG_CONFIG_HOME\" \"${FUGUE_HOME-none}\" \"$*\" > \"$STAND_IN_OUT.tmp\"\n"
+                     "mv \"$STAND_IN_OUT.tmp\" \"$STAND_IN_OUT\"\n");
+    }
+    // A program named `name` first on PATH that runs `body`.
+    void script(const QString &name, const QByteArray &body) const {
         QDir().mkpath(m_dir.filePath("bin"));
         QFile file(m_dir.filePath("bin/" + name));
         QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write("#!/bin/sh\nprintf '%s\\n' \"$XDG_DATA_HOME\" \"$XDG_CONFIG_HOME\" \"${FUGUE_HOME-none}\" \"$*\" > \"$STAND_IN_OUT.tmp\"\n"
-                   "mv \"$STAND_IN_OUT.tmp\" \"$STAND_IN_OUT\"\n");
+        file.write("#!/bin/sh\n" + body);
         file.close();
         file.setPermissions(file.permissions() | QFile::ExeUser);
-        qputenv("PATH", (m_dir.filePath("bin") + ":" + qEnvironmentVariable("PATH")).toUtf8());
+        if (!qEnvironmentVariable("PATH").startsWith(m_dir.filePath("bin") + ":"))
+            qputenv("PATH", (m_dir.filePath("bin") + ":" + qEnvironmentVariable("PATH")).toUtf8());
         qputenv("STAND_IN_OUT", out().toUtf8());
     }
     QStringList said() const {
@@ -117,6 +122,8 @@ private slots:
 
     void appLauncherEntriesGoToTheOrdinaryMenu() {
         InProject project;
+        QVERIFY(QDir().mkpath(project.root()));
+        QVERIFY(QFile(project.root() + "/project.json").open(QIODevice::WriteOnly)); // a bare root keeps its own (test_launcher_entries)
         LauncherEntries entries({}, "fugue");
         QVERIFY(entries.add({"flux-schnell", "Flux", {}, {}}).isEmpty());
         const QString name = LauncherEntries::desktopName("flux-schnell", project.root()); // this project's entry, not the Default's
@@ -143,6 +150,17 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(project.out()), 5000);
             QCOMPARE(project.said().value(3), address);
         }
+        // A file no program is set to show (xdg-mime, asked in the ordinary environment, names none): nothing starts and C++ hears it.
+        const QString picture = project.base("a.png");
+        QVERIFY(QFile(picture).open(QIODevice::WriteOnly));
+        project.script("xdg-mime", "[ \"$XDG_DATA_HOME\" = \"$SET_DATA\" ] && [ \"$2\" = default ] && [ -n \"$SHOWN_BY\" ] && echo \"$SHOWN_BY\"\nexit 0\n");
+        qputenv("SET_DATA", project.base("data").toUtf8());
+        QFile::remove(project.out());
+        QVERIFY(!openOutside(QUrl::fromLocalFile(picture)));
+        qputenv("SHOWN_BY", "viewer.desktop");
+        QVERIFY(openOutside(QUrl::fromLocalFile(picture)));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(project.out()), 5000);
+        QCOMPARE(project.said().value(3), picture);
         // Nothing could be started: C++ hears it (Image > Open says so).
         QVERIFY(QFile::remove(QFileInfo(project.out()).dir().filePath("bin/xdg-open")));
         QVERIFY(!openOutside(QUrl::fromLocalFile("/p/a.png")));
