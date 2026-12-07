@@ -2,6 +2,7 @@
 
 #include "engine/cost_estimate.h"
 #include "engine/remote_consent.h"
+#include "settings/provider_lifecycle.h"
 #include "engine/spend_ledger.h"
 
 #include <QCoreApplication>
@@ -838,9 +839,32 @@ QVariantList SettingsModel::providers() const {
                                             {"testFailed", tr("Test failed")}, {"installing", tr("Installing…")}, {"ready", tr("Ready")}, {"running", tr("Running")}, {"runningEmpty", tr("Running, no models loaded")},
                                             {"online", tr("Online")}, {"idle", tr("Idle")}, {"stopped", tr("Stopped")}, {"checking", tr("Checking…")},
                                             {"notAnswering", tr("Not answering")}, {"keyRefused", tr("Key refused")}, {"notFound", tr("Not found")}};
-        const QString statusText = words.value(status);
+        QString statusText = words.value(status);
         // Only what the person must act on, or what bills, stands out; a plain answer or "Not checked" does not.
         const bool statusStrong = QStringList{"needsKey", "podUp", "needsAccount", "needsHost", "testFailed", "installing", "notAnswering", "keyRefused", "notFound"}.contains(status);
+        // The one control (provider_lifecycle.h). A routing-only entry says whether it is used for AI nodes beside its button; a plain health answer
+        // (Online, Not checked) moves to its dim line, while a problem to act on keeps the status (Needs a key, Key refused, Not answering).
+        LifecycleFacts lifeFacts;
+        lifeFacts.instance = instance;
+        lifeFacts.found = found;
+        lifeFacts.origin = originOf(instance);
+        lifeFacts.offMachine = placement != QLatin1String("machine");
+        lifeFacts.keySet = keySet;
+        lifeFacts.keyMissing = keyRequired && !keySet;
+        lifeFacts.gpusChosen = isRunPod && !RunPodSettings::fromInstance(instance).gpus.isEmpty();
+        lifeFacts.podRecorded = isRunPod && loadRunPodState(instance.name).recorded();
+        lifeFacts.podUp = podUp;
+        const QVariantMap lifecycle = lifecycleOf(lifeFacts);
+        const bool routing = lifecycle.value("kind").toString() == QLatin1String("routing");
+        QString healthLine;
+        if (routing) {
+            if (!instance.enabled) {
+                statusText = lifecycle.value("stateWord").toString();
+            } else if (!statusStrong) {
+                healthLine = status == QLatin1String("notChecked") ? QString() : statusText;
+                statusText = lifecycle.value("stateWord").toString();
+            }
+        }
         // What the host last said of its model folders and its fetch cache (engine/host_folders.h), kept: nothing is asked here.
         QVariantList hostFolderRows;
         QString hostFoldersLine, hostCacheLine;
@@ -857,7 +881,9 @@ QVariantList SettingsModel::providers() const {
         const QVariantMap update = m_hostUpdates.hosts().value(instance.name).toMap();
         const ToDo todo = whatToDo(test.value("state").toString(), test.value("hint").toString(), test.value("command").toString(), test.value("at").toLongLong(),
                                    update.value("state").toString(), update.value("hint").toString(), m_installFailedAt.value(instance.name));
-        const ServiceFacts facts = serviceFacts(instance, originOf(instance), description, presetId);
+        ServiceFacts facts = serviceFacts(instance, originOf(instance), description, presetId);
+        if (!healthLine.isEmpty())
+            facts.line = facts.line.isEmpty() ? healthLine : facts.line + QStringLiteral(" · ") + healthLine;
         const bool machineFirst = at == 0 || machineOf(m_instances.at(at - 1)) != machine;
         const bool machineLast = at + 1 == m_instances.size() || machineOf(m_instances.at(at + 1)) != machine;
         list.append(QVariantMap{{"name", instance.name},
@@ -899,6 +925,7 @@ QVariantList SettingsModel::providers() const {
                                 {"hostFoldersText", hostFoldersLine},
                                 {"hostCacheText", hostCacheLine},
                                 {"enabled", instance.enabled},
+                                {"lifecycle", lifecycle}, // what the line's Start/Stop and trash say and do (provider_lifecycle.h)
                                 {"keySet", keySet},
                                 {"runpod", isRunPod},
                                 {"podHeld", isRunPod && loadRunPodState(instance.name).recorded()}, // the key, name and removal wait until it is stopped

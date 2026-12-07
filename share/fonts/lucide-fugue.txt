@@ -85,3 +85,4 @@ move e125
 hard-drive e0f0
 square-dashed-mouse-pointer e50e
 rocket e286
+square e16b

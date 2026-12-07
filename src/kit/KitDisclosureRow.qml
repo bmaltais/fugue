@@ -14,7 +14,7 @@ import "KitKeys.js" as KitKeys
 // a closed row leaves Escape to the window. Controlled, like the kit's other controls: the row never sets `expanded` itself.
 //
 // `detail` is the dim "where" column, `detailWidth` its shared width in px (0 hides it; `statusWidth` does the same for the status column); it hides on its own under 110u of row
-// width, and under 80u the status moves under the name and the row grows to 13u. `trailing` is the end controls (a KitToggle); a click
+// width, and under 80u the status moves under the name and the row grows to 13u. `trailing` is the end controls (a KitToggle, or a KitLifecycle: with `spaceActs` Space presses its Start/Stop, with `deletable` Delete asks to remove); a click
 // on them is theirs. `tray` puts the body in a recessed tray inset 2u from each side and 2u above the next row; `tray: false` leaves the
 // body to the caller (a list of rows). Height and chevron move over `durToggle`, the body fades over `durColor` (both 0 under
 // reduced motion). `tabStop` makes the header a Tab stop: a list gives it to one row (the last one used), so Tab does not walk every row.
@@ -31,7 +31,7 @@ Item {
     property string where // the same, in full, for the glyph's tooltip and the accessible description
     property real detailWidth: 0
     property int detailElide: Text.ElideRight // Text.ElideMiddle for a path
-    property real statusWidth: 0 // more than 0: the status column's width in px, shared by a list so the columns line up (else as wide as its text, up to 26u)
+    property real statusWidth: 0 // more than 0: the status column's width in px, shared by a list so the columns line up (else as wide as its text, up to 32u)
     property string status
     property bool statusStrong: false
     property bool expanded: false
@@ -44,7 +44,11 @@ Item {
     property bool animate: true // false: the next change of height jumps (the page closes a row it scrolls past at once)
     default property alias body: bodyGroup.rows
     property alias trailing: slot.data
+    property bool spaceActs: false // the trailing controls have a main action (Start/Stop): Space asks for it (`actionRequested`) instead of opening; Enter still opens
+    property bool deletable: false // Delete asks (`deleteRequested`), as the trash does
     signal expandRequested(bool value)
+    signal actionRequested()
+    signal deleteRequested()
     signal stepRequested(int delta)
     signal moveRequested(int delta)
 
@@ -214,8 +218,8 @@ Item {
             Text {
                 id: statusText
                 objectName: row.statusName
-                Layout.maximumWidth: 26 * row.look.unit
-                Layout.preferredWidth: row.statusWidth > 0 ? Math.min(row.statusWidth, 26 * row.look.unit) : implicitWidth
+                Layout.maximumWidth: 32 * row.look.unit
+                Layout.preferredWidth: row.statusWidth > 0 ? Math.min(row.statusWidth, 32 * row.look.unit) : implicitWidth
                 Layout.alignment: Qt.AlignVCenter
                 visible: !row.narrow && row.status !== ""
                 text: row.status
@@ -264,13 +268,26 @@ Item {
             case Qt.Key_Down: alt ? row.moveRequested(1) : row.stepRequested(1); break
             case Qt.Key_Home: row.stepRequested(-1000); break
             case Qt.Key_End: row.stepRequested(1000); break
+            case Qt.Key_Space:
+                if (KitKeys.chord(event))
+                    event.accepted = false
+                else if (row.spaceActs)
+                    row.actionRequested()
+                else
+                    row.expandRequested(!row.expanded)
+                break
             case Qt.Key_Return:
             case Qt.Key_Enter:
-            case Qt.Key_Space:
                 if (KitKeys.chord(event))
                     event.accepted = false
                 else
                     row.expandRequested(!row.expanded)
+                break
+            case Qt.Key_Delete:
+                if (row.deletable && !KitKeys.chord(event))
+                    row.deleteRequested()
+                else
+                    event.accepted = false
                 break
             case Qt.Key_Right: row.expandRequested(!row.mirrored); break
             case Qt.Key_Left: row.expandRequested(row.mirrored); break
