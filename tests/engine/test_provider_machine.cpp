@@ -97,6 +97,17 @@ private slots:
     }
 
     // The engine orders the list as it loads it, so what a run walks is what the page shows; the file is not rewritten until the next save.
+    // What the system provides has no fields, switch or Remove on its page; what the person added keeps them.
+    void foundServicesAreTheOnesTheSystemProvides() {
+        QVERIFY(isFound(entry("This machine", "omarchy")));
+        QVERIFY(isFound(entry("Fugue helper", "fugue-helper")));
+        QVERIFY(isFound(entry("gx10-f5f4", "omarchy", "https://gx10-f5f4.taild10b64.ts.net")));
+        QVERIFY(!isFound(entry("Omarchy host", "omarchy", "https://studio.example.ts.net"))); // added by hand: its own name
+        QVERIFY(!isFound(entry("Fugue helper 2", "fugue-helper")));
+        QVERIFY(!isFound(entry("gx10-helper", "fugue-helper", "http://100.84.169.13:8787", paired("gx10-f5f4"))));
+        QVERIFY(!isFound(entry("RunPod", "runpod")));
+    }
+
     void loadingAFileOrdersItByMachine() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

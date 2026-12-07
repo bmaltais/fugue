@@ -265,6 +265,14 @@ ColumnLayout {
         }
     }
     // The dim line of a body: what a cloud service is sent, else where it runs (the engine's placement, as the Where column).
+    // The first line of a found service's page: who runs it, and that Fugue leaves it alone.
+    function foundLine(modelData) {
+        if (modelData.type === "fugue-helper")
+            return qsTr("Fugue's own engine for your model files on this computer. It starts when a run needs it and stops after a while without a job.")
+        return modelData.machineKind === "machine"
+               ? qsTr("Found on this computer. omarchy-local-ai runs these models; Fugue uses them as they are and never starts or stops them.")
+               : qsTr("Found by omarchy-local-ai on %1. It runs these models; Fugue uses them as they are and never starts or stops them.").arg(modelData.machineTitle)
+    }
     function placementLine(modelData) {
         if (modelData.privacy !== "")
             return modelData.privacy
@@ -340,6 +348,7 @@ ColumnLayout {
                 readonly property var test: page.model.providerTests[modelData.name] ?? null
                 // A host `fugue pair` set up (spec 8.7): an offer to update its helper to this Fugue's engine build, and how it went.
                 readonly property var hostUpdate: page.model.hostUpdates.hosts[modelData.name] ?? null
+                readonly property bool found: modelData.found === true // the system provides it: what it offers and its status, nothing to edit, switch or remove
                 readonly property bool podHeld: modelData.podHeld === true // a RunPod pod is recorded: key, name and Remove wait for Stop
                 readonly property var plainFields: runpod ? [] : modelData.fields.filter(f => !f.advanced && !(ssh && f.name === "models")) // an ssh host's model folders are the list below, not a text field
                 readonly property var advancedFields: runpod ? [] : modelData.fields.filter(f => f.advanced)
@@ -376,6 +385,7 @@ ColumnLayout {
 
                 trailing: SettingsParts.Toggle {
                     objectName: "providerEnabled-" + row.index
+                    visible: !row.found // the OS (or Fugue itself) starts and stops a found service: there is nothing to switch
                     enabled: !page.locked
                     activeFocusOnTab: (enabled && row.tabStop) || activeFocus // Qt refuses to switch it off for the item that has the focus
                     text: qsTr("Use %1").arg(row.modelData.name)
@@ -460,7 +470,7 @@ ColumnLayout {
                             objectName: "providerPrivacy-" + row.index
                             width: Math.min(implicitWidth, line.width)
                             wrapMode: Text.Wrap
-                            text: row.modelData.privacy !== "" ? row.modelData.privacy : page.placementLine(row.modelData)
+                            text: row.found ? page.foundLine(row.modelData) : row.modelData.privacy !== "" ? row.modelData.privacy : page.placementLine(row.modelData)
                             textFormat: Text.PlainText
                             color: page.look.label
                             font.pixelSize: page.look.labelSize
@@ -475,16 +485,33 @@ ColumnLayout {
                         }
                     }
                 }
-                Repeater { model: row.cloud ? 0 : 1; delegate: addressRow }
-                Repeater { model: row.cloud ? 0 : 1; delegate: nameRow }
+                Repeater { model: row.cloud || row.found ? 0 : 1; delegate: addressRow }
+                Repeater { model: row.cloud || row.found ? 0 : 1; delegate: nameRow }
+                // A found service: what it offers, and whether it answers. The Test row below asks again where there is something to ask.
+                KitRow {
+                    objectName: "providerOffers-" + row.index
+                    look: page.look
+                    visible: row.found
+                    label: qsTr("Offers")
+                    hintLines: 3
+                    hint: row.modelData.serviceLine !== "" ? "%1 · %2".arg(row.modelData.offerTitle).arg(row.modelData.serviceLine) : row.modelData.offerTitle
+                }
+                KitRow {
+                    objectName: "providerFoundStatus-" + row.index
+                    look: page.look
+                    visible: row.found && !row.modelData.checkable
+                    label: qsTr("Status")
+                    hintLines: 3
+                    hint: row.modelData.statusReason !== "" ? qsTr("%1: %2").arg(row.modelData.statusText).arg(row.modelData.statusReason) : row.modelData.statusText
+                }
                 KitRow {
                     look: page.look
-                    visible: !row.ssh // ssh authenticates; the session's own key is made when it starts and never stored
+                    visible: !row.ssh && !row.found // ssh authenticates; the session's own key is made when it starts and never stored
                     label: qsTr("Key")
                     hint: row.runpod && page.model.runpod.keyChecking ? qsTr("Checking the new key against the pod…")
                           : row.podHeld ? qsTr("Saved. A new key is checked against the running pod first")
-                          : row.modelData.keySet ? qsTr("Saved")
-                          : !row.modelData.keyRequired ? qsTr("Optional")
+                          : row.modelData.keySet ? qsTr("Saved; type a new one to replace it")
+                          : !row.modelData.keyRequired ? qsTr("Only if the server asks for one")
                           : row.modelData.enabled ? qsTr("Needed before %1 can run").arg(row.modelData.name) : ""
                     SettingsParts.Field {
                         id: keyField
@@ -536,12 +563,6 @@ ColumnLayout {
                             ToolTip.text: eye.Accessible.name
                         }
                     }
-                }
-                KitRow {
-                    look: page.look
-                    visible: row.modelData.keySet || row.keyUrl !== ""
-                    label: row.keyUrl !== "" ? qsTr("Get a key") : qsTr("Saved key")
-                    hint: row.keyUrl.replace(/^https?:\/\//, "")
                     KitChip {
                         objectName: "providerKeyClear-" + row.index
                         look: page.look
@@ -551,10 +572,15 @@ ColumnLayout {
                         tip: row.podHeld ? qsTr("Stop the pod to change the key") : ""
                         onTapped: if (!dimmed) page.edit(() => page.model.setProviderField(row.index, "key", ""))
                     }
+                }
+                KitRow {
+                    look: page.look
+                    visible: !row.modelData.keySet && row.keyUrl !== "" && !row.found // once the key is saved there is nothing to get
+                    label: qsTr("Get a key")
+                    hint: row.keyUrl.replace(/^https?:\/\//, "")
                     KitChip {
                         objectName: "providerKeyGet-" + row.index
                         look: page.look
-                        visible: row.keyUrl !== ""
                         text: qsTr("Get a key")
                         tip: row.keyUrl
                         onTapped: WebLink.open(row.keyUrl)
@@ -644,17 +670,19 @@ ColumnLayout {
                         onTapped: page.edit(() => page.model.set("run_on", row.modelData.name))
                     }
                 }
+                // After a host's Test or a failed install: one cause and one action (engine/provider_todo.h), never the stale Test's advice beside the install's own.
                 KitRow {
+                    objectName: "providerTodo-" + row.index
                     look: page.look
-                    visible: row.ssh && row.test !== null && row.test.state === "error" && (row.test.hint ?? "") !== ""
+                    visible: row.modelData.todoText !== ""
                     label: qsTr("What to do")
                     hintLines: 3
-                    hint: row.test ? (row.test.hint ?? "") : ""
+                    hint: row.modelData.todoText
                     // No helper on the host: install it from here (pairing's own install, as `fugue pair --ssh` runs it), or copy the command.
                     KitChip {
                         objectName: "providerInstall-" + row.index
                         look: page.look
-                        visible: row.test !== null && (row.test.command ?? "") !== ""
+                        visible: row.modelData.todoCommand !== ""
                         text: qsTr("Install helper")
                         dimmed: row.hostUpdate !== null && row.hostUpdate.state === "running"
                         tip: dimmed ? qsTr("The install is running") : qsTr("Downloads this Fugue's signed helper and installs it in ~/.local/lib/fugue on the host; if it does not answer, it is removed again")
@@ -664,12 +692,12 @@ ColumnLayout {
                         objectName: "providerTestCopy-" + row.index
                         property bool copied: false
                         look: page.look
-                        visible: row.test !== null && (row.test.command ?? "") !== ""
+                        visible: row.modelData.todoCommand !== ""
                         glyph: copied ? "check" : "copy"
                         text: copied ? qsTr("Copied") : qsTr("Copy the command")
-                        tip: row.test ? (row.test.command ?? "") : ""
+                        tip: row.modelData.todoCommand
                         onTapped: {
-                            App.copyText(row.test.command)
+                            App.copyText(row.modelData.todoCommand)
                             copied = true
                         }
                     }
@@ -748,13 +776,6 @@ ColumnLayout {
                 }
                 KitRow {
                     look: page.look
-                    visible: row.hostUpdate !== null && row.hostUpdate.state === "error" && (row.hostUpdate.hint ?? "") !== ""
-                    label: qsTr("What to do")
-                    hintLines: 3
-                    hint: row.hostUpdate ? (row.hostUpdate.hint ?? "") : ""
-                }
-                KitRow {
-                    look: page.look
                     visible: !row.runpod && (row.advancedFields.length > 0 || row.cloud)
                     label: qsTr("Advanced")
                     target: advancedChip
@@ -809,6 +830,7 @@ ColumnLayout {
                     }
                     KitChip {
                         objectName: "providerRemove-" + row.index
+                        visible: !row.found // Fugue only reads a found service: a removed one would only come back
                         anchors { right: parent.right; rightMargin: page.look.params.rowPadRight * page.u; verticalCenter: parent.verticalCenter }
                         look: page.look
                         danger: true

@@ -2378,7 +2378,6 @@
   "Needed before %1 can run": "Needed before %1 can run",
   "Paste your %1 key": "Paste your %1 key",
   "No key": "No key",
-  "Saved key": "Saved key",
   "Already first": "Already first",
   "Already last": "Already last",
   "No service yet": "No service yet",
@@ -3785,5 +3784,19 @@
   "Not answering": "Not answering",
   "Key refused": "Key refused",
   "Not found": "Not found",
-  "Asks it now whether it answers": "Asks it now whether it answers"
+  "Asks it now whether it answers": "Asks it now whether it answers",
+  "Empty finds out by itself; or openai, or sdcpp": "Empty finds out by itself; or openai, or sdcpp",
+  "Found by omarchy-local-ai on %1. It runs these models; Fugue uses them as they are and never starts or stops them.": "Found by omarchy-local-ai on %1. It runs these models; Fugue uses them as they are and never starts or stops them.",
+  "Found on this computer. omarchy-local-ai runs these models; Fugue uses them as they are and never starts or stops them.": "Found on this computer. omarchy-local-ai runs these models; Fugue uses them as they are and never starts or stops them.",
+  "Fugue's own engine for your model files on this computer. It starts when a run needs it and stops after a while without a job.": "Fugue's own engine for your model files on this computer. It starts when a run needs it and stops after a while without a job.",
+  "Give up after (seconds)": "Give up after (seconds)",
+  "How long a request may go silent before the job fails; empty is 300": "How long a request may go silent before the job fails; empty is 300",
+  "Image models": "Image models",
+  "Kind of server": "Kind of server",
+  "Names it serves, separated by commas; empty asks the server": "Names it serves, separated by commas; empty asks the server",
+  "No job for this long stops the helper; 0 is never": "No job for this long stops the helper; 0 is never",
+  "Offers": "Offers",
+  "Only if the server asks for one": "Only if the server asks for one",
+  "Saved; type a new one to replace it": "Saved; type a new one to replace it",
+  "Status": "Status"
 }

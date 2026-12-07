@@ -716,22 +716,37 @@ private slots:
         click(app, NEED("providerRow-0"));
         NEED("providerDefault-0");
         QVERIFY(!QFile::exists(providers));
-        type(app, NEED("providerKey-0"), "sk-hidden-123");
+        // This machine's omarchy-local-ai is found: its page says what it offers, with no key, address, name, switch or Remove to change.
+        NEED("providerOffers-0");
+        for (const char *gone : {"providerKey-0", "providerAddress-0", "providerName-0", "providerEnabled-0", "providerRemove-0"})
+            QVERIFY2(!find(sw(app), gone), gone);
+        QVERIFY(!QFile::exists(providers));
+        // A server the person added keeps them: the key is hidden, saved with Clear key in its own row, and a bad address is refused.
+        QCOMPARE(app.settings.addPreset("local-openai"), QString());
+        int added = -1;
+        for (int at = 0; at < app.settings.providers().size(); ++at)
+            if (app.settings.providers().at(at).toMap().value("name").toString().startsWith("Local server"))
+                added = at;
+        QVERIFY(added > 0);
+        QTest::qWait(300); // the rows are made again from the new list
+        test_support::grab(sw(app));
+        const QString key = QStringLiteral("providerKey-%1").arg(added);
+        click(app, NEED(QStringLiteral("providerRow-%1").arg(added)));
+        type(app, NEED(key), "sk-hidden-123");
         QTRY_VERIFY(QFile::exists(providers));
-        QCOMPARE(fugue::loadProviderInstances(providers).value().first().key, QStringLiteral("sk-hidden-123"));
-        QTRY_VERIFY(!find(sw(app), "providerDefault-0")); // saved now
-        NEED("providerKeyClear-0");
+        QCOMPARE(fugue::loadProviderInstances(providers).value().at(added).key, QStringLiteral("sk-hidden-123"));
+        NEED(QStringLiteral("providerKeyClear-%1").arg(added));
+        QVERIFY(!find(sw(app), QStringLiteral("providerKeyGet-%1").arg(added))); // one key, shown once
         // The field never shows the key, and nothing in the panel's model holds it. (The
         // rows are made again from the new list, so the field is found again.)
-        const QList<QObject *> inputs = NEED("providerKey-0")->findChildren<QObject *>();
+        const QList<QObject *> inputs = NEED(key)->findChildren<QObject *>();
         for (QObject *child : inputs)
             QVERIFY(!child->property("text").toString().contains("sk-hidden"));
         QVERIFY(!QJsonDocument::fromVariant(app.settings.providers()).toJson().contains("sk-hidden"));
-        type(app, NEED("providerAddress-0"), "nonsense address");
+        type(app, NEED(QStringLiteral("providerAddress-%1").arg(added)), "nonsense address");
         QTRY_VERIFY(find(sw(app), "settingsError"));
-        QCOMPARE(fugue::loadProviderInstances(providers).value().first().address, QString());
-        click(app, NEED("providerEnabled-0"));
-        QTRY_COMPARE(fugue::loadProviderInstances(providers).value().first().enabled, false);
+        click(app, NEED(QStringLiteral("providerEnabled-%1").arg(added)));
+        QTRY_COMPARE(fugue::loadProviderInstances(providers).value().at(added).enabled, false);
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -870,6 +885,7 @@ private slots:
     void theRowsWorkByKeysAndKeepTheirStateByName() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("local-openai"), QString()); // a service of this computer the person added: found ones have no switch
         QCOMPARE(app.settings.addPreset("replicate"), QString()); // a second cloud service: a service moves only inside its machine's card
         QCOMPARE(app.settings.addPreset("fal"), QString());
         const int fal = app.settings.providers().size() - 1;
@@ -880,14 +896,20 @@ private slots:
         const auto header = [&](int n) { return NEED(QStringLiteral("providerRow-%1").arg(n))->property("header").value<QQuickItem *>(); };
         QVERIFY(!header(fal)->activeFocusOnTab()); // roving: only the first row's header is a Tab stop
         QVERIFY(header(0)->activeFocusOnTab());
-        // The bug of the keyboard switch: Space flips it, the rows are made again, the focus is still on it.
-        NEED("providerEnabled-0")->forceActiveFocus(Qt::TabFocusReason);
+        // The keyboard switch: Space flips it, the rows are made again, the focus is still on it (a found service has none, so a model server the person added).
+        int server = -1;
+        for (int at = 0; at < app.settings.providers().size(); ++at)
+            if (app.settings.providers().at(at).toMap().value("name").toString().startsWith("Local server"))
+                server = at;
+        QVERIFY(server >= 0);
+        const QString toggle = QStringLiteral("providerEnabled-%1").arg(server);
+        NEED(toggle)->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(sw(app), Qt::Key_Space);
-        QTRY_COMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().first().enabled, false);
-        QTRY_VERIFY(sw(app)->activeFocusItem() == find(sw(app), "providerEnabled-0"));
+        QTRY_COMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().at(server).enabled, false);
+        QTRY_VERIFY(sw(app)->activeFocusItem() == find(sw(app), toggle));
         QTest::keyClick(sw(app), Qt::Key_Space); // and again: it still has it
-        QTRY_COMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().first().enabled, true);
-        QTRY_VERIFY(sw(app)->activeFocusItem() == find(sw(app), "providerEnabled-0"));
+        QTRY_COMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().at(server).enabled, true);
+        QTRY_VERIFY(sw(app)->activeFocusItem() == find(sw(app), toggle));
         // Down, End, Enter.
         QMetaObject::invokeMethod(NEED("providerSearch"), "focusField");
         QTest::keyClick(sw(app), Qt::Key_Down);

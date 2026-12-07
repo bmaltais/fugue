@@ -43,6 +43,10 @@ Machine machineOf(const ProviderInstance &instance);
 enum class Origin { None, Found, Paired, Added };
 Origin originOf(const ProviderInstance &instance);
 
+// Whether the entry is a service the system provides and Fugue only reads: omarchy-local-ai here or on a paired host (as `network.json`
+// names it), or this computer's own Fugue helper. Such a line has nothing to edit, switch or remove (the Providers detail page, spec 8.2).
+bool isFound(const ProviderInstance &instance);
+
 // The same entries, each machine's together (see above). Stable.
 QList<ProviderInstance> orderByMachine(QList<ProviderInstance> instances);
 

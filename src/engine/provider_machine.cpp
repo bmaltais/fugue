@@ -68,6 +68,16 @@ Origin originOf(const ProviderInstance &instance) {
     return Origin::Added;
 }
 
+bool isFound(const ProviderInstance &instance) {
+    if (instance.type == QLatin1String("omarchy")) {
+        if (instance.address.isEmpty())
+            return true;
+        const QString host = QUrl(instance.address).host();
+        return !host.isEmpty() && instance.name == shortName(host); // `network.json` names the entry after its host; one the person added has its own name
+    }
+    return instance.type == QLatin1String("fugue-helper") && instance.address.isEmpty() && instance.name == QLatin1String("Fugue helper");
+}
+
 QList<ProviderInstance> orderByMachine(QList<ProviderInstance> instances) {
     QList<QString> order; // machine ids, as they first appear
     QList<QList<ProviderInstance>> groups;

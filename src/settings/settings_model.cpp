@@ -31,6 +31,7 @@
 #include "engine/project.h"
 #include "engine/provider_check.h"
 #include "engine/provider_machine.h"
+#include "engine/provider_todo.h"
 #include "engine/providers_file.h"
 #include <QPointer>
 #include "engine/run_targets.h"
@@ -92,8 +93,13 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
     static const QRegularExpression secretName(QStringLiteral("key|token|secret|password"),
                                                QRegularExpression::CaseInsensitiveOption);
     QList<ModuleField> fields;
-    if (instance.type == QLatin1String("fugue-helper"))
-        fields.append({QStringLiteral("idle_timeout_s"), false});
+    if (isFound(instance))
+        return fields; // the system provides it and Fugue only reads it: nothing here to set
+    // A helper on another machine runs as its host's own service and ends itself: Fugue never stops it by a timer, so the idle setting would do nothing there.
+    const bool helperHere = instance.type == QLatin1String("fugue-helper") && instance.address.isEmpty();
+    if (helperHere)
+        fields.append({QStringLiteral("idle_timeout_s"), false, QCoreApplication::translate("fugue::SettingsModel", "Stop when idle (seconds)"),
+                       QCoreApplication::translate("fugue::SettingsModel", "No job for this long stops the helper; 0 is never"), false, false, false, QStringLiteral("600")});
     if (instance.type == QLatin1String("fal")) {
         // fal's settings (spec 8.7, The `fal` provider). The queue address is advanced too: leave it empty for fal's own.
         fields.append({QStringLiteral("image_models"), false, QCoreApplication::translate("fugue::SettingsModel", "More models"), QCoreApplication::translate("fugue::SettingsModel", "Extra endpoint ids, separated by commas"), true, false});
@@ -149,11 +155,16 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance) {
         fields.append({QStringLiteral("cache_max_gb"), false, tr("Cache limit (GB)"), tr("Oldest downloads go first; 0 is no limit"), true, false, false, QStringLiteral("0")});
         fields.append({QStringLiteral("idle_timeout_s"), false, tr("Stop when idle (seconds)"), tr("No job for this long ends the helper on the host; 0 is never"), true, false, false, QStringLiteral("600")});
     }
-    if (instance.type == QLatin1String("http"))
-        for (const char *name : {"api", "image_models", "text_models", "timeout_s"})
-            fields.append({QLatin1String(name), false});
+    if (instance.type == QLatin1String("http")) {
+        const auto tr = [](const char *text) { return QCoreApplication::translate("fugue::SettingsModel", text); };
+        fields.append({QStringLiteral("api"), false, tr("Kind of server"), tr("Empty finds out by itself; or openai, or sdcpp"), true, false});
+        fields.append({QStringLiteral("image_models"), false, tr("Image models"), tr("Names it serves, separated by commas; empty asks the server"), true, false});
+        fields.append({QStringLiteral("text_models"), false, tr("Text models"), tr("Names it serves, separated by commas; empty asks the server"), true, false});
+        fields.append({QStringLiteral("timeout_s"), false, tr("Give up after (seconds)"), tr("How long a request may go silent before the job fails; empty is 300"), true, false});
+    }
     for (auto it = instance.settings.begin(); it != instance.settings.end(); ++it)
         if (it.key() != QLatin1String("monthly_budget_usd") && // a paid service's budget has its own row, not a field of the module (#403 part 4)
+            !(instance.type == QLatin1String("fugue-helper") && it.key() == QLatin1String("idle_timeout_s") && !helperHere) && // dead for a helper on another machine: kept in the file, not shown
             !it.value().isObject() && !it.value().isArray() && // not editable as text: the `managed` mark of a host Fugue set up
             !std::any_of(fields.begin(), fields.end(), [&](const ModuleField &f) { return f.name == it.key(); }))
             fields.append({it.key(), secretName.match(it.key()).hasMatch()});
@@ -837,6 +848,10 @@ QVariantList SettingsModel::providers() const {
             hostCacheLine = hostCacheText(instance, kept);
         }
         const Machine machine = machineOf(instance);
+        const QVariantMap test = m_tests.value(instance.name).toMap();
+        const QVariantMap update = m_hostUpdates.hosts().value(instance.name).toMap();
+        const ToDo todo = whatToDo(test.value("state").toString(), test.value("hint").toString(), test.value("command").toString(),
+                                   update.value("state").toString(), update.value("hint").toString());
         const ServiceFacts facts = serviceFacts(instance, originOf(instance), description, presetId);
         const bool machineFirst = at == 0 || machineOf(m_instances.at(at - 1)) != machine;
         const bool machineLast = at + 1 == m_instances.size() || machineOf(m_instances.at(at + 1)) != machine;
@@ -851,6 +866,9 @@ QVariantList SettingsModel::providers() const {
                                 {"offerTitle", facts.offer},
                                 {"serviceTitle", facts.product},
                                 {"serviceLine", facts.line},
+                                {"found", isFound(instance)}, // the system provides it: its page has status and what it offers, no fields, switch or Remove
+                                {"todoText", todo.text}, // after a failed ssh install, the one thing to do (engine/provider_todo.h)
+                                {"todoCommand", todo.command},
                                 {"chips", facts.chips},
                                 {"type", instance.type},
                                 {"keyUrl", keyUrl},

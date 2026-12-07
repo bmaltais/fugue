@@ -722,6 +722,7 @@ private slots:
         SettingsModel model;
         QCOMPARE(model.addPreset("fugue-helper-host"), QString());
         const int added = model.providers().size() - 1;
+        QCOMPARE(model.setProviderField(added, "name", "Second helper"), QString()); // "Fugue helper" is the found one: no settings
         const QVariantList fields = model.providers().at(added).toMap().value("fields").toList();
         QCOMPARE(fields.size(), 1);
         QCOMPARE(fields.first().toMap().value("name").toString(), QStringLiteral("idle_timeout_s"));
@@ -762,15 +763,20 @@ private slots:
     }
 
     void secretModuleSettingsAreMaskedToo() {
-        ProviderInstance instance = defaultProviderInstances().first();
+        ProviderInstance instance; // one the person added: a found service shows no settings at all
+        instance.name = "Own server";
+        instance.type = "http";
+        instance.address = "http://127.0.0.1:1234";
         instance.settings.insert("api_token", "tok-123");
         instance.settings.insert("steps_limit", "40");
         QVERIFY(saveProviderInstances(providersFile(), {instance}).isEmpty());
         SettingsModel model;
         const QVariantList fields = model.providers().first().toMap().value("fields").toList();
-        QCOMPARE(fields.size(), 2);
+        QCOMPARE(fields.size(), 4 + 2); // the http server's four, then the two the file holds
         for (const QVariant &field : fields) {
             const QVariantMap f = field.toMap();
+            if (f.value("name") != "api_token" && f.value("name") != "steps_limit")
+                continue;
             if (f.value("name") == "api_token") {
                 QCOMPARE(f.value("secret").toBool(), true);
                 QCOMPARE(f.value("value").toString(), QString());
@@ -840,6 +846,38 @@ private slots:
         QCOMPARE(model.moveProvider(2, 4), QString()); // held to This computer's card: This machine goes last in it, not past RunPod
         QCOMPARE(model.providers().at(3).toMap().value("name").toString(), QStringLiteral("This machine"));
         QCOMPARE(model.providers().at(4).toMap().value("name").toString(), QStringLiteral("RunPod"));
+    }
+
+    // The detail page shows only what applies: a found service has no fields, a helper on another machine has no idle setting (it ends itself
+    // there), an http server's settings have plain words, and the key is one thing.
+    void aDetailPageShowsOnlyTheSettingsThatApply() {
+        writeFile(providersFile(),
+                  QByteArray("{\"providers\": [{\"name\": \"This machine\", \"type\": \"omarchy\", \"api\": \"x\"},"
+                             "{\"name\": \"gx10-f5f4\", \"type\": \"omarchy\", \"address\": \"https:" "//gx10-f5f4.taild10b64.ts.net\"},"
+                             "{\"name\": \"Fugue helper\", \"type\": \"fugue-helper\", \"idle_timeout_s\": 600},"
+                             "{\"name\": \"gx10-helper\", \"type\": \"fugue-helper\", \"address\": \"http:" "//100.84.169.13:8787\", \"idle_timeout_s\": 600,"
+                             "\"managed\": {\"by\": \"fugue pair\", \"host\": \"gx10-f5f4\"}},"
+                             "{\"name\": \"Studio box\", \"type\": \"omarchy\", \"address\": \"https:" "//studio.example.ts.net\"},"
+                             "{\"name\": \"Local server\", \"type\": \"http\", \"address\": \"http:" "//127.0.0.1:1234\"}]}"));
+        SettingsModel model;
+        QMap<QString, QVariantMap> byName;
+        for (const QVariant &entry : model.providers())
+            byName.insert(entry.toMap().value("name").toString(), entry.toMap());
+        for (const QString &name : {"This machine", "gx10-f5f4", "Fugue helper"}) {
+            QVERIFY2(byName.value(name).value("found").toBool(), qPrintable(name));
+            QVERIFY2(byName.value(name).value("fields").toList().isEmpty(), qPrintable(name)); // no raw api, no idle_timeout_s
+        }
+        QVERIFY(!byName.value("gx10-helper").value("found").toBool());
+        QVERIFY(!byName.value("Studio box").value("found").toBool()); // added by hand: keeps its fields and its Remove
+        QVERIFY(byName.value("gx10-helper").value("fields").toList().isEmpty()); // idle_timeout_s stays in the file, dead for it
+        for (const ProviderInstance &saved : model.providers().isEmpty() ? QList<ProviderInstance>() : loadProviderInstances(providersFile()).value())
+            if (saved.name == "gx10-helper")
+                QCOMPARE(saved.settings.value("idle_timeout_s").toInt(), 600); // kept in the file, not shown
+        for (const QVariant &field : byName.value("Local server").value("fields").toList()) {
+            const QVariantMap f = field.toMap();
+            QVERIFY2(f.value("label").toString() != f.value("name").toString(), qPrintable(f.value("name").toString())); // plain words, not the file's names
+            QVERIFY2(!f.value("hint").toString().isEmpty(), qPrintable(f.value("name").toString()));
+        }
     }
 
     void anUnreadableProvidersFileIsReadOnly() {
