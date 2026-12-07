@@ -120,13 +120,13 @@ PairStep remote(const QString &title, const QString &command, bool changes = tru
 }
 
 // The curl of a download: https only (also after a redirect), a time limit and a few retries. A test's file:// release uses file.
-QString curlCommand(const QString &base) {
+QString curlCommand(const QString &base, int maxSeconds = 1800) {
     // A test's fake GitHub is plain http on loopback (fetchSignedRelease takes only that, too); everything else is https.
     static const QRegularExpression loopback(QStringLiteral("^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?/"));
     const QString proto = base.startsWith(QLatin1String("file://")) ? QStringLiteral("=file")
                           : loopback.match(base).hasMatch()         ? QStringLiteral("=http")
                                                                     : QStringLiteral("=https");
-    return QStringLiteral("curl --proto '%1' --proto-redir '%1' --max-time 1800 --retry 3 -fsSL").arg(proto);
+    return QStringLiteral("curl --proto '%1' --proto-redir '%1' --max-time %2 --retry 3 -fsSL").arg(proto).arg(maxSeconds);
 }
 
 // Downloads the asset, checks its sha256 against the literal from the release's signed SHA256SUMS (verified here before the plan) and
@@ -147,31 +147,36 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     return script;
 }
 
-// Downloads the ONNX CUDA add-on (about 1.5 GB), checks its sha256 against the signed line, unpacks it beside the others and only then
-// replaces <lib>/onnx-cuda: the new one is a folder of its own (onnx-cuda.new) that must hold the add-on's manifest and libraries, and the
-// old one stays as onnx-cuda.prev until the new one is in place. The tarball is kept in the helper's folder (the same disk as its target,
-// not a small /tmp) and goes when the script ends, whatever happens. The stamp .tarball-sha256 is what the next run compares.
+// Downloads the ONNX CUDA add-on (about 1.5 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
+// replaces <lib>/onnx-cuda. All the work is in `onnx-cuda.tmp.XXXXXX` made by mktemp in the helper's own folder (the same disk as the target,
+// not a small /tmp; a name of its own, so an ssh left over from a cancelled run cannot clash with the next one). The swap is two renames:
+// the old onnx-cuda goes into the temp folder, the new one takes its place, and if the second fails the first is undone. Between the two
+// renames (milliseconds) there is no onnx-cuda: a helper that starts loading the add-on then finds none (`auto` runs that job on the processor,
+// `cuda` says so plainly); a helper that has opened the old libraries keeps them (the files stay mapped until it exits). The helper decides
+// which add-on it uses once, at its first ONNX job, so the new one is used by a helper started after the swap and by one that has not run an
+// ONNX job yet. The stamp .tarball-sha256 is what the next run compares. Free space is checked first (exit 7).
 QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &decision, const Paths &paths) {
-    const QString lib = shellQuote(paths.lib);
     QString script;
     script += QStringLiteral("set -e\n"
                              "cd %1\n"
-                             "trap 'rm -rf onnx-cuda.new onnx-cuda.dl' EXIT\n"
-                             "rm -rf onnx-cuda.new onnx-cuda.dl\n"
+                             "find . -maxdepth 1 -name 'onnx-cuda.tmp.*' -mmin +180 -exec rm -rf {} + 2>/dev/null || true\n"
+                             "free=$(df -Pk . | awk 'NR==2 {print $4}')\n"
+                             "if [ \"${free:-0}\" -lt %2 ]; then echo \"not enough free space: needs about %3 GB, %4 has $((${free:-0} / 1048576)) GB\" >&2; exit 7; fi\n"
+                             "t=$(mktemp -d onnx-cuda.tmp.XXXXXX)\n"
+                             "trap 'rm -rf \"$t\"' EXIT\n"
                              "echo 'downloading the ONNX CUDA add-on (about 1.5 GB), once per host and add-on build'\n")
-                  .arg(lib);
-    script += QStringLiteral("%1 -o onnx-cuda.dl %2\n").arg(curlCommand(options.releaseBase), shellQuote(options.releaseBase + QStringLiteral("/") + decision.asset));
-    script += QStringLiteral("got=$(sha256sum onnx-cuda.dl | cut -d' ' -f1)\n");
+                  .arg(shellQuote(paths.lib), QString::number(decision.needKb), QString::number((decision.needKb + 1048575) / 1048576), shellQuote(paths.lib));
+    script += QStringLiteral("%1 -o \"$t/dl\" %2\n").arg(curlCommand(options.releaseBase, options.addonMaxSeconds), shellQuote(options.releaseBase + QStringLiteral("/") + decision.asset));
+    script += QStringLiteral("got=$(sha256sum \"$t/dl\" | cut -d' ' -f1)\n");
     script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(decision.sha256), decision.asset, decision.sha256);
-    script += QStringLiteral("mkdir onnx-cuda.new\n"
-                             "tar --zstd -xf onnx-cuda.dl -C onnx-cuda.new --strip-components=1\n"
-                             "rm -f onnx-cuda.dl\n"
-                             "grep -q '\"addon\": *\"onnx-cuda\"' onnx-cuda.new/manifest.json && [ -f onnx-cuda.new/lib/libonnxruntime.so.1 ] && [ -f onnx-cuda.new/lib/libonnxruntime_providers_cuda.so ] || { echo \"%1 is not the ONNX CUDA add-on\" >&2; exit 5; }\n")
+    script += QStringLiteral("mkdir \"$t/new\"\n"
+                             "tar --zstd -xf \"$t/dl\" -C \"$t/new\" --strip-components=1\n"
+                             "rm -f \"$t/dl\"\n"
+                             "grep -q '\"addon\": *\"onnx-cuda\"' \"$t/new/manifest.json\" && [ -f \"$t/new/lib/libonnxruntime.so.1\" ] && [ -f \"$t/new/lib/libonnxruntime_providers_cuda.so\" ] || { echo \"%1 is not the ONNX CUDA add-on\" >&2; exit 5; }\n")
                   .arg(decision.asset);
-    script += QStringLiteral("echo %1 > onnx-cuda.new/.tarball-sha256\n"
-                             "rm -rf onnx-cuda.prev\n"
-                             "if [ -d onnx-cuda ]; then mv onnx-cuda onnx-cuda.prev; fi\n"
-                             "if mv onnx-cuda.new onnx-cuda; then rm -rf onnx-cuda.prev; else if [ -d onnx-cuda.prev ]; then mv onnx-cuda.prev onnx-cuda; fi; exit 6; fi\n"
+    script += QStringLiteral("echo %1 > \"$t/new/.tarball-sha256\"\n"
+                             "if [ -d onnx-cuda ]; then mv onnx-cuda \"$t/prev\"; fi\n"
+                             "if ! mv \"$t/new\" onnx-cuda; then if [ -d \"$t/prev\" ]; then mv \"$t/prev\" onnx-cuda; fi; echo 'the add-on could not be put in place' >&2; exit 6; fi\n"
                              "echo 'ONNX CUDA add-on installed in '\"$PWD/onnx-cuda\"")
                   .arg(shellQuote(decision.sha256));
     return script;
@@ -179,10 +184,7 @@ QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &dec
 
 // The add-on's folders, as one word list for an rm (the live one and what an interrupted install left).
 QString onnxAddonFolders(const Paths &paths) {
-    QStringList folders;
-    for (const char *name : {"onnx-cuda", "onnx-cuda.new", "onnx-cuda.prev", "onnx-cuda.dl"})
-        folders << shellQuote(paths.lib + QLatin1Char('/') + QLatin1String(name));
-    return folders.join(QLatin1Char(' '));
+    return shellQuote(paths.lib + QStringLiteral("/onnx-cuda")) + QLatin1Char(' ') + shellQuote(paths.lib + QStringLiteral("/onnx-cuda.tmp.")) + QLatin1Char('*');
 }
 
 // Puts the staged program and libraries live. What this run is about to replace is saved first, as `.prev`, after any `.prev` of an
@@ -1008,26 +1010,6 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
                                     releaseStageScript(options, asset, sha256, paths, backend));
         stageStep.showOutput = true;
         plan.steps << stageStep;
-        // The ONNX CUDA add-on, after the helper itself: on an NVIDIA host whose driver runs it, and not when this build is already there.
-        OnnxAddonHost addonHost;
-        addonHost.os = state.os;
-        addonHost.arch = state.arch;
-        addonHost.nvidia = state.nvidia;
-        addonHost.driverMajor = driverMajorOf(state.driver);
-        addonHost.installed = state.addonInstalled;
-        addonHost.installedSha = state.addonSha;
-        addonHost.installedVersion = state.addonVersion;
-        plan.onnxAddon = decideOnnxAddon(addonHost, options.assetSha256.value(onnxAddonAsset(state.arch)), options.onnxAddon);
-        if (plan.onnxAddon.state == OnnxAddonState::DriverTooOld)
-            plan.problems << warning(plan.onnxAddon.note);
-        if (plan.onnxAddon.install) {
-            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.5 GB; checked against its signed SHA256SUMS; the helper runs without it if this fails)")
-                                        .arg(plan.onnxAddon.state == OnnxAddonState::Outdated ? QStringLiteral("Update") : QStringLiteral("Download"), releaseLabel(options)),
-                                    onnxAddonScript(options, plan.onnxAddon, paths));
-            addon.showOutput = true;
-            addon.optional = true;
-            plan.steps << addon;
-        }
     } else {
         PairStep upload = remote(QStringLiteral("Copy helper/ and bin/build-helper to the host (the build folder %1 stays, so the next upgrade builds incrementally)").arg(show(paths.build)),
                                  QStringLiteral("rm -rf %1/helper %1/bin && mkdir -p %1 && tar -xf - -C %1").arg(shellQuote(paths.build)));
@@ -1093,6 +1075,32 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     save.kind = PairStep::Kind::SaveProvider;
     save.title = QStringLiteral("Add or update the provider \"%1\" here (%2)").arg(name, plan.provider.address);
     plan.steps << save;
+    // The ONNX CUDA add-on: last, after the helper is live, checked and its marker gone, so a slow or failing download can never cancel the
+    // run or put the helper back. On an NVIDIA host whose driver runs it, and not when this build is already there.
+    if (options.source == PairOptions::Source::Release) {
+        OnnxAddonHost addonHost;
+        addonHost.os = state.os;
+        addonHost.arch = state.arch;
+        addonHost.nvidia = state.nvidia;
+        addonHost.driverMajor = driverMajorOf(state.driver);
+        addonHost.installed = state.addonInstalled;
+        addonHost.installedSha = state.addonSha;
+        addonHost.installedVersion = state.addonVersion;
+        plan.onnxAddon = decideOnnxAddon(addonHost, options.assetSha256.value(onnxAddonAsset(state.arch)));
+        if (plan.onnxAddon.state == OnnxAddonState::DriverTooOld)
+            plan.problems << warning(plan.onnxAddon.note);
+        if (plan.onnxAddon.install) {
+            const bool replacing = plan.onnxAddon.state == OnnxAddonState::Outdated;
+            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.5 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
+                                        .arg(replacing ? QStringLiteral("Update") : QStringLiteral("Download"), releaseLabel(options)),
+                                    onnxAddonScript(options, plan.onnxAddon, paths));
+            addon.showOutput = true;
+            addon.optional = true;
+            addon.failNote = replacing ? QStringLiteral("the add-on already there stays in use; run the update again to retry")
+                                       : QStringLiteral("ONNX ops run on the processor until it is installed; run the update again to retry");
+            plan.steps << addon;
+        }
+    }
     return plan;
 }
 
@@ -1274,6 +1282,32 @@ PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const Pair
     return outcome;
 }
 
+void runOptionalSteps(const QList<PairStep> &steps, RemoteShell &shell, PairOutcome &outcome, const PairCallbacks &callbacks) {
+    for (const PairStep &step : steps) {
+        if (callbacks.stepStarted)
+            callbacks.stepStarted(outcome.stepsDone, step);
+        const RemoteResult result = shell.run(step.command, {}, [&](const QString &text) {
+            if (callbacks.line)
+                callbacks.line(show(text));
+        });
+        const bool ok = result.exitCode == 0;
+        if (callbacks.stepDone)
+            callbacks.stepDone(outcome.stepsDone, step, ok);
+        if (ok) {
+            if (outcome.onnxAddon.install) { // the add-on's own: it is in place now (its manifest is on the host; the next read says which)
+                outcome.onnxAddon.state = OnnxAddonState::Installed;
+                outcome.onnxAddon.install = false;
+                outcome.onnxAddon.version.clear();
+            }
+            continue;
+        }
+        QString why = tail(result.err, 2).replace(QLatin1Char('\n'), QLatin1Char(' '));
+        if (why.isEmpty())
+            why = result.exitCode < 0 || result.exitCode == 255 ? QStringLiteral("the connection ended or was stopped") : QStringLiteral("exit %1").arg(result.exitCode);
+        outcome.notes << QStringLiteral("The ONNX CUDA add-on was not installed (%1); %2.").arg(why, step.failNote.isEmpty() ? QStringLiteral("the helper works without it") : step.failNote);
+    }
+}
+
 PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &providersPath, const PairCallbacks &callbacks) {
     PairOutcome outcome;
     if (!plan.ok()) {
@@ -1282,9 +1316,13 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
     }
     ProviderInstance provider = plan.provider;
     QString key;
-    bool optionalFailed = false;
+    QList<PairStep> optionalSteps;
     for (int index = 0; index < plan.steps.size(); ++index) {
         const PairStep &step = plan.steps.at(index);
+        if (step.optional) { // after everything else went well
+            optionalSteps << step;
+            continue;
+        }
         if (callbacks.cancelled && callbacks.cancelled()) {
             outcome.errors << problem(QStringLiteral("cancelled"), QStringLiteral("Stopped before \"%1\".").arg(step.title),
                                       QStringLiteral("Run the same command again to continue."));
@@ -1318,13 +1356,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
             if (step.kind != PairStep::Kind::ReadKey && callbacks.line)
                 shown = [&callbacks](const QString &text) { callbacks.line(show(text)); };
             const RemoteResult result = shell.run(step.command, stdinBytes, shown);
-            if (result.exitCode != 0 && step.optional) {
-                // Not the end of the run: the helper works without it. The reason goes in a note, and what was there stays.
-                QString why = tail(result.err, 2);
-                outcome.notes << QStringLiteral("The ONNX CUDA add-on was not installed (%1); ONNX ops run on the processor until it is: run the update again to retry.")
-                                     .arg(why.isEmpty() ? QStringLiteral("exit %1").arg(result.exitCode) : why.replace(QLatin1Char('\n'), QLatin1Char(' ')));
-                optionalFailed = true;
-            } else if (result.exitCode != 0) {
+            if (result.exitCode != 0) {
                 outcome.errors << stepFailed(step, result);
                 ok = false;
             } else if (step.kind == PairStep::Kind::ReadKey) {
@@ -1448,11 +1480,10 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
     outcome.ok = true;
     outcome.provider = outcome.removed ? ProviderInstance() : provider;
     outcome.onnxAddon = plan.onnxAddon;
-    if (plan.onnxAddon.install && !optionalFailed) {
-        outcome.onnxAddon.state = OnnxAddonState::Installed;
-        outcome.onnxAddon.install = false;
-        outcome.onnxAddon.version.clear(); // the manifest is on the host; the next read says it
-    }
+    if (callbacks.deferOptional)
+        outcome.deferred = optionalSteps;
+    else
+        runOptionalSteps(optionalSteps, shell, outcome, callbacks);
     return outcome;
 }
 

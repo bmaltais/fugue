@@ -169,9 +169,8 @@ struct PairOptions {
     // Where the helper program and its libraries are installed (a RunPod pod's network volume): an absolute plain path on the host; empty:
     // ~/.local/lib/fugue. The detection (detectRemote's `libDir`) must be given the same folder, so it finds what is installed there.
     QString libDir;
-    // A release install also puts the ONNX CUDA add-on beside the helper when the host has an NVIDIA card whose driver runs it
-    // (engine/onnx_addon.h); false: never (`--no-onnx-addon`). Its install never fails the pairing: the helper runs ONNX ops on the processor without it.
-    bool onnxAddon = true;
+    // The longest the ONNX CUDA add-on's download may take (curl --max-time, seconds): a hard cap, whatever the host's speed. A RunPod start gives less.
+    int addonMaxSeconds = 1500;
 };
 
 // One step of a plan.
@@ -191,7 +190,10 @@ struct PairStep {
     QString localStdinDir;      // its working folder
     bool changes = true;        // false for a check that changes nothing
     bool showOutput = false;    // long: its lines are progress
-    bool optional = false;      // a failure is a note in the outcome, not the end of the run (the ONNX CUDA add-on)
+    // The ONNX CUDA add-on: runs only after the whole plan went well (the helper is live, checked and its marker removed), and never fails
+    // or cancels the run: a failure, a timeout or a stop is a note in the outcome (failNote says what that means for the person).
+    bool optional = false;
+    QString failNote;
 };
 
 struct PairPlan {
@@ -249,6 +251,9 @@ struct PairCallbacks {
     std::function<void(int index, const PairStep &step, bool ok)> stepDone;
     std::function<void(const QString &line)> line;
     std::function<bool()> cancelled;
+    // The optional steps (the ONNX CUDA add-on) are not run by runPairing but handed back in the outcome: the caller runs them when it wants,
+    // with the limits it wants (a RunPod start has a ready limit that a 1.5 GB download must not be able to cancel).
+    bool deferOptional = false;
     // Called with the provider as it would be saved (address and key), after the unit runs and before the entry is written: the check
     // that the helper answers. Errors from it (an error, not a warning) roll the host back and nothing is written here.
     std::function<Errors(const ProviderInstance &)> verify;
@@ -265,6 +270,7 @@ struct PairOutcome {
     bool rolledBack = false;
     QStringList notes;         // things to tell the person that are not errors (a kept setting, an add-on that did not install)
     OnnxAddonDecision onnxAddon; // where the ONNX CUDA add-on stands after the run (the plan's, with Installed once its step went well)
+    QList<PairStep> deferred;    // optional steps not run because the caller asked (PairCallbacks::deferOptional): runOptionalSteps runs them
 };
 
 // Runs the steps in order; the first failure stops it and says which step. `providersPath` is the providers.json written.
@@ -272,6 +278,9 @@ struct PairOutcome {
 // when the helper starts but does not answer. `rolledBack` of the outcome is false when there was nothing to go back to.
 PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const PairCallbacks &callbacks = {});
 PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &providersPath, const PairCallbacks &callbacks = {});
+// Runs `steps` (the optional ones): each failure, timeout or stop is a note in `outcome`, never an error, and `outcome.onnxAddon` follows.
+// `shell` is the caller's own, so its stop is the caller's choice. Called by runPairing at the end of a whole run unless the caller deferred them.
+void runOptionalSteps(const QList<PairStep> &steps, RemoteShell &shell, PairOutcome &outcome, const PairCallbacks &callbacks = {});
 
 // One `fugue pair` or host update (engine/helper_update.h) of a host at a time on this machine, across processes: a lock file in the
 // state folder, by host. Held while the object lives; a lock left by a process that died is taken over.

@@ -125,10 +125,13 @@ private slots:
         QCOMPARE(decision.state, OnnxAddonState::Installed);
     }
 
-    void aDeclinedAddonIsLeftAlone() {
-        const OnnxAddonDecision decision = decideOnnxAddon(gpuHost(), kSha, false);
-        QVERIFY(!decision.install);
-        QCOMPARE(decision.state, OnnxAddonState::Declined);
+    void theSpaceNeededDependsOnWhetherAnOldOneIsKept() {
+        QCOMPARE(decideOnnxAddon(gpuHost(), kSha).needKb, kOnnxAddonFreshKb);
+        OnnxAddonHost host = gpuHost();
+        host.installed = true;
+        host.installedSha = QString(64, QLatin1Char('b'));
+        QCOMPARE(decideOnnxAddon(host, kSha).needKb, kOnnxAddonReplaceKb);
+        QCOMPARE(decideOnnxAddon(gpuHost(570), kSha).needKb, qint64(0));
     }
 
     void otherSystemsNeedNone() {

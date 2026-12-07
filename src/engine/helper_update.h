@@ -104,6 +104,8 @@ using PodDescribe = std::function<Result<Description>(const ProviderInstance &ca
 // PairHostLock `runpod-<podId>`. Then it asks `describe` and the helper must report `expected` (updatedBuildProblems); another answer, or
 // none, puts the previous helper back (on a first install: removes it), as a host update does. Refused with `usage`: options that are not
 // an ssh release install (Build), or a plan that needs a person (no model folders, an address).
+// The ONNX CUDA add-on is not installed here: its step comes back in `outcome.deferred` (runOptionalSteps), so the start's ready limit,
+// which cancels this install, can never cancel or fail the helper because of a 1.5 GB download.
 PairOutcome runPodInstall(const QString &podId, const PairOptions &options, RemoteShell &shell, const PodDescribe &describe, const EnginePins &expected,
                           PairCallbacks callbacks = {});
 

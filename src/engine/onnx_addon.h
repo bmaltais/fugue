@@ -9,6 +9,7 @@
 // of the release's signed SHA256SUMS, so a rebuilt add-on is picked up even when its manifest.json version did not change.
 
 #include <QString>
+#include <QtGlobal>
 
 namespace fugue {
 
@@ -42,7 +43,6 @@ enum class OnnxAddonState {
     NotInstalled, // wanted, absent
     Outdated,     // there, but not the release's build
     Installed,    // there and the release's build
-    Declined,     // the person asked for none (--no-onnx-addon)
 };
 
 struct OnnxAddonDecision {
@@ -52,15 +52,19 @@ struct OnnxAddonDecision {
     QString sha256;       // when install: from the signed SHA256SUMS
     QString note;         // a plain sentence worth showing (driver too old, release without one), else empty
     QString version;      // what is installed now, for the status line
+    qint64 needKb = 0;    // when install: the free space the target filesystem must have (the tarball, the unpacked folder, and the old one kept until the swap)
 };
 
-// `releaseSha` is the signed line of the add-on's asset in the release (empty: the release has none for this architecture). `wanted` is
-// false for --no-onnx-addon.
-OnnxAddonDecision decideOnnxAddon(const OnnxAddonHost &host, const QString &releaseSha, bool wanted = true);
+// Free space an install needs, in KB: about 1.7 GB tarball + 3.5 GB unpacked, plus the old folder (3.5 GB) while it is replaced.
+inline constexpr qint64 kOnnxAddonFreshKb = 6LL * 1024 * 1024;
+inline constexpr qint64 kOnnxAddonReplaceKb = 9LL * 1024 * 1024;
+
+// `releaseSha` is the signed line of the add-on's asset in the release (empty: the release has none for this architecture).
+OnnxAddonDecision decideOnnxAddon(const OnnxAddonHost &host, const QString &releaseSha);
 
 // "ONNX CUDA add-on: installed v1" and its siblings (not installed, not needed (no GPU), driver too old).
 QString onnxAddonStatusText(const OnnxAddonDecision &decision);
-// A stable word for the JSON result: installed, outdated, not_installed, not_needed, driver_too_old, not_in_release, declined.
+// A stable word for the JSON result: installed, outdated, not_installed, not_needed, driver_too_old, not_in_release.
 QString onnxAddonStateName(OnnxAddonState state);
 
 } // namespace fugue

@@ -15,8 +15,9 @@
 #               NVIDIA libraries only beside it). The GPU driver (libcuda.so.1, libnvidia-ml) always comes from the host.
 #   licenses/   ONNX Runtime's MIT licence and notices, each NVIDIA component's licence, a README naming the terms.
 #   manifest.json  the versions, the sha256 of each source archive and of each file, the CUDA major, the architecture.
-# Unpack it with the folder name stripped into the folder the helper's own lib/ sits in (so the helper finds libonnxruntime.so.1
-# of this add-on first):  tar --zstd --strip-components=1 -xf <file> -C <helper folder>
+# Unpack it with the folder name stripped into <helper-dir>/onnx-cuda/ (beside the helper program; the helper finds libonnxruntime.so.1
+# of this add-on there first):  mkdir <helper-dir>/onnx-cuda && tar --zstd --strip-components=1 -xf <file> -C <helper-dir>/onnx-cuda
+# (`fugue pair` and the host updates do this, checked against the signed SHA256SUMS: docs/helper.md).
 #
 # Sources, each pinned by sha256 and cross-checked against what its publisher lists (the hash was checked against that on
 # 2026-12-06): x86_64 ONNX Runtime from NuGet Microsoft.ML.OnnxRuntime.Gpu.Linux (catalog packageHash, SHA512), aarch64 from the

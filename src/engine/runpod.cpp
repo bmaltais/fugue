@@ -1453,6 +1453,27 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
             const PairOutcome installed = options.install
                                               ? options.install(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, callbacks)
                                               : runPodInstall(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, thisFugueEnginePins(), callbacks);
+            PairOutcome addonOutcome = installed;
+            if (installed.ok && !installed.deferred.isEmpty()) {
+                // The ONNX CUDA add-on, after the helper answers, under limits of its own: the start's ready limit may not cancel it (the helper
+                // is live: that would end the pod as "not ready" for a download that is only a convenience), and it may not run past what is
+                // left of the pod's grace (the watchdog's clock is the ready limit from the bootstrap), nor longer than its own hard cap.
+                const qint64 leftMs = limit - clock->elapsed();
+                const int capSeconds = int(std::min<qint64>(PairOptions().addonMaxSeconds, (leftMs - 120000) / 1000));
+                if (capSeconds < 120) {
+                    say(QStringLiteral("Not installing the ONNX CUDA add-on: too little of the pod's start time is left. ONNX nodes run on the processor on this pod."));
+                } else {
+                    say(QStringLiteral("Installing the ONNX CUDA add-on on the pod (about 1.5 GB, at most %1 minutes)...").arg((capSeconds + 59) / 60));
+                    QList<PairStep> steps = installed.deferred;
+                    for (PairStep &each : steps) // the download's own cap, from what is left
+                        each.command.replace(QRegularExpression(QStringLiteral("--max-time [0-9]+ ")), QStringLiteral("--max-time %1 ").arg(capSeconds));
+                    const std::function<bool()> addonCancelled = [cancel, stopFlag] { return cancel->load() || stopFlag->load(); };
+                    const std::unique_ptr<RemoteShell> addonShell = options.shell ? options.shell(later, addonCancelled) : std::make_unique<SshShell>(later, addonCancelled);
+                    runOptionalSteps(steps, *addonShell, addonOutcome, callbacks);
+                    for (const QString &note : addonOutcome.notes)
+                        say(note);
+                }
+            }
             if (!installed.ok)
                 out.errors = installed.errors.isEmpty() ? Errors{makeError(QStringLiteral("setup_failed"), QStringLiteral("The helper could not be installed on the pod."))} : installed.errors; else {
                 // The install ran over plain ssh, which the watchdog cannot see: tell it the start is done so its grace ends now. Best effort.

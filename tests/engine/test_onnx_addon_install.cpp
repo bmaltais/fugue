@@ -135,7 +135,8 @@ private slots:
             if (plan.steps.at(i).optional) addonAt = i;
             if (plan.steps.at(i).title.startsWith(QLatin1String("Switch"))) switchAt = i;
         }
-        QVERIFY(helperAt >= 0 && addonAt == helperAt + 1 && switchAt > addonAt);
+        QVERIFY(helperAt >= 0 && switchAt > helperAt);
+        QCOMPARE(addonAt, int(plan.steps.size()) - 1); // the last step: after the helper is live and checked
         QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.5 GB")));
         const PairOutcome outcome = runPairing(plan, shell, providers());
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
@@ -143,8 +144,7 @@ private slots:
         QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Installed);
         QVERIFY(QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda/lib/libonnxruntime_providers_cuda.so")));
         QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), m_addonSha);
-        for (const char *left : {"onnx-cuda.new", "onnx-cuda.dl", "onnx-cuda.prev"})
-            QVERIFY2(!QFileInfo::exists(lib() + QLatin1Char('/') + QLatin1String(left)), left);
+        QVERIFY(QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
     }
 
     void aHostWithThisBuildIsReadAndNotDownloadedAgain() {
@@ -170,7 +170,7 @@ private slots:
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"two\"")));
         QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), sha);
-        QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda.prev")));
+        QVERIFY(QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
         m_addonSha = sha;
     }
 
@@ -185,8 +185,7 @@ private slots:
         QVERIFY2(outcome.notes.first().contains(QStringLiteral("was not installed")) && outcome.notes.first().contains(QStringLiteral("sha256")), qPrintable(outcome.notes.first()));
         QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Outdated);
         QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"two\""))); // the previous one is still there
-        for (const char *left : {"onnx-cuda.new", "onnx-cuda.dl"})
-            QVERIFY2(!QFileInfo::exists(lib() + QLatin1Char('/') + QLatin1String(left)), left);
+        QVERIFY(QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
     }
 
     void aTarballThatIsNoAddonIsRefusedBeforeItReplacesAnything() {
@@ -212,18 +211,58 @@ private slots:
         setDriver(QStringLiteral("590.48.01"));
     }
 
-    void aReleaseWithoutTheAddonAndANoOptionInstallNothing() {
+    void aReleaseWithoutTheAddonInstallsNothing() {
         ScratchShell shell(m_home, m_bin);
         QCOMPARE(planFor(shell, options(QString())).onnxAddon.state, OnnxAddonState::Installed); // one is there already: it stays
         QDir(lib() + QStringLiteral("/onnx-cuda")).removeRecursively();
         const PairPlan none = planFor(shell, options(QString()));
         QVERIFY(!hasAddonStep(none));
         QCOMPARE(none.onnxAddon.state, OnnxAddonState::NotInRelease);
-        PairOptions off = options(makeAddon(QStringLiteral("five")));
-        off.onnxAddon = false;
-        const PairPlan declined = planFor(shell, off);
-        QVERIFY(!hasAddonStep(declined));
-        QCOMPARE(declined.onnxAddon.state, OnnxAddonState::Declined);
+    }
+
+    void aSwapThatFailsHalfwayPutsTheOldAddonBack() {
+        // Install a good one, then make the second rename fail: the first is undone and the old add-on is whole.
+        ScratchShell shell(m_home, m_bin);
+        QVERIFY(runPairing(planFor(shell, options(makeAddon(QStringLiteral("old")))), shell, providers()).ok);
+        const QString sha = makeAddon(QStringLiteral("new"));
+        writeExecutable(m_bin + QStringLiteral("/mv"), "#!/bin/sh\ncase \"$1\" in */new) [ \"$2\" = onnx-cuda ] && { echo 'mv: injected failure' >&2; exit 1; } ;; esac\nexec /usr/bin/mv \"$@\"\n");
+        const PairOutcome outcome = runPairing(planFor(shell, options(sha)), shell, providers());
+        QFile::remove(m_bin + QStringLiteral("/mv"));
+        QVERIFY(outcome.ok);
+        QCOMPARE(outcome.notes.size(), 1);
+        QVERIFY2(outcome.notes.first().contains(QStringLiteral("the add-on already there stays in use")), qPrintable(outcome.notes.first()));
+        QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"old\"")));
+        QVERIFY(QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda/lib/libonnxruntime_providers_cuda.so")));
+        QVERIFY(QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+        m_addonSha = shaOf(QString()); // not used again
+    }
+
+    void tooLittleFreeSpaceSkipsTheDownloadWithAPlainNote() {
+        QDir(lib() + QStringLiteral("/onnx-cuda")).removeRecursively();
+        writeExecutable(m_bin + QStringLiteral("/df"), "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\necho '/dev/x 100000 99000 1000 99% /'\n");
+        ScratchShell shell(m_home, m_bin);
+        const PairOutcome outcome = runPairing(planFor(shell, options(makeAddon(QStringLiteral("big")))), shell, providers());
+        QFile::remove(m_bin + QStringLiteral("/df"));
+        QVERIFY(outcome.ok); // the helper is installed all the same
+        QCOMPARE(outcome.notes.size(), 1);
+        QVERIFY2(outcome.notes.first().contains(QStringLiteral("not enough free space: needs about 6 GB")) && outcome.notes.first().contains(QStringLiteral("ONNX ops run on the processor")),
+                 qPrintable(outcome.notes.first()));
+        QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda")));
+        QVERIFY(QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+    }
+
+    void aCallerCanDeferTheStepAndRunItLater() {
+        ScratchShell shell(m_home, m_bin);
+        PairCallbacks callbacks;
+        callbacks.deferOptional = true;
+        PairOutcome outcome = runPairing(planFor(shell, options(makeAddon(QStringLiteral("late")))), shell, providers(), callbacks);
+        QVERIFY(outcome.ok);
+        QCOMPARE(outcome.deferred.size(), 1);
+        QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda"))); // nothing ran yet: the helper alone is installed
+        runOptionalSteps(outcome.deferred, shell, outcome, {});
+        QVERIFY(outcome.notes.isEmpty());
+        QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Installed);
+        QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"late\"")));
     }
 
     void uninstallTakesTheAddonToo() {

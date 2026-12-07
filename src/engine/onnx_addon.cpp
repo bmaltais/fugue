@@ -23,7 +23,7 @@ int driverMajorOf(const QString &text) {
     return 0;
 }
 
-OnnxAddonDecision decideOnnxAddon(const OnnxAddonHost &host, const QString &releaseSha, bool wanted) {
+OnnxAddonDecision decideOnnxAddon(const OnnxAddonHost &host, const QString &releaseSha) {
     OnnxAddonDecision decision;
     decision.version = host.installed ? host.installedVersion : QString();
     const QString asset = onnxAddonAsset(host.arch);
@@ -37,10 +37,6 @@ OnnxAddonDecision decideOnnxAddon(const OnnxAddonHost &host, const QString &rele
         decision.state = OnnxAddonState::DriverTooOld;
         decision.note = QStringLiteral("driver %1 is too old for the ONNX CUDA add-on (needs %2)").arg(host.driverMajor).arg(kOnnxAddonMinDriver);
         decision.version = QString::number(host.driverMajor); // the status line names the driver
-        return decision;
-    }
-    if (!wanted) {
-        decision.state = host.installed ? OnnxAddonState::Installed : OnnxAddonState::Declined;
         return decision;
     }
     if (host.driverMajor == 0) { // the card answered but not its driver: nothing is installed on a guess
@@ -63,6 +59,7 @@ OnnxAddonDecision decideOnnxAddon(const OnnxAddonHost &host, const QString &rele
     decision.install = true;
     decision.asset = asset;
     decision.sha256 = releaseSha;
+    decision.needKb = host.installed ? kOnnxAddonReplaceKb : kOnnxAddonFreshKb;
     return decision;
 }
 
@@ -74,7 +71,6 @@ QString onnxAddonStatusText(const OnnxAddonDecision &decision) {
         return head + QStringLiteral("driver too old (%1; needs %2)").arg(decision.version, QString::number(kOnnxAddonMinDriver));
     case OnnxAddonState::NotInRelease: return head + QStringLiteral("not installed (this release has none)");
     case OnnxAddonState::NotInstalled: return head + QStringLiteral("not installed");
-    case OnnxAddonState::Declined: return head + QStringLiteral("not installed (left out)");
     case OnnxAddonState::Outdated:
         return head + QStringLiteral("installed v%1, an older build").arg(decision.version);
     case OnnxAddonState::Installed:
@@ -91,7 +87,6 @@ QString onnxAddonStateName(OnnxAddonState state) {
     case OnnxAddonState::NotInstalled: return QStringLiteral("not_installed");
     case OnnxAddonState::Outdated: return QStringLiteral("outdated");
     case OnnxAddonState::Installed: return QStringLiteral("installed");
-    case OnnxAddonState::Declined: return QStringLiteral("declined");
     }
     return {};
 }
