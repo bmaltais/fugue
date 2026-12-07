@@ -258,6 +258,11 @@ target_include_directories(fugue-helper-lama-test SYSTEM PRIVATE ${sdcpp_SOURCE_
 target_include_directories(fugue-helper-lama-test PRIVATE src test)
 target_compile_options(fugue-helper-lama-test PRIVATE -Wall -Wextra)
 add_test(NAME lama COMMAND fugue-helper-lama-test)
+# Where the ONNX CUDA add-on is, the order its libraries open in, and the plain sentence for a CUDA that cannot start (src/onnx_addon.h). Pure: not built by default.
+add_executable(fugue-helper-onnx-addon-test EXCLUDE_FROM_ALL test/onnx_addon_test.cpp src/onnx_addon.h)
+target_include_directories(fugue-helper-onnx-addon-test PRIVATE src)
+target_compile_options(fugue-helper-onnx-addon-test PRIVATE -Wall -Wextra)
+add_test(NAME onnx-addon COMMAND fugue-helper-onnx-addon-test)
 add_executable(fugue-helper-depth-test EXCLUDE_FROM_ALL test/depth_test.cpp src/depth.h src/birefnet.h src/pil_resize.h test/lama_depth_reference.h)
 target_include_directories(fugue-helper-depth-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-depth-test PRIVATE src test)

@@ -1,0 +1,75 @@
+// Where the helper finds the ONNX CUDA add-on, in which order it opens its libraries, and the plain sentence for a CUDA that cannot start
+// (helper/src/onnx_addon.h). Pure: no ONNX Runtime, no card, no files.
+// Run: cmake --build build-helper-<backend> --target fugue-helper-onnx-addon-test && ctest --test-dir build-helper-<backend> -R onnx-addon
+
+#include <cstdio>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "onnx_addon.h"
+
+using namespace fugue_helper;
+
+namespace {
+
+int failures = 0;
+void expect(bool ok, const std::string &what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    failures += ok ? 0 : 1;
+}
+bool has(const std::string &text, const char *part) { return text.find(part) != std::string::npos; }
+
+} // namespace
+
+int main() {
+    const std::set<std::string> files{"/h/onnx-cuda/lib/libonnxruntime.so.1", "/h/onnx-cuda/lib/libonnxruntime_providers_cuda.so",
+                                      "/e/lib/libonnxruntime.so.1", "/e/lib/libonnxruntime_providers_cuda.so", "/cpu/lib/libonnxruntime.so.1"};
+    const auto exists = [&](const std::string &path) { return files.count(path) > 0; };
+
+    // where the add-on is
+    expect(onnxAddonLib("", "/h", exists) == "/h/onnx-cuda/lib", "the add-on beside the binary is found at onnx-cuda/lib");
+    expect(onnxAddonLib("/e/lib/libonnxruntime.so.1", "/h", exists) == "/e/lib", "FUGUE_ONNXRUNTIME at an add-on's library wins, and is the add-on");
+    expect(onnxAddonLib("/cpu/lib/libonnxruntime.so.1", "/h", exists).empty(), "FUGUE_ONNXRUNTIME at a CPU library is no add-on, and the folder beside the binary is not looked at");
+    expect(onnxAddonLib("/nowhere/libonnxruntime.so.1", "/h", exists).empty(), "FUGUE_ONNXRUNTIME at a file that is not there is no add-on");
+    expect(onnxAddonLib("", "/cpu", exists).empty(), "no onnx-cuda folder: no add-on (the system's or the tarball's CPU library as before)");
+    expect(onnxAddonLib("", "", exists).empty(), "no binary folder: no add-on");
+    expect(onnxAddonLib("libonnxruntime.so.1", "/h", exists).empty(), "a bare library name is the loader's, not an add-on");
+
+    // the manifest
+    expect(onnxAddonCudaMajor("{\n  \"addon\": \"onnx-cuda\",\n  \"cuda_major\": 13,\n  \"onnxruntime\": \"1.32.0\"\n}") == 13, "the CUDA major is read from the manifest");
+    expect(onnxAddonCudaMajor("{\"cuda_major\":12}") == 12, "... without spaces");
+    expect(onnxAddonCudaMajor("{\"cuda_major\": \"x\"}") == 0, "... and 0 for a value that is no number");
+    expect(onnxAddonCudaMajor("{}") == 0, "... and 0 where it has none");
+
+    // the driver
+    expect(driverTooOld(12040, 13), "a CUDA 12.4 driver is too old for the CUDA 13 add-on");
+    expect(!driverTooOld(13000, 13), "a CUDA 13.0 driver (580) is enough");
+    expect(!driverTooOld(13010, 13), "a newer one is enough");
+    expect(!driverTooOld(0, 13) && !driverTooOld(12040, 0), "an unknown driver or add-on is not called too old");
+    const std::string old = driverTooOldText(12040, 13);
+    expect(has(old, "too old") && has(old, "CUDA 12.4") && has(old, "needs CUDA 13") && has(old, "580 or newer"), "the driver sentence says what it has, what is needed and what to do: " + old);
+
+    // the load order: the add-on's own libraries by full path, the runtime and BLAS before cuDNN, only the soname names
+    const std::vector<std::string> lib{"libonnxruntime.so.1", "libcudnn.so.9", "libcudnn.so.9.29.0", "libcudnn_graph.so.9", "libcublas.so.13",
+                                       "libcublas.so.13.1.0.3", "libcublasLt.so.13", "libcublasLt.so.13.1.0.3", "libcudart.so.13",
+                                       "libcudart.so.13.0.96", "libcurand.so.10", "libcurand.so.10.4.0.35", "libnvrtc.so.13", "libcufft.so.12"};
+    const std::vector<std::string> order = onnxAddonPreload("/h/onnx-cuda/lib", lib);
+    const std::vector<std::string> want{"/h/onnx-cuda/lib/libcudart.so.13", "/h/onnx-cuda/lib/libcublasLt.so.13", "/h/onnx-cuda/lib/libcublas.so.13",
+                                        "/h/onnx-cuda/lib/libcurand.so.10", "/h/onnx-cuda/lib/libcudnn.so.9"};
+    expect(order == want, "the add-on's libraries load by full path: runtime, cuBLAS, cuRAND, cuDNN last");
+    expect(onnxAddonPreload("/l", {"libonnxruntime.so.1"}).empty(), "a lib/ without them gives nothing to open (the provider's own error follows)");
+    expect(onnxAddonPreload("/l", {"libcudnn_graph.so.9"}).empty(), "cuDNN's parts are not opened by hand");
+
+    // the plain sentences
+    const std::string noCudnn = plainCudaFailure("running depth.onnx: Non-zero status code returned while running Conv node. cuDNN is unavailable or disabled for CUDA Execution Provider: dlopen failed for libcudnn.so: Permission denied", true);
+    expect(has(noCudnn, "cuDNN is missing") && has(noCudnn, "reinstall the ONNX CUDA add-on") && has(noCudnn, "processor") && noCudnn.size() < 200, "a Conv failure for cuDNN is one short sentence: " + noCudnn);
+    const std::string noBlas = plainCudaFailure("Failed to load library /x/libonnxruntime_providers_cuda.so with error: libcublasLt.so.13: cannot open shared object file: No such file or directory", false);
+    expect(has(noBlas, "cuBLAS is missing") && has(noBlas, "install the ONNX CUDA add-on") && !has(noBlas, "reinstall"), "a provider that cannot load for cuBLAS says so, and to install the add-on: " + noBlas);
+    expect(has(plainCudaFailure("CUDA failure 35: CUDA driver version is insufficient for CUDA runtime version", true), "driver is too old"), "the driver too old for the runtime is named");
+    expect(plainCudaFailure("Non-zero status code returned while running Add node", true).empty(), "a failure of another kind is not rewritten");
+    expect(plainCudaFailure("", false).empty(), "an empty text gives nothing");
+
+    std::printf("%s\n", failures ? "FAILED" : "all passed");
+    return failures ? 1 : 0;
+}
