@@ -39,8 +39,14 @@ Question {
         const gb = bytes / 1e9
         return gb >= 1 ? qsTr("%1 GB").arg(gb.toFixed(1)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
     }
+    // "Always use <host>'s copy of this file" (#997): ticked on a yes keeps the host's own files for good; a no or Escape keeps nothing.
+    property bool always: false
+    readonly property string alwaysText: models.filter(m => m.same_name === true).length > 1 ? qsTr("Always use %1's copy of these files").arg(hostsText)
+                                                                                           : qsTr("Always use %1's copy of this file").arg(hostsText)
+    readonly property bool canAlways: canDownload && someUse && !downloading
+    onVisibleChanged: if (!visible) always = false // the next question starts unticked
     function answer(allow) {
-        App.runs.answerDownload(allow)
+        App.runs.answerDownload(allow, allow && always && canAlways)
     }
     // Escape is Cancel (the Question's own cancel answer presses it); while the downloads run it stops them.
     ColumnLayout {
@@ -204,6 +210,26 @@ Question {
                 : ask.canDownload && ask.someUse ? qsTr("%1 downloads the others itself, and the run starts when they are all there.").arg(ask.hostsText)
                 : ask.canDownload ? qsTr("%1 downloads each file itself, and the run starts when they are all there.").arg(ask.hostsText)
                                   : qsTr("Put the missing files in the host's model folder, or choose another place to run (Run on).")
+        }
+        KitGroup {
+            objectName: "hostDownloadAlwaysRow"
+            visible: ask.canAlways
+            Layout.fillWidth: true
+            look: ask.look
+            KitRow {
+                look: ask.look
+                label: ask.alwaysText
+                hint: qsTr("Not asked again for this file on this host. Removing the host forgets it.")
+                target: alwaysSwitch
+                KitToggle {
+                    id: alwaysSwitch
+                    objectName: "hostDownloadAlways"
+                    look: ask.look
+                    text: ask.alwaysText
+                    checked: ask.always
+                    onToggled: value => ask.always = value
+                }
+            }
         }
         ColumnLayout {
             visible: ask.downloading

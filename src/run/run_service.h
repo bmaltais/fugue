@@ -182,7 +182,9 @@ public:
     // The person's answer to hostDownloadsNeeded for a run: yes has the hosts fetch the models (progress comes as `run.downloading` events
     // of each run of the question) and then starts the runs, no (or a cancel while they download) stops the fetches and ends the runs as
     // cancelled. A yes for a question that is not the lead's, or that cannot be downloaded (a model with no source), does nothing.
-    void answerHostDownloads(const QString &run, bool allow, int revision);
+    // `remember` (a yes only, #997): "Always use the host's copy": the host files the question offered to use are kept per host and file with
+    // the remembered consents, and later runs do not ask about them.
+    void answerHostDownloads(const QString &run, bool allow, int revision, bool remember = false);
     // The person's answer to addonQuestionNeeded for a run: yes installs the ONNX CUDA add-on on the host that lacks it (a node of the run waits
     // for it), no fails the nodes that need it. A run that ends first drops the question.
     void answerAddon(const QString &run, bool allow);

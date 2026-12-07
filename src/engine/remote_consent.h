@@ -16,7 +16,11 @@
 // A run that routes a node to an off-machine instance asks once per instance. The yes is kept in `remote-consent.json` beside
 // trust.json in the state folder of the root, per instance name with the instance's fingerprint (its type and address):
 //
-//   {"instances": {"My endpoint": "http|https://api.example.com/v1"}}
+//   {"instances": {"My endpoint": "http|https://api.example.com/v1"},
+//    "hostFiles": {"gx10": {"fingerprint": "http|http://gx10:8787", "files": ["<HostDownload::trustKey()>"]}}}
+//
+// `hostFiles` holds the host's own files the person said to always use (the question "Use the files gx10 has?", #997), under the host's
+// fingerprint, so the answers go with it as the others do.
 //
 // A changed address or type no longer matches, so it asks again, and an instance that is no longer configured is dropped from the
 // file (prune), so removing an instance forgets the answer. A pack node with the `network` permission is not asked here: the
@@ -99,6 +103,12 @@ public:
     // Drops the answers of instances that are not in `instances` or whose address or type changed. Called when providers.json
     // is saved and before a run is checked, so removing an instance forgets the answer.
     Errors prune(const QList<ProviderInstance> &instances);
+
+    // "Always use <host>'s copy of this file" (#997): the person's yes to the host's own file of the workflow's file's name and another size,
+    // kept per host and per file (`key` is HostDownload::trustKey()) in the same file and with the same lifetime: prune() forgets a host's
+    // answers with the host. A no is never kept.
+    bool hostFileAllowed(const ProviderInstance &host, const QString &key) const;
+    Errors allowHostFiles(const ProviderInstance &host, const QStringList &keys);
 
 private:
     QString m_path;

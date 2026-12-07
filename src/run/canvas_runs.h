@@ -216,7 +216,8 @@ public:
     Q_INVOKABLE void answerBudget(bool allow);
     Q_INVOKABLE void answerAddon(bool allow);
     // Yes has the hosts fetch the models and then starts the run; no, or a cancel while they download, stops them and ends the run.
-    Q_INVOKABLE void answerDownload(bool allow);
+    // `remember` (with a yes only): the host's own files the question offered are always used from now on (#997).
+    Q_INVOKABLE void answerDownload(bool allow, bool remember = false);
     // Chooses the version of model `item` of the question to download (models[item].variants[variant]); the question says it again.
     Q_INVOKABLE void chooseDownloadVariant(int item, int variant);
     static constexpr int maxBatch = 99;

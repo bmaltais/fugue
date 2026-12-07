@@ -276,6 +276,10 @@ QString HostDownload::key() const {
                                                           sameName || byName ? hostFile + QLatin1Char('/') + QString::number(hostSize) : QString());
 }
 
+QString HostDownload::trustKey() const {
+    return QStringLiteral("%1\n%2\n%3\n%4\n%5").arg(resource, model, QString::number(size), hostFile, QString::number(hostSize));
+}
+
 QString replacementNote(const HostDownload &item) {
     return QStringLiteral("%1 runs %2 in place of your %3.").arg(item.host, item.model, item.substitute.isEmpty() ? item.handle.value(QStringLiteral("name")).toString() : item.substitute);
 }
@@ -349,7 +353,12 @@ bool HostDownloadPlan::allDownloadable() const {
 }
 
 bool HostDownloadPlan::needsDownload() const {
-    return std::any_of(items.cbegin(), items.cend(), [](const HostDownload &item) { return !item.present; });
+    return std::any_of(items.cbegin(), items.cend(), [](const HostDownload &item) { return !item.present && !item.trusted; });
+}
+
+void HostDownloadPlan::markTrusted(const std::function<bool(const HostDownload &)> &trusted) {
+    for (HostDownload &item : items)
+        item.trusted = item.trustable() && !item.present && trusted(item);
 }
 
 QList<HostDownload> HostDownloadPlan::toFetch() const {
@@ -371,7 +380,7 @@ QList<HostDownload> HostDownloadPlan::toUpload() const {
 QList<HostDownload> HostDownloadPlan::toAsk() const {
     QList<HostDownload> list;
     for (const HostDownload &item : items)
-        if (!item.present)
+        if (!item.present && !item.trusted)
             list.append(item);
     return list;
 }

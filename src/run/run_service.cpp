@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDebug>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -554,6 +555,7 @@ public:
                 };
             }
             downloads = planHostDownloads(lacking, lookup);
+            trustHostFiles(downloads, instances); // the host files the person said to always use are not asked about again (#997)
             m_process->hashes.save(); // what the plan hashed is kept even if this run is never started or is refused
         }
         const bool abortedMeanwhile = abort.wasAborted(); // a Cancel or another Run ended the check, or the wait for a host's list
@@ -1056,7 +1058,29 @@ public:
             answer(allow);
     }
 
-    void answerHostDownloads(const QString &id, bool allow, int revision) {
+    // "Always use <host>'s copy of this file" (#997): the host's own files of the workflow's names that the person said yes to for good.
+    void trustHostFiles(HostDownloadPlan &plan, const QList<ProviderInstance> &instances) const {
+        const RemoteConsent consent(consentPath());
+        plan.markTrusted([&](const HostDownload &item) {
+            const auto host = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == item.host; });
+            return host != instances.cend() && consent.hostFileAllowed(*host, item.trustKey());
+        });
+    }
+
+    // The yes with "Always use" ticked: every host file the question offered is kept for its host, with the remembered consents.
+    void rememberHostFiles(const HostDownloadPlan &plan, const QList<ProviderInstance> &instances) {
+        RemoteConsent consent(consentPath());
+        for (const ProviderInstance &host : instances) {
+            QStringList keys;
+            for (const HostDownload &item : plan.items)
+                if (item.trustable() && !item.present && item.host == host.name)
+                    keys << item.trustKey();
+            if (const Errors failed = consent.allowHostFiles(host, keys); !failed.isEmpty())
+                qWarning().noquote() << "Could not keep the always-use answer:" << failed.first().message;
+        }
+    }
+
+    void answerHostDownloads(const QString &id, bool allow, int revision, bool remember = false) {
         int found = -1;
         for (int i = 0; i < m_downloads.size() && found < 0; ++i)
             for (const Parked &run : m_downloads.at(i).runs)
@@ -1081,6 +1105,8 @@ public:
             emit hostDownloadsNeeded(id, down.plan.toJson(), down.revision);
             return;
         }
+        if (remember)
+            rememberHostFiles(down.plan, down.instances);
         if (down.plan.toFetch().isEmpty() && down.plan.toUpload().isEmpty()) { // only host files of the workflow's names to use (#814): nothing to fetch, the runs start
             const Downloading answered = m_downloads.takeAt(found);
             QList<Parked> runs = answered.runs;
@@ -2019,8 +2045,8 @@ void RunService::answerAddon(const QString &run, bool allow) {
         QMetaObject::invokeMethod(lane.worker, [w = lane.worker, run, allow] { w->answerAddon(run, allow); }, Qt::QueuedConnection);
 }
 
-void RunService::answerHostDownloads(const QString &run, bool allow, int revision) {
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision] { w->answerHostDownloads(run, allow, revision); }, Qt::QueuedConnection);
+void RunService::answerHostDownloads(const QString &run, bool allow, int revision, bool remember) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision, remember] { w->answerHostDownloads(run, allow, revision, remember); }, Qt::QueuedConnection);
 }
 
 void RunService::chooseHostDownloadVariant(const QString &run, int item, int variant) {
