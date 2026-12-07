@@ -53,7 +53,7 @@ jobs:
           mkdir -p work/helpers
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'fugue-helper-*-linux.tar.zst' --dir work/helpers
           cd work/helpers
-          grep -E '  fugue-helper-[a-z]+-[a-z0-9_]+-linux\.tar\.zst$' ../parts/SHA256SUMS > lines
+          grep -E '  fugue-helper-[a-z-]+-[a-z0-9_]+-linux\.tar\.zst$' ../parts/SHA256SUMS > lines
           [[ $(wc -l < lines) == "$(find . -name '*.tar.zst' | wc -l)" ]] || { echo "SHA256SUMS and the release disagree on the helper tarballs"; exit 1; }
           sha256sum -c lines
           for f in ./*.tar.zst; do
