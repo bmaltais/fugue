@@ -544,7 +544,8 @@ private slots:
         QCOMPARE(model.providers().at(first).toMap().value("address").toString(), QStringLiteral("spark"));
         // A destination alone does not make it Ready: nothing says the helper is there until a Test (or a describe) has answered.
         QCOMPARE(model.providers().at(first).toMap().value("status").toString(), QStringLiteral("notTested"));
-        QCOMPARE(model.providers().at(first).toMap().value("statusText").toString(), QStringLiteral("Not checked"));
+        QCOMPARE(model.providers().at(first).toMap().value("statusText").toString(), QStringLiteral("Used for AI nodes")); // a routing line: its health is on the dim line
+        QVERIFY(model.providers().at(first).toMap().value("serviceLine").toString().contains(QStringLiteral("Not checked")));
         QVERIFY(!model.providers().at(first).toMap().value("statusStrong").toBool());
         QCOMPARE(loadProviderInstances(providersFile()).value().at(first).address, QStringLiteral("ssh://spark"));
         QVERIFY(!model.setProviderField(first, "jump", "-J x").isEmpty());
@@ -1418,7 +1419,7 @@ private slots:
         QCOMPARE(row("fal.ai").value("statusText").toString(), QStringLiteral("Used for AI nodes"));
         QCOMPARE(lifecycle("studio").value("kind").toString(), QStringLiteral("routing"));
         QVERIFY(!lifecycle("studio").value("question").toString().contains("pictures")); // a host on your own network has no consent record to forget
-        QCOMPARE(lifecycle("gx10-helper").value("kind").toString(), QStringLiteral("host"));
+        QCOMPARE(lifecycle("gx10-helper").value("kind").toString(), QStringLiteral("routing"));
         QCOMPARE(lifecycle("RunPod A40 EU").value("kind").toString(), QStringLiteral("pod"));
         QCOMPARE(row("fal.ai").value("lifecycle").toMap().value("question").toString().contains("fal.ai"), true);
         // Stop = `enabled: false`, and only that: the key and settings stay in the file, which keeps its shape for an older Fugue.
@@ -1429,9 +1430,9 @@ private slots:
         QCOMPARE(saved.key, QStringLiteral("k"));
         QCOMPARE(saved.address, QStringLiteral("https://fal.run"));
         QVERIFY(!saved.enabled);
-        // A managed helper keeps its Off word and its switch for now.
+        // A managed helper says the same words (#1034).
         QCOMPARE(model.setProviderField(2, "enabled", false), QString());
-        QCOMPARE(row("gx10-helper").value("statusText").toString(), QStringLiteral("Off"));
+        QCOMPARE(row("gx10-helper").value("statusText").toString(), QStringLiteral("Not used for AI nodes"));
     }
 
     // A line says what is known: nothing is "Ready" until the service answered; the page's check says Online, or why not.

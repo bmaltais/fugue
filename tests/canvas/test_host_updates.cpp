@@ -190,9 +190,10 @@ private slots:
         seams.source = [this](const std::function<bool()> &cancelled) {
             return fetchHelperMain(kPins, true, m_signer->publicPem(), cancelled, m_github->base(QStringLiteral("helper-main")));
         };
+        QString bin = m_bin;
         seams.shell = [&](const ManagedHost &managed, const std::function<bool()> &) -> std::unique_ptr<RemoteShell> {
             hosts << managed.host;
-            return std::make_unique<ScratchShell>(home, m_bin);
+            return std::make_unique<ScratchShell>(home, bin);
         };
         seams.verify = [](const ProviderInstance &, std::function<void(const Result<Description> &)> done) {
             QTimer::singleShot(0, [done] {
@@ -232,12 +233,17 @@ private slots:
         QVERIFY2(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString().contains(QStringLiteral("already installed")),
                  qPrintable(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString()));
         // The trash's Uninstall (#1034): the program goes from the host, the entry stays for the window to remove; a hand-made entry has no host to reach.
+        // The fake systemd says its service runs, which an uninstall refuses: here no service of the host's own runs the helper.
+        bin = m_dir.path() + QStringLiteral("/fakebin-noservice");
+        fugue_test::writeFakeHostTools(bin);
+        fugue_test::writeExecutable(bin + QStringLiteral("/systemctl"), "#!/bin/sh\n[ \"$2\" != is-active ]\n");
         QSignalSpy uninstalled(&updates, &HostUpdates::uninstalled);
         updates.uninstall(QStringLiteral("box"));
         QVERIFY(!updates.running());
         updates.uninstall(QStringLiteral("spark"));
         QVERIFY(updates.running());
-        QVERIFY(uninstalled.wait(30000));
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.running(), 30000);
+        QVERIFY2(uninstalled.size() == 1, qPrintable(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString()));
         QCOMPARE(uninstalled.last().value(0).toString(), QStringLiteral("spark"));
         QCOMPARE(updates.hosts().value(QStringLiteral("spark")).toMap().value("state").toString(), QStringLiteral("done"));
         QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")));
