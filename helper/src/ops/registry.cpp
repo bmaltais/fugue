@@ -41,7 +41,12 @@ bool opAvailable(const OpSpec &spec) {
     if (spec.needs == Needs::Nothing)
         return true;
 #ifdef FUGUE_HELPER_ONNX
-    if (!onnxRuntime().ok)
+    const bool opened = onnxRuntime().ok;
+    // An ONNX CUDA add-on installed since ONNX Runtime opened here: each job that may use CUDA runs in a child process that loads it
+    // (main.cpp runInChild), so a CUDA op is offered where a device shows.
+    if (spec.needs == Needs::OnnxRuntimeCuda && onnxRuntimeStale() && cudaDeviceShows())
+        return true;
+    if (!opened)
         return false;
     if (spec.needs == Needs::OnnxRuntime)
         return true;
@@ -50,6 +55,22 @@ bool opAvailable(const OpSpec &spec) {
     const std::vector<std::string> providers = Ort::GetAvailableProviders();
     if (std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") == providers.end())
         return false;
+    return cudaDeviceShows();
+#else
+    return false;
+#endif
+}
+
+json onnxRuntimeVersion() {
+#ifdef FUGUE_HELPER_ONNX
+    if (onnxRuntime().ok)
+        return onnxRuntime().version;
+#endif
+    return nullptr;
+}
+
+bool cudaDeviceShows() {
+#ifdef FUGUE_HELPER_ONNX
     static const bool device = [] {
         const bool found = cudaDeviceExists();
         if (!found)
@@ -62,12 +83,14 @@ bool opAvailable(const OpSpec &spec) {
 #endif
 }
 
-json onnxRuntimeVersion() {
+bool onnxRuntimeStale() {
 #ifdef FUGUE_HELPER_ONNX
-    if (onnxRuntime().ok)
-        return onnxRuntime().version;
+    if (!onnxRuntimeTried())
+        return false;
+    return fugue_helper::onnxAddonNewer(onnxRuntime().addonSeen, onnxRuntimeEnv(), binaryDir(), fileThere, fileText, fileIdentity);
+#else
+    return false;
 #endif
-    return nullptr;
 }
 
 } // namespace fugue_ops

@@ -3,6 +3,7 @@
 // Run: cmake --build build-helper-<backend> --target fugue-helper-onnx-addon-test && ctest --test-dir build-helper-<backend> -R onnx-addon
 
 #include <cstdio>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -82,6 +83,22 @@ int main() {
     expect(has(plainCudaFailure("CUDA failure 35: CUDA driver version is insufficient for CUDA runtime version", true), "driver is too old"), "the driver too old for the runtime is named");
     expect(plainCudaFailure("Non-zero status code returned while running Add node", true).empty(), "a failure of another kind is not rewritten");
     expect(plainCudaFailure("", false).empty(), "an empty text gives nothing");
+
+    // a stale ONNX Runtime: the add-on beside the binary is another file than the one seen when ONNX Runtime was opened
+    const FileIdentity onDisk{1, 100};
+    const auto identify = [&](const std::string &path) -> std::optional<FileIdentity> {
+        if (path == "/h/onnx-cuda/lib/libonnxruntime.so.1")
+            return onDisk;
+        return std::nullopt;
+    };
+    expect(onnxAddonIdentity("/h", exists, read, identify) == onDisk, "the identity of the add-on's library beside the binary");
+    expect(!onnxAddonIdentity("/none", exists, read, identify), "... none where there is no add-on");
+    expect(!onnxAddonNewer(FileIdentity{1, 100}, "", "/h", exists, read, identify), "the add-on seen at the start is not newer");
+    expect(onnxAddonNewer(std::nullopt, "", "/h", exists, read, identify), "an add-on installed where there was none is newer");
+    expect(onnxAddonNewer(FileIdentity{1, 99}, "", "/h", exists, read, identify), "a reinstalled add-on (another inode) is newer");
+    expect(!onnxAddonNewer(FileIdentity{1, 99}, "/e/lib/libonnxruntime.so.1", "/h", exists, read, identify), "never with FUGUE_ONNXRUNTIME set");
+    expect(!onnxAddonNewer(std::nullopt, "", "/none", exists, read, identify), "no add-on now (or mid-swap): not newer");
+    expect(!onnxAddonNewer(std::nullopt, "", "", exists, read, identify), "no binary folder: not newer");
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

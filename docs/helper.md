@@ -187,8 +187,15 @@ gives it what is left of its ready limit, and none when under 2 minutes). It che
 libraries, and only then swaps with **two renames**: the old `onnx-cuda/` moves into the temp folder, the new one takes its place, and the first is
 put back if the second fails. A failure at any point before the swap leaves the old add-on untouched. In the milliseconds between the two renames
 there is no `onnx-cuda/`: a helper that starts loading it then finds none (`device auto` runs that job on the processor, `cuda` fails plainly); a
-helper that has already opened the old libraries keeps them (the files stay mapped). The helper picks its add-on once, at its first ONNX job, so a
-helper that has not run one yet, and every helper started after the swap, use the new one; nothing else is done to a running helper.
+helper that has already opened the old libraries keeps them (the files stay mapped). The helper opens ONNX Runtime once, at its start (the
+client's describe asks what it can run, which opens it), and a second ONNX Runtime in one process is unsafe. So a helper that was running when
+an add-on was installed or reinstalled (a different file: device and inode) runs each ONNX job that may use CUDA (device `cuda`, or `auto` where a
+CUDA device shows; object3d always) in a child process of its own, `fugue-helper --run-job`, which loads the new add-on; it logs "ONNX CUDA
+add-on installed since start: CUDA ONNX jobs run in a new process each" once and "<op> runs in process <pid>" per job. Nothing restarts and the
+client changes nothing: the job's progress, cancel, outputs, kept blobs and linked jobs are the parent's as before. Each such job pays about 0.6 s
+of process and CUDA start, and segment's embeddings cache is not kept between them; a child that runs out of memory is tried once more after the
+parent frees its loaded models. describe offers object3d once the add-on is there and a device shows. A helper started after the swap loads
+the add-on itself and runs every job in-process.
 The step is optional: a failure (no space, a bad download, a tarball that is no add-on, a stop) is a note ("The ONNX CUDA add-on was not installed
 (...); ONNX ops run on the processor until it is installed" or "the add-on already there stays in use"), never a failed pairing, and the cancelling
 of the run (a RunPod ready limit, Ctrl-C) cannot undo a helper that is running. The result of `fugue pair` carries `onnx_cuda_addon` (`state`:

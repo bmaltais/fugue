@@ -1,5 +1,6 @@
 // The options for a session someone else starts (helper/src/serve_flags.h): the exit on a closed stdin, the idle exit with an injected clock,
 // the Unix socket (mode, folder rules) and the listener that does not share its port. No engine, no network beyond loopback.
+// Also a job in a child process (src/run_job.h): which jobs go there, the start of the child, the reader of its stdout, how its end is told.
 // Run: cmake --build build-helper-<backend> --target fugue-helper-serve-flags-test && ctest --test-dir build-helper-<backend>
 
 #include <atomic>
@@ -8,6 +9,7 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -15,6 +17,7 @@
 
 #include "httplib.h"
 
+#include "run_job.h"
 #include "serve_flags.h"
 
 using namespace fugue_helper;
@@ -232,6 +235,52 @@ void testDoublePort() {
 
 } // namespace
 
+// A job in a child process (run_job.h, main.cpp runInChild).
+void testRunJob() {
+    expect(jobMayUseCuda(true, "cuda", false) && jobMayUseCuda(true, "auto", true), "an ONNX job on cuda, or on auto with a CUDA device, may use CUDA");
+    expect(!jobMayUseCuda(true, "auto", false), "... not on auto where no CUDA device shows: it runs on the processor with either library");
+    expect(!jobMayUseCuda(true, "cpu", true) && !jobMayUseCuda(false, "cuda", true), "... nor on the processor, nor a job that is no ONNX op");
+
+    expect(progressOfLine(R"({"progress":0.25})") == 0.25, "a progress line");
+    expect(progressOfLine(R"({"outputs":[]})") < 0 && progressOfLine("log text") < 0, "a reply or other text is no progress");
+    expect(progressOfLine(R"({"progress":0.5,"outputs":[]})") < 0, "a line with more than the progress is no progress");
+    std::vector<double> seen;
+    const auto progress = [&seen](double done) { seen.push_back(done); };
+    ChildLines lines;
+    lines.feed("{\"progress\":0.1}\n{\"prog", progress); // a line split across two reads
+    lines.feed("ress\":0.6}\n\n{\"outputs\":[{\"mask\":\"/w/mask.png\"}]}", progress);
+    expect(seen == std::vector<double>{0.1, 0.6}, "each progress line is relayed once, a split one too");
+    expect(lines.last().empty(), "a reply without its newline waits for the end of the stream");
+    lines.finish(progress);
+    expect(lines.last() == R"({"outputs":[{"mask":"/w/mask.png"}]})", "the last line is the reply");
+    ChildLines late;
+    late.feed("{\"error\":{\"code\":\"out_of_memory\"}}\n{\"progress\":1}\n", progress);
+    late.finish(progress);
+    expect(late.last() == R"({"error":{"code":"out_of_memory"}})", "a progress line after the reply does not hide it");
+    expect(childEnd(0) == "exited with 0", "a clean exit is told");
+    expect(childEnd(SIGKILL).rfind("was killed by signal 9", 0) == 0, "a kill names its signal");
+
+    // The child: stdin is /dev/null, stdout the pipe, and a descriptor the parent holds (its sockets) is not open in it.
+    const int opened = ::open("/dev/null", O_RDONLY);
+    const int held = ::fcntl(opened, F_DUPFD, 50); // not close-on-exec, as a socket may be; high, so no descriptor of `ls` itself is taken for it
+    ::close(opened);
+    int out = -1;
+    std::string why;
+    const pid_t pid = spawnChild({"/bin/sh", "-c", "echo '{\"progress\":0.5}'; readlink /proc/$$/fd/0; ls /proc/$$/fd | tr '\\n' ' '"}, out, why);
+    expect(pid > 0, "the child starts: " + why);
+    std::string text;
+    char buffer[256];
+    for (ssize_t got; (got = ::read(out, buffer, sizeof buffer)) > 0;)
+        text.append(buffer, size_t(got));
+    ::close(out);
+    int status = -1;
+    ::waitpid(pid, &status, 0);
+    expect(childEnd(status) == "exited with 0", "it ends well: " + childEnd(status));
+    expect(text.rfind("{\"progress\":0.5}\n/dev/null\n", 0) == 0, "its stdout is the pipe and its stdin /dev/null: " + text);
+    expect(text.find(" " + std::to_string(held) + " ") == std::string::npos, "the parent's other descriptors are closed in it: " + text);
+    ::close(held);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     testEof();
@@ -239,6 +288,7 @@ int main() {
     testIdle();
     testSocket();
     testDoublePort();
+    testRunJob();
     std::printf("%d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

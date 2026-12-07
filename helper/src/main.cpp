@@ -14,6 +14,10 @@
 //   fugue-helper --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...]
 //                                   the same operations over HTTP, for a paired host (README.md); for a session someone else
 //                                   starts (ssh): --socket PATH in place of --listen and --port, --exit-on-stdin-eof, --idle-exit SECONDS
+//   fugue-helper --run-job FILE [--cache DIR]
+//                                   the serving helper's own: one operation as <request.json> does, with {"progress": x} lines on
+//                                   stdout before the reply, in a new process that loads an ONNX CUDA add-on installed since the
+//                                   server opened ONNX Runtime (run_job.h)
 //
 // A request names an operation and its files:
 //
@@ -170,6 +174,7 @@
 #include "onnx_stage.h"
 #include "peak_memory.h"
 #include "restore.h"
+#include "run_job.h"
 #include "serve_flags.h"
 #include "sha256.h"
 #include "stage_reads.h"
@@ -1150,6 +1155,93 @@ json attempt(const std::function<json()> &call) {
         return {{"error", errorJson("out_of_memory", "out of memory")}};
     } catch (const std::exception &e) {
         return {{"error", errorJson("input_invalid", e.what())}};
+    }
+}
+
+// Whether the worker runs this one-shot request in a child process (run_job.h): an ONNX op that may use CUDA, once the ONNX CUDA add-on
+// on disk is newer than the ONNX Runtime this process opened. Asked as the job starts: the install may finish while it waits.
+bool runsInChild(const json &request) {
+    const OpSpec *spec = fugue_ops::findOpByName(request.value("op", ""));
+    if (!spec || spec->needs == fugue_ops::Needs::Nothing)
+        return false;
+    const json device = request.value("params", json::object()).value("device", json("auto"));
+    const std::string named = spec->needs == fugue_ops::Needs::OnnxRuntimeCuda ? "cuda" : device.is_string() ? device.get<std::string>() : "";
+    if (!fugue_helper::jobMayUseCuda(true, named, fugue_ops::cudaDeviceShows()) || !fugue_ops::onnxRuntimeStale())
+        return false;
+    static std::once_flag said;
+    std::call_once(said, [] { std::fprintf(stderr, "fugue-helper: ONNX CUDA add-on installed since start: CUDA ONNX jobs run in a new process each\n"); });
+    return true;
+}
+
+// One run of `fugue-helper --run-job FILE`: its reply, {"outputs"} or {"error"}. Its progress goes to hooks.progress; a cancel kills it.
+json runChildOnce(const std::vector<std::string> &args, const std::string &op, const Hooks &hooks) {
+    auto child = std::make_shared<std::atomic<pid_t>>(0);
+    if (hooks.runningStop && !hooks.runningStop([child] {
+            if (const pid_t pid = child->load(); pid > 0)
+                ::kill(pid, SIGKILL);
+        }))
+        fail("cancelled", op + " was cancelled");
+    int out = -1;
+    std::string why;
+    const pid_t pid = fugue_helper::spawnChild(args, out, why);
+    if (pid < 0) {
+        if (hooks.runningStop)
+            hooks.runningStop(nullptr);
+        fail("helper_failed", "cannot start a process for " + op + ": " + why);
+    }
+    child->store(pid);
+    std::fprintf(stderr, "fugue-helper: %s runs in process %d, which loads the ONNX CUDA add-on\n", op.c_str(), int(pid));
+    if (hooks.cancelled && hooks.cancelled()) // cancelled between the hook and the pid
+        ::kill(pid, SIGKILL);
+    fugue_helper::ChildLines lines;
+    char buffer[4096];
+    for (;;) {
+        const ssize_t got = ::read(out, buffer, sizeof buffer);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            break;
+        lines.feed(std::string_view(buffer, size_t(got)), hooks.progress);
+    }
+    lines.finish(hooks.progress);
+    ::close(out);
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    if (hooks.runningStop)
+        hooks.runningStop(nullptr);
+    if (hooks.cancelled && hooks.cancelled())
+        fail("cancelled", op + " was cancelled");
+    const json reply = json::parse(lines.last(), nullptr, false);
+    if (reply.is_object() && (reply.contains("outputs") || reply.contains("error")))
+        return reply;
+    fail("helper_failed", "the process that ran " + op + " " + fugue_helper::childEnd(status) + " without a reply");
+}
+
+// The request run by a child process (runsInChild): written to `dir`/run-job.json, run, and once more after the loaded models were freed when
+// the child ran out of memory (as an op does in this process).
+json runInChild(const json &request, const fs::path &dir, Contexts &contexts, const Hooks &hooks) {
+    const std::string op = request.value("op", "");
+    const fs::path file = dir.empty() ? fs::temp_directory_path() / ("fugue-run-job-" + std::to_string(::getpid()) + ".json") : dir / "run-job.json";
+    {
+        std::ofstream written(file);
+        written << request.dump();
+        if (!written.flush())
+            fail("helper_failed", "cannot write " + file.string());
+    }
+    std::vector<std::string> args{"/proc/self/exe", "--run-job", file.string()};
+    if (!fugue_ops::samUnpackRoot().empty())
+        args.insert(args.end(), {"--cache", fugue_ops::samUnpackRoot().parent_path().string()});
+    const auto removeFile = [&file] { std::error_code ignored; fs::remove(file, ignored); };
+    try {
+        json reply = runChildOnce(args, op, hooks);
+        if (reply.contains("error") && reply["error"].value("code", "") == "out_of_memory" && contexts.dropAll())
+            reply = runChildOnce(args, op, hooks);
+        removeFile();
+        return reply;
+    } catch (...) {
+        removeFile();
+        throw;
     }
 }
 namespace fs = std::filesystem;
@@ -2817,6 +2909,7 @@ private:
             std::vector<PendingModel> pending;
             std::vector<fugue_helper::JobRef> refs;
             bool keep = false;
+            fs::path dir;
             {
                 std::unique_lock<std::mutex> lock(m_mutex);
                 m_wake.wait(lock, [this] { return !m_queue.empty(); });
@@ -2835,6 +2928,7 @@ private:
                 request = job.request;
                 pending = job.pending;
                 keep = job.keep;
+                dir = job.dir;
                 if (!pending.empty())
                     job.stage = "models";
                 say(statusOf(id, job));
@@ -2917,6 +3011,8 @@ private:
                     status["preview"] = file;
                     say(status);
                 };
+                if (runsInChild(request))
+                    return runInChild(request, dir, contexts, hooks);
                 return run(request, contexts, hooks);
             });
             const std::optional<size_t> held = peak.stop();
@@ -3323,6 +3419,47 @@ int serveOnSocket(int argc, char **argv) {
     return Server().serveSocket(socketPath, idleExitSeconds);
 }
 
+// One operation from a request file, the reply on stdout, then exit (`fugue-helper <request.json>`, and `--run-job`).
+[[noreturn]] static void runOnce(const char *file, const Hooks &hooks) {
+    json reply;
+    {
+        Contexts contexts; // freed before the reply, as one run's models always were
+        reply = attempt([&] {
+            std::ifstream in(file);
+            if (!in)
+                fail("input_invalid", std::string("cannot read ") + file);
+            const json request = json::parse(in, nullptr, false);
+            if (request.is_discarded() || !request.is_object())
+                fail("input_invalid", std::string(file) + " is not a JSON object");
+            return run(request, contexts, hooks);
+        });
+    }
+    std::printf("%s\n", reply.dump().c_str());
+    std::fflush(stdout);
+    // End without the exit-time teardown (the models are freed already): NVIDIA's Vulkan
+    // driver can crash in it, a shader-compiler thread still running at exit (seen with SDXL),
+    // which would turn a finished run into a failed one.
+    std::_Exit(reply.contains("error") ? 1 : 0);
+}
+
+// --run-job FILE [--cache DIR]: the one-shot run of a job the serving helper hands to a new process (run_job.h), with {"progress": x} lines
+// before the reply. --cache is the parent's, for the folders under it a job uses (a SAM 2.1 bundle's unpacked graphs).
+static int runJob(int argc, char **argv) {
+    if (argc == 5 && std::string(argv[3]) == "--cache")
+        fugue_ops::samUnpackRoot() = fs::path(argv[4]) / ".unpacked";
+    else if (argc != 3) {
+        std::fprintf(stderr, "usage: fugue-helper --run-job FILE [--cache DIR]\n");
+        return 2;
+    }
+    sd_set_log_callback(logToStderr, nullptr);
+    Hooks hooks;
+    hooks.progress = [](double done) {
+        std::printf("{\"progress\":%.4f}\n", done);
+        std::fflush(stdout);
+    };
+    runOnce(argv[2], hooks);
+}
+
 int main(int argc, char **argv) {
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
     fugue_helper::initTls(); // before any OpenSSL use (tls_trust.h: the portable build reads no openssl.cnf)
@@ -3339,6 +3476,8 @@ int main(int argc, char **argv) {
         sd_set_log_callback(logToStderr, nullptr);
         return serveOnSocket(argc, argv);
     }
+    if (argc >= 2 && std::string(argv[1]) == "--run-job")
+        return runJob(argc, argv);
     if (argc != 2) {
         std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve [--socket PATH [--idle-exit SECONDS]] | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
         return 2;
@@ -3346,23 +3485,5 @@ int main(int argc, char **argv) {
     sd_set_log_callback(logToStderr, nullptr);
     if (std::string(argv[1]) == "--serve")
         return Server().serve();
-    json reply;
-    {
-        Contexts contexts; // freed before the reply, as one run's models always were
-        reply = attempt([&] {
-            std::ifstream in(argv[1]);
-            if (!in)
-                fail("input_invalid", std::string("cannot read ") + argv[1]);
-            const json request = json::parse(in, nullptr, false);
-            if (request.is_discarded() || !request.is_object())
-                fail("input_invalid", std::string(argv[1]) + " is not a JSON object");
-            return run(request, contexts);
-        });
-    }
-    std::printf("%s\n", reply.dump().c_str());
-    std::fflush(stdout);
-    // End without the exit-time teardown (the models are freed already): NVIDIA's Vulkan
-    // driver can crash in it, a shader-compiler thread still running at exit (seen with SDXL),
-    // which would turn a finished run into a failed one.
-    std::_Exit(reply.contains("error") ? 1 : 0);
+    runOnce(argv[1], Hooks{});
 }

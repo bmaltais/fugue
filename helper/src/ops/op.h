@@ -111,5 +111,10 @@ const OpSpec *findOpByCapability(const std::string &capability);
 bool opAvailable(const OpSpec &spec);
 // The ONNX Runtime version this helper runs with, or null.
 json onnxRuntimeVersion();
+// Whether the ONNX CUDA add-on on disk is newer than what this process saw when it opened ONNX Runtime (src/onnx_addon.h onnxAddonNewer):
+// only a new process loads it. False before ONNX Runtime was first opened, and in a build without it.
+bool onnxRuntimeStale();
+// Whether the NVIDIA driver loads and shows a device (looked once). False in a build without ONNX Runtime.
+bool cudaDeviceShows();
 
 } // namespace fugue_ops

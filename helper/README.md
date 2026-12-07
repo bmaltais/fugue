@@ -318,6 +318,11 @@ cuDNN 9.29.0 redistributable archives), copies every library unmodified except f
 driver's `libcuda.so.1`, glibc, libstdc++ and zlib are the host's). `helper-tarballs.yml` builds it on a runner of each architecture
 (`onnx-cuda-addon`); it is in `packaging/release-assets.txt`.
 
+A helper loads ONNX Runtime once (describe opens it). When the add-on beside it is installed or replaced after that, each ONNX job that may use
+CUDA runs in a child process, `fugue-helper --run-job FILE [--cache DIR]` (the job's one-shot request in its work dir as `run-job.json`, stdin
+`/dev/null`, `{"progress": x}` lines then the reply on stdout, none of the parent's sockets, killed with its parent), which loads the new add-on;
+the serving helper relays its progress, kills it on cancel, and keeps the job's files (`src/run_job.h`, `main.cpp` `runInChild`).
+
 `FUGUE_SDCPP_SOURCE=<a clone of the fork>` builds that folder instead of the pinned tarball
 (`-DFETCHCONTENT_SOURCE_DIR_SDCPP`): see [Changing the engine](#changing-the-engine).
 
