@@ -251,6 +251,10 @@ void testRunJob() {
     lines.feed("{\"progress\":0.1}\n{\"prog", progress); // a line split across two reads
     lines.feed("ress\":0.6}\n\nengine text with no newline{\"progress\":0.7}\n{\"outputs\":[]}\n", progress);
     expect(seen == std::vector<double>{0.1, 0.6}, "each whole progress line is relayed once, a split one too; other text is passed over");
+    seen.clear();
+    lines.feed(std::string(ProgressLines::kMaxLine + 1, 'x'), progress);
+    lines.feed("{\"progress\":0.9}\n{\"progress\":0.3}\n", progress);
+    expect(seen == std::vector<double>{0.3}, "a line past the cap is dropped up to its newline, and the next line is read");
     expect(childEnd(0) == "exited with 0", "a clean exit is told");
     expect(childEnd(SIGKILL).rfind("was killed by signal 9", 0) == 0, "a kill names its signal");
 
@@ -263,7 +267,7 @@ void testRunJob() {
     int status = -1;
     {
         RunJobChild child;
-        const bool started = child.start({"/bin/sh", "-c",
+        const bool started = child.start("/bin/sh", {"/bin/sh", "-c",
                                           "echo '{\"progress\":0.5}'; readlink /proc/$$/fd/0; ls /proc/$$/fd | tr '\\n' ' '; "
                                           "printf '%s' \"$(cat <&3)\" | tr a-z A-Z >&4"},
                                          R"({"op":"removebg"})", why);
@@ -284,12 +288,29 @@ void testRunJob() {
     pid_t left = -1;
     {
         RunJobChild child;
-        expect(child.start({"/bin/sleep", "30"}, "", why), "a long child starts: " + why);
+        expect(child.start("/bin/sleep", {"/bin/sleep", "30"}, "", why), "a long child starts: " + why);
         left = child.pid();
     }
     expect(::kill(left, 0) != 0 && errno == ESRCH, "a child left without a wait is killed and reaped");
     RunJobChild missing;
-    expect(!missing.start({"/nonexistent/fugue-helper"}, "", why) && !why.empty(), "a program that is not there is an error: " + why);
+    expect(!missing.start("/nonexistent/fugue-helper", {"fugue-helper"}, "", why) && !why.empty(),
+           "a program that is not there is an error: " + why);
+
+    // It shows the name it is given (the helper's, not /proc/self/exe); killed, a grandchild holding its stdout dies too, so the read ends.
+    {
+        RunJobChild child;
+        expect(child.start("/bin/sh", {"fugue-helper-test", "-c", "tr '\\0' ' ' </proc/$$/cmdline; echo; sleep 30 & wait"}, "", why),
+               "a child with a grandchild starts: " + why);
+        std::string shown;
+        char buffer[256];
+        for (ssize_t got; shown.find('\n') == std::string::npos && (got = ::read(child.out(), buffer, sizeof buffer)) > 0;)
+            shown.append(buffer, size_t(got));
+        expect(shown.rfind("fugue-helper-test -c ", 0) == 0, "its argv[0] is the name given: " + shown);
+        killRunJob(child.pid());
+        while (::read(child.out(), buffer, sizeof buffer) > 0) {
+        }
+        expect(childEnd(child.wait()).rfind("was killed by signal 9", 0) == 0, "the read ends once the child and its grandchild are killed");
+    }
 
     // The child's own start: it ends at once when the pid it was given is not its parent (the parent ended before it could say so).
     if (const pid_t pid = ::fork(); pid == 0)

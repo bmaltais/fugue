@@ -1196,7 +1196,7 @@ json runChildOnce(const std::vector<std::string> &args, const std::string &reque
     auto child = std::make_shared<std::atomic<pid_t>>(0);
     if (hooks.runningStop && !hooks.runningStop([child] {
             if (const pid_t pid = child->load(); pid > 0)
-                ::kill(pid, SIGKILL);
+                fugue_helper::killRunJob(pid);
         }))
         fail("cancelled", op + " was cancelled");
     fugue_helper::RunJobChild process; // killed and reaped on every way out, after the cancel hook below is gone
@@ -1207,12 +1207,13 @@ json runChildOnce(const std::vector<std::string> &args, const std::string &reque
             hooks.runningStop(nullptr);
     });
     std::string why;
-    if (!process.start(args, request, why))
+    if (!process.start("/proc/self/exe", args, request, why))
         fail("helper_failed", "cannot start a process for " + op + ": " + why);
-    child->store(process.pid());
-    std::fprintf(stderr, "fugue-helper: %s runs in process %d, which loads the ONNX CUDA add-on\n", op.c_str(), int(process.pid()));
+    const pid_t pid = process.pid();
+    child->store(pid);
+    std::fprintf(stderr, "fugue-helper: %s runs in process %d, which loads the ONNX CUDA add-on\n", op.c_str(), int(pid));
     if (hooks.cancelled && hooks.cancelled()) // cancelled between the hook and the pid
-        ::kill(process.pid(), SIGKILL);
+        fugue_helper::killRunJob(pid);
     fugue_helper::ProgressLines lines;
     char buffer[4096];
     for (;;) {
@@ -1225,8 +1226,10 @@ json runChildOnce(const std::vector<std::string> &args, const std::string &reque
     }
     unhook.now();
     const int status = process.wait();
-    if (hooks.cancelled && hooks.cancelled())
+    if (hooks.cancelled && hooks.cancelled()) {
+        std::fprintf(stderr, "fugue-helper: %s was cancelled: process %d %s\n", op.c_str(), int(pid), fugue_helper::childEnd(status).c_str());
         fail("cancelled", op + " was cancelled");
+    }
     const json reply = json::parse(process.reply(), nullptr, false);
     if (reply.is_object() && (reply.contains("outputs") || reply.contains("error")))
         return reply;
@@ -1237,7 +1240,7 @@ json runChildOnce(const std::vector<std::string> &args, const std::string &reque
 // op does in this process).
 json runInChild(const json &request, Contexts &contexts, const Hooks &hooks) {
     const std::string op = request.value("op", "");
-    std::vector<std::string> args{"/proc/self/exe", "--run-job", "--parent", std::to_string(::getpid())};
+    std::vector<std::string> args{program_invocation_name, "--run-job", "--parent", std::to_string(::getpid())};
     if (!fugue_ops::samUnpackRoot().empty())
         args.insert(args.end(), {"--cache", fugue_ops::samUnpackRoot().parent_path().string()});
     const std::string text = request.dump();
@@ -3458,7 +3461,7 @@ static int runJob(int argc, char **argv) {
     sd_set_log_callback(logToStderr, nullptr);
     Hooks hooks;
     hooks.progress = [](double done) {
-        std::printf("{\"progress\":%.4f}\n", done);
+        std::printf("%s\n", json{{"progress", done}}.dump().c_str()); // not printf's %f, which follows the locale
         std::fflush(stdout);
     };
     runOnce(("/dev/fd/" + std::to_string(fugue_helper::kRunJobRequestFd)).c_str(), hooks, fugue_helper::kRunJobReplyFd);
