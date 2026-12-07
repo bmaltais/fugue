@@ -812,7 +812,9 @@ private slots:
         QCOMPARE(model.moveProvider(first, 0), QString()); // never out of its card, so the order of the cards stays
         QCOMPARE(model.providers().at(first).toMap().value("name").toString(), name);
         QCOMPARE(model.removeProvider(first), QString());
-        for (const ProviderInstance &left : loadProviderInstances(providersFile()).value())
+        const auto after = loadProviderInstances(providersFile()); // kept: a range-for over the temporary's value() would dangle
+        QVERIFY(after);
+        for (const ProviderInstance &left : after.value())
             QVERIFY(left.name != name);
     }
 

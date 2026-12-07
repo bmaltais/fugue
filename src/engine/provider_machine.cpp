@@ -58,7 +58,8 @@ Machine machineOf(const ProviderInstance &instance) {
         return Machine{QStringLiteral("runpod"), QStringLiteral("RunPod"), MachineKind::RunPod};
     if (instance.type == QLatin1String("ssh")) {
         // Through a jump host the person's network is the jump's: placementOf says off this machine, so this goes with the cloud services.
-        if (sshGoesThroughAProxy(instance))
+        // Only the `jump` setting is read: a ProxyJump in ssh's own config would need `ssh -G`, and ordering the list must never start ssh.
+        if (!instance.settings.value(QStringLiteral("jump")).toString().trimmed().isEmpty())
             return Machine{QStringLiteral("cloud"), QCoreApplication::translate("fugue::ProviderMachine", "Cloud services"), MachineKind::Cloud};
         const QString destination = sshDestinationOf(instance.address);
         // No destination yet: its own machine, by an id that is not the translated title.
