@@ -1387,7 +1387,12 @@ private slots:
         QCOMPARE(asked.size(), 1);
         QVERIFY(queued.isEmpty());
         r.runs->answerRemote(false);
-        QTRY_COMPARE(cancelled, ids);
+        // A no cancels all three; the order their run.done events arrive in is not promised (the order kept is the queue's, below).
+        QTRY_COMPARE(cancelled.size(), ids.size());
+        QStringList cancelledSorted = cancelled, idsSorted = ids;
+        cancelledSorted.sort();
+        idsSorted.sort();
+        QCOMPARE(cancelledSorted, idsSorted);
         QVERIFY(queued.isEmpty());
 
         cancelled.clear();
