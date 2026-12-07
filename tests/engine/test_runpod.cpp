@@ -562,11 +562,15 @@ private slots:
         m_install.deferred = {addon};
         m_boot.addonFail = true;
         QStringList progress;
+        int settled = 0;
         auto pod = make();
         QObject::connect(pod.get(), &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        QObject::connect(pod.get(), &RunPod::addonSettled, [&settled] { ++settled; });
         QVERIFY(start(*pod).ok());
         QCOMPARE(pod->status().value("state").toString(), QString("ready"));
-        QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Failed);
+        // addonSettled, not the state: the worker turns the state Failed before the pod's thread has emitted the note it queued.
+        QTRY_COMPARE(settled, 1);
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Failed);
         QVERIFY(pod->addon()->reason().contains("not enough free space"));
         QVERIFY(pod->addon()->offerable()); // a run that needs it offers the install again
         QCOMPARE(m_boot.addonCommands.size(), 1);
@@ -927,9 +931,12 @@ private slots:
         addon.command = "ADDON x";
         addon.optional = true;
         m_install.deferred = {addon};
+        int settled = 0;
         auto pod = make();
+        QObject::connect(pod.get(), &RunPod::addonSettled, [&settled] { ++settled; });
         QVERIFY(start(*pod).ok());
-        QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Installed);
+        QTRY_COMPARE(settled, 1); // the install's record and its queued settle are done before the stop
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Installed);
         QVERIFY(run([&](RunPod::Done done) { pod->stop(done); }).ok());
         QCOMPARE(pod->addon()->state(), HostAddon::State::Idle);
         QVERIFY(!pod->addon()->retry());
@@ -1527,8 +1534,11 @@ private slots:
         };
         m_boot.addonCommands.clear();
         auto adopted = std::make_unique<RunPod>(instance(), nullptr, o);
+        int settled = 0;
+        QObject::connect(adopted.get(), &RunPod::addonSettled, [&settled] { ++settled; });
         adopted->updateHelper([] { return false; });
-        QTRY_COMPARE(adopted->addon()->state(), HostAddon::State::Installed);
+        QTRY_COMPARE(settled, 1);
+        QCOMPARE(adopted->addon()->state(), HostAddon::State::Installed);
         QCOMPARE(m_boot.addonCommands.size(), 1);
     }
 
