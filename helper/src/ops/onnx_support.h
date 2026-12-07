@@ -229,5 +229,20 @@ inline bool cudaDeviceExists() {
     return init && count && init(0) == 0 && count(&devices) == 0 && devices > 0; // 0: CUDA_SUCCESS; the driver stays loaded
 }
 
+// Whether this ONNX Runtime has a CUDA provider. `device` cuda without one is `input_invalid` with what to do about it; `auto` runs on the
+// processor and says why in the log, once per job, where a card shows (a host with no card needs no explaining).
+inline bool cudaProviderOrFail(const OnnxRuntime &runtime, const std::string &device, const std::string &what) {
+    const std::vector<std::string> providers = Ort::GetAvailableProviders();
+    if (std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") != providers.end())
+        return true;
+    if (device == "cuda")
+        fail("input_invalid", what + ": this host's ONNX Runtime " + runtime.version +
+                                  " has no CUDA provider; install onnxruntime-gpu and point FUGUE_ONNXRUNTIME at it, or use the processor");
+    if (device == "auto" && cudaDeviceExists())
+        std::fprintf(stderr, "fugue-helper: %s on the processor: this host's ONNX Runtime %s has no CUDA provider (install onnxruntime-gpu and point FUGUE_ONNXRUNTIME at it to use the card)\n",
+                     what.c_str(), runtime.version.c_str());
+    return false;
+}
+
 } // namespace fugue_ops
 #endif

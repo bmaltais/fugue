@@ -142,11 +142,7 @@ json runReconstruct(const json &request, ModelRoom &contexts, const Hooks &hooks
     if (hooks.progress)
         hooks.progress(fugue_helper::kReconstructChecked);
 
-    const std::vector<std::string> providers = Ort::GetAvailableProviders();
-    const bool hasCuda = std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") != providers.end();
-    if (device == "cuda" && !hasCuda)
-        fail("input_invalid", "ONNX Runtime " + runtime.version + " here has no CUDA provider; Device auto or cpu runs on the processor");
-    const bool cuda = device != "cpu" && hasCuda;
+    const bool cuda = device != "cpu" && cudaProviderOrFail(runtime, device, "reconstruct");
     // Room for twice the weights: the job peaks at about 1.4 times them on the card (measured: 2.4 GB of fp16 weights, 3.4 GB).
     if (cuda)
         contexts.makeRoom(static_cast<size_t>(weights) * 2);

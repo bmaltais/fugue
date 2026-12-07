@@ -237,9 +237,7 @@ json runObject3d(const json &request, ModelRoom &contexts, const Hooks &hooks) {
     const OnnxRuntime &runtime = onnxRuntime();
     if (!runtime.ok)
         fail("input_invalid", "cannot make a 3D object: " + runtime.why);
-    const std::vector<std::string> providers = Ort::GetAvailableProviders();
-    if (std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") == providers.end())
-        fail("input_invalid", "cannot make a 3D object: ONNX Runtime " + runtime.version + " here has no CUDA provider");
+    cudaProviderOrFail(runtime, "cuda", "cannot make a 3D object");
     const json context = request.value("context", json::object());
     const json params = request.value("params", json::object());
 
