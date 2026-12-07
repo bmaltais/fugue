@@ -47,6 +47,7 @@ void addTextGenerationKernels(Kernels &kernels);  // text_generation.cpp
 void addUpscaleKernels(Kernels &kernels);         // upscale.cpp
 void addRestoreKernels(Kernels &kernels);         // restore.cpp
 void addUpscaleVideoModelKernels(Kernels &kernels); // upscale_video_model.cpp
+void addVideoFrameKernels(Kernels &kernels);       // video_frame.cpp
 void addView3dKernels(Kernels &kernels);          // view_3d.cpp
 void addObject3dKernels(Kernels &kernels);        // object_3d.cpp
 void addRemoveBackgroundKernels(Kernels &kernels); // remove_background.cpp

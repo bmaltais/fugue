@@ -109,6 +109,7 @@
     "vae-decode-video",
     "vae-encode",
     "vae-encode-video",
+    "video-frame",
     "view-3d",
     "object-3d",
     "remove-background",

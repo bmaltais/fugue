@@ -1,0 +1,19 @@
+{
+  "manifest": 1,
+  "id": "fugue/video-frame",
+  "version": "1.0.0",
+  "name": "Video Frame",
+  "description": "Takes one frame of a video as a picture, losslessly: the real frame nearest to a position along the video.",
+  "category": "Video",
+  "keywords": ["frame", "still", "extract", "screenshot", "grab", "snapshot", "picture", "clip", "movie"],
+  "runtime": {"kind": "builtin"},
+  "needs": {"files": true},
+  "inputs": [
+    {"name": "video", "type": "video", "label": "Video"},
+    {"name": "position", "type": "number", "label": "Position", "default": 1, "min": 0, "max": 1, "step": 0.05,
+     "description": "Where along the video, as a fraction of its frames: 0 is the first frame, 1 the last, 0.5 the middle."}
+  ],
+  "outputs": [
+    {"name": "image", "type": "image", "label": "Image"}
+  ]
+}
