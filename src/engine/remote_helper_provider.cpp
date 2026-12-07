@@ -336,11 +336,16 @@ void RemoteHelperProvider::sendPost(const QString &op, const QJsonObject &body, 
     if (!keyVerified())
         return withKeyCheck([this, op, body, answer] { sendPost(op, body, answer); },
                             [answer](const Error &error) { answer(Result<QJsonObject>(error)); });
+    // An ssh host: the session generation the request goes to, read as it goes. Its answer may come after that session ended (and another
+    // began): it is then the ended helper's, whose job ids mean nothing to the next one (its "1" is another job), so it is unreachable.
+    const quint64 generation = m_tunnel.generation;
     QNetworkReply *reply = request(QStringLiteral("POST"), QStringLiteral("/fugue/v1/") + op,
                                    QJsonDocument(body).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, answer = std::move(answer)] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation, answer = std::move(answer)] {
         const Result<QJsonObject> parsed = parse(reply);
         reply->deleteLater();
+        if (tunneled() && generation != m_tunnel.generation)
+            return answer(Result<QJsonObject>(unreachable(QStringLiteral("its ssh session ended before the answer came (the next job starts it again)."))));
         answer(parsed);
     });
 }
