@@ -422,7 +422,7 @@ private slots:
         QCOMPARE(m_install.options.libDir, QString("/workspace/fugue/lib"));
         QVERIFY(m_install.options.ssh);
         QVERIFY(progress.contains("The pod runs; ssh at 10.0.0.9:2222."));
-        QVERIFY(progress.contains("Installing Fugue's helper on the pod (about 630 MB, then the ONNX CUDA add-on, about 1.2 GB)..."));
+        QVERIFY(progress.contains("Installing Fugue's helper on the pod (about 630 MB, then the ONNX CUDA add-on, about 1.1 GB)..."));
         QVERIFY(progress.contains("Download the helper"));
         QCOMPARE(progress.last(), QString("Helper 9.9.9 answers. Ready."));
 

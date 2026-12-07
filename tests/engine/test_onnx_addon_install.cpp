@@ -183,7 +183,7 @@ private slots:
         }
         QVERIFY(helperAt >= 0 && switchAt > helperAt);
         QCOMPARE(addonAt, int(plan.steps.size()) - 1); // the last step: after the helper is live and checked
-        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.2 GB")));
+        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.1 GB")));
         const PairOutcome outcome = runPairing(plan, shell, providers());
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QVERIFY(outcome.notes.isEmpty());

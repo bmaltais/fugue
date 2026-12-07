@@ -255,7 +255,7 @@ struct PairCallbacks {
     std::function<void(const QString &text)> progress;
     std::function<bool()> cancelled;
     // The optional steps (the ONNX CUDA add-on) are not run by runPairing but handed back in the outcome: the caller runs them when it wants,
-    // with the limits it wants (a RunPod start has a ready limit that a 1.2 GB download must not be able to cancel).
+    // with the limits it wants (a RunPod start has a ready limit that a 1.1 GB download must not be able to cancel).
     bool deferOptional = false;
     // Called with the provider as it would be saved (address and key), after the unit runs and before the entry is written: the check
     // that the helper answers. Errors from it (an error, not a warning) roll the host back and nothing is written here.

@@ -274,7 +274,7 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     return script;
 }
 
-// Downloads the ONNX CUDA add-on (about 1.2 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
+// Downloads the ONNX CUDA add-on (about 1.1 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
 // replaces <lib>/onnx-cuda. All the work is in `onnx-cuda.tmp.XXXXXX` made by mktemp in the helper's own folder (the same disk as the target,
 // not a small /tmp; a name of its own, so an ssh left over from a cancelled run cannot clash with the next one). The swap is two renames:
 // the old onnx-cuda goes into the temp folder, the new one takes its place, and if the second fails the first is undone. Between the two
@@ -290,7 +290,7 @@ QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &dec
                              "free=$(df -Pk . | awk 'NR==2 {print $4}')\n"
                              "if [ \"${free:-0}\" -lt %2 ]; then echo \"not enough free space: needs about %3 GB, %4 has $((${free:-0} / 1048576)) GB\" >&2; exit 7; fi\n"
                              "t=$(mktemp -d onnx-cuda.tmp.XXXXXX)\n"
-                             "echo 'downloading the ONNX CUDA add-on (about 1.2 GB), once per host and add-on build'\n")
+                             "echo 'downloading the ONNX CUDA add-on (about 1.1 GB), once per host and add-on build'\n")
                   .arg(shellQuote(paths.lib), QString::number(decision.needKb), QString::number((decision.needKb + 1048575) / 1048576), shellQuote(paths.lib));
     script += progressTraps(QStringLiteral("rm -rf \"$t\""));
     script += downloadFunction(options.releaseBase, options.addonMaxSeconds);
@@ -1219,7 +1219,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << warning(plan.onnxAddon.note);
         if (plan.onnxAddon.install) {
             const bool replacing = plan.onnxAddon.state == OnnxAddonState::Outdated;
-            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.2 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
+            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.1 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
                                         .arg(replacing ? QStringLiteral("Update") : QStringLiteral("Download"), releaseLabel(options)),
                                     onnxAddonScript(options, plan.onnxAddon, paths));
             addon.showOutput = true;

@@ -209,6 +209,13 @@ unpack_nvidia cudnn "$cudnn_version" "$nvidia_cudnn_base/cudnn/linux-$nvidia_arc
 # cuFFT and nvJitLink (cuFFT's own; ORT's CUDA provider opens cuFFT only for its FFT operators, which none of the models has), and cuBLAS's
 # nvblas wrapper. nvrtc stays: cuBLASLt, cuDNN and the provider open it for kernels built at run time on a card the precompiled ones do not cover.
 rm -f "$lib"/libnvblas.so*
+# Also left out: libcudnn_adv, cuDNN's RNN and multi-head-attention API (80 MB packed). Nothing links it (libcudnn.so opens it on the first
+# call of that API), and ONNX Runtime's CUDA provider calls it only for the LSTM, GRU and RNN operators, which none of the helper's models has
+# (removebg, segment, find, removeobject and depth run the same with and without it, outputs equal, 2026-12-07). libcudnn_engines_tensor_ir and
+# libcudnn_engines_runtime_compiled stay: libcudnn_graph opens every engine library at the first convolution, and without either of them
+# every ONNX op fails on CUDA (same test). nvrtc stays too: nothing here opened it on an sm_86 card, but the cards the precompiled kernels
+# do not cover are untested.
+rm -f "$lib"/libcudnn_adv.so*
 
 # --- checks ----------------------------------------------------------------------------------------------
 find "$dir" \( -name 'libcuda.so*' -o -name 'libnvidia*' \) | grep -q . && die "a driver library is in the add-on: it must come from the host"
