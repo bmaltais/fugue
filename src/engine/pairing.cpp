@@ -164,18 +164,22 @@ constexpr int kDownloadParts = 4;
 constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
 
 // The shell function every download uses: it runs curl in the background and prints `fugue-progress: <total> <done> <label>` once a second
-// (stat of the growing part files and sleep: no new dependency; the total is the last Content-Length of a HEAD that follows the redirects (the redirect's own is 0), 0 when the server does not say).
-// A big file is fetched in kDownloadParts parts (`curl -r a-b` into <file>.part<i>, all from ONE resolved URL: the signed redirect is followed
-// once, by a one-byte range request that also proves the server honours ranges; the signed URL lasts about an hour), each part with curl's own
-// --retry, then the parts are appended in order to <file>. An unknown total, a server that does not answer 206, or a small file uses one stream
-// (the same code with one part). A failing part stops the others and fails the step with curl's status (curl's message is on stderr). The
-// script's traps (progressTraps) kill every background curl when the connection or the script ends, so a cancel leaves no curl behind.
+// (stat of the growing part files and sleep: no new dependency). The total comes from the Content-Range of a one-byte range request (the probe,
+// which also proves the server answers 206 to a range); the fallback is the last Content-Length of a HEAD that follows the redirects (the
+// redirect's own is 0); 0 when the server says neither. A big file is fetched in kDownloadParts parts (`curl -r a-b` into <file>.part<i>). Each
+// part starts from the original URL, and `curl -L` follows the redirect itself, so a part that retries late gets a fresh signature (a signed URL
+// lasts a limited time); each has curl's own --retry. Then the parts are appended in order to <file>. An unknown total, a server that does not
+// answer 206, or a small file uses one stream (the same code with one part). A host with too little free space fails first (exit 7). A failing
+// part stops the others and fails the step with curl's status (curl's message is on stderr). The script's traps (progressTraps) kill every
+// background curl when the connection or the script ends, so a cancel leaves no curl behind.
 // $FUGUE_DL_MIN_PARALLEL overrides the size threshold (tests). Plain POSIX sh. Usage: fugue_dl <label> <file> <url>
 QString downloadFunction(const QString &base, int maxSeconds) {
     const QString get = curlCommand(base, maxSeconds);
     const QString shortCurl = curlCommand(base, 20).replace(QStringLiteral("--max-time 20"), QStringLiteral("-m 20")).replace(QStringLiteral("--retry 3"), QStringLiteral("--retry 1"));
     const QString head = shortCurl + QStringLiteral(" -I");
-    const QString probe = shortCurl + QStringLiteral(" -r 0-0 -o /dev/null -w '%{http_code} %{url_effective}'");
+    // One byte from the start: prints the headers (-D -), and `fugue-code=<status>` last. A server that ignores the range answers 200 with the
+    // whole body, which --max-filesize 1 refuses at once (curl exit 63, not retried).
+    const QString probe = shortCurl + QStringLiteral(" -r 0-0 --max-filesize 1 -D - -o /dev/null -w '\\nfugue-code=%{http_code}\\n'");
     return QStringLiteral("fugue_dl_done() {\n"
                           "  fd=0; fk=0\n"
                           "  while [ \"$fk\" -lt \"$2\" ]; do\n"
@@ -191,22 +195,24 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  rm -f \"$1\".part*\n"
                           "}\n"
                           "fugue_dl() {\n"
-                          "  total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {if (v != \"\") printf \"%.0f\", v}')\n"
-                          "  np=1; url=$3\n"
-                          "  if [ \"${total:-0}\" -ge \"${FUGUE_DL_MIN_PARALLEL:-%5}\" ] 2>/dev/null; then\n"
-                          "    pr=$(%3 \"$3\" 2>/dev/null) || pr=\n"
-                          "    if [ \"${pr%% *}\" = 206 ]; then url=${pr#* }; np=%4; fi\n"
-                          "  fi\n"
+                          "  pr=$(%3 \"$3\" 2>/dev/null | tr -d '\\r') || pr=\n"
+                          "  code=$(echo \"$pr\" | sed -n 's/^fugue-code=//p' | tail -n 1)\n"
+                          "  total=$(echo \"$pr\" | awk 'tolower($1)==\"content-range:\" {v=$3} END {sub(/.*\\//, \"\", v); if (v ~ /^[0-9]+$/) printf \"%.0f\", v}')\n"
+                          "  [ -n \"$total\" ] || total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {if (v != \"\") printf \"%.0f\", v}')\n"
+                          "  free=$(df -Pk \"$(dirname \"$2\")\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
+                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null && [ \"${free:-0}\" -gt 0 ] && [ \"${free:-0}\" -lt $(((total + total / 8) / 1024)) ]; then echo \"not enough free space for $1: needs about $((total / 1048576 + 1)) MB, $((free / 1024)) MB free\" >&2; return 7; fi\n"
+                          "  np=1\n"
+                          "  if [ \"${total:-0}\" -ge \"${FUGUE_DL_MIN_PARALLEL:-%5}\" ] 2>/dev/null && [ \"$code\" = 206 ]; then np=%4; fi\n"
                           "  rm -f \"$2\" \"$2\".part*\n"
                           "  run=; i=0\n"
                           "  if [ \"$np\" -le 1 ]; then\n"
-                          "    %2 -o \"$2.part0\" \"$url\" &\n"
+                          "    %2 -o \"$2.part0\" \"$3\" &\n"
                           "    run=$!; c=$run\n"
                           "  else\n"
                           "    size=$(((total + np - 1) / np)); a=0\n"
                           "    while [ \"$a\" -lt \"$total\" ]; do\n"
                           "      b=$((a + size - 1)); [ \"$b\" -lt \"$total\" ] || b=$((total - 1))\n"
-                          "      %2 -r \"$a-$b\" -o \"$2.part$i\" \"$url\" &\n"
+                          "      %2 -r \"$a-$b\" --max-filesize $((b - a + 1)) -o \"$2.part$i\" \"$3\" &\n"
                           "      run=\"$run $!\"; c=$run\n"
                           "      a=$((b + 1)); i=$((i + 1))\n"
                           "    done\n"
@@ -230,7 +236,8 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "      b=$((a + size - 1)); [ \"$b\" -lt \"$total\" ] || b=$((total - 1))\n"
                           "      got=$(stat -c %s \"$2.part$i\" 2>/dev/null || { wc -c < \"$2.part$i\"; } 2>/dev/null || echo 0)\n"
                           "      if [ \"$((got + 0))\" -ne \"$((b - a + 1))\" ]; then rm -f \"$2\" \"$2\".part*; echo \"download of $1: part $i has $got bytes, expected $((b - a + 1))\" >&2; return 22; fi\n"
-                          "      cat \"$2.part$i\" >> \"$2\" && rm -f \"$2.part$i\"\n"
+                          "      cat \"$2.part$i\" >> \"$2\" || { rm -f \"$2\" \"$2\".part*; echo \"joining part $i of $1 failed\" >&2; return 23; }\n"
+                          "      rm -f \"$2.part$i\"\n"
                           "      a=$((b + 1)); i=$((i + 1))\n"
                           "    done\n"
                           "  fi\n"

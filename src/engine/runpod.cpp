@@ -1775,6 +1775,10 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
             if (updated) {
                 emit progress(QStringLiteral("The pod's helper was updated to %1.").arg(build));
                 // The new helper's add-on goes the way a start's does: in the background when the update deferred it, else as the plan found it.
+                // Only while this pod is still the instance's ready pod: it may have been stopped or replaced while the update ran.
+                const RunPodState current = state();
+                if (current.podId != podId || current.state != QLatin1String("ready"))
+                    return;
                 addon()->reset();
                 if (!updatedOutcome.deferred.isEmpty()) {
                     const QPointer<RunPod> self(this);

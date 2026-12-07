@@ -37,10 +37,11 @@ void startAddonInstall(const std::shared_ptr<HostAddon> &addon, const AddonInsta
         const std::shared_ptr<HostAddon> host = weak.lock();
         if (!host)
             return;
+        // The job also ends when the host is forgotten (HostAddon::reset). Read before expectInstall(): a reset between the two then
+        // still stops this job instead of leaving it with a fresh, unset flag.
+        const std::function<bool()> aborted = host->abortFlag();
         host->expectInstall();
         AddonInstallJob mine = job;
-        // The job also ends when the host is forgotten (HostAddon::reset).
-        const std::function<bool()> aborted = host->abortFlag();
         mine.cancelled = [own = job.cancelled, aborted] { return aborted() || (own && own()); };
         spawn([host, aborted, job = std::move(mine)] {
             if (aborted())

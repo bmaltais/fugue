@@ -1948,8 +1948,14 @@ private:
             EarlyJob &early = n.link->jobs[indices.at(i)];
             if (!made.at(i) || made.at(i)->capability.isEmpty())
                 return dropLink(n);
-            if (const std::shared_ptr<HostAddon> addon = addonFor(n.instance, made.at(i)->capability); addon && addon->gate() != HostAddon::Gate::Ready)
-                return dropLink(n); // sent per stage, after the wait for the host's add-on (submit)
+            if (const std::shared_ptr<HostAddon> addon = addonFor(n.instance, made.at(i)->capability); addon && addon->gate() != HostAddon::Gate::Ready) {
+                // Only a job that addonAllows would hold back is sent per stage (after the wait for the host's add-on, in submit): not one on the
+                // processor, and not a device `auto` job on an unusable add-on (the helper falls back to the processor).
+                const QString device = made.at(i)->params.value(QStringLiteral("device")).toString();
+                const bool gated = device != QLatin1String("cpu") && !(addon->gate() == HostAddon::Gate::Unusable && device != QLatin1String("cuda"));
+                if (gated)
+                    return dropLink(n);
+            }
             JobRequest request = made.at(i).value();
             request.outputDir = early.item >= 0 ? itemDir(n, early.item) : n.workDir;
             if (!QDir().mkpath(request.outputDir)) // its result is written here as soon as the job ends

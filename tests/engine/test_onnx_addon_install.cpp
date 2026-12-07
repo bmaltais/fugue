@@ -110,7 +110,7 @@ class TestOnnxAddonInstall : public QObject {
                         ("#!/bin/sh\nmode=$(cat \"$HOME/dlmode\")\necho \"$*\" >> \"$HOME/curl.log\"\nfor last; do :; done\n"
                          "case \"$*\" in\n"
                          "*' -I'*) f=${last#file://}; echo \"Content-Length: $(wc -c < \"$f\")\"; exit 0 ;;\n"
-                         "*'-w '*) if [ \"$mode\" = noranges ]; then echo \"200 $last\"; else echo \"206 $last\"; fi; exit 0 ;;\n"
+                         "*'-w '*) f=${last#file://}; if [ \"$mode\" = noranges ]; then echo \"fugue-code=200\"; else echo \"Content-Range: bytes 0-0/$(wc -c < \"$f\")\"; echo; echo \"fugue-code=206\"; fi; exit 0 ;;\n"
                          "esac\n"
                          "case \"$mode:$*\" in\n"
                          "hang:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
@@ -348,7 +348,7 @@ private slots:
         QVERIFY2(std::any_of(texts.cbegin(), texts.cend(), [](const QString &t) { return t.startsWith(QStringLiteral("Download Fugue helper  ")); }), qPrintable(texts.join(QLatin1Char('|'))));
     }
 
-    void aBigFileComesInFourRangedPartsFromOneResolvedUrlAndTheSignedSumStillPasses() {
+    void aBigFileComesInFourRangedPartsEachFromTheOriginalUrlAndTheSignedSumStillPasses() {
         qputenv("FUGUE_DL_MIN_PARALLEL", "1");
         installFakeCurl(QStringLiteral("ok"));
         const QString sha = makeAddon(QStringLiteral("ranged"));
@@ -364,6 +364,11 @@ private slots:
             if (line.contains(QStringLiteral(" -r ")) && line.contains(QStringLiteral("dl.part")))
                 ranged << line;
         QCOMPARE(ranged.size(), 4);
+        for (const QString &line : ranged) { // each part follows the redirect itself (a late retry gets a fresh signature)
+            QVERIFY2(line.contains(QStringLiteral("fsSL")), qPrintable(line));
+            QVERIFY2(line.endsWith(addonAsset()), qPrintable(line));
+            QVERIFY2(line.contains(QStringLiteral("--max-filesize")), qPrintable(line));
+        }
         QVERIFY(noTempLeft());
     }
 
@@ -390,7 +395,7 @@ private slots:
         QFile::remove(m_bin + QStringLiteral("/curl"));
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         const QStringList log = curlLog();
-        QVERIFY(std::none_of(log.cbegin(), log.cend(), [](const QString &l) { return l.contains(QStringLiteral(" -r ")); }));
+        QVERIFY(std::none_of(log.cbegin(), log.cend(), [](const QString &l) { return l.contains(QStringLiteral(" -r ")) && l.contains(QStringLiteral("dl.part")); }));
     }
 
     void theProgressLinesSumTheParts() {
