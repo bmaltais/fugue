@@ -544,40 +544,45 @@ private slots:
         QVERIFY(start(*pod).ok());
         QVERIFY(m_boot.scripts.last().startsWith("touch ") && m_boot.scripts.last().contains("/.fugue-pod/ready"));
     }
-    // The ONNX CUDA add-on runs after the helper answers and before the ready marker, under its own cap (what is left of the ready limit),
-    // and its failure is a progress line, never a failed start.
-    void theAddonRunsAfterTheHelperWithACapAndItsFailureIsOnlyANote() {
+    // The ONNX CUDA add-on does not hold the start (#997): the pod is Ready and its marker is touched when the helper answers, the add-on
+    // installs afterwards in the background under its own hard cap, and its failure is a note and a state (HostAddon), never a failed start.
+    void theAddonInstallsInTheBackgroundAfterTheStartIsReadyAndItsFailureIsOnlyANote() {
         PairStep addon;
         addon.title = "Download the ONNX CUDA add-on";
         addon.command = "ADDON curl --max-time 1500 --retry 3 x";
         addon.optional = true;
         m_install.deferred = {addon};
         m_boot.addonFail = true;
-        RunPod::Options o = options();
-        o.readyTimeoutMs = 400000; // 6.6 minutes: room for a capped add-on
         QStringList progress;
-        RunPod pod(instance(), nullptr, o);
-        QObject::connect(&pod, &RunPod::progress, [&progress](const QString &line) { progress << line; });
-        QVERIFY(start(pod).ok());
+        auto pod = make();
+        QObject::connect(pod.get(), &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        QVERIFY(start(*pod).ok());
+        QCOMPARE(pod->status().value("state").toString(), QString("ready"));
+        QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Failed);
+        QVERIFY(pod->addon()->reason().contains("not enough free space"));
+        QVERIFY(pod->addon()->offerable()); // a run that needs it offers the install again
         QCOMPARE(m_boot.addonCommands.size(), 1);
         const QRegularExpressionMatch cap = QRegularExpression("--max-time ([0-9]+) ").match(m_boot.addonCommands.first());
         QVERIFY(cap.hasMatch());
-        QVERIFY(cap.captured(1).toInt() < 280 && cap.captured(1).toInt() >= 120); // not 1500: what is left of the limit, minus two minutes
+        QCOMPARE(cap.captured(1).toInt(), PairOptions().addonMaxSeconds); // its own cap, not what is left of the start's limit
         QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("The ONNX CUDA add-on was not installed (not enough free space"); }));
-        QVERIFY(m_boot.scripts.last().startsWith("touch ")); // the helper is ready all the same, and the marker comes after the add-on
-        QCOMPARE(pod.status().value("state").toString(), QString("ready"));
+        int ready = -1, addonAt = -1;
+        for (int i = 0; i < int(m_boot.scripts.size()); ++i) {
+            if (m_boot.scripts.at(i).startsWith("touch ") && m_boot.scripts.at(i).contains("/.fugue-pod/ready"))
+                ready = i;
+            if (m_boot.scripts.at(i).startsWith("ADDON"))
+                addonAt = i;
+        }
+        QVERIFY2(ready >= 0 && addonAt > ready, qPrintable(m_boot.scripts.join("|"))); // the marker comes before the add-on
     }
-    void theAddonIsSkippedWhenLittleOfTheStartTimeIsLeft() {
+    void aGoodAddonInstallEndsInstalled() {
         PairStep addon;
         addon.command = "ADDON x";
         addon.optional = true;
         m_install.deferred = {addon};
-        QStringList progress;
-        auto pod = make(); // a 3 s limit: nothing left for a download
-        QObject::connect(pod.get(), &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        auto pod = make();
         QVERIFY(start(*pod).ok());
-        QVERIFY(m_boot.addonCommands.isEmpty());
-        QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("Not installing the ONNX CUDA add-on"); }));
+        QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Installed);
     }
     void aFailedInstallDoesNotTouchTheReadyMarker() {
         m_install.fail = true;

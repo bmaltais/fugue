@@ -1394,6 +1394,9 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
         struct Outcome {
             Errors errors;
             QString watch, helperBuild;
+            QList<PairStep> addonSteps; // the ONNX CUDA add-on's, to run in the background once the pod is Ready
+            PairOutcome addonSeed;
+            SshHost addonHost;
         } out;
         const auto fail = [&out](const QString &message, const QString &hint = {}) { out.errors << makeError(QStringLiteral("provider_unreachable"), message, hint); };
         const auto shellFor = [&](const SshHost &target) -> std::unique_ptr<RemoteShell> {
@@ -1459,26 +1462,12 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
             const PairOutcome installed = options.install
                                               ? options.install(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, callbacks)
                                               : runPodInstall(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, thisFugueEnginePins(), callbacks);
-            PairOutcome addonOutcome = installed;
             if (installed.ok && !installed.deferred.isEmpty()) {
-                // The ONNX CUDA add-on, after the helper answers, under limits of its own: the start's ready limit may not cancel it (the helper
-                // is live: that would end the pod as "not ready" for a download that is only a convenience), and it may not run past what is
-                // left of the pod's grace (the watchdog's clock is the ready limit from the bootstrap), nor longer than its own hard cap.
-                const qint64 leftMs = limit - clock->elapsed();
-                const int capSeconds = int(std::min<qint64>(PairOptions().addonMaxSeconds, (leftMs - 120000) / 1000));
-                if (capSeconds < 120) {
-                    say(QStringLiteral("Not installing the ONNX CUDA add-on: too little of the pod's start time is left. ONNX nodes run on the processor on this pod."));
-                } else {
-                    say(QStringLiteral("Installing the ONNX CUDA add-on on the pod (about 1.2 GB, at most %1 minutes)...").arg((capSeconds + 59) / 60));
-                    QList<PairStep> steps = installed.deferred;
-                    for (PairStep &each : steps) // the download's own cap, from what is left
-                        each.command.replace(QRegularExpression(QStringLiteral("--max-time [0-9]+ ")), QStringLiteral("--max-time %1 ").arg(capSeconds));
-                    const std::function<bool()> addonCancelled = [cancel, stopFlag] { return cancel->load() || stopFlag->load(); };
-                    const std::unique_ptr<RemoteShell> addonShell = options.shell ? options.shell(later, addonCancelled) : std::make_unique<SshShell>(later, addonCancelled);
-                    runOptionalSteps(steps, *addonShell, addonOutcome, callbacks);
-                    for (const QString &note : addonOutcome.notes)
-                        say(note);
-                }
+                // The ONNX CUDA add-on does not hold the start: the pod is Ready when the helper answers, and the add-on installs afterwards in
+                // the background (below, once the start is saved), under its own cap and not under the ready limit.
+                out.addonSteps = installed.deferred;
+                out.addonSeed = installed;
+                out.addonHost = later;
             }
             if (!installed.ok)
                 out.errors = installed.errors.isEmpty() ? Errors{makeError(QStringLiteral("setup_failed"), QStringLiteral("The helper could not be installed on the pod."))} : installed.errors; else {
@@ -1512,10 +1501,46 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
             });
             if (!saved)
                 return endPod(failure(QStringLiteral("permission_denied"), QStringLiteral("The pod's state could not be saved, so the pod was ended."), stateProblem()));
+            if (!out.addonSteps.isEmpty())
+                installAddonInBackground(podId, out.addonSteps, out.addonSeed, out.addonHost, say, sayInPlace, cancel, stopFlag);
             emit progress(out.helperBuild.isEmpty() ? QStringLiteral("The helper answers. Ready.") : QStringLiteral("Helper %1 answers. Ready.").arg(out.helperBuild));
             // A create that was sent twice, or whose answer was lost, may have made another pod: end every other one of this start's name.
             sweep(podId, [this, done](bool) { finish(done, Result<QJsonObject>(status())); });
         }, Qt::QueuedConnection);
+    });
+}
+
+// The ONNX CUDA add-on, after the pod is Ready (#997): its own worker, its own hard cap (PairOptions::addonMaxSeconds), cancelled by the pod's end
+// or this object's end and by nothing else. m_addon says where it stands (progress while it goes, why it failed) to the providers list and to a
+// run that needs it. A pod that is ended meanwhile stops it: ended() sets `stop`.
+void RunPod::installAddonInBackground(const QString &podId, const QList<PairStep> &deferred, const PairOutcome &seed, const SshHost &host,
+                                      const std::function<void(const QString &)> &say, const std::function<void(const QString &)> &sayInPlace,
+                                      const std::shared_ptr<std::atomic<bool>> &cancel, const std::shared_ptr<std::atomic<bool>> &stop) {
+    const Options options = m_options;
+    const std::shared_ptr<HostAddon> addon = m_addon;
+    const int capSeconds = PairOptions().addonMaxSeconds;
+    QList<PairStep> steps = deferred;
+    for (PairStep &each : steps) // the download's own cap
+        each.command.replace(QRegularExpression(QStringLiteral("--max-time [0-9]+ ")), QStringLiteral("--max-time %1 ").arg(capSeconds));
+    addon->expectInstall(); // Installing from now, not from when the worker gets going: a run that looks in between waits
+    startWorker([=, this] {
+        addon->install([&](const std::function<void(const QString &)> &progress) -> QString {
+            say(QStringLiteral("Installing the ONNX CUDA add-on on the pod in the background (about 1.2 GB, at most %1 minutes)...").arg((capSeconds + 59) / 60));
+            PairOutcome outcome = seed;
+            PairCallbacks callbacks;
+            callbacks.progress = [&](const QString &text) {
+                progress(text);
+                sayInPlace(text);
+            };
+            const std::function<bool()> cancelled = [cancel, stop] { return cancel->load() || stop->load(); };
+            callbacks.cancelled = cancelled;
+            const std::unique_ptr<RemoteShell> shell = options.shell ? options.shell(host, cancelled) : std::make_unique<SshShell>(host, cancelled);
+            runOptionalSteps(steps, *shell, outcome, callbacks);
+            for (const QString &note : outcome.notes)
+                say(note);
+            return outcome.notes.isEmpty() ? QString() : outcome.notes.join(QLatin1Char(' '));
+        });
+        Q_UNUSED(podId)
     });
 }
 
