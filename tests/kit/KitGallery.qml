@@ -131,7 +131,7 @@ Item {
                         trailing: KitToggle { checked: true }
                     }
                     KitDisclosureRow {
-                        label: "Add a service"; glyph: "plus"; status: "10 services"; tray: false
+                        label: "Add a computer or service"; glyph: "plus"; status: "12 services"; tray: false
                         expanded: true
                         KitRow { label: "Cloudflare Workers AI"; hint: "FLUX image models"; KitBadge { text: "Free tier" } KitChip { text: "Add" } }
                     }

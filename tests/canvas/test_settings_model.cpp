@@ -721,8 +721,9 @@ private slots:
 
     void aHelperProviderCanBeAddedWithItsIdleTimeout() {
         SettingsModel model;
-        QCOMPARE(model.addPreset("fugue-helper-host"), QString());
+        QCOMPARE(model.addPreset("fugue-helper-host", "https://studio.example.ts.net"), QString());
         const int added = model.providers().size() - 1;
+        QCOMPARE(model.setProviderField(added, "address", ""), QString()); // this computer's helper: the tests have none, so it is the only one
         QCOMPARE(model.setProviderField(added, "name", "Second helper"), QString()); // "Fugue helper" is the found one: no settings
         const QVariantList fields = model.providers().at(added).toMap().value("fields").toList();
         QCOMPARE(fields.size(), 1);
@@ -884,9 +885,9 @@ private slots:
             return map;
         };
         QMap<QString, QVariantMap> list = byName();
-        for (const QString &name : {"This machine", "gx10-f5f4"}) {
-            QVERIFY2(list.value(name).value("found").toBool(), qPrintable(name));
-            QVERIFY2(list.value(name).value("fields").toList().isEmpty(), qPrintable(name)); // no raw api, no idle_timeout_s
+        for (const char *name : {"This machine", "gx10-f5f4"}) {
+            QVERIFY2(list.value(name).value("found").toBool(), name);
+            QVERIFY2(list.value(name).value("fields").toList().isEmpty(), name); // no raw api, no idle_timeout_s
         }
         QVERIFY(!list.value("gx10-helper").value("found").toBool());
         QVERIFY(list.value("gx10-helper").value("fields").toList().isEmpty()); // idle_timeout_s is dead for it: not shown
@@ -989,8 +990,8 @@ private slots:
             ids.insert(p.id);
             QVERIFY(!p.name.isEmpty() && !p.description.isEmpty());
             QVERIFY(QStringList({"omarchy", "http", "fugue-helper", "ssh", "fal", "gemini", "replicate", "cloudflare", "runpod"}).contains(p.type));
-            QVERIFY(QStringList({"cloud", "own"}).contains(p.group));
-            if (p.group == QLatin1String("cloud")) {
+            QVERIFY(QStringList({"computer", "gpu", "cloud", "more"}).contains(p.group));
+            if (p.group == QLatin1String("cloud") || p.group == QLatin1String("gpu")) {
                 QVERIFY2(p.address.isEmpty() || p.address.startsWith("https://"), qPrintable(p.id));
                 QVERIFY(p.needsKey && p.keyUrl.startsWith("https://") && !p.privacy.isEmpty());
             } else {
@@ -999,6 +1000,88 @@ private slots:
             QVERIFY(p.needsAddress == p.address.isEmpty() || p.type == "fal" || p.type == "gemini" || p.type == "replicate" || p.type == "cloudflare" || p.type == "runpod");
         }
         QVERIFY(providerPresetById("nope").id.isEmpty());
+    }
+
+    // "Add a computer or service" goes by goal: another computer, a rented GPU, a cloud service, then more ways to connect, each group's
+    // rows together; found services (omarchy-local-ai's own, this computer's helper) are never offered.
+    void presetsAreGroupedByGoal() {
+        QStringList groups;
+        QMap<QString, QStringList> ids;
+        for (const ProviderPreset &p : knownProviderPresets()) {
+            if (groups.isEmpty() || groups.last() != p.group) {
+                QVERIFY2(!groups.contains(p.group), qPrintable(p.group + " is split"));
+                groups << p.group;
+            }
+            ids[p.group] << p.id;
+            QVERIFY(!p.address.isEmpty() || p.needsAddress || p.keyUrl.startsWith("https://")); // nothing that is this computer's own
+        }
+        QCOMPARE(groups, (QStringList{"computer", "gpu", "cloud", "more"}));
+        QCOMPARE(ids.value("computer"), QStringList{"ssh-host"});
+        QCOMPARE(ids.value("gpu"), QStringList{"runpod"});
+        QCOMPARE(ids.value("cloud"), (QStringList{"fal", "gemini", "replicate", "cloudflare", "openai", "together", "openrouter"}));
+        QCOMPARE(ids.value("more"), (QStringList{"fugue-helper-host", "omarchy-host", "local-openai"}));
+        QVERIFY(providerPresetById("ssh-host").description.contains("0.6 GB") && providerPresetById("ssh-host").description.contains("1.1 GB"));
+        QCOMPARE(providerGroupTitle("gpu"), QStringLiteral("Rent a GPU"));
+    }
+
+    // Rent a GPU: each Add is one more RunPod entry, named by its default GPU and region; the key (one for every entry) is asked only while
+    // none is saved. A fake RunPod catalog on loopback, a scratch home.
+    void eachRentAGpuAddIsOneMoreNamedEntry() {
+        QCOMPARE(runPodEntryName({}), QStringLiteral("RunPod"));
+        QCOMPARE(runPodEntryName(QJsonObject{{"gpus", QJsonArray{"NVIDIA A40"}}, {"datacenter", "EU-RO-1"}}), QStringLiteral("RunPod A40 EU"));
+        QCOMPARE(runPodEntryName(QJsonObject{{"gpus", "NVIDIA H100 80GB HBM3,NVIDIA A40"}}), QStringLiteral("RunPod H100"));
+        fugue::test::FakeHttpServer runpod;
+        QVERIFY(runpod.listen());
+        runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
+            const auto gpu = [](const char *id, int gb, double price, const char *stock) {
+                return QJsonObject{{"id", id}, {"name", id}, {"memory", gb}, {"secure", true}, {"price", QJsonObject{{"secure", price}}}, {"availability", stock}};
+            };
+            const QJsonArray gpus{gpu("NVIDIA GeForce RTX 3070", 8, 0.13, "HIGH"), gpu("NVIDIA GeForce RTX 3090", 24, 0.22, "HIGH"), gpu("NVIDIA A40", 48, 0.40, "HIGH")};
+            return fugue::test::HttpResponse{200, QJsonDocument(QJsonObject{{"gpus", gpus}}).toJson(QJsonDocument::Compact)};
+        });
+        qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
+        const auto cleanUp = qScopeGuard([] {
+            qunsetenv("FUGUE_RUNPOD_API");
+            RunPodSecrets().setApiKey({});
+        });
+        SettingsModel model;
+        QCOMPARE(model.presetFocus("runpod"), QStringLiteral("providerKey-#"));
+        QCOMPARE(model.presetName("runpod"), QStringLiteral("RunPod")); // no key, no catalog: the GPU is chosen once the key is there
+        QCOMPARE(model.addPreset("runpod"), QString());
+        QCOMPARE(model.setProviderField(model.providers().size() - 1, "key", "rpa_KEY"), QString());
+        QCOMPARE(model.presetFocus("runpod"), QStringLiteral("header")); // saved: the next entry opens without asking for it again
+        QSignalSpy loaded(model.runpod(), &RunPodModel::gpusChanged);
+        model.runpod()->ensureGpus("RunPod");
+        QTRY_COMPARE(loadProviderInstances(providersFile()).value().last().settings.value("gpus").toString(), QStringLiteral("NVIDIA GeForce RTX 3090")); // the first one's default
+        QCOMPARE(loadProviderInstances(providersFile()).value().last().name, QStringLiteral("RunPod")); // never renamed: workflows pin it
+        QCOMPARE(model.addPreset("runpod"), QString());
+        QCOMPARE(model.addPreset("runpod"), QString());
+        const QList<ProviderInstance> saved = loadProviderInstances(providersFile()).value();
+        QCOMPARE(saved.at(saved.size() - 2).name, QStringLiteral("RunPod 3090"));
+        QCOMPARE(saved.last().name, QStringLiteral("RunPod 3090 2"));
+        QCOMPARE(saved.last().settings.value("gpus").toString(), QStringLiteral("NVIDIA GeForce RTX 3090"));
+        QCOMPARE(model.presetFocus("ssh-host"), QStringLiteral("providerAddress-#"));
+        QCOMPARE(model.presetFocus("fal"), QStringLiteral("providerKey-#"));
+    }
+
+    // A helper by address needs its address: a helper with none is this computer's own, and there is one of those at most (Q2).
+    void aHelperByAddressNeedsItsAddress() {
+        SettingsModel model;
+        const int before = model.providers().size();
+        QVERIFY(model.addPreset("fugue-helper-host").contains("address"));
+        QVERIFY(!model.addPreset("fugue-helper-host", "  ").isEmpty());
+        QCOMPARE(model.providers().size(), before);
+        QCOMPARE(model.addPreset("fugue-helper-host", " https://studio.example.ts.net "), QString());
+        QCOMPARE(model.addPreset("fugue-helper-host", "https://rig.example.ts.net"), QString());
+        QCOMPARE(loadProviderInstances(providersFile()).value().last().address, QStringLiteral("https://rig.example.ts.net"));
+        const auto rowOf = [&](const QString &name) {
+            for (int at = 0; at < model.providers().size(); ++at)
+                if (model.providers().at(at).toMap().value("name").toString() == name)
+                    return at;
+            return -1;
+        };
+        QCOMPARE(model.setProviderField(rowOf("Fugue helper"), "address", ""), QString()); // the tests have no helper of their own: this is the one
+        QVERIFY(model.setProviderField(rowOf("Fugue helper 2"), "address", "").contains("Fugue helper"));
     }
 
     // The Cloudflare card asks for the account id beside the token; the rare settings are advanced.
@@ -1063,7 +1146,8 @@ private slots:
         QVERIFY(!first.value("statusStrong").toBool());
         QCOMPARE(model.addPreset("fal"), QString());
         QCOMPARE(model.addPreset("cloudflare"), QString());
-        QCOMPARE(model.addPreset("fugue-helper-host"), QString());
+        QCOMPARE(model.addPreset("fugue-helper-host", "https://studio.example.ts.net"), QString());
+        QCOMPARE(model.setProviderField(model.providers().size() - 1, "address", ""), QString());
         const auto instance = [&](const QString &name) {
             for (const QVariant &p : model.providers())
                 if (p.toMap().value("name").toString() == name)
@@ -1316,18 +1400,26 @@ private slots:
     // person's networks is a cloud service and needs a key.
     void placementAndKeyFollowTheEngine() {
         SettingsModel model;
-        QCOMPARE(model.addPreset("fugue-helper-host"), QString());
+        QCOMPARE(model.addPreset("fugue-helper-host", "https://studio.example.ts.net"), QString());
         QCOMPARE(model.addPreset("local-openai"), QString());
-        const int helper = model.providers().size() - 2;
-        QVariantMap built = model.providers().at(helper).toMap();
+        // The list is in machine order, so a row moves when its address does: find each by name, every time.
+        const auto rowOf = [&](const QString &name) {
+            for (int at = 0; at < model.providers().size(); ++at)
+                if (model.providers().at(at).toMap().value("name").toString() == name)
+                    return at;
+            return -1;
+        };
+        QCOMPARE(model.setProviderField(rowOf("Fugue helper"), "address", ""), QString());
+        QVariantMap built = model.providers().at(rowOf("Fugue helper")).toMap();
         QCOMPARE(built.value("placement").toString(), QStringLiteral("machine"));
         QCOMPARE(built.value("status").toString(), QStringLiteral("notFound"));
         QVERIFY(!built.value("keyRequired").toBool());
-        QCOMPARE(model.setProviderField(helper + 1, "address", "https://api.example.com"), QString());
-        const QVariantMap http = model.providers().at(helper + 1).toMap();
+        QCOMPARE(model.setProviderField(rowOf("Local server"), "address", "https://api.example.com"), QString());
+        const QVariantMap http = model.providers().at(rowOf("Local server")).toMap();
         QCOMPARE(http.value("placement").toString(), QStringLiteral("cloud"));
         QCOMPARE(http.value("status").toString(), QStringLiteral("needsKey"));
-        QCOMPARE(model.setProviderField(helper, "address", "https://studio.example.ts.net"), QString());
+        QCOMPARE(model.setProviderField(rowOf("Fugue helper"), "address", "https://studio.example.ts.net"), QString());
+        const int helper = rowOf("Fugue helper");
         QVERIFY(model.providers().at(helper).toMap().value("keyRequired").toBool());
         QCOMPARE(model.providers().at(helper).toMap().value("placement").toString(), QStringLiteral("network"));
     }

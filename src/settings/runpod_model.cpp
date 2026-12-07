@@ -185,6 +185,13 @@ void RunPodModel::loadGpus(const QString &name) {
     });
 }
 
+QString RunPodModel::defaultGpu() const {
+    const QString key = RunPodSecrets().apiKey();
+    if (key.isEmpty() || !m_gpusState.isEmpty() || m_gpusAsked != key + QLatin1Char('\n') + RunPodSettings().cloud)
+        return {};
+    return defaultRunPodGpu(m_catalog);
+}
+
 void RunPodModel::ensureGpus(const QString &name) {
     RunPod *pod = manager(name);
     const QString key = RunPodSecrets().apiKey();

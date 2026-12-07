@@ -38,6 +38,7 @@ namespace fugue {
 
 class CommandRegistry;
 class Registry;
+struct ProviderPreset;
 
 class SettingsModel : public QObject {
     Q_OBJECT
@@ -246,10 +247,17 @@ public:
     // (mode 0600), defaults included. `field` is name, address, enabled, key or one of the
     // module's settings; an empty key or secret clears it.
     Q_INVOKABLE QString setProviderField(int row, const QString &field, const QVariant &value);
-    // The well-known services of "Add a service…" (provider_presets.h), translated now. addPreset() adds an instance from one:
-    // its name (a second one is "fal.ai 2"), type and address; the key is the person's to type. Returns "" or why not.
+    // The well-known services of "Add a computer or service" (provider_presets.h), translated now. addPreset() adds an instance from
+    // one: its name (a second one is "fal.ai 2"; a RunPod entry is named by its GPU and region, "RunPod 3090"), type, address and
+    // settings; the key is the person's to type. `address` is the preset's own when it has `addressFirst` (a helper by address: an empty
+    // one is refused), else unused. Returns "" or why not.
     Q_INVOKABLE QVariantList providerPresets() const;
-    Q_INVOKABLE QString addPreset(const QString &id);
+    Q_INVOKABLE QString addPreset(const QString &id, const QString &address = QString());
+    // The name addPreset(id) gives the entry it adds now.
+    Q_INVOKABLE QString presetName(const QString &id) const;
+    // Where the focus goes in the row Add just made: "providerAddress-#" (the address is missing), "providerKey-#" (the key is; RunPod's
+    // only while no RunPod key is saved, since one serves every entry) or "header".
+    Q_INVOKABLE QString presetFocus(const QString &id) const;
     // The model folders of an ssh host's row (the host's own, as its last list shows them, when the row has none set): add one by its
     // path on the host, or remove the one at `index` of the row's `hostFolders`. Both write the row's `models` field. "" or why not.
     Q_INVOKABLE QString addHostFolder(int row, const QString &path);
@@ -289,6 +297,7 @@ signals:
     void providerTestsChanged();
 
 private:
+    QJsonObject presetSettings(const ProviderPreset &preset) const; // what a new entry of `preset` starts with
     QVariantMap m_tests;
     QHash<QString, qint64> m_installFailedAt; // when each host's last install failed, to tell it from a newer Test (engine/provider_todo.h)
     QVariantMap m_testBeforeInstall; // the Test line an install replaced, put back if the install fails

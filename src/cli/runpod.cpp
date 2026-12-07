@@ -34,7 +34,7 @@ Result<ProviderInstance> chosenInstance(const Command &command) {
     }
     Error error = makeError(QStringLiteral("usage"),
                             command.has("provider") ? QStringLiteral("\"%1\" is not a runpod provider.").arg(command.value("provider")) : QStringLiteral("No RunPod provider is set up."),
-                            QStringLiteral("Add one in Settings > Providers > Add a service > RunPod."));
+                            QStringLiteral("Add one in Settings > Providers > Add a computer or service > Rent a GPU."));
     error.valid = names;
     return Result<ProviderInstance>(error);
 }

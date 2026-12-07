@@ -119,6 +119,14 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-07 Providers: Add by goal (#1002, slice S-H; details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: the catalogue row "Add a computer or service" (`providerCatalogue`); its sections by goal, in the preset table's order: Run AI models on another computer, Rent a GPU, A cloud service, then "More ways to connect" as a 10u row with a Show/Hide chip (`providerPresetMore`). The helper by address has an address field on its row (`providerPresetAddress-fugue-helper-host`, 40u) before its Add chip. Preset rows keep `providerPreset-<id>` and `providerPresetAdd-<id>`.
+- Old: two groups by protocol (Cloud services, Your own machines); RunPod said Added after one entry and Add made "RunPod 2"; the helper preset added an addressless entry, a second "this computer's helper".
+- New: a person picks a goal. Rent a GPU adds one more entry each time, named by its first GPU and region ("RunPod 3090", then "RunPod 3090 2": the default GPU from RunPod's catalog once the key is saved; plain "RunPod" before), and the row counts them ("You have 2") instead of saying Added; the new row opens on the key only while no RunPod key is saved, else on its header. The ssh row says Test offers the helper's install and its size. Add on the helper with no address moves the focus to its address; Enter there adds.
+- Rules met: Floor (chips 7u, the field 8u), Keys (Tab reaches Show/Hide, the address field and Add in reading order; Up/Down between the headers unchanged, Down from the last goes to the catalogue), Calm (More ways folded; a search unfolds what it finds), Words (sentence case; goals as the person says them).
+- Taken without the owner: More ways folds with a chip on a row rather than a nested disclosure row, so it reads as part of the catalogue (medium-high); a new RunPod entry takes its default GPU (and so its name) at Add when the catalog is loaded, and is never renamed when the GPU is chosen later, since workflows pin names (medium-high); the address is typed on the catalogue row instead of adding an addressless entry first (medium-high).
+
 ### 2026-12-05 A clicked wire is drawn over the nodes and its two ends are ringed (owner asked; details decided by the agent, medium-high, the owner's to overturn)
 
 - Control: none new. A click on a wire or a tag (`selectLinks`, as before); `pickedWires` in `FugueCanvas.qml`.

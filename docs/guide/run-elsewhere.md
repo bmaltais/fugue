@@ -119,8 +119,10 @@ cannot use the same network volume.
 
 ### From key to first run
 
-1. Open **Settings** (Ctrl+,) **> Providers**, then **Add a service**, and press **Add** on **RunPod** (under Cloud
-   services). Settings opens as a sheet over the graph. Press **Open in its own window** at its top to keep it
+1. Open **Settings** (Ctrl+,) **> Providers**, then **Add a computer or service**, and press **Add** on **RunPod** (under
+   Rent a GPU). Each Add makes one more RunPod entry. Once your key is saved, a new entry starts on the cheapest
+   available GPU with 24 GB and is named by it (**RunPod 3090**, then **RunPod 3090 2**); the first one, added before the key,
+   is plain **RunPod**. Rename an entry under Advanced. Settings opens as a sheet over the graph. Press **Open in its own window** at its top to keep it
    beside the graph and watch the pod's status and cost while you work; Esc or Ctrl+W closes either.
 2. **Key:** paste a RunPod API key. **Get a key** opens RunPod's settings page. Give the key read access to pods,
    or the pod's log cannot be shown.
@@ -250,7 +252,7 @@ A helper from another release works too, one node at a time, with a warning.
 
 ### Add it
 
-1. **Settings > Providers > Add a service**, then **Add** on **SSH host** (under Your own machines).
+1. **Settings > Providers > Add a computer or service**, then **Add** on **SSH host** (under Run AI models on another computer).
 2. **Destination:** the host as your ssh config names it, such as `gpu-box` or `user@host`.
 3. Optional: **Jump host** (as ssh's `-J` takes it). **Model folders** is a list under the row: each folder on the
    host with the number of model files it holds, a remove button, and a field to add one by typing its path there.
