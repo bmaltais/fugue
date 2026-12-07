@@ -1368,13 +1368,21 @@ private slots:
         QVERIFY(!findModel(described.value(), "image.edit", kVideoModel));
     }
 
-    void aVideoJobSendsEveryLoraAndTheFirstFrameAndKeepsTheClipAsAFile() {
-        Fixture fixture;
+    // sd-server lists its LoRA folder with its subfolders, each by its path in the folder (runtime.cpp refresh_lora_cache).
+    static void serveLoras(Fixture &fixture) {
         fixture.server.on("GET", "/sdcpp/v1/capabilities", [](const HttpRequest &) {
             QJsonObject caps = capabilities();
-            caps.insert("loras", QJsonArray{QJsonObject{{"name", "turbo"}, {"path", "/models/loras/turbo.safetensors"}}});
+            caps.insert("loras", QJsonArray{QJsonObject{{"name", "turbo"}, {"path", "turbo.safetensors"}},
+                                            QJsonObject{{"name", "orbit"}, {"path", "extra/orbit.safetensors"}}});
             return HttpResponse{200, json(caps)};
         });
+    }
+
+    // A job that picks no LoRA sends the server's own, the ones at the top of its folder (8.7): MiniMax H3's few-step LoRA,
+    // never one a person put in a subfolder. Both frames go along.
+    void aVideoJobSendsTheServersOwnLorasAndBothFramesAndKeepsTheClipAsAFile() {
+        Fixture fixture;
+        serveLoras(fixture);
         const QByteArray webm = "\x1a\x45\xdf\xa3 pretend webm";
         fixture.server.on("POST", "/sdcpp/v1/vid_gen", [](const HttpRequest &) {
             return HttpResponse{202, json(QJsonObject{{"id", "vid_1"}, {"kind", "vid_gen"}, {"status", "queued"}})};
@@ -1388,10 +1396,11 @@ private slots:
         fixture.writeStatus(QJsonObject{{kVideoModel, row(kVideoModel, "video", "active", fixture.endpoint())}});
         auto provider = fixture.provider();
         const QString frame = fixture.writeInput("frame.png", "first frame bytes");
+        const QString last = fixture.writeInput("last.png", "last frame bytes");
         auto request = fixture.request("video.generate",
                                        {{"prompt", "a fox runs"}, {"negative_prompt", "blur"}, {"width", 864}, {"height", 480},
                                         {"video_frames", 48}, {"fps", 24}, {"steps", 4}, {"guidance", 1.5}, {"seed", 9}},
-                                       {{"image", QJsonObject{{"path", frame}}}});
+                                       {{"image", QJsonObject{{"path", frame}}}, {"end_image", QJsonObject{{"path", last}}}});
         const QString id = await<QString>([&](auto reply) { provider->submit(request, reply); }).value();
         JobStatus status;
         QTRY_VERIFY((status = await<JobStatus>([&](auto reply) { provider->status(id, reply); }).value()).isTerminal());
@@ -1409,9 +1418,8 @@ private slots:
         QCOMPARE(body.value("sample_params").toObject().value("sample_steps").toInt(), 4);
         QCOMPARE(body.value("sample_params").toObject().value("guidance").toObject().value("txt_cfg").toDouble(), 1.5);
         QCOMPARE(body.value("init_image").toString(), QString::fromLatin1(QByteArray("first frame bytes").toBase64()));
-        // The server applies no LoRA by itself, so each one it lists goes with the job (8.7).
-        QCOMPARE(body.value("lora").toArray(),
-                 (QJsonArray{QJsonObject{{"path", "/models/loras/turbo.safetensors"}, {"multiplier", 1.0}}}));
+        QCOMPARE(body.value("end_image").toString(), QString::fromLatin1(QByteArray("last frame bytes").toBase64()));
+        QCOMPARE(body.value("lora").toArray(), (QJsonArray{QJsonObject{{"path", "turbo.safetensors"}, {"multiplier", 1.0}}}));
 
         const auto result = await<JobResult>([&](auto reply) { provider->result(id, reply); });
         QVERIFY(result.ok());
@@ -1421,6 +1429,50 @@ private slots:
         QCOMPARE(result->used.value("seed").toInt(), 9);
         QCOMPARE(result->used.value("frames").toInt(), 53);
         QCOMPARE(result->used.value("engine").toString(), QStringLiteral("sdcpp"));
+    }
+
+    // Every listed LoRA is a model of video.lora, named by its path. Picked rows go exactly, each at its strength, and
+    // rows that are all off send none; a LoRA the server does not list is refused on its row before anything is sent.
+    void aVideoJobSendsItsRowsExactlyAndAnUnlistedLoraIsRefused() {
+        Fixture fixture;
+        serveLoras(fixture);
+        fixture.server.on("POST", "/sdcpp/v1/vid_gen", [](const HttpRequest &) {
+            return HttpResponse{202, json(QJsonObject{{"id", "vid_1"}, {"kind", "vid_gen"}, {"status", "queued"}})};
+        });
+        fixture.writeStatus(QJsonObject{{kVideoModel, row(kVideoModel, "video", "active", fixture.endpoint())}});
+        auto provider = fixture.provider();
+        const auto described = await<Description>([&](auto reply) { provider->describe(reply); });
+        QVERIFY(described.ok());
+        const OfferedModel *orbit = findModel(described.value(), "video.lora", "extra/orbit.safetensors");
+        QVERIFY(orbit && findModel(described.value(), "video.lora", "turbo.safetensors"));
+        QCOMPARE(orbit->handle.value("resource").toString(), QStringLiteral("fugue/video-lora"));
+        QCOMPARE(orbit->properties.value("model").toString(), kVideoModel);
+        QVERIFY(!findModel(described.value(), "video.generate", "turbo.safetensors"));
+
+        const auto sent = [&](const QJsonArray &rows) {
+            const auto id = await<QString>([&](auto reply) {
+                provider->submit(fixture.request("video.generate", {{"prompt", "x"}, {"loras", rows}}), reply);
+            });
+            return id.ok() ? QJsonDocument::fromJson(fixture.server.requestsTo("POST", "/sdcpp/v1/vid_gen").last().body).object()
+                           : QJsonObject{{"refused", id.error().toJson()}};
+        };
+        QCOMPARE(sent({QJsonObject{{"name", "extra/orbit.safetensors"}, {"strength", 0.8}, {"input", "lora_2"}},
+                       QJsonObject{{"name", "turbo.safetensors"}, {"strength", 1.0}, {"input", "lora_3"}}})
+                     .value("lora")
+                     .toArray(),
+                 (QJsonArray{QJsonObject{{"path", "extra/orbit.safetensors"}, {"multiplier", 0.8}},
+                             QJsonObject{{"path", "turbo.safetensors"}, {"multiplier", 1.0}}}));
+        QVERIFY(!sent(QJsonArray{}).contains("lora"));
+
+        const qsizetype posts = fixture.server.requestsTo("POST", "/sdcpp/v1/vid_gen").size();
+        const Error refused = Error::fromJson(sent({QJsonObject{{"name", "gone.safetensors"}, {"strength", 1.0}, {"input", "lora_1"}}})
+                                                  .value("refused")
+                                                  .toObject());
+        QCOMPARE(refused.code, QStringLiteral("model_missing"));
+        QCOMPARE(refused.input, QStringLiteral("lora_1"));
+        QVERIFY(refused.message.contains("gone.safetensors"));
+        QCOMPARE(refused.valid, (QJsonArray{"turbo.safetensors", "extra/orbit.safetensors"}));
+        QCOMPARE(fixture.server.requestsTo("POST", "/sdcpp/v1/vid_gen").size(), posts);
     }
 
     void aVideoJobWithoutFirstFrameOrLorasSendsNeither() {

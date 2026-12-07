@@ -150,6 +150,12 @@
       "name": "Music adapter"
     },
     {
+      "id": "fugue/video-lora",
+      "version": 1,
+      "kind": "resource",
+      "name": "Video LoRA"
+    },
+    {
       "id": "fugue/model",
       "version": 1,
       "kind": "resource",

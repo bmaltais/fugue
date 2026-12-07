@@ -984,6 +984,28 @@ public:
     }
 };
 
+} // namespace
+
+QList<LoraRow> loraRows(const NodeContext &context) {
+    QList<LoraRow> picked;
+    if (!context.type || context.type->repeats.isEmpty())
+        return picked;
+    const auto has = [&](const QString &name) { return !context.input(name).isEmpty(); };
+    for (const int number : context.type->rowsOf(0, has)) {
+        const Value enabled = context.input(NodeType::rowInputName(QStringLiteral("enabled"), number));
+        const Value strength = context.input(NodeType::rowInputName(QStringLiteral("strength"), number));
+        LoraRow row{number, context.input(NodeType::rowInputName(QStringLiteral("lora"), number)).json().toObject(),
+                    strength.isEmpty() ? 1.0 : strength.number(), true};
+        if (row.lora.isEmpty())
+            continue;
+        row.on = (enabled.isEmpty() || enabled.json().toBool(true)) && row.strength != 0;
+        picked << row;
+    }
+    return picked;
+}
+
+namespace {
+
 // Apply LoRAs (#714): Apply LoRA's step for each row that is on, in row order (its `loras` repeat: `lora_<n>`,
 // `strength_<n>`, `enabled_<n>`), so the model is the one a chain of Apply LoRA nodes makes and nothing downstream
 // changes. A row that is off, has no LoRA or a strength of 0 changes nothing and is left out of the model, so it is
@@ -1000,45 +1022,30 @@ public:
     }
 
     Result<Values> run(const NodeContext &context) override {
-        const QList<Row> on = rows(context);
+        const QList<LoraRow> on = rows(context);
         if (const std::optional<Error> misfit = firstMisfit(context, on))
             return *misfit;
         QJsonObject derived = derivedOf(context.input(QStringLiteral("model")).json().toObject());
         QJsonArray apply = derived.value(QStringLiteral("apply")).toArray();
-        for (const Row &row : on)
+        for (const LoraRow &row : on)
             apply.append(QJsonObject{{"lora", row.lora}, {"strength", row.strength}});
         derived.insert(QStringLiteral("apply"), apply);
         return Values{{QStringLiteral("model"), Value(modelHandle(derived))}};
     }
 
 private:
-    struct Row {
-        int number = 0;
-        QJsonObject lora;
-        double strength = 1;
-    };
-
     // The rows that change the model, in row order.
-    static QList<Row> rows(const NodeContext &context) {
-        QList<Row> on;
-        if (!context.type || context.type->repeats.isEmpty())
-            return on;
-        const auto has = [&](const QString &name) { return !context.input(name).isEmpty(); };
-        for (const int number : context.type->rowsOf(0, has)) {
-            const Value enabled = context.input(NodeType::rowInputName(QStringLiteral("enabled"), number));
-            const Value strength = context.input(NodeType::rowInputName(QStringLiteral("strength"), number));
-            Row row{number, context.input(NodeType::rowInputName(QStringLiteral("lora"), number)).json().toObject(),
-                    strength.isEmpty() ? 1.0 : strength.number()};
-            if ((!enabled.isEmpty() && !enabled.json().toBool(true)) || row.lora.isEmpty() || row.strength == 0)
-                continue;
-            on << row;
-        }
+    static QList<LoraRow> rows(const NodeContext &context) {
+        QList<LoraRow> on;
+        for (const LoraRow &row : loraRows(context))
+            if (row.on)
+                on << row;
         return on;
     }
 
     // The first row whose LoRA does not fit the model's diffusion model, by the headers of the files found here (a check
     // reads no file to find them, 8.9). Nothing when either is not known.
-    static std::optional<Error> firstMisfit(const NodeContext &context, const QList<Row> &on) {
+    static std::optional<Error> firstMisfit(const NodeContext &context, const QList<LoraRow> &on) {
         if (on.isEmpty())
             return std::nullopt;
         const QJsonObject base = derivedOf(context.input(QStringLiteral("model")).json().toObject()).value(QStringLiteral("base")).toObject();
@@ -1054,7 +1061,7 @@ private:
         const std::optional<ModelShape> diffusion = shapes.of(path(base));
         if (!diffusion)
             return std::nullopt;
-        for (const Row &row : on) {
+        for (const LoraRow &row : on) {
             const std::optional<ModelShape> lora = shapes.of(path(row.lora));
             if (!lora)
                 continue;

@@ -9,14 +9,18 @@
 #include "nodes/kernels.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QSize>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <vips/vips8>
 
+#include "engine/ffmpeg.h"
 #include "engine/media.h"
 #include "engine/vips.h"
 
@@ -59,6 +63,41 @@ Result<MediaHandle> outputMedia(MediaType type, const NodeContext &context, cons
     return MediaHandle::probe(type, path, *context.hashes);
 }
 
+// The frames a clip may start and end on: the input, what an error calls it, and the file it is fitted to.
+struct ClipFrame {
+    QString input;
+    QString label;
+    QString file;
+};
+const ClipFrame kClipFrames[] = {{QStringLiteral("image"), QStringLiteral("first frame"), QStringLiteral("first-frame.png")},
+                                 {QStringLiteral("end_image"), QStringLiteral("last frame"), QStringLiteral("last-frame.png")}};
+
+// A frame fitted to the clip's size, as a PNG in `workDir`: scaled to cover and cut from the middle (Generate Image's start image).
+Result<QString> fittedFrame(const ClipFrame &which, const MediaHandle &frame, QSize size, const QString &workDir) {
+    try {
+        return coverToFile(frame, size, QDir(workDir).filePath(which.file));
+    } catch (const vips::VError &error) {
+        Error unreadable = vipsError(error, QStringLiteral("media_unreadable"));
+        unreadable.message = QStringLiteral("Cannot prepare the %1: %2").arg(which.label, unreadable.message);
+        return unreadable;
+    }
+}
+
+// The clip with its sound track left out (Sound off): its video stream copied into the node's workDir, nothing re-encoded;
+// the clip with sound is removed when it is the provider's file in that workDir, so a run keeps one clip.
+Result<MediaHandle> withoutSound(const NodeContext &context, const MediaHandle &clip) {
+    const QString silent = QDir(context.workDir).filePath(QStringLiteral("silent.") + QFileInfo(clip.path()).suffix());
+    const Result<QByteArray> made = ffmpeg::run(QStringLiteral("ffmpeg"),
+                                                {QStringLiteral("-nostdin"), QStringLiteral("-y"), QStringLiteral("-i"), clip.path(),
+                                                 QStringLiteral("-map"), QStringLiteral("0:v:0"), QStringLiteral("-c"), QStringLiteral("copy"), silent},
+                                                QStringLiteral("node_failed"));
+    if (!made)
+        return made.errors();
+    if (QFileInfo(clip.path()).absolutePath() == QDir(context.workDir).absolutePath())
+        QFile::remove(clip.path());
+    return MediaHandle::probe(MediaType::Video, silent, *context.hashes);
+}
+
 class VideoKernel : public ProviderKernel {
 public:
     Requirement requirement(const NodeType &, const Values &inputs) const override {
@@ -82,16 +121,20 @@ public:
             params.insert(QStringLiteral("seed"), seed.json().toInteger());
 
         const QJsonObject &defaults = selection.model.defaults;
-        const bool framed = context.inputs.contains(QStringLiteral("image"));
-        MediaHandle frame;
-        if (framed) {
-            frame = context.input(QStringLiteral("image")).media();
+        // The frames the clip starts and ends on that are set; the first of them gives the shape.
+        QList<std::pair<const ClipFrame *, MediaHandle>> frames;
+        for (const ClipFrame &each : kClipFrames) {
+            if (!context.inputs.contains(each.input))
+                continue;
+            const MediaHandle frame = context.input(each.input).media();
             if (frame.width() <= 0 || frame.height() <= 0)
-                return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("image"),
-                                      QStringLiteral("The first frame has no size."));
+                return makeInputError(QStringLiteral("media_unreadable"), each.input,
+                                      QStringLiteral("The %1 has no size.").arg(each.label));
+            frames.append({&each, frame});
         }
+        const bool framed = !frames.isEmpty();
 
-        // The size: what the node sets; else, for a first frame, its shape at about 0.4 megapixel
+        // The size: what the node sets; else, for a first (else last) frame, its shape at about 0.4 megapixel
         // (a side set alone keeps the shape); else the model's default, else 864 x 480.
         const auto set = [&](const QString &side) -> int {
             return context.inputs.contains(side) ? int(context.input(side).number()) : 0;
@@ -102,6 +145,7 @@ public:
         };
         QSize size(set(QStringLiteral("width")), set(QStringLiteral("height")));
         if (framed) {
+            const MediaHandle &frame = frames.first().second;
             const double aspect = double(frame.width()) / frame.height();
             const auto along = [](double length, double ratio) {
                 return std::max(1, int(std::lround(length * ratio / kVideoMultiple))) * kVideoMultiple;
@@ -122,7 +166,7 @@ public:
         params.insert(QStringLiteral("height"), size.height());
         const QString blamed = context.inputs.contains(QStringLiteral("width"))    ? QStringLiteral("width")
                                : context.inputs.contains(QStringLiteral("height")) ? QStringLiteral("height")
-                               : framed                                            ? QStringLiteral("image")
+                               : framed                                            ? frames.first().first->input
                                                                                    : QString();
         if (const Errors outside = outsideSizeLimits(modelName(selection), selection.model.limits, params,
                                                      [&](const QString &side) {
@@ -146,20 +190,26 @@ public:
                 params.insert(key, defaults.value(key));
         }
 
-        if (framed) {
-            if (!initVips())
-                return vipsUnavailable();
-            Result<QString> path = QString();
-            try {
-                path = coverToFile(frame, size, QDir(context.workDir).filePath(QStringLiteral("first-frame.png")));
-            } catch (const vips::VError &error) {
-                Error unreadable = vipsError(error, QStringLiteral("media_unreadable"));
-                unreadable.message = QStringLiteral("Cannot prepare the first frame: %1").arg(unreadable.message);
-                return unreadable;
-            }
+        // The LoRA rows: once any is picked, exactly the ones that are on (none at all when every picked one is off); with
+        // none picked the key is left out and the provider sends the server's own (8.7). `input` is the row's, for an error.
+        const QList<LoraRow> rows = loraRows(context);
+        if (!rows.isEmpty()) {
+            QJsonArray loras;
+            for (const LoraRow &row : rows)
+                if (row.on)
+                    loras.append(QJsonObject{{"name", row.lora.value(QStringLiteral("name")).toString()},
+                                             {"strength", row.strength},
+                                             {"input", NodeType::rowInputName(QStringLiteral("lora"), row.number)}});
+            params.insert(QStringLiteral("loras"), loras);
+        }
+
+        if (framed && !initVips())
+            return vipsUnavailable();
+        for (const auto &[each, frame] : frames) {
+            const Result<QString> path = fittedFrame(*each, frame, size, context.workDir);
             if (!path)
                 return path.errors();
-            request.inputs.insert(QStringLiteral("image"), QJsonObject{{"path", path.value()}});
+            request.inputs.insert(each->input, QJsonObject{{"path", path.value()}});
         }
         return request;
     }
@@ -167,7 +217,9 @@ public:
     // The values used are the provider's report (8.1); what it leaves out is read from the file
     // (size, rate, length) or is what was asked for (the seed, the model).
     Result<Values> outputs(const NodeContext &context, const Selection &selection, const JobResult &result) override {
-        const Result<MediaHandle> video = outputMedia(MediaType::Video, context, selection, result);
+        Result<MediaHandle> video = outputMedia(MediaType::Video, context, selection, result);
+        if (video && video->hasAudio() && !context.input(QStringLiteral("sound")).json().toBool(true))
+            video = withoutSound(context, video.value());
         if (!video)
             return video.errors();
         const QJsonObject &used = result.used;

@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace fugue {
@@ -44,6 +45,10 @@ const QString kAudioGenerate = QStringLiteral("audio.generate");
 // models of a capability of their own, so a picker lists them and a job never takes one as its music model.
 const QString kAudioAdapter = QStringLiteral("audio.adapter");
 const QString kAdapterResource = QStringLiteral("fugue/music-adapter");
+// A video server's LoRAs (capabilities.loras, its LoRA folder listed with subfolders) are offered the same way, as
+// models of video.lora: a node picks them by the path the server lists.
+const QString kVideoLora = QStringLiteral("video.lora");
+const QString kVideoLoraResource = QStringLiteral("fugue/video-lora");
 // Engine ids of a row that names no runtime.
 const QString kMusicEngine = QStringLiteral("acestep");
 
@@ -121,10 +126,24 @@ bool sameStatus(const JobStatus &a, const JobStatus &b) {
            a.preview == b.preview && a.text == b.text && a.reasoned == b.reasoned && a.error.code == b.error.code;
 }
 
+// A file a model server holds and a job may name (a music adapter, a video LoRA), offered as a model of its own
+// capability: ready while its server is, and named as the server lists it.
+OfferedModel serverFile(const QString &resource, const QString &name, const QString &recipe) {
+    OfferedModel file;
+    file.handle = QJsonObject{{"resource", resource}, {"name", name}};
+    file.title = name;
+    file.status = ModelStatus::Ready;
+    file.properties = QJsonObject{{"model", recipe}};
+    return file;
+}
+
 // The vid_gen body for the parameters of video.generate (8.1; api.md "vid_gen"). Always WebM, and
-// the VAE tiled as Fantasi does for video. Every LoRA the server lists goes with the job: it
-// applies none by itself, and a model such as MiniMax H3 ships its few-step LoRA that way (8.7).
-QJsonObject vidGenBody(const JobRequest &request, const QJsonArray &loras, Errors *errors) {
+// the VAE tiled as Fantasi does for video. The server applies no LoRA by itself, so the job names them
+// (8.7): the node's rows (`loras`, each a listed path with its strength) when it picked any, else the
+// server's own, the listed ones at the top of its LoRA folder (a path without "/"), at 1.0. A model such
+// as MiniMax H3 ships its few-step LoRA there; one a person adds goes in a subfolder and goes only when picked.
+// A LoRA of a second model root is listed as "<root id>/<file>" and so is never sent unpicked either.
+QJsonObject vidGenBody(const JobRequest &request, const QStringList &loras, Errors *errors) {
     const QJsonObject &params = request.params;
     QJsonObject body{{"prompt", params.value("prompt").toString()},
                      {"seed", params.contains("seed") ? params.value("seed") : QJsonValue(-1)},
@@ -141,14 +160,40 @@ QJsonObject vidGenBody(const JobRequest &request, const QJsonArray &loras, Error
     if (!sample.isEmpty())
         body.insert("sample_params", sample);
     QJsonArray lora;
-    for (const QJsonValue &each : loras)
-        lora.append(QJsonObject{{"path", each.toObject().value("path").toString()}, {"multiplier", 1.0}});
+    if (params.contains("loras")) {
+        for (const QJsonValue &each : params.value("loras").toArray())
+            lora.append(QJsonObject{{"path", each.toObject().value("name").toString()},
+                                    {"multiplier", each.toObject().value("strength").toDouble(1.0)}});
+    } else {
+        for (const QString &path : loras)
+            if (!path.contains(QLatin1Char('/')))
+                lora.append(QJsonObject{{"path", path}, {"multiplier", 1.0}});
+    }
     if (!lora.isEmpty())
         body.insert("lora", lora);
-    QString encoded;
-    if (request.inputs.contains("image") && encodeInput(request.inputs.value("image"), &encoded, errors))
-        body.insert("init_image", encoded);
+    for (const auto &[input, field] : {std::pair{"image", "init_image"}, {"end_image", "end_image"}}) {
+        QString encoded;
+        if (request.inputs.contains(QLatin1String(input)) && encodeInput(request.inputs.value(QLatin1String(input)), &encoded, errors))
+            body.insert(QLatin1String(field), encoded);
+    }
     return body;
+}
+
+// The first LoRA row of a video job that its server does not list, as model_missing on the row's input: sent, it would fail
+// the job. Nothing when every one is listed.
+std::optional<Error> unlistedLora(const QString &recipe, const QStringList &listed, const QJsonObject &params) {
+    for (const QJsonValue &each : params.value("loras").toArray()) {
+        const QString name = each.toObject().value("name").toString();
+        if (listed.contains(name))
+            continue;
+        Error missing = makeError(QStringLiteral("model_missing"),
+                                  QStringLiteral("%1 does not have the LoRA %2.").arg(recipe, name),
+                                  QStringLiteral("Put the file in a subfolder of its LoRA folder (loras/extra/), or pick a listed one."));
+        missing.input = each.toObject().value("input").toString();
+        missing.valid = QJsonArray::fromStringList(listed);
+        return missing;
+    }
+    return std::nullopt;
 }
 
 // The /lm body for audio.generate (8.1): ace-server's AceRequest fields caption, lyrics, duration,
@@ -425,6 +470,7 @@ void OmarchyProvider::discover(std::function<void(const Result<Discovery> &)> do
         QList<bool> extraImageEdits;
         QList<OfferedModel> extraVideos;
         QList<OfferedModel> adapters; // the music servers' (GET /props), a capability of their own
+        QList<OfferedModel> videoLoras; // the video servers' (capabilities.loras), the same way
         int waiting = 0;
         std::function<void(const Result<Discovery> &)> done;
     };
@@ -459,7 +505,8 @@ void OmarchyProvider::discover(std::function<void(const Result<Discovery> &)> do
         }
         video.models.append(pending->extraVideos);
         const CapabilityOffer adapters{kAudioAdapter, pending->adapters};
-        for (const CapabilityOffer &offer : {generate, edit, text, video, music, adapters})
+        const CapabilityOffer videoLoras{kVideoLora, pending->videoLoras};
+        for (const CapabilityOffer &offer : {generate, edit, text, video, music, adapters, videoLoras})
             if (!offer.models.isEmpty())
                 description.capabilities.append(offer);
         pending->done(Result<Discovery>(pending->discovery));
@@ -559,7 +606,13 @@ void OmarchyProvider::discover(std::function<void(const Result<Discovery> &)> do
                         model.properties.insert("inputs", QJsonArray{"mask"});
                 }
                 if (video)
-                    pending->discovery.servers[recipe].loras = body.value("loras").toArray();
+                    for (const QJsonValue &entry : body.value("loras").toArray()) {
+                        const QString path = entry.toObject().value("path").toString();
+                        if (path.isEmpty())
+                            continue;
+                        pending->discovery.servers[recipe].loras.append(path);
+                        pending->videoLoras.append(serverFile(kVideoLoraResource, path, recipe));
+                    }
                 if (music) {
                     // ace-server lists the files of its --adapters folder in /props (a server of an older
                     // build has no such call: no adapters). Asked before this row counts as probed.
@@ -573,12 +626,7 @@ void OmarchyProvider::discover(std::function<void(const Result<Discovery> &)> do
                                 if (name.isEmpty())
                                     continue;
                                 pending->discovery.servers[recipe].adapters.append(name);
-                                OfferedModel adapter;
-                                adapter.handle = QJsonObject{{"resource", kAdapterResource}, {"name", name}};
-                                adapter.title = name;
-                                adapter.status = ModelStatus::Ready;
-                                adapter.properties = QJsonObject{{"model", recipe}};
-                                pending->adapters.append(adapter);
+                                pending->adapters.append(serverFile(kAdapterResource, name, recipe));
                             }
                         if (--pending->waiting == 0)
                             assemble();
@@ -700,6 +748,9 @@ void OmarchyProvider::submit(const JobRequest &request, Reply<QString> reply) {
                 QStringLiteral("mask_unsupported"),
                 QStringLiteral("%1 does not take a mask: its server does not list mask_image.").arg(server.recipe),
                 QStringLiteral("Use a model whose server lists mask_image, or redraw the part staged with the Fugue helper."))));
+        if (video)
+            if (const std::optional<Error> missing = unlistedLora(server.recipe, server.loras, request.params))
+                return reply(Result<QString>(*missing));
         Errors errors;
         const QJsonObject body = video ? vidGenBody(request, server.loras, &errors) : imgGenBody(request, &errors);
         if (hasErrors(errors))

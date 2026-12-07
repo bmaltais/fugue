@@ -28,7 +28,8 @@
 // `edit` is true. Each row of kind text becomes a model of text.generate (a fugue/text-model),
 // served over its OpenAI-compatible API (POST /v1/chat/completions, streamed). Each row of kind
 // video becomes a model of video.generate (a fugue/video-model), served by sd-server's
-// POST /sdcpp/v1/vid_gen through the same job API as images; each row of kind music a model of
+// POST /sdcpp/v1/vid_gen through the same job API as images, whose LoRAs (capabilities.loras) are
+// models of video.lora (a fugue/video-lora); each row of kind music a model of
 // audio.generate (a fugue/music-model), whose adapters (GET /props) are models of audio.adapter
 // (a fugue/music-adapter), served by ace-server in two jobs (POST /lm, then
 // POST /synth; GET /job?id=N). ace-server: acestep.cpp 973517be, docs/ARCHITECTURE.md and
@@ -90,7 +91,7 @@ private:
         QString base; // the endpoint without its /v1: the native API's root
         QByteArray key;
         QString runtime; // the row's runtime (gufo, tensorfold-x86): a text job's engine
-        QJsonArray loras; // a video server's capabilities.loras: sent with every job (8.7)
+        QStringList loras; // the paths of a video server's capabilities.loras: what a job may name (8.7)
         QStringList adapters; // a music server's GET /props adapters: what a job may name
     };
     struct Discovery {
