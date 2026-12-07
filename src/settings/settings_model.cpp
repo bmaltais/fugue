@@ -832,6 +832,15 @@ QVariantList SettingsModel::providers() const {
                                             {"online", tr("Online")}, {"idle", tr("Idle")}, {"stopped", tr("Stopped")}, {"checking", tr("Checking…")},
                                             {"notAnswering", tr("Not answering")}, {"keyRefused", tr("Key refused")}, {"notFound", tr("Not found")}};
         QString statusText = words.value(status);
+        // The Test row of a line that is asked (checkable): what the last check answered and when, so a Test that passes says so as an ssh host's
+        // Test does; empty before any answer.
+        QString checkLine;
+        if (status == QLatin1String("checking"))
+            checkLine = statusText;
+        else if (!statusReason.isEmpty())
+            checkLine = tr("%1: %2").arg(statusText, statusReason);
+        else if (check.state == CheckState::Answered && QStringList{"running", "runningEmpty", "online"}.contains(status))
+            checkLine = tr("%1 at %2").arg(statusText, QLocale().toString(QDateTime::fromMSecsSinceEpoch(check.at).time(), QStringLiteral("HH:mm:ss")));
         // Only what the person must act on, or what bills, stands out; a plain answer or "Not checked" does not.
         const bool statusStrong = QStringList{"needsKey", "podUp", "needsAccount", "needsHost", "testFailed", "installing", "notAnswering", "keyRefused", "notFound"}.contains(status);
         // The one control (provider_lifecycle.h). A routing-only entry says whether it is used for AI nodes beside its button; a plain health answer
@@ -916,6 +925,7 @@ QVariantList SettingsModel::providers() const {
                                 {"statusText", statusText},
                                 {"statusStrong", statusStrong}, // a running pod bills, and a service that does not answer needs a look: they stand out
                                 {"statusReason", statusReason}, // why it did not answer, in one plain sentence; empty when it did, or was not asked
+                                {"checkLine", checkLine},
                                 {"checkable", kind == ServiceKind::FoundLocal || kind == ServiceKind::Network}, // the Test button asks it again
                                 {"address", isSsh ? sshDestinationOf(instance.address) : instance.address}, // an ssh host is typed without its scheme
                                 {"ssh", isSsh},

@@ -42,6 +42,7 @@ FocusScope {
     // The service row open on the Providers page: it goes with the page to the other host (Main.qml), so a start question asked in it
     // is not left in a closed row.
     readonly property string openService: providers.expandedName
+    function startPod(name: string) { providers.startPod(name) }
     function openServiceRow(name: string) {
         if (name === "")
             providers.expandedName = ""

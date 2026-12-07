@@ -1243,6 +1243,16 @@ private slots:
         click(app, NEED("runpodConfirmCancel"));
         QTRY_VERIFY(!find(sw(app), "runpodConfirm"));
         QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty());
+        // "Start pod: RunPod" of the Run on menu (Main.qml) is the same Start: the closed row opens on the question.
+        QObject *panel = sw(app)->findChild<QObject *>("settingsPanel");
+        QVERIFY(QMetaObject::invokeMethod(panel, "openServiceRow", Q_ARG(QString, "")));
+        QTRY_VERIFY(!find(sw(app), "runpodGpusChange"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "startPod", Q_ARG(QString, "RunPod")));
+        QTRY_VERIFY(find(sw(app), "runpodConfirm"));
+        QCOMPARE(panel->property("openService").toString(), QString("RunPod"));
+        click(app, NEED("runpodConfirmCancel"));
+        QTRY_VERIFY(!find(sw(app), "runpodConfirm"));
+        QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty());
 
         // The key is in the secrets file; providers.json has neither it nor an address.
         QFile saved(app.settings.providersPath());

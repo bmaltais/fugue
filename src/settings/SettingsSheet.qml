@@ -18,6 +18,7 @@ Popup {
     property alias page: panel.page
     readonly property string openService: panel.openService
     function openServiceRow(name: string) { panel.openServiceRow(name) }
+    function startPod(name: string) { panel.startPod(name) }
     signal popOutRequested()
 
     readonly property CanvasLook look: App.theme.look
