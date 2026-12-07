@@ -74,6 +74,29 @@ private slots:
         QCOMPARE(machineOf(entry("ssh", "ssh")).kind, MachineKind::Network); // no destination yet: not this computer
     }
 
+    void aDestinationIsReducedToItsHost() {
+        const auto machine = [](const QString &destination) { return machineOf(entry("h", "ssh", "ssh://" + destination)).title; };
+        QCOMPARE(machine("192.168.1.5:22"), QStringLiteral("192.168.1.5"));
+        QCOMPARE(machine("me@192.168.1.5"), QStringLiteral("192.168.1.5"));
+        QCOMPARE(machine("studio:2222"), QStringLiteral("studio"));
+        QCOMPARE(machine("me@studio.example.ts.net:2222"), QStringLiteral("studio"));
+        QCOMPARE(machine("[::1]:22"), QStringLiteral("::1"));
+        QCOMPARE(machine("me@[fd00::5]"), QStringLiteral("fd00::5"));
+        QCOMPARE(machine("fd00::5"), QStringLiteral("fd00::5")); // a bare IPv6 address has no port to cut
+    }
+
+    void aHostBehindAJumpIsOffThisMachineLikePlacementOf() {
+        const ProviderInstance behind = entry("far", "ssh", "ssh://box", QJsonObject{{"jump", "bastion"}});
+        QCOMPARE(machineOf(behind).kind, MachineKind::Cloud);
+        QCOMPARE(machineOf(entry("near", "ssh", "ssh://box")).kind, MachineKind::Network);
+    }
+
+    void aMachineWithoutADestinationDoesNotTakeItsIdFromTheTitle() {
+        const Machine none = machineOf(entry("ssh", "ssh"));
+        QCOMPARE(none.id, QStringLiteral("host:"));
+        QVERIFY(machineOf(entry("x", "ssh", "ssh://studio")).id != none.id);
+    }
+
     void theMachineFieldWinsAndNeedsNoMigration() {
         const ProviderInstance moved = entry("odd", "fugue-helper", "http://100.84.1.2:8787", QJsonObject{{"machine", "Studio"}});
         QCOMPARE(machineOf(moved).title, QStringLiteral("Studio"));

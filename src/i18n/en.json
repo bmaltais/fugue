@@ -3798,5 +3798,6 @@
   "Offers": "Offers",
   "Only if the server asks for one": "Only if the server asks for one",
   "Saved; type a new one to replace it": "Saved; type a new one to replace it",
-  "Status": "Status"
+  "Status": "Status",
+  "Alt+Up or Alt+Down moves %1 and its services": "Alt+Up or Alt+Down moves %1 and its services"
 }
