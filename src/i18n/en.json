@@ -10,7 +10,10 @@
   "Use %1 for AI nodes": "Use %1 for AI nodes",
   "Run the AI nodes of every workflow left on Automatic here": "Run the AI nodes of every workflow left on Automatic here",
   "AI nodes": "AI nodes",
-  "%1 model files": "%1 model files",
+  "%n model files": {
+    "one": "%n model file",
+    "other": "%n model files"
+  },
   ", limit %1": ", limit %1",
   ". No models in %1": ". No models in %1",
   "/path/on/the/host": "/path/on/the/host",

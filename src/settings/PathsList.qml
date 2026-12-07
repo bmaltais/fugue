@@ -8,6 +8,8 @@ import "../kit"
 // field and Choose... to add one. Its own file, so it can be Bound. With `kinds`, each model folder also says what it holds (#86):
 // found by its files (and what was found), ComfyUI's layout, or one kind of model. The folders of the Default project this project
 // reads come after its own, read-only, with the origin tag; their remove button answers with the refusal (spec 1.4.2).
+// An ssh host's model folders (ProvidersPage) use it too, with their own add and remove, a line per folder of what the host holds in it,
+// and no Choose... (the file chooser browses this computer, not the host).
 Column {
     id: paths
     required property var host // the SettingsPanel: its model, apply() and pickFolder()
@@ -16,6 +18,13 @@ Column {
     property var value: []
     property var inherited: []
     property bool kinds: false
+    property var details: [] // a line under each folder, by its index ("" none)
+    property bool choose: true // the Choose... row: a folder of this computer
+    property string addHint: qsTr("Type its path and press Enter")
+    property string addPlaceholder: qsTr("Path of the folder")
+    // Each returns "" or why not, as the model's own calls do; the list shows it through host.apply().
+    property var addPath: text => paths.host.model.addPath(paths.key, text)
+    property var removePath: index => paths.host.model.removePath(paths.key, index)
     readonly property CanvasLook look: App.theme.look
     readonly property real u: look.unit
     readonly property real padLeft: look.params.rowPadLeft * u
@@ -74,8 +83,18 @@ Column {
                             round: true
                             tip: qsTr("Remove")
                             Accessible.name: qsTr("Remove %1").arg(pathRow.modelData)
-                            onTapped: paths.host.apply(paths.host.model.removePath(paths.key, pathRow.index))
+                            onTapped: paths.host.apply(paths.removePath(pathRow.index))
                         }
+                    }
+                    Text {
+                        objectName: paths.key + "-detail-" + pathRow.index
+                        visible: text !== ""
+                        Layout.fillWidth: true
+                        text: paths.details[pathRow.index] ?? ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: paths.look.label
+                        font.pixelSize: paths.look.labelSize
                     }
                     // What it holds, under its path: the choice, and what its files say when they decide.
                     Choices {
@@ -176,20 +195,21 @@ Column {
     KitRow {
         look: paths.look
         label: qsTr("Add a folder")
-        hint: qsTr("Type its path and press Enter")
+        hint: paths.addHint
         SettingsParts.Field {
             implicitWidth: Math.min(60 * paths.u, paths.width - 16 * paths.u) // never wider than the tray, narrow or wide
             id: addField
             objectName: paths.key + "-add"
             label: qsTr("Add a folder")
-            placeholder: qsTr("Path of the folder")
+            placeholder: paths.addPlaceholder
             onCommitted: text => {
-                if (text.trim() !== "" && paths.host.apply(paths.host.model.addPath(paths.key, text)))
+                if (text.trim() !== "" && paths.host.apply(paths.addPath(text)))
                     addField.input.text = ""
             }
         }
     }
     KitRow {
+        visible: paths.choose
         look: paths.look
         label: qsTr("Choose a folder")
         hint: qsTr("Opens your file chooser")
@@ -197,7 +217,7 @@ Column {
             objectName: paths.key + "-choose"
             look: paths.look
             text: qsTr("Choose…")
-            onTapped: paths.host.pickFolder(url => paths.host.apply(paths.host.model.addPath(paths.key, url)))
+            onTapped: paths.host.pickFolder(url => paths.host.apply(paths.addPath(url)))
         }
     }
 }
