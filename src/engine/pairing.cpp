@@ -158,34 +158,92 @@ QString curlCommand(const QString &base, int maxSeconds = 1800) {
     return QStringLiteral("curl --proto '%1' --proto-redir '%1' --max-time %2 --retry 3 -fsSL").arg(proto).arg(maxSeconds);
 }
 
+// Parallel download: a file of at least kDownloadMinParallelBytes from a server that answers a range request with 206 is fetched in
+// kDownloadParts ranged parts at once (a single stream reaches ~13 MB/s on a pod, four ranges about seven times that).
+constexpr int kDownloadParts = 4;
+constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
+
 // The shell function every download uses: it runs curl in the background and prints `fugue-progress: <total> <done> <label>` once a second
-// (stat of the growing file and sleep: no new dependency; the total is the Content-Length of a HEAD, 0 when the server does not say). The
-// script's traps (progressTraps) kill the background curl when the connection or the script ends, so a cancel leaves no curl behind.
-// Usage: fugue_dl <label> <file> <url>
+// (stat of the growing part files and sleep: no new dependency; the total is the last Content-Length of a HEAD that follows the redirects (the redirect's own is 0), 0 when the server does not say).
+// A big file is fetched in kDownloadParts parts (`curl -r a-b` into <file>.part<i>, all from ONE resolved URL: the signed redirect is followed
+// once, by a one-byte range request that also proves the server honours ranges; the signed URL lasts about an hour), each part with curl's own
+// --retry, then the parts are appended in order to <file>. An unknown total, a server that does not answer 206, or a small file uses one stream
+// (the same code with one part). A failing part stops the others and fails the step with curl's status (curl's message is on stderr). The
+// script's traps (progressTraps) kill every background curl when the connection or the script ends, so a cancel leaves no curl behind.
+// $FUGUE_DL_MIN_PARALLEL overrides the size threshold (tests). Plain POSIX sh. Usage: fugue_dl <label> <file> <url>
 QString downloadFunction(const QString &base, int maxSeconds) {
     const QString get = curlCommand(base, maxSeconds);
-    const QString head = curlCommand(base, 20).replace(QStringLiteral("--max-time 20"), QStringLiteral("-m 20")).replace(QStringLiteral("--retry 3"), QStringLiteral("--retry 1")) + QStringLiteral(" -I");
-    return QStringLiteral("fugue_dl() {\n"
-                          "  total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {printf \"%.0f\", $2; exit}')\n"
-                          "  %2 -o \"$2\" \"$3\" &\n"
-                          "  c=$!\n"
-                          "  while kill -0 \"$c\" 2>/dev/null; do\n"
-                          "    n=$(stat -c %s \"$2\" 2>/dev/null || { wc -c < \"$2\"; } 2>/dev/null || echo 0)\n"
-                          "    echo \"fugue-progress: ${total:-0} $n $1\"\n"
-                          "    sleep 1\n"
+    const QString shortCurl = curlCommand(base, 20).replace(QStringLiteral("--max-time 20"), QStringLiteral("-m 20")).replace(QStringLiteral("--retry 3"), QStringLiteral("--retry 1"));
+    const QString head = shortCurl + QStringLiteral(" -I");
+    const QString probe = shortCurl + QStringLiteral(" -r 0-0 -o /dev/null -w '%{http_code} %{url_effective}'");
+    return QStringLiteral("fugue_dl_done() {\n"
+                          "  fd=0; fk=0\n"
+                          "  while [ \"$fk\" -lt \"$2\" ]; do\n"
+                          "    fs=$(stat -c %s \"$1.part$fk\" 2>/dev/null || { wc -c < \"$1.part$fk\"; } 2>/dev/null || echo 0)\n"
+                          "    fd=$((fd + ${fs:-0})); fk=$((fk + 1))\n"
                           "  done\n"
-                          "  wait \"$c\" || { s=$?; c=; return $s; }\n"
+                          "  echo \"$fd\"\n"
+                          "}\n"
+                          "fugue_dl_abort() {\n"
+                          "  kill $c 2>/dev/null || true\n"
+                          "  wait $c 2>/dev/null || true\n"
                           "  c=\n"
+                          "  rm -f \"$1\".part*\n"
+                          "}\n"
+                          "fugue_dl() {\n"
+                          "  total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {if (v != \"\") printf \"%.0f\", v}')\n"
+                          "  np=1; url=$3\n"
+                          "  if [ \"${total:-0}\" -ge \"${FUGUE_DL_MIN_PARALLEL:-%5}\" ] 2>/dev/null; then\n"
+                          "    pr=$(%3 \"$3\" 2>/dev/null) || pr=\n"
+                          "    if [ \"${pr%% *}\" = 206 ]; then url=${pr#* }; np=%4; fi\n"
+                          "  fi\n"
+                          "  rm -f \"$2\" \"$2\".part*\n"
+                          "  run=; i=0\n"
+                          "  if [ \"$np\" -le 1 ]; then\n"
+                          "    %2 -o \"$2.part0\" \"$url\" &\n"
+                          "    run=$!; c=$run\n"
+                          "  else\n"
+                          "    size=$(((total + np - 1) / np)); a=0\n"
+                          "    while [ \"$a\" -lt \"$total\" ]; do\n"
+                          "      b=$((a + size - 1)); [ \"$b\" -lt \"$total\" ] || b=$((total - 1))\n"
+                          "      %2 -r \"$a-$b\" -o \"$2.part$i\" \"$url\" &\n"
+                          "      run=\"$run $!\"; c=$run\n"
+                          "      a=$((b + 1)); i=$((i + 1))\n"
+                          "    done\n"
+                          "    np=$i\n"
+                          "  fi\n"
+                          "  while [ -n \"$run\" ]; do\n"
+                          "    left=\n"
+                          "    for p in $run; do\n"
+                          "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"download of $1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
+                          "    done\n"
+                          "    run=$left; c=$run\n"
+                          "    echo \"fugue-progress: ${total:-0} $(fugue_dl_done \"$2\" \"$np\") $1\"\n"
+                          "    [ -z \"$run\" ] || sleep 1\n"
+                          "  done\n"
+                          "  if [ \"$np\" -le 1 ]; then\n"
+                          "    mv \"$2.part0\" \"$2\"\n"
+                          "  else\n"
+                          "    i=0; a=0\n"
+                          "    : > \"$2\"\n"
+                          "    while [ \"$i\" -lt \"$np\" ]; do\n"
+                          "      b=$((a + size - 1)); [ \"$b\" -lt \"$total\" ] || b=$((total - 1))\n"
+                          "      got=$(stat -c %s \"$2.part$i\" 2>/dev/null || { wc -c < \"$2.part$i\"; } 2>/dev/null || echo 0)\n"
+                          "      if [ \"$((got + 0))\" -ne \"$((b - a + 1))\" ]; then rm -f \"$2\" \"$2\".part*; echo \"download of $1: part $i has $got bytes, expected $((b - a + 1))\" >&2; return 22; fi\n"
+                          "      cat \"$2.part$i\" >> \"$2\" && rm -f \"$2.part$i\"\n"
+                          "      a=$((b + 1)); i=$((i + 1))\n"
+                          "    done\n"
+                          "  fi\n"
                           "  echo \"fugue-progress: ${total:-0} $(stat -c %s \"$2\" 2>/dev/null || echo 0) $1\"\n"
                           "}\n")
-        .arg(head, get);
+        .arg(head, get, probe, QString::number(kDownloadParts), QString::number(kDownloadMinParallelBytes));
 }
 
-// The traps of a script that downloads with fugue_dl: whatever ends it (also a closed ssh: a hangup or a broken pipe) ends the curl too,
-// then `cleanup` runs.
+// The traps of a script that downloads with fugue_dl: whatever ends it (also a closed ssh: a hangup or a broken pipe) ends every curl too
+// (`c` is the list of the running curl pids), then `cleanup` runs (it removes the folder the part files are in).
 QString progressTraps(const QString &cleanup) {
     return QStringLiteral("c=\n"
-                          "trap '{ [ -z \"$c\" ] || kill \"$c\" 2>/dev/null || true; }; %1' EXIT\n"
+                          "trap '{ [ -z \"$c\" ] || kill $c 2>/dev/null || true; }; %1' EXIT\n"
                           "trap 'exit 1' HUP INT TERM PIPE\n")
         .arg(cleanup);
 }
