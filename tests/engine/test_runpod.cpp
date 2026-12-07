@@ -1325,6 +1325,35 @@ private slots:
         QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1);
     }
 
+    // The key is chosen in one place (runPodKeyFor, the manager's apiKey): every call of a start and a stop carries it. The start records the
+    // pod's account (empty: the default, the only one for now), so it can be ended with the key that made it; a state file from before accounts
+    // has no `account` and still loads and stops.
+    void everyCallCarriesTheEntrysKeyAndTheStartRecordsTheAccount() {
+        auto pod = make();
+        QCOMPARE(runPodKeyFor(instance(), secretsPath()), QString::fromLatin1(kApiKey));
+        QCOMPARE(pod->apiKey(), QString::fromLatin1(kApiKey));
+        QVERIFY(start(*pod).ok());
+        const QJsonObject saved = QJsonDocument::fromJson(fileText(statePath())).object().value("RunPod").toObject();
+        QVERIFY(saved.contains("account"));
+        QCOMPARE(saved.value("account").toString(), QString());
+        QVERIFY(!m_fake.server.requests().isEmpty());
+        for (const HttpRequest &request : m_fake.server.requests())
+            QCOMPARE(request.headers.value("authorization"), "Bearer " + kApiKey);
+
+        QJsonObject old = saved; // as a Fugue from before accounts wrote it
+        old.remove("account");
+        QVERIFY(writeJsonFile(statePath(), QJsonObject{{"RunPod", old}}).isEmpty());
+        QCOMPARE(loadRunPodState("RunPod", statePath()).account, QString());
+        QVERIFY(loadRunPodState("RunPod", statePath()).active());
+        m_fake.server.clearRequests();
+        auto again = make();
+        QVERIFY(run([&](RunPod::Done done) { again->stop(done); }).ok());
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1);
+        for (const HttpRequest &request : m_fake.server.requests())
+            QCOMPARE(request.headers.value("authorization"), "Bearer " + kApiKey);
+        QVERIFY(!loadRunPodState("RunPod", statePath()).active());
+    }
+
     // Fugue restarts: the state file and the secrets say the pod is still there. A start adopts it (no second pod) and a pod RunPod no
     // longer has is forgotten.
     void aRestartFindsTheRunningPodAndAdoptsIt() {

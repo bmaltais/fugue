@@ -101,6 +101,15 @@ public:
     void refresh();
     // {state, busy, up, line, cost, budget, ended, problem, cleanup}: what the rows show for the pod of instance `name`.
     Q_INVOKABLE QVariantMap status(const QString &name) const;
+    // The dim line of instance `name`'s line, which tells two RunPod entries apart. Stopped: "RTX 3090 24 GB · any data center · Community ·
+    // about $0.22/h · no volume · $2 a session at most" (VRAM and price once the catalog is loaded). Running: "A40 48 GB · EU-RO-1 · $0.40/h ·
+    // up 1 h 03 min · $1.58 of $2 left (about 3 h 57 min) · idle stop in 26 min" (each part where it is known).
+    Q_INVOKABLE QString podLine(const QString &name) const;
+    QString podLine(const ProviderInstance &instance) const;
+    // What the RunPod heading shows, for the one account every entry shares: {running (pods up), badge ("2 pods running · $0.62/h · $0.47
+    // so far", empty when none runs), held (a pod is recorded: the key waits), volumes [{id, dataCenter, usedBy}] (the network volumes the
+    // entries name, from their settings: nothing is asked of RunPod)}.
+    Q_INVOKABLE QVariantMap group() const;
     // Asks the catalog for the prices and makes the question (every GPU in order with its price, the credit rule, the budget): startQuestion.
     Q_INVOKABLE void prepareStart(const QString &name);
     Q_INVOKABLE void cancelStart();
@@ -178,6 +187,8 @@ private:
     const RunPodDataCenter *dataCenterOf(const QString &name) const;
 
     RunPod *manager(const QString &name) const;
+    // The sentence the start question of `name` adds when other entries' pods run (empty when none does).
+    QString othersRunning(const QString &name) const;
     void say(const QString &text);
     void logSync();
     void finished(const Result<QJsonObject> &result);

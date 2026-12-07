@@ -74,7 +74,7 @@ QString statusText(const QJsonObject &s) {
                             moneyText(s.value("price_per_hour").toDouble()), moneyText(s.value("cost_usd").toDouble()), minutes(s.value("elapsed_s").toDouble()));
     if (s.value("budget_usd").toDouble() > 0)
         text += QStringLiteral(" Budget %1.").arg(moneyText(s.value("budget_usd").toDouble()));
-    if (state == QLatin1String("ready"))
+    if (s.contains(QLatin1String("idle_in_s")))
         text += QStringLiteral(" Ends after %1 more idle.").arg(minutes(s.value("idle_in_s").toDouble()));
     if (!s.value("helper_warning").toString().isEmpty())
         text += QStringLiteral(" WARNING: the pod may not end itself: %1. Stop it yourself when you are done.").arg(s.value("helper_warning").toString());

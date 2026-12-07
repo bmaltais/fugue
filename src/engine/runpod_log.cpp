@@ -203,7 +203,7 @@ void RunPodLog::setState(const QString &state, const QString &problem) {
 }
 
 void RunPodLog::connectNow() {
-    const QString key = RunPodSecrets(m_options.secretsPath).apiKey();
+    const QString key = m_options.apiKey ? m_options.apiKey() : runPodKeyFor(ProviderInstance{}, m_options.secretsPath);
     if (key.isEmpty()) {
         refuse(QStringLiteral("No RunPod API key is set, so the pod's log cannot be read."));
         return;

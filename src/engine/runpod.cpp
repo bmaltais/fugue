@@ -356,6 +356,13 @@ Errors RunPodSecrets::setApiKey(const QString &key) {
     return key.trimmed().isEmpty() ? store.clear(kSecretGroup, QStringLiteral("api_key")) : store.set(kSecretGroup, QStringLiteral("api_key"), key.trimmed());
 }
 
+QString runPodAccountOf(const ProviderInstance &instance) { return instance.settings.value(QStringLiteral("account")).toString(); }
+
+QString runPodKeyFor(const ProviderInstance &instance, const QString &secretsPath) {
+    Q_UNUSED(instance) // one account for now: every entry has its key (S-M reads the entry's account here)
+    return RunPodSecrets(secretsPath).apiKey();
+}
+
 Errors RunPodSecrets::clearPodKey(const QString &podId) {
     QDir().mkpath(QFileInfo(m_path).path());
     QLockFile lock(m_path + QStringLiteral(".lock"));
@@ -427,7 +434,7 @@ QJsonObject RunPodState::toJson() const {
     QJsonObject o{{"state", state}, {"pod_id", podId}, {"gpu_id", gpuId}, {"gpu", gpuName}, {"price_per_hour", pricePerHour},
                   {"started_at", textOf(startedAt)}, {"last_activity", textOf(lastActivity)}, {"ended_at", textOf(endedAt)},
                   {"nonce", nonce}, {"budget_usd", budgetUsd}, {"idle_minutes", idleMinutes}, {"volume_id", volumeId}, {"end_reason", endReason},
-                  {"last_cost_usd", lastCostUsd}};
+                  {"last_cost_usd", lastCostUsd}, {"account", account}};
     if (!describe.isEmpty())
         o.insert("describe", describe);
     if (!transport.isEmpty()) {
@@ -466,6 +473,7 @@ RunPodState RunPodState::fromJson(const QJsonObject &o) {
     s.volumeId = o.value("volume_id").toString();
     s.endReason = o.value("end_reason").toString();
     s.lastCostUsd = o.value("last_cost_usd").toDouble();
+    s.account = o.value("account").toString(); // a file from before accounts has none: the default account
     s.describe = o.value("describe").toObject();
     s.transport = o.value("transport").toString();
     s.sshHost = o.value("ssh_host").toString();
@@ -621,7 +629,7 @@ void RunPod::endStartingPod() {
     m_tick.stop();
     m_waitStep.reset();
     const RunPodState s = state();
-    if (!m_busy || s.state != QLatin1String("starting") || !validPodId(s.podId) || RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (!m_busy || s.state != QLatin1String("starting") || !validPodId(s.podId) || apiKey().isEmpty())
         return;
     if (QCoreApplication::instance())
         QCoreApplication::removePostedEvents(this); // the worker's last words and the poll's next step are not wanted any more
@@ -678,6 +686,13 @@ QDateTime RunPod::now() const { return utcNow(m_options.clock); }
 
 RunPodState RunPod::state() const { return loadRunPodState(m_instance.name, m_options.statePath); }
 
+QString RunPod::apiKey() const {
+    ProviderInstance owner = m_instance;
+    if (const RunPodState s = state(); s.recorded())
+        owner.settings.insert(QStringLiteral("account"), s.account); // empty (a file from before accounts too): the default account
+    return runPodKeyFor(owner, m_options.secretsPath);
+}
+
 bool RunPod::save(const RunPodState &state) {
     QDir().mkpath(QFileInfo(m_options.statePath).path());
     QLockFile lock(m_options.statePath + QStringLiteral(".lock"));
@@ -720,7 +735,7 @@ void RunPod::finish(Done done, const Result<QJsonObject> &result) {
 }
 
 void RunPod::api(const QByteArray &method, const QString &path, const QByteArray &body, RunPodHttp::Done done) {
-    m_http->send(method, QUrl(apiBase() + path), body, RunPodSecrets(m_options.secretsPath).apiKey().toUtf8(), std::move(done));
+    m_http->send(method, QUrl(apiBase() + path), body, apiKey().toUtf8(), std::move(done));
 }
 
 // GET /v2/pods is cursor-paginated: follow pagination.nextCursor while pagination.hasNextPage, to the end. A list cut short would miss a pod
@@ -757,11 +772,9 @@ QString RunPod::costNotice(double pricePerHour) const {
 QJsonObject RunPod::status() const {
     const RunPodState s = state();
     const qint64 elapsed = s.active() && s.startedAt.isValid() ? std::max<qint64>(0, s.startedAt.secsTo(now())) : 0;
-    qint64 idleIn = 0;
-    if (s.state == QLatin1String("ready") && s.lastActivity.isValid())
-        idleIn = std::max<qint64>(0, qint64(s.idleMinutes) * 60 - s.lastActivity.secsTo(now()));
+    const bool idleCounts = s.state == QLatin1String("ready") && s.lastActivity.isValid(); // the idle stop counts from the last activity
     const QString state = s.state.isEmpty() ? QStringLiteral("stopped") : s.state;
-    return QJsonObject{{"instance", m_instance.name},
+    QJsonObject status{{"instance", m_instance.name},
                        {"state", state},
                        {"pod_id", s.podId},
                        {"gpu", s.gpuName},
@@ -771,7 +784,6 @@ QJsonObject RunPod::status() const {
                        {"cost_usd", costOf(s)},
                        {"budget_usd", s.active() ? s.budgetUsd : m_settings.budgetUsd},
                        {"idle_minutes", s.active() ? s.idleMinutes : m_settings.idleMinutes},
-                       {"idle_in_s", double(idleIn)},
                        {"ssh", runPodAddress(s)},
                        {"volume_id", s.active() ? s.volumeId : m_settings.volumeId},
                        {"image", m_settings.image},
@@ -784,6 +796,9 @@ QJsonObject RunPod::status() const {
                                                                               : QString()},
                        {"watch", s.watch},
                        {"pending_cleanup", !s.nonce.isEmpty() && !s.active()}};
+    if (idleCounts) // only a countdown that runs: a ready pod with no activity recorded has none
+        status.insert(QStringLiteral("idle_in_s"), double(std::max<qint64>(0, qint64(s.idleMinutes) * 60 - s.lastActivity.secsTo(now()))));
+    return status;
 }
 
 void RunPod::touch() {
@@ -840,7 +855,7 @@ bool RunPod::update(const std::function<bool(RunPodState &)> &change) {
 // --- GPUs and volumes -----------------------------------------------------------------
 
 void RunPod::gpus(std::function<void(const Result<QList<RunPodGpu>> &)> done) {
-    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(Result<QList<RunPodGpu>>(keyMissing().errors())); });
     const QString cloud = m_settings.cloud;
     api("GET", QStringLiteral("/catalog/gpus?include=AVAILABILITY&product=POD&cloud=") + cloud, {}, [this, done, cloud](const RunPodReply &reply) {
@@ -915,7 +930,7 @@ QStringList outOfStock(const RunPodDataCenter *dc, const QStringList &wanted) {
 }
 
 void RunPod::dataCenters(std::function<void(const Result<QList<RunPodDataCenter>> &)> done) {
-    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(Result<QList<RunPodDataCenter>>(keyMissing().errors())); });
     api("GET", QStringLiteral("/catalog/datacenters?include=GPU_AVAILABILITY"), {}, [done](const RunPodReply &reply) {
         if (reply.status != 200)
@@ -955,7 +970,7 @@ void RunPod::dataCenters(std::function<void(const Result<QList<RunPodDataCenter>
 }
 
 void RunPod::createVolume(int sizeGb, const QString &dataCenter, Done done) {
-    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
     if (sizeGb < 10 || sizeGb > 4096 || dataCenter.trimmed().isEmpty())
         return QTimer::singleShot(0, this, [this, done] {
@@ -1056,7 +1071,7 @@ void RunPod::start(Done done, std::optional<RunPodQuote> shown) {
     const auto refuse = [this, done](const Result<QJsonObject> &why) { QTimer::singleShot(0, this, [done, why] { done(why); }); };
     if (m_busy)
         return refuse(failure(QStringLiteral("usage"), QStringLiteral("RunPod is already starting or stopping.")));
-    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (apiKey().isEmpty())
         return refuse(keyMissing());
     if (const QString bad = stateProblem(); !bad.isEmpty())
         return refuse(failure(QStringLiteral("invalid_document"), bad));
@@ -1141,6 +1156,7 @@ void RunPod::beginCreate(std::shared_ptr<Attempt> attempt) {
     intent.state = QStringLiteral("creating");
     intent.podId.clear();
     intent.nonce = attempt->nonce;
+    intent.account = runPodAccountOf(m_instance); // the pod is ended with the key of the account that made it (empty: the default one)
     intent.startedAt = now();
     if (!save(intent))
         return finish(done, failure(QStringLiteral("permission_denied"), QStringLiteral("The state could not be saved, so nothing was started."), stateProblem()));
@@ -1296,6 +1312,7 @@ void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     s.idleMinutes = m_settings.idleMinutes;
     s.volumeId = m_settings.volumeId;
     s.describe = state().describe;
+    s.account = state().account; // as the intent recorded it
     s.transport = QStringLiteral("ssh");
     s.layout = m_settings.volumeId.isEmpty() ? QStringLiteral("disk") : QStringLiteral("volume");
     s.ownerPid = QCoreApplication::applicationPid();
@@ -1820,7 +1837,7 @@ void RunPod::stop(Done done, const QString &reason) {
     const RunPodState s = state();
     if (s.podId.isEmpty() || !s.active())
         return QTimer::singleShot(0, this, [this, done] { done(Result<QJsonObject>(status())); });
-    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
     const bool wasBusy = m_busy;
     m_busy = true;
@@ -1868,7 +1885,7 @@ void RunPod::terminateId(const QString &podId, Done done) {
 }
 
 void RunPod::strays(Done done) {
-    if (RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
     listPods([this, done](const QString &error, const QJsonArray &pods) {
         if (!error.isEmpty())
@@ -1890,7 +1907,7 @@ void RunPod::strays(Done done) {
 
 void RunPod::refresh(Done done) {
     const RunPodState s = state();
-    if (!s.active() || RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (!s.active() || apiKey().isEmpty())
         return QTimer::singleShot(0, this, [this, done] { done(Result<QJsonObject>(status())); });
     api("GET", QStringLiteral("/pods/") + s.podId, {}, [this, s, done](const RunPodReply &reply) {
         const QString podStatus = QJsonDocument::fromJson(reply.body).object().value("status").toString();
@@ -2065,7 +2082,7 @@ void RunPod::reap(std::function<void(const QString &)> done) {
 // Ends every pod named after this instance's pending start, except `keepId`; the intent is cleared once the list was read and each was ended.
 void RunPod::sweep(const QString &keepId, std::function<void(bool)> done) {
     const QString nonce = state().nonce;
-    if (nonce.isEmpty() || RunPodSecrets(m_options.secretsPath).apiKey().isEmpty())
+    if (nonce.isEmpty() || apiKey().isEmpty())
         return QTimer::singleShot(0, this, [done] { done(true); });
     const QString name = QStringLiteral("fugue-helper-%1-%2").arg(runPodSlug(m_instance.name), nonce);
     listPods([this, name, nonce, keepId, done](const QString &error, const QJsonArray &pods) {

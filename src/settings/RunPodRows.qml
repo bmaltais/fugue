@@ -57,7 +57,7 @@ Column {
     readonly property string summary: { void rows.provider; void rows.runpod.gpus; return rows.runpod.startSummary(rows.podName) }
     // What Start still needs, said where Start is; empty when it can start.
     readonly property string missing: locked ? qsTr("Fix providers.json first")
-                                      : needsKey ? qsTr("Paste your RunPod key above first")
+                                      : needsKey ? qsTr("Paste your RunPod key in the RunPod heading first")
                                       : runpod.gpusState === "loading" && needsGpu ? qsTr("Asking RunPod for its GPUs and prices…")
                                       : needsGpu ? qsTr("Choose a GPU above first")
                                       : busy ? qsTr("Busy with the last start or stop…") : ""

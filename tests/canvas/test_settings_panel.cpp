@@ -1163,6 +1163,9 @@ private slots:
         QTRY_VERIFY(openAndGrown(sw(app), rowName));
         QVERIFY(NEED(QStringLiteral("providerLifecycle-%1").arg(row))->property("dimmed").toBool()); // no key, and the row says so
         QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("key"));
+        QCOMPARE(NEED(rowName)->property("status").toString(), QString("Needs a key"));
+        QVERIFY(NEED("runpodAccountKey")->isVisible()); // the one key is the RunPod heading's: its tray is open while there is none
+        QVERIFY(!find(sw(app), QStringLiteral("providerKey-%1").arg(row))); // no Key on the line
         QCOMPARE(NEED("runpodBudget")->property("value").toString(), QString("2")); // the defaults are values, not hints
         QCOMPARE(NEED("runpodIdle")->property("value").toString(), QString("10"));
         QVERIFY(runpod.requestsTo("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE").isEmpty()); // nothing asked without a key
@@ -1267,8 +1270,9 @@ private slots:
         QTRY_COMPARE(NEED(QStringLiteral("providerLifecycle-%1").arg(row))->property("glyph").toString(), QString("square")); // the same button now stops
         QCOMPARE(NEED(QStringLiteral("providerLifecycle-%1").arg(row))->property("tip").toString(), QString("Stop RunPod"));
         QCOMPARE(app.settings.providers().at(row).toMap().value("statusText").toString(), QString("Pod running"));
-        QTRY_VERIFY(NEED(QStringLiteral("providerKeyClear-%1").arg(row))->property("dimmed").toBool()); // clearing the key waits until the pod is stopped
-        QVERIFY(NEED(QStringLiteral("providerKey-%1").arg(row))->isEnabled()); // a new one does not: it is checked against the pod first
+        QTRY_VERIFY(NEED("runpodAccountKeyClear")->property("dimmed").toBool()); // clearing the key waits until the pod is stopped
+        QVERIFY(NEED("runpodAccountKey")->isEnabled()); // a new one does not: it is checked against the pod first
+        QTRY_VERIFY(NEED("runpodGroupBadge")->property("text").toString().startsWith("1 pod running · $")); // the heading sums what runs
         QVERIFY(NEED(QStringLiteral("providerTrash-%1").arg(row))->property("dimmed").toBool()); // the trash waits for the pod
         QVERIFY(NEED(QStringLiteral("providerTrash-%1").arg(row))->property("tip").toString().contains("Stop the pod"));
         QVERIFY(NEED("runpodGpusChange")->property("dimmed").toBool()); // and the GPUs
@@ -1281,11 +1285,11 @@ private slots:
         QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
         // Typing a new key in the field: RunPod is asked for the pod with it. A key it does not know the pod for is refused (the panel says why,
         // the old key stays); one it does is saved.
-        type(app, NEED(QStringLiteral("providerKey-%1").arg(row)), "rpa_OTHERACCOUNT");
+        type(app, NEED("runpodAccountKey"), "rpa_OTHERACCOUNT");
         QTRY_VERIFY(app.settings.runpod()->keyChecking() || !runpod.requestsTo("GET", "/v2/pods/pod123").isEmpty());
         QTRY_VERIFY(NEED("settingsError")->property("text").toString().contains("can't see the running pod"));
         QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123"));
-        type(app, NEED(QStringLiteral("providerKey-%1").arg(row)), "rpa_NEWKEY456");
+        type(app, NEED("runpodAccountKey"), "rpa_NEWKEY456");
         QTRY_COMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NEWKEY456"));
         QTRY_VERIFY(!find(sw(app), "settingsError") || !find(sw(app), "settingsError")->isVisible());
         // Stop, on the line, ends this entry's pod and nothing else: the entry and the key stay, and the button is Start again.
@@ -1355,6 +1359,7 @@ private slots:
         QTRY_VERIFY(!chip(a)->property("dimmed").toBool());
         QCOMPARE(chip(a)->property("glyph").toString(), QString("square"));
         QVERIFY(trash(a)->property("dimmed").toBool()); // a held pod: the trash waits for Stop
+        QTRY_VERIFY(NEED("runpodGroupBadge")->property("text").toString().startsWith("2 pods running · $0.58/h · $")); // the heading sums both
         click(app, chip(a));
         QTRY_VERIFY(!runpod.requestsTo("POST", "/v2/pods/podaaa111/action").isEmpty());
         QVERIFY(runpod.requestsTo("POST", "/v2/pods/podbbb222/action").isEmpty()); // the other entry's pod is left alone
@@ -1368,6 +1373,14 @@ private slots:
         QTRY_VERIFY(find(sw(app), "runpodConfirm"));
         QCOMPARE(app.settings.runpod()->questionFor(), name(b));
         app.settings.runpod()->cancelStart();
+        // The trash of one: the key stays, for the other entry, which the question names.
+        QTRY_VERIFY(!trash(a)->property("dimmed").toBool());
+        click(app, trash(a));
+        QTRY_VERIFY(NEED("providerRemoveText")->isVisible());
+        QVERIFY2(NEED("providerRemoveText")->property("text").toString().contains(QStringLiteral("The RunPod key stays: %1 uses it.").arg(name(b))),
+                 qPrintable(NEED("providerRemoveText")->property("text").toString()));
+        click(app, NEED("providerRemoveKeep"));
+        QTRY_VERIFY(!find(sw(app), "providerRemoveText"));
         // Before any pod id: a start that is only recorded (the create call is out). Start/Stop and the trash wait.
         write({record(name(a), "creating", QString(), "nonce1")});
         QTRY_VERIFY(trash(a)->property("dimmed").toBool());

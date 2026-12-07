@@ -14,6 +14,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 #include "engine/provider_machine.h"
@@ -31,6 +32,7 @@ struct LifecycleFacts {
     bool podRecorded = false;     // RunPod: a pod, or a start that may have made one, is recorded
     bool podUp = false;           // RunPod: the pod is starting or ready
     bool keyMissing = false;      // it needs a key (an off-machine service, a helper by address) and has none: Start waits for it
+    QStringList otherPods;        // RunPod: the other RunPod entries, in list order (they share the account and its key)
 };
 
 // {kind, startLabel, stopLabel, state ("running" or "stopped"), stateWord, startLocked, trashLocked (each the reason, or empty),

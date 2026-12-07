@@ -141,6 +141,12 @@ private:
     QString m_path;
 };
 
+// Which RunPod account an entry's pods bill to: its `account` setting; empty is the default account (the only one for now).
+QString runPodAccountOf(const ProviderInstance &instance);
+// The API key every RunPod call for `instance` uses. The one place a key is chosen: there is one account and one key for now, so every
+// entry gets the same key; with several accounts it gives the entry's account's.
+QString runPodKeyFor(const ProviderInstance &instance, const QString &secretsPath = RunPodSecrets::defaultPath());
+
 // The GPUs a start would try, in order, each with the catalog's price per hour; what the person is asked about and says yes to.
 struct RunPodQuote {
     QList<RunPodGpu> gpus;
@@ -171,6 +177,7 @@ struct RunPodState {
     QString volumeId;
     QString endReason;       // "idle", "budget", "stopped", "terminated", "lost"
     double lastCostUsd = 0;  // what the last session cost
+    QString account;         // the account the pod was made with, recorded at the start (empty: the default account; a file from before has none)
     QJsonObject describe;    // the helper's last describe answer: what a stopped pod is placed by
     // How a pod is reached (not secret; the key pair is in runPodKeysRoot()/<podId>/). Empty `transport`: a pod an older Fugue started
     // from the helper image, which this Fugue can only end ("legacy").
@@ -329,8 +336,8 @@ public:
     // A job started or is going: the idle time counts from now (at most one write in 5 s).
     void touch();
 
-    // {instance, state, pod_id, gpu, gpu_id, price_per_hour, elapsed_s, cost_usd, budget_usd, idle_minutes, idle_in_s, address, volume_id,
-    // image, end_reason, last_cost_usd}. Read from the state file at the clock's now.
+    // {instance, state, pod_id, gpu, gpu_id, price_per_hour, elapsed_s, cost_usd, budget_usd, idle_minutes, idle_in_s (a ready pod whose idle
+    // stop counts down only), address, volume_id, image, end_reason, last_cost_usd}. Read from the state file at the clock's now.
     QJsonObject status() const;
     // The words before a start: the GPU, its price, "billed per second", and that RunPod needs an hour of credit.
     QString costNotice(double pricePerHour) const;
@@ -339,6 +346,9 @@ public:
     static QString apiBase();
 
     const ProviderInstance &instance() const { return m_instance; }
+    // The key this manager's RunPod calls carry: runPodKeyFor its instance, with the account the state records while a pod is recorded
+    // (the pod is ended with the key of the account that made it), else the entry's `account` setting.
+    QString apiKey() const;
     // The settings changed (providers.json was saved): the next start uses them. A pod that is up keeps what it started with.
     void setInstance(const ProviderInstance &instance);
     bool busy() const { return m_busy; }

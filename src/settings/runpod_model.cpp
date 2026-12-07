@@ -1,6 +1,7 @@
 #include "settings/runpod_model.h"
 
 #include <QCoreApplication>
+#include <QPointer>
 
 #include <algorithm>
 
@@ -8,7 +9,17 @@ namespace fugue {
 
 namespace {
 QString duration(qint64 seconds) {
-    return seconds >= 3600 ? QStringLiteral("%1 h %2 min").arg(seconds / 3600).arg(seconds % 3600 / 60) : QStringLiteral("%1 min").arg(seconds / 60);
+    return seconds >= 3600 ? QStringLiteral("%1 h %2 min").arg(seconds / 3600).arg(seconds % 3600 / 60, 2, 10, QLatin1Char('0')) : QStringLiteral("%1 min").arg(seconds / 60);
+}
+
+const RunPodGpu *gpuIn(const QList<RunPodGpu> &catalog, const QString &id) {
+    const auto found = std::find_if(catalog.cbegin(), catalog.cend(), [&](const RunPodGpu &gpu) { return gpu.id == id; });
+    return found == catalog.cend() ? nullptr : &*found;
+}
+
+bool podIsUp(const QJsonObject &status) {
+    const QString state = status.value("state").toString();
+    return state == QLatin1String("ready") || state == QLatin1String("starting");
 }
 } // namespace
 
@@ -106,7 +117,7 @@ QVariantMap RunPodModel::status(const QString &name) const {
                         moneyText(s.value("price_per_hour").toDouble()), duration(qint64(s.value("elapsed_s").toDouble())), moneyText(s.value("cost_usd").toDouble()));
         if (s.value("budget_usd").toDouble() > 0)
             line += tr(" of %1").arg(moneyText(s.value("budget_usd").toDouble()));
-        if (state == QLatin1String("ready"))
+        if (s.contains(QLatin1String("idle_in_s")))
             line += tr(" · stops after %1 idle").arg(duration(qint64(s.value("idle_in_s").toDouble())));
         if (!s.value("helper_warning").toString().isEmpty())
             line += tr(" · warning: the pod may not end itself (%1)").arg(s.value("helper_warning").toString());
@@ -119,8 +130,99 @@ QVariantMap RunPodModel::status(const QString &name) const {
         line = tr("No pod running.");
     }
     return QVariantMap{{"state", state}, {"busy", pod->busy()}, {"up", up}, {"line", line}, {"cost", s.value("cost_usd").toDouble()},
+                       {"statusText", state == QLatin1String("ready") ? tr("Running · %1").arg(moneyText(s.value("cost_usd").toDouble()))
+                                      : state == QLatin1String("starting") ? tr("Starting…") : QString()},
                        {"budget", s.value("budget_usd").toDouble()}, {"ended", !up && !s.value("end_reason").toString().isEmpty()},
                        {"problem", s.value("state_problem").toString()}, {"cleanup", s.value("pending_cleanup").toBool() || state == QLatin1String("creating")}};
+}
+
+QString RunPodModel::podLine(const QString &name) const {
+    for (const ProviderInstance &instance : m_instances())
+        if (instance.name == name && instance.type == QLatin1String("runpod"))
+            return podLine(instance);
+    return {};
+}
+
+QString RunPodModel::podLine(const ProviderInstance &instance) const {
+    const RunPodSettings settings = RunPodSettings::fromInstance(instance);
+    // The catalog's prices hold for the cloud it was asked for.
+    const bool catalogFits = !m_catalog.isEmpty() && m_gpusAsked.section(QLatin1Char('\n'), 1) == settings.cloud;
+    QStringList parts;
+    RunPod *pod = manager(instance.name);
+    const QJsonObject s = pod ? pod->status() : QJsonObject();
+    if (podIsUp(s)) {
+        const RunPodGpu *gpu = gpuIn(m_catalog, s.value("gpu_id").toString());
+        const QString name = s.value("gpu").toString();
+        if (!name.isEmpty()) // a pod still starting may not know its GPU yet
+            parts << (gpu && gpu->memoryGb > 0 ? tr("%1 %2 GB").arg(name).arg(gpu->memoryGb) : name);
+        if (!settings.dataCenter.isEmpty()) // Any: where RunPod placed the pod is not recorded
+            parts << settings.dataCenter;
+        const double rate = s.value("price_per_hour").toDouble();
+        if (rate > 0)
+            parts << tr("%1/h").arg(moneyText(rate));
+        parts << tr("up %1").arg(duration(qint64(s.value("elapsed_s").toDouble())));
+        const double budget = s.value("budget_usd").toDouble(), cost = s.value("cost_usd").toDouble();
+        if (budget > 0) {
+            const double left = std::max(0.0, budget - cost);
+            parts << (rate > 0 ? tr("%1 of %2 left (about %3)").arg(moneyText(left), moneyText(budget), duration(qint64(left / rate * 3600)))
+                               : tr("%1 of %2 left").arg(moneyText(left), moneyText(budget)));
+        }
+        if (s.contains(QLatin1String("idle_in_s")))
+            parts << tr("idle stop in %1").arg(duration(qint64(s.value("idle_in_s").toDouble())));
+        return parts.join(QStringLiteral(" · "));
+    }
+    const RunPodGpu *first = settings.gpus.isEmpty() ? nullptr : gpuIn(m_catalog, settings.gpus.first());
+    if (settings.gpus.isEmpty())
+        parts << tr("no GPU chosen");
+    else
+        parts << (first && first->memoryGb > 0 ? tr("%1 %2 GB").arg(first->name).arg(first->memoryGb) : first ? first->name : settings.gpus.first())
+                     + (settings.gpus.size() > 1 ? QStringLiteral(" +%1").arg(settings.gpus.size() - 1) : QString());
+    parts << (settings.dataCenter.isEmpty() ? tr("any data center") : settings.dataCenter);
+    parts << (settings.cloud.compare(QLatin1String("COMMUNITY"), Qt::CaseInsensitive) == 0 ? tr("Community") : tr("Secure"));
+    if (first && catalogFits && first->pricePerHour > 0)
+        parts << tr("about %1/h").arg(moneyText(first->pricePerHour));
+    parts << (settings.volumeId.isEmpty() ? tr("no volume") : tr("volume %1").arg(settings.volumeId));
+    parts << (settings.budgetUsd > 0 ? tr("%1 a session at most").arg(moneyText(settings.budgetUsd)) : tr("no budget limit"));
+    return parts.join(QStringLiteral(" · "));
+}
+
+QVariantMap RunPodModel::group() const {
+    int running = 0;
+    double rate = 0, cost = 0;
+    bool held = false;
+    QVariantList volumes;
+    QMap<QString, int> volumeAt; // volume id -> its place in `volumes`
+    for (const ProviderInstance &instance : m_instances()) {
+        if (instance.type != QLatin1String("runpod"))
+            continue;
+        if (RunPod *pod = manager(instance.name)) {
+            const QJsonObject s = pod->status();
+            if (podIsUp(s)) {
+                ++running;
+                rate += s.value("price_per_hour").toDouble();
+                cost += s.value("cost_usd").toDouble();
+            }
+            held = held || pod->busy();
+        }
+        held = held || loadRunPodState(instance.name, m_options.statePath).recorded();
+        const RunPodSettings settings = RunPodSettings::fromInstance(instance);
+        if (settings.volumeId.isEmpty())
+            continue;
+        if (const auto at = volumeAt.constFind(settings.volumeId); at != volumeAt.cend()) { // two entries on one volume
+            QVariantMap volume = volumes.at(*at).toMap();
+            volume["usedBy"] = volume.value("usedBy").toStringList() << instance.name;
+            volumes[*at] = volume;
+            continue;
+        }
+        volumeAt.insert(settings.volumeId, int(volumes.size()));
+        volumes.append(QVariantMap{{"id", settings.volumeId}, {"dataCenter", settings.dataCenter}, {"usedBy", QStringList{instance.name}}});
+    }
+    QString badge;
+    if (running == 1)
+        badge = tr("1 pod running · %1 so far").arg(moneyText(cost));
+    else if (running > 1)
+        badge = tr("%1 pods running · %2/h · %3 so far").arg(running).arg(moneyText(rate), moneyText(cost));
+    return QVariantMap{{"running", running}, {"badge", badge}, {"held", held}, {"volumes", volumes}};
 }
 
 void RunPodModel::prepareStart(const QString &name) {
@@ -132,12 +234,43 @@ void RunPodModel::prepareStart(const QString &name) {
     emit questionChanged();
     m_questionFor = name;
     m_questionSettings = pod->instance().settings;
-    pod->quote([this](const Result<RunPodQuote> &quote) {
+    pod->quote([this, name](const Result<RunPodQuote> &quote) {
         m_quote = quote ? std::optional<RunPodQuote>(quote.value()) : std::nullopt;
         m_questionState = quote ? QStringLiteral("ready") : QStringLiteral("failed");
         m_question = quote ? quote->text : quote.errors().first().message;
+        if (const QString others = othersRunning(name); quote && !others.isEmpty())
+            m_question += QStringLiteral("\n\n") + others;
         emit questionChanged();
     });
+}
+
+QString RunPodModel::othersRunning(const QString &name) const {
+    QStringList running;
+    double rate = 0;
+    QString first; // the first in list order of this entry and the ones that run: Automatic tries it first
+    for (const ProviderInstance &instance : m_instances()) {
+        if (instance.type != QLatin1String("runpod"))
+            continue;
+        if (instance.name == name) {
+            if (first.isEmpty())
+                first = name;
+            continue;
+        }
+        RunPod *pod = manager(instance.name);
+        if (!pod || !podIsUp(pod->status()))
+            continue;
+        running << instance.name;
+        rate += pod->status().value("price_per_hour").toDouble();
+        if (first.isEmpty())
+            first = instance.name;
+    }
+    if (running.isEmpty())
+        return {};
+    const QString who = running.size() == 1 ? tr("%1 is running too (%2/h): both bill.").arg(running.first(), moneyText(rate))
+                                            : tr("%1 are running too (%2/h together): all of them bill.").arg(running.join(QStringLiteral(", ")), moneyText(rate));
+    const QString where = first == name ? tr("Automatic sends image work to %1 first (it is higher in the list); the others get the workflows set to them.").arg(name)
+                                        : tr("Automatic sends image work to %1 first (it is higher in the list); this pod gets the workflows set to %2.").arg(first, name);
+    return who + QLatin1Char(' ') + where;
 }
 
 void RunPodModel::cancelStart() {
@@ -153,7 +286,7 @@ void RunPodModel::loadGpus(const QString &name) {
     if (!pod)
         return;
     m_gpusState = QStringLiteral("loading");
-    m_gpusAsked = RunPodSecrets().apiKey() + QLatin1Char('\n') + RunPodSettings::fromInstance(pod->instance()).cloud;
+    m_gpusAsked = pod->apiKey() + QLatin1Char('\n') + RunPodSettings::fromInstance(pod->instance()).cloud;
     emit gpusChanged();
     pod->gpus([this, name](const Result<QList<RunPodGpu>> &list) {
         if (!list && m_pickerFor.isEmpty()) { // the picker open keeps what it has; the row shows the failure
@@ -189,7 +322,9 @@ void RunPodModel::loadGpus(const QString &name) {
 }
 
 QString RunPodModel::defaultGpu() const {
-    const QString key = RunPodSecrets().apiKey();
+    ProviderInstance fresh; // a new entry: the default account's key
+    fresh.type = QStringLiteral("runpod");
+    const QString key = runPodKeyFor(fresh, m_options.secretsPath);
     if (key.isEmpty() || !m_gpusState.isEmpty() || m_gpusAsked != key + QLatin1Char('\n') + RunPodSettings().cloud)
         return {};
     return defaultRunPodGpu(m_catalog);
@@ -197,7 +332,7 @@ QString RunPodModel::defaultGpu() const {
 
 void RunPodModel::ensureGpus(const QString &name) {
     RunPod *pod = manager(name);
-    const QString key = RunPodSecrets().apiKey();
+    const QString key = pod ? pod->apiKey() : QString();
     if (!pod || key.isEmpty() || m_gpusState == QLatin1String("loading"))
         return;
     if (m_dcAsked != key && m_dcState != QLatin1String("loading"))
@@ -212,7 +347,7 @@ void RunPodModel::loadDataCenters(const QString &name) {
     if (!pod)
         return;
     m_dcState = QStringLiteral("loading");
-    m_dcAsked = RunPodSecrets().apiKey();
+    m_dcAsked = pod->apiKey();
     emit dataCentersChanged();
     pod->dataCenters([this](const Result<QList<RunPodDataCenter>> &list) {
         if (!list) {
@@ -249,7 +384,7 @@ QString RunPodModel::pickerProblem() const {
 }
 
 void RunPodModel::refreshPicker(const QString &name) {
-    if (!manager(name) || RunPodSecrets().apiKey().isEmpty())
+    if (RunPod *pod = manager(name); !pod || pod->apiKey().isEmpty())
         return;
     if (m_gpusState != QLatin1String("loading"))
         loadGpus(name);
@@ -557,7 +692,8 @@ QString RunPodModel::logState() const {
 QString RunPodModel::logProblem() const { return m_log ? m_log->problem() : QString(); }
 
 void RunPodModel::openLog(const QString &name) {
-    if (!manager(name))
+    RunPod *pod = manager(name);
+    if (!pod)
         return;
     closeLog();
     m_logName = name;
@@ -567,6 +703,9 @@ void RunPodModel::openLog(const QString &name) {
     RunPodLog::Options options;
     options.apiBase = RunPod::apiBase();
     options.secretsPath = m_options.secretsPath;
+    options.apiKey = [owner = QPointer<RunPod>(pod), instance = pod->instance(), path = m_options.secretsPath] {
+        return owner ? owner->apiKey() : runPodKeyFor(instance, path); // the key of the account the pod was made with
+    };
     options.timeScale = m_logScale;
     m_log = std::make_unique<RunPodLog>(options, m_logFactory);
     connect(m_log.get(), &RunPodLog::line, this, [this](const RunPodLogLine &line) { m_logLines.add(line.time, line.source, line.text); });
