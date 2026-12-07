@@ -3854,5 +3854,7 @@
   "Previous frame (Left; Shift: ten)": "Previous frame (Left; Shift: ten)",
   "Next frame (Right; Shift: ten)": "Next frame (Right; Shift: ten)",
   "Frame %1 of %2 (%3 s)": "Frame %1 of %2 (%3 s)",
-  "No frames to pick": "No frames to pick"
+  "No frames to pick": "No frames to pick",
+  "Position comes from a link": "Position comes from a link",
+  "Frame %1 of %2: Position is set on the group": "Frame %1 of %2: Position is set on the group"
 }

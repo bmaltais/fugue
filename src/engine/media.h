@@ -78,6 +78,9 @@ public:
     // file, so a folder or file swapped for a link after the folder was opened cannot make this
     // report another file. The handle's path is `dir.path()/leaf`, as downstream nodes read by path.
     static Result<MediaHandle> probeIn(MediaType type, const FolderFd &dir, const QString &leaf, FileHashes &hashes);
+    // A video or sound file's metadata as probe() reads it, with no content hash (the file is not read through): to show a file
+    // before a run (Load Video's face), never a value a node takes.
+    static Result<MediaHandle> describe(MediaType type, const QString &path);
 
     // The size an image file is seen at (an EXIF turn applied), from its header alone: nothing is decoded and the file is not
     // hashed. None when it is not an image libvips reads. For the canvas check's predicted sizes (#601).
@@ -149,6 +152,8 @@ private:
     // open file's /proc link), and the hash is made from what is read, not remembered by path.
     static Result<MediaHandle> probeImage(const QString &path, FileHashes &hashes, const QString &shown = {}, const QString &shownHash = {});
     static Result<MediaHandle> probeWithFfprobe(MediaType type, const QString &path, FileHashes &hashes, const QString &shown = {}, const QString &shownHash = {});
+    // probeWithFfprobe's metadata, named `named`, without the hash.
+    static Result<MediaHandle> readWithFfprobe(MediaType type, const QString &path, const QString &named);
     Result<MediaHandle> savedImage(const QString &dir, const QString &name, FileHashes &hashes) const;
     Result<MediaHandle> withEditsApplied(const QString &dir, const QString &name, FileHashes &hashes) const;
 

@@ -21,12 +21,18 @@ namespace {
 class VideoFrameKernel : public NodeKernel {
 public:
     Result<Values> run(const NodeContext &context) override {
-        // Picking by hand (9.10): the run ends here until the person has picked a frame of this video (Use this frame).
+        // Picking by hand (9.10): the run ends here until the person has picked a frame of this video (Use this frame). The node
+        // holds one answer, a video's hash and one position, so it picks from one video: a list would wait at every item but one.
         const QString mode = context.input("mode").text();
         const bool keeps = mode == QLatin1String("Keep last pick");
-        if (keeps || mode == QLatin1String("Pick by hand"))
-            if (const auto waits = approval(context, context.input("video"), keeps, QStringLiteral("pick a frame of its video")))
+        if (keeps || mode == QLatin1String("Pick by hand")) {
+            if (context.item.count > 1)
+                return makeInputError(QStringLiteral("input_invalid"), QStringLiteral("video"),
+                                      QStringLiteral("%1 picks one frame of one video, and this node gets a list of %2.").arg(mode).arg(context.item.count),
+                                      QStringLiteral("Set Mode to Use position, or give it one video."));
+            if (const auto waits = approval(context, context.input("video"), keeps, QStringLiteral("pick a frame of its video"), QStringLiteral("Use this frame")))
                 return Result<Values>(*waits);
+        }
         const MediaHandle input = context.input("video").media();
         const Result<MediaHandle> source = input.plainFile(context.workDir, QStringLiteral("source"), *context.hashes);
         if (!source)
@@ -45,7 +51,7 @@ public:
         const QString out = QDir(context.workDir).filePath(QStringLiteral("frame.png"));
         QStringList args{"-nostdin", "-hide_banner", "-loglevel", "error", "-y"};
         if (frame > 0)
-            args << "-ss" << QString::number((double(frame) - 0.5) / fps, 'f', 6);
+            args << "-ss" << QString::number(framepick::time(double(frame) - 0.5, fps), 'f', 6);
         args << "-i" << source->path() << "-map" << "0:v:0" << "-frames:v" << "1" << "-f" << "image2" << "-c:v" << "png" << out;
         const Result<QByteArray> done = ffmpeg::runWatched(args, QStringLiteral("node_failed"), {}, context.cancelled);
         if (!done)

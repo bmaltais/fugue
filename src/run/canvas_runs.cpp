@@ -993,7 +993,8 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     else if (info.views)
         text(info.splats ? tr("No 3D object yet") : tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
     // Video Frame: the video at its input, for the face that picks the frame; its slot is there before a run too, shaped as the video.
-    if (info.picture && info.picksFrame) {
+    // A waiting one shows its face whatever the picture mode, as a waiting node shows what it holds (9.10).
+    if (info.picksFrame && (info.picture || view.state == QLatin1String("waiting"))) {
         const QVariantMap video = videoOf(tab, info.videoFrom);
         if (!video.isEmpty()) {
             state.insert("frameVideo", video);
@@ -2161,6 +2162,9 @@ QSet<QString> CanvasRuns::noPictures() const {
             followed.insert(it->cropFrom); // the picture a shown Crop or Paint Mask draws over
         else if (it->views && !it->overlayFrom.isEmpty())
             followed.insert(it->overlayFrom); // the photo a shown 3D view lays over its viewport
+        // The video a Video Frame steps through, also when its own picture is hidden: waiting, it shows its face anyway (9.10).
+        if (it->picksFrame && !it->videoFrom.isEmpty())
+            followed.insert(it->videoFrom);
     }
     return hidden - followed;
 }

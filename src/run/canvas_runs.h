@@ -506,7 +506,7 @@ private:
         bool followsInput() const { return crops || !paintsOver.isEmpty(); }
     };
     static QString inputFileOf(const NodeInfo &info);
-    // The nodes of the shown level whose pictures are not made: hidden ones that no shown Crop or Paint Mask follows (#263).
+    // The nodes of the shown level whose pictures are not made: hidden ones that no shown Crop or Paint Mask, and no Video Frame, follows (#263).
     QSet<QString> noPictures() const;
     QHash<QString, NodeInfo> m_nodeInfo; // of the shown workflow
     QSet<QString> m_rowsMade;            // its nodes whose cards made their rows

@@ -123,18 +123,23 @@ class TestVideoFrame : public QObject {
         return probed.value();
     }
 
-    // The channel (0 red, 1 green, 2 blue) the frame taken at `position` is brightest in.
-    int brightestChannel(const MediaHandle &video, double position) {
+    // The kernel's call on `video` at `position` in `mode`.
+    Result<Values> take(const MediaHandle &video, double position, const QString &mode = QStringLiteral("Use position")) {
         NodeContext c;
         c.node = QStringLiteral("t");
         c.type = m_registry.nodeType("fugue/video-frame");
-        c.inputs = {{"video", Value(video)}, {"position", position}};
+        c.inputs = {{"video", Value(video)}, {"position", position}, {"mode", Value(mode)}};
         c.workDir = m_dir.filePath(QStringLiteral("work-%1-%2").arg(video.format()).arg(position));
         QDir().mkpath(c.workDir);
         c.cancelled = [] { return false; };
         c.hashes = &m_hashes;
         c.registry = &m_registry;
-        const Result<Values> r = m_kernels.node("fugue/video-frame")->run(c);
+        return m_kernels.node("fugue/video-frame")->run(c);
+    }
+
+    // The channel (0 red, 1 green, 2 blue) the frame taken at `position` is brightest in.
+    int brightestChannel(const MediaHandle &video, double position) {
+        const Result<Values> r = take(video, position);
         if (!r.ok())
             qFatal("video-frame failed: %s", qPrintable(r.errors().value(0).message));
         return brightest(r.value().value("image").media().image().value());
@@ -204,6 +209,35 @@ private slots:
         const Ran stale = world.run(compiled(world, useThisFrame(1, held.first(), 0)));
         QCOMPARE(stale.outcome.waiting, QStringList{QStringLiteral("frame")});
         QCOMPARE(world.calls.count("eye"), 1);
+    }
+
+    // Picking by hand holds one answer (a video's hash, one position), so a list of videos, which runs the node once a video, is
+    // refused at once instead of waiting at every video but the approved one. Waiting, the hint names the node's own button.
+    void pickByHandTakesOneVideoAndNamesItsButton() {
+        const MediaHandle first = clip(QStringLiteral("mp4")), second = clip(QStringLiteral("mp4"), true);
+        World world;
+        addTypes(world, first, second);
+        world.type("fugue/clips", "'inputs': [], 'outputs': [{'name': 'videos', 'type': 'video', 'list': true}]",
+                   [first, second](const NodeContext &) -> Result<Values> { return Values{{"videos", Value::list({Value(first), Value(second)})}}; });
+        const Result<Document> document = Document::fromJson(QJsonObject{
+            {"fugue", 1},
+            {"graph", QJsonObject{{"nodes", json("{'clips': {'type': 'fugue/clips', 'version': '1.0.0'},"
+                                                 " 'frame': {'type': 'fugue/video-frame', 'version': '1.0.0', 'inputs': {'video': {'from': 'clips.videos'}, 'mode': 'Pick by hand'}},"
+                                                 " 'eye': {'type': 'fugue/eye', 'version': '1.0.0', 'inputs': {'image': {'from': 'frame.image'}}},"
+                                                 " 'out': {'type': 'fugue/save', 'version': '1.0.0', 'inputs': {'value': {'from': 'eye.text'}}}}")}}}});
+        QVERIFY(document.ok());
+        const Compilation compilation = compile(*document, world.registry, {});
+        QVERIFY(compilation.ok());
+        const Ran ran = world.run(*compilation);
+        QVERIFY2(ran.outcome.status == RunStatus::Failed, qPrintable(traceOf(ran.events, {"frame"}).join('\n')));
+        QVERIFY(ran.outcome.waiting.isEmpty());
+        QCOMPARE(ran.outcome.errors.first().code, QStringLiteral("input_invalid"));
+        QCOMPARE(ran.outcome.errors.first().input, QStringLiteral("video"));
+
+        const Result<Values> waits = take(first, 0, QStringLiteral("Pick by hand"));
+        QVERIFY(!waits.ok());
+        QCOMPARE(waits.errors().first().code, QStringLiteral("waiting_for_you"));
+        QCOMPARE(waits.errors().first().hint, QStringLiteral("Press Use this frame on the node."));
     }
 
     // No person on the command line: Pick by hand fails with needs_person, --continue-pauses takes the frame at Position, and the

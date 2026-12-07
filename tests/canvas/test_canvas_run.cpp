@@ -2186,6 +2186,15 @@ private slots:
         // Picking the frame it already has writes nothing.
         QVERIFY(QMetaObject::invokeMethod(face, "pick", Q_ARG(QVariant, 1)));
         QCOMPARE(r.app.model.undoStack()->count(), 1);
+        // A stop the face did not ask for picks nothing: playing, the node panned out of view (its file let go) keeps the frame picked.
+        QVERIFY(QMetaObject::invokeMethod(face, "toggle"));
+        QTRY_VERIFY(face->property("playing").toBool());
+        QVERIFY(face->setProperty("inView", false));
+        QTRY_VERIFY(!face->property("playing").toBool());
+        QCOMPARE(r.app.model.undoStack()->count(), 1);
+        QCOMPARE(r.app.model.widgets()->value("vf", "position").toDouble(), 1.0 / 3.0);
+        QCOMPARE(face->property("shown").toInt(), 1);
+        QVERIFY(face->setProperty("inView", true));
         QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
         r.app.model.select({"vf"});
         QVERIFY(!r.runs->runToSelected().isEmpty());
@@ -2195,6 +2204,36 @@ private slots:
         const QImage taken(QUrl(r.role("vf", NodeList::Thumbnail).toString()).toLocalFile());
         const QColor middle = taken.pixelColor(taken.width() / 2, taken.height() / 2);
         QVERIFY2(middle.green() > 200 && middle.red() < 60 && middle.blue() < 60, qPrintable(middle.name()));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A Video Frame whose `position` is linked is not its face's to write: a step writes nothing and leaves the frame shown as it was,
+    // the buttons are off and the readout says where the position comes from.
+    void aVideoFrameFaceWithALinkedPositionStepsNothing() {
+        const QString clip = pictures.filePath("linked.mp4");
+        QProcess ffmpeg;
+        ffmpeg.start(QStringLiteral("ffmpeg"), {"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=32x32:r=24:d=0.25",
+                                                "-c:v", "libx264", "-pix_fmt", "yuv420p", clip});
+        QVERIFY(ffmpeg.waitForFinished(30000) && ffmpeg.exitCode() == 0);
+        const QByteArray graph = QStringLiteral(R"({"fugue": 1,
+  "graph": {"nodes": {"load": {"type": "fugue/load-video", "version": "1.0.0", "inputs": {"file": "%1"}},
+                      "at": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 0}},
+                      "vf": {"type": "fugue/video-frame", "version": "1.0.0", "inputs": {"video": {"from": "load.video"}, "position": {"from": "at.value"}}}}},
+  "layout": {"nodes": {"load": {"pos": [0, 0]}, "at": {"pos": [0, 400]}, "vf": {"pos": [400, 0]}}, "view": {"center": [500, 300], "zoom": 1}}})").arg(clip).toUtf8();
+        RunApp r(graph);
+        QVERIFY(r.app.open());
+        QQuickItem *face = nullptr;
+        QTRY_VERIFY((face = item(r.app.window->contentItem(), "frameViewer")) && face->property("count").toInt() == 6);
+        QVERIFY(!face->property("editable").toBool());
+        const int shown = face->property("shown").toInt();
+        QVERIFY(QMetaObject::invokeMethod(face, "step", Q_ARG(QVariant, -1)));
+        QVERIFY(QMetaObject::invokeMethod(face, "pick", Q_ARG(QVariant, 0)));
+        QCOMPARE(face->property("shown").toInt(), shown);
+        QCOMPARE(r.app.model.undoStack()->count(), 0);
+        QCOMPARE(r.app.model.document().graph.nodes.value("vf").inputs.value("position").kind(), fugue::InputValue::Kind::Link);
+        QVERIFY(!item(face, "framePrevious")->isEnabled());
+        QVERIFY(!item(face, "frameSlider")->isEnabled());
+        QCOMPARE(item(face, "frameReadout")->property("text").toString(), QStringLiteral("Position comes from a link"));
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 

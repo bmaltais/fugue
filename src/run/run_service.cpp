@@ -1306,7 +1306,7 @@ public:
     }
 
     // A thumbnail of an input file (Load Image before it runs): what the run could read only. A video (Load Video's) is probed
-    // as the node's run probes it, and answered as a video result's label is (mediaLabel).
+    // as the node's run probes it, without hashing the whole file (the label has no hash), and answered as a video result's label is (mediaLabel).
     void previewFile(const QString &token, const QString &path, bool video) {
         if (m_quitting)
             return;
@@ -1330,7 +1330,7 @@ public:
         if (info.isFile() && info.isReadable() && !video)
             t = thumbnailOf(QJsonObject{{"path", info.absoluteFilePath()}}, m_thumbnails);
         else if (info.isFile() && info.isReadable())
-            if (const Result<MediaHandle> probed = MediaHandle::probe(MediaType::Video, info.absoluteFilePath(), m_process->hashes))
+            if (const Result<MediaHandle> probed = MediaHandle::describe(MediaType::Video, info.absoluteFilePath()))
                 t = mediaLabel(probed->toJson());
         emit filePreviewed(token, path, t.isEmpty() ? QJsonObject{{"missing", true}} : t);
     }

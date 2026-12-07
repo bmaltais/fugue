@@ -36,8 +36,8 @@ Ask askOf(const NodeContext &context) {
     return Ask::Wait;
 }
 
-// The node has no answer: it waits for a person, or (the command line) fails.
-Error noAnswer(const NodeContext &context, Ask ask, const QString &what, const QJsonArray &held) {
+// The node has no answer: it waits for a person (the hint names its `button`), or (the command line) fails.
+Error noAnswer(const NodeContext &context, Ask ask, const QString &what, const QString &button, const QJsonArray &held) {
     Error error;
     if (ask == Ask::Fail) {
         error = makeError(QStringLiteral("needs_person"),
@@ -46,7 +46,7 @@ Error noAnswer(const NodeContext &context, Ask ask, const QString &what, const Q
                           QStringLiteral("Run it in the window, or add --continue-pauses to pass everything on."));
     } else {
         error = makeError(QStringLiteral("waiting_for_you"), QStringLiteral("The run is waiting for you at this node."),
-                          QStringLiteral("Press Continue on the node."));
+                          QStringLiteral("Press %1 on the node.").arg(button));
     }
     error.valid = held;
     return error;
@@ -57,7 +57,7 @@ public:
     Result<Values> run(const NodeContext &context) override {
         const Value value = context.input("value");
         const bool keeps = context.input("mode").text() == QLatin1String("Keep last approval");
-        if (const auto waits = approval(context, value, keeps, QStringLiteral("look at its value and press Continue")))
+        if (const auto waits = approval(context, value, keeps, QStringLiteral("look at its value and press Continue"), QStringLiteral("Continue")))
             return Result<Values>(*waits);
         return Values{{"value", value}};
     }
@@ -85,20 +85,20 @@ public:
             return Values{{"images", items.size() == 1 ? items.first() : Value::list(items)}};
         if ((ask == Ask::Stored || keeps) && !picked.isEmpty())
             return Values{{"images", picked.size() == 1 ? picked.first() : Value::list(picked)}};
-        return Result<Values>(noAnswer(context, ask, QStringLiteral("look at its pictures and press Continue"), hashes));
+        return Result<Values>(noAnswer(context, ask, QStringLiteral("look at its pictures and press Continue"), QStringLiteral("Continue"), hashes));
     }
 };
 
 } // namespace
 
-std::optional<Error> approval(const NodeContext &context, const Value &value, bool keeps, const QString &what) {
+std::optional<Error> approval(const NodeContext &context, const Value &value, bool keeps, const QString &what, const QString &button) {
     const QString hash = hashOf(value);
     const Ask ask = askOf(context);
     const QString approved = context.input("approved").text();
     const bool stored = !approved.isEmpty() && approved == hash;
     if (ask == Ask::All || ((ask == Ask::Stored || keeps) && stored))
         return std::nullopt;
-    return noAnswer(context, ask, what, QJsonArray{hash});
+    return noAnswer(context, ask, what, button, QJsonArray{hash});
 }
 
 void addPauseKernels(Kernels &kernels) {

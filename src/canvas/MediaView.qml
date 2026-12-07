@@ -70,7 +70,8 @@ Item {
         return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
     }
 
-    activeFocusOnTab: hasSource
+    // Without its bar its caller has the keys (Video Frame's face steps by frames; these arrows seek by seconds): Tab passes it by.
+    activeFocusOnTab: hasSource && view.bar
     Accessible.role: Accessible.Grouping
     Accessible.name: label
     Keys.onSpacePressed: event => KitKeys.press(event, () => view.toggle())
@@ -149,7 +150,7 @@ Item {
 
     // The bar sits on the picture, not on the theme: white on black, as the thumbnail's chip.
     Rectangle {
-        id: bar
+        id: barArea
         objectName: "mediaBar"
         visible: view.bar
         anchors.left: parent.left
@@ -275,7 +276,7 @@ Item {
             height: parent.height
             // Only where there is room: a narrow node face keeps the mute button, and the wheel and
             // Up and Down still change the volume.
-            visible: bar.width >= 70 * view.look.unit
+            visible: barArea.width >= 70 * view.look.unit
             Accessible.role: Accessible.Slider
             Accessible.name: qsTr("Volume")
             Accessible.description: qsTr("%1%").arg(Math.round(shown * 100))

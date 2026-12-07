@@ -2,7 +2,7 @@
 
 // Which frame of a video a position picks (Video Frame, fugue/video-frame): the one rule the node's kernel and its face on the
 // canvas both use, so the frame the face shows is the frame a run takes. A position is a fraction of the frames, 0 the first and
-// 1 the last; frames are counted from 0.
+// 1 the last; frames are counted from 0, and frame k lasts from k / fps to (k + 1) / fps.
 
 #include <QtGlobal>
 
@@ -30,6 +30,16 @@ inline double position(qint64 frame, qint64 count) {
     if (count <= 1)
         return 0;
     return double(std::clamp<qint64>(frame, 0, count - 1)) / double(count - 1);
+}
+
+// When `frame` starts, in seconds; a fraction of a frame is a time inside it (frame + 0.5 its middle). 0 with no rate.
+inline double time(double frame, double fps) { return fps > 0 ? frame / fps : 0; }
+
+// The frame of `count` that is showing at `seconds`, the first or the last outside the video.
+inline qint64 frameAt(double seconds, double fps, qint64 count) {
+    if (count <= 0 || fps <= 0 || !std::isfinite(seconds))
+        return 0;
+    return std::clamp<qint64>(qint64(std::floor(seconds * fps)), 0, count - 1);
 }
 
 } // namespace fugue::framepick

@@ -20,8 +20,7 @@ Rectangle {
     property bool curved: false // a square-law scale, finer at the small end
     property bool wheelSteps: true // off on a canvas card, where a plain wheel moves the canvas (#437)
     signal moved(real v)
-    signal released // the pointer let go: a drag ends there
-    readonly property alias pressed: pointer.pressed
+    readonly property alias pressed: pointer.pressed // a drag ends when it turns false (let go, or the press taken away)
     readonly property real fraction: to > from ? Math.max(0, Math.min(1, (value - from) / (to - from))) : 0
     readonly property real position: curved ? Math.sqrt(fraction) : fraction
     function valueAt(x) {
@@ -68,7 +67,6 @@ Rectangle {
         cursorShape: Qt.PointingHandCursor
         onPressed: mouse => { slider.forceActiveFocus(); slider.moved(slider.valueAt(mouse.x)) }
         onPositionChanged: mouse => { if (pressed) slider.moved(slider.valueAt(mouse.x)) }
-        onReleased: slider.released()
         onWheel: wheel => { if (!slider.wheelSteps) { wheel.accepted = false; return } slider.moved(slider.value + (wheel.angleDelta.y > 0 ? 1 : -1) * slider.step * (wheel.modifiers & Qt.ShiftModifier ? 10 : 5)) }
     }
     Keys.onPressed: event => {
