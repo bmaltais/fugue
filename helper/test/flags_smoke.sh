@@ -35,6 +35,8 @@ kill -0 $pid 2>/dev/null && fail "still running after stdin closed"
 # An ONNX CUDA add-on installed after the helper opened ONNX Runtime (describe opens it): a removebg on cuda runs in a child process, which
 # loads the add-on, while the helper stays up; one on the processor runs in the helper. The fake add-on's library is the system's ONNX Runtime
 # (CI's is the CPU build, so the child says it has no CUDA provider). A copy of the binary: the add-on is looked for beside it. No GPU is used.
+# A --run-job whose parent is not the pid it was given (its parent ended before it began) ends at once, without reading a request.
+"$helper" --run-job --parent 1 </dev/null >/dev/null 2>&1 3</dev/null; [ $? = 127 ] || fail "a run-job child of another parent did not end at once"
 ort=$(ldconfig -p 2>/dev/null | sed -n 's/.*libonnxruntime\.so\.1 .*=> //p' | head -1)
 if command -v curl >/dev/null && command -v python3 >/dev/null && [ -n "$ort" ]; then
   mkdir -m 700 "$work/bin" "$work/rs"; mkdir -p "$work/models/birefnet"

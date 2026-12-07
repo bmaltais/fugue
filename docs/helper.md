@@ -194,7 +194,9 @@ CUDA device shows; object3d always) in a child process of its own, `fugue-helper
 add-on installed since start: CUDA ONNX jobs run in a new process each" once and "<op> runs in process <pid>" per job. Nothing restarts and the
 client changes nothing: the job's progress, cancel, outputs, kept blobs and linked jobs are the parent's as before. Each such job pays about 0.6 s
 of process and CUDA start, and segment's embeddings cache is not kept between them; a child that runs out of memory is tried once more after the
-parent frees its loaded models. describe offers object3d once the add-on is there and a device shows. A helper started after the swap loads
+parent frees its loaded models. describe offers object3d once the add-on is there and a device shows, and the plain ONNX ops once the add-on
+is there even when ONNX Runtime did not open in the helper (a child runs them). The client asks describe again at each run, so the next run
+sees them. A helper started after the swap loads
 the add-on itself and runs every job in-process.
 The step is optional: a failure (no space, a bad download, a tarball that is no add-on, a stop) is a note ("The ONNX CUDA add-on was not installed
 (...); ONNX ops run on the processor until it is installed" or "the add-on already there stays in use"), never a failed pairing, and the cancelling

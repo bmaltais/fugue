@@ -319,9 +319,11 @@ driver's `libcuda.so.1`, glibc, libstdc++ and zlib are the host's). `helper-tarb
 (`onnx-cuda-addon`); it is in `packaging/release-assets.txt`.
 
 A helper loads ONNX Runtime once (describe opens it). When the add-on beside it is installed or replaced after that, each ONNX job that may use
-CUDA runs in a child process, `fugue-helper --run-job FILE [--cache DIR]` (the job's one-shot request in its work dir as `run-job.json`, stdin
-`/dev/null`, `{"progress": x}` lines then the reply on stdout, none of the parent's sockets, killed with its parent), which loads the new add-on;
-the serving helper relays its progress, kills it on cancel, and keeps the job's files (`src/run_job.h`, `main.cpp` `runInChild`).
+CUDA (and every ONNX job when ONNX Runtime did not open in the helper at all) runs in a child process, `fugue-helper --run-job --parent PID
+[--cache DIR]` (started by `posix_spawn`; the job's one-shot request on descriptor 3 and its reply on descriptor 4, both memory files, so nothing
+is written to disk; stdin `/dev/null`, `{"progress": x}` lines on stdout, none of the parent's sockets, killed with its parent), which loads the
+new add-on; the serving helper relays its progress, kills it on cancel, reaps it on every path, and keeps the job's files (`src/run_job.h`,
+`main.cpp` `runInChild`).
 
 `FUGUE_SDCPP_SOURCE=<a clone of the fork>` builds that folder instead of the pinned tarball
 (`-DFETCHCONTENT_SOURCE_DIR_SDCPP`): see [Changing the engine](#changing-the-engine).

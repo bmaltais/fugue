@@ -1,6 +1,7 @@
 // The options for a session someone else starts (helper/src/serve_flags.h): the exit on a closed stdin, the idle exit with an injected clock,
 // the Unix socket (mode, folder rules) and the listener that does not share its port. No engine, no network beyond loopback.
-// Also a job in a child process (src/run_job.h): which jobs go there, the start of the child, the reader of its stdout, how its end is told.
+// Also a job in a child process (src/run_job.h): which jobs go there, the start of the child, its request and reply, the reader of its
+// progress, how its end is told.
 // Run: cmake --build build-helper-<backend> --target fugue-helper-serve-flags-test && ctest --test-dir build-helper-<backend>
 
 #include <atomic>
@@ -246,39 +247,65 @@ void testRunJob() {
     expect(progressOfLine(R"({"progress":0.5,"outputs":[]})") < 0, "a line with more than the progress is no progress");
     std::vector<double> seen;
     const auto progress = [&seen](double done) { seen.push_back(done); };
-    ChildLines lines;
+    ProgressLines lines;
     lines.feed("{\"progress\":0.1}\n{\"prog", progress); // a line split across two reads
-    lines.feed("ress\":0.6}\n\n{\"outputs\":[{\"mask\":\"/w/mask.png\"}]}", progress);
-    expect(seen == std::vector<double>{0.1, 0.6}, "each progress line is relayed once, a split one too");
-    expect(lines.last().empty(), "a reply without its newline waits for the end of the stream");
-    lines.finish(progress);
-    expect(lines.last() == R"({"outputs":[{"mask":"/w/mask.png"}]})", "the last line is the reply");
-    ChildLines late;
-    late.feed("{\"error\":{\"code\":\"out_of_memory\"}}\n{\"progress\":1}\n", progress);
-    late.finish(progress);
-    expect(late.last() == R"({"error":{"code":"out_of_memory"}})", "a progress line after the reply does not hide it");
+    lines.feed("ress\":0.6}\n\nengine text with no newline{\"progress\":0.7}\n{\"outputs\":[]}\n", progress);
+    expect(seen == std::vector<double>{0.1, 0.6}, "each whole progress line is relayed once, a split one too; other text is passed over");
     expect(childEnd(0) == "exited with 0", "a clean exit is told");
     expect(childEnd(SIGKILL).rfind("was killed by signal 9", 0) == 0, "a kill names its signal");
 
-    // The child: stdin is /dev/null, stdout the pipe, and a descriptor the parent holds (its sockets) is not open in it.
+    // The child: stdin is /dev/null, stdout the pipe, the request on 3, the reply on 4, and a descriptor the parent holds (its sockets) is
+    // not open in it.
     const int opened = ::open("/dev/null", O_RDONLY);
     const int held = ::fcntl(opened, F_DUPFD, 50); // not close-on-exec, as a socket may be; high, so no descriptor of `ls` itself is taken for it
     ::close(opened);
-    int out = -1;
-    std::string why;
-    const pid_t pid = spawnChild({"/bin/sh", "-c", "echo '{\"progress\":0.5}'; readlink /proc/$$/fd/0; ls /proc/$$/fd | tr '\\n' ' '"}, out, why);
-    expect(pid > 0, "the child starts: " + why);
-    std::string text;
-    char buffer[256];
-    for (ssize_t got; (got = ::read(out, buffer, sizeof buffer)) > 0;)
-        text.append(buffer, size_t(got));
-    ::close(out);
+    std::string text, why, reply;
     int status = -1;
-    ::waitpid(pid, &status, 0);
+    {
+        RunJobChild child;
+        const bool started = child.start({"/bin/sh", "-c",
+                                          "echo '{\"progress\":0.5}'; readlink /proc/$$/fd/0; ls /proc/$$/fd | tr '\\n' ' '; "
+                                          "printf '%s' \"$(cat <&3)\" | tr a-z A-Z >&4"},
+                                         R"({"op":"removebg"})", why);
+        expect(started && child.pid() > 0, "the child starts: " + why);
+        char buffer[256];
+        for (ssize_t got; (got = ::read(child.out(), buffer, sizeof buffer)) > 0;)
+            text.append(buffer, size_t(got));
+        status = child.wait();
+        reply = child.reply();
+    }
     expect(childEnd(status) == "exited with 0", "it ends well: " + childEnd(status));
     expect(text.rfind("{\"progress\":0.5}\n/dev/null\n", 0) == 0, "its stdout is the pipe and its stdin /dev/null: " + text);
     expect(text.find(" " + std::to_string(held) + " ") == std::string::npos, "the parent's other descriptors are closed in it: " + text);
+    expect(reply == R"({"OP":"REMOVEBG"})", "it reads the request on 3 and writes its reply on 4: " + reply);
     ::close(held);
+
+    // Left without a wait (an exception in the parent): the child is killed and reaped, not left running nor a zombie.
+    pid_t left = -1;
+    {
+        RunJobChild child;
+        expect(child.start({"/bin/sleep", "30"}, "", why), "a long child starts: " + why);
+        left = child.pid();
+    }
+    expect(::kill(left, 0) != 0 && errno == ESRCH, "a child left without a wait is killed and reaped");
+    RunJobChild missing;
+    expect(!missing.start({"/nonexistent/fugue-helper"}, "", why) && !why.empty(), "a program that is not there is an error: " + why);
+
+    // The child's own start: it ends at once when the pid it was given is not its parent (the parent ended before it could say so).
+    if (const pid_t pid = ::fork(); pid == 0)
+        ::_exit(runJobChildStart(::getppid()) ? 0 : 1);
+    else {
+        int ended = -1;
+        ::waitpid(pid, &ended, 0);
+        expect(childEnd(ended) == "exited with 0", "a child whose parent is the one it was told goes on");
+    }
+    if (const pid_t pid = ::fork(); pid == 0)
+        ::_exit(runJobChildStart(1) ? 0 : 1);
+    else {
+        int ended = -1;
+        ::waitpid(pid, &ended, 0);
+        expect(childEnd(ended) == "exited with 1", "a child told another parent ends");
+    }
 }
 
 int main() {

@@ -114,6 +114,8 @@ json onnxRuntimeVersion();
 // Whether the ONNX CUDA add-on on disk is newer than what this process saw when it opened ONNX Runtime (src/onnx_addon.h onnxAddonNewer):
 // only a new process loads it. False before ONNX Runtime was first opened, and in a build without it.
 bool onnxRuntimeStale();
+// Whether ONNX Runtime opened in this process (opening it the first time). False in a build without it.
+bool onnxRuntimeOpened();
 // Whether the NVIDIA driver loads and shows a device (looked once). False in a build without ONNX Runtime.
 bool cudaDeviceShows();
 

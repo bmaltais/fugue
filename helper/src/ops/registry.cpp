@@ -41,12 +41,11 @@ bool opAvailable(const OpSpec &spec) {
     if (spec.needs == Needs::Nothing)
         return true;
 #ifdef FUGUE_HELPER_ONNX
-    const bool opened = onnxRuntime().ok;
-    // An ONNX CUDA add-on installed since ONNX Runtime opened here: each job that may use CUDA runs in a child process that loads it
-    // (main.cpp runInChild), so a CUDA op is offered where a device shows.
-    if (spec.needs == Needs::OnnxRuntimeCuda && onnxRuntimeStale() && cudaDeviceShows())
+    // An ONNX CUDA add-on installed since ONNX Runtime opened here (or did not): a child process loads it (main.cpp runsInChild), so a plain
+    // ONNX op is offered even when none opened here, and a CUDA op where a device shows.
+    if (onnxRuntimeStale() && (spec.needs == Needs::OnnxRuntime || cudaDeviceShows()))
         return true;
-    if (!opened)
+    if (!onnxRuntime().ok)
         return false;
     if (spec.needs == Needs::OnnxRuntime)
         return true;
@@ -78,6 +77,14 @@ bool cudaDeviceShows() {
         return found;
     }();
     return device;
+#else
+    return false;
+#endif
+}
+
+bool onnxRuntimeOpened() {
+#ifdef FUGUE_HELPER_ONNX
+    return onnxRuntime().ok;
 #else
     return false;
 #endif
