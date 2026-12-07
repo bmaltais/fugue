@@ -27,12 +27,15 @@ public:
     // A model fetch onto the pod is activity as a job is: the idle stop never ends the pod under a long download (#405).
     void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply) override;
     void fetchStatus(const QString &name, Reply<QJsonObject> reply) override;
+    // The pod it was made for (its ssh key and host key are that pod's): a provider of another pod is made anew, even at the same address.
+    QString podId() const { return m_podId; }
 
 protected:
     void transferring() override;
 
 private:
     RunPod m_pod;
+    QString m_podId;
 };
 
 // No pod is up: nothing starts one from here (a pod costs money, and only a person's Start does, 8.12). describe and submit say so.

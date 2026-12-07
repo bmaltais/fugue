@@ -1,17 +1,20 @@
 // `fugue runpod status|start|stop|terminate|gpus|datacenters` (spec 13.1, 8.12, epic #735): the pod a `runpod` provider
 // instance rents, from the command line. The work is engine/runpod.h's; this reads the options, asks before it spends money, and prints.
 
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QTextStream>
+#include <QThread>
 
 #include <cstdio>
 
 #include <unistd.h>
 
 #include "cli/commands.h"
+#include "engine/pairing.h"
 #include "engine/paths.h"
 #include "engine/providers.h"
 #include "engine/runpod.h"
@@ -122,13 +125,28 @@ private:
 // The ONNX CUDA add-on a start (or a look at a ready pod) began in the background (#997). This process must not end before it does: ~RunPod
 // stops its worker, and a CLI-started pod never got the add-on. So it waits, the log showing the download, and says how it went. The pod is
 // Ready whatever happens here: a failed add-on is a warning with the way to try again, never a failed start and never a stopped pod.
-QString waitForAddon(RunPod &pod) {
+// An install another Fugue on this computer runs on the pod (the window's, #997) is waited for the same way, up to the add-on's own cap, by
+// reading the pod's record each second until that process lets go of the pod's install lock.
+QString waitForAddon(RunPod &pod, const std::function<void(const QString &)> &say) {
     const std::shared_ptr<HostAddon> addon = pod.addon();
-    if (addon->state() == HostAddon::State::Installing) {
+    if (addon->state() == HostAddon::State::Installing && !addon->elsewhere()) {
         QEventLoop loop;
         QObject::connect(&pod, &RunPod::addonSettled, &loop, &QEventLoop::quit);
-        if (addon->state() == HostAddon::State::Installing)
+        if (addon->state() == HostAddon::State::Installing && !addon->elsewhere())
             loop.exec();
+    }
+    pod.followRecord(); // this one's install found another's going (or the record moved on meanwhile)
+    if (addon->elsewhere()) {
+        say(QStringLiteral("Another Fugue on this computer is installing the ONNX CUDA add-on on this pod; waiting for it."));
+        QElapsedTimer clock;
+        clock.start();
+        const qint64 limit = qint64(PairOptions().addonMaxSeconds + 120) * 1000;
+        while (addon->elsewhere() && clock.elapsed() < limit) {
+            QThread::msleep(1000);
+            pod.followRecord();
+        }
+        if (addon->elsewhere())
+            return QStringLiteral("The ONNX CUDA add-on is still being installed on this pod by another Fugue; try again in a few minutes.");
     }
     switch (addon->state()) {
     case HostAddon::State::Installed:
@@ -297,7 +315,7 @@ Reply runpodStart(const Command &command, Context &context) {
             if (!looked) {
                 const Error why = looked.errors().first();
                 log.line(QStringLiteral("WARNING: %1%2 Its ONNX steps run on the processor (device cuda fails).").arg(why.message, why.hint.isEmpty() ? QString() : QLatin1Char(' ') + why.hint));
-            } else if (const QString outcome = waitForAddon(pod); !outcome.isEmpty()) {
+            } else if (const QString outcome = waitForAddon(pod, [&log](const QString &line) { log.line(line); }); !outcome.isEmpty()) {
                 log.line(outcome);
             }
             return Reply::success(pod.status(), statusText(pod.status()));
@@ -334,7 +352,7 @@ Reply runpodStart(const Command &command, Context &context) {
         return answer(started);
     // Before the add-on's wait: a Ctrl-C during the download must not hide that the pod bills.
     log.line(QStringLiteral("The pod bills until it is stopped. An open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes, and a watchdog on the pod ends it that long after the last Fugue connection closes. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
-    if (const QString outcome = waitForAddon(pod); !outcome.isEmpty())
+    if (const QString outcome = waitForAddon(pod, [&log](const QString &line) { log.line(line); }); !outcome.isEmpty())
         log.line(outcome);
     return answer(Result<QJsonObject>(pod.status()));
 }

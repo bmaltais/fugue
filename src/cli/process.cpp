@@ -11,6 +11,7 @@
 #include "engine/cache_manager.h"
 #include "engine/paths.h"
 #include "engine/runpod.h"
+#include "engine/runpod_provider.h"
 #include "engine/rw_lock.h"
 #include "engine/spend_ledger.h"
 
@@ -53,8 +54,11 @@ Errors registerProviders(Registry &registry) {
     for (const ProviderInstance &instance : instances.value()) {
         ProviderEntry entry;
         entry.instance = instance;
+        // A pod's provider is its pod's: another pod at the same ssh address (another process replaced it) has its own key and host key.
+        const QString podId = instance.type == QLatin1String("runpod") ? loadRunPodState(instance.name).podId : QString();
         const auto kept = std::find_if(previous.begin(), previous.end(), [&](const ProviderEntry &old) {
-            return old.provider && sameInstance(old.instance, instance);
+            const auto *pod = dynamic_cast<const RunPodSshHelper *>(old.provider.get());
+            return old.provider && sameInstance(old.instance, instance) && (!pod || pod->podId() == podId);
         });
         if (instance.enabled && kept != previous.end()) {
             entry.provider = kept->provider;

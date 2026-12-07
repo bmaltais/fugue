@@ -15,6 +15,8 @@ Item {
     required property CanvasLook look
     required property CanvasRuns runs
     readonly property real u: look.unit
+    // The widest the box may be (the room beside the run toolbar, FugueCanvas): a longer line is cut at its end, never run under the toolbar.
+    property real maxWidth: Infinity
     readonly property int errorCount: runs.errors.length
     property bool listOpen: false
     function escaped(text) { return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") } // lint:markup escape for the StyledText below
@@ -75,6 +77,9 @@ Item {
             Text {
                 objectName: "runPillText"
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, Math.max(10 * pill.u, pill.maxWidth - 6 * pill.u - pillMark.width - row.spacing
+                                                        - (pillCount.visible ? pillCount.implicitWidth + row.spacing : 0)))
+                elide: Text.ElideRight
                 // The provider's own words while it says what it does (an upload: "Sending 245 MB to RunPod… 40%").
                 text: pill.runs.running ? (pill.runs.activeMessage !== "" ? pill.runs.activeMessage + pill.percent(pill.runs.progress)
                                            : pill.runs.activeNode !== ""
@@ -90,6 +95,7 @@ Item {
                 font.features: { "tnum": 1 }
             }
             Text {
+                id: pillCount
                 textFormat: Text.PlainText
                 objectName: "runPillCount"
                 visible: pill.runs.count > 1

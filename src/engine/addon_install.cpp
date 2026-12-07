@@ -29,7 +29,10 @@ QString runAddonInstall(const AddonInstallJob &job, const std::function<void(con
         say(note);
     if (notes.isEmpty()) // the log's last word on it (the window's pod log stopped at the download's last line before)
         say(QStringLiteral("The ONNX CUDA add-on is installed on %1.").arg(job.where));
-    return notes.join(QLatin1Char(' ')); // only this install's own: a note the helper install left in the seed is not a failure
+    if (notes.isEmpty())
+        return {};
+    // HostAddon::reason(): the cause alone, which every place that says it puts in its own sentence (the log has the whole note above).
+    return outcome.addonFailure.isEmpty() ? notes.join(QLatin1Char(' ')) : outcome.addonFailure;
 }
 
 void startAddonInstall(const std::shared_ptr<HostAddon> &addon, const AddonInstallJob &job, const std::function<void(std::function<void()>)> &spawn) {

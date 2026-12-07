@@ -196,14 +196,20 @@ struct RunPodState {
 };
 
 QString runPodStatePath();
+// Whether another process installs the add-on on pod `podId` now: it holds the pod's install lock (runpod-addon-<pod>). Not to be asked while
+// this process's own install goes (the lock is its own then).
+bool podAddonInstallingElsewhere(const QString &podId);
 // The add-on a ready pod's state records, put on `addon` (Installed, or Skipped with its reason, a retry allowed for "failed") when it is Idle
-// (nothing in this process knows better). A pod that is not ready, or a record that knows nothing, leaves it as it is.
-void noteRecordedAddon(HostAddon &addon, const RunPodState &state);
+// (nothing in this process knows better). First `addon` follows the record's pod (HostAddon::follow): what it knew of another pod, or of a pod
+// that ended, is forgotten. A record of "failed" (or none) while `elsewhere` says another process installs it makes it Installing elsewhere;
+// that ends at a look that finds the lock free. A pod that is not ready, or a record that knows nothing, leaves it as it is.
+void noteRecordedAddon(HostAddon &addon, const RunPodState &state, const std::function<bool(const QString &podId)> &elsewhere = podAddonInstallingElsewhere);
 // The word RunPodState::addon records for where `addon` stands now ("" while it installs or before anything is known).
 QString recordedAddonWord(const HostAddon &addon);
-// noteRecordedAddon for each instance's ready pod in the state file that `addons` has no entry for: a fresh process (a `fugue run`) knows what
-// the process that installed the add-on found, so a step that needs it is gated before the job goes to the helper.
-void noteRecordedPodAddons(HostAddons &addons, const QString &statePath = runPodStatePath());
+// noteRecordedAddon for each instance's pod in the state file: a fresh process (a `fugue run`) knows what the process that installed the add-on
+// found, so a step that needs it is gated before the job goes to the helper; an entry `addons` has already follows the pod the record names.
+void noteRecordedPodAddons(HostAddons &addons, const QString &statePath = runPodStatePath(),
+                           const std::function<bool(const QString &podId)> &elsewhere = podAddonInstallingElsewhere);
 RunPodState loadRunPodState(const QString &instance, const QString &path = runPodStatePath());
 // "ssh://<user>@<host>:<port>" of a ready pod that was started over ssh (display text), empty when there is none.
 QString runPodAddress(const RunPodState &state);
@@ -313,6 +319,11 @@ public:
     // cannot take it: a line says so, and the answer is the status.
     void installAddon(Done done);
 
+    // What runpod.json says of the add-on now, put on addon() (noteRecordedAddon): another process may have replaced the pod, or installed or
+    // failed the add-on, since this object last looked. A record that is offerable gets the retry a yes runs (lookForAddon). The window calls
+    // it each second; the constructor once.
+    void followRecord();
+
     // A job started or is going: the idle time counts from now (at most one write in 5 s).
     void touch();
 
@@ -331,6 +342,8 @@ public:
     bool busy() const { return m_busy; }
     // Where the ONNX CUDA add-on stands on this instance's pod: it installs in the background after the pod is Ready (host_addon.h).
     std::shared_ptr<HostAddon> addon() const { return m_options.addons ? m_options.addons->get(m_instance.name) : m_addon; }
+    // addon(), made to follow pod `podId` first (HostAddon::follow): what this object does to the add-on of a pod is that pod's.
+    std::shared_ptr<HostAddon> addonOf(const QString &podId) const;
 
 signals:
     void progress(const QString &line);

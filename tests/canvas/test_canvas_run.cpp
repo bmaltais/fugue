@@ -3846,6 +3846,44 @@ echo '{"outputs": {"text": "painted"}}'
         QCOMPARE(r.runs->activeItem(), 2);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
+    // A node whose job waits for its host's ONNX CUDA add-on (#997, node.progress of stage "addon"): its footer and the toolbar say it waits,
+    // with no percent and no time left; the pill shows the install's line without a percent. Its own progress after the wait clears all of it.
+    void aNodeWaitingForTheAddonSaysSoInsteadOfATime() {
+        RunApp r(kChain);
+        QVERIFY(r.app.open());
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(r.jobs().size(), 1);
+        QTRY_COMPARE(r.state("gen"), QStringLiteral("running"));
+        const QString run = r.runs->runs().first();
+        const auto feed = [&](const QJsonObject &event) { emit r.service->event(run, event); };
+        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.0}, {"stage", "addon"}, {"message", "Installing add-on... 293 / 1,100 MB"}});
+        QCOMPARE(r.runs->runTime().value("text").toString(), QStringLiteral("waiting for the add-on"));
+        QCOMPARE(r.runs->progress(), -1.0);
+        QCOMPARE(r.runs->activeMessage(), QStringLiteral("Installing add-on... 293 / 1,100 MB"));
+        QTRY_COMPARE(r.role("gen", NodeList::Footer).toStringList().value(0), QStringLiteral("Waiting for the add-on"));
+        QCOMPARE(r.role("gen", NodeList::Progress).toReal(), -1.0);
+        // The pill's long line never runs under the run toolbar: it keeps right of the toolbar's box (cut with "…"), or goes under it.
+        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.0}, {"stage", "addon"},
+              {"message", "Installing add-on... Download ONNX CUDA add-on  293 / 1,100 MB  6.2 MB/s  about 2 min left, and more words to make it long enough"}});
+        QQuickItem *pill = item(r.app.window->contentItem(), "runPillBox");
+        QQuickItem *bar = item(r.app.window->contentItem(), "runToolbar");
+        QVERIFY(pill && bar);
+        QQuickItem *box = qvariant_cast<QQuickItem *>(bar->property("surface"));
+        QVERIFY(box);
+        QQuickItem *pillText = item(r.app.window->contentItem(), "runPillText");
+        QVERIFY(pillText);
+        QTRY_VERIFY(pillText->property("text").toString().contains("long enough"));
+        QVERIFY(pill->isVisible());
+        const QRectF pillAt = pill->mapRectToScene(QRectF(0, 0, pill->width(), pill->height()));
+        const QRectF barAt = box->mapRectToScene(QRectF(0, 0, box->width(), box->height()));
+        QVERIFY2(!pillAt.intersects(barAt), qPrintable(QString("pill %1,%2 %3x%4 bar %5,%6 %7x%8").arg(pillAt.x()).arg(pillAt.y()).arg(pillAt.width()).arg(pillAt.height())
+                                                       .arg(barAt.x()).arg(barAt.y()).arg(barAt.width()).arg(barAt.height())));
+        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.25}, {"stage", "running"}, {"message", ""}});
+        QVERIFY(r.runs->runTime().value("text").toString() != QStringLiteral("waiting for the add-on"));
+        QCOMPARE(r.runs->progress(), 0.25);
+        QTRY_COMPARE(r.role("gen", NodeList::Footer).toStringList().value(0), QStringLiteral("Running"));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
     // A 3D view's face (spec 14.6): the cloud it made belongs to the photo it was made from. The camera numbers do not matter;
     // another photo (a new link, another file, an upstream that will run) hides it, and the same photo again shows it.
     void aNewPhotoHidesTheCloudAndTheOldPhotoBringsItBack() {

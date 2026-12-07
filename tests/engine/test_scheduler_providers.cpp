@@ -1412,6 +1412,106 @@ private slots:
         QCOMPARE(w.host->jobs().size(), 0);
     }
 
+    // Another Fugue (the window) installs the pod's add-on while a `fugue run` reads the record of before: a device cuda node fails with that,
+    // not with the old failure and its "install it" hint; a device auto node goes on (the processor, as for a missing add-on).
+    void anInstallInAnotherFugueFailsACudaNodeWithNobodyToAsk() {
+        for (const QString &device : {QStringLiteral("auto"), QStringLiteral("cuda")}) {
+            RunOnWorld w(QStringLiteral("image.depth"), device);
+            HostAddons addons;
+            RunPodState recorded;
+            recorded.state = QStringLiteral("ready");
+            recorded.podId = QStringLiteral("pod123abc");
+            recorded.transport = QStringLiteral("ssh");
+            recorded.addon = QStringLiteral("failed");
+            recorded.addonNote = QStringLiteral("curl: (22) The requested URL returned error: 403");
+            noteRecordedAddon(*addons.get("gx10"), recorded, [](const QString &) { return true; });
+            QVERIFY(addons.get("gx10")->elsewhere());
+            RunEnvironment env = w.world.environment();
+            env.addons = &addons;
+            Run run(w.graph("gx10"), w.world.folder(), env);
+            run.start();
+            if (device == QLatin1String("auto")) {
+                QTRY_COMPARE(w.host->jobs().size(), 1);
+                w.host->finish(w.host->jobs().first(), picture);
+                QTRY_VERIFY(run.isFinished());
+                QCOMPARE(run.outcome().status, RunStatus::Ok);
+                continue;
+            }
+            QTRY_VERIFY(run.isFinished());
+            const Error error = run.outcome().errors.first();
+            QCOMPARE(error.code, QStringLiteral("onnx_addon_installing"));
+            QVERIFY2(error.message.contains("being installed on this pod by another Fugue; try again in a few minutes"), qPrintable(error.message));
+            QVERIFY(!error.message.contains("403"));
+            QCOMPARE(w.host->jobs().size(), 0);
+        }
+    }
+
+    // The failure says one sentence, then the last install's own words once: no reason nested in a reason.
+    void aMissingAddonSaysWhyOnce() {
+        RunOnWorld w(QStringLiteral("image.depth"), QStringLiteral("cuda"));
+        HostAddons addons;
+        addons.get("gx10")->install([](const std::function<void(const QString &)> &) { return QStringLiteral("curl: (22) The requested URL returned error: 403"); });
+        RunEnvironment env = w.world.environment();
+        env.addons = &addons;
+        Run run(w.graph("gx10"), w.world.folder(), env);
+        run.start();
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().errors.first().message,
+                 QStringLiteral("gx10 has no ONNX CUDA add-on, and this step needs it. Last install: curl: (22) The requested URL returned error: 403."));
+    }
+
+    // The question says the step "needs" the add-on only when it is told to use CUDA; device auto would run on the processor without it.
+    void theOfferSaysNeedsOnlyForACudaStep() {
+        for (const QString &device : {QStringLiteral("auto"), QStringLiteral("cuda")}) {
+            RunOnWorld w(QStringLiteral("image.depth"), device);
+            HostAddons addons;
+            addons.get("gx10")->install([](const std::function<void(const QString &)> &) { return QStringLiteral("not enough free space"); });
+            QString asked;
+            RunEnvironment env = w.world.environment();
+            env.addons = &addons;
+            env.offerAddon = [&](const QString &, const QString &text, std::function<void(bool)> answer) {
+                asked = text;
+                answer(false);
+            };
+            Run run(w.graph("gx10"), w.world.folder(), env);
+            run.start();
+            QTRY_VERIFY(run.isFinished());
+            if (device == QLatin1String("cuda"))
+                QVERIFY2(asked.contains("which this step needs") && !asked.contains("faster"), qPrintable(asked));
+            else
+                QVERIFY2(asked.contains("runs faster with") && !asked.contains("needs"), qPrintable(asked));
+        }
+    }
+
+    // The node's wait for the add-on is no part of its time (node.done's seconds, the next estimate's), and it is said as a wait (stage "addon").
+    void theWaitForTheAddonIsNotTheNodesTime() {
+        RunOnWorld w(QStringLiteral("image.depth"));
+        HostAddons addons;
+        const auto addon = addons.get("gx10");
+        addon->expectInstall();
+        RunEnvironment env = w.world.environment();
+        env.addons = &addons;
+        const RunFolder folder = w.world.folder();
+        Run run(w.graph("gx10"), folder, env);
+        run.start();
+        QTest::qWait(700);
+        addon->markInstalled();
+        QTRY_COMPARE(w.host->jobs().size(), 1);
+        w.host->finish(w.host->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
+        bool waited = false;
+        double seconds = -1;
+        for (const QJsonObject &event : folder.events()) {
+            if (event.value("event") == QLatin1String("node.progress") && event.value("stage") == QLatin1String("addon"))
+                waited = true;
+            if (event.value("event") == QLatin1String("node.done") && event.value("node") == QLatin1String("g")) // the job's node
+                seconds = event.value("seconds").toDouble();
+        }
+        QVERIFY(waited);
+        QVERIFY2(seconds >= 0 && seconds < 0.5, qPrintable(QString::number(seconds)));
+    }
+
     void aCancelledRunStopsWaitingForTheAddon() {
         RunOnWorld w(QStringLiteral("image.depth"));
         HostAddons addons;

@@ -1054,6 +1054,7 @@ public:
     void answerAddon(const QString &id, bool allow) {
         const QList<std::function<void(bool)>> answers = m_addonAnswers.take(id);
         m_addonHosts.remove(id);
+        m_addonNeeded.remove(id);
         for (const auto &answer : answers)
             answer(allow);
     }
@@ -1554,7 +1555,10 @@ private:
                 QStringList &hosts = m_addonHosts[id];
                 if (!hosts.contains(host))
                     hosts.append(host);
-                emit addonQuestionNeeded(id, hosts.size() > 1 ? onnxAddonOfferText(hosts) : text, 1);
+                // The joined question "needs" the add-on when any node's did (device cuda), else it "runs faster with" it.
+                bool &needed = m_addonNeeded[id];
+                needed = needed || text.contains(QLatin1String("which this step needs"));
+                emit addonQuestionNeeded(id, hosts.size() > 1 ? onnxAddonOfferText(hosts, needed) : text, 1);
             }, Qt::QueuedConnection);
         };
         m_active.reset(new Run(waiting.graph, waiting.folder, environment, waiting.options));
@@ -1566,6 +1570,7 @@ private:
                 return;
             m_addonAnswers.remove(id);
             m_addonHosts.remove(id);
+            m_addonNeeded.remove(id);
             queue().remove(id);
             m_active.release()->deleteLater();
             m_activeId.clear();
@@ -1819,6 +1824,7 @@ private:
     std::unique_ptr<Run> m_active;
     QString m_activeId;
     QHash<QString, QStringList> m_addonHosts; // the hosts the question of m_addonAnswers names, by run
+    QHash<QString, bool> m_addonNeeded;       // whether a node of the run that asks has device cuda (the question says "needs"), by run
     QHash<QString, QList<std::function<void(bool)>>> m_addonAnswers; // a run's nodes waiting on the add-on question, by run
     std::optional<RunFolder> m_activeFolder;
     QSet<QString> m_activeNoPictures; // of the run in progress

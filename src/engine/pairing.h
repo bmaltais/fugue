@@ -272,6 +272,7 @@ struct PairOutcome {
     bool removed = false;
     bool rolledBack = false;
     QStringList notes;         // things to tell the person that are not errors (a kept setting, an add-on that did not install)
+    QString addonFailure;      // why the add-on's own step failed, in the host's words (curl's line), with no sentence around it; "" when it did not
     OnnxAddonDecision onnxAddon; // where the ONNX CUDA add-on stands after the run (the plan's, with Installed once its step went well)
     QList<PairStep> deferred;    // optional steps not run because the caller asked (PairCallbacks::deferOptional): runOptionalSteps runs them
 };

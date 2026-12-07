@@ -183,6 +183,7 @@ public:
         std::optional<qint64> measuredMb; // what the last run of the same work held
         QString place;            // where that memory is: "This computer (NVIDIA GeForce RTX 3090)", a host's name
         QString saved;            // the file a Save node wrote, its whole path
+        bool addonWait = false;   // running, but waiting for its host's ONNX CUDA add-on (#997): no percent and no time left
     };
     // {"parts": [words], "tip": the same in sentences, one a line}; {} when there is nothing to say. Parts are joined by " · ".
     static QVariantMap footerView(const FooterFacts &facts);
@@ -327,6 +328,7 @@ private:
     };
     struct NodeView {
         QString state;
+        bool addonWait = false; // running, but its job waits for the host's ONNX CUDA add-on (node.progress of stage "addon")
         QString key;      // the cache key of the result the node last ended with (node.done, node.cached): what Freeze keeps (10.4)
         qreal progress = -1;
         qreal seconds = -1;
@@ -527,6 +529,7 @@ private:
         int item = -1;
         int items = 0;
         QString message;
+        bool addonWait = false; // its node waits for the host's ONNX CUDA add-on: the toolbar says so instead of a time left
     };
     QList<Going> m_going; // in the order they started
     Going *goingOf(const QString &run);

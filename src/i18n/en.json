@@ -3841,5 +3841,9 @@
   },
   "http://host:port": "http://host:port",
   "omarchy-local-ai on another computer, by its address": "omarchy-local-ai on another computer, by its address",
-  "%1 is this computer's helper already: a second helper needs the address of the computer that runs it.": "%1 is this computer's helper already: a second helper needs the address of the computer that runs it."
+  "%1 is this computer's helper already: a second helper needs the address of the computer that runs it.": "%1 is this computer's helper already: a second helper needs the address of the computer that runs it.",
+  "Waiting for the add-on": "Waiting for the add-on",
+  "Waiting: its job goes when the ONNX CUDA add-on is installed on its host.": "Waiting: its job goes when the ONNX CUDA add-on is installed on its host.",
+  "waiting for the add-on": "waiting for the add-on",
+  "A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it.": "A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it."
 }

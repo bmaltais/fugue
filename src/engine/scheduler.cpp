@@ -229,7 +229,9 @@ struct NodeRun {
     bool jobOver = false;
     // Waiting for the host's ONNX CUDA add-on before the job goes (#997).
     struct Addon {
-        qint64 since = 0;        // ms of now() when the wait began, 0 before
+        qint64 since = 0;        // ms of now() when the wait began, 0 before (the install's own time limit counts from it)
+        qint64 waitFrom = 0;     // ms of now() when this wait began, 0 when not waiting: its length goes to waitedMs when it ends
+        qint64 waitedMs = 0;     // the node's waits for the add-on, left out of its run time
         QString shown;           // the progress text the node last showed
         bool asked = false;      // the person was asked to install it, and has not answered
         bool declined = false;   // they said no
@@ -3414,7 +3416,7 @@ private:
         n.shown = joinShown(n);
         n.cursor = -1;
         m_outcome.ran.append(n.path);
-        const double seconds = n.started.msecsTo(now()) / 1000.0;
+        const double seconds = ranSeconds(n);
         recordTime(n, seconds, early);
         emitEvent(withCost(withShown(withKey({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.key), n.shown), n.cost));
         advance();
@@ -3527,8 +3529,24 @@ private:
     }
 
     // Whether `made`'s job may go to its host now. False: the node waits (a timer asks again), or has ended in an error. Only a job of an op that
-    // runs on the add-on ever waits; a node's wait shows the install's progress, and a run's cancel ends it.
+    // runs on the add-on ever waits; a node's wait shows the install's progress, and a run's cancel ends it. The time a node waited is not its
+    // run time (recordTime, node.done's seconds): the next estimate is of the work, not of an install.
     bool addonAllows(NodeRun &n, const QString &path, const Result<JobRequest> &made) {
+        const bool go = addonGate(n, path, made);
+        if (go && n.addon.waitFrom > 0) {
+            n.addon.waitedMs += std::max<qint64>(0, now().toMSecsSinceEpoch() - n.addon.waitFrom);
+            n.addon.waitFrom = 0;
+            n.addon.shown.clear();
+            progress(path, 0.0, QStringLiteral("running"), QString(), n.mapped ? n.cursor : -1); // the wait is over: the node's own progress from here
+        }
+        return go;
+    }
+
+    // The node's seconds so far, less its waits for the add-on.
+    double ranSeconds(const NodeRun &n) const { return std::max<qint64>(0, n.started.msecsTo(now()) - n.addon.waitedMs) / 1000.0; }
+
+    // addonAllows' verdict, without the bookkeeping of the wait.
+    bool addonGate(NodeRun &n, const QString &path, const Result<JobRequest> &made) {
         if (!made)
             return true; // submit reports it
         const QString device = made.value().params.value(QStringLiteral("device")).toString();
@@ -3538,6 +3556,7 @@ private:
         if (!addon)
             return true;
         const QString host = m_providers.at(n.instance).instance.name;
+        const bool cuda = device == QLatin1String("cuda");
         const std::optional<HostAddon::Gate> gate = addon->gate();
         const auto again = [this, path, made] {
             QTimer::singleShot(200, this, [this, path, made] {
@@ -3549,19 +3568,30 @@ private:
         if (gate == HostAddon::Gate::Ready)
             return true;
         if (gate == HostAddon::Gate::Unusable) {
-            if (device != QLatin1String("cuda"))
+            if (!cuda)
                 return true; // device auto: the helper falls back to the processor and says why in its log, as before the add-on
             failed(n, nodeError(QStringLiteral("onnx_addon_unusable"), QStringLiteral("%1 cannot run this step: %2").arg(host, addon->statusText().isEmpty() ? addon->reason() : addon->statusText()),
                                 QStringLiteral("This step needs the ONNX CUDA add-on on an NVIDIA card with a recent driver.")));
             return false;
         }
+        if (!gate && addon->elsewhere() && !m_env.offerAddon) {
+            // Another Fugue installs it (the window): the record this process read is of before that install, so it is not the verdict.
+            if (!cuda)
+                return true; // device auto: the processor, as for a missing add-on
+            failed(n, nodeError(QStringLiteral("onnx_addon_installing"),
+                                QStringLiteral("%1: the ONNX CUDA add-on is being installed on this pod by another Fugue; try again in a few minutes.").arg(host),
+                                QStringLiteral("Or use device auto or cpu, which run on the pod's processor meanwhile.")));
+            return false;
+        }
         if (n.addon.since == 0)
             n.addon.since = now().toMSecsSinceEpoch();
+        if (n.addon.waitFrom == 0)
+            n.addon.waitFrom = now().toMSecsSinceEpoch();
         if (!gate) { // installing
             const QString text = addon->statusText();
             if (text != n.addon.shown) {
                 n.addon.shown = text;
-                progress(path, 0.0, QStringLiteral("Waiting for the add-on"), text, n.mapped ? n.cursor : -1);
+                progress(path, 0.0, QStringLiteral("addon"), text, n.mapped ? n.cursor : -1);
             }
             if (now().toMSecsSinceEpoch() - n.addon.since > qint64(PairOptions().addonMaxSeconds + 120) * 1000) {
                 failed(n, nodeError(QStringLiteral("onnx_addon_timeout"), QStringLiteral("The ONNX CUDA add-on on %1 is still installing after too long. This step needs it.").arg(host)));
@@ -3570,11 +3600,12 @@ private:
             again();
             return false;
         }
-        // Offer: it did not install, and a yes could.
-        const QString why = addon->reason().isEmpty() ? QString() : QStringLiteral(" (%1)").arg(addon->reason());
+        // Offer: it did not install, and a yes could. The reason is the last install's own words (curl's), said once after the sentence.
+        const QString reason = addon->reason().trimmed();
+        const QString missing = QStringLiteral("%1 has no ONNX CUDA add-on, and this step needs it.").arg(host) +
+                                (reason.isEmpty() ? QString() : QStringLiteral(" Last install: %1%2").arg(reason, reason.endsWith(QLatin1Char('.')) ? QString() : QStringLiteral(".")));
         if (n.addon.declined || m_addonDeclined.contains(host)) {
-            failed(n, nodeError(QStringLiteral("onnx_addon_missing"), QStringLiteral("%1 has no ONNX CUDA add-on%2, and this step needs it.").arg(host, why),
-                                QStringLiteral("Install it from Settings > Providers, or run this step on a host that has it.")));
+            failed(n, nodeError(QStringLiteral("onnx_addon_missing"), missing, QStringLiteral("Install it from Settings > Providers, or run this step on a host that has it.")));
             return false;
         }
         if (n.addon.asked) { // the answer has not come: the person has the question
@@ -3582,17 +3613,17 @@ private:
             return false;
         }
         if (!m_env.offerAddon) { // no one to ask (the command line)
-            if (device != QLatin1String("cuda"))
+            if (!cuda)
                 return true; // device auto: the helper runs it on the processor and says why in its log, as before the add-on
             const bool pod = m_providers.at(n.instance).instance.type == QLatin1String("runpod");
-            failed(n, nodeError(QStringLiteral("onnx_addon_missing"), QStringLiteral("%1 has no ONNX CUDA add-on%2, and this step needs it.").arg(host, why),
+            failed(n, nodeError(QStringLiteral("onnx_addon_missing"), missing,
                                 pod ? QStringLiteral("Run `fugue runpod start --provider %1` to install it on the running pod (nothing more is rented), or use device auto or cpu.").arg(shellArgument(host))
                                     : QStringLiteral("Run `fugue pair --ssh %1 --upgrade` to install it, or use device auto or cpu.").arg(shellArgument(host))));
             return false;
         }
         n.addon.asked = true;
         const QPointer<Scheduler> self(this);
-        m_env.offerAddon(host, onnxAddonOfferText({host}), [self, path, addon, host](bool yes) {
+        m_env.offerAddon(host, onnxAddonOfferText({host}, cuda), [self, path, addon, host](bool yes) {
             if (!self)
                 return;
             QMetaObject::invokeMethod(self, [self, path, addon, host, yes] {
@@ -3919,7 +3950,7 @@ private:
         n.outputs = stored.value();
         n.shown = shownBy(n);
         m_outcome.ran.append(n.path);
-        const double seconds = n.started.msecsTo(now()) / 1000.0;
+        const double seconds = ranSeconds(n);
         recordTime(n, seconds, n.sentEarly);
         emitEvent(withCost(withShown(withKey({{"event", "node.done"}, {"node", n.path}, {"outputs", valuesJson(n.outputs)}, {"seconds", seconds}}, n.key),
                                      n.shown),

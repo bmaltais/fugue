@@ -221,7 +221,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  while [ -n \"$run\" ]; do\n"
                           "    left=\n"
                           "    for p in $run; do\n"
-                          "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"download of $1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
+                          "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"$1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
                           "    done\n"
                           "    run=$left; c=$run\n"
                           "    echo \"fugue-progress: ${total:-0} $(fugue_dl_done \"$2\" \"$np\") $1\"\n"
@@ -235,7 +235,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "    while [ \"$i\" -lt \"$np\" ]; do\n"
                           "      b=$((a + size - 1)); [ \"$b\" -lt \"$total\" ] || b=$((total - 1))\n"
                           "      got=$(stat -c %s \"$2.part$i\" 2>/dev/null || { wc -c < \"$2.part$i\"; } 2>/dev/null || echo 0)\n"
-                          "      if [ \"$((got + 0))\" -ne \"$((b - a + 1))\" ]; then rm -f \"$2\" \"$2\".part*; echo \"download of $1: part $i has $got bytes, expected $((b - a + 1))\" >&2; return 22; fi\n"
+                          "      if [ \"$((got + 0))\" -ne \"$((b - a + 1))\" ]; then rm -f \"$2\" \"$2\".part*; echo \"$1: part $i has $got bytes, expected $((b - a + 1))\" >&2; return 22; fi\n"
                           "      cat \"$2.part$i\" >> \"$2\" || { rm -f \"$2\" \"$2\".part*; echo \"joining part $i of $1 failed\" >&2; return 23; }\n"
                           "      rm -f \"$2.part$i\"\n"
                           "      a=$((b + 1)); i=$((i + 1))\n"
@@ -1426,9 +1426,16 @@ void runOptionalSteps(const QList<PairStep> &steps, RemoteShell &shell, PairOutc
             }
             continue;
         }
-        QString why = tail(result.err, 2).replace(QLatin1Char('\n'), QLatin1Char(' '));
+        // curl's own line says why (a refused URL, a timeout) once; the download's own line after it only repeats curl's status.
+        QString why;
+        for (const QString &line : sandbox::printable(result.err, true).split(QLatin1Char('\n')))
+            if (line.trimmed().startsWith(QLatin1String("curl: (")))
+                why = line.trimmed();
+        if (why.isEmpty())
+            why = tail(result.err, 2).replace(QLatin1Char('\n'), QLatin1Char(' '));
         if (why.isEmpty())
             why = result.exitCode < 0 || result.exitCode == 255 ? QStringLiteral("the connection ended or was stopped") : QStringLiteral("exit %1").arg(result.exitCode);
+        outcome.addonFailure = why;
         outcome.notes << QStringLiteral("The ONNX CUDA add-on was not installed (%1); %2.").arg(why, step.failNote.isEmpty() ? QStringLiteral("the helper works without it") : step.failNote);
     }
 }

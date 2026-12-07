@@ -12,9 +12,10 @@ namespace {
 struct ScriptedShell : RemoteShell {
     int *runs;
     int exitCode;
+    QString err = QStringLiteral("not enough free space");
     RemoteResult run(const QString &, const QByteArray &, const std::function<void(const QString &)> &) override {
         ++*runs;
-        return RemoteResult{exitCode, {}, exitCode ? QStringLiteral("not enough free space") : QString()};
+        return RemoteResult{exitCode, {}, exitCode ? err : QString()};
     }
 };
 } // namespace
@@ -154,6 +155,59 @@ private slots:
         queued();
         QCOMPARE(addon->state(), HostAddon::State::Installed);
         QCOMPARE(runs, 2);
+    }
+    // A download curl refused: the reason is curl's line, once, with no sentence around it (each place that says it has its own); the log
+    // still gets the whole note.
+    void aFailedDownloadsReasonIsCurlsLineOnce() {
+        int runs = 0;
+        AddonInstallJob job;
+        PairStep step;
+        step.command = "ADDON curl --max-time 1500 x";
+        step.optional = true;
+        step.failNote = "ONNX ops run on the pod's processor until it is installed";
+        job.steps = {step};
+        job.shell = [&](const SshHost &, std::function<bool()>) {
+            auto shell = std::make_unique<ScriptedShell>();
+            shell->runs = &runs;
+            shell->exitCode = 22;
+            shell->err = "curl: (22) The requested URL returned error: 403\nDownload ONNX CUDA add-on failed (curl status 22)\n";
+            return std::unique_ptr<RemoteShell>(std::move(shell));
+        };
+        QStringList said;
+        job.say = [&](const QString &line) { said << line; };
+        QCOMPARE(runAddonInstall(job, [](const QString &) {}), QString("curl: (22) The requested URL returned error: 403"));
+        QVERIFY(said.join(' ').contains("processor until it is installed"));
+    }
+    // A pod's add-on belongs to that pod: another pod's id (or none, the pod ended) forgets what was known, the same pod keeps it.
+    void followingAnotherPodForgetsTheOldPodsAddon() {
+        HostAddon addon;
+        QVERIFY(!addon.follow("podone1"));
+        addon.markInstalled();
+        QVERIFY(!addon.follow("podone1"));
+        QCOMPARE(addon.state(), HostAddon::State::Installed);
+        QVERIFY(addon.follow("podtwo2"));
+        QCOMPARE(addon.state(), HostAddon::State::Idle);
+        QCOMPARE(addon.pod(), QString("podtwo2"));
+        addon.skip("curl: (22)", true);
+        addon.setRetry([] {});
+        QVERIFY(addon.follow(QString()));
+        QCOMPARE(addon.state(), HostAddon::State::Idle);
+        QVERIFY(!addon.hasRetry());
+    }
+    // Installing in another process: a run waits (no gate), nothing here can retry it, and its end goes back to Idle for the record to say.
+    void anInstallElsewhereWaitsAndEndsIdle() {
+        HostAddon addon;
+        addon.installingElsewhere();
+        QVERIFY(addon.elsewhere());
+        QVERIFY(!addon.gate());
+        addon.setRetry([] {});
+        QVERIFY(!addon.retry());
+        addon.elsewhereOver();
+        QVERIFY(!addon.elsewhere());
+        QCOMPARE(addon.state(), HostAddon::State::Idle);
+        addon.expectInstall(); // this process's own install is never taken for another's
+        addon.installingElsewhere();
+        QVERIFY(!addon.elsewhere());
     }
     void noAddonStepLeavesTheStateOfWhatThePlanFound() {
         HostAddon fine, old, none;

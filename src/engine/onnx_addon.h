@@ -73,6 +73,8 @@ bool capabilityNeedsOnnxAddon(const QString &capability);
 
 // What the add-on weighs and takes, for the question that offers its install (#997): "about 1.1 GB, a few minutes on a fast line".
 inline constexpr int kOnnxAddonDownloadMb = 1200;
-QString onnxAddonOfferText(const QStringList &hosts); // names every host the run waits on
+// Names every host the run waits on. `needed`: a step told to use CUDA "needs" it; a device-auto step would run on the processor without it, so
+// it "runs faster with" it.
+QString onnxAddonOfferText(const QStringList &hosts, bool needed = true);
 
 } // namespace fugue
