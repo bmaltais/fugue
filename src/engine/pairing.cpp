@@ -172,7 +172,7 @@ constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
 // answer 206, or a small file uses one stream (the same code with one part). A host with too little free space fails first (exit 7). A failing
 // part stops the others and fails the step with curl's status (curl's message is on stderr). The script's traps (progressTraps) kill every
 // background curl when the connection or the script ends, so a cancel leaves no curl behind.
-// $FUGUE_DL_MIN_PARALLEL overrides the size threshold (tests). Plain POSIX sh. Usage: fugue_dl <label> <file> <url>
+// $FUGUE_DL_MIN_PARALLEL overrides the size threshold and $FUGUE_DL_POLL the seconds between progress lines (tests). Plain POSIX sh. Usage: fugue_dl <label> <file> <url>
 QString downloadFunction(const QString &base, int maxSeconds) {
     const QString get = curlCommand(base, maxSeconds);
     const QString shortCurl = curlCommand(base, 20).replace(QStringLiteral("--max-time 20"), QStringLiteral("-m 20")).replace(QStringLiteral("--retry 3"), QStringLiteral("--retry 1"));
@@ -225,7 +225,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "    done\n"
                           "    run=$left; c=$run\n"
                           "    echo \"fugue-progress: ${total:-0} $(fugue_dl_done \"$2\" \"$np\") $1\"\n"
-                          "    [ -z \"$run\" ] || sleep 1\n"
+                          "    [ -z \"$run\" ] || sleep \"${FUGUE_DL_POLL:-1}\"\n"
                           "  done\n"
                           "  if [ \"$np\" -le 1 ]; then\n"
                           "    mv \"$2.part0\" \"$2\"\n"

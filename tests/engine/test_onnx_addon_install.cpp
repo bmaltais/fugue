@@ -98,7 +98,7 @@ class TestOnnxAddonInstall : public QObject {
     QString providers() const { return m_dir.path() + QStringLiteral("/providers.json"); }
 
     // A fake curl for the parallel download: a HEAD answers the size of the file:// target, the one-byte range probe answers 206 (200 in mode
-    // "noranges"), every other call logs itself and goes to the real curl, except by mode: "stagger" holds back parts 2 and 3 for 2.5 s,
+    // "noranges"), every other call logs itself and goes to the real curl, except by mode: "stagger" holds back parts 2 and 3 for 0.5 s,
     // "hang" never finishes (it logs its pid), "failpart" fails part 2 after a moment while the others hang.
     void installFakeCurl(const QString &mode) {
         const QString real = QStandardPaths::findExecutable(QStringLiteral("curl"));
@@ -114,9 +114,9 @@ class TestOnnxAddonInstall : public QObject {
                          "esac\n"
                          "case \"$mode:$*\" in\n"
                          "hang:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
-                         "failpart:*' -r '*part2*) sleep 0.3; echo 'curl: (22) fake boom' >&2; exit 22 ;;\n"
+                         "failpart:*' -r '*part2*) sleep 0.1; echo 'curl: (22) fake boom' >&2; exit 22 ;;\n"
                          "failpart:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
-                         "stagger:*' -r '*part2*|stagger:*' -r '*part3*) sleep 2.5 ;;\n"
+                         "stagger:*' -r '*part2*|stagger:*' -r '*part3*) sleep 0.5 ;;\n"
                          "esac\nexec " + real + " \"$@\"\n").toUtf8());
     }
     QString addonCommand(const PairPlan &plan) const {
@@ -135,10 +135,10 @@ class TestOnnxAddonInstall : public QObject {
     }
     bool noTempLeft() const { return QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty(); }
     bool allGone(const QList<qint64> &pids) const {
-        for (int tries = 0; tries < 50; ++tries) {
+        for (int tries = 0; tries < 250; ++tries) {
             if (std::none_of(pids.cbegin(), pids.cend(), alive))
                 return true;
-            QTest::qWait(100);
+            QTest::qWait(20);
         }
         return false;
     }
@@ -156,7 +156,10 @@ private slots:
                         "#!/bin/sh\ncase \"$*\" in\n*driver_version*) cat \"$HOME/driver\" ;;\n*query-gpu*) echo 'Fake GPU 1' ;;\n*) echo '| NVIDIA-SMI 1 Driver 2 CUDA Version: 12.9 |' ;;\nesac\n");
         makeHelper();
         setDriver(QStringLiteral("590.48.01"));
+        // fugue_dl prints a progress line and sleeps a second while curl runs, so every download would cost at least a second: poll fast.
+        qputenv("FUGUE_DL_POLL", "0.05");
     }
+    void cleanupTestCase() { qunsetenv("FUGUE_DL_POLL"); }
 
     void detectionReadsTheDriverAndTheAddonInPlace() {
         ScratchShell shell(m_home, m_bin);
@@ -311,11 +314,11 @@ private slots:
         QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"late\"")));
     }
 
-    void theDownloadSaysWhereItIsOnceASecondAndTheCheckStays() {
-        // A curl that takes its time (the real one finishes a local file at once), so the script's loop has seconds to print.
+    void theDownloadSaysWhereItIsAsItGoesAndTheCheckStays() {
+        // A curl whose download takes its time (the real one finishes a local file at once), so the script's loop (every FUGUE_DL_POLL s) has time to print.
         const QString real = QStandardPaths::findExecutable(QStringLiteral("curl"));
         QVERIFY(!real.isEmpty());
-        writeExecutable(m_bin + QStringLiteral("/curl"), ("#!/bin/sh\ncase \"$*\" in *' -I '*|*' -I') ;; *) sleep 2.5 ;; esac\nexec " + real + " \"$@\"\n").toUtf8());
+        writeExecutable(m_bin + QStringLiteral("/curl"), ("#!/bin/sh\ncase \"$*\" in *.part*" + addonAsset() + ") sleep 0.3 ;; esac\nexec " + real + " \"$@\"\n").toUtf8());
         const QString sha = makeAddon(QStringLiteral("slow"));
         ScratchShell shell(m_home, m_bin);
         PairCallbacks callbacks;
@@ -337,7 +340,7 @@ private slots:
         // RunPod sets `progress` and no `line`: the helper's release stage must still report.
         const QString real = QStandardPaths::findExecutable(QStringLiteral("curl"));
         QVERIFY(!real.isEmpty());
-        writeExecutable(m_bin + QStringLiteral("/curl"), ("#!/bin/sh\ncase \"$*\" in *-I*) ;; *) sleep 1.5 ;; esac\nexec " + real + " \"$@\"\n").toUtf8());
+        writeExecutable(m_bin + QStringLiteral("/curl"), ("#!/bin/sh\ncase \"$*\" in *.part*" + helperAssetName() + ".tar.zst) sleep 0.3 ;; esac\nexec " + real + " \"$@\"\n").toUtf8());
         ScratchShell shell(m_home, m_bin);
         PairCallbacks callbacks;
         QStringList texts;
@@ -452,8 +455,8 @@ private slots:
         process.setWorkingDirectory(m_home);
         process.start(QStringLiteral("sh"), {QStringLiteral("-c"), command});
         QVERIFY(process.waitForStarted());
-        for (int tries = 0; tries < 100 && curlPids().size() < 4; ++tries)
-            QTest::qWait(100);
+        for (int tries = 0; tries < 500 && curlPids().size() < 4; ++tries)
+            QTest::qWait(20);
         const QList<qint64> pids = curlPids();
         QCOMPARE(pids.size(), 4);
         process.terminate(); // what a closed ssh does to the script
