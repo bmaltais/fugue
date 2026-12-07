@@ -325,18 +325,17 @@ struct Rig {
         QQuickItem *readout = itemNamed("runCostReadout");
         return readout && readout->isVisible() ? readout->property("text").toString() : QString();
     }
-    // The Run on list's lines: "name: text".
+    // The Run on menu's lines a service: "name: text" (the rows under "What each paid service would charge").
     QStringList serviceLines() const {
         QStringList lines;
-        for (QQuickItem *row : itemsNamed("runOnServiceCost")) {
-            QString name, text;
-            for (QQuickItem *child : row->findChildren<QQuickItem *>()) {
-                if (child->objectName() == "runOnServiceName")
-                    name = child->property("text").toString();
-                else if (child->objectName() == "runOnServiceAmount")
-                    text = child->property("text").toString();
-            }
-            lines << name + ": " + text;
+        bool under = false;
+        QObject *menu = find("runOnSummaryMenu");
+        for (const QVariant &row : menu ? menu->property("entries").toList() : QVariantList{}) {
+            const QVariantMap entry = row.toMap();
+            if (entry.value("separator").toBool() || entry.value("heading").toBool())
+                under = entry.value("text").toString() == QStringLiteral("What each paid service would charge");
+            else if (under && entry.contains("detail"))
+                lines << entry.value("text").toString() + ": " + entry.value("detail").toString();
         }
         return lines;
     }
@@ -353,11 +352,11 @@ struct Rig {
         QQuickItem *summary = itemNamed("runToolbarRunOn");
         QVERIFY(summary);
         QMetaObject::invokeMethod(summary, "show");
-        QTRY_VERIFY(find("runOnPopover") && find("runOnPopover")->property("opened").toBool());
+        QTRY_VERIFY(find("runOnSummaryMenu") && find("runOnSummaryMenu")->property("opened").toBool());
     }
     void closeList() {
-        if (find("runOnPopover") && find("runOnPopover")->property("opened").toBool())
-            QMetaObject::invokeMethod(find("runOnPopover"), "close");
+        if (find("runOnSummaryMenu") && find("runOnSummaryMenu")->property("opened").toBool())
+            QMetaObject::invokeMethod(find("runOnSummaryMenu"), "close");
     }
     // An input of a node written as an edit would write it, in one undo step.
     void write(const QString &node, const QString &input, const QJsonValue &value) {
@@ -495,7 +494,6 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(r.figure().isEmpty(), qPrintable(r.figure()), 8000);
         r.openList();
         QTRY_VERIFY(r.serviceLines().isEmpty());
-        QVERIFY(r.itemsNamed("runOnServiceCost").isEmpty());
     }
 
     // Get ready: a row says what the run will cost, before the yes, from the same check; none for a free run. A person on the keyboard opens its
@@ -1075,7 +1073,14 @@ private slots:
         const auto centre = [](QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, 0)).x(); };
         r.openList();
         QQuickItem *name = nullptr, *amount = nullptr;
-        QTRY_VERIFY((name = r.itemNamed("runOnServiceName")) && (amount = r.itemNamed("runOnServiceAmount")));
+        QTRY_VERIFY([&] {
+            for (QQuickItem *text : r.itemsNamed("widgetMenuText"))
+                if (text->property("text").toString() == QStringLiteral("Paid module"))
+                    for (QQuickItem *sibling : (name = text)->parentItem()->childItems())
+                        if (sibling->objectName() == "widgetMenuDetail")
+                            amount = sibling;
+            return name && amount;
+        }());
         QTRY_VERIFY(mirrored ? centre(name) > centre(amount) : centre(name) < centre(amount));
         r.closeList();
         r.app.workflows.readiness()->show();

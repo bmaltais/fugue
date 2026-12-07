@@ -761,7 +761,6 @@ ApplicationWindow {
             runOnKind: App.runOn ? App.runOn.summaryKind : ""
             runOnNodes: App.runOn ? App.runOn.differing : []
             runOnBilled: App.runOn ? App.runOn.billed : false
-            runOnFollowing: App.runOn ? App.runOn.following : false
             runOnCanSetDefault: App.runOn !== null && App.settings !== null && App.runOn.canSetDefault
             runOnIsDefault: App.runOn !== null && App.runOn.workflow !== "" && App.runOn.workflow === App.runOn.computerDefault
             runOnMissingDefault: App.runOn ? App.runOn.missingDefault : ""

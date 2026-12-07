@@ -218,6 +218,9 @@ Popup {
                   : menu.rowHeight
             radius: Math.min(menu.look.params.cornerChip * menu.look.unit, 0.45 * height) // the chip corner, as every menu row (look parameters)
             color: ListView.isCurrentItem && usable ? menu.look.menuRow : "transparent"
+            // Read as one line: "fal.ai about $0.04", "Upscale RunPod".
+            Accessible.role: separator ? Accessible.Separator : heading ? Accessible.Heading : usable && !message ? Accessible.MenuItem : Accessible.StaticText
+            Accessible.name: [modelData.text ?? "", modelData.detail ?? ""].filter(t => t !== "").join(" ")
             Rectangle {
                 visible: entry.separator
                 x: 8
@@ -304,6 +307,7 @@ Popup {
             }
             Text {
                 id: detail
+                objectName: "widgetMenuDetail"
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 height: menu.rowHeight
