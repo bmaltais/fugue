@@ -17,7 +17,7 @@
 // trust.json in the state folder of the root, per instance name with the instance's fingerprint (its type and address):
 //
 //   {"instances": {"My endpoint": "http|https://api.example.com/v1"},
-//    "hostFiles": {"gx10": {"fingerprint": "http|http://gx10:8787", "files": ["<HostDownload::trustKey()>"]}}}
+//    "hostFiles": {"gx10": {"fingerprint": "http|http://gx10:8787", "files": ["<HostDownload::trustKey()>"], "hashes": {"<key>": "<the host's hash of it>"}}}}
 //
 // `hostFiles` holds the host's own files the person said to always use (the question "Use the files gx10 has?", #997), under the host's
 // fingerprint, so the answers go with it as the others do.
@@ -107,8 +107,10 @@ public:
     // "Always use <host>'s copy of this file" (#997): the person's yes to the host's own file of the workflow's file's name and another size,
     // kept per host and per file (`key` is HostDownload::trustKey()) in the same file and with the same lifetime: prune() forgets a host's
     // answers with the host. A no is never kept.
-    bool hostFileAllowed(const ProviderInstance &host, const QString &key) const;
-    Errors allowHostFiles(const ProviderInstance &host, const QStringList &keys);
+    // `hostHash`: the host's hash of its file now, when known; an answer kept with another known hash no longer holds (the file changed).
+    bool hostFileAllowed(const ProviderInstance &host, const QString &key, const QString &hostHash = {}) const;
+    // `keys`: file key -> the host's hash of it when known ("" when not).
+    Errors allowHostFiles(const ProviderInstance &host, const QMap<QString, QString> &keys);
 
 private:
     QString m_path;

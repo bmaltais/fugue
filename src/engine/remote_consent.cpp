@@ -322,22 +322,35 @@ Errors RemoteConsent::prune(const QList<ProviderInstance> &instances) {
     return writeDocument(m_path, left, leftFiles);
 }
 
-bool RemoteConsent::hostFileAllowed(const ProviderInstance &host, const QString &key) const {
+bool RemoteConsent::hostFileAllowed(const ProviderInstance &host, const QString &key, const QString &hostHash) const {
     const QJsonObject entry = readHostFiles(m_path).value(host.name).toObject();
-    return entry.value("fingerprint").toString() == consentFingerprint(host) && entry.value("files").toArray().contains(key);
+    if (entry.value("fingerprint").toString() != consentFingerprint(host) || !entry.value("files").toArray().contains(key))
+        return false;
+    const QString kept = entry.value("hashes").toObject().value(key).toString();
+    return kept.isEmpty() || hostHash.isEmpty() || kept == hostHash; // a file known to have changed content asks again
 }
 
-Errors RemoteConsent::allowHostFiles(const ProviderInstance &host, const QStringList &keys) {
+Errors RemoteConsent::allowHostFiles(const ProviderInstance &host, const QMap<QString, QString> &keys) {
     if (keys.isEmpty())
         return {};
     QMutexLocker lock(&fileLock());
     QJsonObject all = readHostFiles(m_path);
     QJsonObject entry = all.value(host.name).toObject();
-    QJsonArray files = entry.value("fingerprint").toString() == consentFingerprint(host) ? entry.value("files").toArray() : QJsonArray();
-    for (const QString &key : keys)
-        if (!files.contains(key))
-            files.append(key);
-    all.insert(host.name, QJsonObject{{"fingerprint", consentFingerprint(host)}, {"files", files}});
+    const bool same = entry.value("fingerprint").toString() == consentFingerprint(host);
+    QJsonArray files = same ? entry.value("files").toArray() : QJsonArray();
+    QJsonObject hashes = same ? entry.value("hashes").toObject() : QJsonObject();
+    for (auto it = keys.cbegin(); it != keys.cend(); ++it) {
+        if (!files.contains(it.key()))
+            files.append(it.key());
+        if (it.value().isEmpty())
+            hashes.remove(it.key());
+        else
+            hashes.insert(it.key(), it.value());
+    }
+    QJsonObject made{{"fingerprint", consentFingerprint(host)}, {"files", files}};
+    if (!hashes.isEmpty())
+        made.insert("hashes", hashes);
+    all.insert(host.name, made);
     return writeDocument(m_path, readInstances(m_path), all);
 }
 

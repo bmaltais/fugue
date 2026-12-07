@@ -193,8 +193,8 @@ private slots:
         const ProviderInstance other = instance("gx11", "omarchy", "http://192.168.1.6:8787");
         const ProviderInstance cloud = instance("Cloud", "http", "https://api.example.com/v1");
         QVERIFY(!consent.hostFileAllowed(gx, "a"));
-        QVERIFY(consent.allowHostFiles(gx, {"a", "b"}).isEmpty());
-        QVERIFY(consent.allowHostFiles(gx, {"b", "c"}).isEmpty()); // no double entries
+        QVERIFY(consent.allowHostFiles(gx, {{"a", ""}, {"b", ""}}).isEmpty());
+        QVERIFY(consent.allowHostFiles(gx, {{"b", ""}, {"c", ""}}).isEmpty()); // no double entries
         QVERIFY(consent.hostFileAllowed(gx, "a") && consent.hostFileAllowed(gx, "b") && consent.hostFileAllowed(gx, "c"));
         QVERIFY(!consent.hostFileAllowed(gx, "d"));    // another file of the host still asks
         QVERIFY(!consent.hostFileAllowed(other, "a")); // another host still asks
@@ -202,17 +202,22 @@ private slots:
         // The off-machine answers share the file and neither wipes the other.
         QVERIFY(consent.allow(cloud).isEmpty());
         QVERIFY(consent.hostFileAllowed(gx, "a") && consent.isAllowed(cloud));
-        QVERIFY(consent.allowHostFiles(other, {"a"}).isEmpty());
+        QVERIFY(consent.allowHostFiles(other, {{"a", ""}}).isEmpty());
         // Removing the host forgets its files (and only its): the way the off-machine answers go.
         QVERIFY(consent.prune({other, cloud}).isEmpty());
         QVERIFY(!consent.hostFileAllowed(gx, "a"));
         QVERIFY(consent.hostFileAllowed(other, "a") && consent.isAllowed(cloud));
         // A host put back asks again; a host whose address changed too.
-        QVERIFY(consent.allowHostFiles(gx, {"a"}).isEmpty());
+        QVERIFY(consent.allowHostFiles(gx, {{"a", ""}}).isEmpty());
         QVERIFY(consent.prune({instance("gx10", "omarchy", "http://192.168.1.9:8787"), other, cloud}).isEmpty());
         QVERIFY(!consent.hostFileAllowed(gx, "a"));
-        QVERIFY(consent.allowHostFiles(gx, {}).isEmpty()); // nothing to keep: nothing written
+        QVERIFY(consent.allowHostFiles(gx, QMap<QString, QString>()).isEmpty()); // nothing to keep: nothing written
         QVERIFY(!consent.hostFileAllowed(gx, ""));
+        // The host's hash is kept with the answer: the same file asks nothing, a file whose known hash changed asks again.
+        QVERIFY(consent.allowHostFiles(gx, {{"h", "sha256:aa"}, {"n", ""}}).isEmpty());
+        QVERIFY(consent.hostFileAllowed(gx, "h", "sha256:aa") && consent.hostFileAllowed(gx, "h", ""));
+        QVERIFY(!consent.hostFileAllowed(gx, "h", "sha256:bb"));
+        QVERIFY(consent.hostFileAllowed(gx, "n", "sha256:bb")); // none kept: nothing to compare
     }
 
     void aCheckSaysWhereEachNodeGoesAndARunRefusesWithoutTheYes() {

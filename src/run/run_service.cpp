@@ -1063,20 +1063,25 @@ public:
         const RemoteConsent consent(consentPath());
         plan.markTrusted([&](const HostDownload &item) {
             const auto host = std::find_if(instances.cbegin(), instances.cend(), [&](const ProviderInstance &i) { return i.name == item.host; });
-            return host != instances.cend() && consent.hostFileAllowed(*host, item.trustKey());
+            return host != instances.cend() && consent.hostFileAllowed(*host, item.trustKey(), item.hostHash);
         });
     }
 
-    // The yes with "Always use" ticked: every host file the question offered is kept for its host, with the remembered consents.
-    void rememberHostFiles(const HostDownloadPlan &plan, const QList<ProviderInstance> &instances) {
+    // The yes with "Always use" ticked: every host file the question offered is kept for its host, with the remembered consents. A store that
+    // cannot be written is said in the run's output (a warning), not only logged: the question will be asked again.
+    void rememberHostFiles(const QString &id, const HostDownloadPlan &plan, const QList<ProviderInstance> &instances) {
         RemoteConsent consent(consentPath());
         for (const ProviderInstance &host : instances) {
-            QStringList keys;
+            QMap<QString, QString> keys;
             for (const HostDownload &item : plan.items)
                 if (item.trustable() && !item.present && item.host == host.name)
-                    keys << item.trustKey();
-            if (const Errors failed = consent.allowHostFiles(host, keys); !failed.isEmpty())
-                qWarning().noquote() << "Could not keep the always-use answer:" << failed.first().message;
+                    keys.insert(item.trustKey(), item.hostHash);
+            if (const Errors failed = consent.allowHostFiles(host, keys); !failed.isEmpty()) {
+                Error note = makeError(QStringLiteral("always_use_not_kept"),
+                                       QStringLiteral("Could not keep \"Always use %1's copy\": %2 It will be asked again next time.").arg(host.name, failed.first().message));
+                note.severity = Error::Severity::Warning;
+                m_notes[id] << note;
+            }
         }
     }
 
@@ -1106,7 +1111,7 @@ public:
             return;
         }
         if (remember)
-            rememberHostFiles(down.plan, down.instances);
+            rememberHostFiles(id, down.plan, down.instances);
         if (down.plan.toFetch().isEmpty() && down.plan.toUpload().isEmpty()) { // only host files of the workflow's names to use (#814): nothing to fetch, the runs start
             const Downloading answered = m_downloads.takeAt(found);
             QList<Parked> runs = answered.runs;

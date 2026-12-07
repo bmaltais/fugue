@@ -1222,6 +1222,45 @@ private slots:
         QTRY_COMPARE(asked.size(), 2);
     }
 
+    // #997: the question's rows leave out a trusted file, so a row index chosen in the question is the plan's item among the listed ones.
+    void chooseCountsOnlyTheRowsTheQuestionLists() {
+        HostDownload trusted;
+        trusted.sameName = true;
+        trusted.trusted = true;
+        trusted.model = QStringLiteral("own.safetensors");
+        HostDownload fetch;
+        fetch.model = QStringLiteral("a.safetensors");
+        fetch.hostName = QStringLiteral("diffusion_models/a.safetensors");
+        DownloadVariant first, second;
+        first.name = QStringLiteral("a.safetensors");
+        second.name = QStringLiteral("a-fp8.safetensors");
+        second.size = 100;
+        fetch.variants = {first, second};
+        HostDownloadPlan plan;
+        plan.items = {trusted, fetch};
+        QVERIFY(plan.choose(0, 1)); // row 0 is the download, not the trusted file
+        QCOMPARE(plan.items.at(1).variant, 1);
+        QCOMPARE(plan.items.at(1).model, QStringLiteral("a-fp8.safetensors"));
+        QVERIFY(!plan.choose(1, 1)); // only one row
+    }
+
+    // #997: what a yes is kept for names the workflow's file by its hash, and the host's own file's hash is compared apart from the key.
+    void theTrustKeyNamesTheWorkflowsFileByItsHash() {
+        HostDownload item;
+        item.resource = QStringLiteral("fugue/diffusion-model");
+        item.model = QStringLiteral("a.safetensors");
+        item.size = 10;
+        item.hostFile = QStringLiteral("a.safetensors");
+        item.hostSize = 11;
+        item.baseHash = QStringLiteral("sha256:aa");
+        HostDownload other = item;
+        other.baseHash = QStringLiteral("sha256:bb"); // another workflow file of the same name and size
+        QVERIFY(item.trustKey() != other.trustKey());
+        other = item;
+        other.hostHash = QStringLiteral("sha256:cc"); // the host's hash is not in the key
+        QCOMPARE(item.trustKey(), other.trustKey());
+    }
+
     // #997: a plain yes keeps nothing, and a no (even with the box ticked) keeps nothing: the question comes back.
     void aYesWithoutAlwaysAndANoKeepNothing() {
         Rig rig;

@@ -185,6 +185,18 @@ private slots:
         press(app, "hostDownloadCancel"); // a no keeps nothing, and the next question starts unticked
         QTRY_VERIFY(!box->property("visible").toBool());
         QVERIFY(!box->property("always").toBool());
+        // Two questions waiting: the second replaces the first in one change and starts unticked.
+        emit service.hostDownloadsNeeded("run-6", use, 1);
+        QTRY_VERIFY(box->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(always, "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(box->property("always").toBool());
+        emit service.hostDownloadsNeeded("run-7", use, 1); // queued behind run-6
+        press(app, "hostDownloadCancel");                 // run-6 answered: run-7's question is shown
+        QTRY_COMPARE(box->property("shownRun").toString(), QStringLiteral("run-7"));
+        QVERIFY(!box->property("always").toBool());
+        QVERIFY(!always->property("checked").toBool());
+        press(app, "hostDownloadCancel");
+        QTRY_VERIFY(!box->property("visible").toBool());
         emit service.hostDownloadsNeeded("run-5", askable, 1); // a download of files the host lacks: no such choice
         QTRY_VERIFY(box->property("opened").toBool());
         QVERIFY(!always->property("visible").toBool());

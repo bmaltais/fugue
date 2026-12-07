@@ -3038,6 +3038,7 @@
   "Always use %1's copy of this file": "Always use %1's copy of this file",
   "Always use %1's copy of these files": "Always use %1's copy of these files",
   "Not asked again for this file on this host. Removing the host forgets it.": "Not asked again for this file on this host. Removing the host forgets it.",
+  "Not asked again for these files on these hosts. Removing a host forgets its files.": "Not asked again for these files on these hosts. Removing a host forgets its files.",
   "%1 has a file named %2 (%3). Use it?": "%1 has a file named %2 (%3). Use it?",
   "%1 has a file named %2 (%3), and %4": "%1 has a file named %2 (%3), and %4",
   "The run reads the host's file, and its nodes say it is not the workflow's own.": "The run reads the host's file, and its nodes say it is not the workflow's own.",

@@ -232,7 +232,7 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
 bool HostDownloadPlan::choose(int itemIndex, int variantIndex) {
     int seen = 0;
     for (HostDownload &item : items) {
-        if (item.present)
+        if (item.present || item.trusted) // the rows the question lists (toAsk)
             continue;
         if (seen++ != itemIndex)
             continue;
@@ -277,7 +277,7 @@ QString HostDownload::key() const {
 }
 
 QString HostDownload::trustKey() const {
-    return QStringLiteral("%1\n%2\n%3\n%4\n%5").arg(resource, model, QString::number(size), hostFile, QString::number(hostSize));
+    return QStringLiteral("%1\n%2\n%3\n%4\n%5\n%6").arg(resource, model, QString::number(size), baseHash, hostFile, QString::number(hostSize));
 }
 
 QString replacementNote(const HostDownload &item) {

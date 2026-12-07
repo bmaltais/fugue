@@ -219,7 +219,7 @@ struct HostDownloadPlan {
     qint64 totalBytes() const;
     // The bytes to send from this computer.
     qint64 uploadBytes() const;
-    // Chooses version `variant` of item `item` of toFetch(): the file, its source and its hash are the version's, and the run reads that file on the
+    // Chooses version `variant` of item `item` of the rows the question lists (toAsk(), so not a present or trusted one): the file, its source and its hash are the version's, and the run reads that file on the
     // host (uses()). False for an index that is out of range.
     bool choose(int item, int variant);
     // Re-checks a source's host against these offers (set by planHostDownloads), when a version is chosen.

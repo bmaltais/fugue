@@ -44,7 +44,10 @@ Question {
     readonly property string alwaysText: models.filter(m => m.same_name === true).length > 1 ? qsTr("Always use %1's copy of these files").arg(hostsText)
                                                                                            : qsTr("Always use %1's copy of this file").arg(hostsText)
     readonly property bool canAlways: canDownload && someUse && !downloading
-    onVisibleChanged: if (!visible) always = false // the next question starts unticked
+    // The next question starts unticked: when it closes, and when another run's question replaces it in one change (two waiting).
+    readonly property string shownRun: info.run || ""
+    onShownRunChanged: always = false
+    onVisibleChanged: if (!visible) always = false
     function answer(allow) {
         App.runs.answerDownload(allow, allow && always && canAlways)
     }
@@ -219,7 +222,9 @@ Question {
             KitRow {
                 look: ask.look
                 label: ask.alwaysText
-                hint: qsTr("Not asked again for this file on this host. Removing the host forgets it.")
+                hint: ask.models.filter(m => m.same_name === true).length > 1 || (ask.info.hosts || []).length > 1
+                      ? qsTr("Not asked again for these files on these hosts. Removing a host forgets its files.")
+                      : qsTr("Not asked again for this file on this host. Removing the host forgets it.")
                 target: alwaysSwitch
                 KitToggle {
                     id: alwaysSwitch
