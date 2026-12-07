@@ -15,7 +15,8 @@ namespace fugue {
 // The speed over the last few seconds (a moving average, so one slow second does not swing the estimate).
 class DownloadRate {
 public:
-    explicit DownloadRate(qint64 windowMs = 5000) : m_windowMs(windowMs) {}
+    DownloadRate() = default;
+    explicit DownloadRate(qint64 windowMs) : m_windowMs(windowMs) {}
     // `bytes` so far, at `nowMs` (any steady clock). Bytes going down is a new download: the average starts again.
     void add(qint64 nowMs, qint64 bytes);
     // Bytes per second over the window; 0 until two samples at different times exist.
@@ -27,7 +28,7 @@ private:
         qint64 timeMs;
         qint64 bytes;
     };
-    qint64 m_windowMs;
+    qint64 m_windowMs = 5000;
     std::deque<Sample> m_samples;
 };
 

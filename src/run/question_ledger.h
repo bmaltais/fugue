@@ -29,6 +29,7 @@ public:
         bool inProgress = false; // download only: answered yes, its downloads go on; the entry stays listed
         QJsonObject progress;    // download only: the last run.downloading event
         QString speedText;       // download only: "412 / 1,200 MB  18 MB/s  about 45 s left" (download_progress.h), "" outside a download
+        QString rateFor;         // download only: stage and index the average is of
         DownloadRate rate;       // download only: the moving average speedText is made from
     };
 

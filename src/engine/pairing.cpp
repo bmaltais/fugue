@@ -66,7 +66,9 @@ std::function<void(const QString &)> lineSink(const PairCallbacks &callbacks) {
             }
             meter->rate.add(meter->clock.elapsed(), sample->done);
             if (callbacks.progress)
-                callbacks.progress(formatDownloadProgress(sample->label, sample->done, sample->total, meter->rate.bytesPerSecond()));
+                callbacks.progress(formatDownloadProgress(show(sample->label), sample->done, sample->total, meter->rate.bytesPerSecond()));
+        } else if (text.startsWith(QLatin1String("fugue-progress:"))) {
+            return; // a progress line that cannot be read is never shown as a line
         } else if (callbacks.line) {
             callbacks.line(show(text));
         }
@@ -162,18 +164,19 @@ QString curlCommand(const QString &base, int maxSeconds = 1800) {
 // Usage: fugue_dl <label> <file> <url>
 QString downloadFunction(const QString &base, int maxSeconds) {
     const QString get = curlCommand(base, maxSeconds);
-    const QString head = curlCommand(base, 20).replace(QStringLiteral("--max-time 20"), QStringLiteral("-m 20")) + QStringLiteral(" -I");
-    return QStringLiteral("c=\n"
-                          "fugue_dl() {\n"
-                          "  total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {print v+0}')\n"
+    const QString head = curlCommand(base, 20).replace(QStringLiteral("--max-time 20"), QStringLiteral("-m 20")).replace(QStringLiteral("--retry 3"), QStringLiteral("--retry 1")) + QStringLiteral(" -I");
+    return QStringLiteral("fugue_dl() {\n"
+                          "  total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {printf \"%.0f\", $2; exit}')\n"
                           "  %2 -o \"$2\" \"$3\" &\n"
                           "  c=$!\n"
                           "  while kill -0 \"$c\" 2>/dev/null; do\n"
-                          "    n=$(stat -c %s \"$2\" 2>/dev/null || wc -c < \"$2\" 2>/dev/null || echo 0)\n"
+                          "    n=$(stat -c %s \"$2\" 2>/dev/null || { wc -c < \"$2\"; } 2>/dev/null || echo 0)\n"
                           "    echo \"fugue-progress: ${total:-0} $n $1\"\n"
                           "    sleep 1\n"
                           "  done\n"
-                          "  wait \"$c\"\n"
+                          "  wait \"$c\" || { s=$?; c=; return $s; }\n"
+                          "  c=\n"
+                          "  echo \"fugue-progress: ${total:-0} $(stat -c %s \"$2\" 2>/dev/null || echo 0) $1\"\n"
                           "}\n")
         .arg(head, get);
 }
@@ -181,7 +184,8 @@ QString downloadFunction(const QString &base, int maxSeconds) {
 // The traps of a script that downloads with fugue_dl: whatever ends it (also a closed ssh: a hangup or a broken pipe) ends the curl too,
 // then `cleanup` runs.
 QString progressTraps(const QString &cleanup) {
-    return QStringLiteral("trap '{ [ -z \"$c\" ] || kill \"$c\" 2>/dev/null || true; }; %1' EXIT\n"
+    return QStringLiteral("c=\n"
+                          "trap '{ [ -z \"$c\" ] || kill \"$c\" 2>/dev/null || true; }; %1' EXIT\n"
                           "trap 'exit 1' HUP INT TERM PIPE\n")
         .arg(cleanup);
 }
@@ -194,8 +198,8 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     script += QStringLiteral("set -e\n"
                              "d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-pair.XXXXXX\")\n"
                              "cd \"$d\"\n");
-    script += downloadFunction(options.releaseBase, 1800);
     script += progressTraps(QStringLiteral("rm -rf \"$d\""));
+    script += downloadFunction(options.releaseBase, 1800);
     script += QStringLiteral("fugue_dl 'Download Fugue helper' %1 %2\n").arg(quotedAsset, shellQuote(options.releaseBase + QStringLiteral("/") + asset));
     script += QStringLiteral("got=$(sha256sum %1 | cut -d' ' -f1)\n").arg(quotedAsset);
     script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(sha256), asset, sha256);
@@ -223,8 +227,8 @@ QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &dec
                              "t=$(mktemp -d onnx-cuda.tmp.XXXXXX)\n"
                              "echo 'downloading the ONNX CUDA add-on (about 1.2 GB), once per host and add-on build'\n")
                   .arg(shellQuote(paths.lib), QString::number(decision.needKb), QString::number((decision.needKb + 1048575) / 1048576), shellQuote(paths.lib));
-    script += downloadFunction(options.releaseBase, options.addonMaxSeconds);
     script += progressTraps(QStringLiteral("rm -rf \"$t\""));
+    script += downloadFunction(options.releaseBase, options.addonMaxSeconds);
     script += QStringLiteral("fugue_dl 'Download ONNX CUDA add-on' \"$t/dl\" %1\n").arg(shellQuote(options.releaseBase + QStringLiteral("/") + decision.asset));
     script += QStringLiteral("got=$(sha256sum \"$t/dl\" | cut -d' ' -f1)\n");
     script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(decision.sha256), decision.asset, decision.sha256);
@@ -1327,7 +1331,7 @@ PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const Pair
     if (callbacks.stepStarted)
         callbacks.stepStarted(-1, plan.rollback);
     std::function<void(const QString &)> shown;
-    if (callbacks.line)
+    if (callbacks.line || callbacks.progress)
         shown = lineSink(callbacks);
     shell.setCancellable(false);
     const RemoteResult result = shell.run(plan.rollback.command, {}, shown);
@@ -1409,7 +1413,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
             }
             // The key's own step must not hand what it reads to anything that shows lines.
             std::function<void(const QString &)> shown;
-            if (step.kind != PairStep::Kind::ReadKey && callbacks.line)
+            if (step.kind != PairStep::Kind::ReadKey && (callbacks.line || callbacks.progress))
                 shown = lineSink(callbacks);
             const RemoteResult result = shell.run(step.command, stdinBytes, shown);
             if (result.exitCode != 0) {

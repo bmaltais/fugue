@@ -287,6 +287,21 @@ private slots:
         QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), sha); // the signed sha256 was still checked and stamped
     }
 
+    void aCallerThatTakesOnlyProgressStillSeesTheHelperDownload() {
+        // RunPod sets `progress` and no `line`: the helper's release stage must still report.
+        const QString real = QStandardPaths::findExecutable(QStringLiteral("curl"));
+        QVERIFY(!real.isEmpty());
+        writeExecutable(m_bin + QStringLiteral("/curl"), ("#!/bin/sh\ncase \"$*\" in *-I*) ;; *) sleep 1.5 ;; esac\nexec " + real + " \"$@\"\n").toUtf8());
+        ScratchShell shell(m_home, m_bin);
+        PairCallbacks callbacks;
+        QStringList texts;
+        callbacks.progress = [&](const QString &text) { texts << text; };
+        const PairOutcome outcome = runPairing(planFor(shell, options(makeAddon(QStringLiteral("quiet")))), shell, providers(), callbacks);
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QVERIFY2(std::any_of(texts.cbegin(), texts.cend(), [](const QString &t) { return t.startsWith(QStringLiteral("Download Fugue helper  ")); }), qPrintable(texts.join(QLatin1Char('|'))));
+    }
+
     void uninstallTakesTheAddonToo() {
         // The fake systemctl says every unit is active, which refuses an uninstall: this host has no service.
         writeExecutable(m_bin + QStringLiteral("/systemctl"), "#!/bin/sh\ncase \"$*\" in *is-active*) exit 3 ;; esac\ntrue\n");

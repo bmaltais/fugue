@@ -25,7 +25,6 @@ QVariant RunPodLogModel::data(const QModelIndex &index, int role) const {
 }
 
 void RunPodLogModel::add(const QDateTime &time, const QString &source, const QString &text) {
-    m_liveTime = QDateTime();
     const auto at = std::upper_bound(m_lines.begin(), m_lines.end(), time, [](const QDateTime &t, const Line &line) { return t < line.time; });
     const int row = int(at - m_lines.begin());
     beginInsertRows({}, row, row);
@@ -43,26 +42,20 @@ void RunPodLogModel::add(const QDateTime &time, const QString &source, const QSt
     emit countChanged();
 }
 
-void RunPodLogModel::addLive(const QDateTime &time, const QString &text) {
-    add(time, QStringLiteral("fugue"), text);
-    m_liveTime = time;
-}
+void RunPodLogModel::addLive(const QDateTime &time, const QString &text) { add(time, QStringLiteral("fugue"), text); }
 
 void RunPodLogModel::updateLive(const QDateTime &time, const QString &text) {
-    if (m_liveTime.isValid()) {
-        for (auto at = m_lines.rbegin(); at != m_lines.rend(); ++at)
-            if (at->time == m_liveTime && at->source == QLatin1String("fugue")) {
-                at->text = text;
-                const QModelIndex row = index(int(m_lines.rend() - at) - 1);
-                emit dataChanged(row, row, {TextRole});
-                return;
-            }
-    }
+    for (auto at = m_lines.rbegin(); at != m_lines.rend(); ++at)
+        if (at->time == time && at->source == QLatin1String("fugue")) {
+            at->text = text;
+            const QModelIndex row = index(int(m_lines.rend() - at) - 1);
+            emit dataChanged(row, row, {TextRole});
+            return;
+        }
     addLive(time, text);
 }
 
 void RunPodLogModel::clear() {
-    m_liveTime = QDateTime();
     if (m_lines.empty())
         return;
     beginResetModel();

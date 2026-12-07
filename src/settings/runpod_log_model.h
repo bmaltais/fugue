@@ -31,11 +31,11 @@ public:
 
     // `source`: "fugue", "system" or "container". Put after the last line that is not newer.
     void add(const QDateTime &time, const QString &source, const QString &text);
-    // One Fugue line that is rewritten as it goes (a download's progress): addLive puts it, updateLive changes its text in place until
-    // the next add() of any other line ends it (a later updateLive then puts a new one).
+    // One Fugue line that is rewritten as it goes (a download's progress): addLive puts it, updateLive changes the text of the Fugue line
+    // made at `time` (or puts it, when it is gone). Which line is live is the caller's (RunPodModel), so lines of the pod arriving
+    // meanwhile change nothing.
     void addLive(const QDateTime &time, const QString &text);
     void updateLive(const QDateTime &time, const QString &text);
-    void markLive(const QDateTime &time) { m_liveTime = time; } // the line just added with that time is the live one
     void clear();
     // Every line as "HH:mm:ss source text", one per line, for the clipboard.
     Q_INVOKABLE QString plainText() const;
@@ -50,7 +50,6 @@ private:
         QString text;
     };
     std::vector<Line> m_lines;
-    QDateTime m_liveTime; // the time of the live line; invalid when there is none
     int m_podCount = 0;
 };
 

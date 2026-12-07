@@ -548,8 +548,6 @@ void RunPodModel::openLog(const QString &name) {
     m_logLines.clear();
     for (const auto &line : m_fugueLines[name])
         m_logLines.add(line.first, QStringLiteral("fugue"), line.second);
-    if (m_liveFugue.count(name) && !m_fugueLines[name].isEmpty()) // its last line is still being rewritten
-        m_logLines.markLive(m_fugueLines[name].last().first);
     RunPodLog::Options options;
     options.apiBase = RunPod::apiBase();
     options.secretsPath = m_options.secretsPath;
