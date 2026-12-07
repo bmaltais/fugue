@@ -4,6 +4,8 @@
 #include <QPointer>
 #include <QTimer>
 
+#include "engine/omarchy_provider.h"
+
 namespace fugue {
 
 namespace {
@@ -15,6 +17,10 @@ void describeWithProvider(const ProviderInstance &instance, Reply<Description> r
     if (!provider)
         return reply(Result<Description>(provider.errors()));
     const std::shared_ptr<Provider> held = provider.value();
+    // The check never runs omarchy-local-ai's tailnet survey (up to 10 s, against a 6 s deadline, one process per host): a host's
+    // network.json is read as it is, and a stale file is the survey's to refresh when a run needs it.
+    if (const auto omarchy = std::dynamic_pointer_cast<OmarchyProvider>(held))
+        omarchy->setSurveyRunner([](std::function<void(bool)> finished) { finished(false); });
     // `held` lives until the answer (or the provider's own transfer timeout) comes: a deadline may have given up on it by then.
     held->describe([held, reply = std::move(reply)](const Result<Description> &described) {
         reply(described);

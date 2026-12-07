@@ -819,7 +819,7 @@ QVariantList SettingsModel::providers() const {
         }
         const QHash<QString, QString> words{{"off", tr("Off")}, {"needsKey", tr("Needs a key")}, {"podUp", tr("Pod running")}, {"needsAccount", tr("Needs the account id")},
                                             {"needsHost", tr("Needs a destination")}, {"notTested", tr("Not checked")}, {"notChecked", tr("Not checked")},
-                                            {"testFailed", tr("Test failed")}, {"installing", tr("Installing…")}, {"ready", tr("Ready")}, {"running", tr("Running")},
+                                            {"testFailed", tr("Test failed")}, {"installing", tr("Installing…")}, {"ready", tr("Ready")}, {"running", tr("Running")}, {"runningEmpty", tr("Running, no models loaded")},
                                             {"online", tr("Online")}, {"idle", tr("Idle")}, {"stopped", tr("Stopped")}, {"checking", tr("Checking…")},
                                             {"notAnswering", tr("Not answering")}, {"keyRefused", tr("Key refused")}, {"notFound", tr("Not found")}};
         const QString statusText = words.value(status);

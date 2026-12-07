@@ -42,7 +42,7 @@ ServiceKind serviceKindOf(const ProviderInstance &instance);
 bool isCheckedOnOpen(const ProviderInstance &instance);
 
 struct Readiness {
-    QString id;     // "running", "online", "idle", "stopped", "notChecked", "checking", "notAnswering", "keyRefused", "notFound"
+    QString id;     // "running", "runningEmpty" (answered, no models), "online", "idle", "stopped", "notChecked", "checking", "notAnswering", "keyRefused", "notFound"
     QString reason; // the check's reason, when it has one
 };
 

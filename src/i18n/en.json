@@ -3786,5 +3786,7 @@
   "Key refused": "Key refused",
   "Not found": "Not found",
   "Asks it now whether it answers": "Asks it now whether it answers",
-  "Alt+Up or Alt+Down moves %1 and its services": "Alt+Up or Alt+Down moves %1 and its services"
+  "Alt+Up or Alt+Down moves %1 and its services": "Alt+Up or Alt+Down moves %1 and its services",
+  "Running, no models loaded": "Running, no models loaded",
+  "Test %1": "Test %1"
 }

@@ -1096,6 +1096,32 @@ private slots:
         QCOMPARE(row("studio").value("status").toString(), QStringLiteral("off"));
     }
 
+    // A paired host whose network.json is old must not turn red: the check reads the file as it is and never runs omarchy-local-ai's survey
+    // (which can outlast the check's deadline, once per host at the same moment).
+    void theCheckNeverRunsTheTailnetSurvey() {
+        QTemporaryDir home, bin;
+        const QByteArray oldHome = qgetenv("HOME"), oldPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] {
+            qputenv("HOME", oldHome);
+            qputenv("PATH", oldPath);
+        });
+        qputenv("HOME", home.path().toUtf8());
+        const QString marker = bin.filePath("survey-ran");
+        writeFile(bin.filePath("omarchy-local-ai"), "#!/bin/sh\ntouch '" + marker.toUtf8() + "'\nexit 0\n");
+        QVERIFY(QFile::setPermissions(bin.filePath("omarchy-local-ai"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        qputenv("PATH", bin.path().toUtf8() + ":" + oldPath);
+        writeFile(home.filePath(".local/state/omarchy/agent-local/network.json"),
+                  R"({"schema": 1, "updated_ms": 0, "models": {}, "hosts": {"studio": {"paired": true, "state": "offline"}}})");
+        QJsonArray providers;
+        providers.append(QJsonObject{{"name", "studio"}, {"type", "omarchy"}, {"address", "https://studio.tail1234.ts.net"}});
+        writeFile(providersFile(), QJsonDocument(QJsonObject{{"providers", providers}}).toJson());
+        SettingsModel model;
+        model.checkProviders(); // the real describe
+        QTRY_COMPARE_WITH_TIMEOUT(model.providers().first().toMap().value("status").toString(), QStringLiteral("notAnswering"), 3000);
+        QTest::qWait(300);
+        QVERIFY2(!QFileInfo::exists(marker), "the page's check ran the survey");
+    }
+
     // A service that says nothing does not hold the line: it says Checking, then Not answering at the deadline; a late answer is dropped.
     void aSilentServiceIsGivenUpOnAtTheDeadline() {
         QJsonArray providers;

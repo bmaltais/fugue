@@ -619,6 +619,7 @@ ColumnLayout {
                         objectName: "providerCheck-" + row.index
                         look: page.look
                         text: qsTr("Test")
+                        Accessible.name: qsTr("Test %1").arg(row.modelData.name)
                         dimmed: row.modelData.status === "checking"
                         onTapped: if (!dimmed) page.model.testProvider(row.modelData.name)
                     }
