@@ -1,0 +1,259 @@
+#!/bin/bash
+# Makes the ONNX Runtime CUDA add-on, a release asset installed beside the helper (docs/helper.md):
+#
+#   bin/package-onnx-cuda [outdir]
+#
+# Writes <outdir>/fugue-helper-onnx-cuda-<arch>-linux.tar.zst (default outdir: ~/.cache/fugue-package-helper/dist) and adds its
+# line to <outdir>/SHA256SUMS, keeping the other lines, under the same flock as bin/package-helper. Runs on the machine it is
+# for (x86_64 or aarch64: the ldd check needs the architecture's own loader), with curl, unzip, tar, xz, zstd and patchelf;
+# no compiler, no GPU, no Python.
+#
+# Inside the one folder fugue-helper-onnx-cuda-<arch>-linux/:
+#   lib/        ONNX Runtime's GPU build (libonnxruntime.so.1, libonnxruntime_providers_cuda.so, libonnxruntime_providers_shared.so)
+#               and the CUDA 13 and cuDNN 9 libraries it loads (cudart, cublas, cublasLt, curand, cufft, nvrtc, nvJitLink, cudnn), all
+#               unmodified except that the CUDA provider's RUNPATH is set to $ORIGIN (it has none, and the loader finds its
+#               NVIDIA libraries only beside it). The GPU driver (libcuda.so.1, libnvidia-ml) always comes from the host.
+#   licenses/   ONNX Runtime's MIT licence and notices, each NVIDIA component's licence, a README naming the terms.
+#   manifest.json  the versions, the sha256 of each source archive and of each file, the CUDA major, the architecture.
+# Unpack it with the folder name stripped into the folder the helper's own lib/ sits in (so the helper finds libonnxruntime.so.1
+# of this add-on first):  tar --zstd --strip-components=1 -xf <file> -C <helper folder>
+#
+# Sources, each pinned by sha256 and cross-checked against what its publisher lists (the hash was checked against that on
+# 2026-12-06): x86_64 ONNX Runtime from NuGet Microsoft.ML.OnnxRuntime.Gpu.Linux (catalog packageHash, SHA512), aarch64 from the
+# PyPI wheel onnxruntime-gpu manylinux_2_34_aarch64 (the JSON API's sha256), the NVIDIA libraries from the CUDA 13.0.2 and cuDNN
+# 9.29.0 redistributable archives (redistrib_*.json, sha256; linux-x86_64 and linux-sbsa).
+set -euo pipefail
+
+addon_version=1 # bumped when the layout changes; recorded in manifest.json
+ort_version=1.32.0
+cuda_major=13
+glibc_floor=2.35 # x86_64 only: the AppImage's floor, as bin/package-helper has it (the aarch64 wheel is manylinux_2_34 on Ubuntu 24.04 hosts)
+nvidia_cuda_base=https://developer.download.nvidia.com/compute/cuda/redist
+nvidia_cudnn_base=https://developer.download.nvidia.com/compute/cudnn/redist
+
+# name version nvidia-arch-directory sha256, per architecture. The archive is
+# <name>/linux-<arch>/<name>-linux-<arch>-<version>-archive.tar.xz (cuDNN: <name>-linux-<arch>-<version>_cuda13-archive.tar.xz).
+arch="$(uname -m)"
+case $arch in
+  x86_64)
+    ort_url="https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/$ort_version/microsoft.ml.onnxruntime.gpu.linux.$ort_version.nupkg"
+    ort_file="microsoft.ml.onnxruntime.gpu.linux.$ort_version.nupkg"
+    ort_sha256=3d01949bc846d41961b37988d1e63d782a6effcb93b650a6e0577fef982d38b5
+    ort_member_dir=runtimes/linux-x64/native
+    nvidia_arch=x86_64
+    nvidia_pins=(
+      "cuda_cudart 13.0.96 25b8071951baba827be1580b841d363464f6ee6c39f48d33a81646f90cc95ed1"
+      "libcublas 13.1.0.3 88bc951efd906032a371153ca61975e0d9c4761e4012169169a6b3a47931606e"
+      "libcurand 10.4.0.35 ee0dbf473998050bda876cb945634bec87d44b90b05a5550e9c2499ab7c1a5c3"
+      "libcufft 12.0.0.61 5cdef1238c270f8f148da18587fdba8b9478c596e40f5490bba2b15c94915dd9"
+      "cuda_nvrtc 13.0.88 00038aac08e1dba6f1933237dbfb217ac6452ae24fab970edcac808f103ca64b"
+      "libnvjitlink 13.0.88 25f9763fd60122a4f728eec22ac4e64e46ea8679e140234f15eaec008e6c41a8"
+    )
+    cudnn_version=9.29.0.40
+    cudnn_sha256=2d3bd3b2a0eea4ac499f6c42004d14c38bb485bb771f7df1c445baf0352cb9c6
+    ;;
+  aarch64)
+    ort_url="https://files.pythonhosted.org/packages/23/ae/49cf240c83e71385e482b37bfdf592d3c5da5d4736d8d27b4b551f3ca9d9/onnxruntime_gpu-$ort_version-cp312-cp312-manylinux_2_34_aarch64.whl"
+    ort_file="onnxruntime_gpu-$ort_version-cp312-cp312-manylinux_2_34_aarch64.whl"
+    ort_sha256=44c135429a1a24a5b7fa417dc0164164c34aadc1c6c03273a5b918a1339530f2
+    ort_member_dir=onnxruntime/capi
+    nvidia_arch=sbsa
+    nvidia_pins=(
+      "cuda_cudart 13.0.96 e2c78564330a09d890f98a066a2082a32c78256ffcc6bccca1696bd2abbaf445"
+      "libcublas 13.1.0.3 18832d4798b0a4fc75fa90d58c1780203713ca2e35751a2492262e58f2620c50"
+      "libcurand 10.4.0.35 12a0afe1ee73e806924fc6c9bdd33a47a970d31967a634ec9ab2f0662a502ed2"
+      "libcufft 12.0.0.61 5361f3b22a50923204e07f7ff601150dc67aab6b0fff26c47bd3ac0a50c921a0"
+      "cuda_nvrtc 13.0.88 decf9977ab114ff195c8cdfce6fbc94aea4a62efdae628092cbb9fd1c31cda1a"
+      "libnvjitlink 13.0.88 b7c25896af24ea88309301c8325449cd3d4907b3f1db4060f43a8ca8f4738cdc"
+    )
+    cudnn_version=9.29.0.40
+    cudnn_sha256=1898267b3cd5e8349d2c6b078348c5eba8c99c1b954c14ac2abe2304bf038518
+    ;;
+  *) echo "package-onnx-cuda: no ONNX Runtime CUDA build for $arch" >&2; exit 2 ;;
+esac
+
+die() { echo "package-onnx-cuda: $*" >&2; exit 2; }
+
+[[ $# -le 1 ]] || die "usage: bin/package-onnx-cuda [outdir]"
+cache_home="${XDG_CACHE_HOME:-$HOME/.cache}/fugue-package-helper"
+out="$(realpath -m "${1:-$cache_home/dist}")"
+FUGUE_TOOLS_DIR="$(realpath -m "${FUGUE_TOOLS_DIR:-$cache_home/tools}")"
+name="fugue-helper-onnx-cuda-$arch-linux"
+for tool in curl unzip tar xz zstd patchelf readelf ldd flock sha256sum; do command -v "$tool" >/dev/null || die "$tool is needed"; done
+
+locked() { # lockfile command [args...]
+  local lock=$1
+  shift
+  mkdir -p "$(dirname "$lock")"
+  (
+    flock -x 9
+    "$@"
+  ) 9>"$lock"
+}
+
+write_sums() {
+  local tmp
+  tmp="$(mktemp "$out/SHA256SUMS.XXXXXX")"
+  touch "$out/SHA256SUMS"
+  grep -v " $name.tar.zst\$" "$out/SHA256SUMS" >"$tmp" || true
+  (cd "$out" && sha256sum "$name.tar.zst") >>"$tmp"
+  mv -f "$tmp" "$out/SHA256SUMS"
+}
+publish() { # staged-archive
+  mv -f "$1" "$out/$name.tar.zst"
+  write_sums
+}
+
+fetch_pinned() { # dir url sha256 file
+  local dir=$1
+  if ! { [[ -f $dir/$4 ]] && echo "$3  $dir/$4" | sha256sum -c - >/dev/null 2>&1; }; then
+    curl -fsSL --retry 3 -o "$dir/$4.part" "$2"
+    echo "$3  $dir/$4.part" | sha256sum -c - >/dev/null || { rm -f "$dir/$4.part"; die "$4: checksum does not match the pin"; }
+    mv -f "$dir/$4.part" "$dir/$4"
+  fi
+}
+download() { # url sha256 file: kept in the tools folder
+  locked "$FUGUE_TOOLS_DIR/.lock" fetch_pinned "$FUGUE_TOOLS_DIR" "$1" "$2" "$3"
+  echo "$FUGUE_TOOLS_DIR/$3"
+}
+
+# Every library of the add-on must find what it needs in lib/ itself (RUNPATH $ORIGIN, or the loader's default dirs for glibc and
+# libstdc++): ldd runs without the caller's LD_LIBRARY_PATH, and only the GPU driver may be missing (this machine may have none).
+check_links() { # lib-folder
+  local f line bad=""
+  for f in "$1"/*.so*; do
+    [[ -L $f ]] && continue
+    while read -r line; do
+      case $line in
+        *'not found'*) awk '{print $1}' <<<"$line" | grep -qxE 'libcuda\.so\.1|libnvidia-ml\.so\.1' || bad+="${f##*/} needs ${line%% *} (not found)"$'\n' ;;
+        *'=> /'*)
+          path="$(awk '{print $3}' <<<"$line")"
+          case $path in
+            "$1"/*) ;;
+            # glibc, the compiler runtime and zlib (cuDNN links libz.so.1; every distribution's base has it) are the host's; the driver
+            # is wherever this machine keeps it (a runner without a GPU has none)
+            *) grep -qE '^(libc|libm|libdl|librt|libpthread|libresolv|libutil|libstdc\+\+|libgcc_s|libz|libcuda|libnvidia-ml)\.so' <<<"${path##*/}" ||
+                 bad+="${f##*/} loads $path from outside the add-on"$'\n' ;;
+          esac ;;
+      esac
+    done < <(cd "$1" && env -u LD_LIBRARY_PATH ldd "$f" 2>/dev/null)
+  done
+  [[ -z $bad ]] || die "the add-on's libraries are not self-contained:"$'\n'"$bad"
+}
+
+check_glibc() { # binary: the newest glibc symbol must not exceed the floor
+  local newest
+  newest="$(objdump -T "$1" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)"
+  [[ -n $newest ]] || return 0
+  [[ $(printf '%s\n%s\n' "$newest" "$glibc_floor" | sort -V | tail -1) == "$glibc_floor" ]] || die "$1 needs glibc $newest, newer than the floor $glibc_floor"
+}
+
+stage="$(mktemp -d)"
+staged=""
+trap 'rm -rf "$stage" "$staged"' EXIT
+dir="$stage/$name"
+lib="$dir/lib"
+lic="$dir/licenses"
+mkdir -p "$lib" "$lic" "$out" "$FUGUE_TOOLS_DIR"
+components="" # manifest rows
+
+# --- ONNX Runtime GPU ----------------------------------------------------------------------------------
+f="$(download "$ort_url" "$ort_sha256" "$ort_file")"
+unpack="$stage/ort"
+mkdir -p "$unpack"
+case $arch in
+  x86_64) unzip -q -j -o "$f" "$ort_member_dir/libonnxruntime.so" "$ort_member_dir/libonnxruntime_providers_cuda.so" \
+    "$ort_member_dir/libonnxruntime_providers_shared.so" LICENSE ThirdPartyNotices.txt -d "$unpack" ;;
+  aarch64)
+    # The wheel names its core library libonnxruntime.so.<version>; the licence and notices sit beside capi/.
+    unzip -q -j -o "$f" "$ort_member_dir/libonnxruntime.so.$ort_version" "$ort_member_dir/libonnxruntime_providers_cuda.so" \
+      "$ort_member_dir/libonnxruntime_providers_shared.so" onnxruntime/LICENSE onnxruntime/ThirdPartyNotices.txt -d "$unpack"
+    mv "$unpack/libonnxruntime.so.$ort_version" "$unpack/libonnxruntime.so" ;;
+esac
+for lib_name in libonnxruntime.so libonnxruntime_providers_cuda.so libonnxruntime_providers_shared.so; do
+  [[ -f $unpack/$lib_name ]] || die "ONNX Runtime $ort_version: the package lacks $lib_name"
+done
+install -m644 "$unpack/libonnxruntime.so" "$lib/libonnxruntime.so.1"
+ln -s libonnxruntime.so.1 "$lib/libonnxruntime.so"
+install -m644 "$unpack/libonnxruntime_providers_cuda.so" "$lib/"
+install -m644 "$unpack/libonnxruntime_providers_shared.so" "$lib/"
+install -m644 "$unpack/LICENSE" "$lic/onnxruntime-LICENSE.txt"
+install -m644 "$unpack/ThirdPartyNotices.txt" "$lic/onnxruntime-ThirdPartyNotices.txt"
+# The one change: the CUDA provider has no RUNPATH, so the loader would look for cudart, cublas and the rest in the system's folders.
+# (libonnxruntime.so already has $ORIGIN, and providers_shared needs only libc and libstdc++.)
+# shellcheck disable=SC2016 # $ORIGIN is for the loader, not the shell
+patchelf --set-rpath '$ORIGIN' "$lib/libonnxruntime_providers_cuda.so"
+components+="    {\"name\": \"onnxruntime-gpu\", \"version\": \"$ort_version\", \"source\": \"$ort_url\", \"sha256\": \"$ort_sha256\"},"$'\n'
+
+# --- the NVIDIA libraries --------------------------------------------------------------------------------
+unpack_nvidia() { # name version url sha256 file-suffix
+  local pkg=$1 version=$2 url=$3 sha=$4 archive extract
+  archive="$(download "$url" "$sha" "${url##*/}")"
+  extract="$stage/x-$pkg"
+  mkdir -p "$extract"
+  # Only the versioned shared libraries (soname symlinks included) and the licence: no headers, no static libraries, no unversioned
+  # development links.
+  tar -xJf "$archive" -C "$extract" --strip-components=1 --wildcards '*/lib/lib*.so.*' '*/LICENSE*'
+  [[ -n $(ls "$extract/lib"/lib*.so.* 2>/dev/null) ]] || die "$pkg $version: the archive holds no shared library"
+  cp -a "$extract/lib"/lib*.so.* "$lib/"
+  local license
+  license="$(find "$extract" -maxdepth 1 -name 'LICENSE*' | sort | head -1)"
+  [[ -f $license ]] || die "$pkg $version: the archive holds no LICENSE"
+  install -m644 "$license" "$lic/$pkg-LICENSE.txt"
+  components+="    {\"name\": \"$pkg\", \"version\": \"$version\", \"source\": \"$url\", \"sha256\": \"$sha\"},"$'\n'
+  rm -rf "$extract"
+}
+for pin in "${nvidia_pins[@]}"; do
+  read -r pkg version sha <<<"$pin"
+  unpack_nvidia "$pkg" "$version" "$nvidia_cuda_base/$pkg/linux-$nvidia_arch/$pkg-linux-$nvidia_arch-$version-archive.tar.xz" "$sha"
+done
+unpack_nvidia cudnn "$cudnn_version" "$nvidia_cudnn_base/cudnn/linux-$nvidia_arch/cudnn-linux-$nvidia_arch-${cudnn_version}_cuda${cuda_major}-archive.tar.xz" "$cudnn_sha256"
+
+# --- checks ----------------------------------------------------------------------------------------------
+find "$dir" \( -name 'libcuda.so*' -o -name 'libnvidia*' \) | grep -q . && die "a driver library is in the add-on: it must come from the host"
+for needed in libcudart.so.13 libcublas.so.13 libcublasLt.so.13 libcurand.so.10 libcufft.so.12 libnvrtc.so.13 libcudnn.so.9; do
+  [[ -e $lib/$needed ]] || die "the add-on lacks $needed"
+done
+check_links "$lib"
+[[ $arch != x86_64 ]] || for f in "$lib"/libonnxruntime*.so*; do [[ -L $f ]] || check_glibc "$f"; done
+# shellcheck disable=SC2016 # $ORIGIN is for the loader, not the shell
+readelf -d "$lib/libonnxruntime_providers_cuda.so" | grep -q 'RUNPATH.*\[\$ORIGIN\]' || die "libonnxruntime_providers_cuda.so lost its RUNPATH"
+(cd "$lib" && env -u LD_LIBRARY_PATH ldd libonnxruntime_providers_cuda.so)
+
+# --- licences and manifest ---------------------------------------------------------------------------------
+cat >"$lic/README" <<EOF
+lib/ holds ONNX Runtime $ort_version's GPU build (MIT: onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt), unmodified except
+that the RUNPATH of libonnxruntime_providers_cuda.so is set to \$ORIGIN, and the NVIDIA libraries it loads, unmodified, as the
+Attachment A of the NVIDIA CUDA Toolkit EULA and the cuDNN licence (Attachment A of the NVIDIA cuDNN Software License Agreement) let
+applications distribute them: cuda_cudart, libcublas (with cublasLt), libcurand, libcufft, cuda_nvrtc, libnvjitlink (CUDA $cuda_major,
+each licence is <component>-LICENSE.txt) and cudnn $cudnn_version for CUDA $cuda_major (cudnn-LICENSE.txt).
+The GPU driver (libcuda.so.1, libnvidia-ml) is never included: it comes from the host.
+EOF
+{
+  echo "{"
+  echo "  \"addon\": \"onnx-cuda\","
+  echo "  \"addon_version\": $addon_version,"
+  echo "  \"arch\": \"$arch\","
+  echo "  \"cuda_major\": $cuda_major,"
+  echo "  \"onnxruntime\": \"$ort_version\","
+  echo "  \"cudnn\": \"$cudnn_version\","
+  echo "  \"components\": ["
+  printf '%s' "$components" | sed '$ s/,$//'
+  echo "  ],"
+  echo "  \"files\": ["
+  (cd "$dir" && find lib licenses -type f | LC_ALL=C sort | while read -r file; do
+    printf '    {"path": "%s", "sha256": "%s"},\n' "$file" "$(sha256sum "$file" | cut -d' ' -f1)"
+  done) | sed '$ s/,$//'
+  echo "  ]"
+  echo "}"
+} >"$dir/manifest.json"
+# The manifest must be valid JSON: parse it where a parser exists (not needed to build).
+if command -v jq >/dev/null; then jq -e . "$dir/manifest.json" >/dev/null || die "manifest.json is not valid JSON"; fi
+
+# --- pack ------------------------------------------------------------------------------------------------
+# zstd -10 as the helper tarballs have it. mktemp, not $$: PIDs repeat across containers that share the output folder.
+staged="$(mktemp "$out/.$name.tar.zst.XXXXXX")"
+tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner --use-compress-program="zstd -T0 -10" -cf "$staged" "$name"
+locked "$out/.lock" publish "$staged"
+echo "package-onnx-cuda: $(du -h "$out/$name.tar.zst" | cut -f1) $out/$name.tar.zst (unpacked $(du -sh "$dir" | cut -f1))"
+echo "$out/$name.tar.zst"
