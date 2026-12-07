@@ -1681,10 +1681,19 @@ void RunPod::installAddonInBackground(const QString &podId, const QList<PairStep
                     const PairHostLock lock(QStringLiteral("runpod-addon-") + podId, 1000);
                     mine = lock.locked();
                     if (mine) {
-                        work();
-                        // Where it ended is recorded before the lock goes, so a process that sees the lock free (a window's look, a later
-                        // `fugue run`) reads this install's verdict, never the record of before it.
-                        recorded = recordAddonOf(statePath, instance, podId, *podAddon);
+                        // The helper's lock too (runPodInstall's, one try): an update of the pod's helper must not switch it under this install.
+                        // That update installs its own add-on after it, so this one gives way at once and records nothing.
+                        const PairHostLock helper(QStringLiteral("runpod-") + podId);
+                        if (!helper.locked()) {
+                            podAddon->install([](const std::function<void(const QString &)> &) {
+                                return QStringLiteral("another Fugue on this computer is updating the pod's helper, which installs the add-on after it");
+                            });
+                        } else {
+                            work();
+                            // Where it ended is recorded before the lock goes, so a process that sees the lock free (a window's look, a later
+                            // `fugue run`) reads this install's verdict, never the record of before it.
+                            recorded = recordAddonOf(statePath, instance, podId, *podAddon);
+                        }
                     } else {
                         // Another Fugue installs it: Installing there, never Idle (Idle lets a waiting run go to a pod whose add-on is half
                         // unpacked) nor Failed (a retry would download it again). A look at the record ends it once that lock is free.
@@ -1749,10 +1758,25 @@ void RunPod::lookForAddon(Done done, bool retrying) {
     const auto cancel = m_cancel;
     const auto stop = m_provisionStop;
     const Options options = m_options;
+    const QString name = m_instance.name;
     startWorker([=, this] {
         PairOutcome planned;
         [&] {
             const std::function<bool()> cancelled = [cancel, stop] { return cancel->load() || stop->load(); };
+            // The add-on is planned from this Fugue's release, so the helper on the pod must be of it: a newer or older Fugue never swaps the
+            // add-on under a helper it does not belong to. That helper is updated first (the window's updateHelper installs the add-on after).
+            const Result<Description> described = options.describe ? options.describe(target) : describeOnPod(this, name, target, cancelled, false);
+            if (!described) {
+                planned.errors << described.errors();
+                return;
+            }
+            if (!updatedBuildProblems(name, described.value(), thisFugueEnginePins()).isEmpty()) {
+                planned.errors << makeError(QStringLiteral("usage"),
+                                            QStringLiteral("Its helper (%1) is another build than this Fugue's, and the add-on must match the helper's build.")
+                                                .arg(described.value().helperVersion.isEmpty() ? QStringLiteral("unknown") : described.value().helperVersion),
+                                            QStringLiteral("Open Fugue's window, which updates the pod's helper and then its add-on, or stop the pod and start another."));
+                return;
+            }
             const Result<SignedRelease> source = options.helperSource ? options.helperSource()
                                                                       : fetchHelperUpdateSource(thisFugueReleaseTag(), thisFugueEnginePins(), releasePublicKeyPem(), cancelled);
             if (!source) {
@@ -1919,15 +1943,20 @@ void RunPod::refresh(Done done) {
         const QJsonObject direct = QJsonDocument::fromJson(reply.body).object().value("ssh").toObject().value("direct").toObject();
         const QString host = direct.value("host").toString().trimmed();
         const int port = int(numberOf(direct.value("port"), 0));
-        if (reply.status == 200 && s.state == QLatin1String("ready") && s.transport == QLatin1String("ssh") && !host.isEmpty() && port > 0 && (host != s.sshHost || port != s.sshPort))
-            update([&](RunPodState &st) {
+        if (reply.status == 200 && s.state == QLatin1String("ready") && s.transport == QLatin1String("ssh") && !host.isEmpty() && port > 0 && (host != s.sshHost || port != s.sshPort)) {
+            const bool moved = update([&](RunPodState &st) {
                 if (st.podId != s.podId)
                     return false;
                 st.sshHost = host;
                 st.sshPort = port;
                 st.watch = QStringLiteral("moved"); // another address usually means a restarted container: its disk, and the watchdog on it, are gone
+                st.addon.clear();                   // and the add-on with them on a pod without a volume: the next look reads the pod again
+                st.addonNote.clear();
                 return true;
             });
+            if (moved && addon()->state() != HostAddon::State::Installing)
+                addon()->reset(); // what this process knew is of the container before
+        }
         done(Result<QJsonObject>(this->status()));
     });
 }
@@ -2006,7 +2035,10 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
             updatedOutcome = outcome;
             if (!ok && yielded->load())
                 note = QStringLiteral("A run came first: the pod's helper is updated when none is going.");
-            else if (!ok)
+            else if (!ok && !outcome.errors.isEmpty() && outcome.errors.first().code == QLatin1String("host_busy")) {
+                yielded->store(true); // the add-on's install holds the pod (installAddonInBackground): looked at again later
+                note = QStringLiteral("The ONNX CUDA add-on or the helper is being installed on the pod: its helper is updated after that.");
+            } else if (!ok)
                 note = QStringLiteral("Updating the pod's helper failed: %1").arg(outcome.errors.isEmpty() ? QStringLiteral("it did not answer as this build") : outcome.errors.first().message);
         }();
         QMetaObject::invokeMethod(this, [=, this] {
@@ -2020,6 +2052,8 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
                     if (st.podId != podId)
                         return false;
                     st.helperBuild = build;
+                    st.addon.clear(); // the add-on's verdict was the other helper's: the new one's is recorded below, or read at the next look
+                    st.addonNote.clear();
                     return true;
                 });
             }
@@ -2070,7 +2104,9 @@ void RunPod::reap(std::function<void(const QString &)> done) {
         else if (!m_busy && s.heartbeat.isValid() && s.heartbeat.msecsTo(now()) > m_options.ownerGoneMs && !processAlive(s.ownerPid))
             reason = QStringLiteral("abandoned"); // its starter stopped saying it lives, and is no longer a process: no reason to wait for the ready timeout
     } else if (s.state == QLatin1String("ready") && s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60 &&
-               addon()->state() != HostAddon::State::Installing) { // an install under way is not idle
+               addon()->state() != HostAddon::State::Installing && // an install under way is not idle: this process's, or another's on this
+               !podAddonInstallingElsewhere(s.podId) &&             // computer (the add-on's or the helper's live lock; a dead owner's is not held)
+               !PairHostLock::heldByAnyone(QStringLiteral("runpod-") + s.podId)) {
         reason = QStringLiteral("idle");
     }
     if (reason.isEmpty())

@@ -8,6 +8,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QCryptographicHash>
+#include <QSysInfo>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTcpServer>
@@ -19,9 +21,13 @@
 #include <csignal>
 #include <thread>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include "engine/helper_update.h"
 #include "engine/json.h"
 #include "engine/pairing.h"
+#include "engine/paths.h"
 #include "engine/providers.h"
 #include "engine/providers_file.h"
 #include "engine/remote_consent.h"
@@ -266,6 +272,8 @@ class TestRunPod : public QObject {
         options.describe = [](const SshHost &) {
             Description described;
             described.helperVersion = "9.9.9";
+            described.engineFork = thisFugueEnginePins().fork; // this Fugue's build: its add-on is the pod's
+            described.engineGgml = thisFugueEnginePins().ggml;
             return Result<Description>(described);
         };
         options.addonPlan = [this](const PairOptions &, RemoteShell &) {
@@ -293,6 +301,20 @@ class TestRunPod : public QObject {
         return *got;
     }
     Result<QJsonObject> start(RunPod &pod) { return run([&](RunPod::Done done) { pod.start(done); }); }
+
+    // Another process's write to the instance's record: `fields` put over it.
+    void setRecord(const QJsonObject &fields) {
+        QFile file(statePath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject all = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonObject record = all.value("RunPod").toObject();
+        for (auto it = fields.begin(); it != fields.end(); ++it)
+            record.insert(it.key(), it.value());
+        all.insert("RunPod", record);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(all).toJson());
+    }
 
     QByteArray fileText(const QString &path) const {
         QFile file(path);
@@ -686,6 +708,78 @@ private slots:
         QVERIFY(!got.ok());
         QCOMPARE(m_install.planCalls, 0);
     }
+    // #1011: the add-on is planned from this Fugue's release, so a pod whose helper is another build (a newer CLI, an older window's pod) is
+    // not given this release's add-on under that helper: an error, nothing planned or downloaded.
+    void installAddonLeavesAHelperOfAnotherBuildAlone() {
+        QVERIFY(start(*make()).ok());
+        PairStep addon;
+        addon.command = "ADDON x";
+        addon.optional = true;
+        m_install.planned.ok = true;
+        m_install.planned.deferred = {addon};
+        RunPod::Options o = options();
+        o.describe = [](const SshHost &) {
+            Description described;
+            described.helperVersion = "8.0.0";
+            described.engineFork = described.engineGgml = "old";
+            return Result<Description>(described);
+        };
+        RunPod other(instance(), nullptr, o);
+        const Result<QJsonObject> got = run([&](RunPod::Done done) { other.installAddon(done); });
+        QVERIFY(!got.ok());
+        QVERIFY2(got.errors().first().message.contains("helper (8.0.0) is another build"), qPrintable(got.errors().first().message));
+        QCOMPARE(m_install.planCalls, 0);
+        QVERIFY(m_boot.addonCommands.isEmpty());
+    }
+    // #1011: the add-on's install holds the pod's helper lock too (runPodInstall's), so it never runs while another Fugue switches the
+    // helper: it gives way at once, downloads nothing and records nothing (that update installs the add-on after it).
+    void anAddonInstallGivesWayToAHelperUpdate() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        const QString podId = loadRunPodState("RunPod", statePath()).podId;
+        const PairHostLock updating(QStringLiteral("runpod-") + podId);
+        QVERIFY(updating.locked());
+        PairStep addon;
+        addon.command = "ADDON x";
+        addon.optional = true;
+        m_install.planned.ok = true;
+        m_install.planned.deferred = {addon};
+        int settled = 0;
+        QObject::connect(pod.get(), &RunPod::addonSettled, [&settled] { ++settled; });
+        QVERIFY(run([&](RunPod::Done done) { pod->installAddon(done); }).ok());
+        QTRY_COMPARE(settled, 1);
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Failed);
+        QVERIFY2(pod->addon()->reason().contains("updating the pod's helper"), qPrintable(pod->addon()->reason()));
+        QVERIFY(m_boot.addonCommands.isEmpty());
+        QCOMPARE(loadRunPodState("RunPod", statePath()).addon, QString());
+    }
+    // #1011: a helper update that finds the pod's lock held (an add-on install) is tried again later, not given up for this process.
+    void aHelperUpdateThatFindsThePodBusyIsTriedAgain() {
+        QVERIFY(start(*make()).ok());
+        int installs = 0;
+        bool busy = true;
+        RunPod::Options o = options();
+        o.describe = [](const SshHost &) {
+            Description described;
+            described.engineFork = described.engineGgml = "old";
+            return Result<Description>(described);
+        };
+        o.install = [&](const QString &, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &, PairCallbacks) {
+            ++installs;
+            PairOutcome outcome;
+            if (busy)
+                outcome.errors << makeError(QStringLiteral("host_busy"), QStringLiteral("busy"));
+            return outcome;
+        };
+        RunPod adopted(instance(), nullptr, o);
+        QStringList progress;
+        QObject::connect(&adopted, &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        adopted.updateHelper([] { return false; });
+        QTRY_VERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("its helper is updated after that"); }));
+        busy = false;
+        adopted.updateHelper([] { return false; });
+        QTRY_COMPARE(installs, 2);
+    }
     // A start whose add-on install is left over from before (record "failed") and another Fugue that holds the pod's install lock: this one
     // says so, leaves the holder's record alone (here it already wrote "installed"), and keeps no Failed of its own that a retry would act on.
     // It is Installing elsewhere until that lock is free, never Idle: Idle is Ready to a waiting run, which would go to a pod whose add-on is
@@ -704,18 +798,7 @@ private slots:
         const QString podId = loadRunPodState("RunPod", statePath()).podId;
         auto again = make();
         QCOMPARE(again->addon()->state(), HostAddon::State::Skipped);
-        {   // the holder finished meanwhile and wrote its record
-            QFile file(statePath());
-            QVERIFY(file.open(QIODevice::ReadOnly));
-            QJsonObject all = QJsonDocument::fromJson(file.readAll()).object();
-            file.close();
-            QJsonObject pod = all.value("RunPod").toObject();
-            pod.insert("addon", "installed");
-            pod.insert("addon_note", "");
-            all.insert("RunPod", pod);
-            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-            file.write(QJsonDocument(all).toJson());
-        }
+        setRecord({{"addon", "installed"}, {"addon_note", ""}}); // the holder finished meanwhile and wrote its record
         auto other = std::make_unique<PairHostLock>(QStringLiteral("runpod-addon-") + podId);
         QVERIFY(other->locked());
         m_install.planned.ok = true;
@@ -756,19 +839,8 @@ private slots:
         QCOMPARE(pod->addon()->pod(), first);
         pod->followRecord(); // the same pod: nothing changes
         QCOMPARE(pod->addon()->state(), HostAddon::State::Installed);
-        {   // another process: stop, then a start whose add-on failed (curl refused the download)
-            QFile file(statePath());
-            QVERIFY(file.open(QIODevice::ReadOnly));
-            QJsonObject all = QJsonDocument::fromJson(file.readAll()).object();
-            file.close();
-            QJsonObject record = all.value("RunPod").toObject();
-            record.insert("pod_id", "secondpod42");
-            record.insert("addon", "failed");
-            record.insert("addon_note", "curl: (22) The requested URL returned error: 403");
-            all.insert("RunPod", record);
-            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-            file.write(QJsonDocument(all).toJson());
-        }
+        // another process: stop, then a start whose add-on failed (curl refused the download)
+        setRecord({{"pod_id", "secondpod42"}, {"addon", "failed"}, {"addon_note", "curl: (22) The requested URL returned error: 403"}});
         pod->followRecord();
         const std::shared_ptr<HostAddon> now = pod->addon();
         QCOMPARE(now->pod(), QString("secondpod42"));
@@ -1292,6 +1364,39 @@ private slots:
         QTRY_COMPARE(reason, QString("idle"));
     }
 
+    // #1011: another Fugue's add-on install on the pod (a `fugue runpod start`) holds its lock: a window or `fugue runpod status` does not
+    // idle-stop the pod under it. A dead owner's lock file holds nothing.
+    void anotherFuguesAddonInstallIsNotIdleButADeadOnesIs() {
+        auto pod = make(instance({{"idle_minutes", 10}}));
+        QVERIFY(start(*pod).ok());
+        const QString host = QStringLiteral("runpod-addon-") + loadRunPodState("RunPod", statePath()).podId;
+        m_time = m_time.addSecs(20 * 60);
+        QString reason = "unset";
+        {
+            const PairHostLock installing(host);
+            QVERIFY(installing.locked());
+            pod->reap([&](const QString &why) { reason = why; });
+            QTRY_COMPARE(reason, QString());
+            QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 0);
+        }
+        // The lock file of a process that is gone (PairHostLock's path, QLockFile's format).
+        const pid_t child = fork();
+        if (child == 0)
+            _exit(0);
+        QVERIFY(child > 0);
+        waitpid(child, nullptr, 0);
+        const QString locks = stateDir() + "/pair-locks";
+        QVERIFY(QDir().mkpath(locks));
+        QFile stale(locks + "/" + QString::fromLatin1(QCryptographicHash::hash(host.toUtf8(), QCryptographicHash::Sha256).toHex().left(16)) + ".lock");
+        QVERIFY(stale.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        stale.write(QByteArray::number(child) + "\n" + QCoreApplication::applicationName().toUtf8() + "\n" + QSysInfo::machineHostName().toUtf8() + "\n");
+        stale.close();
+        QVERIFY(!podAddonInstallingElsewhere(loadRunPodState("RunPod", statePath()).podId));
+        pod->reap([&](const QString &why) { reason = why; });
+        QTRY_COMPARE(reason, QString("idle"));
+        QFile::remove(stale.fileName());
+    }
+
     // The session budget ends the pod at the limit, whatever the idle time.
     void budgetEndsThePodAndTheCostIsKept() {
         auto pod = make(instance({{"budget_usd", 0.25}, {"idle_minutes", 600}}));
@@ -1537,6 +1642,26 @@ private slots:
         QCOMPARE(m_install.calls, 2);
     }
 
+    // #1011: the pod's helper is found to be another build than the record's (another Fugue updated it): the recorded add-on verdict was
+    // the old helper's, so it is cleared and read again at the next look.
+    void aHelperOfAnotherBuildClearsTheRecordedAddon() {
+        QVERIFY(start(*make()).ok());
+        setRecord({{"addon", "unusable"}, {"addon_note", "the driver is too old"}});
+        RunPod::Options o = options();
+        o.describe = [](const SshHost &) {
+            Description described;
+            described.helperVersion = "10.0.0";
+            described.engineFork = thisFugueEnginePins().fork;
+            described.engineGgml = thisFugueEnginePins().ggml;
+            return Result<Description>(described);
+        };
+        RunPod adopted(instance(), nullptr, o);
+        adopted.updateHelper([] { return false; });
+        QTRY_COMPARE(loadRunPodState("RunPod", statePath()).helperBuild, QString("10.0.0"));
+        QCOMPARE(loadRunPodState("RunPod", statePath()).addon, QString());
+        QCOMPARE(loadRunPodState("RunPod", statePath()).addonNote, QString());
+    }
+
     // The update's new helper has an add-on to install too: it goes in the background as a start's does, and the old state is reset.
     void aHelperUpdateThatDefersTheAddonInstallsItInTheBackground() {
         auto pod = make();
@@ -1639,12 +1764,18 @@ private slots:
         QVERIFY(start(*pod).ok());
         QCOMPARE(loadRunPodState("RunPod", statePath()).watch, QString("ok"));
         QVERIFY(pod->status().value("helper_warning").toString().isEmpty());
+        setRecord({{"addon", "installed"}});
+        pod->followRecord();
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Installed);
         m_fake.sshHost = "10.0.0.77";
         const Result<QJsonObject> refreshed = run([&](RunPod::Done done) { pod->refresh(done); });
         QVERIFY(refreshed.ok());
         const RunPodState moved = loadRunPodState("RunPod", statePath());
         QCOMPARE(moved.sshHost, QString("10.0.0.77"));
         QVERIFY(moved.watch != QString("ok"));
+        // #1011: the restarted container's disk is new: the add-on recorded on the old one is not known any more, here or in the record.
+        QCOMPARE(moved.addon, QString());
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Idle);
         QVERIFY(refreshed->value("helper_warning").toString().contains("another ssh address"));
         m_fake.sshHost = "10.0.0.9";
     }

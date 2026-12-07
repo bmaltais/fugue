@@ -190,6 +190,7 @@ struct RunPodState {
     QString watch;           // the pod's watchdog: "ok", "nokey" (it cannot end the pod), "moved" (the pod's address changed: the container may have restarted without it) or ""
     // The ONNX CUDA add-on on the pod as the last install or check left it (#997), so a process that did not do it knows: "installed", "failed"
     // (a retry could install it), "unusable" (no retry can: driver too old, none in the release) or "" (not known: going on, or never looked).
+    // Cleared when the pod ends, when its helper becomes another build, and when RunPod moves it (a restarted container: refresh()).
     QString addon;
     QString addonNote;       // "failed" and "unusable": why
     // Who is starting the pod (state "starting" only): the process and the last time it said it still is. A pod whose starter is gone is ended by the next reap.
@@ -313,7 +314,8 @@ public:
     void terminate(Done done);
     // Looks at a pod a restart found: still there, or gone. A pod that is gone is forgotten.
     void refresh(Done done);
-    // Ends the pod when it has been idle too long or its budget is spent. `done` gets the reason, empty when it is left running.
+    // Ends the pod when it has been idle too long or its budget is spent. `done` gets the reason, empty when it is left running. An add-on
+    // install or helper update going on the pod, in this process or another live one on this computer (its PairHostLock), is not idle.
     void reap(std::function<void(const QString &reason)> done);
     // reap() every tickMs.
     void startReaping();
@@ -324,8 +326,9 @@ public:
 
     // The ONNX CUDA add-on on a ready pod that may not have it (`fugue runpod start` again, #997): what the pod has is read over ssh and the
     // add-on is installed in the background when it is missing or outdated, as after a start (addonSettled() when it is over). `done` gets
-    // status() once that is decided; a pod that is not ready, or a look that fails, is an error. A pod an older Fugue started without ssh
-    // cannot take it: a line says so, and the answer is the status.
+    // status() once that is decided; a pod that is not ready, a look that fails, or a pod whose helper is another build than this Fugue's (the
+    // add-on is this release's) is an error. A pod an older Fugue started without ssh cannot take it: a line says so, and the answer is the status.
+    // The install holds the pod's add-on lock and its helper lock (runpod-<pod>, runPodInstall's), so it never runs under a helper update.
     void installAddon(Done done);
 
     // What runpod.json says of the add-on now, put on addon() (noteRecordedAddon): another process may have replaced the pod, or installed or
