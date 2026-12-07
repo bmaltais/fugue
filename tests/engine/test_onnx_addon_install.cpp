@@ -1,0 +1,247 @@
+// Installing the ONNX CUDA add-on on a host (engine/pairing.h, engine/onnx_addon.h) on a scratch host: the detection reads the driver and
+// the add-on in place, the plan adds a download step only for a host that wants it, the script verifies the signed sha256, unpacks into a
+// folder of its own and replaces onnx-cuda atomically, and a failure is a note, never the end of the helper install. No ssh, no real
+// GitHub (a file:// release folder), no GPU (a fake nvidia-smi).
+
+#include <QCryptographicHash>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "engine/pairing.h"
+#include "pairing_fakes.h"
+
+using namespace fugue;
+using fugue_test::ScratchShell;
+using fugue_test::helperAssetName;
+using fugue_test::readAll;
+using fugue_test::writeExecutable;
+
+class TestOnnxAddonInstall : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    QString m_home, m_bin, m_release, m_helperSha, m_addonSha;
+
+    static QString archOfThisMachine() {
+        QProcess uname;
+        uname.start(QStringLiteral("uname"), {QStringLiteral("-m")});
+        uname.waitForFinished();
+        return QString::fromUtf8(uname.readAllStandardOutput()).trimmed();
+    }
+    QString addonAsset() const { return onnxAddonAsset(archOfThisMachine()); }
+    QString lib() const { return m_home + QStringLiteral("/.local/lib/fugue"); }
+
+    static QString shaOf(const QString &path) { return QString::fromLatin1(QCryptographicHash::hash(readAll(path), QCryptographicHash::Sha256).toHex()); }
+
+    void makeHelper() {
+        const QString name = helperAssetName();
+        const QString stage = m_dir.path() + QStringLiteral("/stage-helper");
+        QDir(stage).removeRecursively();
+        writeExecutable(stage + QLatin1Char('/') + name + QStringLiteral("/fugue-helper-cuda"), "#!/bin/sh\necho helper\n");
+        writeExecutable(stage + QLatin1Char('/') + name + QStringLiteral("/lib/libfake.so"), "lib");
+        const QString out = m_release + QLatin1Char('/') + name + QStringLiteral(".tar.zst");
+        QDir().mkpath(m_release);
+        QFile::remove(out);
+        QCOMPARE(QProcess::execute(QStringLiteral("tar"), {QStringLiteral("--zstd"), QStringLiteral("-cf"), out, QStringLiteral("-C"), stage, name}), 0);
+        m_helperSha = shaOf(out);
+    }
+
+    // An add-on tarball as bin/package-onnx-cuda lays it out; `marker` makes a build differ from another. `valid` false leaves out the CUDA provider.
+    QString makeAddon(const QString &marker, bool valid = true) {
+        const QString name = QStringLiteral("fugue-helper-onnx-cuda-%1-linux").arg(archOfThisMachine());
+        const QString stage = m_dir.path() + QStringLiteral("/stage-addon");
+        QDir(stage).removeRecursively();
+        const QString root = stage + QLatin1Char('/') + name;
+        writeExecutable(root + QStringLiteral("/lib/libonnxruntime.so.1"), "ort " + marker.toUtf8());
+        if (valid)
+            writeExecutable(root + QStringLiteral("/lib/libonnxruntime_providers_cuda.so"), "cuda " + marker.toUtf8());
+        writeExecutable(root + QStringLiteral("/manifest.json"),
+                        "{\n  \"addon\": \"onnx-cuda\",\n  \"addon_version\": 1,\n  \"arch\": \"x\",\n  \"cuda_major\": 13,\n  \"onnxruntime\": \"1.32.0\",\n  \"marker\": \"" +
+                            marker.toUtf8() + "\"\n}\n");
+        const QString out = m_release + QLatin1Char('/') + addonAsset();
+        QFile::remove(out);
+        if (QProcess::execute(QStringLiteral("tar"), {QStringLiteral("--zstd"), QStringLiteral("-cf"), out, QStringLiteral("-C"), stage, name}) != 0)
+            return {};
+        return shaOf(out);
+    }
+
+    void setDriver(const QString &version) { QVERIFY(QFile::remove(m_home + QStringLiteral("/driver")) || true); writeText(m_home + QStringLiteral("/driver"), version + QLatin1Char('\n')); }
+    static void writeText(const QString &path, const QString &text) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(text.toUtf8());
+    }
+
+    PairOptions options(const QString &addonSha) const {
+        PairOptions options;
+        options.host = QStringLiteral("scratch");
+        options.ssh = true;
+        options.releaseBase = QStringLiteral("file://") + m_release;
+        options.models = {m_home + QStringLiteral("/models")};
+        options.assetSha256.insert(helperAssetName() + QStringLiteral(".tar.zst"), m_helperSha);
+        if (!addonSha.isEmpty())
+            options.assetSha256.insert(addonAsset(), addonSha);
+        return options;
+    }
+
+    bool hasAddonStep(const PairPlan &plan) const {
+        return std::any_of(plan.steps.cbegin(), plan.steps.cend(), [](const PairStep &step) { return step.optional; });
+    }
+
+    PairPlan planFor(ScratchShell &shell, const PairOptions &options) {
+        const Result<RemoteState> state = detectRemote(shell, {}, {}, {});
+        if (!state.ok())
+            return {};
+        return planPairing(options, state.value());
+    }
+
+    QString providers() const { return m_dir.path() + QStringLiteral("/providers.json"); }
+
+private slots:
+    void initTestCase() {
+        QVERIFY(m_dir.isValid());
+        m_home = m_dir.path() + QStringLiteral("/host");
+        m_bin = m_dir.path() + QStringLiteral("/fakebin");
+        m_release = m_dir.path() + QStringLiteral("/release");
+        QDir().mkpath(m_home + QStringLiteral("/models"));
+        fugue_test::writeFakeHostTools(m_bin);
+        // The card's driver is whatever $HOME/driver says (the shared fake answers one GPU name to every query).
+        writeExecutable(m_bin + QStringLiteral("/nvidia-smi"),
+                        "#!/bin/sh\ncase \"$*\" in\n*driver_version*) cat \"$HOME/driver\" ;;\n*query-gpu*) echo 'Fake GPU 1' ;;\n*) echo '| NVIDIA-SMI 1 Driver 2 CUDA Version: 12.9 |' ;;\nesac\n");
+        makeHelper();
+        setDriver(QStringLiteral("590.48.01"));
+    }
+
+    void detectionReadsTheDriverAndTheAddonInPlace() {
+        ScratchShell shell(m_home, m_bin);
+        const Result<RemoteState> before = detectRemote(shell, {}, {}, {});
+        QVERIFY(before.ok());
+        QCOMPARE(before.value().driver, QStringLiteral("590.48.01"));
+        QVERIFY(!before.value().addonInstalled);
+        QVERIFY(detectionScript(QStringLiteral("/workspace/fugue/lib")).contains(QStringLiteral("'/workspace/fugue/lib'/onnx-cuda")));
+    }
+
+    void aSuitableHostGetsTheAddonAfterTheHelperAndTheInstallIsVerifiedAndStamped() {
+        m_addonSha = makeAddon(QStringLiteral("one"));
+        QVERIFY(!m_addonSha.isEmpty());
+        ScratchShell shell(m_home, m_bin);
+        const PairPlan plan = planFor(shell, options(m_addonSha));
+        QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
+        QVERIFY(hasAddonStep(plan));
+        QCOMPARE(plan.onnxAddon.state, OnnxAddonState::NotInstalled);
+        int helperAt = -1, addonAt = -1, switchAt = -1;
+        for (int i = 0; i < plan.steps.size(); ++i) {
+            if (plan.steps.at(i).title.startsWith(QLatin1String("Download fugue-helper-cuda"))) helperAt = i;
+            if (plan.steps.at(i).optional) addonAt = i;
+            if (plan.steps.at(i).title.startsWith(QLatin1String("Switch"))) switchAt = i;
+        }
+        QVERIFY(helperAt >= 0 && addonAt == helperAt + 1 && switchAt > addonAt);
+        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.5 GB")));
+        const PairOutcome outcome = runPairing(plan, shell, providers());
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QVERIFY(outcome.notes.isEmpty());
+        QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Installed);
+        QVERIFY(QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda/lib/libonnxruntime_providers_cuda.so")));
+        QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), m_addonSha);
+        for (const char *left : {"onnx-cuda.new", "onnx-cuda.dl", "onnx-cuda.prev"})
+            QVERIFY2(!QFileInfo::exists(lib() + QLatin1Char('/') + QLatin1String(left)), left);
+    }
+
+    void aHostWithThisBuildIsReadAndNotDownloadedAgain() {
+        ScratchShell shell(m_home, m_bin);
+        const Result<RemoteState> state = detectRemote(shell, {}, {}, {});
+        QVERIFY(state.ok());
+        QVERIFY(state.value().addonInstalled);
+        QCOMPARE(state.value().addonSha, m_addonSha);
+        QCOMPARE(state.value().addonVersion, QStringLiteral("1, ONNX Runtime 1.32.0"));
+        const PairPlan plan = planPairing(options(m_addonSha), state.value());
+        QVERIFY(!hasAddonStep(plan));
+        QCOMPARE(plan.onnxAddon.state, OnnxAddonState::Installed);
+        QCOMPARE(onnxAddonStatusText(plan.onnxAddon), QStringLiteral("ONNX CUDA add-on: installed v1, ONNX Runtime 1.32.0"));
+    }
+
+    void aNewerBuildReplacesTheOldOneInOneMove() {
+        const QString sha = makeAddon(QStringLiteral("two"));
+        ScratchShell shell(m_home, m_bin);
+        const PairPlan plan = planFor(shell, options(sha));
+        QCOMPARE(plan.onnxAddon.state, OnnxAddonState::Outdated);
+        QVERIFY(std::find_if(plan.steps.cbegin(), plan.steps.cend(), [](const PairStep &s) { return s.optional; })->title.startsWith(QLatin1String("Update")));
+        const PairOutcome outcome = runPairing(plan, shell, providers());
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"two\"")));
+        QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), sha);
+        QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda.prev")));
+        m_addonSha = sha;
+    }
+
+    void aWrongSignedSumKeepsTheInstalledAddonAndIsOnlyANote() {
+        makeAddon(QStringLiteral("three")); // the signed line says another sha: the tarball is refused after the download
+        ScratchShell shell(m_home, m_bin);
+        const PairPlan plan = planFor(shell, options(QString(64, QLatin1Char('c'))));
+        QVERIFY(hasAddonStep(plan));
+        const PairOutcome outcome = runPairing(plan, shell, providers());
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message)); // the helper install goes on
+        QCOMPARE(outcome.notes.size(), 1);
+        QVERIFY2(outcome.notes.first().contains(QStringLiteral("was not installed")) && outcome.notes.first().contains(QStringLiteral("sha256")), qPrintable(outcome.notes.first()));
+        QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Outdated);
+        QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"two\""))); // the previous one is still there
+        for (const char *left : {"onnx-cuda.new", "onnx-cuda.dl"})
+            QVERIFY2(!QFileInfo::exists(lib() + QLatin1Char('/') + QLatin1String(left)), left);
+    }
+
+    void aTarballThatIsNoAddonIsRefusedBeforeItReplacesAnything() {
+        const QString sha = makeAddon(QStringLiteral("broken"), false);
+        ScratchShell shell(m_home, m_bin);
+        const PairPlan plan = planFor(shell, options(sha));
+        const PairOutcome outcome = runPairing(plan, shell, providers());
+        QVERIFY(outcome.ok);
+        QVERIFY(outcome.notes.value(0).contains(QStringLiteral("is not the ONNX CUDA add-on")));
+        QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"two\"")));
+    }
+
+    void aDriverThatIsTooOldSkipsItWithAPlainWarning() {
+        setDriver(QStringLiteral("570.86.16"));
+        ScratchShell shell(m_home, m_bin);
+        const PairPlan plan = planFor(shell, options(makeAddon(QStringLiteral("four"))));
+        QVERIFY(plan.ok());
+        QVERIFY(!hasAddonStep(plan));
+        QCOMPARE(plan.onnxAddon.state, OnnxAddonState::DriverTooOld);
+        QVERIFY(std::any_of(plan.problems.cbegin(), plan.problems.cend(), [](const Error &e) {
+            return e.severity == Error::Severity::Warning && e.message.contains(QStringLiteral("driver 570 is too old for the ONNX CUDA add-on (needs 580)"));
+        }));
+        setDriver(QStringLiteral("590.48.01"));
+    }
+
+    void aReleaseWithoutTheAddonAndANoOptionInstallNothing() {
+        ScratchShell shell(m_home, m_bin);
+        QCOMPARE(planFor(shell, options(QString())).onnxAddon.state, OnnxAddonState::Installed); // one is there already: it stays
+        QDir(lib() + QStringLiteral("/onnx-cuda")).removeRecursively();
+        const PairPlan none = planFor(shell, options(QString()));
+        QVERIFY(!hasAddonStep(none));
+        QCOMPARE(none.onnxAddon.state, OnnxAddonState::NotInRelease);
+        PairOptions off = options(makeAddon(QStringLiteral("five")));
+        off.onnxAddon = false;
+        const PairPlan declined = planFor(shell, off);
+        QVERIFY(!hasAddonStep(declined));
+        QCOMPARE(declined.onnxAddon.state, OnnxAddonState::Declined);
+    }
+
+    void uninstallTakesTheAddonToo() {
+        // The fake systemctl says every unit is active, which refuses an uninstall: this host has no service.
+        writeExecutable(m_bin + QStringLiteral("/systemctl"), "#!/bin/sh\ncase \"$*\" in *is-active*) exit 3 ;; esac\ntrue\n");
+        ScratchShell shell(m_home, m_bin);
+        const PairPlan install = planFor(shell, options(makeAddon(QStringLiteral("six"))));
+        QVERIFY(runPairing(install, shell, providers()).ok);
+        QVERIFY(QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda")));
+        PairOptions remove = options({});
+        remove.remove = true;
+        remove.uninstall = true;
+        const PairPlan plan = planFor(shell, remove);
+        QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
+        QVERIFY(runPairing(plan, shell, providers()).ok);
+        QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda")));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestOnnxAddonInstall)
+#include "test_onnx_addon_install.moc"

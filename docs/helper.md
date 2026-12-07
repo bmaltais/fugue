@@ -173,6 +173,19 @@ Without an add-on the order is what it was (`FUGUE_ONNXRUNTIME`, beside the bina
 cudart, cuBLAS (cuBLASLt first), cuRAND and cuDNN **by full path**, so a CUDA or cuDNN of the system never takes their place; the provider's
 `RUNPATH` (`$ORIGIN`) finds the rest in the same folder.
 
+**Installing it on a host.** `fugue pair`, the host updates ("Update <host>") and a RunPod start put it beside the helper after the helper itself
+(`src/engine/onnx_addon.h`, `pairing.cpp`), on a release install only. The host is read in the same ssh read as before: the NVIDIA driver
+(`nvidia-smi --query-gpu=driver_version`) and the add-on in place (`onnx-cuda/manifest.json`, and `onnx-cuda/.tarball-sha256`, the sha256 of the
+tarball the install unpacked). It is installed when the host has an NVIDIA card, the driver is 580 or newer (CUDA 13), the signed `SHA256SUMS` of the
+release lists the add-on for the host's architecture, and that sha256 is not the one stamped there. An older driver skips it with the warning "driver
+N is too old for the ONNX CUDA add-on (needs 580)"; no card, nothing (a release helper install needs a card anyway). The host downloads it itself with
+the tools the helper install already needs (curl, tar, zstd; no Python), into the helper's folder (not a small `/tmp`), checks the signed sha256,
+unpacks into `onnx-cuda.new/`, checks it holds the add-on's manifest and libraries, and only then moves the old `onnx-cuda/` to `onnx-cuda.prev/`,
+the new one into place and removes the old. The step is optional: a failure (no space, a bad download, a tarball that is no add-on) is a note
+("The ONNX CUDA add-on was not installed (...)"), the helper install goes on, and `device auto` runs ONNX ops on the processor. The result of
+`fugue pair` carries `onnx_cuda_addon` (`state`: installed, outdated, not_installed, not_needed, driver_too_old, not_in_release, declined; `text`:
+"ONNX CUDA add-on: installed v1, ONNX Runtime 1.32.0"). `--uninstall` removes it with the helper.
+
 A CUDA that cannot start (a library missing from `lib/`, the driver too old) is one plain sentence, not a Conv node's error: `device cuda`
 fails with `input_invalid` ("cuDNN is missing for ONNX Runtime's CUDA provider; install the ONNX CUDA add-on, or use the processor", "the NVIDIA driver is
 too old ... update the driver to 580 or newer"), and `device auto` runs on the processor and says the same in one log line. The check runs

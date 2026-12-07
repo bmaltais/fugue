@@ -920,8 +920,8 @@ Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<
     if (settings.cloud == QLatin1String("COMMUNITY"))
         quote.text += QStringLiteral("Community hosts are third parties. ");
     quote.text += settings.volumeId.isEmpty()
-                      ? QStringLiteral("Without a network volume the pod downloads Fugue's helper (about 630 MB, under a minute) at every start, and models fetched on it are lost when it ends. A volume keeps both. ")
-                      : QStringLiteral("The network volume keeps Fugue's helper and the models fetched on the pod. ");
+                      ? QStringLiteral("Without a network volume the pod downloads Fugue's helper (about 630 MB) and the ONNX CUDA add-on that runs the ONNX nodes on its GPU (about 1.5 GB) at every start, a few minutes in all, and models fetched on it are lost when it ends. A volume keeps all of them. ")
+                      : QStringLiteral("The network volume keeps Fugue's helper, the ONNX CUDA add-on and the models fetched on the pod. ");
     quote.text += QStringLiteral("Billed per second until the pod is stopped. RunPod needs at least an hour of credit (up to %1) on the account. ").arg(moneyText(quote.highest));
     quote.text += settings.budgetUsd > 0 ? QStringLiteral("The pod is ended when it has cost %1. ").arg(moneyText(settings.budgetUsd)) : QStringLiteral("No budget is set. ");
     quote.text += QStringLiteral("An idle pod is ended by the open Fugue window and, with no window open, by a watchdog on the pod itself after the idle time; stop it yourself when you are done.");
@@ -1438,7 +1438,7 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
                 attempt->source = fetched.value();
             }
             say(helper == QLatin1String("present") ? QStringLiteral("Fugue's helper is already on the pod; checking its build.")
-                                                   : QStringLiteral("Installing Fugue's helper on the pod (about 630 MB)..."));
+                                                   : QStringLiteral("Installing Fugue's helper on the pod (about 630 MB, then the ONNX CUDA add-on, about 1.5 GB)..."));
             const SshHost later = runPodSshHostOf(name, snapshot, options.keysRoot, false);
             const std::unique_ptr<RemoteShell> installShell = shellFor(later);
             PairCallbacks callbacks;

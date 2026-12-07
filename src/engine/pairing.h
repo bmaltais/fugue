@@ -23,6 +23,7 @@
 class QLockFile;
 
 #include "engine/error.h"
+#include "engine/onnx_addon.h"
 #include "engine/providers.h"
 #include "engine/ssh_session.h"
 
@@ -77,6 +78,12 @@ struct RemoteState {
     bool nvidia = false;      // nvidia-smi answers
     QString gpu;              // its first GPU's name
     QString cudaVersion;      // from nvidia-smi's header
+    QString driver;           // nvidia-smi's driver_version ("580.95.05"), empty when it does not say
+    // The ONNX CUDA add-on in <helper folder>/onnx-cuda (engine/onnx_addon.h): there when its manifest.json is; the stamp of the tarball
+    // it came from, and "<addon_version>, ONNX Runtime <version>" from the manifest.
+    bool addonInstalled = false;
+    QString addonSha;
+    QString addonVersion;
     bool nvcc = false;        // a CUDA toolkit (needed to build)
     QString tailnetIp;        // `tailscale ip -4`, empty without a tailnet
     bool systemdUser = false; // `systemctl --user` works
@@ -162,6 +169,9 @@ struct PairOptions {
     // Where the helper program and its libraries are installed (a RunPod pod's network volume): an absolute plain path on the host; empty:
     // ~/.local/lib/fugue. The detection (detectRemote's `libDir`) must be given the same folder, so it finds what is installed there.
     QString libDir;
+    // A release install also puts the ONNX CUDA add-on beside the helper when the host has an NVIDIA card whose driver runs it
+    // (engine/onnx_addon.h); false: never (`--no-onnx-addon`). Its install never fails the pairing: the helper runs ONNX ops on the processor without it.
+    bool onnxAddon = true;
 };
 
 // One step of a plan.
@@ -181,6 +191,7 @@ struct PairStep {
     QString localStdinDir;      // its working folder
     bool changes = true;        // false for a check that changes nothing
     bool showOutput = false;    // long: its lines are progress
+    bool optional = false;      // a failure is a note in the outcome, not the end of the run (the ONNX CUDA add-on)
 };
 
 struct PairPlan {
@@ -198,6 +209,7 @@ struct PairPlan {
     PairStep rollback;       // puts back what this run's switch changed, and only that (Remote); empty command: nothing to do
     PairStep cleanup;        // after a whole run went well: removes this run's switch marker (best effort); empty command: nothing
     int rollbackFrom = -1;   // a failure at this step or later runs it
+    OnnxAddonDecision onnxAddon; // what the plan does about the ONNX CUDA add-on (a release install only)
     ProviderInstance provider; // what is written here (the key is added by the run)
     QString unitText;
     bool ok() const { return !hasErrors(problems); }
@@ -251,7 +263,8 @@ struct PairOutcome {
     ProviderInstance provider; // as written, with its key (empty after a removal)
     bool removed = false;
     bool rolledBack = false;
-    QStringList notes;         // things to tell the person that are not errors (a kept setting)
+    QStringList notes;         // things to tell the person that are not errors (a kept setting, an add-on that did not install)
+    OnnxAddonDecision onnxAddon; // where the ONNX CUDA add-on stands after the run (the plan's, with Installed once its step went well)
 };
 
 // Runs the steps in order; the first failure stops it and says which step. `providersPath` is the providers.json written.
