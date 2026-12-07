@@ -686,6 +686,13 @@ QDateTime RunPod::now() const { return utcNow(m_options.clock); }
 
 RunPodState RunPod::state() const { return loadRunPodState(m_instance.name, m_options.statePath); }
 
+QString RunPod::apiKey() const {
+    ProviderInstance owner = m_instance;
+    if (const RunPodState s = state(); s.recorded())
+        owner.settings.insert(QStringLiteral("account"), s.account); // empty (a file from before accounts too): the default account
+    return runPodKeyFor(owner, m_options.secretsPath);
+}
+
 bool RunPod::save(const RunPodState &state) {
     QDir().mkpath(QFileInfo(m_options.statePath).path());
     QLockFile lock(m_options.statePath + QStringLiteral(".lock"));
@@ -765,11 +772,9 @@ QString RunPod::costNotice(double pricePerHour) const {
 QJsonObject RunPod::status() const {
     const RunPodState s = state();
     const qint64 elapsed = s.active() && s.startedAt.isValid() ? std::max<qint64>(0, s.startedAt.secsTo(now())) : 0;
-    qint64 idleIn = 0;
-    if (s.state == QLatin1String("ready") && s.lastActivity.isValid())
-        idleIn = std::max<qint64>(0, qint64(s.idleMinutes) * 60 - s.lastActivity.secsTo(now()));
+    const bool idleCounts = s.state == QLatin1String("ready") && s.lastActivity.isValid(); // the idle stop counts from the last activity
     const QString state = s.state.isEmpty() ? QStringLiteral("stopped") : s.state;
-    return QJsonObject{{"instance", m_instance.name},
+    QJsonObject status{{"instance", m_instance.name},
                        {"state", state},
                        {"pod_id", s.podId},
                        {"gpu", s.gpuName},
@@ -779,7 +784,6 @@ QJsonObject RunPod::status() const {
                        {"cost_usd", costOf(s)},
                        {"budget_usd", s.active() ? s.budgetUsd : m_settings.budgetUsd},
                        {"idle_minutes", s.active() ? s.idleMinutes : m_settings.idleMinutes},
-                       {"idle_in_s", double(idleIn)},
                        {"ssh", runPodAddress(s)},
                        {"volume_id", s.active() ? s.volumeId : m_settings.volumeId},
                        {"image", m_settings.image},
@@ -792,6 +796,9 @@ QJsonObject RunPod::status() const {
                                                                               : QString()},
                        {"watch", s.watch},
                        {"pending_cleanup", !s.nonce.isEmpty() && !s.active()}};
+    if (idleCounts) // only a countdown that runs: a ready pod with no activity recorded has none
+        status.insert(QStringLiteral("idle_in_s"), double(std::max<qint64>(0, qint64(s.idleMinutes) * 60 - s.lastActivity.secsTo(now()))));
+    return status;
 }
 
 void RunPod::touch() {

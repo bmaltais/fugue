@@ -1277,7 +1277,7 @@ private slots:
             const auto gpu = [](const char *id, const char *name, int gb, double price) {
                 return QJsonObject{{"id", id}, {"name", name}, {"memory", gb}, {"secure", true}, {"price", QJsonObject{{"secure", price}}}, {"availability", "HIGH"}};
             };
-            const QJsonArray gpus{gpu("NVIDIA GeForce RTX 3090", "RTX 3090", 24, 0.22), gpu("NVIDIA A40", "A40", 48, 0.40)};
+            const QJsonArray gpus{gpu("NVIDIA GeForce RTX 3090", "RTX 3090", 24, 0.22), gpu("NVIDIA A40", "A40", 48, 0.40), gpu("NVIDIA L4", "L4", 0, 0.30)};
             return fugue::test::HttpResponse{200, QJsonDocument(QJsonObject{{"gpus", gpus}}).toJson(QJsonDocument::Compact)};
         });
         qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
@@ -1309,7 +1309,6 @@ private slots:
         QVERIFY(writeJsonFile(runPodStatePath(), QJsonObject{{"RunPod A40 EU", pod("poda40", "NVIDIA A40", "A40", 0.40)}}).isEmpty());
         SettingsModel model;
         RunPodModel *runpods = model.runpod();
-        QSignalSpy loaded(runpods, &RunPodModel::gpusChanged);
         runpods->ensureGpus("RunPod 3090");
         QTRY_VERIFY(runpods->gpusState().isEmpty() && !runpods->gpus().isEmpty());
 
@@ -1328,6 +1327,11 @@ private slots:
         QVERIFY2(running.contains(" · idle stop in 2"), qPrintable(running));
         QCOMPARE(runpods->status("RunPod A40 EU").value("statusText").toString(), QStringLiteral("Running · $0.42"));
         QCOMPARE(runpods->podLine("RunPod 3090"), QStringLiteral("RTX 3090 24 GB · any data center · Secure · about $0.22/h · no volume · $2.00 a session at most"));
+        ProviderInstance noMemory; // a GPU the catalog gives no memory figure: its name alone, no "0 GB"
+        noMemory.name = "RunPod L4";
+        noMemory.type = "runpod";
+        noMemory.settings = QJsonObject{{"gpus", "NVIDIA L4"}};
+        QVERIFY2(runpods->podLine(noMemory).startsWith("L4 · any data center · "), qPrintable(runpods->podLine(noMemory)));
 
         // Start of the other one: the question says the first runs too, that both bill, and that Automatic tries the higher one first.
         runpods->prepareStart("RunPod 3090");
@@ -1350,6 +1354,15 @@ private slots:
         group = runpods->group();
         QCOMPARE(group.value("running").toInt(), 2);
         QVERIFY2(group.value("badge").toString().startsWith("2 pods running · $0.62/h · $0.6"), qPrintable(group.value("badge").toString()));
+        // A ready pod with no activity recorded has no idle countdown; one still starting that knows no GPU or price yet says neither.
+        QJsonObject quiet = pod("pod3090", "NVIDIA GeForce RTX 3090", "RTX 3090", 0.22);
+        quiet.remove("last_activity");
+        QJsonObject booting = pod("poda40", "", "", 0);
+        booting["state"] = "starting";
+        QVERIFY(writeJsonFile(runPodStatePath(), QJsonObject{{"RunPod A40 EU", booting}, {"RunPod 3090", quiet}}).isEmpty());
+        QVERIFY2(!runpods->podLine("RunPod 3090").contains("idle stop"), qPrintable(runpods->podLine("RunPod 3090")));
+        const QString starting = runpods->podLine("RunPod A40 EU");
+        QVERIFY2(starting.startsWith("EU-RO-1 · up ") && !starting.contains("/h"), qPrintable(starting));
         // None runs: nothing to say.
         QFile::remove(runPodStatePath());
         QCOMPARE(runpods->group().value("badge").toString(), QString());

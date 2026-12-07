@@ -1,6 +1,7 @@
 #include "settings/runpod_model.h"
 
 #include <QCoreApplication>
+#include <QPointer>
 
 #include <algorithm>
 
@@ -116,7 +117,7 @@ QVariantMap RunPodModel::status(const QString &name) const {
                         moneyText(s.value("price_per_hour").toDouble()), duration(qint64(s.value("elapsed_s").toDouble())), moneyText(s.value("cost_usd").toDouble()));
         if (s.value("budget_usd").toDouble() > 0)
             line += tr(" of %1").arg(moneyText(s.value("budget_usd").toDouble()));
-        if (state == QLatin1String("ready"))
+        if (s.contains(QLatin1String("idle_in_s")))
             line += tr(" · stops after %1 idle").arg(duration(qint64(s.value("idle_in_s").toDouble())));
         if (!s.value("helper_warning").toString().isEmpty())
             line += tr(" · warning: the pod may not end itself (%1)").arg(s.value("helper_warning").toString());
@@ -152,11 +153,13 @@ QString RunPodModel::podLine(const ProviderInstance &instance) const {
     if (podIsUp(s)) {
         const RunPodGpu *gpu = gpuIn(m_catalog, s.value("gpu_id").toString());
         const QString name = s.value("gpu").toString();
-        parts << (gpu && gpu->memoryGb > 0 ? tr("%1 %2 GB").arg(name).arg(gpu->memoryGb) : name);
+        if (!name.isEmpty()) // a pod still starting may not know its GPU yet
+            parts << (gpu && gpu->memoryGb > 0 ? tr("%1 %2 GB").arg(name).arg(gpu->memoryGb) : name);
         if (!settings.dataCenter.isEmpty()) // Any: where RunPod placed the pod is not recorded
             parts << settings.dataCenter;
         const double rate = s.value("price_per_hour").toDouble();
-        parts << tr("%1/h").arg(moneyText(rate));
+        if (rate > 0)
+            parts << tr("%1/h").arg(moneyText(rate));
         parts << tr("up %1").arg(duration(qint64(s.value("elapsed_s").toDouble())));
         const double budget = s.value("budget_usd").toDouble(), cost = s.value("cost_usd").toDouble();
         if (budget > 0) {
@@ -164,7 +167,7 @@ QString RunPodModel::podLine(const ProviderInstance &instance) const {
             parts << (rate > 0 ? tr("%1 of %2 left (about %3)").arg(moneyText(left), moneyText(budget), duration(qint64(left / rate * 3600)))
                                : tr("%1 of %2 left").arg(moneyText(left), moneyText(budget)));
         }
-        if (s.value("state").toString() == QLatin1String("ready") && s.contains("idle_in_s"))
+        if (s.contains(QLatin1String("idle_in_s")))
             parts << tr("idle stop in %1").arg(duration(qint64(s.value("idle_in_s").toDouble())));
         return parts.join(QStringLiteral(" · "));
     }
@@ -172,7 +175,7 @@ QString RunPodModel::podLine(const ProviderInstance &instance) const {
     if (settings.gpus.isEmpty())
         parts << tr("no GPU chosen");
     else
-        parts << (first ? tr("%1 %2 GB").arg(first->name).arg(first->memoryGb) : settings.gpus.first())
+        parts << (first && first->memoryGb > 0 ? tr("%1 %2 GB").arg(first->name).arg(first->memoryGb) : first ? first->name : settings.gpus.first())
                      + (settings.gpus.size() > 1 ? QStringLiteral(" +%1").arg(settings.gpus.size() - 1) : QString());
     parts << (settings.dataCenter.isEmpty() ? tr("any data center") : settings.dataCenter);
     parts << (settings.cloud.compare(QLatin1String("COMMUNITY"), Qt::CaseInsensitive) == 0 ? tr("Community") : tr("Secure"));
@@ -700,7 +703,9 @@ void RunPodModel::openLog(const QString &name) {
     RunPodLog::Options options;
     options.apiBase = RunPod::apiBase();
     options.secretsPath = m_options.secretsPath;
-    options.apiKey = [instance = pod->instance(), path = m_options.secretsPath] { return runPodKeyFor(instance, path); };
+    options.apiKey = [owner = QPointer<RunPod>(pod), instance = pod->instance(), path = m_options.secretsPath] {
+        return owner ? owner->apiKey() : runPodKeyFor(instance, path); // the key of the account the pod was made with
+    };
     options.timeScale = m_logScale;
     m_log = std::make_unique<RunPodLog>(options, m_logFactory);
     connect(m_log.get(), &RunPodLog::line, this, [this](const RunPodLogLine &line) { m_logLines.add(line.time, line.source, line.text); });

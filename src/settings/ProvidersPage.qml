@@ -221,6 +221,7 @@ ColumnLayout {
         }
         const name = model.presetName(id)
         const wasOpen = expandedName
+        const accountWasOpen = accountOpen
         search.text = ""
         expandedName = name
         revealName = name
@@ -230,6 +231,7 @@ ColumnLayout {
             accountOpen = true
         if (!page.host.apply(model.addPreset(id, address ?? ""))) {
             expandedName = wasOpen
+            accountOpen = accountWasOpen
             keep = null
             return
         }
@@ -994,7 +996,7 @@ ColumnLayout {
                         if ((event.modifiers & Qt.AltModifier) && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
                             page.moveMachine(card, event.key === Qt.Key_Up ? -1 : 1)
                             event.accepted = true
-                        } else if (card.runpod && !event.modifiers && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                        } else if (card.runpod && !(event.modifiers & ~Qt.KeypadModifier) && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
                             page.accountOpen = !page.accountOpen
                             event.accepted = true
                         }

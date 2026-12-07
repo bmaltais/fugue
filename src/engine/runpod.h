@@ -336,8 +336,8 @@ public:
     // A job started or is going: the idle time counts from now (at most one write in 5 s).
     void touch();
 
-    // {instance, state, pod_id, gpu, gpu_id, price_per_hour, elapsed_s, cost_usd, budget_usd, idle_minutes, idle_in_s, address, volume_id,
-    // image, end_reason, last_cost_usd}. Read from the state file at the clock's now.
+    // {instance, state, pod_id, gpu, gpu_id, price_per_hour, elapsed_s, cost_usd, budget_usd, idle_minutes, idle_in_s (a ready pod whose idle
+    // stop counts down only), address, volume_id, image, end_reason, last_cost_usd}. Read from the state file at the clock's now.
     QJsonObject status() const;
     // The words before a start: the GPU, its price, "billed per second", and that RunPod needs an hour of credit.
     QString costNotice(double pricePerHour) const;
@@ -346,8 +346,9 @@ public:
     static QString apiBase();
 
     const ProviderInstance &instance() const { return m_instance; }
-    // The key this manager's RunPod calls carry (runPodKeyFor its instance).
-    QString apiKey() const { return runPodKeyFor(m_instance, m_options.secretsPath); }
+    // The key this manager's RunPod calls carry: runPodKeyFor its instance, with the account the state records while a pod is recorded
+    // (the pod is ended with the key of the account that made it), else the entry's `account` setting.
+    QString apiKey() const;
     // The settings changed (providers.json was saved): the next start uses them. A pod that is up keeps what it started with.
     void setInstance(const ProviderInstance &instance);
     bool busy() const { return m_busy; }
