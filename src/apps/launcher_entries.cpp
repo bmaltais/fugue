@@ -7,7 +7,8 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QStandardPaths>
+
+#include "engine/project.h"
 
 namespace fugue {
 
@@ -36,7 +37,7 @@ QString value(QString text) {
 } // namespace
 
 LauncherEntries::LauncherEntries(QString dataHome, QString program)
-    : m_dataHome(dataHome.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) : std::move(dataHome)),
+    : m_dataHome(dataHome.isEmpty() ? userDataHome() : std::move(dataHome)), // the desktop's menu reads the ordinary session's, never a project's
       m_program(std::move(program)) {
     if (m_program.isEmpty()) {
         const QString appImage = QProcessEnvironment::systemEnvironment().value(QStringLiteral("APPIMAGE"));

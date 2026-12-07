@@ -25,7 +25,8 @@ struct LauncherApp {
 
 class LauncherEntries {
 public:
-    // `dataHome`: where the entries go; empty is the user's own ($XDG_DATA_HOME, else ~/.local/share).
+    // `dataHome`: where the entries go; empty is the user's own (userDataHome(): the ordinary session's $XDG_DATA_HOME, else
+    // ~/.local/share, also from inside a project).
     // `program`: what the entry runs; empty is `fugue`, or the AppImage's own path when run from one.
     explicit LauncherEntries(QString dataHome = {}, QString program = {});
 

@@ -576,10 +576,8 @@ void PhotoCraftPanel::refresh() {
 
 QProcess *PhotoCraftPanel::makeProcess(bool ownGroup) {
     auto *process = new QProcess(this);
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-    // The companion runs this Fugue, not an older one that happens to be on PATH.
-    environment.insert(QStringLiteral("FUGUE_BIN"), m_fugueBin.isEmpty() ? QCoreApplication::applicationFilePath() : m_fugueBin);
-    process->setProcessEnvironment(environment);
+    process->setProcessEnvironment(companionEnvironment(QProcessEnvironment::systemEnvironment(),
+                                                        m_fugueBin.isEmpty() ? QCoreApplication::applicationFilePath() : m_fugueBin));
     process->setStandardInputFile(QProcess::nullDevice());
     if (ownGroup)
         process->setChildProcessModifier([] { ::setpgid(0, 0); }); // its own group: Cancel signals a wrapper and what it started alike

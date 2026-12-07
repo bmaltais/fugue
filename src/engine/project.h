@@ -120,4 +120,14 @@ void recordLastUsedProject();
 // when it names no root (the Default session).
 QProcessEnvironment baseEnvironment(const QProcessEnvironment &current);
 
+// The one rule for a program that is the person's own, not Fugue's: an editor, PhotoCraft and its companion, the
+// file manager, the web browser, xdg-open and gio. It gets the ordinary session's environment (baseEnvironment()
+// of this process's), so it finds the person's menu entries and keeps its settings where it always does, never
+// inside the project. Fugue's own programs (its helper, packs, ffmpeg, command nodes, a new window of this
+// project) keep the root's environment and do not use this.
+QProcessEnvironment userEnvironment();
+// The ordinary session's data folder (XDG_DATA_HOME of userEnvironment(), else ~/.local/share): where the
+// person's applications/ menu entries are.
+QString userDataHome();
+
 } // namespace fugue

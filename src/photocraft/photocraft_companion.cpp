@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 
 #include "engine/paths.h"
+#include "engine/project.h"
 
 namespace fugue::photocraft {
 
@@ -108,6 +109,15 @@ Lookup findCompanion(const QString &environment, const QString &setting, const Q
     if (onPath.found() || bundledFolder.isEmpty())
         return onPath;
     return bundledLookup(bundledFolder, searchPaths);
+}
+
+QProcessEnvironment companionEnvironment(const QProcessEnvironment &current, const QString &fugueBin) {
+    const QString root = current.value(QStringLiteral("FUGUE_HOME"));
+    QProcessEnvironment environment = baseEnvironment(current);
+    environment.insert(QStringLiteral("FUGUE_BIN"), fugueBin);
+    if (!root.isEmpty())
+        environment.insert(QStringLiteral("FUGUE_HOME"), root);
+    return environment;
 }
 
 } // namespace fugue::photocraft

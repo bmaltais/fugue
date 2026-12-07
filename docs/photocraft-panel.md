@@ -43,8 +43,11 @@ works as well as a path. Only the first word is looked up (a leading `~/` is the
 (github.com/bmaltais/fugue-photocraft) and where to name it, and offers nothing else.
 
 Every process the panel starts gets `FUGUE_BIN` set to the program that runs the window (`QCoreApplication::applicationFilePath()`), so the companion uses this Fugue
-and not an older one on `PATH`. The environment is otherwise the window's own (`FUGUE_HOME`, `XDG_RUNTIME_DIR` and the rest), which is where the companion keeps its
-token and exchange folder.
+and not an older one on `PATH`. The environment is otherwise the ordinary session's (`companionEnvironment()`, the rule of `userEnvironment()` in
+`engine/project.h`), also from a window in a project: the companion and the PhotoCraft it starts are the person's programs, so the companion finds
+PhotoCraft's desktop entry and settings where they are, keeps its token and exchange folder in the ordinary `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME`, and a
+PhotoCraft it starts keeps its own folders outside the project. In a project the panel adds `FUGUE_HOME`, the window's root, so the Fugue the companion
+runs works in the same project (it redirects its own folders into that root again).
 
 ## What the window shows
 

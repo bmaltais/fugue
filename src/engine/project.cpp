@@ -462,6 +462,13 @@ QProcessEnvironment baseEnvironment(const QProcessEnvironment &current) {
     return env;
 }
 
+QProcessEnvironment userEnvironment() { return baseEnvironment(QProcessEnvironment::systemEnvironment()); }
+
+QString userDataHome() {
+    const QString home = userEnvironment().value(QStringLiteral("XDG_DATA_HOME"));
+    return home.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : home;
+}
+
 QStringList sessionInherits() {
     const QString root = fugueHome();
     if (root.isEmpty() || !QFileInfo::exists(projectManifestPath(root)))

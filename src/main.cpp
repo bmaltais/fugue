@@ -61,6 +61,7 @@
 #include "run/run_service.h"
 #include "engine/settings.h"
 #include "settings/settings_model.h"
+#include "open_outside.h"
 #include "theme.h"
 #include "canvas/active_canvas.h"
 #include "workflow/workflows.h"
@@ -104,6 +105,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("fugue");
     fugue::remote::installClearTextRuleForApplication(); // an http:// request never goes through a proxy (spec 8.7)
+    fugue::openOutsideInProjects(); // a page, file or folder opens in the person's own program, in the ordinary session's environment
     fugue::sshResolveInBackground(true); // the window never waits on `ssh -G` (an ssh host's consent question): it asks on a pool thread
     app.setApplicationVersion(QStringLiteral(FUGUE_VERSION));
     // Qt Multimedia's FFmpeg backend prints ffmpeg's whole stream dump to stderr for every file a
