@@ -23,6 +23,7 @@
 #include <atomic>
 
 #include "engine/helper_provider.h"
+#include "engine/host_models.h"
 #include "engine/remote_request.h"
 
 namespace fugue {
@@ -52,6 +53,9 @@ Error hostError(const QJsonObject &error, const ProviderInstance &instance) {
                              .arg(ling ? QStringLiteral("Ling") : QStringLiteral("Qwen3.5"), file, ling ? QStringLiteral("Ming-Image") : QStringLiteral("MOSS Image")),
                          QStringLiteral("Put %1 in the tokenizers folder of the paired host (Get ready here downloads it to this computer only).").arg(file));
     }
+    // The host lacks a file: a list kept of its models may say otherwise (a new pod, a folder emptied), so it is dropped and the next run asks.
+    if (code == QLatin1String("model_missing"))
+        HostModelCache::shared().forget(instance);
     // These keep their codes (8.5, 8.8, 9.5); everything else the host says is about this job's work.
     if (code == QLatin1String("out_of_memory") || code == QLatin1String("cancelled") ||
         code == QLatin1String("model_missing") || code == QLatin1String("not_found") || // not_found: a host too old for an operation

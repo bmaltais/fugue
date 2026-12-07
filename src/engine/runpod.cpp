@@ -541,8 +541,12 @@ QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances
         if (instance.type == QLatin1String("runpod")) {
             instance.key.clear(); // no bearer key: each session makes its own
             instance.address.clear();
-            if (runPodSshHost(instance, statePath, keysRoot))
-                instance.address = runPodAddress(loadRunPodState(instance.name, statePath));
+            instance.pod.clear();
+            if (runPodSshHost(instance, statePath, keysRoot)) {
+                const RunPodState state = loadRunPodState(instance.name, statePath);
+                instance.address = runPodAddress(state);
+                instance.pod = state.podId;
+            }
         }
     return instances;
 }

@@ -308,7 +308,9 @@ HostModelCache &HostModelCache::shared() {
 
 QString HostModelCache::pathOf(const ProviderInstance &instance) const {
     const QString folder = m_folder.isEmpty() ? stateDir() + QStringLiteral("/host_models") : m_folder;
-    const QByteArray id = QCryptographicHash::hash((instance.name + QLatin1Char('\n') + instance.address).toUtf8(), QCryptographicHash::Sha256);
+    // A RunPod pod's list is that pod's: a new pod at the same address starts with none (its models went with the old pod).
+    const QString pod = instance.pod.isEmpty() ? QString() : QLatin1Char('\n') + instance.pod;
+    const QByteArray id = QCryptographicHash::hash((instance.name + QLatin1Char('\n') + instance.address + pod).toUtf8(), QCryptographicHash::Sha256);
     return folder + QLatin1Char('/') + QString::fromLatin1(id.toHex().left(24)) + QStringLiteral(".json");
 }
 
@@ -521,9 +523,25 @@ bool isHostFile(const QJsonObject &handle) {
                        [&name](const QString &extension) { return name.endsWith(extension, Qt::CaseInsensitive); });
 }
 
+namespace {
+QMutex &keptWriting() { // record() and forget() come from the run thread too: one writer of the kept files at a time
+    static QMutex writing;
+    return writing;
+}
+} // namespace
+
+void HostModelCache::forget(const ProviderInstance &instance) const {
+    QMutexLocker writer(&keptWriting());
+    const QString path = pathOf(instance);
+    {
+        QMutexLocker lock(&m_parsedMutex);
+        m_parsed.remove(path);
+    }
+    QFile::remove(path);
+}
+
 void HostModelCache::keep(const ProviderInstance &instance, const HostModelList &list) const {
-    static QMutex writing; // record() comes from the run thread too: one writer of the kept files at a time
-    QMutexLocker writer(&writing);
+    QMutexLocker writer(&keptWriting());
     const QString path = pathOf(instance);
     {
         QMutexLocker lock(&m_parsedMutex);

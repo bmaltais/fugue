@@ -284,10 +284,9 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
 // replaces <lib>/onnx-cuda. All the work is in `onnx-cuda.tmp.XXXXXX` made by mktemp in the helper's own folder (the same disk as the target,
 // not a small /tmp; a name of its own, so an ssh left over from a cancelled run cannot clash with the next one). The swap is two renames:
 // the old onnx-cuda goes into the temp folder, the new one takes its place, and if the second fails the first is undone. Between the two
-// renames (milliseconds) there is no onnx-cuda: a helper that starts loading the add-on then finds none (`auto` runs that job on the processor,
-// `cuda` says so plainly); a helper that has opened the old libraries keeps them (the files stay mapped until it exits). The helper decides
-// which add-on it uses once, at its first ONNX job, so the new one is used by a helper started after the swap and by one that has not run an
-// ONNX job yet. The stamp .tarball-sha256 is what the next run compares. Free space is checked first (exit 7).
+// renames (milliseconds) there is no onnx-cuda: a helper that starts then finds none (`auto` runs ONNX jobs on the processor, `cuda` says so
+// plainly); a helper that has opened the old libraries keeps them (the files stay mapped until it exits). The helper loads ONNX Runtime once, at
+// its start (the client's describe asks what it can run, which opens it), so only a helper started after the swap uses the new add-on. The stamp .tarball-sha256 is what the next run compares. Free space is checked first (exit 7).
 QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &decision, const Paths &paths) {
     QString script;
     script += QStringLiteral("set -e\n"

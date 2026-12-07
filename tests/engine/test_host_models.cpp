@@ -124,6 +124,26 @@ private slots:
         QVERIFY(!read.byHash(QStringLiteral("not a hash")));
     }
 
+    // A RunPod pod's list is that pod's (#997): a new pod at the same address has none of the old one's models. A host's model_missing
+    // drops the kept list, so the next run asks instead of trusting it again.
+    void aListIsThePodsAndAModelMissingDropsIt() {
+        answer(reply(QJsonArray{entry("diffusion_models/z.gguf", 4000, kHash, "Z-Image")}));
+        HostModelCache kept = cache();
+        const HostModelList list = refreshed(kept);
+        QVERIFY(list.known());
+        ProviderInstance pod = instance();
+        pod.pod = QStringLiteral("pod1");
+        kept.record(pod, reply(QJsonArray{entry("diffusion_models/z.gguf", 4000, kHash, "Z-Image")}));
+        QVERIFY(kept.cached(pod).known());
+        ProviderInstance next = pod;
+        next.pod = QStringLiteral("pod2");
+        QVERIFY(!kept.cached(next).known());
+        kept.forget(pod);
+        QVERIFY(!kept.cached(pod).known());
+        QVERIFY(!cache().cached(pod).known()); // the file is gone, not only this process's copy
+        QVERIFY(kept.cached(instance()).known()); // the list kept with no pod named is another
+    }
+
     void aFailureKeepsTheLastListAndWhenItWasFetched() {
         answer(reply(QJsonArray{entry("vae/ae.safetensors", 300, kHash)}));
         HostModelCache kept = cache();

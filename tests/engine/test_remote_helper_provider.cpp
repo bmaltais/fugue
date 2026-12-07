@@ -14,6 +14,7 @@
 #include <QtTest>
 
 #include "engine/helper_provider.h"
+#include "engine/host_models.h"
 #include "engine/providers.h"
 #include "engine/remote_helper_provider.h"
 #include "engine/remote_request.h"
@@ -643,11 +644,15 @@ private slots:
     void modelMissingAndOutOfMemoryKeepTheirCodes() {
         Host host;
         host.op("submit", [](const QJsonObject &) { return failure(404, QStringLiteral("model_missing"), QStringLiteral("No m.gguf on gx10.")); });
+        // A list kept of the host's models that had it (a new pod at the old address, #997) is dropped, so the next run asks the host.
+        HostModelCache::shared().record(instance(host), QJsonObject{{"models", QJsonArray{QJsonObject{{"name", "m.gguf"}, {"size", 4}}}}});
+        QVERIFY(HostModelCache::shared().cached(instance(host)).known());
         const auto remote = provider(host);
         Result<QString> job = await<QString>([&](Reply<QString> r) { remote->submit(sample(newDir("out5")), r); });
         QVERIFY(!job.ok());
         QCOMPARE(job.errors().first().code, QStringLiteral("model_missing"));
         QVERIFY(job.errors().first().message.contains(QStringLiteral("m.gguf")));
+        QVERIFY(!HostModelCache::shared().cached(instance(host)).known());
 
         Host second;
         second.op("submit", [](const QJsonObject &) { return HttpResponse{200, json({{"job", "j2"}})}; });
