@@ -50,7 +50,7 @@ Error hostError(const QJsonObject &error, const ProviderInstance &instance) {
         return makeError(QStringLiteral("model_missing"),
                          QStringLiteral("The paired host has no %1 tokenizer (%2), which %3 reads.")
                              .arg(ling ? QStringLiteral("Ling") : QStringLiteral("Qwen3.5"), file, ling ? QStringLiteral("Ming-Image") : QStringLiteral("MOSS Image")),
-                         QStringLiteral("Put %1 in the tokenizers folder of the paired host (Get ready here downloads it to this machine only).").arg(file));
+                         QStringLiteral("Put %1 in the tokenizers folder of the paired host (Get ready here downloads it to this computer only).").arg(file));
     }
     // These keep their codes (8.5, 8.8, 9.5); everything else the host says is about this job's work.
     if (code == QLatin1String("out_of_memory") || code == QLatin1String("cancelled") ||
@@ -286,7 +286,7 @@ void RemoteHelperProvider::withKeyCheck(std::function<void()> go, std::function<
 Error RemoteHelperProvider::clearKeyRefused() const {
     return makeError(QStringLiteral("insecure_address"),
                      QStringLiteral("%1 (%2): the key would go in clear text to an address that is not on your own network.").arg(m_instance.name, address()),
-                     QStringLiteral("Use an https:// address; http:// is only for hosts whose name resolves to this machine, a private network or a tailnet."));
+                     QStringLiteral("Use an https:// address; http:// is only for hosts whose name resolves to this computer, a private network or a tailnet."));
 }
 
 QNetworkReply *RemoteHelperProvider::request(const QString &method, const QString &path, const QByteArray &body, const QByteArray &contentType) {
@@ -1454,7 +1454,7 @@ void RemoteHelperProvider::whenUp(Ready ready) {
     // the module then fails to start, and the next request tries a new one.
     QTcpServer finder;
     if (!finder.listen(QHostAddress::LocalHost, 0))
-        return startDone(QStringLiteral("no free port on this machine: %1.").arg(finder.errorString()));
+        return startDone(QStringLiteral("no free port on this computer: %1.").arg(finder.errorString()));
     const QString port = QString::number(finder.serverPort());
     finder.close();
     m_runAddress = QString(m_options.addressTemplate).replace(QStringLiteral("{port}"), port);

@@ -2936,7 +2936,7 @@ private slots:
         QVERIFY(!visible("templatePlaceLocal-gamma"));
         QVERIFY(visible("templatePlaceLocal-delta") && visible("templatePlaceHost-delta"));
         QVERIFY(!visible("templatePlaces-alpha"));
-        QCOMPARE(item(window->contentItem(), "templatePlaceLocal-beta")->property("tip").toString(), QString("On this machine"));
+        QCOMPARE(item(window->contentItem(), "templatePlaceLocal-beta")->property("tip").toString(), QString("On this computer"));
         QCOMPARE(item(window->contentItem(), "templatePlaceHost-gamma")->property("tip").toString(), QString("Shared by gx10"));
         QVERIFY(qFuzzyCompare(item(window->contentItem(), "templatePlaceHost-gamma")->opacity(), 1.0));
         // Ready ones first within the category (list order is Alpha, Beta, Delta, Gamma).

@@ -197,7 +197,7 @@ private slots:
         Rig rig({}, {nowhere});
         rig.optional = QJsonArray{model("other-branch.gguf", hashA, 2.0e9)};
         rig.sheet.show();
-        QCOMPARE(rig.view().value("headline").toString(), QString("Nothing here can be made ready from this machine."));
+        QCOMPARE(rig.view().value("headline").toString(), QString("Nothing here can be made ready from this computer."));
         const QStringList problems = rig.view().value("problems").toStringList();
         QVERIFY2(problems.size() == 1 && problems.first().contains("gone.gguf"), qPrintable(problems.join('\n')));
     }

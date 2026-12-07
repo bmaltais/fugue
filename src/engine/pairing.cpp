@@ -1627,7 +1627,7 @@ PairHostLock::~PairHostLock() {
 }
 
 Error PairHostLock::busy() const {
-    return problem(QStringLiteral("host_busy"), QStringLiteral("Another `fugue pair` or update of %1 is running on this machine.").arg(show(m_host)),
+    return problem(QStringLiteral("host_busy"), QStringLiteral("Another `fugue pair` or update of %1 is running on this computer.").arg(show(m_host)),
                    QStringLiteral("Nothing was changed. Wait for it to end, then run this again."));
 }
 

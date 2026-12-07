@@ -6,7 +6,7 @@ import Fugue
 import "../canvas"
 import "../kit"
 
-// The question a run waits on before it sends pictures, masks, audio or prompts to a service off this machine (spec 8.2, #404): which
+// The question a run waits on before it sends pictures, masks, audio or prompts to a service off this computer (spec 8.2, #404): which
 // service (the instance's name and host) and what leaves, once per instance. Yes keeps the answer (until the instance is removed or
 // its address changes) and the run goes on; No, Escape or closing it cancels the run. Reads App.runs.remoteQuestion; the answer is
 // App.runs.answerRemote. Keys alone: it opens with No focused (a stray Enter cancels, never sends), Tab reaches Yes, Escape is No.
@@ -34,7 +34,7 @@ Question {
             horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap
             font.bold: true
-            text: qsTr("This run sends data to a service off this machine")
+            text: qsTr("This run sends data to a service off this computer")
         }
         Repeater {
             model: ask.services

@@ -273,7 +273,7 @@ Result<QList<ProviderInstance>> loadProviderInstances(const QString &path, const
     // Unreadable or corrupt is never taken for missing: the user's instances and keys
     // are in there.
     Error error = document.error();
-    error.hint = QStringLiteral("Fix the file, or remove it to use this machine only.");
+    error.hint = QStringLiteral("Fix the file, or remove it to use this computer only.");
     return Result<QList<ProviderInstance>>(error);
 }
 
@@ -291,7 +291,7 @@ QString pairedHostsProblem(const OmarchyPaths &omarchy) {
 
 namespace {
 
-// This machine's and each paired host's omarchy instance (8.2).
+// This computer's and each paired host's omarchy instance (8.2).
 QList<ProviderInstance> omarchyDefaults(const OmarchyPaths &omarchy) {
     ProviderInstance local;
     local.name = QStringLiteral("This machine");
@@ -738,17 +738,17 @@ Result<Selection> selectProvider(const QList<Candidate> &all, const Requirement 
                                                                              : candidate.description.errors().first().message;
                 return failed(makeError(
                     QStringLiteral("provider_unreachable"),
-                    QStringLiteral("The model files are not on this machine, and the paired host %1 is not answering. %2")
+                    QStringLiteral("The model files are not on this computer, and the paired host %1 is not answering. %2")
                         .arg(candidate.instance.name, why).trimmed(),
-                    QStringLiteral("Start the helper on %1, or get the model files onto this machine (Get ready).")
+                    QStringLiteral("Start the helper on %1, or get the model files onto this computer (Get ready).")
                         .arg(candidate.instance.name)));
             }
             if (!silent.neverOffered.isEmpty())
                 return failed(makeError(
                     QStringLiteral("model_missing"),
-                    QStringLiteral("The model files are not on this machine, and the paired host %1 did not offer %2 when it last answered.")
+                    QStringLiteral("The model files are not on this computer, and the paired host %1 did not offer %2 when it last answered.")
                         .arg(silent.neverOffered.join(QStringLiteral(", ")), requirement.capability),
-                    QStringLiteral("Get the model files onto this machine (Get ready).")));
+                    QStringLiteral("Get the model files onto this computer (Get ready).")));
         }
     }
     // Automatic with the model files here (or none to place): a paired helper is for work that cannot be local (8.7, #395), whatever its place in

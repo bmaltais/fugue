@@ -346,8 +346,8 @@ FocusScope {
                         note: panel.model.stepPreview === "off"
                               ? qsTr("The Sampler's card shows nothing until the image is done.")
                               : panel.model.stepPreview === "fast"
-                                ? qsTr("The Sampler's card shows a rough picture of the image about eight times while it is made. It costs almost no time. Only for a model on this machine.")
-                                : qsTr("The Sampler's card shows the image as the model's decoder draws it, about eight times while it is made. It is clearer and costs a little more time and memory. Only for a model on this machine.")
+                                ? qsTr("The Sampler's card shows a rough picture of the image about eight times while it is made. It costs almost no time. Only for a model on this computer.")
+                                : qsTr("The Sampler's card shows the image as the model's decoder draws it, about eight times while it is made. It is clearer and costs a little more time and memory. Only for a model on this computer.")
                         Choices {
                             Layout.fillWidth: true
                             name: "stepPreview"

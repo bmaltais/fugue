@@ -620,7 +620,7 @@ private slots:
         QVERIFY(r.actions->notice().isEmpty()); // nothing grew, so nothing is taken back
         QCOMPARE(CanvasActions::plainWords(makeError("mask_empty", "x"), "Fill"), QStringLiteral("The selection is empty. Draw one, then Generate."));
         QCOMPARE(CanvasActions::plainWords(makeError("capability_unavailable", "x"), "Generative fill"),
-                 QStringLiteral("No model on this machine can run Generative fill."));
+                 QStringLiteral("No model on this computer can run Generative fill."));
     }
 
     void whatCannotRunIsRefusedBeforeAnythingIsQueued() {

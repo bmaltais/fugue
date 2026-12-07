@@ -6,12 +6,14 @@
 
 namespace fugue {
 
-QString providerPlacementText(const QString &placement) {
+QString providerPlacementText(const QString &placement, const QString &type) {
+    if (type == QLatin1String("runpod")) // a pod rented at RunPod runs Fugue's own helper: not a cloud service's API (#1003)
+        return QCoreApplication::translate("fugue::ProviderPresets", "Rented GPU");
     if (placement == QLatin1String("cloud"))
         return QCoreApplication::translate("fugue::ProviderPresets", "Cloud");
     if (placement == QLatin1String("network"))
         return QCoreApplication::translate("fugue::ProviderPresets", "Your network");
-    return QCoreApplication::translate("fugue::ProviderPresets", "This machine");
+    return QCoreApplication::translate("fugue::ProviderPresets", "This computer");
 }
 
 QString providerGroupTitle(const QString &group) {
@@ -85,6 +87,7 @@ QList<ProviderPreset> knownProviderPresets() {
           QStringLiteral("https://console.runpod.io/user/settings"), QCoreApplication::translate("fugue::ProviderPresets", "A pod by the second, running Fugue's helper. Each Add is one more pod entry; nothing starts without your yes and the price."),
           {QStringLiteral("gpu"), QStringLiteral("pod"), QStringLiteral("rent")});
     rows.last().group = QStringLiteral("gpu");
+    rows.last().privacy = QCoreApplication::translate("fugue::ProviderPresets", "Runs on a rented GPU: your prompts and pictures go to %1").arg(rows.last().name);
 
     // A cloud service. The addresses and key pages are the services' own documentation (checked 2026-11-25); fal's queue address is the
     // `fal` provider type's own default, so it stays empty here.
@@ -138,7 +141,7 @@ QList<ProviderPreset> knownProviderPresets() {
     local.group = QStringLiteral("more");
     local.type = QStringLiteral("http");
     local.address = QStringLiteral("http://localhost:1234/v1");
-    local.description = QCoreApplication::translate("fugue::ProviderPresets", "LM Studio, llama.cpp or vLLM on this machine");
+    local.description = QCoreApplication::translate("fugue::ProviderPresets", "LM Studio, llama.cpp or vLLM on this computer");
     local.keywords = {QStringLiteral("lm studio"), QStringLiteral("llama.cpp"), QStringLiteral("vllm")};
     rows.append(local);
 
@@ -155,7 +158,7 @@ ProviderPreset providerPresetById(const QString &id) {
 QVariantList providerPresetsVariant() {
     QVariantList list;
     for (const ProviderPreset &p : knownProviderPresets()) {
-        // Where the service runs: a cloud one is sent your work, a local address stays on this machine, the rest is on the network.
+        // Where the service runs: a cloud one is sent your work, a local address stays on this computer, the rest is on the network.
         const QString placement = !p.privacy.isEmpty() ? QStringLiteral("cloud") : p.type == QLatin1String("http") ? QStringLiteral("machine") : QStringLiteral("network");
         list.append(QVariantMap{{"id", p.id},
                                 {"name", p.name},
@@ -172,7 +175,7 @@ QVariantList providerPresetsVariant() {
                                 {"keywords", p.keywords},
                                 {"freeTier", p.freeTier},
                                 {"placement", placement},
-                                {"placementText", providerPlacementText(placement)}});
+                                {"placementText", providerPlacementText(placement, p.type)}});
     }
     return list;
 }

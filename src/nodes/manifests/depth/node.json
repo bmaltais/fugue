@@ -3,7 +3,7 @@
   "id": "fugue/depth",
   "version": "1.0.0",
   "name": "Depth Estimate",
-  "description": "Gives a picture as a depth picture: gray, 3 channels, the nearest part white and the farthest black (stretched to the full range), at the size of the picture. Use it as a reference for an Edit workflow, or to see the shape of a scene. Depth Anything V2 through ONNX Runtime in Fugue's helper: it runs on this machine, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
+  "description": "Gives a picture as a depth picture: gray, 3 channels, the nearest part white and the farthest black (stretched to the full range), at the size of the picture. Use it as a reference for an Edit workflow, or to see the shape of a scene. Depth Anything V2 through ONNX Runtime in Fugue's helper: it runs on this computer, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install.",
   "category": "Image/Analyze",
   "keywords": ["depth", "depth map", "midas", "depth anything", "controlnet", "preprocessor", "reference", "zdepth"],
   "runtime": {"kind": "builtin"},

@@ -1020,7 +1020,7 @@ private slots:
         QCOMPARE(pack.errorCode(), QString("pack_missing"));
         QVERIFY(pack.error().value("message").toString().contains("Remove Background pack"));
         const Outcome plain = fugue({"canvas", "act", id, "generative-fill", "--rect", "0,0,32,32", "--prompt", "x"});
-        QVERIFY(plain.err.contains("not on this machine"));
+        QVERIFY(plain.err.contains("not on this computer"));
         QCOMPARE(fugue({"canvas", "layer", "list", id, "--json"}).data().value("layers").toArray().size(), 1); // nothing changed
         QCOMPARE(fugue({"canvas", "log", id, "--json"}).data().value("revisions").toArray().size(), 1);
         // The words of the bar for what the person left out.

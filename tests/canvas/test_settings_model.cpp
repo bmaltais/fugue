@@ -1142,6 +1142,17 @@ private slots:
         SettingsModel model;
         const QVariantMap first = model.providers().first().toMap(); // the built-in "This machine"
         QCOMPARE(first.value("placement").toString(), QStringLiteral("machine"));
+        QCOMPARE(first.value("placementText").toString(), QStringLiteral("This computer")); // the window's word, not the stored name (#1003)
+        // A RunPod pod is a rented GPU, not a cloud service (#1003); fal.ai is the cloud.
+        for (const QVariant &preset : model.providerPresets()) {
+            const QVariantMap row = preset.toMap();
+            if (row.value("id") == QLatin1String("runpod")) {
+                QCOMPARE(row.value("placementText").toString(), QStringLiteral("Rented GPU"));
+                QVERIFY(!row.value("privacy").toString().contains("cloud"));
+            } else if (row.value("id") == QLatin1String("fal")) {
+                QCOMPARE(row.value("placementText").toString(), QStringLiteral("Cloud"));
+            }
+        }
         QCOMPARE(first.value("status").toString(), QStringLiteral("notChecked")); // nothing has asked omarchy-local-ai yet: no "Ready"
         QVERIFY(!first.value("statusStrong").toBool());
         QCOMPARE(model.addPreset("fal"), QString());

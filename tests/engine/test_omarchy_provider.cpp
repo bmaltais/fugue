@@ -512,7 +512,7 @@ private slots:
         auto described = await<Description>([&](auto reply) { provider->describe(reply); });
         QVERIFY(!described.ok());
         QCOMPARE(described.errors().first().code, QStringLiteral("provider_unreachable"));
-        QCOMPARE(described.errors().first().message, QStringLiteral("studio runs no model it shares with this machine."));
+        QCOMPARE(described.errors().first().message, QStringLiteral("studio runs no model it shares with this computer."));
         QVERIFY(described.errors().first().hint.contains("omarchy-agent-local share"));
 
         network("offline");
@@ -554,20 +554,20 @@ private slots:
 
         // 4. Another listing in the same window does not survey again, though the file is old.
         write("online", 0);
-        QCOMPARE(message(), QStringLiteral("studio runs no model it shares with this machine."));
+        QCOMPARE(message(), QStringLiteral("studio runs no model it shares with this computer."));
         QCOMPARE(surveys, 1);
 
         // 2. A fresh file: no survey, even in a later window.
         clock += 10 * 60 * 1000;
         write("online", clock - 1000);
-        QCOMPARE(message(), QStringLiteral("studio runs no model it shares with this machine."));
+        QCOMPARE(message(), QStringLiteral("studio runs no model it shares with this computer."));
         QCOMPARE(surveys, 1);
 
         // 3. A failing survey: the old file serves.
         clock += 10 * 60 * 1000;
         write("online", 0);
         succeed = false;
-        QCOMPARE(message(), QStringLiteral("studio runs no model it shares with this machine."));
+        QCOMPARE(message(), QStringLiteral("studio runs no model it shares with this computer."));
         QCOMPARE(surveys, 2);
     }
 

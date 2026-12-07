@@ -358,7 +358,7 @@ QVariantMap CanvasActions::generateNow(const QVariantMap &request, bool live) {
         if (m_workflows)
             found = m_workflows->modelsForRun(models);
         if (!found.missing.isEmpty())
-            return makeError(QStringLiteral("model_missing"), tr("%1 needs models that are not on this machine. Download them first.").arg(m_actionName));
+            return makeError(QStringLiteral("model_missing"), tr("%1 needs models that are not on this computer. Download them first.").arg(m_actionName));
         return Uses(); // launch() puts the files in, once they are read
     };
     const Result<canvas::ActPlan> plan = canvas::planAct(*chosen, act);
@@ -474,7 +474,7 @@ Result<canvas::BatchAction> CanvasActions::batchAction(const QString &id) const 
         return makeError(QStringLiteral("action_invalid"), tr("%1 works on a crop frame beyond the canvas, so it cannot run over a folder.").arg(chosen->action->name));
     const RunModels found = m_workflows ? m_workflows->modelsForRun(modelsThatRun(withRemembered(*chosen, {}))) : RunModels();
     if (!found.missing.isEmpty())
-        return makeError(QStringLiteral("model_missing"), tr("%1 needs models that are not on this machine. Download them first.").arg(chosen->action->name));
+        return makeError(QStringLiteral("model_missing"), tr("%1 needs models that are not on this computer. Download them first.").arg(chosen->action->name));
     if (!found.unread.isEmpty()) {
         const QString key = QStringLiteral("batch:") + id;
         if (!m_reads->holds(key))

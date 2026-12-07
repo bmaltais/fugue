@@ -30,8 +30,9 @@ struct ProviderPreset {
     bool freeTier = false; // the service has a free allowance; the search finds it by "free tier"
 };
 
-// The word for where a service runs: "cloud", "network" or anything else (this machine), translated.
-QString providerPlacementText(const QString &placement);
+// The word for where a service runs: "cloud", "network" or anything else (this computer), translated. A RunPod pod (`type`
+// "runpod") is a rented GPU, whatever its placement.
+QString providerPlacementText(const QString &placement, const QString &type = {});
 // The title of a group, translated: "Run AI models on another computer", "Rent a GPU", "A cloud service", "More ways to connect".
 QString providerGroupTitle(const QString &group);
 // The rows in the order the catalogue shows them, each group's together and the groups in their order.
@@ -43,7 +44,7 @@ QString runPodEntryName(const QJsonObject &settings);
 // The row with this id; an empty id in the result when there is none.
 ProviderPreset providerPresetById(const QString &id);
 // The rows as QML reads them: the fields above plus `groupTitle` and `placementText` (translated; where it runs: Cloud,
-// This machine or Your network).
+// Rented GPU, This computer or Your network).
 QVariantList providerPresetsVariant();
 
 } // namespace fugue

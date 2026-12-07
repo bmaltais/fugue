@@ -3,7 +3,7 @@
   "id": "fugue/segment",
   "version": "1.0.0",
   "name": "Segment by Points or Box",
-  "description": "Cuts one object out of the picture as a mask (white is the object). Say where it is with points inside it (Include points), points on what must stay out (Exclude points) and/or a Box around it, all in the picture's pixels. Wire the mask to Inpaint, Crop to Mask or Composite Masked. SAM 2.1 through ONNX Runtime in Fugue's helper: it runs on this machine, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install. The picture is looked at once and kept, so a change of points answers at once.",
+  "description": "Cuts one object out of the picture as a mask (white is the object). Say where it is with points inside it (Include points), points on what must stay out (Exclude points) and/or a Box around it, all in the picture's pixels. Wire the mask to Inpaint, Crop to Mask or Composite Masked. SAM 2.1 through ONNX Runtime in Fugue's helper: it runs on this computer, on an ssh host or on a RunPod pod, on the processor or an NVIDIA card, with no pack to install. The picture is looked at once and kept, so a change of points answers at once.",
   "category": "Image/Mask",
   "keywords": [
     "segment",

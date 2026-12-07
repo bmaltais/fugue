@@ -165,7 +165,7 @@ private slots:
         const QVariantMap row = rows.at(3).toMap(); // after "No style" and the heading
         QVERIFY(row.value("keywords").toString().contains("vintage"));
         QCOMPARE(f.edits.styleName("tintype"), tintype.label);
-        QVERIFY(f.edits.styleName("nobodys").contains("not on this machine"));
+        QVERIFY(f.edits.styleName("nobodys").contains("not on this computer"));
         QVERIFY(!f.edits.pickStyle("s", "style", "nobodys"));
     }
 
@@ -244,10 +244,10 @@ private slots:
         const OwnStyles own;
         Fixture f;
         f.canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {"s": {"type": "fugue/style", "version": "1.0.0"}}}})"));
-        QVERIFY(f.edits.styleName("late").contains("not on this machine"));
+        QVERIFY(f.edits.styleName("late").contains("not on this computer"));
         QVERIFY(writeModel(dataDir() + "/styles/late.json",
                            R"({"prompt_styles": 1, "styles": [{"id": "late", "label": "Late one", "description": "L."}]})"));
-        QVERIFY(f.edits.styleName("late").contains("not on this machine"));
+        QVERIFY(f.edits.styleName("late").contains("not on this computer"));
         f.edits.styles("s", "style");
         QCOMPARE(f.edits.styleName("late"), QString("Late one"));
     }

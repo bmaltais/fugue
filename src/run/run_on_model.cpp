@@ -58,6 +58,13 @@ QString lineText(const ProviderInstance &instance, const QList<Candidate> &all) 
     return service == machine.title ? service : RunOnModel::tr("%1 · %2").arg(machine.title, service);
 }
 
+// An entry on this computer, by what runs it ("This computer (omarchy-local-ai)"): the default omarchy entry's stored name is
+// "This machine" (engine/providers.cpp; workflows pin it), which the window never shows (#1003).
+QString localText(const ProviderInstance &instance) {
+    const QString service = serviceProduct(instance);
+    return RunOnModel::tr("This computer (%1)").arg(service.isEmpty() ? instance.name : service);
+}
+
 // A pod that is up adds its price per hour, as runpod.json kept it when it started (a file read; RunPod is not asked).
 QString pricedDetail(const QString &detail, const ProviderInstance &instance, const QString &state) {
     if (instance.type != QLatin1String("runpod") || state != QLatin1String("ready"))
@@ -235,6 +242,10 @@ QString RunOnModel::targetText(const QString &target) const {
         return tr("Automatic");
     if (target == QLatin1String("local"))
         return tr("This computer");
+    for (const Candidate &candidate : candidates()) // a pin to this computer's omarchy entry says so, not its stored name "This machine"
+        if (candidate.instance.name == target && candidate.instance.type == QLatin1String("omarchy") &&
+            machineOf(candidate.instance).kind == MachineKind::ThisComputer)
+            return localText(candidate.instance);
     return target;
 }
 
@@ -376,7 +387,7 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
         const QString state = stateOf(candidate);
         const QString detail = can < placeable.size() ? tr("%1 of %2 nodes").arg(can).arg(placeable.size()) : pricedDetail(stateText(state), candidate.instance, state);
         const bool local = kind == QLatin1String("local");
-        QVariantMap entry{{"text", local ? tr("This computer (%1)").arg(candidate.instance.name) : lineText(candidate.instance, all)},
+        QVariantMap entry{{"text", local ? localText(candidate.instance) : lineText(candidate.instance, all)},
                           {"value", candidate.instance.name}, {"detail", detail}, {"checked", pinnedAll(candidate.instance.name)},
                           {"dim", state == QLatin1String("not_running") || state == QLatin1String("not_answering")},
                           {"place", placeOf(kind)}};

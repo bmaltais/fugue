@@ -9,7 +9,7 @@ import "../kit/KitKeys.js" as KitKeys
 
 // The Templates dialog (spec 11.10, #83), opened by file.templates (File > Browse templates):
 // the categories on the left, a search field and the templates as cards on the right. A card
-// shows its preview, title, description and, when this machine lacks something it needs, what
+// shows its preview, title, description and, when this computer lacks something it needs, what
 // (models, packs), with a Download button for its missing models that have a source (#89), and
 // their progress while they come. Clicking a card, or Enter on it, opens it as a new workflow and
 // closes the dialog; the small "i" on its picture, or I or Space on the focused card, shows its details first; the banner then names each missing model, where to get it and where it goes.
@@ -363,7 +363,7 @@ Popup {
                     toned: true
                     text: qsTr("Ready to run")
                     glyph: dialog.readyOnly ? "check" : ""
-                    tip: qsTr("Only templates whose models are on this machine or on a paired host")
+                    tip: qsTr("Only templates whose models are on this computer or on a paired host")
                     current: dialog.readyOnly
                     Accessible.role: Accessible.CheckBox
                     Accessible.checked: dialog.readyOnly

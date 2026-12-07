@@ -209,6 +209,21 @@ private slots:
         QCOMPARE(m_runOn->workflowText(), QStringLiteral("Automatic"));
     }
 
+    // The default omarchy entry keeps its stored name "This machine" (workflows pin it), and the window says "This computer" (#1003).
+    void aPinToTheStoredThisMachineNameSaysThisComputer() {
+        build();
+        ProviderInstance local; // as engine/providers.cpp makes it with no providers.json
+        local.name = "This machine";
+        local.type = "omarchy";
+        m_instances.prepend(local);
+        m_runOn->refresh(true);
+        QTRY_VERIFY(!m_runOn->asking());
+        m_runOn->setWorkflow("This machine");
+        QCOMPARE(m_runOn->workflow(), QStringLiteral("This machine")); // the pin resolves by its stored name
+        QCOMPARE(m_runOn->workflowText(), QStringLiteral("This computer (omarchy-local-ai)"));
+        QCOMPARE(textOf(m_runOn->nodeEntries({"res"}), "This machine"), QStringLiteral("This computer (omarchy-local-ai)"));
+    }
+
     void aTextNodeMenuListsOnlyTheServerNotTheHelperOrThePod() {
         build();
         QCOMPARE(values(m_runOn->nodeEntries({"enh"})), (QStringList{"auto", "Spark"})); // the pod cannot run it: no Start row either

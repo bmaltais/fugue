@@ -364,7 +364,7 @@ void OmarchyProvider::discover(std::function<void(const Result<Discovery> &)> do
     if (!remote) {
         const Result<QJsonObject> status = readJsonObject(state.filePath("status.json"));
         if (!status && status.error().code == QLatin1String("file_not_found"))
-            return fail(QStringLiteral("Omarchy's local models are not set up on this machine (no %1).")
+            return fail(QStringLiteral("Omarchy's local models are not set up on this computer (no %1).")
                             .arg(state.filePath("status.json")),
                         QStringLiteral("Install omarchy-local-ai, then set up an image model: "
                                        "omarchy-agent-local use <recipe>."));
@@ -401,11 +401,11 @@ void OmarchyProvider::discover(std::function<void(const Result<Discovery> &)> do
             if (away == QLatin1String("offline") || away == QLatin1String("unreachable"))
                 return fail(QStringLiteral("%1 is %2.").arg(host, away),
                             QStringLiteral("Turn on %1, or check its tailnet connection.").arg(host));
-            return fail(QStringLiteral("%1 runs no model it shares with this machine.").arg(host),
+            return fail(QStringLiteral("%1 runs no model it shares with this computer.").arg(host),
                         QStringLiteral("Start a model on %1 and share it there: omarchy-agent-local share <recipe>").arg(host));
         }
         if (rows.isEmpty())
-            return fail(QStringLiteral("This machine is not paired with %1.").arg(dns), pairHint);
+            return fail(QStringLiteral("This computer is not paired with %1.").arg(dns), pairHint);
         if (key.isEmpty())
             key = readKey(config.filePath(QStringLiteral("remotes/%1.key").arg(host)));
         if (key.isEmpty())

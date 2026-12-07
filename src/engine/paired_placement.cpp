@@ -159,7 +159,7 @@ QList<Need> nodesNeedingModels(const Document &document, const ReadinessPlan &pl
         const NodeType *type = typeOf(*node);
         std::optional<Requirement> requirement = type ? request.requirementOf(*type, knownInputs(*type, *node)) : std::nullopt;
         if (!requirement || requirement->capability.isEmpty())
-            continue; // not a provider node: it reads the file on this machine itself, which is not this check's
+            continue; // not a provider node: it reads the file on this computer itself, which is not this check's
         requirement->nodePin = node->provider;
         requirement->workflowPin.clear();
         // The workflow's Run on (#405), as the scheduler applies it: a stage a helper can run goes to the host it names, or stays on this
@@ -173,7 +173,7 @@ QList<Need> nodesNeedingModels(const Document &document, const ReadinessPlan &pl
 }
 
 Error modelMissing(const QString &node, const QString &why) {
-    Error error = makeError(QStringLiteral("model_missing"), why, QStringLiteral("Get the model onto this machine (Get ready), or unpin the node."));
+    Error error = makeError(QStringLiteral("model_missing"), why, QStringLiteral("Get the model onto this computer (Get ready), or unpin the node."));
     error.node = node;
     return error;
 }
@@ -335,7 +335,7 @@ void decidePairedPlacement(const Document &document, const ReadinessPlan &plan, 
             continue;
         }
         if (pinned && !isPairedHelper(*pinned)) {
-            verdict.blocked.append(modelMissing(need.node, QStringLiteral("Node %1 is pinned to %2, which runs on this machine, and the model %3 it needs is not here.")
+            verdict.blocked.append(modelMissing(need.node, QStringLiteral("Node %1 is pinned to %2, which runs on this computer, and the model %3 it needs is not here.")
                                                                .arg(need.node, need.pin(), need.models)));
             continue;
         }
@@ -382,7 +382,7 @@ void decidePairedPlacement(const Document &document, const ReadinessPlan &plan, 
             }
             const Result<Selection> selection = selectProvider(candidates, reach.need.requirement);
             if (selection && !selection->sharesFilesystem) {
-                verdict.hostOf.insert(reach.need.node, selection->instance); // a host on this machine's files is not a place for the model files
+                verdict.hostOf.insert(reach.need.node, selection->instance); // a host on this computer's files is not a place for the model files
                 continue;
             }
             const bool silent = !selection && selection.errors().first().code == QLatin1String("provider_unreachable");
@@ -397,7 +397,7 @@ void decidePairedPlacement(const Document &document, const ReadinessPlan &plan, 
                 }
             }
             const QString why = selection && selection->sharesFilesystem
-                                    ? QStringLiteral("the host %1 reads this machine's files, which do not have the model.").arg(selection->instance)
+                                    ? QStringLiteral("the host %1 reads this computer's files, which do not have the model.").arg(selection->instance)
                                     : (!selection && selection.errors().first().code != QLatin1String("capability_unavailable")
                                            ? selection.errors().first().message
                                            : QString());

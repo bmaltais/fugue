@@ -380,7 +380,7 @@ QVariantList WidgetEdit::styleRows(const PromptStyles &styles, const QString &cu
 
 QString WidgetEdit::styleName(const QString &id) {
     const PromptStyle *style = styleLibrary().find(id);
-    return style ? style->label : tr("%1 (not on this machine)").arg(id);
+    return style ? style->label : tr("%1 (not on this computer)").arg(id);
 }
 
 void WidgetEdit::setBox(const QString &node, const QString &input, const QString &text) {

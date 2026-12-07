@@ -1891,7 +1891,7 @@ Item {
         };
         collect(app.window->contentItem());
         tips.sort();
-        QCOMPARE(tips, (QStringList{"Host offline: spark", "On this machine", "On this machine", "Shared by gx10"}));
+        QCOMPARE(tips, (QStringList{"Host offline: spark", "On this computer", "On this computer", "Shared by gx10"}));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 

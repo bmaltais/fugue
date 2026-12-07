@@ -175,7 +175,7 @@ Errors onDiskNotes(const Document &document, Context &context) {
     for (const OnDiskUse &use : usesFor(document, context)) {
         const QString input = inputOf(document, use.wanted.value(QStringLiteral("hash")).toString());
         Error note = makeError(QStringLiteral("model_missing"),
-                               QStringLiteral("The model %1 is not on this machine.").arg(use.wanted.value(QStringLiteral("name")).toString()),
+                               QStringLiteral("The model %1 is not on this computer.").arg(use.wanted.value(QStringLiteral("name")).toString()),
                                use.cliHint(input));
         note.severity = Error::Severity::Warning;
         note.node = input.section(QLatin1Char('.'), 0, 0);

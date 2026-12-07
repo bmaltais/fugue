@@ -222,7 +222,7 @@ PairedVerdict pairedVerdict(const ReadinessPlan &plan, const Document &document,
     return none;
 }
 
-// The paired hosts that ran a node of the run (run.json: the nodes a provider that does not share this machine's files served), once each.
+// The paired hosts that ran a node of the run (run.json: the nodes a provider that does not share this computer's files served), once each.
 QStringList hostsOfRun(const RunFolder &folder) {
     QStringList hosts;
     const QJsonObject providers = folder.state().value("providers").toObject();
@@ -457,13 +457,13 @@ Reply appInfo(const Command &command, Context &context) {
             nodes.insert(it.key(), it.value());
         data.insert("runs_on", hosts);
         data.insert("runs_on_nodes", nodes);
-        lines << QStringLiteral("Runs on %1: its models are not on this machine.").arg(hosts);
+        lines << QStringLiteral("Runs on %1: its models are not on this computer.").arg(hosts);
     }
     if (!placement.silent.isEmpty()) {
         // The only host that could take it does not answer (#581): not named as the host. A run still starts (a cached re-run can work).
         const QString hosts = placement.silent.join(QStringLiteral(", "));
         data.insert("silent_host", hosts);
-        lines << QStringLiteral("%1 is not answering: its models are not on this machine.").arg(hosts);
+        lines << QStringLiteral("%1 is not answering: its models are not on this computer.").arg(hosts);
     }
     if (!ready) {
         data.insert("needs", plan.toJson());

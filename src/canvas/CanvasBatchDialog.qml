@@ -81,7 +81,7 @@ Question {
                         objectName: "canvasBatchAction-" + modelData.id
                         text: modelData.name
                         enabled: modelData.missing === 0
-                        tip: modelData.missing > 0 ? qsTr("Its models are not on this machine: download them in the Canvas view first") : modelData.description
+                        tip: modelData.missing > 0 ? qsTr("Its models are not on this computer: download them in the Canvas view first") : modelData.description
                         current: root.action === modelData.id
                         onTapped: root.action = modelData.id
                     }

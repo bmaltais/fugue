@@ -114,7 +114,7 @@ private slots:
         Rig r;
         CanvasBatch batch(r.service.get(), r.actions.get());
         const QString in = pictures(2), out = path("out-a");
-        // Only actions that can run here are offered: Generative fill's models are not on this machine, so it is listed
+        // Only actions that can run here are offered: Generative fill's models are not on this computer, so it is listed
         // with its missing models (the dialog greys it) and refused when started.
         const QVariantMap refused = batch.start({{"action", "generative-fill"}, {"inFolder", in}, {"outFolder", out}, {"prompt", "x"}});
         QVERIFY(!refused.value("ok").toBool());
@@ -225,7 +225,7 @@ private slots:
             QVERIFY(at.x() >= 0);
             QTest::mouseMove(r.app.window, at);
             QTRY_VERIFY(tipShown(off));
-            QVERIFY(off->property("tip").toString().startsWith("Its models are not on this machine"));
+            QVERIFY(off->property("tip").toString().startsWith("Its models are not on this computer"));
             const QVariant before = dialog->property("action");
             QTest::mouseClick(r.app.window, Qt::LeftButton, {}, at);
             QCOMPARE(dialog->property("action"), before); // the click did nothing
