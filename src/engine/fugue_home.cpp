@@ -58,17 +58,26 @@ constexpr const char *kChanged[] = {"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STA
 // The ordinary session's value of each, saved before the first change so baseEnvironment() can give it back: a value as
 // FUGUE_BASE_<name>, a variable the session did not have in the list FUGUE_BASE_UNSET. Once: a second call, or a process
 // started in the root (FUGUE_HOME set), keeps the record it has. The XDG folders keep their resolved FUGUE_BASE_XDG_* below.
+// Started in an older Fugue's root, which kept no record (FUGUE_HOME without FUGUE_BASE_UNSET), a value inside that root is
+// the root's, not the session's: it counts as one the session did not have.
 void rememberOrdinarySession() {
     if (qEnvironmentVariableIsSet("FUGUE_HOME") && qEnvironmentVariableIsSet("FUGUE_BASE_UNSET"))
         return;
+    const QString oldRoot = fugueHome();
+    const auto inOldRoot = [&oldRoot](const char *variable) {
+        const QString value = QDir::cleanPath(qEnvironmentVariable(variable));
+        return !oldRoot.isEmpty() && (value == oldRoot || value.startsWith(oldRoot + QLatin1Char('/')));
+    };
     QByteArrayList unset;
     for (const char *variable : kChanged) {
         const QByteArray saved = QByteArray("FUGUE_BASE_") + variable;
-        if (!qEnvironmentVariableIsSet(variable)) {
+        const bool xdg = QByteArray(variable).startsWith("XDG_");
+        const bool recorded = xdg && !qEnvironmentVariable(saved.constData()).isEmpty(); // an XDG folder's own record, an older Fugue's too
+        if (!qEnvironmentVariableIsSet(variable) || (inOldRoot(variable) && !recorded)) {
             unset << variable;
-            if (!QByteArray(variable).startsWith("XDG_"))
+            if (!xdg)
                 qunsetenv(saved.constData());
-        } else if (!QByteArray(variable).startsWith("XDG_") || qEnvironmentVariable(saved.constData()).isEmpty()) {
+        } else if (!recorded) {
             qputenv(saved.constData(), qgetenv(variable));
         }
     }

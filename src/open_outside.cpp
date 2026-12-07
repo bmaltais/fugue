@@ -51,6 +51,8 @@ public slots:
 
 } // namespace
 
+// xdg-open, and Qt's opener which runs it too, start whether or not a program is set for the file, so the answer is only whether it
+// could be started (#1018: asking xdg-mime first stalled the window and lost xdg-open's own fallbacks).
 bool openOutside(const QUrl &url) { return g_xdgOpen.isEmpty() ? QDesktopServices::openUrl(url) : startXdgOpen(url); }
 
 void openOutsideInProjects() {
@@ -60,6 +62,7 @@ void openOutsideInProjects() {
     if (g_xdgOpen.isEmpty())
         return; // Qt's own opener, as before
     auto *opener = new OutsideOpener(QCoreApplication::instance());
+    opener->setObjectName(QStringLiteral("fugueOutsideOpener")); // deleting it takes the route back (the tests')
     for (const char *scheme : kSchemes)
         QDesktopServices::setUrlHandler(QString::fromLatin1(scheme), opener, "open");
 }

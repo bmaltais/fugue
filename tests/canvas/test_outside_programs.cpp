@@ -34,6 +34,8 @@ public:
         qputenv("FUGUE_BASE_XDG_CONFIG_HOME", base("config").toUtf8());
     }
     ~InProject() {
+        // The route openOutsideInProjects() installed runs this project's xdg-open stand-in: taken back with it.
+        delete QCoreApplication::instance()->findChild<QObject *>(QStringLiteral("fugueOutsideOpener"), Qt::FindDirectChildrenOnly);
         for (const Saved &s : m_saved)
             s.set ? qputenv(s.name, s.value) : qunsetenv(s.name);
     }
@@ -117,6 +119,8 @@ private slots:
 
     void appLauncherEntriesGoToTheOrdinaryMenu() {
         InProject project;
+        QVERIFY(QDir().mkpath(project.root()));
+        QVERIFY(QFile(project.root() + "/project.json").open(QIODevice::WriteOnly)); // a bare root keeps its own (test_launcher_entries)
         LauncherEntries entries({}, "fugue");
         QVERIFY(entries.add({"flux-schnell", "Flux", {}, {}}).isEmpty());
         const QString name = LauncherEntries::desktopName("flux-schnell", project.root()); // this project's entry, not the Default's

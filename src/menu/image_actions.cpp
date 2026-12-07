@@ -164,7 +164,7 @@ void ImageActions::open() {
     }
     if (hasExtension(path, format->extension)) {
         if (!m_opener(QUrl::fromLocalFile(path)))
-            emit message(say("Could not open the image: no program is set to show it."));
+            emit message(say("Could not open the image: no program to show it could be started."));
         return;
     }
     // A viewer picks the program by the extension: a cache file has none, or a wrong one, so
@@ -179,7 +179,7 @@ void ImageActions::open() {
             if (shown.isEmpty())
                 emit self->message(say("Could not prepare the image to open it."));
             else if (!self->m_opener(QUrl::fromLocalFile(shown)))
-                emit self->message(say("Could not open the image: no program is set to show it."));
+                emit self->message(say("Could not open the image: no program to show it could be started."));
         }, Qt::QueuedConnection);
     });
 }

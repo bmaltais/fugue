@@ -98,8 +98,10 @@ int main(int argc, char *argv[]) {
     // its start (no tabs, no recovery, no questions), as an app's own window is. The words before it (--home) are taken off already.
     const bool photocraftOnly = argc > 1 && std::strcmp(argv[1], "photocraft") == 0;
     const bool alone = appArgument.has_value() || photocraftOnly; // a window that is not the full one: nothing of its own to recover or restore
-    if (!alone)
+    if (!alone) {
         fugue::recordLastUsedProject(); // an app's window, or the panel, is not where the person last worked
+        fugue::LauncherEntries::tidy(); // the menu loses entries of gone projects; old ones name the Default
+    }
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("fugue");
