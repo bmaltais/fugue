@@ -135,7 +135,7 @@ struct SshTunnel {
     bool valid() const { return generation != 0; }
 };
 
-class SshSession : public QObject {
+class SshSession : public QObject, public std::enable_shared_from_this<SshSession> {
     Q_OBJECT
 
 public:
@@ -154,19 +154,28 @@ public:
     void acquire(QObject *context, Ready ready);
     // Job activity: the idle stop counts from here. Any thread.
     void touch();
-    // Ends the generation that is up, as the idle stop ends it (its jobs fail as the session's end); the next acquire starts a new
-    // one. After a host update (engine/helper_update.h): the helper that answers is then the new program, not the one still running.
-    // Any thread.
+    // Ends the generation that is up, as the idle stop ends it (its jobs fail as the session's end, saying `note` when there is one); the
+    // next acquire starts a new one. After a host update (engine/helper_update.h): the helper that answers is then the new program, not the
+    // one still running. Any thread.
     void restart(const QString &note = {});
     // The note of the last restart() that gave one ("gx10 was just updated ..."), until a session is up again; empty otherwise. A job that
     // fails because its session ended says this instead of the generic line. Any thread.
     QString restartNote() const;
     void clearRestartNote();
-    // The helper that is up started before the ONNX CUDA add-on was installed on its host, so its ONNX Runtime has no CUDA provider: its
-    // generation is marked, and the next job that finds none of its provider's jobs out on it restarts the session first (a job in flight
-    // is never ended for it). A session that is not up needs nothing. Any thread.
+    // The helper that is up (or starting) began before the ONNX CUDA add-on was installed on its host, so its ONNX Runtime has no CUDA
+    // provider: its generation is marked, and the next job restarts it first (restartIfStale) once nothing holds it. A session that is not
+    // up needs nothing. Any thread; applied on the session's thread.
     void markStale();
+    // markStale() of the session of `host`, when this process has one: none is made for it. Any thread.
+    static void markStaleFor(const SshHost &host);
     bool isStale(quint64 generation) const;
+    // A use of the session that a restart would kill: a job out, a request, a transfer or a fetch on the host, from any provider of any
+    // instance that shares it. Held while the returned object lives. Any thread.
+    using Hold = std::shared_ptr<void>;
+    Hold hold();
+    // Restarts the session (as restart(), with a note saying why) when `generation` is the one up, it is marked stale and nothing holds it.
+    // True when it did. Any thread.
+    bool restartIfStale(quint64 generation);
     // The tunnel of the generation that is up now. Any thread.
     std::optional<SshTunnel> current() const;
     bool isCurrent(quint64 generation) const;
@@ -196,7 +205,7 @@ private:
     void unixRefused();     // it is not: this host is remembered, and the session starts again on TCP
     void failed(const SshProblem &problem);
     void finished();
-    void stop();
+    void stop(const QString &why = {}); // `why`: what `ended` says (empty: the idle stop)
     void shutdownNow();
     void endProcess();
     void settle(const Error &error);
@@ -228,6 +237,7 @@ private:
     QString m_notice;                   // guarded by m_lock
     QString m_restartNote;              // guarded by m_lock
     quint64 m_stale = 0;                // guarded by m_lock: the generation markStale() found up
+    int m_holds = 0;                    // guarded by m_lock: the Holds that live
 };
 
 } // namespace fugue

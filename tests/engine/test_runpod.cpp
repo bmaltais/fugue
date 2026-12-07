@@ -1660,6 +1660,28 @@ private slots:
         RunPod adopted(instance(), nullptr, o);
         adopted.updateHelper([] { return false; });
         QTRY_COMPARE_WITH_TIMEOUT(loadRunPodState("RunPod", statePath()).helperBuild, QString("7.7.7"), 10000);
+        // Another Fugue installed the add-on on this pod (its record now says so): the helper of this process's session began without it, so
+        // the session is marked to restart before its next job (#997).
+        const auto session = SshSession::forHost(runPodSshHostOf("RunPod", loadRunPodState("RunPod", statePath()), keysRoot()));
+        QTRY_VERIFY(session->current().has_value());
+        const quint64 up = session->current()->generation;
+        {
+            QFile file(statePath());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QJsonObject all = QJsonDocument::fromJson(file.readAll()).object();
+            file.close();
+            QJsonObject record = all.value("RunPod").toObject();
+            record.insert("addon", "installed");
+            all.insert("RunPod", record);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(QJsonDocument(all).toJson());
+        }
+        HostAddons process;
+        process.get("RunPod"); // known, not installed
+        noteRecordedPodAddons(process, statePath());
+        QCOMPARE(process.find("RunPod")->state(), HostAddon::State::Installed);
+        QTRY_VERIFY(session->isStale(up));
+        noteRecordedPodAddons(process, statePath()); // already known as installed: nothing more
         SshSession::stopAll();
         qputenv("FUGUE_SSH", oldSsh);
         for (const char *name : {"FAKE_SSH_DIR", "XDG_RUNTIME_DIR", "FUGUE_SSH_REMOTE_TMP"})

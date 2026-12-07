@@ -55,7 +55,7 @@ void startAddonInstall(const std::shared_ptr<HostAddon> &addon, const AddonInsta
             // The helper of a session that is up started without it, and an ONNX Runtime never takes a new provider: the session is
             // restarted before its next job (never under one in flight).
             if (!aborted() && host->state() == HostAddon::State::Installed && !job.host.destination.isEmpty())
-                SshSession::forHost(job.host)->markStale();
+                SshSession::markStaleFor(job.host);
         });
     };
     // The retry holds the job, not the HostAddon (it lives in the HostAddon): no cycle.

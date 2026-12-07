@@ -8,6 +8,8 @@
 #include <QtTest>
 
 #include "engine/pairing.h"
+#include "engine/providers.h"
+#include "engine/ssh_session.h"
 #include "pairing_fakes.h"
 
 using namespace fugue;
@@ -308,6 +310,17 @@ private slots:
         QVERIFY(outcome.ok);
         QCOMPARE(outcome.deferred.size(), 1);
         QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda"))); // nothing ran yet: the helper alone is installed
+        // The deferred step's session (HostUpdates::installAddonAfter) is the saved entry's: the install filled its helper path and model
+        // folders, which name the session, so the entry as it was before the install names one nobody uses.
+        const Result<QList<ProviderInstance>> saved = loadProviderInstances(providers());
+        QVERIFY(saved.ok());
+        const auto entry = std::find_if(saved->cbegin(), saved->cend(), [](const ProviderInstance &each) { return each.name == QStringLiteral("scratch"); });
+        QVERIFY(entry != saved->cend());
+        QVERIFY(!outcome.provider.settings.value(QStringLiteral("helper")).toString().isEmpty());
+        QCOMPARE(sshHostOf(outcome.provider).fingerprint(), sshHostOf(*entry).fingerprint());
+        ProviderInstance before = *entry;
+        before.settings = {};
+        QVERIFY(sshHostOf(before).fingerprint() != sshHostOf(*entry).fingerprint());
         runOptionalSteps(outcome.deferred, shell, outcome, {});
         QVERIFY(outcome.notes.isEmpty());
         QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Installed);

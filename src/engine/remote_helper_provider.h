@@ -103,6 +103,9 @@ public:
     virtual void fetchModel(const QJsonObject &body, Reply<QJsonObject> reply);
     virtual void fetchStatus(const QString &name, Reply<QJsonObject> reply);
     void fetchCancel(const QString &name, Reply<QJsonObject> reply);
+    // An ssh host's session held for work that runs on the host between requests (a fetch, a model upload: SshSession::hold); null for
+    // any other host.
+    SshSession::Hold holdSession() const;
     // A model of this computer sent into the host's cache (#756, helper/README.md "Models"): `upload_begin` with "kind": "model" and the
     // name ("<folder>/<file>"), the chunks (resumed from the host's count after a failed one, as a job's upload is), `upload_end`; the host
     // checks the size and the sha256 (hex, hashed by the caller) and lists the file. `progress` hears the bytes the host has. The reply is
@@ -143,6 +146,7 @@ private:
         bool previewBusy = false; // a frame is being fetched
         QString note;            // a line shown while the job has made no progress yet ("Reloading models..."), until its first step
         quint64 generation = 0; // an ssh host: the session generation the host's id belongs to (the helper numbers jobs from 1 in each process)
+        SshSession::Hold hold;  // an ssh host: from its send until it is over, its session is not restarted (SshSession::restartIfStale)
     };
 
     using Answer = std::function<void(const Result<QJsonObject> &)>;
@@ -216,9 +220,6 @@ private:
     }
     // The session ended under this provider's jobs (or it was stopped): they fail, and the next describe or submit starts it again.
     void sessionEnded(const QString &why);
-    // The session's helper started before the ONNX CUDA add-on was installed under it (SshSession::markStale): with none of this provider's
-    // jobs out on it, the session is restarted so the next job goes to a helper that loads the add-on. True when it was.
-    bool restartStale();
     bool jobOut() const; // a job of this provider is not over yet
     using Ready = std::function<void(const QString &why)>;
     void whenUp(Ready ready);
@@ -237,6 +238,7 @@ private:
     void fetch(const QString &job);
     void change(const QString &job, const JobStatus &status);
     void submitCold(const JobRequest &request, Reply<QString> reply);
+    void joinSession(const QString &id, const JobRequest &request);
     void fail(const QString &job, const Error &error);
     // Fetches the newest sampling frame of a running job (GET /fugue/v1/preview/<job>) when the host says there is one not seen yet.
     void fetchPreview(const QString &id);

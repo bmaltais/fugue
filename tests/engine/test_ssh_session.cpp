@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "engine/addon_install.h"
+#include "engine/host_fetch.h"
 #include "engine/pairing.h"
 #include "engine/providers.h"
 #include "engine/remote_consent.h"
@@ -662,6 +663,7 @@ private slots:
         host.server.on("POST", "/fugue/v1/result", [](const HttpRequest &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
         const ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
         const auto provider = providerFor(instance);
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok()); // its operations: a job may read another's output
         const auto stateOf = [&](const QString &id) { return await<JobStatus>([&](Reply<JobStatus> r) { provider->status(id, r); }).value().state; };
         const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
         QVERIFY2(first.ok(), qPrintable(why(first)));
@@ -678,24 +680,113 @@ private slots:
         const auto addon = std::make_shared<HostAddon>();
         startAddonInstall(addon, job, [](std::function<void()> work) { work(); });
         QCOMPARE(addon->state(), HostAddon::State::Installed);
-        QVERIFY(session->isStale(before));
+        FUGUE_WAIT_VERIFY(session->isStale(before), 5000);
 
         // A job while the first is out goes to the same helper: the first is never ended for the restart.
         const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
-        QVERIFY2(second.ok() && !second.value().startsWith(QStringLiteral("start-")), qPrintable(second.ok() ? second.value() : why(second)));
+        QVERIFY2(second.ok(), qPrintable(why(second)));
         hold->store(false);
         FUGUE_WAIT_COMPARE(stateOf(first.value()), QStringLiteral("done"), 5000);
         FUGUE_WAIT_COMPARE(stateOf(second.value()), QStringLiteral("done"), 5000);
         QCOMPARE(starts(QStringLiteral("gx10")), 1);
 
-        // None out: the next job restarts the session first and runs on the new helper.
-        const Result<QString> third = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
-        QVERIFY2(third.ok() && third.value().startsWith(QStringLiteral("start-")), qPrintable(third.ok() ? third.value() : why(third)));
-        FUGUE_WAIT_COMPARE(stateOf(third.value()), QStringLiteral("done"), 5000);
+        // None out: the next job restarts the session first and runs on the new helper. A job that reads it, made before the restart, waits
+        // with it: the end of the stale session does not fail it.
+        QString third, reader;
+        provider->submit(sample(), [&](const Result<QString> &sent) {
+            third = sent.ok() ? sent.value() : why(sent);
+            JobRequest reads = sample();
+            reads.inputs.insert(QStringLiteral("image"), QJsonObject{{"job", third}, {"output", "image"}});
+            provider->submit(reads, [&](const Result<QString> &linked) { reader = linked.ok() ? linked.value() : why(linked); });
+        });
+        FUGUE_WAIT_VERIFY(!reader.isEmpty(), 5000);
+        QVERIFY2(third.startsWith(QStringLiteral("start-")) && reader.startsWith(QStringLiteral("link-")), qPrintable(third + QLatin1Char(' ') + reader));
+        FUGUE_WAIT_COMPARE(stateOf(third), QStringLiteral("done"), 5000);
+        FUGUE_WAIT_COMPARE(stateOf(reader), QStringLiteral("done"), 5000);
         QCOMPARE(starts(QStringLiteral("gx10")), 2);
         QVERIFY(session->current().value().generation > before);
         QVERIFY(!session->isStale(session->current().value().generation));
         QCOMPARE(stateOf(first.value()), QStringLiteral("done")); // the restart failed nothing that had ended
+    }
+
+    // A provider whose session ended (the idle stop) meets a stale helper another provider started: its cold job restarts it too, rather than
+    // join it (#997).
+    void aColdJobRestartsTheStaleSessionItWouldJoin() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        host.server.on("POST", "/fugue/v1/status", [](const HttpRequest &) { return HttpResponse{200, json({{"state", "done"}})}; });
+        host.server.on("POST", "/fugue/v1/result", [](const HttpRequest &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        const ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        const auto provider = providerFor(instance);
+        const auto other = providerFor(instanceFor(QStringLiteral("gx10"), QStringLiteral("gx10 again")));
+        const auto stateOf = [&](const QString &id) { return await<JobStatus>([&](Reply<JobStatus> r) { provider->status(id, r); }).value().state; };
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(first.ok(), qPrintable(why(first)));
+        FUGUE_WAIT_COMPARE(stateOf(first.value()), QStringLiteral("done"), 5000);
+        const auto session = SshSession::forHost(sshHostOf(instance));
+        session->restart(); // as the idle stop: this provider's generation is over
+        FUGUE_WAIT_VERIFY(!session->current(), 5000);
+        bool described = false;
+        other->describe([&](const Result<Description> &r) { described = r.ok(); }); // the other starts the next one
+        FUGUE_WAIT_VERIFY(described, 5000);
+        QCOMPARE(starts(QStringLiteral("gx10")), 2);
+        const quint64 up = session->current().value().generation;
+        session->markStale();
+        FUGUE_WAIT_VERIFY(session->isStale(up), 5000);
+
+        const Result<QString> next = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(next.ok(), qPrintable(why(next)));
+        FUGUE_WAIT_COMPARE(stateOf(next.value()), QStringLiteral("done"), 5000);
+        QCOMPARE(starts(QStringLiteral("gx10")), 3);
+        QVERIFY(session->current().value().generation > up);
+    }
+
+    // A stale session is not restarted under work no job of the provider shows: a fetch on the host (fetchOnHost, its own provider) holds it.
+    // The job meanwhile goes to the old helper; the job after the fetch ended gets a new one.
+    void aStaleSessionWithAFetchOutIsRestartedOnlyAfterTheFetch() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        auto fetching = std::make_shared<std::atomic<bool>>(true);
+        host.server.on("POST", "/fugue/v1/status", [](const HttpRequest &) { return HttpResponse{200, json({{"state", "done"}})}; });
+        host.server.on("POST", "/fugue/v1/result", [](const HttpRequest &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        host.server.on("POST", "/fugue/v1/fetch", [](const HttpRequest &) { return HttpResponse{200, json({{"name", "m/a.gguf"}, {"state", "running"}})}; });
+        host.server.on("POST", "/fugue/v1/fetch_status", [fetching](const HttpRequest &) {
+            return HttpResponse{200, json({{"name", "m/a.gguf"}, {"state", fetching->load() ? "running" : "done"}, {"received", 1}, {"size", 2}})};
+        });
+        host.server.on("POST", "/fugue/v1/models", [](const HttpRequest &) { return HttpResponse{200, json({{"models", QJsonArray()}})}; });
+        const ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        const auto provider = providerFor(instance);
+        const auto stateOf = [&](const QString &id) { return await<JobStatus>([&](Reply<JobStatus> r) { provider->status(id, r); }).value().state; };
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(first.ok(), qPrintable(why(first)));
+        FUGUE_WAIT_COMPARE(stateOf(first.value()), QStringLiteral("done"), 5000);
+
+        HostFetchJob job;
+        job.name = QStringLiteral("m/a.gguf");
+        job.sha256 = QString(64, QLatin1Char('a'));
+        job.size = 2;
+        job.source = QUrl(QStringLiteral("https://example.invalid/a.gguf"));
+        Errors fetched{makeError(QStringLiteral("unfinished"), QStringLiteral("the fetch did not end"))};
+        std::unique_ptr<QThread> worker(QThread::create([&] { fetched = fetchOnHost(instance, job, {}, {}, {}, 50); }));
+        worker->start();
+        FUGUE_WAIT_VERIFY(!host.server.requestsTo("POST", "/fugue/v1/fetch_status").isEmpty(), 5000);
+        const auto session = SshSession::forHost(sshHostOf(instance));
+        const quint64 before = session->current().value().generation;
+        session->markStale();
+        FUGUE_WAIT_VERIFY(session->isStale(before), 5000);
+
+        const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(second.ok(), qPrintable(why(second)));
+        FUGUE_WAIT_COMPARE(stateOf(second.value()), QStringLiteral("done"), 5000);
+        QCOMPARE(starts(QStringLiteral("gx10")), 1); // the fetch is still going on the old helper
+        QVERIFY(session->isCurrent(before));
+
+        fetching->store(false);
+        FUGUE_WAIT_VERIFY(worker->isFinished(), 5000);
+        QVERIFY2(fetched.isEmpty(), qPrintable(fetched.value(0).message));
+        const Result<QString> third = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(third.ok(), qPrintable(why(third)));
+        FUGUE_WAIT_COMPARE(stateOf(third.value()), QStringLiteral("done"), 5000);
+        QCOMPARE(starts(QStringLiteral("gx10")), 2);
+        QVERIFY(!session->isStale(session->current().value().generation));
     }
 
     // A cold job cancelled before its session is up leaves the session usable: the next job does not claim to connect again.

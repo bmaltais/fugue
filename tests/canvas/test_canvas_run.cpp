@@ -3882,10 +3882,10 @@ echo '{"outputs": {"text": "painted"}}'
                                                        .arg(barAt.x()).arg(barAt.y()).arg(barAt.width()).arg(barAt.height())));
         QTRY_VERIFY(!pillText->property("truncated").toBool());
         QVERIFY(pill->mapRectToScene(QRectF(0, 0, pill->width(), pill->height())).top() >= barAt.bottom());
-        // A short line fits beside the toolbar again.
+        // A short line would fit beside the toolbar, but the pill stays under it for the rest of the run: it does not jump as its line changes.
         feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.0}, {"stage", "addon"}, {"message", "Installing add-on..."}});
-        QTRY_VERIFY(pill->mapRectToScene(QRectF(0, 0, pill->width(), pill->height())).top() < barAt.bottom());
-        QVERIFY(!pill->mapRectToScene(QRectF(0, 0, pill->width(), pill->height())).intersects(barAt));
+        QTRY_VERIFY(!pillText->property("text").toString().contains(QStringLiteral("long enough")));
+        QVERIFY(pill->mapRectToScene(QRectF(0, 0, pill->width(), pill->height())).top() >= barAt.bottom());
         // While the add-on's question is open the run waits for the person: the pill and the toolbar say so, not "Running" and "almost done".
         emit r.service->addonQuestionNeeded(run, QStringLiteral("Install the ONNX CUDA add-on?"), 0);
         QTRY_COMPARE(pillText->property("text").toString(), QStringLiteral("Waiting for your answer"));

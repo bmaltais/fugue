@@ -403,10 +403,16 @@ void noteRecordedPodAddons(HostAddons &addons, const QString &statePath, const s
     const QJsonObject all = readAll(statePath);
     for (auto it = all.begin(); it != all.end(); ++it) {
         const RunPodState recorded = RunPodState::fromJson(it.value().toObject());
-        if (const std::shared_ptr<HostAddon> known = addons.find(it.key()))
-            noteRecordedAddon(*known, recorded, elsewhere);
-        else if (!recorded.addon.isEmpty() || recorded.state == QLatin1String("ready"))
-            noteRecordedAddon(*addons.get(it.key()), recorded, elsewhere);
+        std::shared_ptr<HostAddon> addon = addons.find(it.key());
+        if (!addon && (!recorded.addon.isEmpty() || recorded.state == QLatin1String("ready")))
+            addon = addons.get(it.key());
+        if (!addon)
+            continue;
+        const bool had = addon->state() == HostAddon::State::Installed;
+        noteRecordedAddon(*addon, recorded, elsewhere);
+        // Another Fugue installed it: a helper of this process's session on the pod started without it (as after an install of its own).
+        if (!had && addon->state() == HostAddon::State::Installed)
+            SshSession::markStaleFor(runPodSshHostOf(it.key(), recorded));
     }
 }
 

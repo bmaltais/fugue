@@ -662,7 +662,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
 - **Marquee**: 1 px `accent` edge, `accent` at 10% fill.
 - **Zoom and run pills**: like the breadcrumb, bottom left (zoom percent) and top right (run
   state: spinner, "Running", node and percent, the run's clock "· 0:42", "1 of 3"; after a run its total, "Done in 1:23", until the next run;
-  beside the floating run toolbar at its height it is no wider than the room right of it, and under the toolbar when its whole line does not fit there or that room is under 40u, cut with "…" only when it does not fit under it either;
+  beside the floating run toolbar at its height it is no wider than the room right of it, and under the toolbar when its whole line (the widest of the run so far) does not fit there or that room is under 40u, cut with "…" only when it does not fit under it either;
   while the run waits for an answer to its question it says "Waiting for your answer"). Each of these bars, and the selection
   toolbar, can be hidden from the Window menu's Bars submenu, and focus mode (H) hides them all (spec 12.15). The
   line that says how to get focus mode back is a pill like these, `popup` fill,

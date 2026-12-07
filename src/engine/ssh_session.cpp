@@ -530,7 +530,7 @@ SshProblem sshProblem(const QString &log, const SshHost &host) {
 SshSession::SshSession(const SshHost &host) : m_host(host) {
     m_idle = new QTimer(this);
     m_idle->setSingleShot(true);
-    connect(m_idle, &QTimer::timeout, this, &SshSession::stop);
+    connect(m_idle, &QTimer::timeout, this, [this] { stop(); });
     m_startLimit = new QTimer(this);
     m_startLimit->setSingleShot(true);
     connect(m_startLimit, &QTimer::timeout, this, [this] {
@@ -633,7 +633,7 @@ void SshSession::restart(const QString &note) {
         QMutexLocker locker(&m_lock);
         m_restartNote = note;
     }
-    QMetaObject::invokeMethod(this, [this] { stop(); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, note] { stop(note); }, Qt::QueuedConnection);
 }
 
 std::optional<SshTunnel> SshSession::current() const {
@@ -662,14 +662,49 @@ QString SshSession::restartNote() const {
 }
 
 void SshSession::markStale() {
-    QMutexLocker locker(&m_lock);
-    if (m_current)
-        m_stale = m_current->generation;
+    // On the session's thread, where its state is: a helper that is starting may have begun before the install too.
+    QMetaObject::invokeMethod(this, [this] {
+        if (m_state != State::Up && m_state != State::Starting)
+            return;
+        QMutexLocker locker(&m_lock);
+        m_stale = m_tunnel.generation;
+    }, Qt::QueuedConnection);
+}
+
+void SshSession::markStaleFor(const SshHost &host) {
+    Registry &reg = registry();
+    QMutexLocker locker(&reg.lock);
+    if (const auto found = reg.sessions.constFind(host.fingerprint()); found != reg.sessions.constEnd())
+        (*found)->markStale();
 }
 
 bool SshSession::isStale(quint64 generation) const {
     QMutexLocker locker(&m_lock);
     return generation != 0 && generation == m_stale;
+}
+
+SshSession::Hold SshSession::hold() {
+    {
+        QMutexLocker locker(&m_lock);
+        ++m_holds;
+    }
+    const std::shared_ptr<SshSession> self = shared_from_this();
+    return Hold(self.get(), [self](void *) {
+        QMutexLocker locker(&self->m_lock);
+        --self->m_holds;
+    });
+}
+
+bool SshSession::restartIfStale(quint64 generation) {
+    {
+        QMutexLocker locker(&m_lock);
+        if (generation == 0 || generation != m_stale || m_holds > 0 || !m_current || m_current->generation != generation)
+            return false;
+        m_stale = 0;
+        m_current.reset(); // over at once for every provider (tunnelDown): a job from now on waits for the next one
+    }
+    restart(QStringLiteral("%1's helper was restarted to load the ONNX CUDA add-on just installed.").arg(m_host.name.isEmpty() ? m_host.destination : m_host.name));
+    return true;
 }
 
 QString SshSession::notice() const {
@@ -936,7 +971,7 @@ void SshSession::finished() {
 
 // The idle stop, and the end of a process that is up: stdin closes, which ends the helper on the host (the script); terminate and kill
 // follow if ssh does not end.
-void SshSession::stop() {
+void SshSession::stop(const QString &why) {
     if (m_state != State::Up || !m_process)
         return;
     const quint64 generation = m_tunnel.generation;
@@ -946,7 +981,7 @@ void SshSession::stop() {
         QMutexLocker locker(&m_lock);
         m_current.reset();
     }
-    emit ended(generation, QString());
+    emit ended(generation, why);
     m_terminated = false;
     m_process->closeWriteChannel();
     m_grace->start(5000);

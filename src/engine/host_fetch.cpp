@@ -86,6 +86,7 @@ Errors fetchOnHost(const ProviderInstance &instance, const HostFetchJob &job, co
     auto *remote = dynamic_cast<RemoteHelperProvider *>(provider.get());
     if (!remote)
         return Errors{makeError(QStringLiteral("download_failed"), QStringLiteral("%1 is not a Fugue helper on a paired host.").arg(instance.name))};
+    const SshSession::Hold held = remote->holdSession(); // the host works between the polls: its session is not restarted under it
 
     QString hash = job.sha256;
     if (hash.startsWith(QLatin1String("sha256:")))
@@ -199,6 +200,7 @@ Errors uploadOnHost(const ProviderInstance &instance, const HostUploadJob &job, 
     auto *remote = dynamic_cast<RemoteHelperProvider *>(provider.get());
     if (!remote)
         return Errors{makeError(QStringLiteral("upload_failed"), QStringLiteral("%1 is not a Fugue helper on a paired host.").arg(instance.name))};
+    const SshSession::Hold held = remote->holdSession(); // the host works between the polls: its session is not restarted under it
 
     QEventLoop loop;
     Errors errors;
