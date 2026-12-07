@@ -16,7 +16,10 @@ void describeWithProvider(const ProviderInstance &instance, Reply<Description> r
         return reply(Result<Description>(provider.errors()));
     const std::shared_ptr<Provider> held = provider.value();
     // `held` lives until the answer (or the provider's own transfer timeout) comes: a deadline may have given up on it by then.
-    held->describe([held, reply = std::move(reply)](const Result<Description> &described) { reply(described); });
+    held->describe([held, reply = std::move(reply)](const Result<Description> &described) {
+        reply(described);
+        QTimer::singleShot(0, [held] {}); // the provider is let go after its own reply has been handled, not inside it (as probePairedHelpers does)
+    });
 }
 
 } // namespace
@@ -35,6 +38,7 @@ ProviderCheck ProviderChecker::of(const ProviderInstance &instance) const {
 }
 
 void ProviderChecker::check(const QList<ProviderInstance> &instances, bool force) {
+    bool started = false;
     for (const ProviderInstance &instance : instances) {
         if (!isCheckedOnOpen(instance))
             continue;
@@ -46,6 +50,7 @@ void ProviderChecker::check(const QList<ProviderInstance> &instances, bool force
             continue;
         entry.key = keyOf(instance);
         entry.check = ProviderCheck{};
+        started = true;
         const quint64 ask = ++m_asks;
         entry.asking = ask;
         const QString name = instance.name;
@@ -59,7 +64,8 @@ void ProviderChecker::check(const QList<ProviderInstance> &instances, bool force
             finish(name, ask, Result<Description>(makeError(QStringLiteral("provider_unreachable"), QStringLiteral("%1 said nothing for %2 seconds.").arg(name).arg(qMax(1, m_deadlineMs / 1000)))));
         });
     }
-    emit changed();
+    if (started)
+        emit changed(); // nothing new asked: nothing to say (the page asks again on every change of the list)
 }
 
 void ProviderChecker::finish(const QString &name, quint64 ask, const Result<Description> &described) {

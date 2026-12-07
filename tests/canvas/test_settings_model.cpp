@@ -1075,6 +1075,9 @@ private slots:
         QVERIFY(asked.isEmpty());
         model.testProvider("gx10-f5f4");
         QCOMPARE(asked, QStringList{"gx10-f5f4"});
+        // The list read again (the file edited outside) asks nothing more: what is fresh is kept.
+        model.checkProviders();
+        QVERIFY(asked.size() == 1);
         // A key changed is another service: it is asked again, and until then it is not claimed to answer.
         QCOMPARE(model.setProviderField(2, "key", "other"), QString());
         QCOMPARE(row("gx10-helper").value("status").toString(), QStringLiteral("notChecked"));

@@ -28,6 +28,11 @@ ColumnLayout {
     spacing: 0
     Component.onCompleted: model.checkProviders() // a light, bounded check of the services on this computer and network: the lines say what answered
 
+    Connections { // an entry added, or the file changed outside: what has no fresh answer is asked (the rest is kept)
+        target: page.model
+        function onProvidersChanged() { page.model.checkProviders() }
+    }
+
     property string expandedName // the one open row ("" none)
     property var advancedOpen: ({}) // name -> true
     property var storageOpen: ({}) // name -> true: a RunPod row's "Keep models between pods"
