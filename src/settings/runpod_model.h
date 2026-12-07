@@ -113,6 +113,9 @@ public:
     // Loads the catalog unless it is loaded, or loading, for this key and the instance's cloud: the window calls it whenever the rows
     // are shown, so the GPUs are there as soon as the key is. A failure is not asked again until the key or the cloud changes, or a refresh.
     Q_INVOKABLE void ensureGpus(const QString &name);
+    // The GPU a new entry starts on (defaultRunPodGpu) from the catalog loaded for the saved key and the Secure cloud (a new entry's);
+    // empty while there is none.
+    QString defaultGpu() const;
     // One line of what Start would start, from the settings and the catalog: "RTX 4090 at $0.69 per hour · ends at $2.00 or after 10 idle
     // minutes". Empty with no GPU chosen.
     Q_INVOKABLE QString startSummary(const QString &name) const;

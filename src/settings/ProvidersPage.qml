@@ -10,7 +10,7 @@ import "../kit/KitKeys.js" as KitKeys
 // The Providers page of the settings panel (spec 8.2, 8.8), on the Drift kit: a search box, then one line per service in a list
 // (name, what it offers, its status, its switch) in a card per machine (heading: This computer, gx10, RunPod, Cloud services), one of them
 // open at a time to show its settings in a tray, and a closed row
-// "Add a service" that holds the well-known services (provider_presets.h). The search filters the list and the catalogue as you
+// "Add a computer or service" that holds the well-known services by goal (provider_presets.h). The search filters the list and the catalogue as you
 // type (SettingsModel.providerMatches). A cloud service opens on its Key; its name, address and rare settings sit under Advanced. A key
 // shows only whether it is set: typing one sends it to the model once, and it is never shown (the eye shows what is being typed, not
 // what is stored). Adding a service opens its row with the focus where the person types next. Defaults (no providers.json yet) say
@@ -37,6 +37,7 @@ ColumnLayout {
     property var advancedOpen: ({}) // name -> true
     property var storageOpen: ({}) // name -> true: a RunPod row's "Keep models between pods"
     property bool catalogueOpen: false
+    property bool moreWaysOpen: false // the catalogue's "More ways to connect", folded until asked (a search shows what it finds there anyway)
     property string revealName // the row that is opening scrolls itself into view while it grows
     property var keep: null // {name, part}: the focus to put back once the list is made again
     property string tabName // the last header used: the only one Tab stops on
@@ -183,36 +184,34 @@ ColumnLayout {
     }
     Timer { id: revealTimer; interval: 400; onTriggered: page.revealName = "" }
 
-    function uniqueName(base) {
-        const names = model.providers.map(i => i.name)
-        let name = base
-        for (let n = 2; names.includes(name); ++n)
-            name = base + " " + n
-        return name
-    }
     // Opens a service's row and puts the focus on a part of it.
     function show(name, part) {
         page.setExpanded(name, true)
         keep = {name: name, part: part}
         Qt.callLater(page.restoreFocus)
     }
-    function addPreset(id) {
+    // Whether Add of this preset goes to the entry already there (one account per cloud service; RunPod is the exception: one
+    // account, several entries).
+    function presetAdded(p) {
+        return p.keyUrl !== "" && p.type !== "runpod" && model.providers.some(x => x.preset === p.id)
+    }
+    // `address`: what the person typed on the row of a preset that asks for it first (a helper by address).
+    function addPreset(id, address) {
         const p = presets.find(x => x.id === id)
         if (!p)
             return
-        const there = p.keyUrl !== "" && p.type !== "runpod" ? model.providers.findIndex(x => x.preset === id) : -1
-        if (there >= 0) { // one account per cloud service: go to its row (RunPod is the exception: one account, several entries)
-            page.show(model.providers[there].name, "providerKey-#")
+        if (presetAdded(p)) {
+            page.show(model.providers.find(x => x.preset === id).name, "providerKey-#")
             return
         }
-        const name = uniqueName(p.name)
+        const name = model.presetName(id)
         const wasOpen = expandedName
         search.text = ""
         expandedName = name
         revealName = name
         revealTimer.restart()
-        keep = {name: name, part: p.needsAddress ? "providerAddress-#" : p.needsKey ? "providerKey-#" : "providerAddress-#"}
-        if (!page.host.apply(model.addPreset(id))) {
+        keep = {name: name, part: model.presetFocus(id)}
+        if (!page.host.apply(model.addPreset(id, address ?? ""))) {
             expandedName = wasOpen
             keep = null
             return
@@ -254,7 +253,7 @@ ColumnLayout {
         if (r)
             r.focusHeader()
     }
-    // Up, Down, Home and End on a header: the next visible header, none past the ends (Down from the last goes on to "Add a service").
+    // Up, Down, Home and End on a header: the next visible header, none past the ends (Down from the last goes on to "Add a computer or service").
     function step(name, delta) {
         const at = shownNames.indexOf(name)
         if (at < 0)
@@ -1077,7 +1076,7 @@ ColumnLayout {
             id: catalogue
             objectName: "providerCatalogue"
             look: page.look
-            label: qsTr("Add a service")
+            label: qsTr("Add a computer or service")
             glyph: "plus"
             status: page.searching ? qsTr("%n matches", "", page.shownPresets.length) : qsTr("%n services", "", page.presets.length)
             tray: false
@@ -1096,14 +1095,18 @@ ColumnLayout {
                     id: catalogueColumn
                     width: parent.width
                     Repeater {
-                        model: ["cloud", "own"]
+                        // The goals in the table's order: another computer, a rented GPU, a cloud service, then the folded "more".
+                        model: page.presets.map(p => p.group).filter((g, at, all) => all.indexOf(g) === at)
                         delegate: Column {
                             id: part
                             required property string modelData
                             readonly property var items: page.shownPresets.filter(p => p.group === modelData)
+                            readonly property bool foldable: modelData === "more"
+                            readonly property bool open: !foldable || page.moreWaysOpen || page.searching
                             width: parent.width
                             visible: items.length > 0
                             Text {
+                                visible: !part.foldable
                                 x: page.look.params.rowPadLeft * page.u
                                 topPadding: 3 * page.u
                                 bottomPadding: 1.5 * page.u
@@ -1112,18 +1115,36 @@ ColumnLayout {
                                 color: page.look.label
                                 font.pixelSize: page.look.labelSize
                             }
+                            KitRow { // "More ways to connect": a row of its own with a Show/Hide chip, so it folds by mouse and by Tab
+                                visible: part.foldable
+                                look: page.look
+                                label: part.items.length > 0 ? part.items[0].groupTitle : ""
+                                hint: qsTr("Fugue's helper or omarchy-local-ai by address, or a model server on this computer")
+                                target: page.searching ? null : moreChip
+                                KitChip {
+                                    id: moreChip
+                                    objectName: "providerPresetMore"
+                                    look: page.look
+                                    visible: !page.searching
+                                    text: page.moreWaysOpen ? qsTr("Hide") : qsTr("Show")
+                                    function toggle() { tapped() }
+                                    onTapped: page.moreWaysOpen = !page.moreWaysOpen
+                                }
+                            }
                             Repeater {
-                                model: part.items
+                                model: part.open ? part.items : []
                                 delegate: KitRow {
                                     id: preset
                                     required property var modelData
-                                    readonly property bool added: modelData.keyUrl !== "" && page.model.providers.some(x => x.preset === modelData.id)
+                                    readonly property bool added: page.presetAdded(modelData)
+                                    // RunPod: each Add is one more entry, so the row counts them instead of saying Added.
+                                    readonly property int entries: modelData.type === "runpod" ? page.model.providers.filter(x => x.type === "runpod").length : 0
                                     objectName: "providerPreset-" + modelData.id
                                     look: page.look
                                     label: modelData.name
                                     hint: modelData.description
                                     hintLines: 2
-                                    target: added ? showChip : addChip
+                                    target: modelData.addressFirst ? null : added ? showChip : addChip
                                     KitBadge {
                                         look: page.look
                                         visible: preset.modelData.freeTier && preset.width >= 90 * page.u
@@ -1132,8 +1153,25 @@ ColumnLayout {
                                     KitBadge {
                                         objectName: "providerPresetAdded-" + preset.modelData.id
                                         look: page.look
-                                        visible: preset.added && preset.width >= 90 * page.u
-                                        text: qsTr("Added")
+                                        visible: (preset.added || preset.entries > 0) && preset.width >= 90 * page.u
+                                        text: preset.entries > 0 ? qsTr("You have %n", "", preset.entries) : qsTr("Added")
+                                    }
+                                    // A helper by address: the address is typed here, since a helper with none is this computer's own.
+                                    SettingsParts.Field {
+                                        id: presetAddress
+                                        objectName: "providerPresetAddress-" + preset.modelData.id
+                                        visible: preset.modelData.addressFirst
+                                        Layout.fillWidth: false
+                                        implicitWidth: 40 * page.u
+                                        label: qsTr("Address")
+                                        placeholder: qsTr("http://host:port")
+                                        property string typed // kept across a commit (focus leaving the field), which resets the text to `value`
+                                        value: typed
+                                        onCommitted: text => typed = text.trim()
+                                        Connections {
+                                            target: presetAddress.input
+                                            function onAccepted() { addChip.tapped() } // Enter adds
+                                        }
                                     }
                                     KitChip {
                                         id: showChip
@@ -1153,7 +1191,15 @@ ColumnLayout {
                                         text: qsTr("Add")
                                         tip: page.locked ? qsTr("Fix providers.json first") : ""
                                         function toggle() { tapped() }
-                                        onTapped: page.addPreset(preset.modelData.id)
+                                        onTapped: {
+                                            if (!preset.modelData.addressFirst)
+                                                return page.addPreset(preset.modelData.id)
+                                            const address = presetAddress.input.text.trim() || presetAddress.typed
+                                            if (address === "") // nothing typed yet: the address is what is missing
+                                                presetAddress.input.forceActiveFocus(Qt.TabFocusReason)
+                                            else
+                                                page.addPreset(preset.modelData.id, address)
+                                        }
                                     }
                                 }
                             }

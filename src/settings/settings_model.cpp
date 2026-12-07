@@ -791,10 +791,10 @@ QVariantList SettingsModel::providers() const {
                 description = preset.description;
                 keywords = preset.keywords;
                 freeTier = preset.freeTier;
+                groupTitle = providerGroupTitle(preset.group);
                 break;
             }
         const bool cloud = !privacy.isEmpty();
-        groupTitle = cloud ? tr("Cloud services") : tr("Your own machines");
         const Placement where = fugue::placementOf(instance); // the engine's rule, the one the privacy question uses
         const QString placement = where == Placement::ThisMachine ? QStringLiteral("machine")
                                   : where == Placement::OwnHost ? QStringLiteral("network") : QStringLiteral("cloud");
@@ -1040,6 +1040,11 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         const QString address = value.toString().trimmed();
         if (const QString reason = checkAddress(address); !reason.isEmpty())
             return reason;
+        // A helper with no address is this computer's own: there is one of those at most (spec Q2).
+        if (address.isEmpty() && instance.type == QLatin1String("fugue-helper"))
+            for (int i = 0; i < instances.size(); ++i)
+                if (i != row && instances[i].type == QLatin1String("fugue-helper") && instances[i].address.isEmpty())
+                    return tr("%1 is this computer's helper already: a second helper needs the address of the computer that runs it.").arg(instances[i].name);
         instance.address = address;
     } else if (field == QLatin1String("enabled")) {
         if (value.typeId() != QMetaType::Bool)
@@ -1135,26 +1140,60 @@ bool SettingsModel::providerMatches(const QString &query, const QVariantMap &ite
     return true;
 }
 
-QString SettingsModel::addPreset(const QString &id) {
+QString SettingsModel::addPreset(const QString &id, const QString &address) {
     if (!m_providersProblem.isEmpty())
         return saveProviders({});
     const ProviderPreset preset = providerPresetById(id);
     if (preset.id.isEmpty())
         return tr("Fugue has no service %1.").arg(id);
-    QSet<QString> names;
-    for (const ProviderInstance &instance : m_instances)
-        names.insert(instance.name);
     ProviderInstance added;
     added.type = preset.type;
     added.address = preset.address;
-    added.name = preset.name;
-    if (preset.type == QLatin1String("ssh"))
-        added.settings.insert(QStringLiteral("cache"), QStringLiteral("~/fugue-cache")); // so models can be fetched onto the host, as onto this computer; empty it to turn off
-    for (int n = 2; names.contains(added.name); ++n)
-        added.name = QStringLiteral("%1 %2").arg(preset.name).arg(n);
+    added.settings = presetSettings(preset);
+    if (preset.addressFirst) { // a helper with no address would be a second one of this computer's (spec Q2)
+        const QString typed = address.trimmed();
+        if (typed.isEmpty())
+            return tr("Type the address of the computer that runs it first: without one it would be this computer's own.");
+        if (const QString reason = checkAddress(typed); !reason.isEmpty())
+            return reason;
+        added.address = typed;
+    }
+    added.name = presetName(id);
     QList<ProviderInstance> instances = m_instances;
     instances.append(added);
     return saveProviders(instances);
+}
+
+// A new RunPod entry starts on the default GPU when the catalog is there to choose it (else RunPodModel chooses it once the key is), so
+// its name can say which GPU it is.
+QJsonObject SettingsModel::presetSettings(const ProviderPreset &preset) const {
+    QJsonObject settings = preset.settings;
+    if (preset.type == QLatin1String("runpod"))
+        if (const QString gpu = m_runpod.defaultGpu(); !gpu.isEmpty())
+            settings.insert(QStringLiteral("gpus"), gpu); // as the GPU row writes it
+    return settings;
+}
+
+QString SettingsModel::presetName(const QString &id) const {
+    const ProviderPreset preset = providerPresetById(id);
+    QSet<QString> names;
+    for (const ProviderInstance &instance : m_instances)
+        names.insert(instance.name);
+    // A RunPod entry is named by what tells it apart from the others: its GPU and region.
+    const QString base = preset.type == QLatin1String("runpod") ? runPodEntryName(presetSettings(preset)) : preset.name;
+    QString name = base;
+    for (int n = 2; names.contains(name); ++n)
+        name = QStringLiteral("%1 %2").arg(base).arg(n);
+    return name;
+}
+
+QString SettingsModel::presetFocus(const QString &id) const {
+    const ProviderPreset preset = providerPresetById(id);
+    if (preset.needsAddress && !preset.addressFirst)
+        return QStringLiteral("providerAddress-#");
+    if (preset.type == QLatin1String("runpod")) // one key for every RunPod entry: asked only while none is saved
+        return RunPodSecrets().apiKey().isEmpty() ? QStringLiteral("providerKey-#") : QStringLiteral("header");
+    return preset.needsKey ? QStringLiteral("providerKey-#") : QStringLiteral("providerAddress-#");
 }
 
 // The model folders of an ssh host's row: what the person sees (the setting, or the host's own ones) is what is written back.

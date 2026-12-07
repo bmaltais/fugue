@@ -880,7 +880,64 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // The rows by keys alone, and the two fixed bugs. Down from the search, End, Enter opens, Down goes on to "Add a service", Alt+Up moves
+    // "Add a computer or service" goes by goal: another computer, a rented GPU, a cloud service, and "More ways to connect" folded until
+    // asked, though a search finds what is in it. Rent a GPU adds one more RunPod entry each time (no "Added"); the helper by address
+    // takes its address on its own row before anything is added.
+    void theCatalogueGoesByGoal() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        app.openSettingsWindow();
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        click(app, NEED("providerCatalogue")->property("header").value<QQuickItem *>());
+        QCOMPARE(NEED("providerCatalogue")->property("label").toString(), QStringLiteral("Add a computer or service"));
+        const auto y = [&](const QString &name) { QQuickItem *item = NEED(name); return item->mapToScene({0, 0}).y(); };
+        QVERIFY(y("providerPreset-ssh-host") < y("providerPreset-runpod"));
+        QVERIFY(y("providerPreset-runpod") < y("providerPreset-fal"));
+        QVERIFY(y("providerPreset-openrouter") < y("providerPresetMore"));
+        QVERIFY(!find(sw(app), "providerPreset-local-openai")); // folded
+        // A search opens what it finds there, and has nothing to fold.
+        QQuickItem *search = NEED("providerSearch");
+        QQuickItem *input = search->findChild<QQuickItem *>("providerSearchInput");
+        input->setProperty("text", "lm studio");
+        QTRY_VERIFY(find(sw(app), "providerPreset-local-openai"));
+        QVERIFY(!find(sw(app), "providerPreset-fal"));
+        QVERIFY(!find(sw(app), "providerPresetMore"));
+        input->setProperty("text", "");
+        QTRY_VERIFY(!find(sw(app), "providerPreset-local-openai"));
+        click(app, NEED("providerPresetMore"));
+        QTRY_VERIFY(find(sw(app), "providerPreset-local-openai"));
+        QVERIFY(find(sw(app), "providerPreset-omarchy-host"));
+        // The helper by address: Add with no address goes to the address; Enter there adds it with that address.
+        const int before = app.settings.providers().size();
+        click(app, NEED("providerPresetAdd-fugue-helper-host"));
+        QQuickItem *address = NEED("providerPresetAddress-fugue-helper-host");
+        QTRY_VERIFY(sw(app)->activeFocusItem() && address->isAncestorOf(sw(app)->activeFocusItem()));
+        QCOMPARE(app.settings.providers().size(), before);
+        for (const QChar c : QStringLiteral("https://rig.example.ts.net"))
+            QTest::keyClick(sw(app), c.toLatin1());
+        QTest::keyClick(sw(app), Qt::Key_Return);
+        QTRY_COMPARE(app.settings.providers().size(), before + 1);
+        QCOMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().last().address, QStringLiteral("https://rig.example.ts.net"));
+        // Rent a GPU, twice: two entries, the row still offers Add and counts them.
+        click(app, NEED("providerCatalogue")->property("header").value<QQuickItem *>());
+        click(app, NEED("providerPresetAdd-runpod"));
+        QTRY_COMPARE(app.settings.providers().size(), before + 2);
+        click(app, NEED("providerCatalogue")->property("header").value<QQuickItem *>());
+        click(app, NEED("providerPresetAdd-runpod"));
+        QTRY_COMPARE(app.settings.providers().size(), before + 3);
+        QStringList pods;
+        for (const QVariant &p : app.settings.providers())
+            if (p.toMap().value("type").toString() == "runpod")
+                pods << p.toMap().value("name").toString();
+        QCOMPARE(pods, (QStringList{"RunPod", "RunPod 2"})); // no key, no catalog: the GPU (and so the name) is not known yet
+        click(app, NEED("providerCatalogue")->property("header").value<QQuickItem *>());
+        QCOMPARE(NEED("providerPresetAdded-runpod")->property("text").toString(), QStringLiteral("You have 2"));
+        QVERIFY(NEED("providerPresetAdd-runpod"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The rows by keys alone, and the two fixed bugs. Down from the search, End, Enter opens, Down goes on to "Add a computer or service", Alt+Up moves
     // the service (its open row and the focus go with it, Advanced too: the page keeps its state by name), Tab goes to its switch and into
     // its body, Escape closes the row with the focus on its header and then closes Settings. A switch flipped by keyboard keeps the
     // focus although the rows are made again.
@@ -935,7 +992,7 @@ private slots:
         QTRY_VERIFY(sw(app)->activeFocusItem() == header(fal));
         QTest::keyClick(sw(app), Qt::Key_Return);
         QTRY_VERIFY(find(sw(app), QStringLiteral("providerBody-%1").arg(fal)));
-        QTest::keyClick(sw(app), Qt::Key_Down); // Down from the last header goes on to "Add a service"
+        QTest::keyClick(sw(app), Qt::Key_Down); // Down from the last header goes on to "Add a computer or service"
         QTRY_VERIFY(sw(app)->activeFocusItem() == NEED("providerCatalogue")->property("header").value<QQuickItem *>());
         QTest::keyClick(sw(app), Qt::Key_Up);
         QTRY_VERIFY(sw(app)->activeFocusItem() == header(fal));

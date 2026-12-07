@@ -160,7 +160,7 @@ Writing your own nodes: [docs/nodes](../nodes/README.md).
 ## Cloud services
 
 Fugue can also use services that run models in the cloud: fal.ai, Google Gemini, OpenAI, Replicate, Together AI,
-OpenRouter and Cloudflare Workers AI. Add one in **Settings > Providers > Add a service**, paste its key (**Get a
+OpenRouter and Cloudflare Workers AI. Add one in **Settings > Providers > Add a computer or service** (under A cloud service), paste its key (**Get a
 key** opens the service's page), and its models appear in the model pickers. Before the first run that would send
 your pictures or prompts to it, Fugue asks once ([what leaves your machine](run-elsewhere.md#consent-and-privacy)).
 
