@@ -106,7 +106,8 @@ model with its size, where it comes from and which machine gets it:
 The machine downloads only from pinned Hugging Face sources, over https, into its fetch cache. Get ready also
 offers **Get it on <host>** beside **Download here**, to fetch a template's models onto that machine ahead of time.
 From the command line, `fugue run flow.fugue --on <host> --fetch-missing` downloads them first; without the flag the run
-refuses and lists them. `--upload-missing` also sends the files no source is known for; without it such a model still
+refuses and lists them. `--upload-missing` sends the files no source is known for, and the models this computer already has (the same
+size and hash) instead of having the machine download them; without it a model with no source still
 refuses the run, and the message names the flag.
 
 ## RunPod

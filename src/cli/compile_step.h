@@ -84,7 +84,7 @@ struct BudgetCheck {
 struct FetchMissing {
     bool offered = false;      // the command takes --fetch-missing (`fugue run`): the refusal names it
     bool allowed = false;      // --fetch-missing: the hosts fetch what they lack
-    bool uploadAllowed = false; // --upload-missing: this computer sends the files no source is known for (#756)
+    bool uploadAllowed = false; // --upload-missing: this computer sends the files no source is known for (#756), and the models it has that a source is known for
     bool useHostFiles = false; // --use-host-files: a host's own file of the model's name and another size is used (#814)
     QJsonArray documentModels; // Document::recordedModels() of the workflow (or its requires.models), for the sources it records
     HostHasFn hostHas;         // tests: what a host has (default the kept lists)

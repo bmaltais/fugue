@@ -926,6 +926,49 @@ private slots:
         QCOMPARE(sent, 0);
     }
 
+    // The real-pod finding: the models were in the catalog (a source known) and on this computer, and `--upload-missing` sent nothing, so the
+    // pod downloaded them all. With the flag the file here is sent and nothing is fetched; with `--fetch-missing` alone the host fetches.
+    void theCliSendsAKnownModelThatIsHereWithUploadMissing() {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("mine.safetensors"));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(QByteArray(500, 'm')) == 500);
+        file.close();
+        cli::Context context;
+        context.log = [](const QString &) {};
+        ProviderInstance gx;
+        gx.name = QStringLiteral("gx10");
+        int sent = 0;
+        int fetched = 0;
+        cli::FetchMissing options;
+        options.offered = true;
+        options.sourceLookup = [&](const Registry *, const QJsonArray &) {
+            SourceLookup lookup = lookupOf({known("mine.safetensors", 500, kHub + "mine.safetensors", kHash)});
+            const QString path = file.fileName();
+            lookup.local = [path](const QJsonObject &) -> std::optional<LocalModel> { return LocalModel{path, 500}; };
+            lookup.localHash = [](const QString &) { return kHash; };
+            lookup.uploadOffer = [](const QString &, qint64) { return UploadOffer{true, -1, 1}; };
+            return lookup;
+        };
+        options.upload = [&](const ProviderInstance &, const HostUploadJob &job, const std::function<void(qint64, qint64)> &, const std::function<bool()> &) {
+            ++sent;
+            return job.sha256 == kHash && job.path == file.fileName() ? Errors() : Errors{makeError("upload_failed", "wrong job")};
+        };
+        options.fetch = [&](const ProviderInstance &, const HostFetchJob &, const std::function<void(qint64, qint64)> &, const std::function<bool()> &) {
+            ++fetched;
+            return Errors();
+        };
+        const QList<HostModelNeed> lacking = {need(handleOf("mine.safetensors", kHash, 500))};
+        options.allowed = true; // --fetch-missing alone: the host downloads
+        QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(fetched, 1);
+        QCOMPARE(sent, 0);
+        fetched = 0;
+        options.uploadAllowed = true; // --upload-missing: this computer sends it
+        QVERIFY(cli::hostDownloadProblems(lacking, {gx}, context, options).isEmpty());
+        QCOMPARE(sent, 1);
+        QCOMPARE(fetched, 0);
+    }
+
     // #756: the workflow pins a hash, and the file here with that name has another: it is not offered, nothing leaves this computer.
     void aSameNamedFileWithAnotherHashIsNotOffered() {
         const QString local = QStringLiteral("sha256:") + QString(64, 'd');
@@ -962,6 +1005,40 @@ private slots:
         QCOMPARE(refused.size(), 1);
         QVERIFY(refused.first().message.contains("hash differs"));
         QCOMPARE(sent, 0);
+    }
+
+    // A model Fugue knows a source for but that is also here is sent when the person asked for uploads (--upload-missing, `preferUpload`): the
+    // host does not download again what this computer has. Without the ask the host fetches it, as before. A file here that is not that
+    // model (another size or hash) is never sent in its place.
+    void aKnownModelThatIsHereIsUploadedWhenUploadsAreAsked() {
+        const QList<KnownSource> sources = {known("mine.safetensors", 1234, kHub + "mine.safetensors", kHash)};
+        SourceLookup lookup = lookupOf(sources, {}, 1234);
+        lookup.uploadOffer = [](const QString &, qint64) { return UploadOffer{true, -1, 1}; };
+        lookup.localHash = [](const QString &) { return kHash; };
+        const QList<HostModelNeed> lacking = {need(handleOf("mine.safetensors", kHash, 1234))};
+        const HostDownloadPlan fetched = planHostDownloads(lacking, lookup);
+        QVERIFY(!fetched.items.first().uploadable); // not asked: the host downloads
+        QCOMPARE(fetched.toFetch().size(), 1);
+
+        lookup.preferUpload = true;
+        const HostDownloadPlan sent = planHostDownloads(lacking, lookup);
+        QVERIFY(sent.items.first().uploadable);
+        QVERIFY(sent.allDownloadable());
+        QCOMPARE(sent.toUpload().size(), 1);
+        QCOMPARE(sent.toFetch().size(), 0);
+        QCOMPARE(sent.items.first().sha256, kHash);
+
+        lookup.localHash = [](const QString &) { return kOtherHash; }; // another file of that name
+        const HostDownloadPlan other = planHostDownloads(lacking, lookup);
+        QVERIFY(!other.items.first().uploadable);
+        QCOMPARE(other.toFetch().size(), 1);
+
+        lookup.localHash = [](const QString &) { return kHash; };
+        lookup.local = [](const QJsonObject &) -> std::optional<LocalModel> { return LocalModel{QStringLiteral("/models/mine.safetensors"), 99}; };
+        QVERIFY(!planHostDownloads(lacking, lookup).items.first().uploadable); // another size
+
+        lookup.local = {}; // not here
+        QCOMPARE(planHostDownloads(lacking, lookup).toFetch().size(), 1);
     }
 
     // #762: the CLI says "runs X in place of your Y" only for a run that goes on, not for one refused for want of --fetch-missing.

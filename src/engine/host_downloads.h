@@ -95,6 +95,10 @@ struct SourceLookup {
     HostFetchFn offers;
     // Whether a host takes a file of this computer that has no source (#756); null: none does.
     UploadOfferFn uploadOffer;
+    // `--upload-missing`: a file of this computer that is the model itself (its size, and its hash when one is known) is sent to the host even
+    // when a source is known, so the host does not download again what this computer has. False (the window, a run with no flag): a known source
+    // is fetched.
+    bool preferUpload = false;
     // How a host has a file by its name (HostModelCache::fileFunction, #814): one of the name and size that it has not hashed is used at once
     // (no download), one of the name and another size is asked about. Null: not asked (every lacking file is a download).
     HostFileFn hostFile;

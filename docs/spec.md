@@ -2327,6 +2327,8 @@ A provider instance is a configured use of a provider module, stored in
     pod's watchdog sees as a session still connected. On the command line the upload is opt-in:
     `fugue run --on <host> --upload-missing` (it does not go with `--sweep`); without it the model still refuses the run, the message naming the file and the
     flag, and the hint `--upload-missing`. A host that takes no uploads, or a file that is not on this computer, keeps the old refusal.
+    With the flag, a model Fugue knows a source for that is also on this computer (the source's size, and its hash when known) is sent too, not fetched
+    (`SourceLookup::preferUpload`): a model the person has locally never needs a re-download. Another file of that name is never sent in its place.
 - **Run on, per node (#405).** The window sets a node's own pin (`Node.provider`, any provider kind: a
   model server such as omarchy for text nodes, a paired helper, a RunPod instance, a service such as
   fal for the nodes it offers). A node's menu lists "Workflow default (X)" (the node follows `graph.run_on` again) and only the
