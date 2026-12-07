@@ -1211,6 +1211,16 @@ private slots:
         found.found = true;
         QCOMPARE(lifecycleOf(found).value("kind").toString(), QStringLiteral("none"));
         QVERIFY(lifecycleOf(found).value("trashChoices").toList().isEmpty());
+        // omarchy-local-ai on a paired host (network.json): no control while it is found; once it is no longer found (the host unpaired) it is
+        // a routing line again, with Stop and the trash, or nothing could remove it.
+        LifecycleFacts pairedHost = facts("gx10-f5f4", "omarchy");
+        pairedHost.instance.address = QStringLiteral("https://gx10-f5f4.taild10b64.ts.net");
+        pairedHost.origin = Origin::Found;
+        pairedHost.found = true;
+        QCOMPARE(lifecycleOf(pairedHost).value("kind").toString(), QStringLiteral("none"));
+        pairedHost.found = false;
+        QCOMPARE(lifecycleOf(pairedHost).value("kind").toString(), QStringLiteral("routing"));
+        QVERIFY(!lifecycleOf(pairedHost).value("trashLabel").toString().isEmpty());
         // A helper `fugue pair` made and an ssh host keep what they have until their Start/Stop is built.
         LifecycleFacts paired = facts("gx10-helper", "fugue-helper");
         paired.origin = Origin::Paired;
@@ -1434,6 +1444,7 @@ private slots:
         });
         for (const char *name : {"This machine", "gx10-f5f4", "gx10-helper", "studio", "OpenAI"})
             QCOMPARE(row(name).value("status").toString(), QStringLiteral("notChecked")); // before anything asked
+        QVERIFY(row("gx10-helper").value("checkLine").toString().isEmpty()); // the Test row says what its button does until an answer
         model.checkProviders();
         QCOMPARE(asked.size(), 4); // the cloud service is not asked
         QVERIFY(!asked.contains("OpenAI"));
@@ -1444,6 +1455,9 @@ private slots:
         QCOMPARE(row("gx10-helper").value("status").toString(), QStringLiteral("notAnswering"));
         QVERIFY(row("gx10-helper").value("statusStrong").toBool());
         QVERIFY(!row("gx10-helper").value("statusReason").toString().isEmpty());
+        // The Test row: a pass says so with its time, a routing line's too; a failure gives its reason.
+        QVERIFY(row("gx10-f5f4").value("checkLine").toString().startsWith("Online at "));
+        QVERIFY(row("gx10-helper").value("checkLine").toString().startsWith("Not answering: "));
         QCOMPARE(row("studio").value("statusText").toString(), QStringLiteral("Key refused"));
         QCOMPARE(row("This machine").value("statusText").toString(), QStringLiteral("Not found"));
         QCOMPARE(row("OpenAI").value("status").toString(), QStringLiteral("notChecked"));

@@ -199,6 +199,19 @@ ColumnLayout {
     }
     Timer { id: revealTimer; interval: 400; onTriggered: page.revealName = "" }
 
+    // Start of a pod, from its line or the Run on menu's "Start pod: X": the tray holds the price question, so its row opens and scrolls into
+    // view there. Pressing Start on an entry that was off means to use it.
+    function startPod(name) {
+        const at = model.providers.findIndex(p => p.name === name)
+        if (at >= 0 && !model.providers[at].enabled)
+            page.edit(() => page.model.setProviderField(at, "enabled", true))
+        Qt.callLater(() => {
+            page.setExpanded(name, true)
+            revealName = name // the question grows the open row: it is shown whole as it does
+            revealTimer.restart()
+            page.model.runpod.prepareStart(name)
+        })
+    }
     // Opens a service's row and puts the focus on a part of it.
     function show(name, part) {
         page.setExpanded(name, true)
@@ -436,14 +449,10 @@ ColumnLayout {
                     return s.busy || s.state === "creating" ? "starting" : "stopped"
                 }
                 function startNow() {
-                    if (runpod) { // a pod: the tray holds the price question, so it opens there
-                        const ask = () => { page.setExpanded(modelData.name, true); page.model.runpod.prepareStart(modelData.name) }
-                        if (!modelData.enabled) // pressing Start on an entry that was off means to use it
-                            page.edit(() => page.model.setProviderField(index, "enabled", true))
-                        Qt.callLater(ask)
-                    } else {
+                    if (runpod)
+                        page.startPod(modelData.name)
+                    else
                         page.edit(() => page.model.setProviderField(index, "enabled", true))
-                    }
                 }
                 function stopNow() {
                     if (runpod) {
@@ -716,7 +725,7 @@ ColumnLayout {
                     visible: row.modelData.checkable === true && row.modelData.enabled
                     label: qsTr("Test")
                     hintLines: 3
-                    hint: row.modelData.statusReason !== "" ? qsTr("%1: %2").arg(row.modelData.statusText).arg(row.modelData.statusReason) : qsTr("Asks it now whether it answers")
+                    hint: row.modelData.checkLine !== "" ? row.modelData.checkLine : qsTr("Asks it now whether it answers")
                     KitChip {
                         objectName: "providerCheck-" + row.index
                         look: page.look
@@ -1062,7 +1071,7 @@ ColumnLayout {
                             glyph: page.accountOpen ? "chevron-up" : "chevron-down"
                             tip: page.accountOpen ? qsTr("Hide the RunPod account") : qsTr("Show the RunPod account: its key and network volumes")
                             current: page.accountOpen
-                            Accessible.name: qsTr("RunPod account")
+                            Accessible.name: page.accountOpen ? qsTr("Hide the RunPod account") : qsTr("Show the RunPod account")
                             Accessible.checkable: true
                             Accessible.checked: page.accountOpen
                             Layout.alignment: Qt.AlignVCenter

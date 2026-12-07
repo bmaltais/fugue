@@ -582,27 +582,26 @@ ApplicationWindow {
         if (win.settingsWindow && win.settingsWindow.visible && App.modalPopupOpen(win))
             win.settingsWindow.close()
     }
-    // At `page` ("" keeps the page it shows).
-    function openSettings(page: string) {
+    // At `page` ("" keeps the page it shows); gives the host it shows in (null without a model).
+    function openSettings(page: string): var {
         if (!win.appSettingsModel)
-            return
+            return null
         if (win.settingsWindow && win.settingsWindow.visible) {
             win.settingsWindow.present(page)
-            return
+            return win.settingsWindow
         }
         if (!win.settingsSheet) {
             win.settingsSheet = settingsSheetComponent.createObject(win.contentItem, {model: win.appSettingsModel})
             win.settingsSheet.popOutRequested.connect(win.popOutSettings)
         }
         win.settingsSheet.present(page)
+        return win.settingsSheet
     }
     // "Start pod: X" in a Run on menu: X's Start, in Settings > Providers, which asks with the GPU and the price first (spec 8.12: a run never starts a pod).
     Connections {
         target: App.runOn
         function onStartPodRequested(name) {
-            win.openSettings("providers")
-            if (win.appSettingsModel)
-                win.appSettingsModel.runpod.prepareStart(name)
+            win.openSettings("providers")?.startPod(name) // the row's own Start (ProvidersPage.startPod): its row opens, in view, on the question
         }
     }
     function popOutSettings() {

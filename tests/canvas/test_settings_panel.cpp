@@ -3,6 +3,7 @@
 // and keys applies live and is in the file, so a model built from that file has it. The
 // files live in a temporary XDG_CONFIG_HOME, never the owner's.
 
+#include <QAccessible>
 #include <QClipboard>
 #include <QFile>
 #include <QQmlProperty>
@@ -1165,6 +1166,7 @@ private slots:
         QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("key"));
         QCOMPARE(NEED(rowName)->property("status").toString(), QString("Needs a key"));
         QVERIFY(NEED("runpodAccountKey")->isVisible()); // the one key is the RunPod heading's: its tray is open while there is none
+        QCOMPARE(QAccessible::queryAccessibleInterface(NEED("runpodAccountToggle"))->text(QAccessible::Name), QString("Hide the RunPod account"));
         QVERIFY(!find(sw(app), QStringLiteral("providerKey-%1").arg(row))); // no Key on the line
         QCOMPARE(NEED("runpodBudget")->property("value").toString(), QString("2")); // the defaults are values, not hints
         QCOMPARE(NEED("runpodIdle")->property("value").toString(), QString("10"));
@@ -1240,6 +1242,16 @@ private slots:
         QVERIFY(panelOpen(sw(app))); // Escape answered the question, not the panel
         QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty()); // asked, and nothing was started
         click(app, NEED(QStringLiteral("providerLifecycle-%1").arg(row)));
+        click(app, NEED("runpodConfirmCancel"));
+        QTRY_VERIFY(!find(sw(app), "runpodConfirm"));
+        QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty());
+        // "Start pod: RunPod" of the Run on menu (Main.qml) is the same Start: the closed row opens on the question.
+        QObject *panel = sw(app)->findChild<QObject *>("settingsPanel");
+        QVERIFY(QMetaObject::invokeMethod(panel, "openServiceRow", Q_ARG(QString, "")));
+        QTRY_VERIFY(!find(sw(app), "runpodGpusChange"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "startPod", Q_ARG(QString, "RunPod")));
+        QTRY_VERIFY(find(sw(app), "runpodConfirm"));
+        QCOMPARE(panel->property("openService").toString(), QString("RunPod"));
         click(app, NEED("runpodConfirmCancel"));
         QTRY_VERIFY(!find(sw(app), "runpodConfirm"));
         QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty());

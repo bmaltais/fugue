@@ -25,6 +25,7 @@ ApplicationWindow {
     property alias page: panel.page
     readonly property string openService: panel.openService
     function openServiceRow(name: string) { panel.openServiceRow(name) }
+    function startPod(name: string) { panel.startPod(name) }
 
     readonly property CanvasLook look: App.theme.look
     readonly property real u: look.unit
