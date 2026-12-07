@@ -153,7 +153,10 @@ private slots:
         writeFile(m_source + QStringLiteral("/bin/build-helper"),
                   "#!/bin/sh\nmkdir -p build-helper-$1 && printf '#!/bin/sh\\necho built\\n' > build-helper-$1/fugue-helper-$1 && chmod +x build-helper-$1/fugue-helper-$1\n",
                   QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        // fugue_dl sleeps a second between its looks at a running curl, so every download would cost at least a second: look often.
+        qputenv("FUGUE_DL_POLL", "0.05");
     }
+    void cleanupTestCase() { qunsetenv("FUGUE_DL_POLL"); }
 
     // --- the plan -------------------------------------------------------------------------------------
 

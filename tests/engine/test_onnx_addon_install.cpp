@@ -467,6 +467,26 @@ private slots:
         QVERIFY(noTempLeft());
     }
 
+    // #1029: the cap is the whole download's, retries included (curl's --max-time bounds one attempt): past it every curl is stopped, so an
+    // install never outlives the age its lock is trusted for.
+    void aDownloadPastItsCapIsStoppedWithEveryCurl() {
+        installFakeCurl(QStringLiteral("hang"));
+        PairOptions capped = options(makeAddon(QStringLiteral("slow")));
+        capped.addonMaxSeconds = 1;
+        ScratchShell shell(m_home, m_bin);
+        const QString command = addonCommand(planFor(shell, capped));
+        QVERIFY(!command.isEmpty());
+        QElapsedTimer took;
+        took.start();
+        const RemoteResult result = shell.run(command, {}, {});
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        QCOMPARE(result.exitCode, 28);
+        QVERIFY2(result.err.contains(QStringLiteral("took longer than 1 s")), qPrintable(result.err));
+        QVERIFY(took.elapsed() < 10000);
+        QVERIFY(allGone(curlPids()));
+        QVERIFY(noTempLeft());
+    }
+
     void theDownloadScriptIsPlainPosixShell() {
         ScratchShell shell(m_home, m_bin);
         const QString command = addonCommand(planFor(shell, options(makeAddon(QStringLiteral("syntax")))));
