@@ -30,6 +30,16 @@ void addPauseKernels(Kernels &kernels);           // pause.cpp
 // `waiting_for_you`, or `needs_person` on the command line, holding the value's hash. `what` is what the person does ("look at its
 // value and press Continue"); `button` the node's button that goes on ("Continue"), which the waiting hint names.
 std::optional<Error> approval(const NodeContext &context, const Value &value, bool keeps, const QString &what, const QString &button); // pause.cpp
+// A row of a node's `loras` repeat (Apply LoRAs, Generate Video, 6.1.2): `lora_<n>`, `strength_<n>`, `enabled_<n>`. `on` when it
+// is enabled and its strength is not 0: a row that is not on changes nothing.
+struct LoraRow {
+    int number = 0;
+    QJsonObject lora;
+    double strength = 1;
+    bool on = true;
+};
+// The rows of the node's first repeat whose LoRA is picked, on or not, in row order.
+QList<LoraRow> loraRows(const NodeContext &context); // components.cpp
 void addMediaGenerationKernels(Kernels &kernels); // media_generation.cpp
 void addPixelKernels(Kernels &kernels);           // pixel.cpp
 void addSaveMediaKernels(Kernels &kernels);       // save_media.cpp

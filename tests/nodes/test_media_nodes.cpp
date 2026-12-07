@@ -57,6 +57,14 @@ QString makeVideo(const QString &path, int width, int height, double seconds = 1
     return path;
 }
 
+// A clip with a sound track, as MiniMax H3 makes one (a WebM with Opus audio).
+QString makeVideoWithSound(const QString &path) {
+    if (!ffmpeg({"-f", "lavfi", "-i", "testsrc=size=64x48:rate=12:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                 "-c:v", "libvpx", "-b:v", "100k", "-c:a", "libopus", "-shortest", path}))
+        qFatal("cannot make %s", qPrintable(path));
+    return path;
+}
+
 QString makeAudio(const QString &path, double seconds = 1.5) {
     if (!ffmpeg({"-f", "lavfi", "-i", QString("sine=frequency=440:sample_rate=22050:duration=%1").arg(seconds), path}))
         qFatal("cannot make %s", qPrintable(path));
@@ -181,7 +189,8 @@ public:
         server.on("GET", "/sdcpp/v1/capabilities", [](const HttpRequest &) {
             return HttpResponse{200, compact(QJsonObject{{"supported_modes", QJsonArray{"vid_gen"}},
                                                          {"limits", QJsonObject{}},
-                                                         {"loras", QJsonArray{QJsonObject{{"path", "/m/turbo.safetensors"}}}}})};
+                                                         {"loras", QJsonArray{QJsonObject{{"path", "turbo.safetensors"}},
+                                                                                    QJsonObject{{"path", "extra/orbit.safetensors"}}}}})};
         });
         const QByteArray webm = readFile(clip);
         server.on("POST", "/sdcpp/v1/vid_gen", [this, webm](const HttpRequest &) {
@@ -362,6 +371,41 @@ private slots:
         QCOMPARE(sizeOf(wide->inputs.value("image").toObject().value("path").toString()), QSize(640, 480));
     }
 
+    // The last frame is fitted as the first one, to the same size; alone, it gives the shape.
+    void aLastFrameIsFittedToTheClipsSizeAsTheFirstFrame() {
+        Bench bench;
+        const Value first = bench.media(MediaType::Image, writePng(bench.file("first.png"), 4000, 3000));
+        const Value last = bench.media(MediaType::Image, writePng(bench.file("last.png"), 1000, 2000));
+        const Result<JobRequest> both = bench.request(kVideoNode, {{"prompt", "x"}, {"image", first}, {"end_image", last}}, videoModel());
+        QVERIFY2(both.ok(), qPrintable(both.ok() ? QString() : both.error().message));
+        QCOMPARE(sizeOf(both->inputs.value("image").toObject().value("path").toString()), QSize(736, 576));
+        QCOMPARE(sizeOf(both->inputs.value("end_image").toObject().value("path").toString()), QSize(736, 576));
+
+        const Result<JobRequest> alone = bench.request(kVideoNode, {{"prompt", "x"}, {"end_image", last}}, videoModel());
+        QVERIFY(!alone->inputs.contains("image"));
+        const QSize size(alone->params.value("width").toInt(), alone->params.value("height").toInt());
+        QVERIFY2(size.height() > size.width(), "the last frame's tall shape");
+        QCOMPARE(sizeOf(alone->inputs.value("end_image").toObject().value("path").toString()), size);
+    }
+
+    // The LoRA rows (Apply LoRAs' shape): once one is picked, exactly the rows that are on, at their strengths, with the row's
+    // input for an error; picked and all off is an empty list (no LoRA at all); none picked leaves it to the provider.
+    void theLoraRowsThatAreOnGoAsTheJobsLoras() {
+        Bench bench;
+        const auto lora = [](const QString &path) { return Value(QJsonObject{{"resource", "fugue/video-lora"}, {"name", path}}); };
+        QVERIFY(bench.type(kVideoNode).capabilities.toArray().contains(QStringLiteral("video.lora")));
+        const Result<JobRequest> rows = bench.request(
+            kVideoNode, {{"prompt", "x"}, {"lora_1", lora("turbo.safetensors")}, {"enabled_1", false}, {"lora_2", lora("extra/orbit.safetensors")},
+                         {"strength_2", 0.8}, {"lora_3", lora("extra/zero.safetensors")}, {"strength_3", 0}},
+            videoModel());
+        QVERIFY2(rows.ok(), qPrintable(rows.ok() ? QString() : rows.error().message));
+        QCOMPARE(rows->params.value("loras").toArray(),
+                 (QJsonArray{QJsonObject{{"name", "extra/orbit.safetensors"}, {"strength", 0.8}, {"input", "lora_2"}}}));
+        const Result<JobRequest> off = bench.request(kVideoNode, {{"prompt", "x"}, {"lora_1", lora("turbo.safetensors")}, {"enabled_1", false}}, videoModel());
+        QCOMPARE(off->params.value("loras"), QJsonValue(QJsonArray{}));
+        QVERIFY(!bench.request(kVideoNode, {{"prompt", "x"}}, videoModel())->params.contains("loras"));
+    }
+
     void aSizeOutsideTheModelsLimitsIsBlamedOnTheInputThatSetIt() {
         Bench bench;
         const Selection limited = videoModel({}, {{"min_width", 256}, {"max_width", 1280}});
@@ -400,6 +444,22 @@ private slots:
         QCOMPARE(bare->value("seed").number(), 1.0);
         QCOMPARE(bare->value("model").json().toObject().value("name").toString(), QStringLiteral("the-model"));
         QVERIFY(!bench.outputs(kVideoNode, {{"prompt", "x"}}, videoModel(), JobResult{}).ok());
+    }
+
+    // Sound off leaves the clip's sound track out (a stream copy into the node's folder); on, the clip is the provider's file.
+    void soundOffLeavesTheClipWithoutItsSoundTrack() {
+        Bench bench;
+        const QString clip = makeVideoWithSound(bench.file("made.webm"));
+        const JobResult result{QJsonObject{{"video", QJsonObject{{"path", clip}, {"format", "webm"}}}}, {}};
+        const Result<Values> with = bench.outputs(kVideoNode, {{"prompt", "x"}}, videoModel(), result);
+        QVERIFY(with->value("video").media().hasAudio());
+        QCOMPARE(with->value("video").media().path(), clip);
+        const Result<Values> without = bench.outputs(kVideoNode, {{"prompt", "x"}, {"sound", false}}, videoModel(), result);
+        QVERIFY2(without.ok(), qPrintable(without.ok() ? QString() : without.error().message));
+        const MediaHandle silent = without->value("video").media();
+        QVERIFY(!silent.hasAudio());
+        QVERIFY(silent.path().startsWith(bench.workDir()));
+        QCOMPARE(silent.width(), 64);
     }
 
     // --- Generate Song ---
@@ -644,7 +704,20 @@ private slots:
         QCOMPARE(vid.value("prompt").toString(), QStringLiteral("a fox"));
         QCOMPARE(vid.value("video_frames").toInt(), 24);
         QCOMPARE(vid.value("seed").toInt(), 4);
-        QCOMPARE(vid.value("lora").toArray().size(), 1);
+        // A saved workflow that picks no LoRA sends the server's own (top of its folder), not one in a subfolder.
+        QCOMPARE(vid.value("lora").toArray(), (QJsonArray{QJsonObject{{"path", "turbo.safetensors"}, {"multiplier", 1.0}}}));
+
+        // A picked LoRA row reaches the server through the whole run (compile, check, scheduler), alone at its strength.
+        const QJsonObject orbit{{"clip", QJsonObject{{"type", kVideoNode}, {"version", "1.1.0"},
+                                                     {"inputs", QJsonObject{{"prompt", "a fox"}, {"duration", 1}, {"seed", 5},
+                                                                            {"lora_1", QJsonObject{{"resource", "fugue/video-lora"}, {"name", "extra/orbit.safetensors"}}},
+                                                                            {"strength_1", 0.5}}}}},
+                                {"seen", node("fugue/preview", {{"value", from("clip.video")}})}};
+        writeFile(machine.file("orbit.fugue"), compact(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", orbit}}}}));
+        QCOMPARE(machine.fugue({"run", machine.file("orbit.fugue"), "--wait", "--json"}), 0);
+        QCOMPARE(machine.sent("/sdcpp/v1/vid_gen").value("lora").toArray(),
+                 (QJsonArray{QJsonObject{{"path", "extra/orbit.safetensors"}, {"multiplier", 0.5}}}));
+
         const QJsonObject lm = machine.sent("/lm");
         QCOMPARE(lm.value("caption").toString(), QStringLiteral("calm piano"));
         QCOMPARE(lm.value("duration").toInt(), 20);

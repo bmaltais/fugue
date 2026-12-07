@@ -94,7 +94,8 @@ QList<ProviderModule> builtinProviderModules() {
     omarchy.transport = QStringLiteral("builtin");
     omarchy.when = QStringLiteral("never");
     omarchy.capabilities = {QStringLiteral("image.generate"), QStringLiteral("image.edit"),
-                            QStringLiteral("video.generate"), QStringLiteral("audio.generate"), QStringLiteral("audio.adapter"),
+                            QStringLiteral("video.generate"), QStringLiteral("video.lora"), QStringLiteral("audio.generate"),
+                            QStringLiteral("audio.adapter"),
                             QStringLiteral("text.generate")};
     ProviderModule http;
     http.id = QStringLiteral("http");
