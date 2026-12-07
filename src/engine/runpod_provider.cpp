@@ -3,7 +3,7 @@
 namespace fugue {
 
 RunPodSshHelper::RunPodSshHelper(const ProviderInstance &instance, RemoteProviderOptions options, int pollMs, QObject *parent)
-    : RemoteHelperProvider(instance, std::move(options), pollMs, parent), m_pod(instance) {}
+    : RemoteHelperProvider(instance, std::move(options), pollMs, parent), m_pod(instance), m_podId(loadRunPodState(instance.name).podId) {}
 
 void RunPodSshHelper::submit(const JobRequest &request, Reply<QString> reply) {
     m_pod.touch();

@@ -18,9 +18,12 @@ RunPodModel::RunPodModel(std::function<QList<ProviderInstance>()> instances, QOb
         ++m_tick;
         logSync();
         QSet<QString> up;
-        for (const auto &entry : m_pods)
+        for (const auto &entry : m_pods) {
             if (loadRunPodState(entry.first).active())
                 up.insert(entry.first);
+            // Another process may have stopped the pod and started another, or installed its add-on: the add-on runs wait on is the record's.
+            entry.second->followRecord();
+        }
         if (up != m_up) {
             m_up = up;
             emit upChanged();

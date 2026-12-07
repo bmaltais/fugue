@@ -3162,3 +3162,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Old: a host whose add-on did not install let ONNX nodes fail, or run on the processor, with no way to mend it in the window.
 - New: a node of a run that needs the add-on of a host that lacks it asks "Install the ONNX CUDA add-on?" with the size (about 1.1 GB) and the time. It opens with "Not now" focused (a stray Enter never starts the download), Tab reaches Install, Escape is Not now. Yes installs it in the background and the node goes on when it is there; no fails that node plainly.
 - Not checked by a person: the dialog on a real display.
+
+### 2026-12-07 The run pill beside the run toolbar, and a wait for the ONNX CUDA add-on (#997; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/canvas/RunPill.qml` (`runPillText`, new `maxWidth`), the `runPill` Loader in `src/canvas/FugueCanvas.qml`; `CanvasRuns::footerView` and `runTime` (the node's footer and the toolbar's time readout), `onnxAddonOfferText` (the AddonQuestion's words).
+- Old: a long pill line (the add-on's download progress) grew left under the run toolbar and was cut there. While a node waited for the add-on its footer said "0% · about 10 s", the toolbar "4 s left" then "almost done", and the node's next estimate counted the wait. The question said a device-auto step "needs" the add-on.
+- New: the pill keeps to the room right of the toolbar when the toolbar is at its height (a longer line ends in "…"), and moves under the toolbar when that room is under 40u. While a node waits for the add-on its footer says "Waiting for the add-on" (no percent, no time), the toolbar "waiting for the add-on", and the wait is left out of the node's recorded time. The question says "needs" for a step on CUDA and "runs faster with (without it, it runs on the processor)" for device auto.
+- Rules met: Stable layout (the pill never covers a control; its right edge stays where it was), Words (the state said as it is, no false countdown), Gaps (2u kept between the toolbar and the pill).
+- Not checked by a person: the pill beside the toolbar in a real window at every text size and right to left.
+

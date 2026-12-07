@@ -2762,16 +2762,23 @@ FocusScope {
         }
     }
 
-    // The run, top right (11).
+    // The run, top right (11). Beside the floating run toolbar when that is at the same height, never under it: the room between them caps
+    // its width, and with too little room (a narrow canvas, the bar dragged right) it sits under the bar instead.
     Loader {
         id: runPill
         objectName: "runPill"
+        readonly property real u: canvas.look.unit
+        readonly property Item bar: canvas.floatingBar
+        readonly property bool besideBar: bar !== null && bar.visible && bar.y < 11 * u && bar.y + bar.height > 4 * u
+        readonly property real room: besideBar ? canvas.width - 4 * u - (bar.x + bar.width + 2 * u) : canvas.width - 8 * u
+        readonly property bool underBar: besideBar && room < 40 * u
         active: canvas.runPillShown && canvas.windowRuns !== null
-        x: canvas.width - width - 4 * canvas.look.unit
-        y: 4 * canvas.look.unit
+        x: canvas.width - width - 4 * u
+        y: underBar ? bar.y + bar.height + u : 4 * u
         sourceComponent: RunPill {
             look: canvas.look
             runs: canvas.windowRuns
+            maxWidth: runPill.underBar ? canvas.width - 8 * runPill.u : runPill.room
         }
     }
 

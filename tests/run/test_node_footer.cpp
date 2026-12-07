@@ -32,6 +32,18 @@ private slots:
         QVERIFY(CanvasRuns::footerView(facts).isEmpty());
     }
 
+    // A running node whose job waits for its host's ONNX CUDA add-on (#997) says so, with no expected time: the wait is minutes of a download.
+    void aNodeWaitingForTheAddonSaysSoWithNoTime() {
+        Facts facts;
+        facts.state = "running";
+        facts.expected = 10;
+        facts.heldMb = 3200;
+        facts.addonWait = true;
+        QCOMPARE(parts(facts), (QStringList{"Waiting for the add-on", "3.1 GB VRAM"}));
+        facts.addonWait = false;
+        QCOMPARE(parts(facts), (QStringList{"Running", "about 10 s", "3.1 GB VRAM"}));
+    }
+
     void aCachedNodeSaysItsLastTimeAndSize() {
         Facts facts;
         facts.state = "cached";

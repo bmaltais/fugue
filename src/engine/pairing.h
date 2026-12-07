@@ -272,6 +272,7 @@ struct PairOutcome {
     bool removed = false;
     bool rolledBack = false;
     QStringList notes;         // things to tell the person that are not errors (a kept setting, an add-on that did not install)
+    QString addonFailure;      // why the add-on's own step failed, in the host's words (curl's line), with no sentence around it; "" when it did not
     OnnxAddonDecision onnxAddon; // where the ONNX CUDA add-on stands after the run (the plan's, with Installed once its step went well)
     QList<PairStep> deferred;    // optional steps not run because the caller asked (PairCallbacks::deferOptional): runOptionalSteps runs them
 };
@@ -289,8 +290,12 @@ void runOptionalSteps(const QList<PairStep> &steps, RemoteShell &shell, PairOutc
 // state folder, by host. Held while the object lives; a lock left by a process that died is taken over.
 class PairHostLock {
 public:
-    explicit PairHostLock(const QString &host);
+    // `waitMs`: how long to keep trying for a lock another process holds (0: one try).
+    explicit PairHostLock(const QString &host, int waitMs = 0);
     ~PairHostLock();
+    // Whether a live process (this one included) holds `host`'s lock, judged as QLockFile judges a lock stale (its owner's pid is gone, or is
+    // another program now), without taking it: a look that took it, however briefly, could make the holder-to-be's one try fail.
+    static bool heldByAnyone(const QString &host);
     bool locked() const { return m_locked; }
     // `host_busy`, for a lock that could not be taken.
     Error busy() const;

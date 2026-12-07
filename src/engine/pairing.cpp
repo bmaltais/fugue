@@ -11,9 +11,15 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSysInfo>
 #include <QUuid>
 
 #include <algorithm>
+
+#ifdef Q_OS_UNIX
+#include <cerrno>
+#include <csignal>
+#endif
 
 #include "engine/paths.h"
 #include "engine/providers_file.h"
@@ -221,7 +227,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  while [ -n \"$run\" ]; do\n"
                           "    left=\n"
                           "    for p in $run; do\n"
-                          "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"download of $1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
+                          "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"$1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
                           "    done\n"
                           "    run=$left; c=$run\n"
                           "    echo \"fugue-progress: ${total:-0} $(fugue_dl_done \"$2\" \"$np\") $1\"\n"
@@ -235,7 +241,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "    while [ \"$i\" -lt \"$np\" ]; do\n"
                           "      b=$((a + size - 1)); [ \"$b\" -lt \"$total\" ] || b=$((total - 1))\n"
                           "      got=$(stat -c %s \"$2.part$i\" 2>/dev/null || { wc -c < \"$2.part$i\"; } 2>/dev/null || echo 0)\n"
-                          "      if [ \"$((got + 0))\" -ne \"$((b - a + 1))\" ]; then rm -f \"$2\" \"$2\".part*; echo \"download of $1: part $i has $got bytes, expected $((b - a + 1))\" >&2; return 22; fi\n"
+                          "      if [ \"$((got + 0))\" -ne \"$((b - a + 1))\" ]; then rm -f \"$2\" \"$2\".part*; echo \"$1: part $i has $got bytes, expected $((b - a + 1))\" >&2; return 22; fi\n"
                           "      cat \"$2.part$i\" >> \"$2\" || { rm -f \"$2\" \"$2\".part*; echo \"joining part $i of $1 failed\" >&2; return 23; }\n"
                           "      rm -f \"$2.part$i\"\n"
                           "      a=$((b + 1)); i=$((i + 1))\n"
@@ -1426,9 +1432,16 @@ void runOptionalSteps(const QList<PairStep> &steps, RemoteShell &shell, PairOutc
             }
             continue;
         }
-        QString why = tail(result.err, 2).replace(QLatin1Char('\n'), QLatin1Char(' '));
+        // curl's own line says why (a refused URL, a timeout) once; the download's own line after it only repeats curl's status.
+        QString why;
+        for (const QString &line : sandbox::printable(result.err, true).split(QLatin1Char('\n')))
+            if (line.trimmed().startsWith(QLatin1String("curl: (")))
+                why = line.trimmed();
+        if (why.isEmpty())
+            why = tail(result.err, 2).replace(QLatin1Char('\n'), QLatin1Char(' '));
         if (why.isEmpty())
             why = result.exitCode < 0 || result.exitCode == 255 ? QStringLiteral("the connection ended or was stopped") : QStringLiteral("exit %1").arg(result.exitCode);
+        outcome.addonFailure = why;
         outcome.notes << QStringLiteral("The ONNX CUDA add-on was not installed (%1); %2.").arg(why, step.failNote.isEmpty() ? QStringLiteral("the helper works without it") : step.failNote);
     }
 }
@@ -1612,13 +1625,48 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
     return outcome;
 }
 
-PairHostLock::PairHostLock(const QString &host) : m_host(host) {
+namespace {
+QString pairHostLockPath(const QString &host) {
     const QString dir = stateDir() + QStringLiteral("/pair-locks");
     QDir().mkpath(dir);
     const QString name = QString::fromLatin1(QCryptographicHash::hash(host.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
-    m_file = std::make_unique<QLockFile>(dir + QLatin1Char('/') + name + QStringLiteral(".lock"));
+    return dir + QLatin1Char('/') + name + QStringLiteral(".lock");
+}
+} // namespace
+
+PairHostLock::PairHostLock(const QString &host, int waitMs) : m_host(host) {
+    m_file = std::make_unique<QLockFile>(pairHostLockPath(host));
     m_file->setStaleLockTime(0); // only a dead process's lock is stale: a pairing can take an hour (a build on the host)
-    m_locked = m_file->tryLock(0);
+    m_locked = m_file->tryLock(std::max(0, waitMs));
+}
+
+bool PairHostLock::heldByAnyone(const QString &host) {
+    const QLockFile file(pairHostLockPath(host));
+    qint64 pid = 0;
+    QString hostname, appname;
+    if (!file.getLockInfo(&pid, &hostname, &appname))
+        return false; // no lock file, or one that does not read (QLockFile takes that over too)
+    if (!hostname.isEmpty() && hostname != QSysInfo::machineHostName())
+        return true; // another computer's (a shared home): QLockFile never judges it stale either
+#ifdef Q_OS_UNIX
+    if (pid <= 0 || (::kill(pid_t(pid), 0) == -1 && errno == ESRCH))
+        return false;
+#endif
+#ifdef Q_OS_LINUX
+    // The pid may be another program's now: QLockFile compares the program's name with the one it wrote.
+    // An unreadable link is a gone process to it, and an exe replaced since it started ends in " (deleted)".
+    QString exe = QFile::symLinkTarget(QStringLiteral("/proc/%1/exe").arg(pid));
+    if (exe.isEmpty())
+        return false;
+    if (exe.endsWith(QLatin1String(" (deleted)")))
+        exe.chop(10);
+    QFileInfo app(appname);
+    if (app.isSymLink())
+        app.setFile(app.symLinkTarget());
+    if (QFileInfo(exe).fileName() != app.fileName())
+        return false;
+#endif
+    return true;
 }
 
 PairHostLock::~PairHostLock() {

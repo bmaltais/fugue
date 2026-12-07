@@ -2,7 +2,10 @@
 // test's own. The pod manager's rules are in tests/engine/test_runpod.cpp; here: the options, the JSON replies, the confirmation that
 // a terminal gives and a pipe cannot, and that no pod is ever made without it.
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QLockFile>
+#include <QTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -152,6 +155,72 @@ private slots:
         QCOMPARE(outcome.exitCode, 0);
         QCOMPARE(outcome.data().value("state").toString(), QString("ready"));
         QVERIFY2(outcome.err.contains("WARNING: Fugue has no ssh key for pod pod123"), outcome.err.constData());
+        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
+    }
+
+    // `start` on a ready pod whose add-on another Fugue (the window) installs now: it says so and waits for that install, then says what it
+    // recorded, instead of leaving at once with the old "failed" record (#997).
+    void startWaitsForAnAddonAnotherFugueInstalls() {
+        writePod(QDateTime::currentDateTimeUtc(), "pod123", "ssh");
+        {
+            const QJsonObject all = readJsonObject(state() + "/runpod.json").value();
+            QJsonObject pod = all.value("RunPod").toObject();
+            pod.insert("addon", "failed");
+            pod.insert("addon_note", "curl: (22) The requested URL returned error: 403");
+            QVERIFY(writeJsonFile(state() + "/runpod.json", QJsonObject{{"RunPod", pod}}).isEmpty());
+        }
+        // The other Fugue's install lock (PairHostLock "runpod-addon-pod123" in the child's state folder), let go of after 2 s with its record.
+        const QString locks = state() + "/pair-locks";
+        QDir().mkpath(locks);
+        const QString name = QString::fromLatin1(QCryptographicHash::hash("runpod-addon-pod123", QCryptographicHash::Sha256).toHex().left(16));
+        QLockFile other(locks + "/" + name + ".lock");
+        other.setStaleLockTime(0);
+        QVERIFY(other.tryLock(0));
+        QTimer::singleShot(2000, this, [&] {
+            QJsonObject all = readJsonObject(state() + "/runpod.json").value();
+            QJsonObject pod = all.value("RunPod").toObject();
+            pod.insert("addon", "installed");
+            pod.insert("addon_note", "");
+            QVERIFY(writeJsonFile(state() + "/runpod.json", QJsonObject{{"RunPod", pod}}).isEmpty());
+            other.unlock();
+        });
+        const Outcome outcome = fugue({"runpod", "start"});
+        QCOMPARE(outcome.exitCode, 0);
+        QVERIFY2(outcome.err.contains("Another Fugue on this computer is installing the ONNX CUDA add-on on this pod; waiting for it."), outcome.err.constData());
+        QVERIFY2(outcome.err.contains("The ONNX CUDA add-on is installed"), outcome.err.constData());
+        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
+    }
+
+    // The pod whose add-on it waits for is stopped (or replaced) by another Fugue meanwhile: the wait ends at once and says so, instead of
+    // waiting on a pod that is gone or saying nothing.
+    void startStopsWaitingWhenAnotherFugueReplacesThePod() {
+        writePod(QDateTime::currentDateTimeUtc(), "pod123", "ssh");
+        {
+            const QJsonObject all = readJsonObject(state() + "/runpod.json").value();
+            QJsonObject pod = all.value("RunPod").toObject();
+            pod.insert("addon", "failed");
+            pod.insert("addon_note", "curl: (22) The requested URL returned error: 403");
+            QVERIFY(writeJsonFile(state() + "/runpod.json", QJsonObject{{"RunPod", pod}}).isEmpty());
+        }
+        const QString locks = state() + "/pair-locks";
+        QDir().mkpath(locks);
+        const QString name = QString::fromLatin1(QCryptographicHash::hash("runpod-addon-pod123", QCryptographicHash::Sha256).toHex().left(16));
+        QLockFile other(locks + "/" + name + ".lock");
+        other.setStaleLockTime(0);
+        QVERIFY(other.tryLock(0));
+        QTimer::singleShot(1000, this, [&] { // the other Fugue stops pod123 and starts pod456; pod123's install lock stays held (it is ending)
+            QJsonObject all = readJsonObject(state() + "/runpod.json").value();
+            QJsonObject pod = all.value("RunPod").toObject();
+            pod.insert("pod_id", "pod456");
+            pod.remove("addon");
+            pod.remove("addon_note");
+            QVERIFY(writeJsonFile(state() + "/runpod.json", QJsonObject{{"RunPod", pod}}).isEmpty());
+        });
+        const Outcome outcome = fugue({"runpod", "start"});
+        other.unlock();
+        QCOMPARE(outcome.exitCode, 0);
+        QVERIFY2(outcome.err.contains("waiting for it."), outcome.err.constData());
+        QVERIFY2(outcome.err.contains("Pod pod123 was stopped or replaced by another Fugue"), outcome.err.constData());
         QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
     }
 

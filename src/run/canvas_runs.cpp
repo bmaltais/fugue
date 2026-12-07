@@ -1002,6 +1002,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     // node's input (Crop, Paint Mask), or a node that would run again whose last result is another size (an edit moved it).
     FooterFacts facts;
     facts.state = aggregate(view);
+    facts.addonWait = view.addonWait;
     if (!view.predictedSize.isEmpty()) {
         const QString measured = state.value("thumbnailInfo").toString();
         if (measured.isEmpty() || info.followsInput() || (info.reshapes && measured != view.predictedSize) || (facts.state == QLatin1String("stale") && measured != view.predictedSize))
@@ -1314,10 +1315,16 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
 
     const QStringList levels = levelsOf(path);
     if (kind == QLatin1String("node.progress")) {
+        // A job held back until the host's add-on is there (#997): the wait is no progress of the node, and no part of its time.
+        const bool addonWait = event.value("stage").toString() == QLatin1String("addon");
         for (const QString &top : levels) {
             NodeView &view = runs.nodes[top];
             view.notice.clear();
-            view.progress = event.value("value").toDouble();
+            view.progress = addonWait ? -1 : event.value("value").toDouble();
+            if (view.addonWait != addonWait) {
+                view.addonWait = addonWait;
+                show(tab, top); // its footer says it waits, or its time again
+            }
             if (tab == m_shownTab)
                 m_pendingProgress.insert(top, progressOf(view));
             // A mapped node says which item it is on (9.4): its strip marks it, and its card reads "2 of 4".
@@ -1326,8 +1333,13 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         }
         // This run's own record, by its id: another run going at once may be on a node of the same path id.
         if (Going *going = goingOf(run); going && path == going->nodePath) {
-            going->progress = event.value("value").toDouble();
+            going->progress = addonWait ? -1 : event.value("value").toDouble();
             going->message = event.value("message").toString();
+            if (going->addonWait != addonWait) {
+                going->addonWait = addonWait;
+                if (tab == m_shownTab)
+                    emit runTimeChanged();
+            }
             if (event.contains("items") && event.value("items").toInt() >= 2) {
                 going->item = event.value("item").toInt(-1);
                 going->items = event.value("items").toInt();
@@ -1348,6 +1360,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             going->message.clear();
             going->item = -1;
             going->items = 0;
+            if (std::exchange(going->addonWait, false) && tab == m_shownTab)
+                emit runTimeChanged();
         }
         emit progressChanged();
     } else if (kind == QLatin1String("node.error")) {
@@ -1365,6 +1379,7 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         // A run that reaches the node knows better than the last check: it runs, or its error
         // says what is missing.
         view.notice.clear();
+        view.addonWait = false; // its end, or its start, is no wait for the add-on
         // The node's own end says where it is and the Continue's pending state is over; running and a cancel's skip do not (a cancelled
         // Continue leaves the node waiting).
         if (!inner && (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached") || kind == QLatin1String("node.waiting")
@@ -2279,6 +2294,9 @@ QVariantMap CanvasRuns::gpuMemory() const {
 
 QVariantMap CanvasRuns::runTime() const {
     const TabRuns &runs = m_tabs.value(m_shownTab);
+    // A node waits for its host's ONNX CUDA add-on (#997): minutes of a download no estimate knows, so no time left.
+    if (const Going *going = goingOfTab(m_shownTab); runs.clock.running() && going && going->addonWait)
+        return {{"text", tr("waiting for the add-on")}, {"tip", tr("A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it.")}};
     return runs.clock.running() ? runTimeView(runs.timeAtStart, double(runs.clock.seconds())) : runTimeView(runs.time);
 }
 
@@ -2538,6 +2556,9 @@ QVariantMap CanvasRuns::footerView(const FooterFacts &facts) {
     } else if (state == QLatin1String("stale")) {
         parts << tr("Will run");
         tips << tr("Will run: something it reads changed since its last result, or it has none yet.");
+    } else if (state == QLatin1String("running") && facts.addonWait) {
+        parts << tr("Waiting for the add-on");
+        tips << tr("Waiting: its job goes when the ONNX CUDA add-on is installed on its host.");
     } else if (state == QLatin1String("running")) {
         parts << tr("Running");
         tips << tr("Running.");
@@ -2556,7 +2577,7 @@ QVariantMap CanvasRuns::footerView(const FooterFacts &facts) {
     }
     // Its time: what the last run took, or, when it would run, what it is expected to take.
     const bool willRun = state == QLatin1String("stale") || state == QLatin1String("running");
-    if (willRun && facts.expected) {
+    if (willRun && facts.expected && !facts.addonWait) {
         const double expected = *facts.expected;
         const QString rough = roughDuration(std::max(expected, facts.expectedAtLeast ? 1.0 : 0.0));
         parts << (facts.expectedAtLeast ? tr("at least %1").arg(rough) : expected < 1 ? rough : tr("about %1").arg(rough));

@@ -26,6 +26,8 @@ QString HostAddon::statusText() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     switch (m_state) {
     case State::Installing:
+        if (m_elsewhere)
+            return QStringLiteral("Installing add-on in another Fugue on this computer...");
         return m_progress.isEmpty() ? QStringLiteral("Installing add-on...") : QStringLiteral("Installing add-on... %1").arg(m_progress);
     case State::Failed:
         return QStringLiteral("ONNX CUDA add-on not installed: %1").arg(m_reason);
@@ -43,6 +45,7 @@ void HostAddon::install(const Installer &installer) {
         if (m_running)
             return; // one install at a time
         m_running = true;
+        m_elsewhere = false;
         m_state = State::Installing;
         m_reason.clear();
         m_progress.clear();
@@ -67,6 +70,7 @@ void HostAddon::expectInstall() {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_running)
         return;
+    m_elsewhere = false;
     m_state = State::Installing;
     m_reason.clear();
     m_progress.clear();
@@ -77,11 +81,23 @@ void HostAddon::cancelExpected() {
     if (m_running || m_state != State::Installing)
         return;
     m_state = State::Idle;
+    m_elsewhere = false;
+    m_progress.clear();
+}
+
+void HostAddon::expectedElsewhere() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_running)
+        return;
+    m_state = State::Installing;
+    m_elsewhere = true;
+    m_reason.clear();
     m_progress.clear();
 }
 
 void HostAddon::markInstalled() {
     std::lock_guard<std::mutex> lock(m_mutex);
+    m_elsewhere = false;
     m_state = State::Installed;
     m_reason.clear();
     m_progress.clear();
@@ -98,6 +114,11 @@ void HostAddon::skip(const QString &reason, bool offerable) {
 
 void HostAddon::reset() {
     std::lock_guard<std::mutex> lock(m_mutex);
+    resetLocked();
+}
+
+void HostAddon::resetLocked() {
+    m_elsewhere = false;
     m_state = State::Idle;
     m_reason.clear();
     m_progress.clear();
@@ -107,6 +128,51 @@ void HostAddon::reset() {
     ++m_generation;
     m_abort->store(true);
     m_abort = std::make_shared<std::atomic<bool>>(false);
+}
+
+bool HostAddon::follow(const QString &pod) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (pod == m_pod)
+        return false;
+    const bool had = !m_pod.isEmpty();
+    m_pod = pod;
+    if (had)
+        resetLocked(); // what was known is of a pod that is gone
+    return had;
+}
+
+QString HostAddon::pod() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_pod;
+}
+
+void HostAddon::installingElsewhere() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_running || m_state == State::Installing)
+        return;
+    m_state = State::Installing;
+    m_elsewhere = true;
+    m_reason.clear();
+    m_progress.clear();
+}
+
+void HostAddon::elsewhereOver() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_elsewhere)
+        return;
+    m_elsewhere = false;
+    if (m_state == State::Installing && !m_running)
+        m_state = State::Idle;
+}
+
+bool HostAddon::elsewhere() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_elsewhere && m_state == State::Installing;
+}
+
+bool HostAddon::hasRetry() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return bool(m_retry);
 }
 
 std::function<bool()> HostAddon::abortFlag() const {

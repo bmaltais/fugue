@@ -15,7 +15,9 @@
 #include <QTimeZone>
 #include <QtTest>
 
+#include <atomic>
 #include <csignal>
+#include <thread>
 
 #include "engine/helper_update.h"
 #include "engine/json.h"
@@ -572,7 +574,10 @@ private slots:
         QVERIFY(cap.hasMatch());
         QCOMPARE(cap.captured(1).toInt(), PairOptions().addonMaxSeconds); // its own cap, not what is left of the start's limit
         QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("The ONNX CUDA add-on was not installed (not enough free space"); }));
-        QVERIFY(pod->addon()->reason().contains("`fugue runpod start` tries again")); // a pod's retry, not a host's "run the update again"
+        // The log says what it means for a pod (its retry, not a host's "run the update again"); the reason is the cause alone, said once
+        // wherever a run or the providers list puts it in a sentence of its own.
+        QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("`fugue runpod start` tries again"); }));
+        QCOMPARE(pod->addon()->reason(), QString("not enough free space: needs about 6 GB, /x has 1 GB"));
         int ready = -1, addonAt = -1;
         for (int i = 0; i < int(m_boot.scripts.size()); ++i) {
             if (m_boot.scripts.at(i).startsWith("touch ") && m_boot.scripts.at(i).contains("/.fugue-pod/ready"))
@@ -679,6 +684,8 @@ private slots:
     }
     // A start whose add-on install is left over from before (record "failed") and another Fugue that holds the pod's install lock: this one
     // says so, leaves the holder's record alone (here it already wrote "installed"), and keeps no Failed of its own that a retry would act on.
+    // It is Installing elsewhere until that lock is free, never Idle: Idle is Ready to a waiting run, which would go to a pod whose add-on is
+    // still being unpacked (the window's yes while `fugue runpod start` installs).
     void anInstallThatFindsAnotherFugueInstallingLeavesItsRecordAlone() {
         PairStep addon;
         addon.command = "ADDON x";
@@ -705,8 +712,8 @@ private slots:
             QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
             file.write(QJsonDocument(all).toJson());
         }
-        const PairHostLock other(QStringLiteral("runpod-addon-") + podId);
-        QVERIFY(other.locked());
+        auto other = std::make_unique<PairHostLock>(QStringLiteral("runpod-addon-") + podId);
+        QVERIFY(other->locked());
         m_install.planned.ok = true;
         m_install.planned.deferred = {addon};
         settled = 0;
@@ -718,9 +725,153 @@ private slots:
         QVERIFY2(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.startsWith("Another Fugue on this computer is installing"); }), qPrintable(progress.join("|")));
         QCOMPARE(m_boot.addonCommands.size(), 1);                              // nothing downloaded here
         QCOMPARE(loadRunPodState("RunPod", statePath()).addon, QString("installed")); // the holder's record stands
-        QCOMPARE(again->addon()->state(), HostAddon::State::Idle);             // not known here, and not Failed
-        QCOMPARE(again->addon()->gate(), std::optional<HostAddon::Gate>(HostAddon::Gate::Ready));
+        QVERIFY(again->addon()->elsewhere());                                    // not known here, and not Failed
+        QCOMPARE(again->addon()->gate(), std::nullopt);                          // a run waits
+        again->followRecord();
+        QVERIFY(again->addon()->elsewhere()); // the lock is still held
+        other.reset();
+        again->followRecord();
+        QCOMPARE(again->addon()->state(), HostAddon::State::Installed); // what the holder recorded
     }
+    // The window outlives its pod: another process stops it and starts a new one whose add-on failed. The add-on the window's runs wait on
+    // follows the record's pod: what it knew of the old pod (Installed) is forgotten, the new pod's failure is offered, and a yes has a retry.
+    void anotherProcesssNewPodReplacesTheAddonState() {
+        PairStep addon;
+        addon.command = "ADDON x";
+        addon.optional = true;
+        m_install.deferred = {addon};
+        RunPod::Options o = options();
+        o.addons = std::make_shared<HostAddons>();
+        auto pod = std::make_unique<RunPod>(instance(), nullptr, o);
+        int settled = 0;
+        QObject::connect(pod.get(), &RunPod::addonSettled, [&settled] { ++settled; });
+        QVERIFY(start(*pod).ok());
+        QTRY_COMPARE(settled, 1);
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Installed);
+        const QString first = loadRunPodState("RunPod", statePath()).podId;
+        QCOMPARE(pod->addon()->pod(), first);
+        pod->followRecord(); // the same pod: nothing changes
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Installed);
+        {   // another process: stop, then a start whose add-on failed (curl refused the download)
+            QFile file(statePath());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QJsonObject all = QJsonDocument::fromJson(file.readAll()).object();
+            file.close();
+            QJsonObject record = all.value("RunPod").toObject();
+            record.insert("pod_id", "secondpod42");
+            record.insert("addon", "failed");
+            record.insert("addon_note", "curl: (22) The requested URL returned error: 403");
+            all.insert("RunPod", record);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(QJsonDocument(all).toJson());
+        }
+        pod->followRecord();
+        const std::shared_ptr<HostAddon> now = pod->addon();
+        QCOMPARE(now->pod(), QString("secondpod42"));
+        QCOMPARE(now->gate(), std::optional<HostAddon::Gate>(HostAddon::Gate::Offer));
+        QCOMPARE(now->reason(), QString("curl: (22) The requested URL returned error: 403"));
+        QVERIFY(now->hasRetry()); // the window's yes installs it on the new pod
+        // A `fugue run` process that had read the old pod's state follows the record the same way.
+        HostAddons process;
+        process.get("RunPod")->follow(first);
+        process.get("RunPod")->markInstalled();
+        noteRecordedPodAddons(process, statePath());
+        QCOMPARE(process.find("RunPod")->gate(), std::optional<HostAddon::Gate>(HostAddon::Gate::Offer));
+    }
+
+    // A record of "failed" read while another Fugue holds the pod's install lock is not the verdict: the add-on is Installing elsewhere (a run
+    // waits, or the command line says so), and once the lock is free the record that install left is read.
+    void aRecordReadWhileAnotherFugueInstallsIsInstallingElsewhere() {
+        RunPodState recorded;
+        recorded.state = QStringLiteral("ready");
+        recorded.podId = QStringLiteral("thirdpod77");
+        recorded.transport = QStringLiteral("ssh");
+        recorded.addon = QStringLiteral("failed");
+        recorded.addonNote = QStringLiteral("curl: (22) The requested URL returned error: 403");
+        HostAddon addon;
+        {
+            const PairHostLock other(QStringLiteral("runpod-addon-thirdpod77"));
+            QVERIFY(other.locked());
+            noteRecordedAddon(addon, recorded); // the real lock check
+            QVERIFY(addon.elsewhere());
+            QCOMPARE(addon.gate(), std::nullopt);
+            QVERIFY(addon.statusText().contains("another Fugue"));
+            noteRecordedAddon(addon, recorded);
+            QVERIFY(addon.elsewhere()); // still going
+        }
+        recorded.addon = QStringLiteral("installed");
+        recorded.addonNote.clear();
+        noteRecordedAddon(addon, recorded);
+        QVERIFY(!addon.elsewhere());
+        QCOMPARE(addon.state(), HostAddon::State::Installed);
+    }
+
+    // The window's add-on failed (or the person declined it): that is this process's last word, not the pod's. Another Fugue's install that
+    // is going is followed (a run waits instead of failing), and so is the "installed" it records; an older failure does not replace this
+    // process's own reason.
+    void aFailedOrSkippedAddonFollowsAnotherFuguesInstall() {
+        RunPodState recorded;
+        recorded.state = QStringLiteral("ready");
+        recorded.podId = QStringLiteral("fourthpod9");
+        recorded.transport = QStringLiteral("ssh");
+        recorded.addon = QStringLiteral("failed");
+        recorded.addonNote = QStringLiteral("an older failure");
+        bool held = false;
+        const auto elsewhere = [&held](const QString &) { return held; };
+        for (const bool failed : {true, false}) {
+            HostAddon addon;
+            addon.follow(recorded.podId);
+            if (failed)
+                addon.install([](const std::function<void(const QString &)> &) { return QStringLiteral("curl: (28) timed out"); });
+            else
+                addon.skip(QStringLiteral("too little start time"), true);
+            held = false;
+            recorded.addon = QStringLiteral("failed");
+            noteRecordedAddon(addon, recorded, elsewhere);
+            QCOMPARE(addon.state(), failed ? HostAddon::State::Failed : HostAddon::State::Skipped);
+            QVERIFY(addon.reason() != QStringLiteral("an older failure"));
+            held = true; // `fugue runpod start` installs it now
+            noteRecordedAddon(addon, recorded, elsewhere);
+            QVERIFY(addon.elsewhere());
+            QCOMPARE(addon.gate(), std::nullopt);
+            held = false;
+            recorded.addon = QStringLiteral("installed"); // it wrote its verdict before letting go
+            noteRecordedAddon(addon, recorded, elsewhere);
+            QCOMPARE(addon.state(), HostAddon::State::Installed);
+        }
+        // The "installed" record alone, with no lock seen in between (the install was quick): followed too.
+        HostAddon declined;
+        declined.follow(recorded.podId);
+        declined.skip(QStringLiteral("too little start time"), true);
+        noteRecordedAddon(declined, recorded, [](const QString &) { return false; });
+        QCOMPARE(declined.state(), HostAddon::State::Installed);
+    }
+
+    // The look at another Fugue's install never takes the pod's install lock: a look and the installer's try at the same instant must not
+    // leave the installer without it (it installed nothing, silently). It judges the lock as QLockFile does: a live holder, this one included.
+    void theLookAtAnotherFuguesInstallNeverTakesTheLock() {
+        const QString pod = QStringLiteral("fifthpod11");
+        QVERIFY(!podAddonInstallingElsewhere(pod));
+        {
+            const PairHostLock installer(QStringLiteral("runpod-addon-") + pod);
+            QVERIFY(installer.locked());
+            QVERIFY(podAddonInstallingElsewhere(pod));
+        }
+        QVERIFY(!podAddonInstallingElsewhere(pod));
+        // While a look runs the lock stays free for the installer's one try.
+        std::atomic<bool> stop{false};
+        std::thread looker([&] {
+            while (!stop.load())
+                podAddonInstallingElsewhere(pod);
+        });
+        for (int i = 0; i < 200; ++i) {
+            const PairHostLock installer(QStringLiteral("runpod-addon-") + pod);
+            QVERIFY(installer.locked());
+        }
+        stop = true;
+        looker.join();
+    }
+
     // The window restarted with "failed" recorded: a yes to the offer (HostAddon::retry) runs this pod's look and install, as a fresh start's
     // offer does; a look that fails ends Failed with why, never Installing for ever.
     void aRetryOfARecordedFailedAddonInstallsIt() {
@@ -1272,6 +1423,8 @@ private slots:
         Result<std::shared_ptr<Provider>> made = createProvider(instance());
         QVERIFY(made.ok());
         QVERIFY(dynamic_cast<RunPodSshHelper *>(made.value().get()));
+        // Its pod's (cli::registerProviders makes another for another pod at the same address: its key and host key are that pod's).
+        QCOMPARE(dynamic_cast<RunPodSshHelper *>(made.value().get())->podId(), ready.podId);
         const std::optional<SshHost> host = runPodSshHost(instance(), statePath(), keysRoot());
         QVERIFY(host);
         QCOMPARE(host->identityFile, keysRoot() + "/pod123/id_ed25519");
