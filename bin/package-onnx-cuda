@@ -10,7 +10,7 @@
 #
 # Inside the one folder fugue-helper-onnx-cuda-<arch>-linux/:
 #   lib/        ONNX Runtime's GPU build (libonnxruntime.so.1, libonnxruntime_providers_cuda.so, libonnxruntime_providers_shared.so)
-#               and the CUDA 13 and cuDNN 9 libraries it loads (cudart, cublas, cublasLt, curand, cufft, nvrtc, nvJitLink, cudnn), all
+#               and the CUDA 13 and cuDNN 9 libraries it loads (cudart, cublas, cublasLt, curand, nvrtc, cudnn), all
 #               unmodified except that the CUDA provider's RUNPATH is set to $ORIGIN (it has none, and the loader finds its
 #               NVIDIA libraries only beside it). The GPU driver (libcuda.so.1, libnvidia-ml) always comes from the host.
 #   licenses/   ONNX Runtime's MIT licence and notices, each NVIDIA component's licence, a README naming the terms.
@@ -45,9 +45,7 @@ case $arch in
       "cuda_cudart 13.0.96 25b8071951baba827be1580b841d363464f6ee6c39f48d33a81646f90cc95ed1"
       "libcublas 13.1.0.3 88bc951efd906032a371153ca61975e0d9c4761e4012169169a6b3a47931606e"
       "libcurand 10.4.0.35 ee0dbf473998050bda876cb945634bec87d44b90b05a5550e9c2499ab7c1a5c3"
-      "libcufft 12.0.0.61 5cdef1238c270f8f148da18587fdba8b9478c596e40f5490bba2b15c94915dd9"
       "cuda_nvrtc 13.0.88 00038aac08e1dba6f1933237dbfb217ac6452ae24fab970edcac808f103ca64b"
-      "libnvjitlink 13.0.88 25f9763fd60122a4f728eec22ac4e64e46ea8679e140234f15eaec008e6c41a8"
     )
     cudnn_version=9.29.0.40
     cudnn_sha256=2d3bd3b2a0eea4ac499f6c42004d14c38bb485bb771f7df1c445baf0352cb9c6
@@ -62,9 +60,7 @@ case $arch in
       "cuda_cudart 13.0.96 e2c78564330a09d890f98a066a2082a32c78256ffcc6bccca1696bd2abbaf445"
       "libcublas 13.1.0.3 18832d4798b0a4fc75fa90d58c1780203713ca2e35751a2492262e58f2620c50"
       "libcurand 10.4.0.35 12a0afe1ee73e806924fc6c9bdd33a47a970d31967a634ec9ab2f0662a502ed2"
-      "libcufft 12.0.0.61 5361f3b22a50923204e07f7ff601150dc67aab6b0fff26c47bd3ac0a50c921a0"
       "cuda_nvrtc 13.0.88 decf9977ab114ff195c8cdfce6fbc94aea4a62efdae628092cbb9fd1c31cda1a"
-      "libnvjitlink 13.0.88 b7c25896af24ea88309301c8325449cd3d4907b3f1db4060f43a8ca8f4738cdc"
     )
     cudnn_version=9.29.0.40
     cudnn_sha256=1898267b3cd5e8349d2c6b078348c5eba8c99c1b954c14ac2abe2304bf038518
@@ -208,10 +204,14 @@ for pin in "${nvidia_pins[@]}"; do
   unpack_nvidia "$pkg" "$version" "$nvidia_cuda_base/$pkg/linux-$nvidia_arch/$pkg-linux-$nvidia_arch-$version-archive.tar.xz" "$sha"
 done
 unpack_nvidia cudnn "$cudnn_version" "$nvidia_cudnn_base/cudnn/linux-$nvidia_arch/cudnn-linux-$nvidia_arch-${cudnn_version}_cuda${cuda_major}-archive.tar.xz" "$cudnn_sha256"
+# Left out, as no op of the helper ever loaded them (LD_DEBUG=libs on removebg, segment, find, depth, removeobject and reconstruct, 2026-12-06):
+# cuFFT and nvJitLink (cuFFT's own; ORT's CUDA provider opens cuFFT only for its FFT operators, which none of the models has), and cuBLAS's
+# nvblas wrapper. nvrtc stays: cuBLASLt, cuDNN and the provider open it for kernels built at run time on a card the precompiled ones do not cover.
+rm -f "$lib"/libnvblas.so*
 
 # --- checks ----------------------------------------------------------------------------------------------
 find "$dir" \( -name 'libcuda.so*' -o -name 'libnvidia*' \) | grep -q . && die "a driver library is in the add-on: it must come from the host"
-for needed in libcudart.so.13 libcublas.so.13 libcublasLt.so.13 libcurand.so.10 libcufft.so.12 libnvrtc.so.13 libcudnn.so.9; do
+for needed in libcudart.so.13 libcublas.so.13 libcublasLt.so.13 libcurand.so.10 libnvrtc.so.13 libcudnn.so.9; do
   [[ -e $lib/$needed ]] || die "the add-on lacks $needed"
 done
 check_links "$lib"
@@ -225,7 +225,7 @@ cat >"$lic/README" <<EOF
 lib/ holds ONNX Runtime $ort_version's GPU build (MIT: onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt), unmodified except
 that the RUNPATH of libonnxruntime_providers_cuda.so is set to \$ORIGIN, and the NVIDIA libraries it loads, unmodified, as the
 Attachment A of the NVIDIA CUDA Toolkit EULA and the cuDNN licence (Attachment A of the NVIDIA cuDNN Software License Agreement) let
-applications distribute them: cuda_cudart, libcublas (with cublasLt), libcurand, libcufft, cuda_nvrtc, libnvjitlink (CUDA $cuda_major,
+applications distribute them: cuda_cudart, libcublas (with cublasLt), libcurand, cuda_nvrtc (CUDA $cuda_major,
 each licence is <component>-LICENSE.txt) and cudnn $cudnn_version for CUDA $cuda_major (cudnn-LICENSE.txt).
 The GPU driver (libcuda.so.1, libnvidia-ml) is never included: it comes from the host.
 EOF
