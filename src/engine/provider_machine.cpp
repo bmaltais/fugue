@@ -12,16 +12,34 @@ namespace fugue {
 
 namespace {
 
-Machine named(const QString &name) {
-    return Machine{QStringLiteral("host:") + name.toLower(), name, MachineKind::Network};
+Machine named(const QString &name, const QString &title) {
+    return Machine{QStringLiteral("host:") + name.toLower(), title, MachineKind::Network};
+}
+Machine named(const QString &name) { return named(name, name); }
+
+Machine thisComputer() {
+    return Machine{QStringLiteral("this"), QCoreApplication::translate("fugue::ProviderMachine", "This computer"), MachineKind::ThisComputer};
 }
 
 QString managedHost(const ProviderInstance &instance) {
     return instance.settings.value(QStringLiteral("managed")).toObject().value(QStringLiteral("host")).toString().trimmed();
 }
 
+// The host of "user@host", "host:2222", "[::1]:22", "192.168.1.5:22" or a bare IPv6 address: no user, no port.
+QString hostPart(QString text) {
+    text = text.mid(text.indexOf(QLatin1Char('@')) + 1);
+    if (text.startsWith(QLatin1Char('['))) {
+        const qsizetype close = text.indexOf(QLatin1Char(']'));
+        return close < 0 ? text.mid(1) : text.mid(1, close - 1);
+    }
+    if (text.count(QLatin1Char(':')) == 1)
+        text = text.section(QLatin1Char(':'), 0, 0);
+    return text;
+}
+
 // "gx10-f5f4.taild10b64.ts.net" is gx10-f5f4; an address stays whole.
-QString shortName(const QString &host) {
+QString shortName(const QString &destination) {
+    const QString host = hostPart(destination);
     QHostAddress address;
     return address.setAddress(host) ? host : host.section(QLatin1Char('.'), 0, 0);
 }
@@ -31,23 +49,27 @@ QString shortName(const QString &host) {
 Machine machineOf(const ProviderInstance &instance) {
     const QString chosen = instance.settings.value(QStringLiteral("machine")).toString().trimmed();
     if (!chosen.isEmpty()) {
-        if (chosen.compare(QLatin1String("This computer"), Qt::CaseInsensitive) == 0)
-            return Machine{QStringLiteral("this"), QCoreApplication::translate("fugue::ProviderMachine", "This computer"), MachineKind::ThisComputer};
+        // Matched by the untranslated name and by the translated one, so a file written in one language reads in another.
+        if (chosen.compare(QLatin1String("This computer"), Qt::CaseInsensitive) == 0 || chosen.compare(thisComputer().title, Qt::CaseInsensitive) == 0)
+            return thisComputer();
         return named(chosen);
     }
     if (instance.type == QLatin1String("runpod"))
         return Machine{QStringLiteral("runpod"), QStringLiteral("RunPod"), MachineKind::RunPod};
     if (instance.type == QLatin1String("ssh")) {
-        QString destination = sshDestinationOf(instance.address);
-        destination = destination.mid(destination.indexOf(QLatin1Char('@')) + 1); // user@host: the host
-        return named(destination.isEmpty() ? QCoreApplication::translate("fugue::ProviderMachine", "Not set up yet") : shortName(destination));
+        // Through a jump host the person's network is the jump's: placementOf says off this machine, so this goes with the cloud services.
+        if (sshGoesThroughAProxy(instance))
+            return Machine{QStringLiteral("cloud"), QCoreApplication::translate("fugue::ProviderMachine", "Cloud services"), MachineKind::Cloud};
+        const QString destination = sshDestinationOf(instance.address);
+        // No destination yet: its own machine, by an id that is not the translated title.
+        return destination.isEmpty() ? named(QString(), QCoreApplication::translate("fugue::ProviderMachine", "Not set up yet")) : named(shortName(destination));
     }
     const QString paired = managedHost(instance);
     if (!paired.isEmpty())
         return named(shortName(paired));
     switch (placementOf(instance)) {
     case Placement::ThisMachine:
-        return Machine{QStringLiteral("this"), QCoreApplication::translate("fugue::ProviderMachine", "This computer"), MachineKind::ThisComputer};
+        return thisComputer();
     case Placement::OwnHost: {
         const QString host = hostOf(instance);
         return named(host.isEmpty() ? instance.name : shortName(host));
