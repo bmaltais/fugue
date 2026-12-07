@@ -45,7 +45,6 @@ Item {
     property string runOnSummary: ""   // "RunPod · 1 differs": the default and how many nodes are not on it
     property string runOnKind: ""      // the default's kind: "local", "host", "cloud", or "" for Automatic
     // This computer's "Run AI nodes on" (#941), as RunOnSummary takes it.
-    property bool runOnFollowing: false
     property bool runOnCanSetDefault: false
     property bool runOnIsDefault: false
     property string runOnMissingDefault: ""
@@ -224,13 +223,11 @@ Item {
                     visible: bar.runOnEntries.length > 0
                     look: bar.look
                     entries: bar.runOnEntries
-                    valueText: bar.runOnText
                     targetState: bar.runOnState
                     summaryText: bar.runOnSummary !== "" ? bar.runOnSummary : bar.runOnText
                     kind: bar.runOnKind
                     differing: bar.runOnNodes
                     billed: bar.runOnBilled
-                    following: bar.runOnFollowing
                     canSetDefault: bar.runOnCanSetDefault
                     isDefault: bar.runOnIsDefault
                     missingDefault: bar.runOnMissingDefault

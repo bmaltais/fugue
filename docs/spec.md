@@ -2283,7 +2283,7 @@ after it answered); a RunPod entry with no pod says **Stopped**.
   (placement, the nodes a target cannot run, the refusal when it is down with no fallback, consent, budget, download on
   run, lanes, Get ready, `canvas act` and `canvas places`) it does for the setting too. `--on auto` is Automatic itself,
   whatever the setting says. In the window a workflow's **Automatic** means "follow this computer", and reads
-  "gx10 (your default)"; the run bar's popover has **Always use on this computer**, which sets the setting from the
+  "gx10 (your default)"; the run bar's Run on menu has **Always use on this computer**, which sets the setting from the
   workflow's own choice and puts the workflow back on Automatic (one undo step, which leaves the setting; node pins
   stay). A run reads the setting when Run is pressed and keeps that answer through its consent, budget and download
   questions (`RunRequest::computer`). The setting is never written into a workflow or an export.
@@ -5360,7 +5360,7 @@ they add no queue of their own.
   or the prompt billed besides) and "price unknown" when no node could be priced, worded as the Queue's History row words a recorded cost. **Nothing
   when no paid service runs** (a free run, this computer's own models), and nothing when every paid node is cached (the time says "Cached"). The
   tooltip says how many of the paid nodes were priced and each reason it is "about" or "at least". It stays what it was while a run goes (the
-  time counts down; the cost does not). The Run on summary's popover ends with **What each paid service would charge**: a line a service the
+  time counts down; the cost does not). The Run on summary's menu ends with **What each paid service would charge**: a line a service the
   nodes go to, its name and its own figure in the same words (`CanvasRuns::runCostView`), above RunPod's "bills while its pod is up" line, which is
   by the hour and stays. The Get ready sheet has a **Cost of the run** row (`getReadyCost`, the same figure and tooltip as an expandable row) in
   review, none for a free run. All read-outs; the keyboard reaches the readout and the row with Tab, and Enter opens the row's reasons.

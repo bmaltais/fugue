@@ -1,5 +1,5 @@
-// Run on (#405) in the real window (Main.qml, offscreen): the run bar's summary of where the workflow runs and its popover (the default, the
-// nodes not on it), a node's header mark and its menu of the targets that can run it, the Run on… command for a selection, and the pictures
+// Run on (#405) in the real window (Main.qml, offscreen): the run bar's summary of where the workflow runs and its one menu (the places, then
+// the nodes not on the default), a node's header mark and its menu of the targets that can run it, the Run on… command for a selection, and the pictures
 // of each (FUGUE_SHOT_DIR, dark and light).
 //
 // The model's logic (what is offered, the pins, the undo step) is test_run_on_model's and test_run_placement's; this proves the QML is wired
@@ -230,6 +230,23 @@ struct Rig {
         return nullptr;
     }
     QString pinOf(const QString &node) const { return app.model.document().graph.nodes.value(node).provider; }
+    // The run bar summary's one menu, its rows, and where a row is.
+    QObject *summaryMenu() const { return find("runOnSummaryMenu"); }
+    bool summaryOpen() const { return summaryMenu() && summaryMenu()->property("opened").toBool(); }
+    QVariantList summaryEntries() const { return summaryMenu()->property("entries").toList(); }
+    QStringList summaryTexts() const {
+        QStringList texts;
+        for (const QVariant &entry : summaryEntries())
+            texts << (entry.toMap().value("separator").toBool() ? QStringLiteral("---") : entry.toMap().value("text").toString());
+        return texts;
+    }
+    int summaryRow(const QString &text) const { return summaryTexts().indexOf(text); }
+    void openSummary() const {
+        QQuickItem *summary = nullptr;
+        QTRY_VERIFY((summary = itemNamed("runToolbarRunOn")));
+        QMetaObject::invokeMethod(summary, "show");
+        QTRY_VERIFY(summaryOpen());
+    }
 };
 
 } // namespace
@@ -238,27 +255,26 @@ class TestRunOnWindow : public QObject {
     Q_OBJECT
 
 private slots:
-    void theRunBarSummaryOpensThePopoverWhoseChoiceSetsTheWorkflowDefaultInOneUndoStep() {
+    // One press on the chip shows the places (no second dropdown inside it), and one more picks: the menu closes and the default is set in one
+    // undo step (docs/ui-ergonomics.md 2026-12-07 "Run on is one menu").
+    void theRunBarSummaryOpensThePlacesAndAPickSetsTheWorkflowDefaultInOneUndoStep() {
         Rig r;
         QVERIFY(r.app.open());
         QTRY_VERIFY(!r.runOn->asking());
         QQuickItem *summary = nullptr;
         QTRY_VERIFY((summary = r.itemNamed("runToolbarRunOn")));
         QCOMPARE(summary->property("summaryText").toString(), QStringLiteral("Automatic · 4 differ")); // this graph pins every node
-        QMetaObject::invokeMethod(summary, "show");
-        QObject *popover = nullptr;
-        QTRY_VERIFY((popover = r.find("runOnPopover")) && popover->property("opened").toBool());
-        QQuickItem *choice = nullptr;
-        QTRY_VERIFY((choice = r.itemNamed("runOnChoice")));
-        QCOMPARE(choice->property("text").toString(), QStringLiteral("Automatic")); // the row beside it says "Default for AI nodes"
-        QMetaObject::invokeMethod(choice, "tapped");
-        QObject *menu = nullptr;
-        QTRY_VERIFY((menu = r.find("runOnMenu")) && menu->property("opened").toBool());
+        QQuickItem *chip = r.itemNamed("runOnSummaryChip");
+        QVERIFY(chip);
+        QMetaObject::invokeMethod(chip, "tapped");
+        QTRY_VERIFY(r.summaryOpen());
+        QVERIFY(!r.itemNamed("runOnChoice") || !r.itemNamed("runOnChoice")->isVisible()); // no dropdown inside the menu
         QStringList values;
-        for (const QVariant &entry : menu->property("entries").toList())
+        for (const QVariant &entry : r.summaryEntries().mid(0, 6))
             values << entry.toMap().value("value").toString();
         QCOMPARE(values, (QStringList{"auto", "local", "gx10", "RunPod", "", "start:RunPod"}));
-        QMetaObject::invokeMethod(menu, "choose", Q_ARG(QVariant, 2));
+        QMetaObject::invokeMethod(r.summaryMenu(), "choose", Q_ARG(QVariant, 2));
+        QTRY_VERIFY(!r.summaryOpen());
         QTRY_COMPARE(r.app.model.document().graph.runOn, QStringLiteral("gx10"));
         // The text node and the pinned ones count: the chip says how many nodes are not on the default.
         QTRY_VERIFY(summary->property("summaryText").toString().startsWith("gx10 · "));
@@ -267,7 +283,66 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
-    void thePopoverListsTheNodesThatDifferAndARowFramesThatNode() {
+    // The common case is the places alone: no section, no hairline after them, until there is something to say.
+    void aSectionShowsOnlyWhenItApplies() {
+        Rig r("", plainLocal);
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(!r.runOn->asking());
+        r.openSummary();
+        QCOMPARE(r.summaryEntries().size(), r.runOn->workflowEntries().size()); // the places, and nothing after them
+        QQuickItem *summary = r.itemNamed("runToolbarRunOn");
+        summary->setProperty("canSetDefault", true);
+        summary->setProperty("missingDefault", QStringLiteral("gone"));
+        summary->setProperty("differing", QVariantList{QVariantMap{{"node", "dec"}, {"title", "VAE Decode"}, {"text", "RunPod"}, {"kind", "cloud"}}});
+        summary->setProperty("services", QVariantList{QVariantMap{{"name", "fal.ai"}, {"text", "about $0.04"}}});
+        summary->setProperty("billed", true);
+        const QStringList places = r.summaryTexts().mid(0, r.runOn->workflowEntries().size());
+        QTRY_COMPARE(r.summaryTexts().mid(places.size()),
+                     (QStringList{"---", "Always use on this computer", "Your default place, \u201cgone\u201d, is not set up here: Automatic is used.",
+                                  "---", "Not on the default", "VAE Decode",
+                                  "---", "What each paid service would charge", "fal.ai", "RunPod bills while its pod is up."}));
+        const QVariantMap cost = r.summaryEntries().at(r.summaryRow("fal.ai")).toMap();
+        QCOMPARE(cost.value("detail").toString(), QStringLiteral("about $0.04"));
+        QCOMPARE(cost.value("enabled").toBool(), false); // a line to read, not a row to pick
+        if (const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR"); !out.isEmpty()) { // the menu with every section, for the record
+            QDir().mkpath(out);
+            QTest::mouseMove(r.app.window, QPoint(r.app.window->width() - 20, r.app.window->height() - 20));
+            QTest::qWait(300);
+            QVERIFY(test_support::grab(r.app.window).save(out + "/run-on-menu-every-section.png"));
+        }
+    }
+
+    // Keys: the chip opens the menu with Space, Down walks the places first, then the action rows; Escape closes and the chip has the keys again.
+    void theKeysWalkThePlacesThenTheActionsAndEscapeGoesBackToTheChip() {
+        Rig r("", plainLocal);
+        QVERIFY(r.app.open());
+        QTRY_VERIFY(!r.runOn->asking());
+        r.runOn->setWorkflow("gx10");
+        r.itemNamed("runToolbarRunOn")->setProperty("canSetDefault", true); // "Always use on this computer" applies
+        QQuickItem *chip = nullptr;
+        QTRY_VERIFY((chip = r.itemNamed("runOnSummaryChip")));
+        chip->forceActiveFocus();
+        QTest::keyClick(r.app.window, Qt::Key_Space);
+        QTRY_VERIFY(r.summaryOpen());
+        QQuickItem *list = nullptr;
+        QTRY_VERIFY((list = r.summaryMenu()->findChild<QQuickItem *>("widgetMenuList")) && list->hasActiveFocus());
+        const QVariantList entries = r.summaryEntries();
+        QStringList walked;
+        int last = -1;
+        for (int i = 0; i < entries.size() && list->property("currentIndex").toInt() != last; ++i) {
+            last = list->property("currentIndex").toInt();
+            walked << entries.at(last).toMap().value("text").toString();
+            QTest::keyClick(r.app.window, Qt::Key_Down);
+        }
+        QVERIFY2(walked.first().startsWith("gx10"), qPrintable(walked.join(" | "))); // the chosen place first
+        QCOMPARE(walked.last(), QStringLiteral("Always use on this computer")); // the action after every place
+        QTest::keyClick(r.app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!r.summaryOpen());
+        QTRY_VERIFY(chip->hasActiveFocus());
+        QCOMPARE(r.app.model.document().graph.runOn, QStringLiteral("gx10")); // Escape picks nothing
+    }
+
+    void theMenuListsTheNodesThatDifferAndARowFramesThatNode() {
         Rig r("", defaultOnPod);
         QVERIFY(r.app.open());
         QTRY_VERIFY(!r.runOn->asking());
@@ -275,25 +350,27 @@ private slots:
         QTRY_VERIFY((summary = r.itemNamed("runToolbarRunOn")));
         QCOMPARE(summary->property("summaryText").toString(), QStringLiteral("RunPod · 1 differs"));
         QCOMPARE(summary->property("kind").toString(), QStringLiteral("cloud"));
-        QMetaObject::invokeMethod(summary, "show");
-        QTRY_VERIFY(r.find("runOnPopover") && r.find("runOnPopover")->property("opened").toBool());
-        QList<QQuickItem *> rows;
-        QTRY_VERIFY(!(rows = r.itemsNamed("runOnDifferingRow")).isEmpty());
+        r.openSummary();
+        QList<int> rows;
+        const QVariantList entries = r.summaryEntries();
+        for (int i = 0; i < entries.size(); ++i)
+            if (entries.at(i).toMap().value("value").toMap().contains("node"))
+                rows << i;
         QCOMPARE(rows.size(), 1);
-        QCOMPARE(rows.first()->property("modelData").toMap().value("node").toString(), QStringLiteral("dec"));
-        QVERIFY(summary->property("billed").toBool()); // RunPod bills while its pod is up
-        QMetaObject::invokeMethod(rows.first(), "choose");
+        QCOMPARE(entries.at(rows.first()).toMap().value("value").toMap().value("node").toString(), QStringLiteral("dec"));
+        QVERIFY(r.summaryTexts().contains("RunPod bills while its pod is up."));
+        QMetaObject::invokeMethod(r.summaryMenu(), "choose", Q_ARG(QVariant, rows.first()));
         QCOMPARE(r.app.model.selectedIds(), QStringList{"dec"});
-        QTRY_VERIFY(!r.find("runOnPopover")->property("opened").toBool());
+        QTRY_VERIFY(!r.summaryOpen());
     }
 
-    // A "Not on the default" row reads node, then an arrow to where it runs: right to left the row mirrors and the arrow points left, towards it.
-    void theDifferingRowsArrowPointsFromTheNodeToWhereItRuns_data() {
+    // A "Not on the default" row reads the node, then where it runs at the end edge: right to left the row mirrors.
+    void aDifferingRowSaysWhereItRunsAtTheEndEdge_data() {
         QTest::addColumn<bool>("mirrored");
         QTest::newRow("left to right") << false;
         QTest::newRow("right to left") << true;
     }
-    void theDifferingRowsArrowPointsFromTheNodeToWhereItRuns() {
+    void aDifferingRowSaysWhereItRunsAtTheEndEdge() {
         QFETCH(bool, mirrored);
         Rig r("", defaultOnPod);
         QVERIFY(r.app.open());
@@ -301,28 +378,23 @@ private slots:
         if (mirrored)
             QGuiApplication::setLayoutDirection(Qt::RightToLeft); // after open: the window's translator sets it from the language
         QTRY_VERIFY(!r.runOn->asking());
-        QQuickItem *summary = nullptr;
-        QTRY_VERIFY((summary = r.itemNamed("runToolbarRunOn")));
-        QMetaObject::invokeMethod(summary, "show");
-        QList<QQuickItem *> rows;
-        QTRY_VERIFY(!(rows = r.itemsNamed("runOnDifferingRow")).isEmpty());
-        QQuickItem *arrow = nullptr, *title = nullptr, *where = nullptr;
-        const QVariantMap row = rows.first()->property("modelData").toMap(); // title: the node's, text: where it runs
-        for (QQuickItem *child : rows.first()->findChildren<QQuickItem *>()) {
-            const QString name = child->property("name").toString();
-            if (name.startsWith("chevron-"))
-                arrow = child;
-            else if (child->property("text").toString() == row.value("text").toString())
-                where = child;
-            else if (child->property("text").toString() == row.value("title").toString())
-                title = child;
-        }
-        QVERIFY(arrow && title && where);
-        QCOMPARE(arrow->property("name").toString(), QString(mirrored ? "chevron-left" : "chevron-right"));
+        r.openSummary();
+        const QVariantMap row = r.runOn->differing().first().toMap(); // title: the node's, text: where it runs
+        QQuickItem *title = nullptr, *where = nullptr;
+        QTRY_VERIFY([&] {
+            for (QQuickItem *text : r.itemsNamed("widgetMenuText")) {
+                if (text->property("text").toString() != row.value("title").toString())
+                    continue;
+                title = text;
+                for (QQuickItem *sibling : text->parentItem()->childItems())
+                    if (sibling->objectName() == "widgetMenuDetail")
+                        where = sibling;
+            }
+            return title && where;
+        }());
+        QCOMPARE(where->property("text").toString(), row.value("text").toString());
         const auto centre = [](QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, 0)).x(); };
-        // The node, the arrow, where it runs: from the start edge, and the arrow points the way the row reads.
-        QTRY_VERIFY(mirrored ? centre(title) > centre(arrow) && centre(arrow) > centre(where) // the popover lays out as it opens
-                             : centre(title) < centre(arrow) && centre(arrow) < centre(where));
+        QTRY_VERIFY(mirrored ? centre(title) > centre(where) : centre(title) < centre(where)); // the menu lays out as it opens
     }
 
     void theMarkShowsOnEveryNodeAProviderServesAndPillsOnlyTheOnesThatDiffer() {
@@ -424,7 +496,7 @@ private slots:
         QVERIFY(!r.app.commands.isEnabled("node.run-on"));
     }
 
-    // "Always use on this computer" (#941): the popover makes the workflow's choice this computer's setting; a workflow left on Automatic then
+    // "Always use on this computer" (#941): the menu makes the workflow's choice this computer's setting; a workflow left on Automatic then
     // runs there, says so, and is not written. A setting that names nothing is Automatic, and said.
     void alwaysUseSetsThisComputersDefaultWhichAWorkflowOnAutomaticFollows() {
         const QByteArray config = qgetenv("XDG_CONFIG_HOME");
@@ -436,13 +508,13 @@ private slots:
         QTRY_VERIFY(!r.runOn->asking());
         QQuickItem *summary = nullptr;
         QTRY_VERIFY((summary = r.itemNamed("runToolbarRunOn")));
-        QMetaObject::invokeMethod(summary, "show");
-        QTRY_VERIFY(r.find("runOnPopover") && r.find("runOnPopover")->property("opened").toBool());
+        r.openSummary();
         QVERIFY(!r.runOn->canSetDefault()); // on Automatic there is nothing to set
+        QCOMPARE(r.summaryRow("Always use on this computer"), -1);
         r.runOn->setWorkflow("gx10");
-        QQuickItem *always = nullptr;
-        QTRY_VERIFY((always = r.itemNamed("runOnAlways")) && always->isVisible());
-        QMetaObject::invokeMethod(always, "tapped");
+        QTRY_VERIFY(r.summaryRow("Always use on this computer") >= 0);
+        QMetaObject::invokeMethod(r.summaryMenu(), "choose", Q_ARG(QVariant, r.summaryRow("Always use on this computer")));
+        QTRY_VERIFY(!r.summaryOpen());
         QTRY_COMPARE(r.runOn->computerDefault(), QStringLiteral("gx10"));
         QVERIFY(!r.runOn->canSetDefault());
         // The workflow went back to Automatic with it, as one step Undo takes back (the setting stays).
@@ -450,7 +522,7 @@ private slots:
         r.app.model.undo();
         QCOMPARE(r.app.model.document().graph.runOn, QStringLiteral("gx10"));
         QCOMPARE(r.runOn->computerDefault(), QStringLiteral("gx10"));
-        QTRY_COMPARE(r.itemNamed("runOnDefaultNote")->property("text").toString(), QStringLiteral("This is this computer's default."));
+        QTRY_VERIFY(r.summaryTexts().contains("This is this computer's default."));
 
         r.runOn->setWorkflow("auto");
         QVERIFY(r.runOn->following());
@@ -463,11 +535,11 @@ private slots:
         QCOMPARE(r.app.settings.set("run_on", "gone"), QString());
         QCOMPARE(r.runOn->missingDefault(), QStringLiteral("gone"));
         QCOMPARE(r.runOn->workflowText(), QStringLiteral("Automatic"));
-        QTRY_VERIFY(r.itemNamed("runOnDefaultNote")->property("text").toString().contains("gone"));
+        QTRY_VERIFY(r.summaryRow("Your default place, \u201cgone\u201d, is not set up here: Automatic is used.") >= 0);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
-    // FUGUE_SHOT_DIR=<dir>: the popover with "Always use on this computer", and the run bar and popover of a workflow that follows the default.
+    // FUGUE_SHOT_DIR=<dir>: the menu with "Always use on this computer", and the run bar and menu of a workflow that follows the default.
     void defaultPictures_data() { pictures_data(); }
     void defaultPictures() {
         const QString out = qEnvironmentVariable("FUGUE_SHOT_DIR");
@@ -491,7 +563,7 @@ private slots:
         const auto popover = [&](bool open) {
             QMetaObject::invokeMethod(r.itemNamed("runToolbarRunOn"), open ? "show" : "aboutToOpen");
             if (!open)
-                QMetaObject::invokeMethod(r.find("runOnPopover"), "close");
+                QMetaObject::invokeMethod(r.summaryMenu(), "close");
             QTest::qWait(300);
         };
         r.runOn->setWorkflow("gx10");
@@ -514,7 +586,7 @@ private slots:
         shot("e-popover-missing");
     }
 
-    // FUGUE_SHOT_DIR=<dir>: (a) the run bar and three nodes of a workflow that defaults to RunPod with one node on this computer, (b) the popover
+    // FUGUE_SHOT_DIR=<dir>: (a) the run bar and three nodes of a workflow that defaults to RunPod with one node on this computer, (b) the menu
     // open, (c) the mark's menu open, and Get ready with "Get it on RunPod".
     void pictures_data() {
         QTest::addColumn<QString>("theme");
@@ -542,10 +614,10 @@ private slots:
         QQuickItem *summary = r.itemNamed("runToolbarRunOn");
         QVERIFY(summary);
         QMetaObject::invokeMethod(summary, "show");
-        QTRY_VERIFY(r.find("runOnPopover") && r.find("runOnPopover")->property("opened").toBool());
+        QTRY_VERIFY(r.summaryOpen());
         QTest::qWait(250);
         shot("b-popover");
-        QMetaObject::invokeMethod(r.find("runOnPopover"), "close");
+        QMetaObject::invokeMethod(r.summaryMenu(), "close");
         QTest::qWait(100);
         QQuickItem *mark = r.badgeOf("dec");
         QVERIFY(mark);
