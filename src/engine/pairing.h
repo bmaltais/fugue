@@ -295,7 +295,10 @@ public:
     ~PairHostLock();
     // Whether a live process (this one included) holds `host`'s lock, judged as QLockFile judges a lock stale (its owner's pid is gone, or is
     // another program now), without taking it: a look that took it, however briefly, could make the holder-to-be's one try fail.
-    static bool heldByAnyone(const QString &host);
+    static bool heldByAnyone(const QString &host, qint64 maxAgeMs = 0) { return holder(host, maxAgeMs) != 0; }
+    // Who holds `host`'s lock, judged as heldByAnyone: its pid, -1 for another computer, 0 for nobody. `maxAgeMs` > 0: a lock taken longer ago
+    // than that is nobody's, whatever its holder (a live but stuck one: a stopped CLI, a hung ssh), for a caller that knows its holders' cap.
+    static qint64 holder(const QString &host, qint64 maxAgeMs = 0);
     bool locked() const { return m_locked; }
     // `host_busy`, for a lock that could not be taken.
     Error busy() const;

@@ -187,10 +187,12 @@ struct RunPodState {
     QString sshUser;         // ssh.direct.username
     QString layout;          // "volume" (the helper, models and cache are on the network volume) or "disk"
     QString helperBuild;     // the helper's version once installed
+    QString helperEngine;    // its engine build, "<fork>/<ggml>" (Description's pins): what tells two builds apart (dev builds share a version)
     QString watch;           // the pod's watchdog: "ok", "nokey" (it cannot end the pod), "moved" (the pod's address changed: the container may have restarted without it) or ""
     // The ONNX CUDA add-on on the pod as the last install or check left it (#997), so a process that did not do it knows: "installed", "failed"
     // (a retry could install it), "unusable" (no retry can: driver too old, none in the release) or "" (not known: going on, or never looked).
-    // Cleared when the pod ends, when its helper becomes another build, and when RunPod moves it (a restarted container: refresh()).
+    // Cleared when the pod ends and when its helper is installed again or found to be of another engine build (a pod without a volume
+    // gets its helper again after a container restart, which clears it; on a volume the add-on stays with the helper).
     QString addon;
     QString addonNote;       // "failed" and "unusable": why
     // Who is starting the pod (state "starting" only): the process and the last time it said it still is. A pod whose starter is gone is ended by the next reap.
@@ -204,8 +206,10 @@ struct RunPodState {
 };
 
 QString runPodStatePath();
-// Whether another process installs the add-on on pod `podId` now: a live process holds the pod's install lock (runpod-addon-<pod>). The look
-// never takes the lock (PairHostLock::heldByAnyone). Not to be asked while this process's own install goes (the lock is its own then).
+// Whether another process installs the add-on on pod `podId` now: a live process holds the pod's install lock (runpod-addon-<pod>), or
+// another live process updates its helper (runpod-<pod>), which installs the add-on after it. A lock older than its holder's cap is a stuck
+// holder's and counts for nothing. The look never takes a lock (PairHostLock::heldByAnyone). Not to be asked while this process's own
+// install goes (the add-on lock is its own then).
 bool podAddonInstallingElsewhere(const QString &podId);
 // The add-on a ready pod's state records, put on `addon` (Installed, or Skipped with its reason, a retry allowed for "failed"). Idle takes
 // all of it; Failed and Skipped (this process's last word, no install of its own going) take "installed" and another process's install
@@ -264,6 +268,7 @@ public:
         int heartbeatMs = 15000;           // a start in progress writes its heartbeat this often
         int ownerGoneMs = 180000;          // a starting pod whose starter has no heartbeat for this long and is no longer a process is ended by reap()
         int quitEndMs = 5000;              // ~RunPod waits at most this long for RunPod to end a pod that is still starting
+        int addonLockWaitMs = 1000;        // the add-on install's try for the pod's install lock (an older Fugue's look took it for an instant)
         QString statePath = runPodStatePath();
         QString secretsPath = RunPodSecrets::defaultPath();
         QString keysRoot = runPodKeysRoot();
@@ -315,7 +320,8 @@ public:
     // Looks at a pod a restart found: still there, or gone. A pod that is gone is forgotten.
     void refresh(Done done);
     // Ends the pod when it has been idle too long or its budget is spent. `done` gets the reason, empty when it is left running. An add-on
-    // install or helper update going on the pod, in this process or another live one on this computer (its PairHostLock), is not idle.
+    // install or helper update going on the pod, in this process or another live one on this computer (its PairHostLock), is not idle,
+    // unless its lock is older than the holder's cap (a stuck holder).
     void reap(std::function<void(const QString &reason)> done);
     // reap() every tickMs.
     void startReaping();
@@ -328,7 +334,8 @@ public:
     // add-on is installed in the background when it is missing or outdated, as after a start (addonSettled() when it is over). `done` gets
     // status() once that is decided; a pod that is not ready, a look that fails, or a pod whose helper is another build than this Fugue's (the
     // add-on is this release's) is an error. A pod an older Fugue started without ssh cannot take it: a line says so, and the answer is the status.
-    // The install holds the pod's add-on lock and its helper lock (runpod-<pod>, runPodInstall's), so it never runs under a helper update.
+    // The install holds the pod's add-on lock and its helper lock (runpod-<pod>, runPodInstall's), so it never runs under a helper update:
+    // it gives way to one (this process's installs the add-on after it; another's is waited for as another's install is).
     void installAddon(Done done);
 
     // What runpod.json says of the add-on now, put on addon() (noteRecordedAddon): another process may have replaced the pod, or installed or
@@ -418,6 +425,7 @@ private:
     std::shared_ptr<HostAddon> m_addon = std::make_shared<HostAddon>();
     QSet<QString> m_helperChecked; // pod ids whose helper was looked at in this process
     bool m_updating = false;
+    std::function<bool()> m_updateBusy; // updateHelper's last `busy`, to ask again when an add-on install is over
     std::shared_ptr<std::atomic<bool>> m_runsBusyNow = std::make_shared<std::atomic<bool>>(true); // the last answer of updateHelper's `busy`
     bool m_closing = false;    // ~RunPod is ending a pod that is still starting: nothing else begins
     QTimer m_beat;             // the heartbeat of a start in progress
