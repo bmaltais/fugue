@@ -158,6 +158,27 @@ portable tarballs' CPU library runs Remove Background Mask on an ssh host or a p
 - **aarch64 GPU.** pip's `onnxruntime-gpu` 1.32 has an aarch64 wheel (CUDA 13); a DGX Spark with cuDNN 9 could use its library through
   `FUGUE_ONNXRUNTIME` (not tried).
 
+## The ONNX CUDA add-on: where the helper finds it, and what it does without it
+
+The add-on (`fugue-helper-onnx-cuda-<arch>-linux.tar.zst`, built by `bin/package-onnx-cuda`) is a folder with `lib/` (ONNX Runtime's GPU
+build, its CUDA provider, the NVIDIA libraries and cuDNN 9), `licenses/` and `manifest.json`. The helper finds it, once, here
+(`helper/src/onnx_addon.h`):
+
+1. `FUGUE_ONNXRUNTIME` at the add-on's `lib/libonnxruntime.so.1` (the folder must hold `libonnxruntime_providers_cuda.so`; a CPU library there is no add-on), else
+2. `onnx-cuda/lib/libonnxruntime.so.1` beside the helper binary (`<helper-dir>/onnx-cuda/`; unpack the tarball there).
+
+Without an add-on the order is what it was (`FUGUE_ONNXRUNTIME`, beside the binary, its `lib/`, the system's) and cuDNN comes from the system
+(Arch's `onnxruntime-cuda`). With one, before the provider loads, the helper checks that the driver speaks the add-on's CUDA
+(`manifest.json` `cuda_major` against `cuDriverGetVersion` of `libcuda.so.1`: CUDA 13 needs driver 580 or newer), then opens the add-on's
+cudart, cuBLAS (cuBLASLt first), cuRAND and cuDNN **by full path**, so a CUDA or cuDNN of the system never takes their place; the provider's
+`RUNPATH` (`$ORIGIN`) finds the rest in the same folder.
+
+A CUDA that cannot start (a library missing from `lib/`, the driver too old) is one plain sentence, not a Conv node's error: `device cuda`
+fails with `input_invalid` ("cuDNN is missing for ONNX Runtime's CUDA provider; install the ONNX CUDA add-on, or use the processor", "the NVIDIA driver is
+too old ... update the driver to 580 or newer"), and `device auto` runs on the processor and says the same in one log line. The check runs
+once per job in `cudaProviderOrFail` (`helper/src/ops/onnx_support.h`), so all seven ops share it. What the add-on needs at run time on a
+card: see the list in `bin/package-onnx-cuda` (libraries never loaded by any op are left out).
+
 ## The CUDA libraries and their licence
 
 The CUDA tarball redistributes NVIDIA's runtime and cuBLAS under the CUDA Toolkit EULA (`licenses/NVIDIA-CUDA-EULA.txt` is
