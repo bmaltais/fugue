@@ -21,6 +21,12 @@ ProviderCheck checkOf(const Result<Description> &described, qint64 now) {
     } else if (message.contains(QLatin1String("not set up"), Qt::CaseInsensitive) || (!errors.isEmpty() && errors.first().code == QLatin1String("file_not_found"))) {
         check.state = CheckState::NotFound;
         check.reason = QStringLiteral("it is not set up on this computer");
+    } else if (message.startsWith(QLatin1String("No key "), Qt::CaseInsensitive)) {
+        check.state = CheckState::NoAnswer;
+        check.reason = QStringLiteral("it has no key on this computer");
+    } else if (message.contains(QLatin1String("not paired with"), Qt::CaseInsensitive)) {
+        check.state = CheckState::NoAnswer;
+        check.reason = QStringLiteral("this computer is not paired with it");
     } else {
         check.state = CheckState::NoAnswer;
         check.reason = message.contains(QLatin1String("said nothing"), Qt::CaseInsensitive) ? QStringLiteral("it did not answer in time") : QStringLiteral("nothing answered at its address");
@@ -62,7 +68,9 @@ Readiness readinessOf(ServiceKind kind, const ProviderCheck &check, bool helperI
     }
     switch (check.state) {
     case CheckState::Answered:
-        return {kind == ServiceKind::FoundLocal ? QStringLiteral("running") : QStringLiteral("online"), {}};
+        if (kind == ServiceKind::FoundLocal)
+            return {check.models > 0 ? QStringLiteral("running") : QStringLiteral("runningEmpty"), {}};
+        return {QStringLiteral("online"), {}};
     case CheckState::Checking:
         return {QStringLiteral("checking"), {}};
     case CheckState::NoAnswer:

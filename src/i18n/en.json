@@ -3785,6 +3785,9 @@
   "Key refused": "Key refused",
   "Not found": "Not found",
   "Asks it now whether it answers": "Asks it now whether it answers",
+  "Alt+Up or Alt+Down moves %1 and its services": "Alt+Up or Alt+Down moves %1 and its services",
+  "Running, no models loaded": "Running, no models loaded",
+  "Test %1": "Test %1",
   "Empty finds out by itself; or openai, or sdcpp": "Empty finds out by itself; or openai, or sdcpp",
   "Found by omarchy-local-ai on %1. It runs these models; Fugue uses them as they are and never starts or stops them.": "Found by omarchy-local-ai on %1. It runs these models; Fugue uses them as they are and never starts or stops them.",
   "Found on this computer. omarchy-local-ai runs these models; Fugue uses them as they are and never starts or stops them.": "Found on this computer. omarchy-local-ai runs these models; Fugue uses them as they are and never starts or stops them.",
@@ -3798,6 +3801,5 @@
   "Offers": "Offers",
   "Only if the server asks for one": "Only if the server asks for one",
   "Saved; type a new one to replace it": "Saved; type a new one to replace it",
-  "Status": "Status",
-  "Alt+Up or Alt+Down moves %1 and its services": "Alt+Up or Alt+Down moves %1 and its services"
+  "Status": "Status"
 }

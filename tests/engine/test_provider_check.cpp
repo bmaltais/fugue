@@ -54,6 +54,22 @@ private slots:
         QVERIFY(!absent.reason.isEmpty());
     }
 
+    void eachWayToNotAnswerHasItsOwnSentence() {
+        const ProviderCheck noKey = checkOf(failed("No key to talk to Omarchy's model servers (no ~/.config/omarchy/agent-local/key)."), 0);
+        const ProviderCheck unpaired = checkOf(failed("This machine is not paired with gx10-f5f4.taild10b64.ts.net."), 0);
+        const ProviderCheck silent = checkOf(failed("gx10 is not answering at https://gx10."), 0);
+        QCOMPARE(noKey.state, CheckState::NoAnswer);
+        QCOMPARE(unpaired.state, CheckState::NoAnswer);
+        QVERIFY(noKey.reason != unpaired.reason);
+        QVERIFY(noKey.reason != silent.reason);
+        QVERIFY(unpaired.reason != silent.reason);
+    }
+
+    void runningWithNoModelsSaysSo() {
+        QCOMPARE(readinessOf(ServiceKind::FoundLocal, checkOf(answered(0), 0), false).id, QStringLiteral("runningEmpty"));
+        QCOMPARE(readinessOf(ServiceKind::Network, checkOf(answered(0), 0), false).id, QStringLiteral("online"));
+    }
+
     void theKindOfAnEntryDecidesWhatIsAsked() {
         QCOMPARE(serviceKindOf(entry("omarchy")), ServiceKind::FoundLocal);
         QCOMPARE(serviceKindOf(entry("fugue-helper")), ServiceKind::LocalHelper);
