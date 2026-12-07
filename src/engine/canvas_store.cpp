@@ -79,7 +79,14 @@ QByteArray jsonBytes(const QJsonObject &object) { return QJsonDocument(object).t
 // Says that an object that is already stored is used now: its mtime becomes the present. A sweep (canvas_sweep.cpp) removes only
 // files older than its age, so a revision that names a tile or tree a deleted canvas left is safe from the moment it is written,
 // as one that wrote a new file is. False when the file is not there (or cannot be touched): the caller writes it.
-bool touchObject(const QString &path) { return utimensat(AT_FDCWD, QFile::encodeName(path).constData(), nullptr, 0) == 0; }
+// The name is looked at again after the touch: utimensat finds the file by its name before it sets the time, so a sweep can rename
+// it aside in between, judge it still old, and delete it while the touch reports success. Still under its name after the touch, it
+// was either touched before any rename (the sweep then sees it young and puts it back) or has been put back already.
+bool touchObject(const QString &path) {
+    const QByteArray name = QFile::encodeName(path);
+    struct stat info {};
+    return utimensat(AT_FDCWD, name.constData(), nullptr, 0) == 0 && ::lstat(name.constData(), &info) == 0 && S_ISREG(info.st_mode);
+}
 
 // Writes an object once: an existing file of this name is the same content, since the name is its hash.
 Errors writeOnce(const QString &path, const QByteArray &bytes, const QString &what) {

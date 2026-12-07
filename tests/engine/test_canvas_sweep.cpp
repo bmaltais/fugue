@@ -523,14 +523,18 @@ private slots:
                 ++sweeps;
             }
         });
+        const std::set<QString> keptTiles = tilesOfTree(writer, kept.tree);
         int landed = 0;
         for (int i = 0; i < 12; ++i) {
             const Made gone = make(writer, 100 + i, 256);
+            const std::set<QString> goneTiles = tilesOfTree(writer, gone.tree);
             QVERIFY(writer.remove(gone.id));
-            for (const char *folder : {"blobs", "trees"})
-                for (const QString &file : filesUnder(root(), folder))
-                    if (QFileInfo(file).lastModified().toMSecsSinceEpoch() > QDateTime::currentMSecsSinceEpoch() - 5000 && !QFileInfo(file + ".sweep").exists())
-                        setAge(file, 10 * day); // what the deleted canvas left is old; the kept canvas's files are named anyway
+            // What the deleted canvas left alone is old, and nothing else: a file a writer touched stays younger than any running sweep's
+            // cutoff, as the real clock keeps it (ageing one again would let a sweep whose mark came before its revision take it).
+            setAge(treeFile(gone.tree), 10 * day);
+            for (const QString &hash : goneTiles)
+                if (!keptTiles.count(hash))
+                    setAge(writer.blobFile(hash), 10 * day);
             // A revision made of the old pictures: its tiles are stored again before it names them.
             const Result<TileMap> again = writer.storeLayerTiles(ramp(256, 256, 100 + i));
             QVERIFY(again);

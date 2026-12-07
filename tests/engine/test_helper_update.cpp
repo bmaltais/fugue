@@ -277,7 +277,8 @@ private slots:
         SignedRelease source;
         source.base = QStringLiteral("file:///release");
         source.label = QStringLiteral("release v1");
-        source.sha256.insert(helperAssetName() + QStringLiteral(".tar.zst"), QString(64, QLatin1Char('a')));
+        // A pod is x86_64 whatever machine the client runs on: its asset, not this machine's (helperAssetName).
+        source.sha256.insert(QStringLiteral("fugue-helper-cuda-x86_64-linux.tar.zst"), QString(64, QLatin1Char('a')));
         RunPodState pod;
         pod.podId = QStringLiteral("p1");
         const PairOptions plain = podInstallOptions(pod, source);
