@@ -686,6 +686,61 @@ private slots:
         QCOMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().state, QStringLiteral("error"));
     }
 
+    // A submit whose answer comes after its session ended (ssh died meanwhile): the job fails at once, never left queued and polled by no
+    // session.
+    void aSubmitAnsweredAfterItsSessionEndedFailsTheJob() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        host.server.on("POST", "/fugue/v1/submit", [](const HttpRequest &) {
+            HttpResponse later{200, {}};
+            later.stream = true; // the body comes when the test pushes it
+            return later;
+        });
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        std::optional<Result<QString>> sent;
+        provider->submit(sample(), [&](const Result<QString> &answer) { sent = answer; });
+        FUGUE_WAIT_COMPARE(host.server.requestsTo("POST", "/fugue/v1/submit").size(), qsizetype(1), 5000);
+        const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        ::kill(pids.first().toInt(), SIGKILL);
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 10000);
+        FUGUE_WAIT_VERIFY(!await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); }).ok(), 3000); // it knows
+        host.server.push(json({{"job", "1"}}));
+        host.server.endStreams();
+        FUGUE_WAIT_VERIFY(sent.has_value(), 5000);
+        QVERIFY(!sent->ok());
+        QCOMPARE(sent->error().code, QStringLiteral("provider_unreachable"));
+    }
+
+    // A submit sent on session 1 whose answer comes once session 2 is up: the job is session 1's helper's, so it fails, and its id is never
+    // asked of session 2's helper (whose "1" is another job).
+    void aSubmitAnsweredOnceTheNextSessionIsUpIsNeverPolledThere() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        host.server.on("POST", "/fugue/v1/submit", [](const HttpRequest &) {
+            HttpResponse later{200, {}};
+            later.stream = true;
+            return later;
+        });
+        host.server.on("POST", "/fugue/v1/status", [](const HttpRequest &) { return HttpResponse{200, json({{"state", "done"}})}; });
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok());
+        std::optional<Result<QString>> sent;
+        provider->submit(sample(), [&](const Result<QString> &answer) { sent = answer; });
+        FUGUE_WAIT_COMPARE(host.server.requestsTo("POST", "/fugue/v1/submit").size(), qsizetype(1), 5000);
+        const QStringList pids = readText(path(QStringLiteral("gx10/ssh.pids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        ::kill(pids.first().toInt(), SIGKILL);
+        FUGUE_WAIT_COMPARE(helperPids(), 0, 10000);
+        FUGUE_WAIT_VERIFY(!await<QStringList>([&](Reply<QStringList> r) { provider->keepBlobs({QString(64, QLatin1Char('a'))}, r); }).ok(), 3000); // it knows
+        QVERIFY(await<Description>([&](Reply<Description> r) { provider->describe(r); }).ok()); // session 2
+        QCOMPARE(starts(QStringLiteral("gx10")), 2);
+        host.server.push(json({{"job", "1"}}));
+        host.server.endStreams();
+        FUGUE_WAIT_VERIFY(sent.has_value(), 5000);
+        QVERIFY(!sent->ok());
+        QCOMPARE(sent->error().code, QStringLiteral("provider_unreachable"));
+        QTest::qWait(150); // several poll periods (20 ms)
+        QCOMPARE(host.server.requestsTo("POST", "/fugue/v1/status").size(), qsizetype(0));
+    }
+
     // The helper numbers its jobs from 1 in each process: a finished job of the first session and a new job of the second are both "1" on their
     // hosts. The provider's ids name the generation, so the new one never takes the old one's place, and a job that reads the old one is refused.
     void idsNeverCollideAcrossSessionsAndALinkToAnEndedSessionIsRefused() {
