@@ -6,6 +6,7 @@
   "Automatic (%1)": "Automatic (%1)",
   "$%1/h": "$%1/h",
   "Sets Run AI nodes on to this host; a workflow's own choice and a node's own setting still win": "Sets Run AI nodes on to this host; a workflow's own choice and a node's own setting still win",
+  "The run waits for your answer to its question; the time left counts again after it.": "The run waits for your answer to its question; the time left counts again after it.",
   "Use %1 for AI nodes": "Use %1 for AI nodes",
   "Run the AI nodes of every workflow left on Automatic here": "Run the AI nodes of every workflow left on Automatic here",
   "AI nodes": "AI nodes",
@@ -3845,5 +3846,6 @@
   "Waiting for the add-on": "Waiting for the add-on",
   "Waiting: its job goes when the ONNX CUDA add-on is installed on its host.": "Waiting: its job goes when the ONNX CUDA add-on is installed on its host.",
   "waiting for the add-on": "waiting for the add-on",
+  "waiting for your answer": "waiting for your answer",
   "A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it.": "A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it."
 }
