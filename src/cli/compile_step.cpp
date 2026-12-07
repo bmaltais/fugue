@@ -187,6 +187,7 @@ Errors hostDownloadProblems(const QList<HostModelNeed> &lacking, const QList<Pro
                                                         : defaultSourceLookup(&context.registry, fetchMissing.documentModels, nullptr, hashingOnStderr());
         if (!fetchMissing.readers.isEmpty())
             lookup.readers = fetchMissing.readers;
+        lookup.preferUpload = fetchMissing.uploadAllowed;
         return lookup;
     };
     if (fetchMissing.planned) { // a look: the plan, before anything is said, kept, asked or moved

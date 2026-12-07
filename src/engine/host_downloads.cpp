@@ -452,6 +452,10 @@ QStringList HostDownloadPlan::lines() const {
         if (item.sameName)
             lines << (item.downloadable() ? QStringLiteral("%1%2: %3 has a file named %4 (%5). Use it?").arg(item.model, size, item.host, item.hostFile, sizeText(item.hostSize))
                                           : QStringLiteral("%1%2: %3 has a file named %4 (%5), and %6").arg(item.model, size, item.host, item.hostFile, sizeText(item.hostSize), item.why));
+        else if (item.uploadable && !item.source.isEmpty())
+            lines << QStringLiteral("%1%2: not on %3. This computer sends %4 (%5%6), so %3 downloads nothing.")
+                         .arg(item.model, size, item.host, item.localPath, item.uploadTimeText(),
+                              item.uploadPersists == 0 ? QStringLiteral("; it is not kept for later runs: no network volume") : QString());
         else if (item.uploadable)
             lines << QStringLiteral("%1%2: not on %3, and Fugue doesn't know where to download it. It can send %4 from this computer (%5%6).")
                          .arg(item.model, size, item.host, item.localPath, item.uploadTimeText(),
@@ -562,7 +566,23 @@ HostDownloadPlan planHostDownloads(const QList<HostModelNeed> &lacking, const So
                 if (lookup.hostHas && lookup.hostHas(need.host, item.replacement) == HostHas::Has)
                     item.present = true;
             }
-            if (!item.present && item.why.isEmpty()) {
+            // --upload-missing: the model is here too, so this computer sends it and the host downloads nothing. Only the model itself: the size
+            // of the file here is the source's, and its hash (when the source or the workflow names one) is too; any other file is not sent in its
+            // place, and the host fetches the model from its source as before.
+            if (lookup.preferUpload && lookup.uploadOffer && !item.present && item.why.isEmpty() && here && !item.localPath.isEmpty() && here->size > 0 &&
+                hostTakesFile(item.hostName) && (item.size <= 0 || here->size == item.size)) {
+                const QString expected = !item.sha256.isEmpty() ? withPrefix(item.sha256) : baseHash;
+                const QString actual = !expected.isEmpty() && lookup.localHash ? lookup.localHash(item.localPath) : QString();
+                if (actual.isEmpty() || expected.isEmpty() || withPrefix(actual).compare(expected, Qt::CaseInsensitive) == 0) {
+                    if (const UploadOffer offer = lookup.uploadOffer(item.host, here->size); offer.ok) {
+                        item.uploadable = true;
+                        item.size = here->size;
+                        item.uploadSpeed = offer.speed;
+                        item.uploadPersists = offer.persists;
+                    }
+                }
+            }
+            if (!item.present && !item.uploadable && item.why.isEmpty()) {
                 if (item.sha256.isEmpty() && item.localPath.isEmpty())
                     item.why = QStringLiteral("it names no hash and is not on this computer to take one from.");
                 else if (item.size <= 0)
