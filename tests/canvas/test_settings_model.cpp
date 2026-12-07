@@ -911,7 +911,9 @@ private slots:
         QVERIFY(byName().value("This machine").value("found").toBool());
         // The idle setting of a helper on another machine stays in the file through a save.
         QCOMPARE(model.setProviderField(local, "timeout_s", "5"), QString());
-        for (const ProviderInstance &saved : loadProviderInstances(providersFile()).value())
+        const auto savedList = loadProviderInstances(providersFile()); // kept: a range-for over a temporary's value() reads freed memory
+        QVERIFY(savedList.ok());
+        for (const ProviderInstance &saved : savedList.value())
             if (saved.name == "gx10-helper")
                 QCOMPARE(saved.settings.value("idle_timeout_s").toInt(), 600);
     }
