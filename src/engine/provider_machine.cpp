@@ -82,6 +82,18 @@ Machine machineOf(const ProviderInstance &instance) {
     return Machine{QStringLiteral("cloud"), QCoreApplication::translate("fugue::ProviderMachine", "Cloud services"), MachineKind::Cloud};
 }
 
+QString serviceProduct(const ProviderInstance &instance) {
+    if (instance.type == QLatin1String("omarchy"))
+        return QStringLiteral("omarchy-local-ai");
+    if (instance.type == QLatin1String("fugue-helper"))
+        return QCoreApplication::translate("fugue::ProviderMachine", "Fugue helper");
+    if (instance.type == QLatin1String("ssh"))
+        return QCoreApplication::translate("fugue::ProviderMachine", "Fugue helper over ssh");
+    if (instance.type == QLatin1String("runpod"))
+        return QCoreApplication::translate("fugue::ProviderMachine", "Fugue helper on a pod");
+    return {};
+}
+
 Origin originOf(const ProviderInstance &instance) {
     if (machineOf(instance).kind == MachineKind::ThisComputer)
         return Origin::None;

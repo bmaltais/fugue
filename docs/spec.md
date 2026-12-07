@@ -2292,6 +2292,12 @@ after it answered); a RunPod entry with no pod says **Stopped**.
   at the end of the run bar's Default menu, the app page's and Get ready's, and of a node's Run on menu (when the pod could run the
   node). It places nothing and starts nothing: it opens Settings > Providers and the instance's Start question (`RunOnModel::startPodRequested`,
   `RunPodModel::prepareStart`), which lists the GPUs and prices before anything is spent (8.12: no automatic start).
+  **Machines in the Run on menus (#1000, 2026-12-07).** A host or RunPod row reads as Settings > Providers groups it: `<machine> · <service>`
+  (`machineOf`, `serviceProduct`; "gx10-f5f4 · Fugue helper", "RunPod · RunPod A40 EU": a pod, an entry with no product, or one whose
+  product another entry of its machine shares goes by its own name); the value is still the entry's name. A pod that is up adds its price
+  per hour from runpod.json ("ready · $0.40/h"). A workflow's **Automatic** that follows no default says where the scheduler would send a
+  helper's work now (`selectProvider` with no pin, over the last answers): "Automatic (This computer)", "Automatic (gx10-f5f4)"; plain
+  "Automatic" before anything answered or when the stages split across machines.
 - **Download on run (owner request, 2026-11-28).** A run placed on a host (Run on, or a node's pin) that lacks models it reads is not refused when
   Fugue can say where to get them: after the privacy question of [8.2](#82-provider-instances), if one is needed, the window asks one `Question` that lists
   each missing model (its name, size, the host the source is on, and the host that gets it) with **Download and run** (the default) and **Cancel**. A

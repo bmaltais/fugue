@@ -10,6 +10,7 @@
 #include "canvas/canvas_model.h"
 #include "engine/fake_provider.h"
 #include "engine/registry.h"
+#include "engine/runpod.h"
 #include "nodes/builtin.h"
 #include "run/run_on_model.h"
 
@@ -91,6 +92,12 @@ class TestRunOnModel : public QObject {
             out << entry.toMap().value("value").toString();
         return out;
     }
+    static QString textOf(const QVariantList &entries, const QString &value) {
+        for (const QVariant &entry : entries)
+            if (entry.toMap().value("value").toString() == value)
+                return entry.toMap().value("text").toString();
+        return {};
+    }
     QString pinOf(const QString &node) const { return m_canvas->document().graph.nodes.value(node).provider; }
 
 private slots:
@@ -101,6 +108,65 @@ private slots:
         QCOMPARE(entries.at(2).toMap().value("detail").toString(), QStringLiteral("ready"));
         QCOMPARE(entries.at(3).toMap().value("detail").toString(), QStringLiteral("not running")); // a pod that is not up is never asked
         QVERIFY(entries.at(3).toMap().value("dim").toBool());
+    }
+
+    // Each line names its machine as Settings > Providers groups it (#1000), the entry's name kept as the value: a paired helper, an ssh host,
+    // and two RunPod entries, which go by their own names under the one RunPod account.
+    void eachLineNamesItsMachineAndKeepsTheEntryNameAsItsValue() {
+        build();
+        ProviderInstance ssh;
+        ssh.name = "box-ssh";
+        ssh.type = "ssh";
+        ssh.address = "ssh://me@box.example.ts.net";
+        ProviderInstance second;
+        second.name = "Pod B";
+        second.type = "runpod";
+        m_instances << ssh << second;
+        m_runOn->refresh(true);
+        QTRY_VERIFY(!m_runOn->asking());
+        const QVariantList entries = m_runOn->workflowEntries();
+        QCOMPARE(values(entries).mid(0, 5), (QStringList{"auto", "local", "gx10", "Pod", "box-ssh"}));
+        QCOMPARE(textOf(entries, "local"), QStringLiteral("This computer"));
+        QCOMPARE(textOf(entries, "gx10"), QStringLiteral("gx10 · Fugue helper"));
+        QCOMPARE(textOf(entries, "box-ssh"), QStringLiteral("box · Fugue helper over ssh"));
+        QCOMPARE(textOf(entries, "Pod"), QStringLiteral("RunPod · Pod"));
+        QCOMPARE(textOf(entries, "Pod B"), QStringLiteral("RunPod · Pod B"));
+        QCOMPARE(textOf(m_runOn->nodeEntries({"res"}), "gx10"), QStringLiteral("gx10 · Fugue helper")); // the node menu says it the same way
+    }
+
+    // Automatic says where the scheduler would send the work now (selectProvider), and nothing when that is not known yet.
+    void automaticSaysWhereItGoesWhenThatIsKnown() {
+        build();
+        QCOMPARE(textOf(m_runOn->workflowEntries(), "auto"), QStringLiteral("Automatic (This computer)")); // the local helper comes first
+        m_instances[1].enabled = false; // no helper here: the paired host takes the work
+        m_runOn->refresh(true);
+        QTRY_VERIFY(!m_runOn->asking());
+        QCOMPARE(textOf(m_runOn->workflowEntries(), "auto"), QStringLiteral("Automatic (gx10)"));
+        RunOnModel unasked(m_canvas.get(), [this] { return m_instances; }, {}); // nothing has answered yet
+        QCOMPARE(textOf(unasked.workflowEntries(), "auto"), QStringLiteral("Automatic"));
+    }
+
+    // A pod that is up says what it costs an hour, as runpod.json kept it at its start.
+    void aRunningPodSaysItsHourlyPrice() {
+        build();
+        QDir().mkpath(QFileInfo(runPodStatePath()).absolutePath());
+        RunPodState state;
+        state.state = "ready";
+        state.pricePerHour = 0.4;
+        QFile file(runPodStatePath());
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{"Pod", state.toJson()}}).toJson());
+        file.close();
+        m_instances[3].address = "ssh://root@203.0.113.5:22"; // the pod is up
+        m_runOn->refresh(true);
+        QTRY_VERIFY(!m_runOn->asking());
+        const QVariantList entries = m_runOn->workflowEntries();
+        QString detail;
+        for (const QVariant &entry : entries)
+            if (entry.toMap().value("value").toString() == "Pod")
+                detail = entry.toMap().value("detail").toString();
+        QFile::remove(runPodStatePath());
+        QCOMPARE(detail, QStringLiteral("ready · $0.40/h"));
     }
 
     // A pod that is not running says so with an action (spec 8.12): the pick starts nothing and places nothing; the window opens its Start,
