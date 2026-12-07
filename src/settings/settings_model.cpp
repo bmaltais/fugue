@@ -28,6 +28,7 @@
 #include "engine/pack_loader.h"
 #include "engine/paths.h"
 #include "engine/project.h"
+#include "engine/provider_machine.h"
 #include "engine/providers_file.h"
 #include <QPointer>
 #include "engine/run_targets.h"
@@ -664,12 +665,80 @@ QString spendLine(const Spend &spend, const std::optional<NanoUsd> &budget) {
     return line;
 }
 
+// What a line says of the service on it (the Providers page, S-A of the redesign): what it offers, its product, a plain subtitle and the
+// kinds of work as chips. From the entry's type and settings only: what a service really answers is not asked here.
+struct ServiceFacts {
+    QString offer, product, line;
+    QStringList chips;
+};
+
+ServiceFacts serviceFacts(const ProviderInstance &instance, Origin origin, const QString &presetDescription, const QString &presetId) {
+    const auto tr = [](const char *text) { return QCoreApplication::translate("fugue::SettingsModel", text); };
+    const QStringList helperChips{tr("Images"), tr("Masks"), tr("3D"), tr("Upscale")};
+    ServiceFacts facts;
+    QString base;
+    if (instance.type == QLatin1String("omarchy")) {
+        facts = {tr("Text models"), QStringLiteral("omarchy-local-ai"), {}, {tr("Text")}};
+        base = origin == Origin::None ? tr("The models omarchy-local-ai serves here") : tr("The models omarchy-local-ai serves there");
+    } else if (instance.type == QLatin1String("fugue-helper")) {
+        facts = {tr("Images and model tools"), tr("Fugue helper"), {}, helperChips};
+        base = instance.address.isEmpty() ? tr("Starts when a run needs it") : QString();
+    } else if (instance.type == QLatin1String("ssh")) {
+        facts = {tr("Images and model tools"), tr("Fugue helper over ssh"), {}, helperChips};
+    } else if (instance.type == QLatin1String("runpod")) {
+        const RunPodSettings settings = RunPodSettings::fromInstance(instance);
+        facts = {instance.name, tr("Fugue helper on a pod"), {}, helperChips};
+        QStringList parts;
+        parts << (settings.gpus.isEmpty() ? tr("any GPU") : settings.gpus.first() + (settings.gpus.size() > 1 ? QStringLiteral(" +%1").arg(settings.gpus.size() - 1) : QString()));
+        parts << (settings.dataCenter.isEmpty() ? tr("any data center") : settings.dataCenter);
+        parts << (settings.cloud.compare(QLatin1String("COMMUNITY"), Qt::CaseInsensitive) == 0 ? tr("Community") : tr("Secure"));
+        parts << (settings.volumeId.isEmpty() ? tr("no volume") : tr("keeps its models"));
+        parts << (settings.budgetUsd > 0 ? tr("$%1 a session at most").arg(QLocale().toString(settings.budgetUsd, 'g', 4)) : tr("no budget limit"));
+        base = parts.join(QStringLiteral(" · "));
+    } else {
+        facts = {instance.name, {}, {}, {}};
+        base = !presetDescription.isEmpty() ? presetDescription : instance.address;
+        if (instance.type == QLatin1String("fal") || instance.type == QLatin1String("gemini") || instance.type == QLatin1String("replicate") || instance.type == QLatin1String("cloudflare"))
+            facts.chips = {tr("Images")};
+        else if (presetId == QLatin1String("openrouter"))
+            facts.chips = {tr("Text")};
+        else if (presetId == QLatin1String("openai") || presetId == QLatin1String("together"))
+            facts.chips = {tr("Images"), tr("Text")};
+    }
+    const QString origins = origin == Origin::Found ? tr("found by omarchy-local-ai") : origin == Origin::Paired ? tr("you added it with fugue pair")
+                            : origin == Origin::Added && instance.type != QLatin1String("runpod") && presetDescription.isEmpty() ? tr("you added it") : QString();
+    QStringList line;
+    if (!base.isEmpty())
+        line << base;
+    if (!origins.isEmpty())
+        line << (base.isEmpty() ? origins.left(1).toUpper() + origins.mid(1) : origins);
+    facts.line = line.join(QStringLiteral(" · "));
+    return facts;
+}
+
+// The dim words after a machine's name on its heading.
+QString machineMeta(MachineKind kind) {
+    switch (kind) {
+    case MachineKind::Network: return QCoreApplication::translate("fugue::SettingsModel", "Your network");
+    case MachineKind::RunPod: return QCoreApplication::translate("fugue::SettingsModel", "Rented GPUs · one RunPod account · billed while a pod runs");
+    case MachineKind::Cloud: return QCoreApplication::translate("fugue::SettingsModel", "Your prompts and pictures go to these companies");
+    case MachineKind::ThisComputer: break;
+    }
+    return {};
+}
+
+QString machineKindName(MachineKind kind) {
+    return kind == MachineKind::Network ? QStringLiteral("network") : kind == MachineKind::RunPod ? QStringLiteral("runpod")
+           : kind == MachineKind::Cloud ? QStringLiteral("cloud") : QStringLiteral("machine");
+}
+
 } // namespace
 
 QVariantList SettingsModel::providers() const {
     QVariantList list;
     const SpendLedger ledger;
-    for (const ProviderInstance &instance : m_instances) {
+    for (qsizetype at = 0; at < m_instances.size(); ++at) {
+        const ProviderInstance &instance = m_instances.at(at);
         QVariantList fields;
         QString missingRequired;
         for (const ModuleField &field : moduleFields(instance)) {
@@ -748,7 +817,22 @@ QVariantList SettingsModel::providers() const {
             hostFoldersLine = hostFoldersText(folders, kept);
             hostCacheLine = hostCacheText(instance, kept);
         }
+        const Machine machine = machineOf(instance);
+        const ServiceFacts facts = serviceFacts(instance, originOf(instance), description, presetId);
+        const bool machineFirst = at == 0 || machineOf(m_instances.at(at - 1)) != machine;
+        const bool machineLast = at + 1 == m_instances.size() || machineOf(m_instances.at(at + 1)) != machine;
         list.append(QVariantMap{{"name", instance.name},
+                                {"row", int(at)}, // its place in this list, which the page's setters take
+                                {"machineId", machine.id}, // entries of one machine are together (engine/provider_machine.h)
+                                {"machineTitle", machine.title},
+                                {"machineKind", machineKindName(machine.kind)},
+                                {"machineMeta", machineMeta(machine.kind)},
+                                {"machineFirst", machineFirst},
+                                {"machineLast", machineLast},
+                                {"offerTitle", facts.offer},
+                                {"serviceTitle", facts.product},
+                                {"serviceLine", facts.line},
+                                {"chips", facts.chips},
                                 {"type", instance.type},
                                 {"keyUrl", keyUrl},
                                 {"preset", presetId},
@@ -1046,15 +1130,49 @@ QString SettingsModel::removeProvider(int row) {
     return saveProviders(instances);
 }
 
+// A service moves inside its machine: `to` is held to the machine's first and last entry, so the order of the machines is never changed by it
+// (moveMachine does that).
 QString SettingsModel::moveProvider(int row, int to) {
     if (!m_providersProblem.isEmpty())
         return saveProviders({});
     if (row < 0 || row >= m_instances.size() || to < 0 || to >= m_instances.size())
         return tr("There is no provider %1.").arg((row < 0 || row >= m_instances.size() ? row : to) + 1);
+    const Machine machine = machineOf(m_instances.at(row));
+    int first = row, last = row;
+    while (first > 0 && machineOf(m_instances.at(first - 1)) == machine)
+        --first;
+    while (last + 1 < m_instances.size() && machineOf(m_instances.at(last + 1)) == machine)
+        ++last;
+    to = std::clamp(to, first, last);
     if (row == to)
         return {};
     QList<ProviderInstance> instances = m_instances;
     instances.move(row, to);
+    return saveProviders(instances);
+}
+
+// The machine of the entry at `row` moves as a block, one machine up (-1) or down (1) among the others.
+QString SettingsModel::moveMachine(int row, int delta) {
+    if (!m_providersProblem.isEmpty())
+        return saveProviders({});
+    if (row < 0 || row >= m_instances.size())
+        return tr("There is no provider %1.").arg(row + 1);
+    QList<QList<ProviderInstance>> groups; // the list is ordered by machine (loadProviders), so each machine is one run of entries
+    int mine = 0;
+    for (int at = 0; at < m_instances.size(); ++at) {
+        if (groups.isEmpty() || machineOf(groups.last().first()) != machineOf(m_instances.at(at)))
+            groups.append(QList<ProviderInstance>());
+        groups.last().append(m_instances.at(at));
+        if (at == row)
+            mine = int(groups.size()) - 1;
+    }
+    const int to = std::clamp(mine + delta, 0, int(groups.size()) - 1);
+    if (to == mine)
+        return {};
+    groups.move(mine, to);
+    QList<ProviderInstance> instances;
+    for (const QList<ProviderInstance> &group : std::as_const(groups))
+        instances += group;
     return saveProviders(instances);
 }
 

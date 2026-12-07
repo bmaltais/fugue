@@ -9,6 +9,7 @@
 #include "engine/http_provider.h"
 #include "engine/json.h"
 #include "engine/paths.h"
+#include "engine/provider_machine.h"
 #include "engine/queue.h"
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
@@ -264,7 +265,8 @@ Result<QList<ProviderInstance>> loadProviderInstances(const QString &path, const
         if (!parsed)
             return parsed;
         // A RunPod instance with a ready pod carries its helper's address and key (never written back: providerInstancesJson).
-        return Result<QList<ProviderInstance>>(resolveRunPodInstances(parsed.value()), parsed.warnings());
+        // Each machine's entries together, so the order on the screen is the order a run walks (provider_machine.h).
+        return Result<QList<ProviderInstance>>(orderByMachine(resolveRunPodInstances(parsed.value())), parsed.warnings());
     }
     if (document.error().code == QLatin1String("file_not_found") && !QFileInfo::exists(path))
         return Result<QList<ProviderInstance>>(defaultProviderInstances(omarchy));
@@ -339,7 +341,7 @@ QList<ProviderInstance> defaultProviderInstances(const OmarchyPaths &omarchy) {
         helper.type = QStringLiteral("fugue-helper");
         instances.append(helper);
     }
-    return instances;
+    return orderByMachine(instances);
 }
 
 Result<std::shared_ptr<Provider>> createProvider(const ProviderInstance &instance) {
@@ -749,6 +751,11 @@ Result<Selection> selectProvider(const QList<Candidate> &all, const Requirement 
                     QStringLiteral("Get the model files onto this machine (Get ready).")));
         }
     }
+    // Automatic with the model files here (or none to place): a paired helper is for work that cannot be local (8.7, #395), whatever its place in
+    // the list. The list is the person's to order by machine, so a gx10 above This computer must not send every image there; a host still serves
+    // what nothing on this computer offers. A node that names its model keeps the order: the host that has it is a fine answer.
+    if (!requirement.modelsElsewhere && requirement.model.isEmpty())
+        std::stable_partition(usable.begin(), usable.end(), [](const Candidate *candidate) { return !isPairedHelper(candidate->instance); });
     return choose(usable, requirement, {}, disabled, unreachable);
 }
 

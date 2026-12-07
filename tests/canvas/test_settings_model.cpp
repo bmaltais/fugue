@@ -802,10 +802,44 @@ private slots:
         QCOMPARE(model.addPreset("omarchy-host"), QString());
         const int added = model.providers().size() - 1;
         const QString name = model.providers().at(added).toMap().value("name").toString();
-        QCOMPARE(model.moveProvider(added, 0), QString());
+        QCOMPARE(model.moveProvider(added, 0), QString()); // no address: it is on This computer, and moves inside that card
         QCOMPARE(loadProviderInstances(providersFile()).value().first().name, name);
         QCOMPARE(model.removeProvider(0), QString());
         QCOMPARE(loadProviderInstances(providersFile()).value().first().name, QStringLiteral("This machine"));
+    }
+
+    // The page's lines: each entry says which machine's card it is in, what it offers and who made it (the engine keeps a machine together).
+    void providersSayWhichMachineTheyAreOnAndWhatTheyOffer() {
+        writeFile(providersFile(),
+                  QByteArray("{\"providers\": [{\"name\": \"This machine\", \"type\": \"omarchy\"},"
+                             "{\"name\": \"gx10-f5f4\", \"type\": \"omarchy\", \"address\": \"https:" "//gx10-f5f4.taild10b64.ts.net\"},"
+                             "{\"name\": \"Fugue helper\", \"type\": \"fugue-helper\"},"
+                             "{\"name\": \"RunPod\", \"type\": \"runpod\"},"
+                             "{\"name\": \"gx10-helper\", \"type\": \"fugue-helper\", \"address\": \"http:" "//100.84.169.13:8787\","
+                             "\"managed\": {\"by\": \"fugue pair\", \"host\": \"gx10-f5f4\"}}]}"));
+        SettingsModel model;
+        const QVariantList list = model.providers();
+        QStringList names, titles;
+        for (const QVariant &entry : list) {
+            names << entry.toMap().value("name").toString();
+            if (entry.toMap().value("machineFirst").toBool())
+                titles << entry.toMap().value("machineTitle").toString();
+        }
+        QCOMPARE(names, (QStringList{"This machine", "Fugue helper", "gx10-f5f4", "gx10-helper", "RunPod"}));
+        QCOMPARE(titles, (QStringList{"This computer", "gx10-f5f4", "RunPod"}));
+        QCOMPARE(list[1].toMap().value("offerTitle").toString(), QStringLiteral("Images and model tools"));
+        QVERIFY(list[2].toMap().value("serviceLine").toString().contains("found by omarchy-local-ai"));
+        QVERIFY(list[3].toMap().value("serviceLine").toString().contains("fugue pair"));
+        QVERIFY(list[3].toMap().value("machineLast").toBool() && !list[3].toMap().value("machineFirst").toBool());
+        QCOMPARE(model.moveProvider(2, 3), QString()); // inside its machine
+        QCOMPARE(model.providers().at(3).toMap().value("name").toString(), QStringLiteral("gx10-f5f4"));
+        QCOMPARE(model.moveMachine(2, -1), QString()); // the gx10's card goes above This computer, whole
+        QCOMPARE(model.providers().at(0).toMap().value("name").toString(), QStringLiteral("gx10-helper"));
+        QCOMPARE(model.providers().at(2).toMap().value("name").toString(), QStringLiteral("This machine"));
+        QCOMPARE(model.moveMachine(0, -1), QString()); // already first: nothing moves
+        QCOMPARE(model.moveProvider(2, 4), QString()); // held to This computer's card: This machine goes last in it, not past RunPod
+        QCOMPARE(model.providers().at(3).toMap().value("name").toString(), QStringLiteral("This machine"));
+        QCOMPARE(model.providers().at(4).toMap().value("name").toString(), QStringLiteral("RunPod"));
     }
 
     void anUnreadableProvidersFileIsReadOnly() {
@@ -964,23 +998,30 @@ private slots:
         QCOMPARE(instance("fal.ai").value("placement").toString(), QStringLiteral("cloud"));
         QCOMPARE(instance("fal.ai").value("status").toString(), QStringLiteral("needsKey"));
         QVERIFY(instance("fal.ai").value("statusStrong").toBool());
-        const int fal = model.providers().size() - 3;
+        // The list is in machine order, so a row moves when its machine changes: find each by name, every time.
+        const auto rowOf = [&](const QString &name) {
+            for (int at = 0; at < model.providers().size(); ++at)
+                if (model.providers().at(at).toMap().value("name").toString() == name)
+                    return at;
+            return -1;
+        };
+        const int fal = rowOf("fal.ai");
         QCOMPARE(model.setProviderField(fal, "key", "k"), QString());
         QCOMPARE(instance("fal.ai").value("status").toString(), QStringLiteral("ready"));
         QCOMPARE(model.setProviderField(fal, "enabled", false), QString());
         QCOMPARE(instance("fal.ai").value("status").toString(), QStringLiteral("off"));
         // Cloudflare needs its account id besides the token.
-        QCOMPARE(model.setProviderField(fal + 1, "key", "k"), QString());
+        QCOMPARE(model.setProviderField(rowOf("Cloudflare Workers AI"), "key", "k"), QString());
         QCOMPARE(instance("Cloudflare Workers AI").value("status").toString(), QStringLiteral("needsAccount"));
-        QCOMPARE(model.setProviderField(fal + 1, "account_id", "abc"), QString());
+        QCOMPARE(model.setProviderField(rowOf("Cloudflare Workers AI"), "account_id", "abc"), QString());
         QCOMPARE(instance("Cloudflare Workers AI").value("status").toString(), QStringLiteral("ready"));
         // A helper with no address is the built-in one: ready. With an address it needs a key; the address makes it a network service,
         // localhost a local one.
         QCOMPARE(instance("Fugue helper").value("status").toString(), QStringLiteral("ready"));
-        QCOMPARE(model.setProviderField(fal + 2, "address", "https://studio.example.ts.net"), QString());
+        QCOMPARE(model.setProviderField(rowOf("Fugue helper"), "address", "https://studio.example.ts.net"), QString());
         QCOMPARE(instance("Fugue helper").value("status").toString(), QStringLiteral("needsKey"));
         QCOMPARE(instance("Fugue helper").value("placement").toString(), QStringLiteral("network"));
-        QCOMPARE(model.setProviderField(fal + 2, "address", "http://localhost:9000"), QString());
+        QCOMPARE(model.setProviderField(rowOf("Fugue helper"), "address", "http://localhost:9000"), QString());
         QCOMPARE(instance("Fugue helper").value("placement").toString(), QStringLiteral("machine"));
     }
 

@@ -2144,6 +2144,14 @@ A provider instance is a configured use of a provider module, stored in
 ]}
 ```
 
+**Machine order (Providers page).** Each entry is on a machine, derived from what the file holds (`engine/provider_machine.h`, no migration): an
+optional `machine` name wins; else RunPod entries are one group, an `ssh` entry is on its destination's host, a helper `fugue pair` made is on
+`managed.host`, no address or a loopback one is This computer, an address on the person's own network is that host (the first label of its
+name), and any other address is the cloud services. The list is ordered by machine as it loads (`orderByMachine`: stable, each machine's
+entries together in the order the machines first appear), so the page's order is the order of the run (8.3); the file is rewritten that way by
+the next save. A paired helper never takes Automatic work whose model files are here or that needs none, wherever its machine stands in the
+list (8.7, #395): `selectProvider` puts the paired helpers after the others for it.
+
 - Fields: `name` (unique), `type` (a provider module id), `address`, `key`, `enabled`, plus
   settings the module declares.
 - The list order is the user's preference order.
