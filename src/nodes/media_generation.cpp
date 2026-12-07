@@ -9,6 +9,7 @@
 #include "nodes/kernels.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QSize>
@@ -82,7 +83,8 @@ Result<QString> fittedFrame(const ClipFrame &which, const MediaHandle &frame, QS
     }
 }
 
-// The clip with its sound track left out (Sound off): its video stream copied into the node's workDir, nothing re-encoded.
+// The clip with its sound track left out (Sound off): its video stream copied into the node's workDir, nothing re-encoded;
+// the clip with sound is removed when it is the provider's file in that workDir, so a run keeps one clip.
 Result<MediaHandle> withoutSound(const NodeContext &context, const MediaHandle &clip) {
     const QString silent = QDir(context.workDir).filePath(QStringLiteral("silent.") + QFileInfo(clip.path()).suffix());
     const Result<QByteArray> made = ffmpeg::run(QStringLiteral("ffmpeg"),
@@ -91,6 +93,8 @@ Result<MediaHandle> withoutSound(const NodeContext &context, const MediaHandle &
                                                 QStringLiteral("node_failed"));
     if (!made)
         return made.errors();
+    if (QFileInfo(clip.path()).absolutePath() == QDir(context.workDir).absolutePath())
+        QFile::remove(clip.path());
     return MediaHandle::probe(MediaType::Video, silent, *context.hashes);
 }
 

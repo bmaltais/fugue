@@ -3109,7 +3109,7 @@ omarchy-local-ai at commit 703ae0c when the provider was built):
   itself, so a job names them in `lora` (`path`, `multiplier`): a job with `loras` sends exactly those, at their
   strengths (an empty list sends none); a job without sends the server's own, the listed ones at the top of its
   folder (a path without `/`) at 1.0, which is how MiniMax H3 runs its few-step LoRA. A LoRA a person adds goes in a
-  subfolder (`loras/extra/`): listed and pickable, and never sent unasked. A job that names a LoRA the server does
+  subfolder (`loras/extra/`): listed and pickable, and never sent unasked. A LoRA of a second model root is listed as `<root id>/<file>`, so it too goes only when picked. A job that names a LoRA the server does
   not list is `model_missing` on its row (`valid` the listed paths) before anything is posted. Fugue installs no
   LoRA: neither sd-server nor omarchy-local-ai has an upload call. The listed path form is read from sd-server's
   code (runtime.cpp `refresh_lora_cache`) and a direct `vid_gen` on the gx10, not from a live listing.

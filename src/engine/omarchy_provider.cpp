@@ -142,6 +142,7 @@ OfferedModel serverFile(const QString &resource, const QString &name, const QStr
 // (8.7): the node's rows (`loras`, each a listed path with its strength) when it picked any, else the
 // server's own, the listed ones at the top of its LoRA folder (a path without "/"), at 1.0. A model such
 // as MiniMax H3 ships its few-step LoRA there; one a person adds goes in a subfolder and goes only when picked.
+// A LoRA of a second model root is listed as "<root id>/<file>" and so is never sent unpicked either.
 QJsonObject vidGenBody(const JobRequest &request, const QStringList &loras, Errors *errors) {
     const QJsonObject &params = request.params;
     QJsonObject body{{"prompt", params.value("prompt").toString()},
