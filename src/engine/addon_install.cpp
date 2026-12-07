@@ -12,7 +12,7 @@ QString runAddonInstall(const AddonInstallJob &job, const std::function<void(con
         if (job.say)
             job.say(line);
     };
-    say(QStringLiteral("Installing the ONNX CUDA add-on on %1 in the background (about 1.2 GB, at most %2 minutes)...").arg(job.where).arg((job.capSeconds + 59) / 60));
+    say(QStringLiteral("Installing the ONNX CUDA add-on on %1 in the background (about 1.1 GB, at most %2 minutes)...").arg(job.where).arg((job.capSeconds + 59) / 60));
     PairOutcome outcome = job.seed;
     const qsizetype notesBefore = outcome.notes.size(); // the seed's notes belong to the helper install, not to this one
     PairCallbacks callbacks;

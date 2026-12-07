@@ -9,7 +9,7 @@ import "../kit"
 // The question a running run asks when a node needs the ONNX CUDA add-on of a host and the add-on did not install (#997): the size and the time of
 // the install. Yes installs it in the background and the node goes on when it is there; No fails that node plainly (no silent CPU fallback). The
 // run keeps going meanwhile. Reads App.runs.addonQuestion; the answer is App.runs.answerAddon. Keys alone: it opens with "Not now" focused (a
-// stray Enter never starts a 1.2 GB download), Tab reaches Install, Escape is Not now.
+// stray Enter never starts a 1.1 GB download), Tab reaches Install, Escape is Not now.
 Question {
     id: ask
     objectName: "addonAsk"
