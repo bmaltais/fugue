@@ -24,7 +24,10 @@ QString forgetQuestion(const LifecycleFacts &facts) {
     QString text = tr("Remove %1 from the list?").arg(name) + QLatin1Char(' ') + lost;
     text += QLatin1Char(' ') + tr("Workflows set to %1 will not run until you choose another place for them.").arg(name);
     if (runpod) {
-        text += QLatin1Char(' ') + tr("Your RunPod key stays.");
+        // One key for every RunPod entry: it stays, and the others keep using it.
+        text += QLatin1Char(' ') + (facts.otherPods.isEmpty()      ? tr("Your RunPod key stays.")
+                                    : facts.otherPods.size() == 1 ? tr("The RunPod key stays: %1 uses it.").arg(facts.otherPods.first())
+                                                                  : tr("The RunPod key stays: %1 use it.").arg(facts.otherPods.join(QStringLiteral(", "))));
         if (!facts.instance.settings.value(QStringLiteral("volume_id")).toString().isEmpty())
             text += QLatin1Char(' ') + tr("Its network volume is not deleted and keeps billing: delete it in the RunPod console.");
     }

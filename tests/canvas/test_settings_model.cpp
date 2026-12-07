@@ -1045,7 +1045,7 @@ private slots:
             RunPodSecrets().setApiKey({});
         });
         SettingsModel model;
-        QCOMPARE(model.presetFocus("runpod"), QStringLiteral("providerKey-#"));
+        QCOMPARE(model.presetFocus("runpod"), QStringLiteral("runpodAccountKey")); // the one key is the RunPod heading's
         QCOMPARE(model.presetName("runpod"), QStringLiteral("RunPod")); // no key, no catalog: the GPU is chosen once the key is there
         QCOMPARE(model.addPreset("runpod"), QString());
         QCOMPARE(model.setProviderField(model.providers().size() - 1, "key", "rpa_KEY"), QString());
@@ -1264,6 +1264,96 @@ private slots:
         pod.podUp = true;
         QCOMPARE(lifecycleOf(pod).value("state").toString(), QStringLiteral("running"));
         QCOMPARE(lifecycleOf(pod).value("trashLocked").toString(), QStringLiteral("Stop the pod first"));
+    }
+
+    // Several RunPod entries are one account (spec 8.12, #1005): the heading sums the pods that run, lists the volumes the entries name and says a
+    // pod holds the key; each line's dim line tells its pod apart (stopped: GPU, data center, cloud, price, volume, budget; running: GPU, data
+    // center, price, uptime, budget left, idle stop); Start of one while another runs says both bill and which one Automatic tries first; the
+    // trash of one says the key stays for the other.
+    void severalRunPodEntriesReadAsOneAccount() {
+        fugue::test::FakeHttpServer runpod;
+        QVERIFY(runpod.listen());
+        runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
+            const auto gpu = [](const char *id, const char *name, int gb, double price) {
+                return QJsonObject{{"id", id}, {"name", name}, {"memory", gb}, {"secure", true}, {"price", QJsonObject{{"secure", price}}}, {"availability", "HIGH"}};
+            };
+            const QJsonArray gpus{gpu("NVIDIA GeForce RTX 3090", "RTX 3090", 24, 0.22), gpu("NVIDIA A40", "A40", 48, 0.40)};
+            return fugue::test::HttpResponse{200, QJsonDocument(QJsonObject{{"gpus", gpus}}).toJson(QJsonDocument::Compact)};
+        });
+        qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
+        const auto cleanUp = qScopeGuard([] {
+            qunsetenv("FUGUE_RUNPOD_API");
+            QFile::remove(runPodStatePath());
+            RunPodSecrets().setApiKey({});
+        });
+        QJsonArray providers;
+        providers.append(QJsonObject{{"name", "RunPod A40 EU"}, {"type", "runpod"}, {"gpus", "NVIDIA A40"}, {"datacenter", "EU-RO-1"}, {"volume_id", "vol1"}, {"idle_minutes", 30}});
+        providers.append(QJsonObject{{"name", "RunPod 3090"}, {"type", "runpod"}, {"gpus", "NVIDIA GeForce RTX 3090"}});
+        writeFile(providersFile(), QJsonDocument(QJsonObject{{"providers", providers}}).toJson());
+        QVERIFY(RunPodSecrets().setApiKey("rpa_KEY").isEmpty());
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        const auto pod = [&](const QString &id, const QString &gpuId, const QString &gpu, double price) {
+            RunPodState up;
+            up.state = "ready";
+            up.podId = id;
+            up.gpuId = gpuId;
+            up.gpuName = gpu;
+            up.pricePerHour = price;
+            up.startedAt = now.addSecs(-63 * 60);
+            up.lastActivity = now.addSecs(-4 * 60);
+            up.budgetUsd = 2;
+            up.idleMinutes = 30;
+            return up.toJson();
+        };
+        QDir().mkpath(QFileInfo(runPodStatePath()).path());
+        QVERIFY(writeJsonFile(runPodStatePath(), QJsonObject{{"RunPod A40 EU", pod("poda40", "NVIDIA A40", "A40", 0.40)}}).isEmpty());
+        SettingsModel model;
+        RunPodModel *runpods = model.runpod();
+        QSignalSpy loaded(runpods, &RunPodModel::gpusChanged);
+        runpods->ensureGpus("RunPod 3090");
+        QTRY_VERIFY(runpods->gpusState().isEmpty() && !runpods->gpus().isEmpty());
+
+        QVariantMap group = runpods->group();
+        QCOMPARE(group.value("running").toInt(), 1);
+        QCOMPARE(group.value("badge").toString(), QStringLiteral("1 pod running · $0.42 so far"));
+        QVERIFY(group.value("held").toBool());
+        const QVariantList volumes = group.value("volumes").toList();
+        QCOMPARE(volumes.size(), 1);
+        QCOMPARE(volumes.first().toMap().value("id").toString(), QStringLiteral("vol1"));
+        QCOMPARE(volumes.first().toMap().value("dataCenter").toString(), QStringLiteral("EU-RO-1"));
+        QCOMPARE(volumes.first().toMap().value("usedBy").toStringList(), QStringList{"RunPod A40 EU"});
+
+        const QString running = runpods->podLine("RunPod A40 EU");
+        QVERIFY2(running.startsWith("A40 48 GB · EU-RO-1 · $0.40/h · up 1 h 03 min · $1.58 of $2.00 left (about 3 h 5"), qPrintable(running));
+        QVERIFY2(running.contains(" · idle stop in 2"), qPrintable(running));
+        QCOMPARE(runpods->status("RunPod A40 EU").value("statusText").toString(), QStringLiteral("Running · $0.42"));
+        QCOMPARE(runpods->podLine("RunPod 3090"), QStringLiteral("RTX 3090 24 GB · any data center · Secure · about $0.22/h · no volume · $2.00 a session at most"));
+
+        // Start of the other one: the question says the first runs too, that both bill, and that Automatic tries the higher one first.
+        runpods->prepareStart("RunPod 3090");
+        QTRY_COMPARE(runpods->startState(), QStringLiteral("ready"));
+        QVERIFY2(runpods->startQuestion().endsWith("RunPod A40 EU is running too ($0.40/h): both bill. Automatic sends image work to RunPod A40 EU first (it is higher "
+                                                   "in the list); this pod gets the workflows set to RunPod 3090."), qPrintable(runpods->startQuestion()));
+        runpods->cancelStart();
+        // The trash of one: the key stays for the other.
+        const auto question = [&](const QString &name) {
+            for (const QVariant &p : model.providers())
+                if (p.toMap().value("name").toString() == name)
+                    return p.toMap().value("lifecycle").toMap().value("question").toString();
+            return QString();
+        };
+        QVERIFY2(question("RunPod 3090").contains("The RunPod key stays: RunPod A40 EU uses it."), qPrintable(question("RunPod 3090")));
+
+        // Both run: the heading sums the rate too.
+        QVERIFY(writeJsonFile(runPodStatePath(), QJsonObject{{"RunPod A40 EU", pod("poda40", "NVIDIA A40", "A40", 0.40)},
+                                                             {"RunPod 3090", pod("pod3090", "NVIDIA GeForce RTX 3090", "RTX 3090", 0.22)}}).isEmpty());
+        group = runpods->group();
+        QCOMPARE(group.value("running").toInt(), 2);
+        QVERIFY2(group.value("badge").toString().startsWith("2 pods running · $0.62/h · $0.6"), qPrintable(group.value("badge").toString()));
+        // None runs: nothing to say.
+        QFile::remove(runPodStatePath());
+        QCOMPARE(runpods->group().value("badge").toString(), QString());
+        QVERIFY(!runpods->group().value("held").toBool());
     }
 
     // The model hands each line its lifecycle, and a routing-only entry says Used / Not used for AI nodes, its health moving to the dim line.

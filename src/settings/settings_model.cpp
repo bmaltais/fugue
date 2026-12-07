@@ -704,15 +704,7 @@ ServiceFacts serviceFacts(const ProviderInstance &instance, Origin origin, const
     } else if (instance.type == QLatin1String("ssh")) {
         facts = {tr("Images and model tools"), serviceProduct(instance), {}, helperChips};
     } else if (instance.type == QLatin1String("runpod")) {
-        const RunPodSettings settings = RunPodSettings::fromInstance(instance);
-        facts = {instance.name, serviceProduct(instance), {}, helperChips};
-        QStringList parts;
-        parts << (settings.gpus.isEmpty() ? tr("any GPU") : settings.gpus.first() + (settings.gpus.size() > 1 ? QStringLiteral(" +%1").arg(settings.gpus.size() - 1) : QString()));
-        parts << (settings.dataCenter.isEmpty() ? tr("any data center") : settings.dataCenter);
-        parts << (settings.cloud.compare(QLatin1String("COMMUNITY"), Qt::CaseInsensitive) == 0 ? tr("Community") : tr("Secure"));
-        parts << (settings.volumeId.isEmpty() ? tr("no volume") : tr("keeps its models"));
-        parts << (settings.budgetUsd > 0 ? tr("$%1 a session at most").arg(QLocale().toString(settings.budgetUsd, 'g', 4)) : tr("no budget limit"));
-        base = parts.join(QStringLiteral(" · "));
+        facts = {instance.name, serviceProduct(instance), {}, helperChips}; // its dim line is RunPodModel::podLine (providers())
     } else {
         facts = {instance.name, {}, {}, {}};
         base = !presetDescription.isEmpty() ? presetDescription : instance.address;
@@ -800,7 +792,7 @@ QVariantList SettingsModel::providers() const {
                                   : where == Placement::OwnHost ? QStringLiteral("network") : QStringLiteral("cloud");
         // A key is needed by every off-machine service and by a Fugue helper on another machine (the built-in one has no address); else optional.
         const bool isRunPod = instance.type == QLatin1String("runpod");
-        const bool keySet = isRunPod ? !RunPodSecrets().apiKey().isEmpty() : !instance.key.isEmpty(); // RunPod's key is in runpod-secrets.json
+        const bool keySet = isRunPod ? !runPodKeyFor(instance).isEmpty() : !instance.key.isEmpty(); // RunPod's key is in runpod-secrets.json
         const bool podUp = isRunPod && loadRunPodState(instance.name).active();
         const bool isSsh = instance.type == QLatin1String("ssh");
         const QString sshTest = m_tests.value(instance.name).toMap().value("state").toString();
@@ -854,6 +846,10 @@ QVariantList SettingsModel::providers() const {
         lifeFacts.gpusChosen = isRunPod && !RunPodSettings::fromInstance(instance).gpus.isEmpty();
         lifeFacts.podRecorded = isRunPod && loadRunPodState(instance.name).recorded();
         lifeFacts.podUp = podUp;
+        if (isRunPod)
+            for (const ProviderInstance &other : m_instances)
+                if (other.type == QLatin1String("runpod") && other.name != instance.name)
+                    lifeFacts.otherPods << other.name;
         const QVariantMap lifecycle = lifecycleOf(lifeFacts);
         const bool routing = lifecycle.value("kind").toString() == QLatin1String("routing");
         QString healthLine;
@@ -882,6 +878,8 @@ QVariantList SettingsModel::providers() const {
         const ToDo todo = whatToDo(test.value("state").toString(), test.value("hint").toString(), test.value("command").toString(), test.value("at").toLongLong(),
                                    update.value("state").toString(), update.value("hint").toString(), m_installFailedAt.value(instance.name));
         ServiceFacts facts = serviceFacts(instance, originOf(instance), description, presetId);
+        if (isRunPod) // what tells two pods apart: GPU, data center, cloud, price, volume, budget (the page reads it live while one runs)
+            facts.line = m_runpod.podLine(instance);
         if (!healthLine.isEmpty())
             facts.line = facts.line.isEmpty() ? healthLine : facts.line + QStringLiteral(" · ") + healthLine;
         const bool machineFirst = at == 0 || machineOf(m_instances.at(at - 1)) != machine;
@@ -1191,8 +1189,12 @@ QString SettingsModel::presetFocus(const QString &id) const {
     const ProviderPreset preset = providerPresetById(id);
     if (preset.needsAddress && !preset.addressFirst)
         return QStringLiteral("providerAddress-#");
-    if (preset.type == QLatin1String("runpod")) // one key for every RunPod entry: asked only while none is saved
-        return RunPodSecrets().apiKey().isEmpty() ? QStringLiteral("providerKey-#") : QStringLiteral("header");
+    if (preset.type == QLatin1String("runpod")) { // one key for every RunPod entry, in the RunPod heading's tray: asked only while none is saved
+        ProviderInstance added;
+        added.type = preset.type;
+        added.settings = preset.settings;
+        return runPodKeyFor(added).isEmpty() ? QStringLiteral("runpodAccountKey") : QStringLiteral("header");
+    }
     return preset.needsKey ? QStringLiteral("providerKey-#") : QStringLiteral("providerAddress-#");
 }
 
