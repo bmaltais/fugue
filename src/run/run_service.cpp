@@ -131,6 +131,9 @@ QJsonObject mediaLabel(const QJsonObject &handle) {
     if (type == QLatin1String("video")) {
         label.insert("width", handle.value("width").toInt());
         label.insert("height", handle.value("height").toInt());
+        // Video Frame's face counts the frames as its kernel does (engine/frame_pick.h), from the same probe.
+        label.insert("frames", handle.value("frames").toInteger());
+        label.insert("fps", handle.value("fps").toDouble());
     }
     return label;
 }
@@ -1302,8 +1305,9 @@ public:
         }
     }
 
-    // A thumbnail of an input file (Load Image before it runs): what the run could read only.
-    void previewFile(const QString &token, const QString &path) {
+    // A thumbnail of an input file (Load Image before it runs): what the run could read only. A video (Load Video's) is probed
+    // as the node's run probes it, without hashing the whole file (the label has no hash), and answered as a video result's label is (mediaLabel).
+    void previewFile(const QString &token, const QString &path, bool video) {
         if (m_quitting)
             return;
         // CanvasRuns has taken a relative path from the workflow's folder; one still relative
@@ -1323,8 +1327,11 @@ public:
         }
         const QFileInfo info(file);
         QJsonObject t;
-        if (info.isFile() && info.isReadable())
+        if (info.isFile() && info.isReadable() && !video)
             t = thumbnailOf(QJsonObject{{"path", info.absoluteFilePath()}}, m_thumbnails);
+        else if (info.isFile() && info.isReadable())
+            if (const Result<MediaHandle> probed = MediaHandle::describe(MediaType::Video, info.absoluteFilePath()))
+                t = mediaLabel(probed->toJson());
         emit filePreviewed(token, path, t.isEmpty() ? QJsonObject{{"missing", true}} : t);
     }
 
@@ -2069,8 +2076,8 @@ void RunService::check(const RunRequest &request, int ticket) {
                               Qt::QueuedConnection);
 }
 
-void RunService::previewFile(const QString &token, const QString &path) {
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, token, path] { w->previewFile(token, path); },
+void RunService::previewFile(const QString &token, const QString &path, bool video) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, token, path, video] { w->previewFile(token, path, video); },
                               Qt::QueuedConnection);
 }
 

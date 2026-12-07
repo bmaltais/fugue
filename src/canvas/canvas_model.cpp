@@ -37,6 +37,8 @@ using namespace canvas_detail;
 
 namespace {
 
+// The height under a Video Frame face's picture, in units: VideoFrameView.qml's two 7u bars and the 1u gap above them.
+constexpr qreal kFrameControlsUnits = 15;
 constexpr qreal columnGap = 80;
 constexpr qreal stackGap = 40;
 
@@ -137,6 +139,7 @@ QVariant NodeList::data(const QModelIndex &index, int role) const {
     case LiveStage: return run.liveStage;
     case Compare: return run.compare;
     case Media: return run.media;
+    case FrameVideo: return run.frameVideo;
     case Viewport: return run.viewport;
     case CompareView: return m_canvas->isCompare(row.id) ? QVariant(m_canvas->compareView(row.id)) : QVariant(QVariantMap());
     case Notice: return run.notice;
@@ -156,7 +159,7 @@ QHash<int, QByteArray> NodeList::roleNames() const {
             {Color, "color"}, {Pinned, "pinned"}, {RunState, "runState"}, {Progress, "progress"},
             {Seconds, "seconds"}, {Error, "error"}, {Warnings, "warnings"}, {Thumbnail, "thumbnail"},
             {ThumbnailInfo, "thumbnailInfo"}, {Footer, "footer"}, {FooterTip, "footerTip"}, {ThumbnailFile, "thumbnailFile"}, {ThumbnailRect, "thumbnailRect"}, {ThumbnailText, "thumbnailText"}, {ThumbnailDim, "thumbnailDim"}, {ThumbnailCrop, "thumbnailCrop"}, {LiveFrame, "liveFrame"}, {LiveAspect, "liveAspect"}, {LiveText, "liveText"}, {LiveStage, "liveStage"},
-            {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"}, {Viewport, "viewport"},
+            {Compare, "compare"}, {CompareView, "compareView"}, {Media, "media"}, {FrameVideo, "frameVideo"}, {Viewport, "viewport"},
             {Notice, "notice"}, {UpdateAvailable, "updateAvailable"}, {Category, "category"}, {GroupSize, "groupSize"}, {NewerMajor, "newerMajor"}, {Stack, "stack"},
             {ErrorDetail, "errorDetail"}, {ErrorPack, "errorPack"}, {RunsOn, "runsOn"},
             {NodePin, "nodePin"}, {RunCapabilities, "runCapabilities"},
@@ -899,7 +902,9 @@ void CanvasModel::layOut(NodeRow &row, const RunInfo *assumed) const {
             // A sound's player is a bar (its aspect is below the least a picture has).
             const qreal least = run->media.value(QStringLiteral("type")) == QLatin1String("audio") ? 0.2 : 0.5;
             const qreal height = qRound(width * std::clamp(run->thumbnailAspect, least, 1.0));
-            row.thumbnail = QRectF(inset, top + m_padTop, width, height + extra);
+            // Video Frame's face (VideoFrameView.qml) has its frame controls under the picture: two bars and a gap.
+            const qreal controls = run->frameVideo.isEmpty() ? 0 : qRound(kFrameControlsUnits * unit());
+            row.thumbnail = QRectF(inset, top + m_padTop, width, height + controls + extra);
             top = row.thumbnail.bottom();
             if (hasStrip) {
                 row.strip = QRectF(inset, top + unit(), width, qRound(stripUnits(run) * unit()));
@@ -2717,6 +2722,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     run.liveStage = state.value("liveStage").toString();
     run.compare = state.value("compare").toMap();
     run.media = state.value("media").toMap();
+    run.frameVideo = state.value("frameVideo").toMap();
     run.viewport = state.value("viewport").toMap();
     run.viewPhoto = state.value("viewPhoto").toString();
     run.viewRun = state.value("viewRun").toInt();
@@ -2737,7 +2743,7 @@ void CanvasModel::setRunState(const QString &node, const QVariantMap &state) {
     m_run.insert(node, run);
     relayOut(r, {NodeList::RunState, NodeList::Progress, NodeList::Seconds, NodeList::Error, NodeList::Warnings,
                  NodeList::Thumbnail, NodeList::ThumbnailInfo, NodeList::Footer, NodeList::FooterTip, NodeList::ThumbnailFile, NodeList::ThumbnailText, NodeList::ThumbnailDim, NodeList::ThumbnailCrop, NodeList::LiveFrame, NodeList::LiveAspect, NodeList::LiveText, NodeList::LiveStage,
-                 NodeList::Compare, NodeList::Media, NodeList::Viewport, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
+                 NodeList::Compare, NodeList::Media, NodeList::FrameVideo, NodeList::Viewport, NodeList::Outputs, NodeList::Notice, NodeList::ErrorDetail, NodeList::ErrorPack, NodeList::RunsOn, NodeList::Items, NodeList::Item, NodeList::StripRect, NodeList::ActionRect, NodeList::Action});
     if (previewChanged)
         emit previewSizeChanged(node);
     if (!run.thumbnailId.isEmpty() && before.thumbnailId != run.thumbnailId && isCrop(node))

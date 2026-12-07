@@ -3,7 +3,7 @@
   "id": "fugue/video-frame",
   "version": "1.0.0",
   "name": "Video Frame",
-  "description": "Takes one frame of a video as a picture, losslessly: the real frame nearest to a position along the video.",
+  "description": "Takes one frame of a video as a picture, losslessly: the real frame nearest to a position along the video. Set to Pick by hand, the run stops here so you can step to the frame on the node; Use this frame runs the rest of the workflow without making the video again. From the command line Pick by hand fails with needs_person unless --continue-pauses is given, which takes the frame at Position.",
   "category": "Video",
   "keywords": ["frame", "still", "extract", "screenshot", "grab", "snapshot", "picture", "clip", "movie"],
   "runtime": {"kind": "builtin"},
@@ -11,7 +11,13 @@
   "inputs": [
     {"name": "video", "type": "video", "label": "Video"},
     {"name": "position", "type": "number", "label": "Position", "default": 1, "min": 0, "max": 1, "step": 0.05,
-     "description": "Where along the video, as a fraction of its frames: 0 is the first frame, 1 the last, 0.5 the middle."}
+     "description": "Where along the video, as a fraction of its frames: 0 is the first frame, 1 the last, 0.5 the middle."},
+    {"name": "mode", "type": "text", "label": "Mode", "default": "Use position", "choices": ["Use position", "Pick by hand", "Keep last pick"],
+     "description": "Use position takes the frame at Position on every run. Pick by hand stops the run here: step to the frame on the node and press Use this frame, and the rest of the workflow runs with it while everything before comes from the cache. Keep last pick stops only when the video is not the one you picked from."},
+    {"name": "approved", "type": "text", "label": "Approved", "default": "", "internal": true,
+     "description": "The content hash of the video the frame was picked from, set by Use this frame."},
+    {"name": "resume", "type": "text", "label": "Resume", "default": "", "internal": true,
+     "description": "Set by a run: continue (pass everything on), stored (use the stored answer) or fail (needs_person)."}
   ],
   "outputs": [
     {"name": "image", "type": "image", "label": "Image"}

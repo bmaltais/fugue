@@ -30,6 +30,8 @@ Item {
     property string kind: "video"
     property string label
     property bool expandable: false
+    // The bar; off where the caller draws its own controls (Video Frame's face), which drive the player through `engine` and seek().
+    property bool bar: true
     // The card showing it (CanvasNode), none off the canvas: where another card lies over this one its bar and volume wheel are not its own.
     property var card: null
     // The picture's corner: the thumbnail's by default; the Compact node card gives the well's (docs/canvas-look.md 20.14).
@@ -68,7 +70,8 @@ Item {
         return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
     }
 
-    activeFocusOnTab: hasSource
+    // Without its bar its caller has the keys (Video Frame's face steps by frames; these arrows seek by seconds): Tab passes it by.
+    activeFocusOnTab: hasSource && view.bar
     Accessible.role: Accessible.Grouping
     Accessible.name: label
     Keys.onSpacePressed: event => KitKeys.press(event, () => view.toggle())
@@ -119,7 +122,7 @@ Item {
         visible: view.kind !== "video" || view.failed || !view.hasSource
         anchors.fill: parent
         anchors.margins: 2 * view.look.unit
-        anchors.bottomMargin: view.barHeight + 2 * view.look.unit
+        anchors.bottomMargin: (view.bar ? view.barHeight : 0) + 2 * view.look.unit
         text: view.failed ? qsTr("Cannot play this file") : view.label
         textFormat: Text.PlainText
         horizontalAlignment: Text.AlignHCenter
@@ -147,8 +150,9 @@ Item {
 
     // The bar sits on the picture, not on the theme: white on black, as the thumbnail's chip.
     Rectangle {
-        id: bar
+        id: barArea
         objectName: "mediaBar"
+        visible: view.bar
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -272,7 +276,7 @@ Item {
             height: parent.height
             // Only where there is room: a narrow node face keeps the mute button, and the wheel and
             // Up and Down still change the volume.
-            visible: bar.width >= 70 * view.look.unit
+            visible: barArea.width >= 70 * view.look.unit
             Accessible.role: Accessible.Slider
             Accessible.name: qsTr("Volume")
             Accessible.description: qsTr("%1%").arg(Math.round(shown * 100))
