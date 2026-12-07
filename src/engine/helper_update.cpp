@@ -194,6 +194,7 @@ PairOutcome runPodInstall(const QString &podId, const PairOptions &options, Remo
     plan.steps.removeIf([](const PairStep &step) { return step.kind == PairStep::Kind::SaveProvider; });
     callbacks.verify = nullptr;
     callbacks.confirmRollback = nullptr;
+    callbacks.deferOptional = true; // the ONNX CUDA add-on: the caller runs it once the pod is ready, under its own limits (outcome.deferred)
     PairOutcome outcome = runPairing(plan, shell, QString(), callbacks);
     if (!outcome.ok)
         return outcome;
@@ -201,6 +202,7 @@ PairOutcome runPodInstall(const QString &podId, const PairOptions &options, Remo
     const Errors problems = described ? updatedBuildProblems(options.name, described.value(), expected) : described.errors();
     if (hasErrors(problems)) {
         outcome.ok = false;
+        outcome.deferred.clear();
         outcome.errors << problems;
         const PairOutcome back = rollbackPairing(plan, shell, callbacks);
         outcome.rolledBack = back.rolledBack;

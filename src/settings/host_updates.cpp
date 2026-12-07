@@ -8,6 +8,7 @@
 #include <atomic>
 #include <utility>
 
+#include "engine/onnx_addon.h"
 #include "engine/ssh_check.h"
 #include "engine/ssh_session.h"
 
@@ -244,7 +245,9 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
                         m_autoTried.remove(key);
             if (outcome.ok) {
                 const QString done = (install ? tr("Installed: %1 runs this Fugue's helper.") : tr("Updated: %1 runs this Fugue's helper.")).arg(name);
-                setHost(name, {{"state", "done"}, {"text", automatic ? done + QLatin1Char(' ') + tr("Fugue did it on its own.") : done}, {"hint", QString()}});
+                // The ONNX CUDA add-on notes (not installed, why) go in the hint, and its state beside, as data for the row.
+                setHost(name, {{"state", "done"}, {"text", automatic ? done + QLatin1Char(' ') + tr("Fugue did it on its own.") : done}, {"hint", outcome.notes.join(QLatin1Char(' '))},
+                               {"onnxAddon", onnxAddonStatusText(outcome.onnxAddon)}});
                 if (automatic)
                     emit automaticNotice(install ? tr("Installed Fugue's helper on %1.").arg(name) : tr("Updated %1's helper to this Fugue's build; its session was restarted.").arg(name));
             } else {

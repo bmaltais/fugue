@@ -173,6 +173,29 @@ Without an add-on the order is what it was (`FUGUE_ONNXRUNTIME`, beside the bina
 cudart, cuBLAS (cuBLASLt first), cuRAND and cuDNN **by full path**, so a CUDA or cuDNN of the system never takes their place; the provider's
 `RUNPATH` (`$ORIGIN`) finds the rest in the same folder.
 
+**Installing it on a host.** `fugue pair`, the host updates ("Update <host>") and a RunPod start put it beside the helper
+(`src/engine/onnx_addon.h`, `pairing.cpp`), on a release install only, **last**: after the helper is switched, running, checked and its marker
+removed, so a slow or failing download can never cancel the run or put the helper back. The host is read in the same ssh read as before: the NVIDIA
+driver (`nvidia-smi --query-gpu=driver_version`) and the add-on in place (`onnx-cuda/manifest.json`, and `onnx-cuda/.tarball-sha256`, the sha256 of the
+tarball the install unpacked). It is installed when the host has an NVIDIA card, the driver is 580 or newer (CUDA 13), the signed `SHA256SUMS` of the
+release lists the add-on for the host's architecture, and that sha256 is not the one stamped there. An older driver skips it with the warning "driver
+N is too old for the ONNX CUDA add-on (needs 580)"; no card, nothing (a release helper install needs a card anyway). The host downloads it itself with
+the tools the helper install already needs (curl, tar, zstd; no Python), into a `mktemp -d` folder (`onnx-cuda.tmp.XXXXXX`) in the helper's folder (the
+target's disk, not a small `/tmp`; a stale one older than three hours is removed), after checking the free space there (about 6 GB, 9 GB when it
+replaces one; less is a note "not enough free space: needs about N GB"). The download has a hard cap (`curl --max-time`, 25 minutes; a RunPod start
+gives it what is left of its ready limit, and none when under 2 minutes). It checks the signed sha256, unpacks, checks the add-on's manifest and
+libraries, and only then swaps with **two renames**: the old `onnx-cuda/` moves into the temp folder, the new one takes its place, and the first is
+put back if the second fails. A failure at any point before the swap leaves the old add-on untouched. In the milliseconds between the two renames
+there is no `onnx-cuda/`: a helper that starts loading it then finds none (`device auto` runs that job on the processor, `cuda` fails plainly); a
+helper that has already opened the old libraries keeps them (the files stay mapped). The helper picks its add-on once, at its first ONNX job, so a
+helper that has not run one yet, and every helper started after the swap, use the new one; nothing else is done to a running helper.
+The step is optional: a failure (no space, a bad download, a tarball that is no add-on, a stop) is a note ("The ONNX CUDA add-on was not installed
+(...); ONNX ops run on the processor until it is installed" or "the add-on already there stays in use"), never a failed pairing, and the cancelling
+of the run (a RunPod ready limit, Ctrl-C) cannot undo a helper that is running. The result of `fugue pair` carries `onnx_cuda_addon` (`state`:
+installed, outdated, not_installed, not_needed, driver_too_old, not_in_release; `text`: "ONNX CUDA add-on: installed v1, ONNX Runtime 1.32.0");
+the Providers row data (`HostUpdates`) gets the notes as its hint and the status as `onnxAddon`; a RunPod start says the notes in its progress.
+`--uninstall` removes the add-on with the helper.
+
 A CUDA that cannot start (a library missing from `lib/`, the driver too old) is one plain sentence, not a Conv node's error: `device cuda`
 fails with `input_invalid` ("cuDNN is missing for ONNX Runtime's CUDA provider; install the ONNX CUDA add-on, or use the processor", "the NVIDIA driver is
 too old ... update the driver to 580 or newer"), and `device auto` runs on the processor and says the same in one log line. The check runs
