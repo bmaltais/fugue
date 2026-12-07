@@ -4,6 +4,7 @@
 #include "engine/ssh_session.h"
 
 #include <QCoreApplication>
+#include <algorithm>
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QUrl>
@@ -91,14 +92,10 @@ Origin originOf(const ProviderInstance &instance) {
     return Origin::Added;
 }
 
-bool isFound(const ProviderInstance &instance) {
-    if (instance.type == QLatin1String("omarchy")) {
-        if (instance.address.isEmpty())
-            return true;
-        const QString host = QUrl(instance.address).host();
-        return !host.isEmpty() && instance.name == shortName(host); // `network.json` names the entry after its host; one the person added has its own name
-    }
-    return instance.type == QLatin1String("fugue-helper") && instance.address.isEmpty() && instance.name == QLatin1String("Fugue helper");
+bool isFound(const ProviderInstance &instance, const QList<ProviderInstance> &detected) {
+    return std::any_of(detected.cbegin(), detected.cend(), [&](const ProviderInstance &each) {
+        return each.name == instance.name && each.type == instance.type && each.address == instance.address;
+    });
 }
 
 QList<ProviderInstance> orderByMachine(QList<ProviderInstance> instances) {

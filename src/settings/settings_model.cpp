@@ -89,11 +89,11 @@ struct ModuleField {
 // omarchy declares none; fugue-helper declares idle_timeout_s (engine/helper_provider.h); http declares
 // api, image_models, text_models and timeout_s (engine/http_provider.h). A
 // field the file holds that no module declares is shown as it is, secret when its name says so.
-QList<ModuleField> moduleFields(const ProviderInstance &instance) {
+QList<ModuleField> moduleFields(const ProviderInstance &instance, bool found) {
     static const QRegularExpression secretName(QStringLiteral("key|token|secret|password"),
                                                QRegularExpression::CaseInsensitiveOption);
     QList<ModuleField> fields;
-    if (isFound(instance))
+    if (found)
         return fields; // the system provides it and Fugue only reads it: nothing here to set
     // A helper on another machine runs as its host's own service and ends itself: Fugue never stops it by a timer, so the idle setting would do nothing there.
     const bool helperHere = instance.type == QLatin1String("fugue-helper") && instance.address.isEmpty();
@@ -207,7 +207,10 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
             m_testBeforeInstall.remove(name); // its Test said there was no helper (or an older one): the new helper answered, so the row is Ready
             m_tests.insert(name, QVariantMap{{"state", "ok"}, {"text", tr("Installed: the helper answers.")}, {"hint", QString()}, {"command", QString()}});
             emit providerTestsChanged();
-        } else if (install && m_tests.value(name).toMap().value("state").toString() == QLatin1String("installing")) {
+        } else if (install) {
+            m_installFailedAt.insert(name, QDateTime::currentMSecsSinceEpoch());
+        }
+        if (!ok && install && m_tests.value(name).toMap().value("state").toString() == QLatin1String("installing")) {
             const QVariant before = m_testBeforeInstall.take(name); // the Helper row says why it failed; the Test's own line (and its retry chip) come back
             if (before.isValid())
                 m_tests.insert(name, before);
@@ -751,11 +754,13 @@ QString machineKindName(MachineKind kind) {
 QVariantList SettingsModel::providers() const {
     QVariantList list;
     const SpendLedger ledger;
+    const QList<ProviderInstance> detected = defaultProviderInstances(); // what Fugue itself finds: those lines have nothing to edit while they are on
     for (qsizetype at = 0; at < m_instances.size(); ++at) {
         const ProviderInstance &instance = m_instances.at(at);
+        const bool found = instance.enabled && isFound(instance, detected); // off, or no longer found: the switch and Remove are back
         QVariantList fields;
         QString missingRequired;
-        for (const ModuleField &field : moduleFields(instance)) {
+        for (const ModuleField &field : moduleFields(instance, found)) {
             const QJsonValue value = instance.settings.value(field.name);
             const QString text = value.isString() ? value.toString() : value.isDouble() ? QString::number(value.toDouble())
                                                   : value.isBool() ? (value.toBool() ? QStringLiteral("true") : QStringLiteral("false"))
@@ -850,8 +855,8 @@ QVariantList SettingsModel::providers() const {
         const Machine machine = machineOf(instance);
         const QVariantMap test = m_tests.value(instance.name).toMap();
         const QVariantMap update = m_hostUpdates.hosts().value(instance.name).toMap();
-        const ToDo todo = whatToDo(test.value("state").toString(), test.value("hint").toString(), test.value("command").toString(),
-                                   update.value("state").toString(), update.value("hint").toString());
+        const ToDo todo = whatToDo(test.value("state").toString(), test.value("hint").toString(), test.value("command").toString(), test.value("at").toLongLong(),
+                                   update.value("state").toString(), update.value("hint").toString(), m_installFailedAt.value(instance.name));
         const ServiceFacts facts = serviceFacts(instance, originOf(instance), description, presetId);
         const bool machineFirst = at == 0 || machineOf(m_instances.at(at - 1)) != machine;
         const bool machineLast = at + 1 == m_instances.size() || machineOf(m_instances.at(at + 1)) != machine;
@@ -866,7 +871,7 @@ QVariantList SettingsModel::providers() const {
                                 {"offerTitle", facts.offer},
                                 {"serviceTitle", facts.product},
                                 {"serviceLine", facts.line},
-                                {"found", isFound(instance)}, // the system provides it: its page has status and what it offers, no fields, switch or Remove
+                                {"found", found}, // the system provides it and it is on: its page has status and what it offers, no fields, switch or Remove
                                 {"todoText", todo.text}, // after a failed ssh install, the one thing to do (engine/provider_todo.h)
                                 {"todoCommand", todo.command},
                                 {"chips", facts.chips},
@@ -932,7 +937,7 @@ void SettingsModel::testProvider(const QString &name) {
         if (!self)
             return;
         self->m_tests.insert(name, QVariantMap{{"state", check.ok ? "ok" : "error"}, {"text", check.warning.isEmpty() ? check.text : check.text + QLatin1Char('\n') + check.warning}, {"hint", check.hint},
-                                                 {"noModelFolders", check.noModelFolders},
+                                                 {"noModelFolders", check.noModelFolders}, {"at", QDateTime::currentMSecsSinceEpoch()},
                                                  {"command", check.helperMissing ? QStringLiteral("fugue pair --ssh ") + destination : QString()}});
         emit self->providerTestsChanged();
         // A host with no helper: install it on its own, once per host in a process; the chip below is the retry (spec 8.7).
@@ -1041,7 +1046,7 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
     } else {
         bool known = false, isBool = false;
         QString defaultValue;
-        for (const ModuleField &declared : moduleFields(instance)) {
+        for (const ModuleField &declared : moduleFields(instance, instance.enabled && isFound(instance, defaultProviderInstances()))) {
             known = known || declared.name == field;
             if (declared.name == field) {
                 isBool = declared.isBool;

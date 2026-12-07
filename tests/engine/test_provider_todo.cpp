@@ -10,19 +10,23 @@ class TestProviderTodo : public QObject {
     Q_OBJECT
 private slots:
     void aFailedInstallReplacesTheStaleTestAdvice() {
-        const ToDo todo = whatToDo("error", "Install it there (fugue pair --ssh testhost).", "fugue pair --ssh testhost", "error", "Set the Model folders of this provider.");
+        const ToDo todo = whatToDo("error", "Install it there (fugue pair --ssh testhost).", "fugue pair --ssh testhost", 100, "error", "Set the Model folders of this provider.", 200);
         QCOMPARE(todo.text, QStringLiteral("Set the Model folders of this provider."));
         QCOMPARE(todo.command, QStringLiteral("fugue pair --ssh testhost")); // retry stays one click away
     }
+    void aTestMadeAfterTheFailedInstallWins() {
+        const ToDo todo = whatToDo("error", "Check that `ssh testhost` works.", "", 300, "error", "Set the Model folders of this provider.", 200);
+        QCOMPARE(todo.text, QStringLiteral("Check that `ssh testhost` works."));
+    }
     void theTestAdviceStandsWhenNoInstallFailed() {
-        const ToDo todo = whatToDo("error", "Check that `ssh testhost` works.", "", "", "");
+        const ToDo todo = whatToDo("error", "Check that `ssh testhost` works.", "", 0, "", "", 0);
         QCOMPARE(todo.text, QStringLiteral("Check that `ssh testhost` works."));
         QVERIFY(todo.command.isEmpty());
     }
     void nothingIsSaidWhileAnInstallRunsOrAfterAnAnswer() {
-        QVERIFY(whatToDo("error", "stale", "cmd", "running", "").text.isEmpty());
-        QVERIFY(whatToDo("ok", "", "", "", "").text.isEmpty());
-        QVERIFY(whatToDo("", "", "", "error", "").text.isEmpty()); // an error with no hint says nothing to do
+        QVERIFY(whatToDo("error", "stale", "cmd", 1, "running", "", 2).text.isEmpty());
+        QVERIFY(whatToDo("ok", "", "", 0, "", "", 0).text.isEmpty());
+        QVERIFY(whatToDo("", "", "", 0, "error", "", 0).text.isEmpty()); // an error with no hint says nothing to do
     }
 };
 

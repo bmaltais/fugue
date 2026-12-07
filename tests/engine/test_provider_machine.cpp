@@ -120,15 +120,18 @@ private slots:
     }
 
     // The engine orders the list as it loads it, so what a run walks is what the page shows; the file is not rewritten until the next save.
-    // What the system provides has no fields, switch or Remove on its page; what the person added keeps them.
-    void foundServicesAreTheOnesTheSystemProvides() {
-        QVERIFY(isFound(entry("This machine", "omarchy")));
-        QVERIFY(isFound(entry("Fugue helper", "fugue-helper")));
-        QVERIFY(isFound(entry("gx10-f5f4", "omarchy", "https://gx10-f5f4.taild10b64.ts.net")));
-        QVERIFY(!isFound(entry("Omarchy host", "omarchy", "https://studio.example.ts.net"))); // added by hand: its own name
-        QVERIFY(!isFound(entry("Fugue helper 2", "fugue-helper")));
-        QVERIFY(!isFound(entry("gx10-helper", "fugue-helper", "http://100.84.169.13:8787", paired("gx10-f5f4"))));
-        QVERIFY(!isFound(entry("RunPod", "runpod")));
+    // What Fugue itself detects is found, by membership: a hand-added entry, even one named like a host, is not; nor is one whose service is gone.
+    void foundServicesAreTheOnesFugueDetects() {
+        const QList<ProviderInstance> detected{entry("This machine", "omarchy"), entry("Fugue helper", "fugue-helper"),
+                                               entry("gx10-f5f4", "omarchy", "https://gx10-f5f4.taild10b64.ts.net")};
+        QVERIFY(isFound(entry("This machine", "omarchy"), detected));
+        QVERIFY(isFound(entry("Fugue helper", "fugue-helper"), detected));
+        QVERIFY(isFound(entry("gx10-f5f4", "omarchy", "https://gx10-f5f4.taild10b64.ts.net"), detected));
+        QVERIFY(!isFound(entry("gx10-f5f4", "omarchy", "https://other.example.ts.net"), detected)); // named after a host, but its own address: the person's
+        QVERIFY(!isFound(entry("studio", "omarchy", "https://studio.example.ts.net"), detected)); // added by hand, or its host is no longer paired
+        QVERIFY(!isFound(entry("Fugue helper 2", "fugue-helper"), detected));
+        QVERIFY(!isFound(entry("gx10-helper", "fugue-helper", "http://100.84.169.13:8787", paired("gx10-f5f4")), detected));
+        QVERIFY(!isFound(entry("This machine", "omarchy"), {})); // omarchy-local-ai is gone: nothing detects it
     }
 
     void loadingAFileOrdersItByMachine() {

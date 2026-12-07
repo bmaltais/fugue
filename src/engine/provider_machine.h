@@ -43,9 +43,10 @@ Machine machineOf(const ProviderInstance &instance);
 enum class Origin { None, Found, Paired, Added };
 Origin originOf(const ProviderInstance &instance);
 
-// Whether the entry is a service the system provides and Fugue only reads: omarchy-local-ai here or on a paired host (as `network.json`
-// names it), or this computer's own Fugue helper. Such a line has nothing to edit, switch or remove (the Providers detail page, spec 8.2).
-bool isFound(const ProviderInstance &instance);
+// Whether the entry is one of `detected` (defaultProviderInstances(): what Fugue itself finds: omarchy-local-ai here and on paired hosts, this
+// computer's Fugue helper), by name, type and address. Membership, not a guess from the name: an entry the person added, or one whose service
+// is gone (the host unpaired, the helper uninstalled), is not found, so it keeps its fields and its Remove.
+bool isFound(const ProviderInstance &instance, const QList<ProviderInstance> &detected);
 
 // The same entries, each machine's together (see above). Stable.
 QList<ProviderInstance> orderByMachine(QList<ProviderInstance> instances);
