@@ -27,6 +27,8 @@ QString runAddonInstall(const AddonInstallJob &job, const std::function<void(con
     const QStringList notes = outcome.notes.mid(notesBefore);
     for (const QString &note : notes)
         say(note);
+    if (notes.isEmpty()) // the log's last word on it (the window's pod log stopped at the download's last line before)
+        say(QStringLiteral("The ONNX CUDA add-on is installed on %1.").arg(job.where));
     return notes.join(QLatin1Char(' ')); // only this install's own: a note the helper install left in the seed is not a failure
 }
 

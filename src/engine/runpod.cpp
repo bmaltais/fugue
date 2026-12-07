@@ -369,6 +369,38 @@ Errors RunPodSecrets::clearPodKey(const QString &podId) {
 
 QString runPodStatePath() { return stateDir() + QStringLiteral("/runpod.json"); }
 
+void noteRecordedAddon(HostAddon &addon, const RunPodState &state) {
+    if (state.state != QLatin1String("ready") || addon.state() != HostAddon::State::Idle)
+        return;
+    if (state.addon == QLatin1String("installed"))
+        addon.markInstalled();
+    else if (state.addon == QLatin1String("failed") || state.addon == QLatin1String("unusable"))
+        addon.skip(state.addonNote.isEmpty() ? QStringLiteral("it did not install") : state.addonNote, state.addon == QLatin1String("failed"));
+}
+
+void noteRecordedPodAddons(HostAddons &addons, const QString &statePath) {
+    const QJsonObject all = readAll(statePath);
+    for (auto it = all.begin(); it != all.end(); ++it) {
+        const RunPodState recorded = RunPodState::fromJson(it.value().toObject());
+        if (recorded.addon.isEmpty() || addons.find(it.key()))
+            continue;
+        noteRecordedAddon(*addons.get(it.key()), recorded);
+    }
+}
+
+QString recordedAddonWord(const HostAddon &addon) {
+    switch (addon.state()) {
+    case HostAddon::State::Installed:
+        return QStringLiteral("installed");
+    case HostAddon::State::Failed:
+        return QStringLiteral("failed");
+    case HostAddon::State::Skipped:
+        return addon.offerable() ? QStringLiteral("failed") : QStringLiteral("unusable");
+    default:
+        return {};
+    }
+}
+
 QJsonObject RunPodState::toJson() const {
     QJsonObject o{{"state", state}, {"pod_id", podId}, {"gpu_id", gpuId}, {"gpu", gpuName}, {"price_per_hour", pricePerHour},
                   {"started_at", textOf(startedAt)}, {"last_activity", textOf(lastActivity)}, {"ended_at", textOf(endedAt)},
@@ -384,6 +416,10 @@ QJsonObject RunPodState::toJson() const {
         o.insert("layout", layout);
         o.insert("helper_build", helperBuild);
         o.insert("watch", watch);
+        if (!addon.isEmpty()) {
+            o.insert("addon", addon);
+            o.insert("addon_note", addonNote);
+        }
     }
     if (ownerPid > 0) {
         o.insert("owner_pid", double(ownerPid));
@@ -416,6 +452,8 @@ RunPodState RunPodState::fromJson(const QJsonObject &o) {
     s.layout = o.value("layout").toString();
     s.helperBuild = o.value("helper_build").toString();
     s.watch = o.value("watch").toString();
+    s.addon = o.value("addon").toString();
+    s.addonNote = o.value("addon_note").toString();
     s.ownerPid = qint64(o.value("owner_pid").toDouble());
     s.heartbeat = timeOf(o.value("heartbeat").toString());
     if (!s.podId.isEmpty() && !validPodId(s.podId)) { // never trust an id from a file to build a URL
@@ -507,6 +545,7 @@ RunPod::RunPod(const ProviderInstance &instance, RunPodHttp *http, Options optio
             reap([](const QString &) {});
     });
     connect(&m_beat, &QTimer::timeout, this, &RunPod::beat);
+    noteRecordedAddon(*addon(), state()); // a pod another process started: its add-on as that process left it
 }
 
 RunPod::~RunPod() {
@@ -1501,6 +1540,8 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
                 st.state = QStringLiteral("ready");
                 st.watch = out.watch;
                 st.helperBuild = out.helperBuild;
+                st.addon = out.addonSteps.isEmpty() ? recordedAddonWord(*podAddon) : QString(); // one that installs next is recorded when it is over
+                st.addonNote = st.addon.isEmpty() ? QString() : podAddon->reason();
                 st.lastActivity = now();
                 return true;
             });
@@ -1521,9 +1562,10 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
 void RunPod::installAddonInBackground(const QString &podId, const QList<PairStep> &deferred, const PairOutcome &seed, const SshHost &host,
                                       const std::function<void(const QString &)> &say, const std::function<void(const QString &)> &sayInPlace,
                                       const std::shared_ptr<std::atomic<bool>> &cancel, const std::shared_ptr<std::atomic<bool>> &stop) {
-    Q_UNUSED(podId)
     AddonInstallJob job;
     job.steps = deferred;
+    for (PairStep &step : job.steps) // a pod has no update to run again: its retries are these
+        step.failNote = QStringLiteral("ONNX ops run on the pod's processor until it is installed; a run that needs it offers it again, and `fugue runpod start` tries again");
     job.seed = seed;
     job.host = host;
     job.shell = m_options.shell;
@@ -1532,18 +1574,112 @@ void RunPod::installAddonInBackground(const QString &podId, const QList<PairStep
     job.sayInPlace = sayInPlace;
     // From any thread (a run's yes to the offer retries from the run's): the worker is made on this object's thread, and only if it still lives.
     const QPointer<RunPod> self(this);
-    startAddonInstall(addon(), job, [self](std::function<void()> work) {
+    const std::shared_ptr<HostAddon> podAddon = addon(); // read here: the worker must not read m_instance
+    startAddonInstall(podAddon, job, [self, podId, podAddon](std::function<void()> work) {
         if (!self)
             return;
-        QMetaObject::invokeMethod(self.data(), [self, work = std::move(work)] {
+        QMetaObject::invokeMethod(self.data(), [self, podId, podAddon, work = std::move(work)] {
             if (!self)
                 return;
-            self->startWorker([self, work] {
-                work();
-                // The pod was in use by the install: the idle clock starts when it ends, not before.
+            self->startWorker([self, work, podId, podAddon] {
+                // One install on a pod at a time on this computer: the window's and a `fugue runpod start` must not unpack into the same folder.
+                const PairHostLock lock(QStringLiteral("runpod-addon-") + podId);
+                if (lock.locked())
+                    work();
+                else
+                    podAddon->install([](const std::function<void(const QString &)> &) {
+                        return QStringLiteral("another Fugue on this computer is installing it on this pod now");
+                    });
+                // The pod was in use by the install: the idle clock starts when it ends, not before. Where it ended is recorded, so a
+                // process that did not install it (a later `fugue run`) knows.
                 if (self)
-                    QMetaObject::invokeMethod(self.data(), [self] { if (self) self->touch(); }, Qt::QueuedConnection);
+                    QMetaObject::invokeMethod(self.data(), [self, podId] {
+                        if (!self)
+                            return;
+                        self->touch();
+                        self->recordAddon(podId);
+                        emit self->addonSettled();
+                    }, Qt::QueuedConnection);
             });
+        }, Qt::QueuedConnection);
+    });
+}
+
+void RunPod::recordAddon(const QString &podId) {
+    const std::shared_ptr<HostAddon> podAddon = addon();
+    const QString word = recordedAddonWord(*podAddon);
+    const QString note = word.isEmpty() ? QString() : podAddon->reason();
+    update([&](RunPodState &st) {
+        if (st.podId != podId || (st.addon == word && st.addonNote == note))
+            return false;
+        st.addon = word;
+        st.addonNote = note;
+        return true;
+    });
+}
+
+void RunPod::installAddon(Done done) {
+    const RunPodState s = state();
+    if (s.state != QLatin1String("ready") || s.transport != QLatin1String("ssh"))
+        return QTimer::singleShot(0, this, [this, done] {
+            done(failure(QStringLiteral("usage"), QStringLiteral("%1 has no ready pod to put the ONNX CUDA add-on on.").arg(m_instance.name), QStringLiteral("Start one with `fugue runpod start`.")));
+        });
+    if (addon()->state() == HostAddon::State::Installing)
+        return QTimer::singleShot(0, this, [this, done] { done(Result<QJsonObject>(status())); });
+    const SshHost target = runPodSshHostOf(m_instance.name, s, m_options.keysRoot, false);
+    if (target.destination.isEmpty() || !QFileInfo::exists(target.identityFile))
+        return QTimer::singleShot(0, this, [this, done, s] {
+            done(failure(QStringLiteral("provider_unreachable"), QStringLiteral("Fugue has no ssh key for pod %1, so it cannot put the ONNX CUDA add-on on it.").arg(s.podId),
+                         QStringLiteral("Stop the pod and start another: a start installs the add-on.")));
+        });
+    emit progress(QStringLiteral("Looking for the ONNX CUDA add-on on pod %1.").arg(s.podId));
+    touch(); // the idle stop never ends the pod under its own look
+    const auto cancel = m_cancel;
+    const auto stop = m_provisionStop;
+    const Options options = m_options;
+    startWorker([=, this] {
+        PairOutcome planned;
+        [&] {
+            const std::function<bool()> cancelled = [cancel, stop] { return cancel->load() || stop->load(); };
+            const Result<SignedRelease> source = options.helperSource ? options.helperSource()
+                                                                      : fetchHelperUpdateSource(thisFugueReleaseTag(), thisFugueEnginePins(), releasePublicKeyPem(), cancelled);
+            if (!source) {
+                planned.errors << makeError(QStringLiteral("provider_unreachable"), QStringLiteral("Fugue could not read this build's release, which says which add-on the pod needs."),
+                                            source.errors().first().message);
+                return;
+            }
+            const std::unique_ptr<RemoteShell> shell = options.shell ? options.shell(target, cancelled) : std::make_unique<SshShell>(target, cancelled);
+            const PairOptions plan = podInstallOptions(s, source.value());
+            planned = options.addonPlan ? options.addonPlan(plan, *shell) : planPodAddon(plan, *shell);
+        }();
+        QMetaObject::invokeMethod(this, [=, this] {
+            const RunPodState current = state();
+            if (current.podId != s.podId || current.state != QLatin1String("ready"))
+                return done(failure(QStringLiteral("cancelled"), QStringLiteral("The pod was ended before its add-on was looked at.")));
+            if (!planned.ok) {
+                const Error first = planned.errors.isEmpty() ? makeError(QStringLiteral("provider_unreachable"), QStringLiteral("Fugue could not read the pod.")) : planned.errors.first();
+                return done(failure(first.code.isEmpty() ? QStringLiteral("provider_unreachable") : first.code,
+                                    QStringLiteral("The ONNX CUDA add-on could not be looked at on pod %1: %2 The pod is still running.").arg(s.podId, first.message), first.hint));
+            }
+            if (!planned.deferred.isEmpty()) {
+                const QPointer<RunPod> self(this);
+                const auto say = [self](const QString &line) {
+                    if (self)
+                        QMetaObject::invokeMethod(self.data(), [self, line] { if (self) emit self->progress(line); }, Qt::QueuedConnection);
+                };
+                const auto sayInPlace = [self](const QString &line) {
+                    if (self)
+                        QMetaObject::invokeMethod(self.data(), [self, line] { if (self) emit self->progressInPlace(line); }, Qt::QueuedConnection);
+                };
+                installAddonInBackground(s.podId, planned.deferred, planned, target, say, sayInPlace, m_cancel, m_provisionStop);
+            } else if (addon()->state() != HostAddon::State::Installing) {
+                addon()->reset();
+                noteAddonDecision(*addon(), planned.onnxAddon);
+                recordAddon(s.podId);
+                if (const QString text = onnxAddonStatusText(planned.onnxAddon); !text.isEmpty())
+                    emit progress(text + QLatin1Char('.'));
+            }
+            done(Result<QJsonObject>(status()));
         }, Qt::QueuedConnection);
     });
 }
@@ -1573,6 +1709,8 @@ void RunPod::ended(const RunPodState &old, const QString &reason) {
     addon()->reset();                                            // the next pod starts with no add-on
     s.state = QStringLiteral("stopped");
     s.podId.clear();
+    s.addon.clear();
+    s.addonNote.clear();
     s.endedAt = now();
     s.endReason = reason;
     s.lastCostUsd = cost;
@@ -1590,7 +1728,7 @@ void RunPod::stop(Done done, const QString &reason) {
         return QTimer::singleShot(0, this, [this, done] { done(keyMissing()); });
     const bool wasBusy = m_busy;
     m_busy = true;
-    emit progress(QStringLiteral("Ending pod %1 (the volume is kept).").arg(s.podId));
+    emit progress(s.volumeId.isEmpty() ? QStringLiteral("Ending pod %1.").arg(s.podId) : QStringLiteral("Ending pod %1 (the volume is kept).").arg(s.podId));
     const auto notEnded = [this, s](const QString &why) {
         return failure(QStringLiteral("provider_unreachable"), QStringLiteral("Pod %1 was NOT ended (%2). It may still be billing; it stays recorded here.").arg(s.podId, why),
                        QStringLiteral("Try again, or end it in the RunPod console (runpod.io/console/pods)."));
@@ -1789,6 +1927,7 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
                     installAddonInBackground(podId, updatedOutcome.deferred, updatedOutcome, target, say, {}, m_cancel, m_provisionStop);
                 } else {
                     noteAddonDecision(*addon(), updatedOutcome.onnxAddon);
+                    recordAddon(podId);
                 }
             }
         }, Qt::QueuedConnection);

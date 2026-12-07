@@ -1293,6 +1293,26 @@ private slots:
         QCOMPARE(w.host->jobs().size(), 0); // no silent fallback
     }
 
+    // A pod's (a fresh `fugue run` finds its failed add-on recorded): the hint is the command that installs it on the running pod.
+    void aPodsMissingAddonWithNobodyToAskNamesRunPodStart() {
+        RunOnWorld w(QStringLiteral("image.depth"));
+        for (auto &entry : w.world.providers)
+            if (entry.instance.name == QLatin1String("gx10"))
+                entry.instance.type = QStringLiteral("runpod");
+        HostAddons addons;
+        addons.get("gx10")->skip("not enough free space", true);
+        RunEnvironment env = w.world.environment();
+        env.addons = &addons;
+        RunOptions options;
+        options.remoteAllowed = {"gx10"}; // a pod is off this machine: the person allowed it
+        Run run(w.graph("gx10"), w.world.folder(), env, options);
+        run.start();
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().errors.first().code, QStringLiteral("onnx_addon_missing"));
+        QVERIFY2(run.outcome().errors.first().hint.contains("fugue runpod start --provider gx10"), qPrintable(run.outcome().errors.first().hint));
+        QCOMPARE(w.host->jobs().size(), 0);
+    }
+
     void aYesToTheOfferInstallsItAndTheJobGoesAfter() {
         RunOnWorld w(QStringLiteral("image.depth"));
         HostAddons addons;

@@ -214,6 +214,26 @@ PairOutcome runPodInstall(const QString &podId, const PairOptions &options, Remo
     return outcome;
 }
 
+PairOutcome planPodAddon(const PairOptions &options, RemoteShell &shell) {
+    PairOutcome outcome;
+    const Result<RemoteState> detected = detectRemote(shell, options.models, {}, options.libDir);
+    if (!detected) {
+        outcome.errors = detected.errors();
+        return outcome;
+    }
+    const PairPlan plan = planPairing(options, detected.value());
+    if (!plan.ok()) {
+        outcome.errors = plan.problems;
+        return outcome;
+    }
+    outcome.onnxAddon = plan.onnxAddon;
+    for (const PairStep &step : plan.steps)
+        if (step.optional)
+            outcome.deferred << step;
+    outcome.ok = true;
+    return outcome;
+}
+
 PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOptions &options, RemoteShell &shell, const QString &providersPath,
                                 PairCallbacks callbacks, UpdateMode mode) {
     PairOutcome refused;

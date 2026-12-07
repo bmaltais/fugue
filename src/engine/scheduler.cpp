@@ -3574,9 +3574,11 @@ private:
             again();
             return false;
         }
-        if (!m_env.offerAddon) {
+        if (!m_env.offerAddon) { // no one to ask (the command line): the command that installs it
+            const bool pod = m_providers.at(n.instance).instance.type == QLatin1String("runpod");
             failed(n, nodeError(QStringLiteral("onnx_addon_missing"), QStringLiteral("%1 has no ONNX CUDA add-on%2, and this step needs it.").arg(host, why),
-                                QStringLiteral("Run `fugue pair --ssh %1 --upgrade` to install it.").arg(host)));
+                                pod ? QStringLiteral("Run `fugue runpod start --provider %1` to install it on the running pod (nothing more is rented), or use device cpu.").arg(host)
+                                    : QStringLiteral("Run `fugue pair --ssh %1 --upgrade` to install it.").arg(host)));
             return false;
         }
         n.addon.asked = true;

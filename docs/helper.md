@@ -205,6 +205,13 @@ that cannot run it (driver too old, no add-on in the release) fails a node set t
 helper falls back to the processor, saying why in its log, as it did before the add-on was a window step. A no to the offer is remembered for the run's host. `fugue pair`
 has no window and installs inline as before. A pod's end, and a host that is removed or whose helper is being updated, reset its add-on state.
 
+On the command line (fugue#997 RunPod check): `fugue runpod start` waits for the pod's add-on before it exits (a process that ended first stopped
+the install), with the download as one line rewritten in place on a terminal, and ends with how it went; a failed add-on leaves the pod Ready and
+says so. Run on a ready pod, `fugue runpod start` rents nothing: it reads the pod and installs the add-on when it is missing. Where the add-on
+ended is recorded in `runpod.json` (`addon`: installed, failed, unusable; `addon_note`), so a later `fugue run` on the pod knows it: a step that
+needs a missing one fails before its job is sent (`onnx_addon_missing`, with `fugue runpod start --provider <name>` as the hint). The pod log ends
+the add-on with "The ONNX CUDA add-on is installed on the pod." or the reason it was not.
+
 A CUDA that cannot start (a library missing from `lib/`, the driver too old) is one plain sentence, not a Conv node's error: `device cuda`
 fails with `input_invalid` ("cuDNN is missing for ONNX Runtime's CUDA provider; install the ONNX CUDA add-on, or use the processor", "the NVIDIA driver is
 too old ... update the driver to 580 or newer"), and `device auto` runs on the processor and says the same in one log line. The check runs
