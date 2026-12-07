@@ -26,6 +26,7 @@
 #include "settings/host_updates.h"
 #include "settings/model_setup.h"
 #include "settings/packs_model.h"
+#include "settings/provider_checker.h"
 #include "settings/runpod_model.h"
 #include "engine/settings.h"
 
@@ -258,7 +259,13 @@ public:
     Q_INVOKABLE bool providerMatches(const QString &query, const QVariantMap &item) const;
     // Connects to an ssh host, runs describe and keeps one line in `providerTests`: the GPU, the helper and engine build and whether it
     // matches this Fugue, or why not (engine/ssh_check.h). Nothing else changes.
+    // For a service on this computer or the person's network (an omarchy or Fugue helper address, a model server) it asks the service
+    // again now (the same describe the page makes when it opens) and its line says what came.
     Q_INVOKABLE void testProvider(const QString &name);
+    // The page opens: asks each service on this computer or the person's network that has no fresh answer (provider_checker.h). Quiet,
+    // bounded, and never waited for: the lines say "Checking…" and change when the answers come.
+    Q_INVOKABLE void checkProviders();
+    ProviderChecker *providerChecker() { return &m_checker; } // a test gives it a fake service
     QVariantMap providerTests() const { return m_tests; }
     HostUpdates *hostUpdates() { return &m_hostUpdates; }
     bool updateHosts() const { return m_effective.settings.updateHosts; }
@@ -301,6 +308,7 @@ private:
     EffectiveSettings m_effective;  // m_file layered over m_base (spec 1.4.2)
     QList<ProviderInstance> m_instances;
     RunPodModel m_runpod{[this] { return m_instances; }, this}; // after m_instances: it reads them
+    ProviderChecker m_checker{this};
     HostUpdates m_hostUpdates{hostUpdateSeams(), this};           // after m_instances and m_providersPath, which its seams read
     bool m_providersSaved = false;
     // What m_instances was read from (providersSnapshot()), to tell an edit made outside

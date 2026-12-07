@@ -26,6 +26,12 @@ ColumnLayout {
     readonly property real u: look.unit
     readonly property SettingsModel model: host.model
     spacing: 0
+    Component.onCompleted: model.checkProviders() // a light, bounded check of the services on this computer and network: the lines say what answered
+
+    Connections { // an entry added, or the file changed outside: what has no fresh answer is asked (the rest is kept)
+        target: page.model
+        function onProvidersChanged() { page.model.checkProviders() }
+    }
 
     property string expandedName // the one open row ("" none)
     property var advancedOpen: ({}) // name -> true
@@ -600,6 +606,22 @@ ColumnLayout {
                         value: row.modelData.budget
                         placeholder: qsTr("No limit")
                         onCommitted: text => page.edit(() => page.model.setProviderField(row.index, "monthly_budget_usd", text))
+                    }
+                }
+                // A service on this computer or the network (omarchy-local-ai, a Fugue helper, a model server): ask it again, and say why it did not answer.
+                KitRow {
+                    look: page.look
+                    visible: row.modelData.checkable === true && row.modelData.enabled
+                    label: qsTr("Test")
+                    hintLines: 3
+                    hint: row.modelData.statusReason !== "" ? qsTr("%1: %2").arg(row.modelData.statusText).arg(row.modelData.statusReason) : qsTr("Asks it now whether it answers")
+                    KitChip {
+                        objectName: "providerCheck-" + row.index
+                        look: page.look
+                        text: qsTr("Test")
+                        Accessible.name: qsTr("Test %1").arg(row.modelData.name)
+                        dimmed: row.modelData.status === "checking"
+                        onTapped: if (!dimmed) page.model.testProvider(row.modelData.name)
                     }
                 }
                 // An ssh host: connect, run describe, and say what answered (the GPU, the helper and engine build) or why not.

@@ -543,7 +543,7 @@ private slots:
         QCOMPARE(model.providers().at(first).toMap().value("address").toString(), QStringLiteral("spark"));
         // A destination alone does not make it Ready: nothing says the helper is there until a Test (or a describe) has answered.
         QCOMPARE(model.providers().at(first).toMap().value("status").toString(), QStringLiteral("notTested"));
-        QCOMPARE(model.providers().at(first).toMap().value("statusText").toString(), QStringLiteral("Not tested"));
+        QCOMPARE(model.providers().at(first).toMap().value("statusText").toString(), QStringLiteral("Not checked"));
         QVERIFY(!model.providers().at(first).toMap().value("statusStrong").toBool());
         QCOMPARE(loadProviderInstances(providersFile()).value().at(first).address, QStringLiteral("ssh://spark"));
         QVERIFY(!model.setProviderField(first, "jump", "-J x").isEmpty());
@@ -993,7 +993,7 @@ private slots:
         SettingsModel model;
         const QVariantMap first = model.providers().first().toMap(); // the built-in "This machine"
         QCOMPARE(first.value("placement").toString(), QStringLiteral("machine"));
-        QCOMPARE(first.value("status").toString(), QStringLiteral("ready"));
+        QCOMPARE(first.value("status").toString(), QStringLiteral("notChecked")); // nothing has asked omarchy-local-ai yet: no "Ready"
         QVERIFY(!first.value("statusStrong").toBool());
         QCOMPARE(model.addPreset("fal"), QString());
         QCOMPARE(model.addPreset("cloudflare"), QString());
@@ -1017,22 +1017,126 @@ private slots:
         };
         const int fal = rowOf("fal.ai");
         QCOMPARE(model.setProviderField(fal, "key", "k"), QString());
-        QCOMPARE(instance("fal.ai").value("status").toString(), QStringLiteral("ready"));
+        QCOMPARE(instance("fal.ai").value("status").toString(), QStringLiteral("notChecked")); // a cloud service is not asked: its key is all that is known
         QCOMPARE(model.setProviderField(fal, "enabled", false), QString());
         QCOMPARE(instance("fal.ai").value("status").toString(), QStringLiteral("off"));
         // Cloudflare needs its account id besides the token.
         QCOMPARE(model.setProviderField(rowOf("Cloudflare Workers AI"), "key", "k"), QString());
         QCOMPARE(instance("Cloudflare Workers AI").value("status").toString(), QStringLiteral("needsAccount"));
         QCOMPARE(model.setProviderField(rowOf("Cloudflare Workers AI"), "account_id", "abc"), QString());
-        QCOMPARE(instance("Cloudflare Workers AI").value("status").toString(), QStringLiteral("ready"));
-        // A helper with no address is the built-in one: ready. With an address it needs a key; the address makes it a network service,
+        QCOMPARE(instance("Cloudflare Workers AI").value("status").toString(), QStringLiteral("notChecked"));
+        // A helper with no address is the built-in one: idle when this computer has one to start, not found when it has none. With an address it needs a key; the address makes it a network service,
         // localhost a local one.
-        QCOMPARE(instance("Fugue helper").value("status").toString(), QStringLiteral("ready"));
+        QCOMPARE(instance("Fugue helper").value("status").toString(), QStringLiteral("notFound")); // the tests have no helper installed (FUGUE_HELPER is empty)
         QCOMPARE(model.setProviderField(rowOf("Fugue helper"), "address", "https://studio.example.ts.net"), QString());
         QCOMPARE(instance("Fugue helper").value("status").toString(), QStringLiteral("needsKey"));
         QCOMPARE(instance("Fugue helper").value("placement").toString(), QStringLiteral("network"));
         QCOMPARE(model.setProviderField(rowOf("Fugue helper"), "address", "http://localhost:9000"), QString());
         QCOMPARE(instance("Fugue helper").value("placement").toString(), QStringLiteral("machine"));
+    }
+
+    // A line says what is known: nothing is "Ready" until the service answered; the page's check says Online, or why not.
+    void aServiceSaysWhatAnsweredAndWhyNot() {
+        QJsonArray providers;
+        providers.append(QJsonObject{{"name", "This machine"}, {"type", "omarchy"}});
+        providers.append(QJsonObject{{"name", "gx10-f5f4"}, {"type", "omarchy"}, {"address", "https://gx10-f5f4.taild10b64.ts.net"}});
+        providers.append(QJsonObject{{"name", "gx10-helper"}, {"type", "fugue-helper"}, {"address", "http://100.84.169.13:8787"}, {"key", "k"}});
+        providers.append(QJsonObject{{"name", "studio"}, {"type", "omarchy"}, {"address", "https://studio.taild10b64.ts.net"}});
+        providers.append(QJsonObject{{"name", "OpenAI"}, {"type", "http"}, {"address", "https://api.openai.com/v1"}, {"key", "k"}});
+        writeFile(providersFile(), QJsonDocument(QJsonObject{{"providers", providers}}).toJson());
+        SettingsModel model;
+        const auto row = [&](const QString &name) {
+            for (const QVariant &p : model.providers())
+                if (p.toMap().value("name").toString() == name)
+                    return p.toMap();
+            return QVariantMap();
+        };
+        QStringList asked;
+        model.providerChecker()->setDescribe([&](const ProviderInstance &instance, Reply<Description> reply) {
+            asked << instance.name;
+            if (instance.name == "gx10-f5f4")
+                return reply(Result<Description>(Description{}));
+            if (instance.name == "gx10-helper")
+                return reply(Result<Description>(makeError("provider_unreachable", "gx10-helper (http://100.84.169.13:8787): cannot reach it: Network unreachable.")));
+            if (instance.name == "studio")
+                return reply(Result<Description>(makeError("provider_unreachable", "studio refused the key (HTTP 401).")));
+            reply(Result<Description>(makeError("provider_unreachable", "Omarchy's local models are not set up on this machine (no status.json).")));
+        });
+        for (const char *name : {"This machine", "gx10-f5f4", "gx10-helper", "studio", "OpenAI"})
+            QCOMPARE(row(name).value("status").toString(), QStringLiteral("notChecked")); // before anything asked
+        model.checkProviders();
+        QCOMPARE(asked.size(), 4); // the cloud service is not asked
+        QVERIFY(!asked.contains("OpenAI"));
+        QCOMPARE(row("gx10-f5f4").value("status").toString(), QStringLiteral("online"));
+        QCOMPARE(row("gx10-f5f4").value("statusText").toString(), QStringLiteral("Online"));
+        QVERIFY(!row("gx10-f5f4").value("statusStrong").toBool());
+        QCOMPARE(row("gx10-helper").value("status").toString(), QStringLiteral("notAnswering"));
+        QVERIFY(row("gx10-helper").value("statusStrong").toBool());
+        QVERIFY(!row("gx10-helper").value("statusReason").toString().isEmpty());
+        QCOMPARE(row("studio").value("statusText").toString(), QStringLiteral("Key refused"));
+        QCOMPARE(row("This machine").value("statusText").toString(), QStringLiteral("Not found"));
+        QCOMPARE(row("OpenAI").value("status").toString(), QStringLiteral("notChecked"));
+        QVERIFY(row("gx10-f5f4").value("checkable").toBool());
+        QVERIFY(!row("OpenAI").value("checkable").toBool());
+
+        // An answer is kept for a minute: opening the page again asks nothing; the Test button asks again.
+        asked.clear();
+        model.checkProviders();
+        QVERIFY(asked.isEmpty());
+        model.testProvider("gx10-f5f4");
+        QCOMPARE(asked, QStringList{"gx10-f5f4"});
+        // The list read again (the file edited outside) asks nothing more: what is fresh is kept.
+        model.checkProviders();
+        QVERIFY(asked.size() == 1);
+        // A key changed is another service: it is asked again, and until then it is not claimed to answer.
+        QCOMPARE(model.setProviderField(2, "key", "other"), QString());
+        QCOMPARE(row("gx10-helper").value("status").toString(), QStringLiteral("notChecked"));
+        // A host turned off is not asked and says Off.
+        QCOMPARE(model.setProviderField(3, "enabled", false), QString());
+        QCOMPARE(row("studio").value("status").toString(), QStringLiteral("off"));
+    }
+
+    // A paired host whose network.json is old must not turn red: the check reads the file as it is and never runs omarchy-local-ai's survey
+    // (which can outlast the check's deadline, once per host at the same moment).
+    void theCheckNeverRunsTheTailnetSurvey() {
+        QTemporaryDir home, bin;
+        const QByteArray oldHome = qgetenv("HOME"), oldPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] {
+            qputenv("HOME", oldHome);
+            qputenv("PATH", oldPath);
+        });
+        qputenv("HOME", home.path().toUtf8());
+        const QString marker = bin.filePath("survey-ran");
+        writeFile(bin.filePath("omarchy-local-ai"), "#!/bin/sh\ntouch '" + marker.toUtf8() + "'\nexit 0\n");
+        QVERIFY(QFile::setPermissions(bin.filePath("omarchy-local-ai"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        qputenv("PATH", bin.path().toUtf8() + ":" + oldPath);
+        writeFile(home.filePath(".local/state/omarchy/agent-local/network.json"),
+                  R"({"schema": 1, "updated_ms": 0, "models": {}, "hosts": {"studio": {"paired": true, "state": "offline"}}})");
+        QJsonArray providers;
+        providers.append(QJsonObject{{"name", "studio"}, {"type", "omarchy"}, {"address", "https://studio.tail1234.ts.net"}});
+        writeFile(providersFile(), QJsonDocument(QJsonObject{{"providers", providers}}).toJson());
+        SettingsModel model;
+        model.checkProviders(); // the real describe
+        QTRY_COMPARE_WITH_TIMEOUT(model.providers().first().toMap().value("status").toString(), QStringLiteral("notAnswering"), 3000);
+        QTest::qWait(300);
+        QVERIFY2(!QFileInfo::exists(marker), "the page's check ran the survey");
+    }
+
+    // A service that says nothing does not hold the line: it says Checking, then Not answering at the deadline; a late answer is dropped.
+    void aSilentServiceIsGivenUpOnAtTheDeadline() {
+        QJsonArray providers;
+        providers.append(QJsonObject{{"name", "gx10-f5f4"}, {"type", "omarchy"}, {"address", "https://gx10-f5f4.taild10b64.ts.net"}});
+        writeFile(providersFile(), QJsonDocument(QJsonObject{{"providers", providers}}).toJson());
+        SettingsModel model;
+        Reply<Description> late;
+        model.providerChecker()->setDeadline(150);
+        model.providerChecker()->setDescribe([&](const ProviderInstance &, Reply<Description> reply) { late = reply; });
+        model.checkProviders();
+        QCOMPARE(model.providers().first().toMap().value("status").toString(), QStringLiteral("checking"));
+        QTRY_COMPARE_WITH_TIMEOUT(model.providers().first().toMap().value("status").toString(), QStringLiteral("notAnswering"), 2000);
+        QVERIFY(model.providers().first().toMap().value("statusReason").toString().contains("answer"));
+        late(Result<Description>(Description{})); // too late: the line keeps what it said
+        QCOMPARE(model.providers().first().toMap().value("status").toString(), QStringLiteral("notAnswering"));
     }
 
     // The engine's placement and key rule: a helper without an address is the built-in one (no key); a plain http endpoint off the
@@ -1044,7 +1148,7 @@ private slots:
         const int helper = model.providers().size() - 2;
         QVariantMap built = model.providers().at(helper).toMap();
         QCOMPARE(built.value("placement").toString(), QStringLiteral("machine"));
-        QCOMPARE(built.value("status").toString(), QStringLiteral("ready"));
+        QCOMPARE(built.value("status").toString(), QStringLiteral("notFound"));
         QVERIFY(!built.value("keyRequired").toBool());
         QCOMPARE(model.setProviderField(helper + 1, "address", "https://api.example.com"), QString());
         const QVariantMap http = model.providers().at(helper + 1).toMap();
