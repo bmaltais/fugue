@@ -20,6 +20,7 @@
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
 #include "engine/atomic_file.h"
+#include "engine/helper_provider.h"
 #include "engine/host_folders.h"
 #include "engine/host_models.h"
 #include "engine/node_picture.h"
@@ -28,6 +29,7 @@
 #include "engine/pack_loader.h"
 #include "engine/paths.h"
 #include "engine/project.h"
+#include "engine/provider_check.h"
 #include "engine/provider_machine.h"
 #include "engine/providers_file.h"
 #include <QPointer>
@@ -208,6 +210,7 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
             testProvider(name);
     });
     connect(this, &SettingsModel::providersChanged, &m_hostUpdates, &HostUpdates::refresh);
+    connect(&m_checker, &ProviderChecker::changed, this, &SettingsModel::providersChanged); // a service answered, or did not: its line changes
     connect(this, &SettingsModel::providerTestsChanged, this, &SettingsModel::providersChanged); // a Test says whether a row is Ready, and what the host holds
     connect(this, &SettingsModel::changed, &m_hostUpdates, &HostUpdates::refresh);
     connect(this, &SettingsModel::providerTestsChanged, &m_hostUpdates, &HostUpdates::refresh);
@@ -785,8 +788,12 @@ QVariantList SettingsModel::providers() const {
         const bool isSsh = instance.type == QLatin1String("ssh");
         const QString sshTest = m_tests.value(instance.name).toMap().value("state").toString();
         const bool keyRequired = !isSsh && (placement == QLatin1String("cloud") || (instance.type == QLatin1String("fugue-helper") && !instance.address.isEmpty()));
-        // What the row says: Off beats everything; else what blocks it (it is "strong"), else Ready.
-        QString status = QStringLiteral("ready");
+        // What the row says: Off beats everything; else what blocks it (it is "strong"); else what is known of the service: a word that
+        // says it answered (Running, Online), that it was not asked ("Not checked"), or why it did not answer (provider_check.h).
+        const ServiceKind kind = serviceKindOf(instance);
+        const ProviderCheck check = m_checker.of(instance);
+        QString status;
+        QString statusReason;
         if (!instance.enabled)
             status = QStringLiteral("off");
         else if (isSsh && instance.address.isEmpty())
@@ -795,17 +802,29 @@ QVariantList SettingsModel::providers() const {
             status = QStringLiteral("testFailed");
         else if (isSsh && sshTest == QLatin1String("installing"))
             status = QStringLiteral("installing");
-        else if (isSsh && sshTest != QLatin1String("ok") && !rememberedPairedHelper(instance))
-            status = QStringLiteral("notTested"); // a destination alone does not say the helper is there: a Test, or an answer remembered, does
+        else if (isSsh && sshTest == QLatin1String("ok"))
+            status = QStringLiteral("ready"); // its Test reached the helper
+        else if (isSsh)
+            status = QStringLiteral("notTested"); // a destination alone does not say the helper is there; an answer remembered from a run does not say it is there now
         else if (keyRequired && !keySet)
             status = QStringLiteral("needsKey");
         else if (podUp)
             status = QStringLiteral("podUp");
         else if (!missingRequired.isEmpty())
             status = QStringLiteral("needsAccount");
-        const QString statusText = status == QLatin1String("off") ? tr("Off") : status == QLatin1String("needsKey") ? tr("Needs a key") : status == QLatin1String("podUp") ? tr("Pod running")
-                                   : status == QLatin1String("needsAccount") ? tr("Needs the account id") : status == QLatin1String("needsHost") ? tr("Needs a destination")
-                                   : status == QLatin1String("notTested") ? tr("Not tested") : status == QLatin1String("testFailed") ? tr("Test failed") : status == QLatin1String("installing") ? tr("Installing…") : tr("Ready");
+        else {
+            const Readiness known = readinessOf(kind, check, kind == ServiceKind::LocalHelper && !helperProgram(hasNvidiaGpu()).isEmpty());
+            status = known.id;
+            statusReason = known.reason;
+        }
+        const QHash<QString, QString> words{{"off", tr("Off")}, {"needsKey", tr("Needs a key")}, {"podUp", tr("Pod running")}, {"needsAccount", tr("Needs the account id")},
+                                            {"needsHost", tr("Needs a destination")}, {"notTested", tr("Not checked")}, {"notChecked", tr("Not checked")},
+                                            {"testFailed", tr("Test failed")}, {"installing", tr("Installing…")}, {"ready", tr("Ready")}, {"running", tr("Running")},
+                                            {"online", tr("Online")}, {"idle", tr("Idle")}, {"stopped", tr("Stopped")}, {"checking", tr("Checking…")},
+                                            {"notAnswering", tr("Not answering")}, {"keyRefused", tr("Key refused")}, {"notFound", tr("Not found")}};
+        const QString statusText = words.value(status);
+        // Only what the person must act on, or what bills, stands out; a plain answer or "Not checked" does not.
+        const bool statusStrong = QStringList{"needsKey", "podUp", "needsAccount", "needsHost", "testFailed", "installing", "notAnswering", "keyRefused", "notFound"}.contains(status);
         // What the host last said of its model folders and its fetch cache (engine/host_folders.h), kept: nothing is asked here.
         QVariantList hostFolderRows;
         QString hostFoldersLine, hostCacheLine;
@@ -848,7 +867,9 @@ QVariantList SettingsModel::providers() const {
                                 {"keyRequired", keyRequired},
                                 {"status", status},
                                 {"statusText", statusText},
-                                {"statusStrong", status != QLatin1String("ready") && status != QLatin1String("off") && status != QLatin1String("notTested")}, // a running pod bills: it stands out
+                                {"statusStrong", statusStrong}, // a running pod bills, and a service that does not answer needs a look: they stand out
+                                {"statusReason", statusReason}, // why it did not answer, in one plain sentence; empty when it did, or was not asked
+                                {"checkable", kind == ServiceKind::FoundLocal || kind == ServiceKind::Network}, // the Test button asks it again
                                 {"address", isSsh ? sshDestinationOf(instance.address) : instance.address}, // an ssh host is typed without its scheme
                                 {"ssh", isSsh},
                                 {"hostFolders", hostFolderRows},
@@ -877,8 +898,12 @@ HostUpdates::Seams SettingsModel::hostUpdateSeams() {
     return seams;
 }
 
+void SettingsModel::checkProviders() { m_checker.check(m_instances); }
+
 void SettingsModel::testProvider(const QString &name) {
     const auto found = std::find_if(m_instances.cbegin(), m_instances.cend(), [&](const ProviderInstance &each) { return each.name == name; });
+    if (found != m_instances.cend() && isCheckedOnOpen(*found))
+        return m_checker.check({*found}, true);
     if (found == m_instances.cend() || found->type != QLatin1String("ssh") || m_tests.value(name).toMap().value("state").toString() == QLatin1String("running")
         || m_tests.value(name).toMap().value("state").toString() == QLatin1String("installing"))
         return;

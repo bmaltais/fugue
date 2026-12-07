@@ -30,7 +30,6 @@
   "No model folders found in the host's usual places": "No model folders found in the host's usual places",
   "No models found": "No models found",
   "Not read yet": "Not read yet",
-  "Not tested": "Not tested",
   "On the host. Empty is the usual ones (ComfyUI/models, fugue-models); Test lists what it holds": "On the host. Empty is the usual ones (ComfyUI/models, fugue-models); Test lists what it holds",
   "Test failed": "Test failed",
   "Test the host first: its usual model folders are not known yet, and adding one now would replace them.": "Test the host first: its usual model folders are not known yet, and adding one now would replace them.",
@@ -3777,5 +3776,14 @@
   "no budget limit": "no budget limit",
   "no volume": "no volume",
   "you added it": "you added it",
-  "you added it with fugue pair": "you added it with fugue pair"
+  "you added it with fugue pair": "you added it with fugue pair",
+  "Not checked": "Not checked",
+  "Online": "Online",
+  "Idle": "Idle",
+  "Stopped": "Stopped",
+  "Checking…": "Checking…",
+  "Not answering": "Not answering",
+  "Key refused": "Key refused",
+  "Not found": "Not found",
+  "Asks it now whether it answers": "Asks it now whether it answers"
 }
