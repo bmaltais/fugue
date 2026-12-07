@@ -4,8 +4,8 @@
 #include "canvas/canvas_model.h"
 #include "canvas/input_links.h"
 #include "canvas/note_markdown.h"
+#include "open_outside.h"
 
-#include <QDesktopServices>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
@@ -349,7 +349,7 @@ bool CanvasModel::followNoteLink(const QString &href, bool graphLinks) {
         if (m_openUrl)
             m_openUrl(url);
         else
-            QDesktopServices::openUrl(url);
+            fugue::openOutside(url);
         return true;
     }
     case NoteLink::Kind::Node:

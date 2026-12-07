@@ -2,7 +2,6 @@
 
 #include <QClipboard>
 #include <QCryptographicHash>
-#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
@@ -15,6 +14,7 @@
 #include "engine/run_folder.h"
 #include "media/media_items.h"
 #include "media/thumbnail_cache.h"
+#include "open_outside.h"
 
 namespace fugue {
 
@@ -55,7 +55,7 @@ MediaLibrary::MediaLibrary(QString runsRoot, QString thumbDir, QString statePath
     : QObject(parent), m_runsRoot(runsRoot.isEmpty() ? RunFolder::defaultRoot() : std::move(runsRoot)),
       m_thumbDir(thumbDir.isEmpty() ? defaultThumbnailDir() : std::move(thumbDir)),
       m_state(statePath.isEmpty() ? stateDir() + QStringLiteral("/media.json") : std::move(statePath)),
-      m_openUrl([](const QUrl &url) { QDesktopServices::openUrl(url); }),
+      m_openUrl([](const QUrl &url) { fugue::openOutside(url); }),
       m_trash([](const QString &path) { return QFile::moveToTrash(path); }) {}
 
 QString MediaLibrary::thumbSource(const QString &path, int box) const {

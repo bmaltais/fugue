@@ -49,6 +49,12 @@ PhotoCraft's desktop entry and settings where they are, keeps its token and exch
 PhotoCraft it starts keeps its own folders outside the project. In a project the panel adds `FUGUE_HOME`, the window's root, so the Fugue the companion
 runs works in the same project (it redirects its own folders into that root again).
 
+The companion is always the person's program, wherever it is started from: its session (`session.json`, the token, the jobs that `pick`,
+`keep` and `discard` act on) is in the ordinary session's `XDG_RUNTIME_DIR`. A shell inside a project (a terminal started by Fugue in
+that project, with `FUGUE_HOME` set) has the project's `run/` folder there instead, so `fugue-photocraft` run from it does not find the
+session: run it from an ordinary shell, or give it the ordinary folder, `XDG_RUNTIME_DIR="$FUGUE_BASE_XDG_RUNTIME_DIR" fugue-photocraft ...`
+(decided 2026-12-07, medium-high: one rule for the companion, nothing in it knows projects).
+
 ## What the window shows
 
 The look is the Canvas task bar's ([ui-ergonomics.md](ui-ergonomics.md), the 2026-12-02 layout review): 1u between rows of a chunk, 3u between chunks (the head: status, picker, models; the form; Generate; the run; the result), the Canvas view's tone for the choosers, and nothing said when there is nothing to say. While PhotoCraft cannot be reached (Checking, NotRunning, Starting, Unavailable) the window is that one notice and **Start PhotoCraft**; the picker and the form come when PhotoCraft answers. Top to bottom:

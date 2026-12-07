@@ -119,8 +119,9 @@ private slots:
         InProject project;
         LauncherEntries entries({}, "fugue");
         QVERIFY(entries.add({"flux-schnell", "Flux", {}, {}}).isEmpty());
-        QVERIFY(QFile::exists(project.base("data/applications/fugue-app-flux-schnell.desktop")));
-        QVERIFY(!QFile::exists(project.root() + "/data/applications/fugue-app-flux-schnell.desktop"));
+        const QString name = LauncherEntries::desktopName("flux-schnell", project.root()); // this project's entry, not the Default's
+        QVERIFY(QFile::exists(project.base("data/applications/" + name + ".desktop")));
+        QVERIFY(!QDir(project.root() + "/data/applications").exists());
     }
 
     void anAddressOpensInTheOrdinaryEnvironment() {
@@ -135,6 +136,16 @@ private slots:
         QVERIFY(QDesktopServices::openUrl(QUrl("https://example.org/a?b=c")));
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(project.out()), 5000);
         QCOMPARE(project.said().value(3), QString("https://example.org/a?b=c"));
+        // A local address with more than a path goes whole: the part and the host are not dropped.
+        for (const QString &address : {QString("file:///p/manual.html#install"), QString("file://server/share/a.png")}) {
+            QFile::remove(project.out());
+            QVERIFY(openOutside(QUrl(address)));
+            QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(project.out()), 5000);
+            QCOMPARE(project.said().value(3), address);
+        }
+        // Nothing could be started: C++ hears it (Image > Open says so).
+        QVERIFY(QFile::remove(QFileInfo(project.out()).dir().filePath("bin/xdg-open")));
+        QVERIFY(!openOutside(QUrl::fromLocalFile("/p/a.png")));
     }
 };
 

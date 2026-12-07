@@ -4,7 +4,6 @@
 #include <cstring>
 #include <memory>
 #include <QCommandLineParser>
-#include <QDesktopServices>
 #include <QCommandLineOption>
 #include <QGuiApplication>
 
@@ -174,7 +173,7 @@ int main(int argc, char *argv[]) {
     // corner radius apply live from here; app.settings opens the panel.
     fugue::SettingsModel appSettings;
     appSettings.attach(&translator, &canvasModel, &registry, &theme);
-    appSettings.registerCommands(commands, [](const QUrl &url) { QDesktopServices::openUrl(url); });
+    appSettings.registerCommands(commands, [](const QUrl &url) { fugue::openOutside(url); });
     // The first-run model folder setup (#619): a yes changes what the templates and the banner find on disk.
     QObject::connect(appSettings.modelSetup(), &fugue::ModelSetup::applied, &workflows, &fugue::Workflows::modelFoldersChanged);
     // The Settings Folders page, the folder kinds and "Use my file" (the first-run setup says applied too).
@@ -329,7 +328,7 @@ int main(int argc, char *argv[]) {
         }
     }
     if (appArgument)
-        app.setDesktopFileName(fugue::LauncherEntries::desktopName(appRef->ref)); // ties the window to its launcher entry
+        app.setDesktopFileName(fugue::LauncherEntries::desktopName(appRef->ref, fugue::fugueHome())); // ties the window to its launcher entry
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

@@ -1,6 +1,7 @@
 // The launcher entries of apps (#398, apps/launcher_entries.h) and the words `--app` takes (apps/app_ref.h), against a scratch
 // data folder: nothing here touches the real ~/.local/share.
 
+#include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QTemporaryDir>
@@ -36,7 +37,7 @@ private slots:
         QTemporaryDir data;
         const QString picture = data.filePath("preview.png");
         QVERIFY(QImage(16, 16, QImage::Format_RGB32).save(picture));
-        const LauncherEntries entries(data.filePath("share"), "fugue");
+        const LauncherEntries entries(data.filePath("share"), "fugue", QString());
         QVERIFY(!entries.has("remove-background"));
         QVERIFY(entries.add({"remove-background", "Remove Background", "Cut a subject out", picture}).isEmpty());
         QVERIFY(entries.has("remove-background"));
@@ -47,8 +48,8 @@ private slots:
         QCOMPARE(line(text, "Type"), QStringLiteral("Application"));
         QCOMPARE(line(text, "Name"), QStringLiteral("Remove Background"));
         QCOMPARE(line(text, "Comment"), QStringLiteral("Cut a subject out"));
-        QCOMPARE(line(text, "Exec"), QStringLiteral("fugue --app remove-background"));
-        QCOMPARE(line(text, "StartupWMClass"), LauncherEntries::desktopName("remove-background")); // the window's own name
+        QCOMPARE(line(text, "Exec"), QStringLiteral("fugue --project default --app remove-background")); // never the project it last ran in
+        QCOMPARE(line(text, "StartupWMClass"), LauncherEntries::desktopName("remove-background", {})); // the window's own name
         const QString icon = line(text, "Icon");
         QCOMPARE(icon, data.filePath("share/fugue/app-icons/fugue-app-remove-background.png"));
         QVERIFY(QFileInfo(icon).isFile()); // a copy: the app's preview may move or be replaced
@@ -83,7 +84,7 @@ private slots:
 
     void aPathIsQuotedAndTwoAppsOfTheSameFileNameStayApart() {
         QTemporaryDir data;
-        const LauncherEntries entries(data.path(), "/opt/Fugue App/fugue.AppImage");
+        const LauncherEntries entries(data.path(), "/opt/Fugue App/fugue.AppImage", QString());
         const QString one = "/home/me/My Apps/lake.fugue";
         const QString two = "/home/me/Other/lake.fugue";
         QVERIFY(entries.add({one, "Lake", {}, {}}).isEmpty());
@@ -91,10 +92,39 @@ private slots:
         QVERIFY(entries.entryPath(one) != entries.entryPath(two));
         QVERIFY(entries.has(one) && entries.has(two));
         QCOMPARE(line(read(entries.entryPath(one)), "Exec"),
-                 QStringLiteral("\"/opt/Fugue App/fugue.AppImage\" --app \"/home/me/My Apps/lake.fugue\""));
-        QCOMPARE(LauncherEntries::execLine("fugue", "a\"b$c%d"), QStringLiteral("fugue --app \"a\\\"b\\$c%%d\""));
-        QVERIFY(LauncherEntries::desktopName(one).startsWith("fugue-app-lake-"));
-        QVERIFY(!LauncherEntries::desktopName("../etc").contains('/'));
+                 QStringLiteral("\"/opt/Fugue App/fugue.AppImage\" --project default --app \"/home/me/My Apps/lake.fugue\""));
+        QCOMPARE(LauncherEntries::execLine("fugue", "a\"b$c%d", {}), QStringLiteral("fugue --project default --app \"a\\\"b\\$c%%d\""));
+        QVERIFY(LauncherEntries::desktopName(one, {}).startsWith("fugue-app-lake-"));
+        QVERIFY(!LauncherEntries::desktopName("../etc", {}).contains('/'));
+    }
+
+    void anEntryMadeInAProjectOpensThatProjectAndLeavesTheDefaultsAlone() {
+        QTemporaryDir data;
+        const QString project = data.filePath("my project");
+        const QString bare = data.filePath("bare");
+        QVERIFY(QDir().mkpath(project) && QDir().mkpath(bare));
+        QFile manifest(project + "/project.json");
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        manifest.close();
+        const LauncherEntries inDefault(data.filePath("share"), "fugue", QString());
+        const LauncherEntries inProject(data.filePath("share"), "fugue", project);
+        const LauncherEntries inRoot(data.filePath("share"), "fugue", bare);
+        QVERIFY(inDefault.add({"flux", "Flux", {}, {}}).isEmpty());
+        QVERIFY(!inProject.has("flux")); // the Default's entry is not the project's
+        QVERIFY(inProject.add({"flux", "Flux", {}, {}}).isEmpty());
+        QVERIFY(inRoot.add({"flux", "Flux", {}, {}}).isEmpty());
+        QCOMPARE(QDir(data.filePath("share/applications")).entryList(QDir::Files).size(), 3);
+        QCOMPARE(line(read(inProject.entryPath("flux")), "Exec"), "fugue --project \"" + project + "\" --app flux");
+        QCOMPARE(line(read(inRoot.entryPath("flux")), "Exec"), "fugue --home " + bare + " --app flux"); // --project refuses a root with no project.json
+        const QString name = LauncherEntries::desktopName("flux", project);
+        QVERIFY(name.startsWith("fugue-app-p") && name.endsWith("-flux"));
+        QCOMPARE(name, LauncherEntries::desktopName("flux", project + "/")); // the window, started by the entry, names itself the same
+        QCOMPARE(line(read(inProject.entryPath("flux")), "StartupWMClass"), name);
+        QVERIFY(inProject.remove("flux").isEmpty());
+        QVERIFY(!inProject.has("flux"));
+        QVERIFY(inDefault.has("flux") && inRoot.has("flux")); // removing in the project leaves the others
+        QVERIFY(inDefault.remove("flux").isEmpty());
+        QVERIFY(inRoot.has("flux"));
     }
 
     void anEntryNamesAnAppThatItsWindowMustResolve() {

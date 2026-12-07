@@ -143,7 +143,7 @@ private slots:
         QVERIFY(file.open(QIODevice::ReadOnly));
         const QString text = QString::fromUtf8(file.readAll());
         QVERIFY(text.contains("Name=Block title\n"));
-        QVERIFY(text.contains("Exec=fugue --app test-app\n"));
+        QVERIFY(text.contains("Exec=fugue --project default --app test-app\n"));
         QTRY_VERIFY(find(app.window, "appLauncherToggle")->property("current").toBool());
         QVERIFY(find(app.window, "appLauncherToggle")->property("tip").toString().startsWith("In the app launcher"));
         QCOMPARE(app.workflows.notice(), QStringLiteral("Added to the app launcher"));

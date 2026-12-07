@@ -43,9 +43,36 @@ void keepDesktopSockets(const QByteArray &realRuntime) {
         qputenv("WAYLAND_DISPLAY", realRuntime + '/' + display);
     if (!qEnvironmentVariableIsSet("DBUS_SESSION_BUS_ADDRESS") && QFileInfo::exists(QString::fromLocal8Bit(realRuntime) + "/bus"))
         qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + realRuntime + "/bus");
-    for (const char *variable : {"PIPEWIRE_RUNTIME_DIR", "PULSE_RUNTIME_PATH"})
-        if (!qEnvironmentVariableIsSet(variable))
-            qputenv(variable, realRuntime);
+    // PipeWire's socket is <dir>/pipewire-0; PulseAudio's (and pipewire-pulse's) is <dir>/native, in the runtime's pulse/.
+    if (!qEnvironmentVariableIsSet("PIPEWIRE_RUNTIME_DIR"))
+        qputenv("PIPEWIRE_RUNTIME_DIR", realRuntime);
+    if (!qEnvironmentVariableIsSet("PULSE_RUNTIME_PATH"))
+        qputenv("PULSE_RUNTIME_PATH", realRuntime + "/pulse");
+}
+
+// Every variable setFugueHome may set or change.
+constexpr const char *kChanged[] = {"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TMPDIR",
+                                    "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "PIPEWIRE_RUNTIME_DIR", "PULSE_RUNTIME_PATH",
+                                    "CUDA_CACHE_PATH", "__GL_SHADER_DISK_CACHE_PATH"};
+
+// The ordinary session's value of each, saved before the first change so baseEnvironment() can give it back: a value as
+// FUGUE_BASE_<name>, a variable the session did not have in the list FUGUE_BASE_UNSET. Once: a second call, or a process
+// started in the root (FUGUE_HOME set), keeps the record it has. The XDG folders keep their resolved FUGUE_BASE_XDG_* below.
+void rememberOrdinarySession() {
+    if (qEnvironmentVariableIsSet("FUGUE_HOME") && qEnvironmentVariableIsSet("FUGUE_BASE_UNSET"))
+        return;
+    QByteArrayList unset;
+    for (const char *variable : kChanged) {
+        const QByteArray saved = QByteArray("FUGUE_BASE_") + variable;
+        if (!qEnvironmentVariableIsSet(variable)) {
+            unset << variable;
+            if (!QByteArray(variable).startsWith("XDG_"))
+                qunsetenv(saved.constData());
+        } else if (!QByteArray(variable).startsWith("XDG_") || qEnvironmentVariable(saved.constData()).isEmpty()) {
+            qputenv(saved.constData(), qgetenv(variable));
+        }
+    }
+    qputenv("FUGUE_BASE_UNSET", unset.join(':'));
 }
 
 } // namespace
@@ -81,6 +108,7 @@ bool setFugueHome(const QString &given, QString *error) {
             return false;
     if (!makeRootFolders(root, error))
         return false;
+    rememberOrdinarySession();
     // The ordinary session's folders, once: a project inside a project (or a child process) must not
     // take the redirected ones for the base.
     struct Base {

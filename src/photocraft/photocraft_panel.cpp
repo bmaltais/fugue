@@ -6,7 +6,6 @@
 #include <algorithm>
 
 #include <QCoreApplication>
-#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -18,6 +17,7 @@
 #include "engine/json.h"
 #include "engine/list_map.h"
 #include "engine/model_name.h"
+#include "open_outside.h"
 #include "photocraft/photocraft_json.h"
 #include "workflow/model_downloads.h"
 
@@ -909,7 +909,7 @@ void PhotoCraftPanel::showSavedFile() {
     if (m_opener)
         m_opener(folder);
     else
-        QDesktopServices::openUrl(folder);
+        fugue::openOutside(folder);
 }
 
 // --- the variations ---------------------------------------------------------------------------------------------------

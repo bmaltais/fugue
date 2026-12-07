@@ -20,8 +20,8 @@
 #include "engine/registry.h"
 #include "engine/settings.h"
 #include "engine/skills.h"
+#include "open_outside.h"
 
-#include <QDesktopServices>
 #include "typed_number.h"
 
 #include <QFileInfo>
@@ -303,7 +303,7 @@ QString WidgetEdit::openSkillFolder(const QString &node, const QString &input) {
     if (m_canvas->m_openUrl)
         m_canvas->m_openUrl(url);
     else
-        QDesktopServices::openUrl(url);
+        fugue::openOutside(url);
     return {};
 }
 

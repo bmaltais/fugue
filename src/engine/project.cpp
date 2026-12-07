@@ -446,17 +446,18 @@ Result<ProjectEntry> renameProject(const QString &nameOrPath, const QString &new
 
 QProcessEnvironment baseEnvironment(const QProcessEnvironment &current) {
     QProcessEnvironment env = current;
-    const bool inRoot = env.contains(QStringLiteral("FUGUE_HOME"));
-    for (const char *name : {"CONFIG_HOME", "DATA_HOME", "STATE_HOME", "CACHE_HOME", "RUNTIME_DIR"}) {
-        const QString base = QStringLiteral("FUGUE_BASE_XDG_") + QLatin1String(name);
-        const QString redirected = QStringLiteral("XDG_") + QLatin1String(name);
-        if (env.contains(base))
-            env.insert(redirected, env.value(base));
-        env.remove(base);
+    const QString prefix = QStringLiteral("FUGUE_BASE_");
+    const QString unsetList = QStringLiteral("FUGUE_BASE_UNSET");
+    // What setFugueHome saved (fugue_home.cpp rememberOrdinarySession()): each value back, then what the session never had away.
+    for (const QString &saved : current.keys()) {
+        if (!saved.startsWith(prefix) || saved == unsetList)
+            continue;
+        env.insert(saved.mid(prefix.size()), current.value(saved));
+        env.remove(saved);
     }
-    if (inRoot)
-        for (const char *name : {"TMPDIR", "CUDA_CACHE_PATH", "__GL_SHADER_DISK_CACHE_PATH"})
-            env.remove(QString::fromLatin1(name));
+    for (const QString &name : current.value(unsetList).split(QLatin1Char(':'), Qt::SkipEmptyParts))
+        env.remove(name);
+    env.remove(unsetList);
     env.remove(QStringLiteral("FUGUE_HOME"));
     env.remove(QStringLiteral("FUGUE_PROJECT"));
     return env;
