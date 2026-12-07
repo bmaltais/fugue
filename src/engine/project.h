@@ -112,12 +112,22 @@ QString lastUsedProjectRoot();
 // a failure to write is not worth stopping the window for.
 void recordLastUsedProject();
 
-// The environment a new window of another project (or of the Default) starts with: the ordinary session's
-// XDG folders back in XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME and XDG_RUNTIME_DIR (from
-// the FUGUE_BASE_XDG_* copies setFugueHome saved), the variables it redirected into the root (TMPDIR and the
-// GPU caches) taken away, and FUGUE_HOME, FUGUE_PROJECT and the FUGUE_BASE_XDG_* copies removed, so the new
-// process selects its root only from its arguments and saves the base afresh. `current` comes back as it is
-// when it names no root (the Default session).
+// The environment a new window of another project (or of the Default) starts with: every variable setFugueHome
+// set or changed (the XDG folders, TMPDIR, the desktop's sockets, the GPU caches) as the ordinary session had it:
+// its value back from the FUGUE_BASE_<name> copy, or removed when it is in FUGUE_BASE_UNSET (the session did not
+// have it). FUGUE_HOME, FUGUE_PROJECT and the FUGUE_BASE_* copies are removed, so the new process selects its root
+// only from its arguments and saves the base afresh. `current` comes back as it is when it names no root (the
+// Default session).
 QProcessEnvironment baseEnvironment(const QProcessEnvironment &current);
+
+// The one rule for a program that is the person's own, not Fugue's: an editor, PhotoCraft and its companion, the
+// file manager, the web browser, xdg-open and gio. It gets the ordinary session's environment (baseEnvironment()
+// of this process's), so it finds the person's menu entries and keeps its settings where it always does, never
+// inside the project. Fugue's own programs (its helper, packs, ffmpeg, command nodes, a new window of this
+// project) keep the root's environment and do not use this.
+QProcessEnvironment userEnvironment();
+// The ordinary session's data folder (XDG_DATA_HOME of userEnvironment(), else ~/.local/share): where the
+// person's applications/ menu entries are.
+QString userDataHome();
 
 } // namespace fugue

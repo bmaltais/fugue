@@ -5,7 +5,6 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -23,6 +22,7 @@
 #include "engine/file_roots.h"
 #include "engine/fugue_home.h"
 #include "engine/paths.h"
+#include "open_outside.h"
 #include "run/canvas_runs.h"
 #include "workflow/image_inputs.h"
 
@@ -122,7 +122,7 @@ ImageActions::ImageActions(CommandRegistry &commands, CanvasModel &canvas, Canva
                            std::function<bool(const QUrl &)> opener, QObject *parent)
     : QObject(parent), m_commands(commands), m_canvas(canvas), m_runs(runs), m_opener(std::move(opener)) {
     if (!m_opener)
-        m_opener = [](const QUrl &url) { return QDesktopServices::openUrl(url); };
+        m_opener = [](const QUrl &url) { return fugue::openOutside(url); };
     // The commands are registered with the menus' (menu_commands.cpp), not available until here.
     for (const char *id : {"node.open-image", "node.copy-image", "node.save-image"})
         commands.setEnabledWhen(QString::fromLatin1(id), [this] { return !m_runs.imageFile(node()).isEmpty(); });

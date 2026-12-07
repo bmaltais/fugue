@@ -14,6 +14,7 @@
 // companion the person installed (a newer one) always beats it; it is a Lookup of its own source whose argv stays empty when python3 is missing
 // or too old (`problem` says which).
 
+#include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
 
@@ -42,6 +43,13 @@ Lookup findCompanion(const QString &environment, const QString &setting, const Q
 // (engine/templates.h): <prefix>/share/fugue/photocraft (an install or the AppImage), else photocraft/src beside the binary (the build
 // folder links the source tree's there); empty when there is none.
 QString bundledCompanionFolder();
+
+// The environment the companion runs in, made from `current` (this process's). The companion and the PhotoCraft it starts are the
+// person's programs, so they get the ordinary session's folders (baseEnvironment(), the rule of userEnvironment()): PhotoCraft's menu
+// entry and settings are found where they are and a PhotoCraft it starts keeps its own folders outside the project. Two variables are
+// added: FUGUE_BIN, the Fugue it runs (this one, not an older one on PATH), and FUGUE_HOME, the root `current` names, if any, so that
+// Fugue works in this window's project (it redirects its own folders into that root again).
+QProcessEnvironment companionEnvironment(const QProcessEnvironment &current, const QString &fugueBin);
 
 // The name of the variable and the key, for the words that say where a choice was made.
 constexpr const char *kEnvironmentVariable = "FUGUE_PHOTOCRAFT";

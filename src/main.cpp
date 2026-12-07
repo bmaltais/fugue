@@ -4,7 +4,6 @@
 #include <cstring>
 #include <memory>
 #include <QCommandLineParser>
-#include <QDesktopServices>
 #include <QCommandLineOption>
 #include <QGuiApplication>
 
@@ -61,6 +60,7 @@
 #include "run/run_service.h"
 #include "engine/settings.h"
 #include "settings/settings_model.h"
+#include "open_outside.h"
 #include "theme.h"
 #include "canvas/active_canvas.h"
 #include "workflow/workflows.h"
@@ -104,6 +104,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("fugue");
     fugue::remote::installClearTextRuleForApplication(); // an http:// request never goes through a proxy (spec 8.7)
+    fugue::openOutsideInProjects(); // a page, file or folder opens in the person's own program, in the ordinary session's environment
     fugue::sshResolveInBackground(true); // the window never waits on `ssh -G` (an ssh host's consent question): it asks on a pool thread
     app.setApplicationVersion(QStringLiteral(FUGUE_VERSION));
     // Qt Multimedia's FFmpeg backend prints ffmpeg's whole stream dump to stderr for every file a
@@ -172,7 +173,7 @@ int main(int argc, char *argv[]) {
     // corner radius apply live from here; app.settings opens the panel.
     fugue::SettingsModel appSettings;
     appSettings.attach(&translator, &canvasModel, &registry, &theme);
-    appSettings.registerCommands(commands, [](const QUrl &url) { QDesktopServices::openUrl(url); });
+    appSettings.registerCommands(commands, [](const QUrl &url) { fugue::openOutside(url); });
     // The first-run model folder setup (#619): a yes changes what the templates and the banner find on disk.
     QObject::connect(appSettings.modelSetup(), &fugue::ModelSetup::applied, &workflows, &fugue::Workflows::modelFoldersChanged);
     // The Settings Folders page, the folder kinds and "Use my file" (the first-run setup says applied too).
@@ -327,7 +328,7 @@ int main(int argc, char *argv[]) {
         }
     }
     if (appArgument)
-        app.setDesktopFileName(fugue::LauncherEntries::desktopName(appRef->ref)); // ties the window to its launcher entry
+        app.setDesktopFileName(fugue::LauncherEntries::desktopName(appRef->ref, fugue::fugueHome())); // ties the window to its launcher entry
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

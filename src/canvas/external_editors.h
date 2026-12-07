@@ -23,8 +23,8 @@ struct ExternalEditor {
 // The MIME types a Photoshop file goes by.
 QStringList psdMimeTypes();
 
-// The data folders of this session, in the order the desktop reads them ($XDG_DATA_HOME or ~/.local/share, then $XDG_DATA_DIRS or
-// /usr/local/share:/usr/share).
+// The data folders of the ordinary session, in the order the desktop reads them (its $XDG_DATA_HOME or ~/.local/share, never a
+// project's, then $XDG_DATA_DIRS or /usr/local/share:/usr/share).
 QStringList xdgDataDirs();
 
 // The applications that list any of `mimeTypes` in their `MimeType=`, found under `<dir>/applications` for each of `dataDirs`.
@@ -38,7 +38,8 @@ using EditorFailed = std::function<void(const QString &why)>;
 // that comes only when the launcher has run (the program is not found, exits with an error) is given to `failed` instead, from the
 // event loop, once.
 using EditorLauncher = std::function<QString(const ExternalEditor &editor, const QString &file, const EditorFailed &failed)>;
-// `gio launch <desktop file> <file>`, run without blocking the window: it starts the program and does not wait for it. When gio itself
+// `gio launch <desktop file> <file>`, run without blocking the window and in the ordinary session's environment (userEnvironment()):
+// it starts the program and does not wait for it. When gio itself
 // cannot run or exits with an error, `failed` gets what it said.
 QString launchWithGio(const ExternalEditor &editor, const QString &file, const EditorFailed &failed);
 

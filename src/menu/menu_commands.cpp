@@ -4,7 +4,6 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDebug>
-#include <QDesktopServices>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -14,6 +13,7 @@
 #include "canvas/canvas_model.h"
 #include "commands/command_registry.h"
 #include "menu/menus.h"
+#include "open_outside.h"
 #include "panels/chrome_commands.h"
 #include "workspace/workspace.h"
 #include "workflow/image_inputs.h"
@@ -275,7 +275,7 @@ void registerMenuCommands(CommandRegistry &registry) {
 void bindMenuCommands(CommandRegistry &registry, CanvasModel &canvas, std::function<void(const QUrl &)> openUrl) {
     CanvasModel *model = &canvas;
     if (!openUrl)
-        openUrl = [](const QUrl &url) { QDesktopServices::openUrl(url); };
+        openUrl = [](const QUrl &url) { fugue::openOutside(url); };
     model->setOpenUrl(openUrl); // a web link in a note opens the same way, and only from a click or a key
     registry.setHandler("help.docs", [openUrl] { openUrl(QUrl(QString::fromLatin1(docsUrl))); });
     registry.setHandler("help.report-issue", [openUrl] { openUrl(QUrl(QString::fromLatin1(issuesUrl))); });

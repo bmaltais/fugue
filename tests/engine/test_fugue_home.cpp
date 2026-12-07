@@ -13,6 +13,7 @@
 #include "engine/file_roots.h"
 #include "engine/fugue_home.h"
 #include "engine/paths.h"
+#include "engine/project.h"
 
 using namespace fugue;
 
@@ -22,7 +23,8 @@ const char *const kVariables[] = {"FUGUE_HOME",   "XDG_CONFIG_HOME", "XDG_DATA_H
                                   "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
                                   "TMPDIR",       "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
                                   "CUDA_CACHE_PATH", "__GL_SHADER_DISK_CACHE_PATH", "PIPEWIRE_RUNTIME_DIR",
-                                  "PULSE_RUNTIME_PATH"};
+                                  "PULSE_RUNTIME_PATH", "FUGUE_BASE_UNSET", "FUGUE_BASE_XDG_RUNTIME_DIR", "FUGUE_BASE_XDG_DATA_HOME",
+                                  "FUGUE_BASE_TMPDIR", "FUGUE_BASE_CUDA_CACHE_PATH"};
 
 // argv as applyFugueHome takes it: writable strings.
 struct Args {
@@ -149,6 +151,42 @@ private slots:
         QCOMPARE(qgetenv("WAYLAND_DISPLAY"), dir.path().toLocal8Bit() + "/wayland-1");
         QCOMPARE(qgetenv("DBUS_SESSION_BUS_ADDRESS"), "unix:path=" + dir.path().toLocal8Bit() + "/bus");
         QCOMPARE(qgetenv("PIPEWIRE_RUNTIME_DIR"), dir.path().toLocal8Bit());
+        QCOMPARE(qgetenv("PULSE_RUNTIME_PATH"), dir.path().toLocal8Bit() + "/pulse"); // libpulse looks for <it>/native
+    }
+
+    void theOrdinarySessionComesBackAsItWas() {
+        QTemporaryDir dir;
+        qunsetenv("FUGUE_BASE_XDG_RUNTIME_DIR");
+        qunsetenv("FUGUE_BASE_XDG_DATA_HOME");
+        qputenv("XDG_RUNTIME_DIR", dir.path().toLocal8Bit());
+        qputenv("XDG_DATA_HOME", dir.filePath("share").toLocal8Bit());
+        qputenv("TMPDIR", "/my/tmp");
+        qputenv("CUDA_CACHE_PATH", "/my/cuda");
+        for (const char *variable : {"DBUS_SESSION_BUS_ADDRESS", "PIPEWIRE_RUNTIME_DIR", "PULSE_RUNTIME_PATH", "__GL_SHADER_DISK_CACHE_PATH"})
+            qunsetenv(variable);
+        QVERIFY(QFile(dir.filePath("bus")).open(QIODevice::WriteOnly));
+        QVERIFY(setFugueHome(dir.filePath("root"), nullptr));
+        QVERIFY(setFugueHome(dir.filePath("root"), nullptr)); // a second call keeps the first record
+        const QProcessEnvironment env = baseEnvironment(QProcessEnvironment::systemEnvironment());
+        QCOMPARE(env.value("XDG_RUNTIME_DIR"), dir.path());
+        QCOMPARE(env.value("XDG_DATA_HOME"), dir.filePath("share"));
+        QCOMPARE(env.value("TMPDIR"), QString("/my/tmp")); // the person's own, not the root's
+        QCOMPARE(env.value("CUDA_CACHE_PATH"), QString("/my/cuda"));
+        for (const char *added : {"DBUS_SESSION_BUS_ADDRESS", "PIPEWIRE_RUNTIME_DIR", "PULSE_RUNTIME_PATH", "__GL_SHADER_DISK_CACHE_PATH",
+                                  "FUGUE_HOME", "FUGUE_BASE_UNSET", "FUGUE_BASE_TMPDIR", "FUGUE_BASE_XDG_RUNTIME_DIR"})
+            QVERIFY2(!env.contains(added), added); // what Fugue added and its records are gone
+    }
+
+    void aSessionWithoutARuntimeFolderGetsNoneBack() {
+        QTemporaryDir dir;
+        qunsetenv("FUGUE_BASE_XDG_RUNTIME_DIR");
+        qunsetenv("XDG_RUNTIME_DIR");
+        qunsetenv("TMPDIR");
+        QVERIFY(setFugueHome(dir.filePath("root"), nullptr));
+        QVERIFY(!qgetenv("FUGUE_BASE_XDG_RUNTIME_DIR").isEmpty()); // the GPU lock still has a folder (paths.h baseRuntimeDir())
+        const QProcessEnvironment env = baseEnvironment(QProcessEnvironment::systemEnvironment());
+        QVERIFY(!env.contains("XDG_RUNTIME_DIR")); // never a /tmp/runtime-* the person did not have
+        QVERIFY(!env.contains("TMPDIR"));
     }
 
     void theOptionIsTakenOutOfArgvWhereverItIs() {

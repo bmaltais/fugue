@@ -11,6 +11,8 @@
 
 #include <algorithm>
 
+#include "engine/project.h"
+
 namespace fugue {
 
 namespace {
@@ -50,9 +52,7 @@ bool isFugue(const QString &id) { return id == QLatin1String("fugue") || id.star
 QStringList psdMimeTypes() { return {QStringLiteral("image/vnd.adobe.photoshop"), QStringLiteral("image/x-psd")}; }
 
 QStringList xdgDataDirs() {
-    QStringList dirs;
-    const QString home = qEnvironmentVariable("XDG_DATA_HOME");
-    dirs << (home.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : home);
+    QStringList dirs{userDataHome()}; // the ordinary session's, not a project's: the person's own menu entries are there
     const QString more = qEnvironmentVariable("XDG_DATA_DIRS");
     dirs << (more.isEmpty() ? QStringList{QStringLiteral("/usr/local/share"), QStringLiteral("/usr/share")} : more.split(QLatin1Char(':'), Qt::SkipEmptyParts));
     return dirs;
@@ -114,6 +114,7 @@ QString launchWithGio(const ExternalEditor &editor, const QString &file, const E
         return QObject::tr("Opening %1 needs the gio program (the glib tools), which is not installed.").arg(editor.name);
     // Owned by the application and deleted when it ends; gio returns as soon as the editor is started, so it lives a moment.
     auto *process = new QProcess(QCoreApplication::instance());
+    process->setProcessEnvironment(userEnvironment()); // the editor is the person's: it keeps its settings outside the project
     const QString name = editor.name;
     const auto fail = [process, failed, name](const QString &said) {
         if (failed)

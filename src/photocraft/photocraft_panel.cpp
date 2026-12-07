@@ -6,7 +6,6 @@
 #include <algorithm>
 
 #include <QCoreApplication>
-#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -18,6 +17,7 @@
 #include "engine/json.h"
 #include "engine/list_map.h"
 #include "engine/model_name.h"
+#include "open_outside.h"
 #include "photocraft/photocraft_json.h"
 #include "workflow/model_downloads.h"
 
@@ -576,10 +576,8 @@ void PhotoCraftPanel::refresh() {
 
 QProcess *PhotoCraftPanel::makeProcess(bool ownGroup) {
     auto *process = new QProcess(this);
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-    // The companion runs this Fugue, not an older one that happens to be on PATH.
-    environment.insert(QStringLiteral("FUGUE_BIN"), m_fugueBin.isEmpty() ? QCoreApplication::applicationFilePath() : m_fugueBin);
-    process->setProcessEnvironment(environment);
+    process->setProcessEnvironment(companionEnvironment(QProcessEnvironment::systemEnvironment(),
+                                                        m_fugueBin.isEmpty() ? QCoreApplication::applicationFilePath() : m_fugueBin));
     process->setStandardInputFile(QProcess::nullDevice());
     if (ownGroup)
         process->setChildProcessModifier([] { ::setpgid(0, 0); }); // its own group: Cancel signals a wrapper and what it started alike
@@ -911,7 +909,7 @@ void PhotoCraftPanel::showSavedFile() {
     if (m_opener)
         m_opener(folder);
     else
-        QDesktopServices::openUrl(folder);
+        fugue::openOutside(folder);
 }
 
 // --- the variations ---------------------------------------------------------------------------------------------------

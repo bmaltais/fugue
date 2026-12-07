@@ -29,6 +29,7 @@
 #include "engine/model_use.h"
 #include "engine/model_weights.h"
 #include "engine/node_type.h"
+#include "engine/project.h"
 #include "engine/sandbox.h"
 #include "engine/ssh_session.h"
 #include "engine/templates.h"
@@ -70,7 +71,8 @@ void runGio(const QString &gio, const QStringList &arguments, int limitMs, std::
     process->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
     // gio's own words come in English, so the login failures below are told by them whatever the desktop's language (what gvfs's
     // daemon says in its own is shown as it is).
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    // gio and the file manager it opens are the person's: the ordinary session's environment (userEnvironment()), never a project's.
+    QProcessEnvironment environment = userEnvironment();
     environment.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
     environment.remove(QStringLiteral("LANGUAGE"));
     process->setProcessEnvironment(environment);

@@ -1,9 +1,9 @@
 #include "canvas/web_link.h"
 
-#include <QDesktopServices>
 #include <QLoggingCategory>
 
 #include "canvas/note_markdown.h"
+#include "open_outside.h"
 
 namespace fugue {
 
@@ -33,7 +33,7 @@ bool WebLink::open(const QString &text) {
     if (opener())
         opener()(url);
     else
-        QDesktopServices::openUrl(url);
+        fugue::openOutside(url);
     return true;
 }
 

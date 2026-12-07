@@ -1,6 +1,5 @@
 #include "run/run_queue.h"
 
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -14,6 +13,7 @@
 #include "engine/run_cost.h"
 #include "engine/run_folder.h"
 #include "engine/run_lane.h"
+#include "open_outside.h"
 #include "run/run_service.h"
 
 namespace fugue {
@@ -65,7 +65,7 @@ RunQueue::RunQueue(RunQueuePaths paths, RunService *service, QObject *parent)
         m_paths.queueDir = Queue::defaultDir();
     if (m_paths.lockPath.isEmpty())
         m_paths.lockPath = Queue::defaultLockPath();
-    m_openUrl = [](const QUrl &url) { QDesktopServices::openUrl(url); };
+    m_openUrl = [](const QUrl &url) { fugue::openOutside(url); };
     m_later.setSingleShot(true);
     m_later.setInterval(30);
     connect(&m_later, &QTimer::timeout, this, &RunQueue::refresh);

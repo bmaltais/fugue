@@ -43,8 +43,17 @@ works as well as a path. Only the first word is looked up (a leading `~/` is the
 (github.com/bmaltais/fugue-photocraft) and where to name it, and offers nothing else.
 
 Every process the panel starts gets `FUGUE_BIN` set to the program that runs the window (`QCoreApplication::applicationFilePath()`), so the companion uses this Fugue
-and not an older one on `PATH`. The environment is otherwise the window's own (`FUGUE_HOME`, `XDG_RUNTIME_DIR` and the rest), which is where the companion keeps its
-token and exchange folder.
+and not an older one on `PATH`. The environment is otherwise the ordinary session's (`companionEnvironment()`, the rule of `userEnvironment()` in
+`engine/project.h`), also from a window in a project: the companion and the PhotoCraft it starts are the person's programs, so the companion finds
+PhotoCraft's desktop entry and settings where they are, keeps its token and exchange folder in the ordinary `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME`, and a
+PhotoCraft it starts keeps its own folders outside the project. In a project the panel adds `FUGUE_HOME`, the window's root, so the Fugue the companion
+runs works in the same project (it redirects its own folders into that root again).
+
+The companion is always the person's program, wherever it is started from: its session (`session.json`, the token, the jobs that `pick`,
+`keep` and `discard` act on) is in the ordinary session's `XDG_RUNTIME_DIR`. A shell inside a project (a terminal started by Fugue in
+that project, with `FUGUE_HOME` set) has the project's `run/` folder there instead, so `fugue-photocraft` run from it does not find the
+session: run it from an ordinary shell, or give it the ordinary folder, `XDG_RUNTIME_DIR="$FUGUE_BASE_XDG_RUNTIME_DIR" fugue-photocraft ...`
+(decided 2026-12-07, medium-high: one rule for the companion, nothing in it knows projects).
 
 ## What the window shows
 
