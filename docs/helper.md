@@ -200,7 +200,7 @@ In the window the add-on installs in the background (#997): a RunPod pod is Read
 follows on a worker of its own (`engine/addon_install.h`, one seam for both, state in `engine/host_addon.h`), under its own cap. A run's job
 of an op that runs on it (`capabilityNeedsOnnxAddon`: depth, remove background, segment, find by text, 3D object, remove object, 3D reconstruct; never one with device `cpu`) waits for an
 install in flight and shows its progress on the node; no other job waits, and this computer never does. If the install failed, or could not be
-tried for want of time, the node asks once for the run (size, time): yes installs it and the node goes on, no fails the node plainly. A host
+tried for want of time, the node asks once for the run (size, time): yes installs it and the node goes on, no fails a device `cuda` node plainly (a device `auto` node runs on the processor). A host
 that cannot run it (driver too old, no add-on in the release) fails a node set to device `cuda` with the reason; with device `auto` the run goes on and the
 helper falls back to the processor, saying why in its log, as it did before the add-on was a window step. A no to the offer is remembered for the run's host. `fugue pair`
 has no window and installs inline as before. A pod's end, and a host that is removed or whose helper is being updated, reset its add-on state.
@@ -212,7 +212,9 @@ says so. Run on a ready pod, `fugue runpod start` rents nothing: it reads the po
 `runpod.json` (`addon`: installed, failed, unusable; `addon_note`), so a later `fugue run` on the pod knows it: a device cuda step that needs a
 missing one fails before its job is sent (`onnx_addon_missing`, with `fugue runpod start --provider <name>` as the hint); a device auto step runs
 on the pod's processor. In the window, a pod recorded as "failed" is offered, and a yes runs the same look and install. A process that finds
-another Fugue on this computer installing the add-on on the pod leaves it, and its record, to that one. The pod log ends the add-on with "The
+another Fugue on this computer installing the add-on on the pod (it holds the pod's install lock) leaves it, and its record, to that one, and
+counts it as installing until that lock is free (a waiting node keeps waiting); then it reads what that install recorded, which is written
+before the lock goes. The look at the lock never takes it (it reads the holder's pid, as QLockFile judges a stale lock). The pod log ends the add-on with "The
 ONNX CUDA add-on is installed on the pod." or the reason it was not.
 
 A CUDA that cannot start (a library missing from `lib/`, the driver too old) is one plain sentence, not a Conv node's error: `device cuda`

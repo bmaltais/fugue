@@ -53,9 +53,12 @@ public:
 
     // An install is about to start on another thread: the state is Installing from now, so a run that looks before that thread does waits.
     void expectInstall();
-    // The install expectInstall() announced will not run here after all (another process holds the host's install): back to Idle (not
-    // known), unless an install of this object is going. The retry is kept.
+    // The install expectInstall() announced will not run after all (the pod cannot be reached to install it): back to Idle (not known),
+    // unless an install of this object is going. The retry is kept.
     void cancelExpected();
+    // The install expectInstall() announced will not run here because another process holds the host's install lock: Installing elsewhere()
+    // from now (a run keeps waiting, as for installingElsewhere()), unless an install of this object is going. The retry is kept.
+    void expectedElsewhere();
     void markInstalled();                                   // it was there already
     void skip(const QString &reason, bool offerable);       // not tried
     void reset();                                           // the host went away: back to Idle, the retry forgotten, an install under way told to stop

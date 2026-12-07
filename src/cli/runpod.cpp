@@ -141,9 +141,12 @@ QString waitForAddon(RunPod &pod, const std::function<void(const QString &)> &sa
         QElapsedTimer clock;
         clock.start();
         const qint64 limit = qint64(PairOptions().addonMaxSeconds + 120) * 1000;
+        const QString waitedOn = addon->pod();
         while (addon->elsewhere() && clock.elapsed() < limit) {
             QThread::msleep(1000);
             pod.followRecord();
+            if (addon->pod() != waitedOn) // the record moved on: another Fugue stopped that pod (and maybe started another)
+                return QStringLiteral("Pod %1 was stopped or replaced by another Fugue while its ONNX CUDA add-on installed: `fugue runpod status` says what runs now.").arg(waitedOn);
         }
         if (addon->elsewhere())
             return QStringLiteral("The ONNX CUDA add-on is still being installed on this pod by another Fugue; try again in a few minutes.");

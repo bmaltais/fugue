@@ -285,6 +285,26 @@ private slots:
         });
         QCOMPARE(running.state(), HostAddon::State::Installed);
     }
+    // An announced install that found another process's lock on the host: Installing elsewhere, so a waiting run keeps waiting (Idle would
+    // let it go to a pod whose add-on is half unpacked); the look that sees the lock free ends it. One that runs here is left alone.
+    void anAnnouncedInstallThatFoundAnotherProcesssLockIsInstallingElsewhere() {
+        HostAddon addon;
+        addon.setRetry([] {});
+        addon.expectInstall();
+        addon.expectedElsewhere();
+        QVERIFY(addon.elsewhere());
+        QCOMPARE(addon.gate(), std::nullopt);
+        QVERIFY(addon.hasRetry());
+        addon.elsewhereOver();
+        QCOMPARE(addon.state(), HostAddon::State::Idle);
+        HostAddon running;
+        running.install([&running](const std::function<void(const QString &)> &) {
+            running.expectedElsewhere();
+            return QString();
+        });
+        QCOMPARE(running.state(), HostAddon::State::Installed);
+        QVERIFY(!running.elsewhere());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestHostAddon)

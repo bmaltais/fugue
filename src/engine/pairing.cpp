@@ -11,9 +11,15 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSysInfo>
 #include <QUuid>
 
 #include <algorithm>
+
+#ifdef Q_OS_UNIX
+#include <cerrno>
+#include <csignal>
+#endif
 
 #include "engine/paths.h"
 #include "engine/providers_file.h"
@@ -1619,13 +1625,48 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
     return outcome;
 }
 
-PairHostLock::PairHostLock(const QString &host) : m_host(host) {
+namespace {
+QString pairHostLockPath(const QString &host) {
     const QString dir = stateDir() + QStringLiteral("/pair-locks");
     QDir().mkpath(dir);
     const QString name = QString::fromLatin1(QCryptographicHash::hash(host.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
-    m_file = std::make_unique<QLockFile>(dir + QLatin1Char('/') + name + QStringLiteral(".lock"));
+    return dir + QLatin1Char('/') + name + QStringLiteral(".lock");
+}
+} // namespace
+
+PairHostLock::PairHostLock(const QString &host, int waitMs) : m_host(host) {
+    m_file = std::make_unique<QLockFile>(pairHostLockPath(host));
     m_file->setStaleLockTime(0); // only a dead process's lock is stale: a pairing can take an hour (a build on the host)
-    m_locked = m_file->tryLock(0);
+    m_locked = m_file->tryLock(std::max(0, waitMs));
+}
+
+bool PairHostLock::heldByAnyone(const QString &host) {
+    const QLockFile file(pairHostLockPath(host));
+    qint64 pid = 0;
+    QString hostname, appname;
+    if (!file.getLockInfo(&pid, &hostname, &appname))
+        return false; // no lock file, or one that does not read (QLockFile takes that over too)
+    if (!hostname.isEmpty() && hostname != QSysInfo::machineHostName())
+        return true; // another computer's (a shared home): QLockFile never judges it stale either
+#ifdef Q_OS_UNIX
+    if (pid <= 0 || (::kill(pid_t(pid), 0) == -1 && errno == ESRCH))
+        return false;
+#endif
+#ifdef Q_OS_LINUX
+    // The pid may be another program's now: QLockFile compares the program's name with the one it wrote.
+    // An unreadable link is a gone process to it, and an exe replaced since it started ends in " (deleted)".
+    QString exe = QFile::symLinkTarget(QStringLiteral("/proc/%1/exe").arg(pid));
+    if (exe.isEmpty())
+        return false;
+    if (exe.endsWith(QLatin1String(" (deleted)")))
+        exe.chop(10);
+    QFileInfo app(appname);
+    if (app.isSymLink())
+        app.setFile(app.symLinkTarget());
+    if (QFileInfo(exe).fileName() != app.fileName())
+        return false;
+#endif
+    return true;
 }
 
 PairHostLock::~PairHostLock() {

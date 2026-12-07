@@ -196,11 +196,12 @@ struct RunPodState {
 };
 
 QString runPodStatePath();
-// Whether another process installs the add-on on pod `podId` now: it holds the pod's install lock (runpod-addon-<pod>). Not to be asked while
-// this process's own install goes (the lock is its own then).
+// Whether another process installs the add-on on pod `podId` now: a live process holds the pod's install lock (runpod-addon-<pod>). The look
+// never takes the lock (PairHostLock::heldByAnyone). Not to be asked while this process's own install goes (the lock is its own then).
 bool podAddonInstallingElsewhere(const QString &podId);
-// The add-on a ready pod's state records, put on `addon` (Installed, or Skipped with its reason, a retry allowed for "failed") when it is Idle
-// (nothing in this process knows better). First `addon` follows the record's pod (HostAddon::follow): what it knew of another pod, or of a pod
+// The add-on a ready pod's state records, put on `addon` (Installed, or Skipped with its reason, a retry allowed for "failed"). Idle takes
+// all of it; Failed and Skipped (this process's last word, no install of its own going) take "installed" and another process's install
+// going, not an older failure; Installing here and Installed stand. First `addon` follows the record's pod (HostAddon::follow): what it knew of another pod, or of a pod
 // that ended, is forgotten. A record of "failed" (or none) while `elsewhere` says another process installs it makes it Installing elsewhere;
 // that ends at a look that finds the lock free. A pod that is not ready, or a record that knows nothing, leaves it as it is.
 void noteRecordedAddon(HostAddon &addon, const RunPodState &state, const std::function<bool(const QString &podId)> &elsewhere = podAddonInstallingElsewhere);

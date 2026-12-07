@@ -231,6 +231,22 @@ public:
     static QString sha256Hex(const QByteArray &bytes) { return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()); }
 };
 
+// fugue/keptdepth: fugue/kept as an op that runs on the host's ONNX CUDA add-on (image.depth), so its job waits for the add-on.
+class KeptDepthKernel : public KeptKernel {
+public:
+    Requirement requirement(const NodeType &type, const Values &inputs) const override {
+        Requirement requirement = KeptKernel::requirement(type, inputs);
+        requirement.capability = QStringLiteral("image.depth");
+        requirement.model = {};
+        return requirement;
+    }
+    Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
+        Result<JobRequest> request = KeptKernel::request(context, selection);
+        request->capability = QStringLiteral("image.depth");
+        return request;
+    }
+};
+
 // A paired helper (gx10) that keeps stage files, in `world`.
 std::shared_ptr<KeepingProvider> keepingHelper(World &world) {
     const auto helper = std::make_shared<KeepingProvider>(imageDescription({"any"}));
@@ -1397,7 +1413,7 @@ private slots:
     }
 
     void aNoToTheOfferFailsTheNode() {
-        RunOnWorld w(QStringLiteral("image.depth"));
+        RunOnWorld w(QStringLiteral("image.depth"), QStringLiteral("cuda"));
         HostAddons addons;
         const auto addon = addons.get("gx10");
         addon->install([](const std::function<void(const QString &)> &) { return QStringLiteral("not enough free space"); });
@@ -1410,6 +1426,27 @@ private slots:
         QTRY_VERIFY(run.isFinished());
         QCOMPARE(run.outcome().errors.first().code, QStringLiteral("onnx_addon_missing"));
         QCOMPARE(w.host->jobs().size(), 0);
+    }
+
+    // Device auto runs on the processor without the add-on: a no to the offer lets it go on there, as on a host that has none.
+    void aNoToTheOfferLetsADeviceAutoNodeGoOn() {
+        RunOnWorld w(QStringLiteral("image.depth"), QStringLiteral("auto"));
+        HostAddons addons;
+        addons.get("gx10")->install([](const std::function<void(const QString &)> &) { return QStringLiteral("not enough free space"); });
+        int asked = 0;
+        RunEnvironment env = w.world.environment();
+        env.addons = &addons;
+        env.offerAddon = [&asked](const QString &, const QString &, std::function<void(bool)> answer) {
+            ++asked;
+            answer(false);
+        };
+        Run run(w.graph("gx10"), w.world.folder(), env);
+        run.start();
+        QTRY_COMPARE(w.host->jobs().size(), 1);
+        w.host->finish(w.host->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
+        QCOMPARE(asked, 1);
     }
 
     // Another Fugue (the window) installs the pod's add-on while a `fugue run` reads the record of before: a device cuda node fails with that,
@@ -1475,6 +1512,10 @@ private slots:
             };
             Run run(w.graph("gx10"), w.world.folder(), env);
             run.start();
+            if (device == QLatin1String("auto")) { // a no: the processor
+                QTRY_COMPARE(w.host->jobs().size(), 1);
+                w.host->finish(w.host->jobs().first(), picture);
+            }
             QTRY_VERIFY(run.isFinished());
             if (device == QLatin1String("cuda"))
                 QVERIFY2(asked.contains("which this step needs") && !asked.contains("faster"), qPrintable(asked));
@@ -1510,6 +1551,79 @@ private slots:
         }
         QVERIFY(waited);
         QVERIFY2(seconds >= 0 && seconds < 0.5, qPrintable(QString::number(seconds)));
+    }
+
+    // A node that runs again in the same run (the host lost its kept result) is timed afresh: the first run's wait for the add-on is not
+    // taken off the second run's time (which would clamp it to 0), and a second wait has its own time limit (not onnx_addon_timeout at once).
+    void aNodeThatRunsAgainIsTimedWithoutItsEarlierWait() {
+        World world;
+        const auto helper = keepingHelper(world);
+        Description description = imageDescription({"any"});
+        description.sharesFilesystem = false;
+        description.engine = QStringLiteral("fake@gx10");
+        CapabilityOffer depth;
+        depth.capability = QStringLiteral("image.depth");
+        depth.models.append(offeredModel("any"));
+        description.capabilities.append(depth);
+        helper->setDescription(description);
+        world.type("fugue/keptdepth", "'inputs': [{'name': 'prompt', 'type': 'text'}], 'outputs': [{'name': 'latent', 'type': 'fugue/latent'}]", nullptr);
+        world.kernels.add("fugue/keptdepth", std::make_shared<KeptDepthKernel>());
+        world.type("fugue/readkept", "'inputs': [{'name': 'latent', 'type': 'fugue/latent'}], 'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]", nullptr);
+        world.kernels.add("fugue/readkept", std::make_shared<ReadKeptKernel>());
+        HostAddons addons;
+        const auto addon = addons.get("gx10");
+        addon->expectInstall();
+        RunEnvironment env = world.environment();
+        env.addons = &addons;
+        const RunFolder folder = world.folder();
+        Run run(world.graph("{'k': {'type': 'fugue/keptdepth', 'provider': 'gx10', 'inputs': {'prompt': 'a'}},"
+                            " 'r': {'type': 'fugue/readkept', 'provider': 'gx10', 'inputs': {'latent': {'from': 'k.latent'}}},"
+                            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'r.text'}}}}"),
+                folder, env);
+        run.start();
+        // The first run of k waits long for the add-on: most of its time limit.
+        const int limit = PairOptions().addonMaxSeconds + 120;
+        QTest::qWait(250);
+        world.clock.advance(limit - 60);
+        QTest::qWait(250);
+        addon->markInstalled();
+        int done = 0, reads = 0, makes = 0;
+        bool waitedAgain = false;
+        while (!run.isFinished()) {
+            QTest::qWait(5);
+            if (reads == 1 && !waitedAgain) { // the second run of k waits again (the add-on is installed again), 90 s: within its own limit
+                waitedAgain = true;
+                QTest::qWait(250);
+                world.clock.advance(90);
+                QTest::qWait(250);
+                addon->markInstalled();
+            }
+            const QStringList jobs = helper->jobs();
+            for (; done < jobs.size(); ++done) {
+                const JobRequest sent = helper->submitted(jobs.at(done));
+                if (sent.params.contains("read")) {
+                    if (++reads == 1) { // k's result is gone: k runs again
+                        addon->expectInstall();
+                        helper->fail(jobs.at(done), makeError("blob_missing", "No such blob."));
+                    } else {
+                        helper->finish(jobs.at(done), {{"result.txt", "read"}});
+                    }
+                } else if (++makes == 1) {
+                    helper->finish(jobs.at(done), {{"result.txt", "a@0"}});
+                } else { // the second run of k works 4 s, much less than the first one's wait
+                    world.clock.advance(4);
+                    helper->finish(jobs.at(done), {{"result.txt", "a@0"}});
+                }
+            }
+        }
+        QVERIFY2(run.outcome().status == RunStatus::Ok, qPrintable(World::dump(run.outcome().errors)));
+        QCOMPARE(makes, 2);
+        QList<double> seconds;
+        for (const QJsonObject &event : folder.events())
+            if (event.value("event") == QLatin1String("node.done") && event.value("node") == QLatin1String("k"))
+                seconds << event.value("seconds").toDouble();
+        QCOMPARE(seconds.size(), 2);
+        QCOMPARE(seconds.last(), 4.0); // its own work, not its wait (90 s), nor 0 from the first run's wait taken off
     }
 
     void aCancelledRunStopsWaitingForTheAddon() {

@@ -3159,6 +3159,9 @@ private:
         }
         n.phase = Phase::Running;
         n.started = now();
+        // A node that runs again (its kept result was lost) waits and is timed afresh: an earlier run's wait is not this one's.
+        n.addon.since = n.addon.waitFrom = n.addon.waitedMs = 0;
+        n.addon.shown.clear();
         n.job.clear();
         n.jobOver = false;
         emitEvent({{"event", "node.running"}, {"node", n.path}});
@@ -3605,6 +3608,8 @@ private:
         const QString missing = QStringLiteral("%1 has no ONNX CUDA add-on, and this step needs it.").arg(host) +
                                 (reason.isEmpty() ? QString() : QStringLiteral(" Last install: %1%2").arg(reason, reason.endsWith(QLatin1Char('.')) ? QString() : QStringLiteral(".")));
         if (n.addon.declined || m_addonDeclined.contains(host)) {
+            if (!cuda)
+                return true; // device auto: a no means the processor, as for a host without the add-on
             failed(n, nodeError(QStringLiteral("onnx_addon_missing"), missing, QStringLiteral("Install it from Settings > Providers, or run this step on a host that has it.")));
             return false;
         }
