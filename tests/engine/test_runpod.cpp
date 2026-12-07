@@ -677,6 +677,85 @@ private slots:
         QVERIFY(!got.ok());
         QCOMPARE(m_install.planCalls, 0);
     }
+    // A start whose add-on install is left over from before (record "failed") and another Fugue that holds the pod's install lock: this one
+    // says so, leaves the holder's record alone (here it already wrote "installed"), and keeps no Failed of its own that a retry would act on.
+    void anInstallThatFindsAnotherFugueInstallingLeavesItsRecordAlone() {
+        PairStep addon;
+        addon.command = "ADDON x";
+        addon.optional = true;
+        m_install.deferred = {addon};
+        m_boot.addonFail = true;
+        auto first = make();
+        int settled = 0;
+        QObject::connect(first.get(), &RunPod::addonSettled, [&settled] { ++settled; });
+        QVERIFY(start(*first).ok());
+        QTRY_COMPARE(settled, 1);
+        const QString podId = loadRunPodState("RunPod", statePath()).podId;
+        auto again = make();
+        QCOMPARE(again->addon()->state(), HostAddon::State::Skipped);
+        {   // the holder finished meanwhile and wrote its record
+            QFile file(statePath());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QJsonObject all = QJsonDocument::fromJson(file.readAll()).object();
+            file.close();
+            QJsonObject pod = all.value("RunPod").toObject();
+            pod.insert("addon", "installed");
+            pod.insert("addon_note", "");
+            all.insert("RunPod", pod);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(QJsonDocument(all).toJson());
+        }
+        const PairHostLock other(QStringLiteral("runpod-addon-") + podId);
+        QVERIFY(other.locked());
+        m_install.planned.ok = true;
+        m_install.planned.deferred = {addon};
+        settled = 0;
+        QStringList progress;
+        QObject::connect(again.get(), &RunPod::addonSettled, [&settled] { ++settled; });
+        QObject::connect(again.get(), &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        QVERIFY(run([&](RunPod::Done done) { again->installAddon(done); }).ok());
+        QTRY_COMPARE(settled, 1);
+        QVERIFY2(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.startsWith("Another Fugue on this computer is installing"); }), qPrintable(progress.join("|")));
+        QCOMPARE(m_boot.addonCommands.size(), 1);                              // nothing downloaded here
+        QCOMPARE(loadRunPodState("RunPod", statePath()).addon, QString("installed")); // the holder's record stands
+        QCOMPARE(again->addon()->state(), HostAddon::State::Idle);             // not known here, and not Failed
+        QCOMPARE(again->addon()->gate(), std::optional<HostAddon::Gate>(HostAddon::Gate::Ready));
+    }
+    // The window restarted with "failed" recorded: a yes to the offer (HostAddon::retry) runs this pod's look and install, as a fresh start's
+    // offer does; a look that fails ends Failed with why, never Installing for ever.
+    void aRetryOfARecordedFailedAddonInstallsIt() {
+        PairStep addon;
+        addon.command = "ADDON x";
+        addon.optional = true;
+        m_install.deferred = {addon};
+        m_boot.addonFail = true;
+        auto first = make();
+        int settled = 0;
+        QObject::connect(first.get(), &RunPod::addonSettled, [&settled] { ++settled; });
+        QVERIFY(start(*first).ok());
+        QTRY_COMPARE(settled, 1);
+        // A look that fails: the run that asked is told why.
+        m_install.planned.ok = false;
+        m_install.planned.errors = {makeError(QStringLiteral("provider_unreachable"), QStringLiteral("ssh timed out."))};
+        auto restarted = make();
+        QCOMPARE(restarted->addon()->gate(), std::optional<HostAddon::Gate>(HostAddon::Gate::Offer));
+        QVERIFY(restarted->addon()->retry());
+        QCOMPARE(restarted->addon()->gate(), std::optional<HostAddon::Gate>()); // Installing at once: the run waits
+        QTRY_COMPARE(restarted->addon()->state(), HostAddon::State::Failed);
+        QVERIFY2(restarted->addon()->reason().contains("ssh timed out"), qPrintable(restarted->addon()->reason()));
+        // A yes again, the pod reachable now: installed and recorded.
+        m_boot.addonFail = false;
+        m_install.planned = PairOutcome();
+        m_install.planned.ok = true;
+        m_install.planned.deferred = {addon};
+        settled = 0;
+        QObject::connect(restarted.get(), &RunPod::addonSettled, [&settled] { ++settled; });
+        QVERIFY(restarted->addon()->retry());
+        QTRY_COMPARE(settled, 1);
+        QCOMPARE(restarted->addon()->state(), HostAddon::State::Installed);
+        QCOMPARE(m_boot.addonCommands.size(), 2);
+        QCOMPARE(loadRunPodState("RunPod", statePath()).addon, QString("installed"));
+    }
     // Stop names the volume only when the pod has one.
     void stopMentionsTheVolumeOnlyWhenThereIsOne() {
         for (const bool volume : {true, false}) {

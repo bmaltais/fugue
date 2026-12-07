@@ -16,6 +16,7 @@
 
 #include "engine/hash.h"
 #include "engine/paths.h"
+#include "engine/runpod.h"
 #include "scheduler_support.h"
 
 using namespace fugue;
@@ -1279,8 +1280,8 @@ private slots:
         QCOMPARE(run.outcome().status, RunStatus::Ok);
     }
 
-    void aFailedInstallWithNobodyToAskFailsTheNodeAndSaysWhatToDo() {
-        RunOnWorld w(QStringLiteral("image.depth"));
+    void aFailedInstallWithNobodyToAskFailsACudaNodeAndSaysWhatToDo() {
+        RunOnWorld w(QStringLiteral("image.depth"), QStringLiteral("cuda"));
         HostAddons addons;
         addons.get("gx10")->install([](const std::function<void(const QString &)> &) { return QStringLiteral("not enough free space"); });
         RunEnvironment env = w.world.environment();
@@ -1293,24 +1294,79 @@ private slots:
         QCOMPARE(w.host->jobs().size(), 0); // no silent fallback
     }
 
-    // A pod's (a fresh `fugue run` finds its failed add-on recorded): the hint is the command that installs it on the running pod.
+    // With nobody to ask (the command line), a device auto node runs on the processor as before the add-on (the helper says why in its log):
+    // only a node told to use CUDA needs it.
+    void aFailedInstallWithNobodyToAskLetsADeviceAutoNodeGoOn() {
+        for (const QString &device : {QString(), QStringLiteral("auto")}) {
+            RunOnWorld w(QStringLiteral("image.depth"), device);
+            HostAddons addons;
+            addons.get("gx10")->install([](const std::function<void(const QString &)> &) { return QStringLiteral("not enough free space"); });
+            RunEnvironment env = w.world.environment();
+            env.addons = &addons;
+            Run run(w.graph("gx10"), w.world.folder(), env);
+            run.start();
+            QTRY_COMPARE(w.host->jobs().size(), 1);
+            w.host->finish(w.host->jobs().first(), picture);
+            QTRY_VERIFY(run.isFinished());
+            QCOMPARE(run.outcome().status, RunStatus::Ok);
+        }
+    }
+
+    // A pod's (a fresh `fugue run` finds its failed add-on recorded): a device auto node runs on the pod's processor; a device cuda one
+    // fails early, and the hint is the command that installs it on the running pod, its name quoted for the shell.
     void aPodsMissingAddonWithNobodyToAskNamesRunPodStart() {
-        RunOnWorld w(QStringLiteral("image.depth"));
+        for (const QString &device : {QStringLiteral("auto"), QStringLiteral("cuda")}) {
+            RunOnWorld w(QStringLiteral("image.depth"), device);
+            for (auto &entry : w.world.providers)
+                if (entry.instance.name == QLatin1String("gx10"))
+                    entry.instance.type = QStringLiteral("runpod");
+            HostAddons addons;
+            noteRecordedAddon(*addons.get("gx10"), [] {
+                RunPodState recorded;
+                recorded.state = QStringLiteral("ready");
+                recorded.addon = QStringLiteral("failed");
+                recorded.addonNote = QStringLiteral("not enough free space");
+                return recorded;
+            }());
+            RunEnvironment env = w.world.environment();
+            env.addons = &addons;
+            RunOptions options;
+            options.remoteAllowed = {"gx10"}; // a pod is off this machine: the person allowed it
+            Run run(w.graph("gx10"), w.world.folder(), env, options);
+            run.start();
+            if (device == QLatin1String("auto")) {
+                QTRY_COMPARE(w.host->jobs().size(), 1);
+                w.host->finish(w.host->jobs().first(), picture);
+                QTRY_VERIFY(run.isFinished());
+                QCOMPARE(run.outcome().status, RunStatus::Ok);
+                continue;
+            }
+            QTRY_VERIFY(run.isFinished());
+            QCOMPARE(run.outcome().errors.first().code, QStringLiteral("onnx_addon_missing"));
+            QVERIFY2(run.outcome().errors.first().hint.contains("fugue runpod start --provider gx10`"), qPrintable(run.outcome().errors.first().hint));
+            QCOMPARE(w.host->jobs().size(), 0);
+        }
+    }
+
+    // A name the shell would split is quoted in the hint.
+    void aPodsHintQuotesItsNameForTheShell() {
+        RunOnWorld w(QStringLiteral("image.depth"), QStringLiteral("cuda"));
         for (auto &entry : w.world.providers)
-            if (entry.instance.name == QLatin1String("gx10"))
+            if (entry.instance.name == QLatin1String("gx10")) {
                 entry.instance.type = QStringLiteral("runpod");
+                entry.instance.name = QStringLiteral("My pod");
+            }
         HostAddons addons;
-        addons.get("gx10")->skip("not enough free space", true);
+        addons.get("My pod")->skip("not enough free space", true);
         RunEnvironment env = w.world.environment();
         env.addons = &addons;
         RunOptions options;
-        options.remoteAllowed = {"gx10"}; // a pod is off this machine: the person allowed it
-        Run run(w.graph("gx10"), w.world.folder(), env, options);
+        options.remoteAllowed = {"My pod"};
+        Run run(w.graph("My pod"), w.world.folder(), env, options);
         run.start();
         QTRY_VERIFY(run.isFinished());
         QCOMPARE(run.outcome().errors.first().code, QStringLiteral("onnx_addon_missing"));
-        QVERIFY2(run.outcome().errors.first().hint.contains("fugue runpod start --provider gx10"), qPrintable(run.outcome().errors.first().hint));
-        QCOMPARE(w.host->jobs().size(), 0);
+        QVERIFY2(run.outcome().errors.first().hint.contains("fugue runpod start --provider 'My pod'`"), qPrintable(run.outcome().errors.first().hint));
     }
 
     void aYesToTheOfferInstallsItAndTheJobGoesAfter() {

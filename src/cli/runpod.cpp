@@ -291,12 +291,15 @@ Reply runpodStart(const Command &command, Context &context) {
             const HostAddon::State addon = pod.addon()->state();
             if (addon == HostAddon::State::Installed || (addon == HostAddon::State::Skipped && !pod.addon()->offerable()))
                 return Reply::success(pod.status(), statusText(pod.status()));
+            // The pod is up whatever happens to the add-on: a failed look is a warning, and the answer is still the pod's status.
             PodLog log(pod, context);
             const Result<QJsonObject> looked = wait([&](RunPod::Done done) { pod.installAddon(done); });
-            if (!looked)
-                return Reply::failure(looked.errors());
-            if (const QString outcome = waitForAddon(pod); !outcome.isEmpty())
+            if (!looked) {
+                const Error why = looked.errors().first();
+                log.line(QStringLiteral("WARNING: %1%2 Its ONNX steps run on the processor (device cuda fails).").arg(why.message, why.hint.isEmpty() ? QString() : QLatin1Char(' ') + why.hint));
+            } else if (const QString outcome = waitForAddon(pod); !outcome.isEmpty()) {
                 log.line(outcome);
+            }
             return Reply::success(pod.status(), statusText(pod.status()));
         }
     }
@@ -329,9 +332,10 @@ Reply runpodStart(const Command &command, Context &context) {
     const Result<QJsonObject> started = wait([&](RunPod::Done done) { pod.start(done, quoted->value()); });
     if (!started)
         return answer(started);
+    // Before the add-on's wait: a Ctrl-C during the download must not hide that the pod bills.
+    log.line(QStringLiteral("The pod bills until it is stopped. An open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes, and a watchdog on the pod ends it that long after the last Fugue connection closes. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
     if (const QString outcome = waitForAddon(pod); !outcome.isEmpty())
         log.line(outcome);
-    log.line(QStringLiteral("The pod bills until it is stopped. An open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes, and a watchdog on the pod ends it that long after the last Fugue connection closes. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
     return answer(Result<QJsonObject>(pod.status()));
 }
 

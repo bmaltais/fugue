@@ -309,7 +309,8 @@ public:
 
     // The ONNX CUDA add-on on a ready pod that may not have it (`fugue runpod start` again, #997): what the pod has is read over ssh and the
     // add-on is installed in the background when it is missing or outdated, as after a start (addonSettled() when it is over). `done` gets
-    // status() once that is decided; a pod that is not ready, or a look that fails, is an error.
+    // status() once that is decided; a pod that is not ready, or a look that fails, is an error. A pod an older Fugue started without ssh
+    // cannot take it: a line says so, and the answer is the status.
     void installAddon(Done done);
 
     // A job started or is going: the idle time counts from now (at most one write in 5 s).
@@ -371,6 +372,9 @@ private:
     void endStartingPod();
     void ended(const RunPodState &old, const QString &reason);
     void recordAddon(const QString &podId);
+    // installAddon; `retrying`: a person's yes (HostAddon::retry) marked the add-on Installing already, so a look that ends with no
+    // install puts it back as Failed with why, and one that is under way is not waited for.
+    void lookForAddon(Done done, bool retrying);
 
     ProviderInstance m_instance;
     RunPodSettings m_settings;

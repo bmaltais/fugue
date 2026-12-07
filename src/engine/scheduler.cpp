@@ -22,6 +22,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QThread>
 #include <QThreadPool>
@@ -69,6 +70,12 @@ QString nodeStateName(NodeState state) {
 }
 
 namespace {
+
+// A provider's name as a word to paste into a shell: as it is when the shell reads it so, else in single quotes ("My pod" -> 'My pod').
+QString shellArgument(const QString &text) {
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9_@%+=:,./-]+$"));
+    return plain.match(text).hasMatch() ? text : shellQuote(text);
+}
 
 // What a path literal means to the node, once, for a run and for the check of a node no output reads (#600): trimmed and "~"
 // expanded; a relative file is the workflow folder's (file_roots.h inputFilePath, an error with no folder); a relative folder is
@@ -3574,11 +3581,13 @@ private:
             again();
             return false;
         }
-        if (!m_env.offerAddon) { // no one to ask (the command line): the command that installs it
+        if (!m_env.offerAddon) { // no one to ask (the command line)
+            if (device != QLatin1String("cuda"))
+                return true; // device auto: the helper runs it on the processor and says why in its log, as before the add-on
             const bool pod = m_providers.at(n.instance).instance.type == QLatin1String("runpod");
             failed(n, nodeError(QStringLiteral("onnx_addon_missing"), QStringLiteral("%1 has no ONNX CUDA add-on%2, and this step needs it.").arg(host, why),
-                                pod ? QStringLiteral("Run `fugue runpod start --provider %1` to install it on the running pod (nothing more is rented), or use device cpu.").arg(host)
-                                    : QStringLiteral("Run `fugue pair --ssh %1 --upgrade` to install it.").arg(host)));
+                                pod ? QStringLiteral("Run `fugue runpod start --provider %1` to install it on the running pod (nothing more is rented), or use device auto or cpu.").arg(shellArgument(host))
+                                    : QStringLiteral("Run `fugue pair --ssh %1 --upgrade` to install it, or use device auto or cpu.").arg(shellArgument(host))));
             return false;
         }
         n.addon.asked = true;
