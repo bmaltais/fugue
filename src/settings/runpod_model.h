@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 
@@ -93,6 +94,8 @@ public:
     const RunPodLog *logStream() const { return m_log.get(); }
     // A progress line of instance `name`'s start (RunPod::progress): kept for the log view, which shows this start's lines with the pod's.
     void progressed(const QString &name, const QString &line);
+    // The same for a download's progress line: it replaces the last such line of this start instead of adding one (RunPod::progressInPlace).
+    void progressedInPlace(const QString &name, const QString &line);
 
     // The instances changed: a RunPod is made for each runpod instance (and the ones that are gone dropped), and each begins its checks.
     void refresh();
@@ -214,6 +217,7 @@ private:
     double m_logScale = 1;
     QString m_logName; // the instance whose log is open; empty: none
     QString m_logPod;  // the pod id the stream was started for
+    std::set<QString> m_liveFugue; // instances whose last progress line is a download's, still rewritten in place
     std::map<QString, QList<std::pair<QDateTime, QString>>> m_fugueLines; // each instance's progress lines since its last start
     void settleThenStop(RunPod *pod, int waitedMs, std::function<void(const Result<QJsonObject> &)> done);
 };

@@ -59,6 +59,14 @@ void QuestionLedger::noteDownloading(const QString &run, const QJsonObject &even
         if (entry.kind == Kind::Download && entry.run == run) {
             entry.inProgress = true;
             entry.progress = event;
+            if (event.value("stage").toString() != QLatin1String("hashing")) { // fetching or uploading: bytes move
+                entry.rate.add(m_clock.elapsed(), qint64(event.value("received").toDouble()));
+                entry.speedText = formatDownloadProgress({}, qint64(event.value("received").toDouble()), qint64(event.value("total").toDouble()),
+                                                         entry.rate.bytesPerSecond());
+            } else {
+                entry.rate.reset();
+                entry.speedText.clear();
+            }
             if (isFirst(Kind::Download, run))
                 emit changed(Kind::Download);
             return;

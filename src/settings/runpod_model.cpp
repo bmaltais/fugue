@@ -56,6 +56,10 @@ void RunPodModel::refresh() {
                 say(line);
                 progressed(name, line);
             });
+            connect(pod.get(), &RunPod::progressInPlace, this, [this, name = instance.name](const QString &line) {
+                say(line);
+                progressedInPlace(name, line);
+            });
             connect(pod.get(), &RunPod::changed, this, &RunPodModel::stateChanged);
             pod->startReaping(); // a pod a restart found is looked after too: idle and budget end it
         }
@@ -332,6 +336,7 @@ void RunPodModel::start(const QString &name) {
         return;
     if (RunPod *pod = manager(name); pod && !pod->busy()) {
         m_fugueLines[name].clear(); // the log shows this start's lines
+        m_liveFugue.erase(name);
         say(tr("Starting the pod."));
         pod->start([this](const Result<QJsonObject> &result) { finished(result); }, shown);
     }
@@ -499,7 +504,23 @@ void RunPodModel::createVolume(const QString &name, int sizeGb, const QString &d
 
 // --- the log view ---------------------------------------------------------------------
 
+void RunPodModel::progressedInPlace(const QString &name, const QString &line) {
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    QList<std::pair<QDateTime, QString>> &kept = m_fugueLines[name];
+    if (m_liveFugue.count(name) && !kept.isEmpty()) {
+        kept.last().second = line;
+        if (m_logName == name)
+            m_logLines.updateLive(kept.last().first, line);
+        return;
+    }
+    kept.append({now, line});
+    m_liveFugue.insert(name);
+    if (m_logName == name)
+        m_logLines.addLive(now, line);
+}
+
 void RunPodModel::progressed(const QString &name, const QString &line) {
+    m_liveFugue.erase(name);
     const QDateTime now = QDateTime::currentDateTimeUtc();
     m_fugueLines[name].append({now, line});
     if (m_logName == name)
@@ -527,6 +548,8 @@ void RunPodModel::openLog(const QString &name) {
     m_logLines.clear();
     for (const auto &line : m_fugueLines[name])
         m_logLines.add(line.first, QStringLiteral("fugue"), line.second);
+    if (m_liveFugue.count(name) && !m_fugueLines[name].isEmpty()) // its last line is still being rewritten
+        m_logLines.markLive(m_fugueLines[name].last().first);
     RunPodLog::Options options;
     options.apiBase = RunPod::apiBase();
     options.secretsPath = m_options.secretsPath;

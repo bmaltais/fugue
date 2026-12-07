@@ -1,5 +1,7 @@
 #include "engine/pairing.h"
 
+#include "engine/download_progress.h"
+
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -45,6 +47,31 @@ QString tail(const QString &text, int lines = 6) {
 }
 
 QString show(const QString &text) { return sandbox::printable(text); }
+
+// Where a step's output lines go: a download's progress line (download_progress.h) becomes one formatted text for callbacks.progress, with
+// the speed over the last few seconds, and is never shown as a line (nothing, when no one asked); any other line goes to callbacks.line.
+std::function<void(const QString &)> lineSink(const PairCallbacks &callbacks) {
+    struct Meter {
+        QElapsedTimer clock;
+        DownloadRate rate;
+        QString label;
+        Meter() { clock.start(); }
+    };
+    const auto meter = std::make_shared<Meter>();
+    return [&callbacks, meter](const QString &text) {
+        if (const std::optional<DownloadSample> sample = parseDownloadProgressLine(text)) {
+            if (sample->label != meter->label) {
+                meter->label = sample->label;
+                meter->rate.reset();
+            }
+            meter->rate.add(meter->clock.elapsed(), sample->done);
+            if (callbacks.progress)
+                callbacks.progress(formatDownloadProgress(sample->label, sample->done, sample->total, meter->rate.bytesPerSecond()));
+        } else if (callbacks.line) {
+            callbacks.line(show(text));
+        }
+    };
+}
 
 // A folder the unit file and sh can carry as they are: no space, quote, `$`, `%`, backslash or newline.
 bool plainPath(const QString &path) {
@@ -129,6 +156,36 @@ QString curlCommand(const QString &base, int maxSeconds = 1800) {
     return QStringLiteral("curl --proto '%1' --proto-redir '%1' --max-time %2 --retry 3 -fsSL").arg(proto).arg(maxSeconds);
 }
 
+// The shell function every download uses: it runs curl in the background and prints `fugue-progress: <total> <done> <label>` once a second
+// (stat of the growing file and sleep: no new dependency; the total is the Content-Length of a HEAD, 0 when the server does not say). The
+// script's traps (progressTraps) kill the background curl when the connection or the script ends, so a cancel leaves no curl behind.
+// Usage: fugue_dl <label> <file> <url>
+QString downloadFunction(const QString &base, int maxSeconds) {
+    const QString get = curlCommand(base, maxSeconds);
+    const QString head = curlCommand(base, 20).replace(QStringLiteral("--max-time 20"), QStringLiteral("-m 20")) + QStringLiteral(" -I");
+    return QStringLiteral("c=\n"
+                          "fugue_dl() {\n"
+                          "  total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {print v+0}')\n"
+                          "  %2 -o \"$2\" \"$3\" &\n"
+                          "  c=$!\n"
+                          "  while kill -0 \"$c\" 2>/dev/null; do\n"
+                          "    n=$(stat -c %s \"$2\" 2>/dev/null || wc -c < \"$2\" 2>/dev/null || echo 0)\n"
+                          "    echo \"fugue-progress: ${total:-0} $n $1\"\n"
+                          "    sleep 1\n"
+                          "  done\n"
+                          "  wait \"$c\"\n"
+                          "}\n")
+        .arg(head, get);
+}
+
+// The traps of a script that downloads with fugue_dl: whatever ends it (also a closed ssh: a hangup or a broken pipe) ends the curl too,
+// then `cleanup` runs.
+QString progressTraps(const QString &cleanup) {
+    return QStringLiteral("trap '{ [ -z \"$c\" ] || kill \"$c\" 2>/dev/null || true; }; %1' EXIT\n"
+                          "trap 'exit 1' HUP INT TERM PIPE\n")
+        .arg(cleanup);
+}
+
 // Downloads the asset, checks its sha256 against the literal from the release's signed SHA256SUMS (verified here before the plan) and
 // unpacks it into the stage folder. Nothing live is touched.
 QString releaseStageScript(const PairOptions &options, const QString &asset, const QString &sha256, const Paths &paths, const QString &backend) {
@@ -136,9 +193,10 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     QString script;
     script += QStringLiteral("set -e\n"
                              "d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-pair.XXXXXX\")\n"
-                             "trap 'rm -rf \"$d\"' EXIT\n"
                              "cd \"$d\"\n");
-    script += QStringLiteral("%1 -o %2 %3\n").arg(curlCommand(options.releaseBase), quotedAsset, shellQuote(options.releaseBase + QStringLiteral("/") + asset));
+    script += downloadFunction(options.releaseBase, 1800);
+    script += progressTraps(QStringLiteral("rm -rf \"$d\""));
+    script += QStringLiteral("fugue_dl 'Download Fugue helper' %1 %2\n").arg(quotedAsset, shellQuote(options.releaseBase + QStringLiteral("/") + asset));
     script += QStringLiteral("got=$(sha256sum %1 | cut -d' ' -f1)\n").arg(quotedAsset);
     script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(sha256), asset, sha256);
     script += QStringLiteral("rm -rf %1 && mkdir -p %1\n").arg(shellQuote(paths.stage));
@@ -147,7 +205,7 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     return script;
 }
 
-// Downloads the ONNX CUDA add-on (about 1.5 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
+// Downloads the ONNX CUDA add-on (about 1.2 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
 // replaces <lib>/onnx-cuda. All the work is in `onnx-cuda.tmp.XXXXXX` made by mktemp in the helper's own folder (the same disk as the target,
 // not a small /tmp; a name of its own, so an ssh left over from a cancelled run cannot clash with the next one). The swap is two renames:
 // the old onnx-cuda goes into the temp folder, the new one takes its place, and if the second fails the first is undone. Between the two
@@ -163,10 +221,11 @@ QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &dec
                              "free=$(df -Pk . | awk 'NR==2 {print $4}')\n"
                              "if [ \"${free:-0}\" -lt %2 ]; then echo \"not enough free space: needs about %3 GB, %4 has $((${free:-0} / 1048576)) GB\" >&2; exit 7; fi\n"
                              "t=$(mktemp -d onnx-cuda.tmp.XXXXXX)\n"
-                             "trap 'rm -rf \"$t\"' EXIT\n"
-                             "echo 'downloading the ONNX CUDA add-on (about 1.5 GB), once per host and add-on build'\n")
+                             "echo 'downloading the ONNX CUDA add-on (about 1.2 GB), once per host and add-on build'\n")
                   .arg(shellQuote(paths.lib), QString::number(decision.needKb), QString::number((decision.needKb + 1048575) / 1048576), shellQuote(paths.lib));
-    script += QStringLiteral("%1 -o \"$t/dl\" %2\n").arg(curlCommand(options.releaseBase, options.addonMaxSeconds), shellQuote(options.releaseBase + QStringLiteral("/") + decision.asset));
+    script += downloadFunction(options.releaseBase, options.addonMaxSeconds);
+    script += progressTraps(QStringLiteral("rm -rf \"$t\""));
+    script += QStringLiteral("fugue_dl 'Download ONNX CUDA add-on' \"$t/dl\" %1\n").arg(shellQuote(options.releaseBase + QStringLiteral("/") + decision.asset));
     script += QStringLiteral("got=$(sha256sum \"$t/dl\" | cut -d' ' -f1)\n");
     script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(decision.sha256), decision.asset, decision.sha256);
     script += QStringLiteral("mkdir \"$t/new\"\n"
@@ -1091,7 +1150,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << warning(plan.onnxAddon.note);
         if (plan.onnxAddon.install) {
             const bool replacing = plan.onnxAddon.state == OnnxAddonState::Outdated;
-            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.5 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
+            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.2 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
                                         .arg(replacing ? QStringLiteral("Update") : QStringLiteral("Download"), releaseLabel(options)),
                                     onnxAddonScript(options, plan.onnxAddon, paths));
             addon.showOutput = true;
@@ -1269,7 +1328,7 @@ PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const Pair
         callbacks.stepStarted(-1, plan.rollback);
     std::function<void(const QString &)> shown;
     if (callbacks.line)
-        shown = [&callbacks](const QString &text) { callbacks.line(show(text)); };
+        shown = lineSink(callbacks);
     shell.setCancellable(false);
     const RemoteResult result = shell.run(plan.rollback.command, {}, shown);
     shell.setCancellable(true);
@@ -1286,10 +1345,7 @@ void runOptionalSteps(const QList<PairStep> &steps, RemoteShell &shell, PairOutc
     for (const PairStep &step : steps) {
         if (callbacks.stepStarted)
             callbacks.stepStarted(outcome.stepsDone, step);
-        const RemoteResult result = shell.run(step.command, {}, [&](const QString &text) {
-            if (callbacks.line)
-                callbacks.line(show(text));
-        });
+        const RemoteResult result = shell.run(step.command, {}, lineSink(callbacks));
         const bool ok = result.exitCode == 0;
         if (callbacks.stepDone)
             callbacks.stepDone(outcome.stepsDone, step, ok);
@@ -1354,7 +1410,7 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
             // The key's own step must not hand what it reads to anything that shows lines.
             std::function<void(const QString &)> shown;
             if (step.kind != PairStep::Kind::ReadKey && callbacks.line)
-                shown = [&callbacks](const QString &text) { callbacks.line(show(text)); };
+                shown = lineSink(callbacks);
             const RemoteResult result = shell.run(step.command, stdinBytes, shown);
             if (result.exitCode != 0) {
                 outcome.errors << stepFailed(step, result);

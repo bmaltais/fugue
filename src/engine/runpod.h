@@ -311,6 +311,8 @@ public:
 
 signals:
     void progress(const QString &line);
+    // A download's progress line (download_progress.h): each one replaces the last, until the next progress() line.
+    void progressInPlace(const QString &line);
     void changed(); // the state file changed
 
 private:

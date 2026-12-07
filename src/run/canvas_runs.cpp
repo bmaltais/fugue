@@ -2643,9 +2643,11 @@ QVariantMap CanvasRuns::downloadQuestion() const {
     QVariantMap question = ask->payload.toObject().toVariantMap();
     question.insert("run", ask->run);
     question.insert("downloading", ask->inProgress);
-    if (ask->inProgress)
+    if (ask->inProgress) {
+        question.insert("progress_text", ask->speedText); // the bytes, speed and time left, as the RunPod log says them
         for (const QString key : {"index", "count", "stage", "model", "host", "received", "total"})
             question.insert(QLatin1String("progress_") + key, ask->progress.value(key).toVariant());
+    }
     return question;
 }
 

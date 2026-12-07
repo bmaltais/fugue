@@ -220,6 +220,16 @@ Question {
                     : ask.uploading ? qsTr("Uploading %1 (%2 of %3)").arg(ask.info.progress_model || "").arg((ask.info.progress_index || 0) + 1).arg(ask.info.progress_count || 0)
                     : qsTr("Downloading %1 (%2 of %3)").arg(ask.info.progress_model || "").arg((ask.info.progress_index || 0) + 1).arg(ask.info.progress_count || 0)
             }
+            Label {
+                // The bytes so far, the speed and the time left: the same words as the RunPod log's download line (download_progress.h).
+                objectName: "hostDownloadSpeed"
+                horizontalAlignment: Text.AlignLeft
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                visible: text !== "" && ask.info.progress_stage !== "hashing"
+                text: ask.info.progress_text || ""
+            }
             KitProgress {
                 objectName: "hostDownloadProgress"
                 look: App.theme.look

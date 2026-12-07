@@ -137,7 +137,7 @@ private slots:
         }
         QVERIFY(helperAt >= 0 && switchAt > helperAt);
         QCOMPARE(addonAt, int(plan.steps.size()) - 1); // the last step: after the helper is live and checked
-        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.5 GB")));
+        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.2 GB")));
         const PairOutcome outcome = runPairing(plan, shell, providers());
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QVERIFY(outcome.notes.isEmpty());
@@ -263,6 +263,28 @@ private slots:
         QVERIFY(outcome.notes.isEmpty());
         QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Installed);
         QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"late\"")));
+    }
+
+    void theDownloadSaysWhereItIsOnceASecondAndTheCheckStays() {
+        // A curl that takes its time (the real one finishes a local file at once), so the script's loop has seconds to print.
+        const QString real = QStandardPaths::findExecutable(QStringLiteral("curl"));
+        QVERIFY(!real.isEmpty());
+        writeExecutable(m_bin + QStringLiteral("/curl"), ("#!/bin/sh\ncase \"$*\" in *' -I '*|*' -I') ;; *) sleep 2.5 ;; esac\nexec " + real + " \"$@\"\n").toUtf8());
+        const QString sha = makeAddon(QStringLiteral("slow"));
+        ScratchShell shell(m_home, m_bin);
+        PairCallbacks callbacks;
+        QStringList texts, lines;
+        callbacks.progress = [&](const QString &text) { texts << text; };
+        callbacks.line = [&](const QString &line) { lines << line; };
+        PairOutcome outcome = runPairing(planFor(shell, options(sha)), shell, providers(), callbacks);
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QVERIFY(outcome.notes.isEmpty());
+        QVERIFY(!texts.isEmpty());
+        QVERIFY2(std::any_of(texts.cbegin(), texts.cend(), [](const QString &t) { return t.startsWith(QStringLiteral("Download ONNX CUDA add-on  ")) && t.contains(QStringLiteral(" / ")); }),
+                 qPrintable(texts.join(QLatin1Char('|'))));
+        QVERIFY(std::none_of(lines.cbegin(), lines.cend(), [](const QString &l) { return l.contains(QStringLiteral("fugue-progress")); })); // a progress line is never shown as a line
+        QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), sha); // the signed sha256 was still checked and stamped
     }
 
     void uninstallTakesTheAddonToo() {
