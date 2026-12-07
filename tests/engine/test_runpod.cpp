@@ -162,11 +162,20 @@ struct FakeBootstrap {
     QStringList scripts;
     qsizetype payloadSize = 0;
     QList<SshHost> hosts;   // the target of each shell asked for
+    QStringList addonCommands; // the optional steps (ONNX CUDA add-on) it was asked to run, in the order
+    bool addonFail = false;
 };
 class FakeShell : public RemoteShell {
 public:
     explicit FakeShell(FakeBootstrap *state) : m_state(state) {}
     RemoteResult run(const QString &command, const QByteArray &stdinBytes, const std::function<void(const QString &)> &line) override {
+        if (command.startsWith("ADDON")) { // the deferred ONNX CUDA add-on step
+            m_state->addonCommands << command;
+            m_state->scripts << command;
+            if (m_state->addonFail)
+                return {7, {}, "not enough free space: needs about 6 GB, /x has 1 GB"};
+            return {0, {}, {}};
+        }
         if (command.startsWith("touch ")) { // the ready marker after the install: not a bootstrap
             m_state->scripts << command;
             return {0, {}, {}};
@@ -191,6 +200,7 @@ struct FakeInstall {
     bool fail = false;
     QString podId;
     PairOptions options;
+    QList<PairStep> deferred; // handed back by a good install, as runPodInstall does for the add-on
 };
 
 } // namespace
@@ -245,6 +255,8 @@ class TestRunPod : public QObject {
                 return outcome;
             }
             outcome.ok = describe(ProviderInstance()).ok();
+            if (outcome.ok)
+                outcome.deferred = m_install.deferred;
             return outcome;
         };
         options.describe = [](const SshHost &) {
@@ -410,7 +422,7 @@ private slots:
         QCOMPARE(m_install.options.libDir, QString("/workspace/fugue/lib"));
         QVERIFY(m_install.options.ssh);
         QVERIFY(progress.contains("The pod runs; ssh at 10.0.0.9:2222."));
-        QVERIFY(progress.contains("Installing Fugue's helper on the pod (about 630 MB)..."));
+        QVERIFY(progress.contains("Installing Fugue's helper on the pod (about 630 MB, then the ONNX CUDA add-on, about 1.5 GB)..."));
         QVERIFY(progress.contains("Download the helper"));
         QCOMPARE(progress.last(), QString("Helper 9.9.9 answers. Ready."));
 
@@ -531,6 +543,41 @@ private slots:
         auto pod = make();
         QVERIFY(start(*pod).ok());
         QVERIFY(m_boot.scripts.last().startsWith("touch ") && m_boot.scripts.last().contains("/.fugue-pod/ready"));
+    }
+    // The ONNX CUDA add-on runs after the helper answers and before the ready marker, under its own cap (what is left of the ready limit),
+    // and its failure is a progress line, never a failed start.
+    void theAddonRunsAfterTheHelperWithACapAndItsFailureIsOnlyANote() {
+        PairStep addon;
+        addon.title = "Download the ONNX CUDA add-on";
+        addon.command = "ADDON curl --max-time 1500 --retry 3 x";
+        addon.optional = true;
+        m_install.deferred = {addon};
+        m_boot.addonFail = true;
+        RunPod::Options o = options();
+        o.readyTimeoutMs = 400000; // 6.6 minutes: room for a capped add-on
+        QStringList progress;
+        RunPod pod(instance(), nullptr, o);
+        QObject::connect(&pod, &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        QVERIFY(start(pod).ok());
+        QCOMPARE(m_boot.addonCommands.size(), 1);
+        const QRegularExpressionMatch cap = QRegularExpression("--max-time ([0-9]+) ").match(m_boot.addonCommands.first());
+        QVERIFY(cap.hasMatch());
+        QVERIFY(cap.captured(1).toInt() < 280 && cap.captured(1).toInt() >= 120); // not 1500: what is left of the limit, minus two minutes
+        QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("The ONNX CUDA add-on was not installed (not enough free space"); }));
+        QVERIFY(m_boot.scripts.last().startsWith("touch ")); // the helper is ready all the same, and the marker comes after the add-on
+        QCOMPARE(pod.status().value("state").toString(), QString("ready"));
+    }
+    void theAddonIsSkippedWhenLittleOfTheStartTimeIsLeft() {
+        PairStep addon;
+        addon.command = "ADDON x";
+        addon.optional = true;
+        m_install.deferred = {addon};
+        QStringList progress;
+        auto pod = make(); // a 3 s limit: nothing left for a download
+        QObject::connect(pod.get(), &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        QVERIFY(start(*pod).ok());
+        QVERIFY(m_boot.addonCommands.isEmpty());
+        QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("Not installing the ONNX CUDA add-on"); }));
     }
     void aFailedInstallDoesNotTouchTheReadyMarker() {
         m_install.fail = true;

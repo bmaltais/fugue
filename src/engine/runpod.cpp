@@ -920,8 +920,8 @@ Result<RunPodQuote> makeRunPodQuote(const RunPodSettings &settings, const QList<
     if (settings.cloud == QLatin1String("COMMUNITY"))
         quote.text += QStringLiteral("Community hosts are third parties. ");
     quote.text += settings.volumeId.isEmpty()
-                      ? QStringLiteral("Without a network volume the pod downloads Fugue's helper (about 630 MB, under a minute) at every start, and models fetched on it are lost when it ends. A volume keeps both. ")
-                      : QStringLiteral("The network volume keeps Fugue's helper and the models fetched on the pod. ");
+                      ? QStringLiteral("Without a network volume the pod downloads Fugue's helper (about 630 MB) and the ONNX CUDA add-on that runs the ONNX nodes on its GPU (about 1.5 GB) at every start, a few minutes in all, and models fetched on it are lost when it ends. A volume keeps all of them. ")
+                      : QStringLiteral("The network volume keeps Fugue's helper, the ONNX CUDA add-on and the models fetched on the pod. ");
     quote.text += QStringLiteral("Billed per second until the pod is stopped. RunPod needs at least an hour of credit (up to %1) on the account. ").arg(moneyText(quote.highest));
     quote.text += settings.budgetUsd > 0 ? QStringLiteral("The pod is ended when it has cost %1. ").arg(moneyText(settings.budgetUsd)) : QStringLiteral("No budget is set. ");
     quote.text += QStringLiteral("An idle pod is ended by the open Fugue window and, with no window open, by a watchdog on the pod itself after the idle time; stop it yourself when you are done.");
@@ -1438,7 +1438,7 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
                 attempt->source = fetched.value();
             }
             say(helper == QLatin1String("present") ? QStringLiteral("Fugue's helper is already on the pod; checking its build.")
-                                                   : QStringLiteral("Installing Fugue's helper on the pod (about 630 MB)..."));
+                                                   : QStringLiteral("Installing Fugue's helper on the pod (about 630 MB, then the ONNX CUDA add-on, about 1.5 GB)..."));
             const SshHost later = runPodSshHostOf(name, snapshot, options.keysRoot, false);
             const std::unique_ptr<RemoteShell> installShell = shellFor(later);
             PairCallbacks callbacks;
@@ -1453,6 +1453,27 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
             const PairOutcome installed = options.install
                                               ? options.install(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, callbacks)
                                               : runPodInstall(podId, podInstallOptions(snapshot, *attempt->source), *installShell, describe, thisFugueEnginePins(), callbacks);
+            PairOutcome addonOutcome = installed;
+            if (installed.ok && !installed.deferred.isEmpty()) {
+                // The ONNX CUDA add-on, after the helper answers, under limits of its own: the start's ready limit may not cancel it (the helper
+                // is live: that would end the pod as "not ready" for a download that is only a convenience), and it may not run past what is
+                // left of the pod's grace (the watchdog's clock is the ready limit from the bootstrap), nor longer than its own hard cap.
+                const qint64 leftMs = limit - clock->elapsed();
+                const int capSeconds = int(std::min<qint64>(PairOptions().addonMaxSeconds, (leftMs - 120000) / 1000));
+                if (capSeconds < 120) {
+                    say(QStringLiteral("Not installing the ONNX CUDA add-on: too little of the pod's start time is left. ONNX nodes run on the processor on this pod."));
+                } else {
+                    say(QStringLiteral("Installing the ONNX CUDA add-on on the pod (about 1.5 GB, at most %1 minutes)...").arg((capSeconds + 59) / 60));
+                    QList<PairStep> steps = installed.deferred;
+                    for (PairStep &each : steps) // the download's own cap, from what is left
+                        each.command.replace(QRegularExpression(QStringLiteral("--max-time [0-9]+ ")), QStringLiteral("--max-time %1 ").arg(capSeconds));
+                    const std::function<bool()> addonCancelled = [cancel, stopFlag] { return cancel->load() || stopFlag->load(); };
+                    const std::unique_ptr<RemoteShell> addonShell = options.shell ? options.shell(later, addonCancelled) : std::make_unique<SshShell>(later, addonCancelled);
+                    runOptionalSteps(steps, *addonShell, addonOutcome, callbacks);
+                    for (const QString &note : addonOutcome.notes)
+                        say(note);
+                }
+            }
             if (!installed.ok)
                 out.errors = installed.errors.isEmpty() ? Errors{makeError(QStringLiteral("setup_failed"), QStringLiteral("The helper could not be installed on the pod."))} : installed.errors; else {
                 // The install ran over plain ssh, which the watchdog cannot see: tell it the start is done so its grace ends now. Best effort.
