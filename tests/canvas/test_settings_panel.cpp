@@ -138,10 +138,17 @@ bool panelOpen(QQuickWindow *window) {
 QPoint settled(QQuickItem *item) {
     // A row's tray still opening clips its body: a click on a control half inside it falls through to the row under it
     // (the Providers key field caught a row header in about half the runs). Wait until no row around the item animates.
-    for (QQuickItem *up = item->parentItem(); up; up = up->parentItem())
+    // A page that has just opened a row (its revealName or revealKey, for 400 ms) scrolls itself to that row whenever the row's height
+    // changes, from a deferred call: on a slow machine that scroll undid scrollIntoView's after the click was aimed, and the click hit
+    // the page's heading. Wait until the page has stopped revealing too.
+    for (QQuickItem *up = item->parentItem(); up; up = up->parentItem()) {
         if (up->property("animating").isValid())
             for (int i = 0; i < 200 && up->property("animating").toBool(); ++i)
                 QTest::qWait(10);
+        for (const char *reveal : {"revealName", "revealKey"})
+            for (int i = 0; i < 200 && !up->property(reveal).toString().isEmpty(); ++i)
+                QTest::qWait(10);
+    }
     QPoint at = centerOf(item);
     for (int still = 0, i = 0; still < 5 && i < 50; ++i) {
         QTest::qWait(10);
