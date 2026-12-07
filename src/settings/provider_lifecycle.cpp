@@ -7,23 +7,21 @@ namespace fugue {
 
 namespace {
 
-QString tr(const char *text) { return QCoreApplication::translate("fugue::ProviderLifecycle", text); }
+const auto tr = [](const char *text) { return QCoreApplication::translate("fugue::ProviderLifecycle", text); };
+
 
 QString forgetQuestion(const LifecycleFacts &facts) {
     const QString name = facts.instance.name;
     const bool runpod = facts.instance.type == QLatin1String("runpod");
-    QStringList lost;
+    QString lost;
     if (runpod)
-        lost << tr("Its GPU choice, data center, budget and idle settings go");
+        lost = facts.offMachine ? tr("Its GPU choice, data center, budget and idle settings go, and Fugue forgets you allowed sending pictures and prompts to it.")
+                                : tr("Its GPU choice, data center, budget and idle settings go.");
     else if (facts.keySet)
-        lost << tr("Its saved key and settings go");
+        lost = facts.offMachine ? tr("Its saved key and settings go, and Fugue forgets you allowed sending pictures and prompts to it.") : tr("Its saved key and settings go.");
     else
-        lost << tr("Its settings go");
-    QString text = tr("Remove %1 from the list?").arg(name) + QLatin1Char(' ') + lost.join(QStringLiteral(" "));
-    if (facts.offMachine)
-        text += tr(", and Fugue forgets you allowed sending pictures and prompts to it.");
-    else
-        text += QLatin1Char('.');
+        lost = facts.offMachine ? tr("Its settings go, and Fugue forgets you allowed sending pictures and prompts to it.") : tr("Its settings go.");
+    QString text = tr("Remove %1 from the list?").arg(name) + QLatin1Char(' ') + lost;
     text += QLatin1Char(' ') + tr("Workflows set to %1 will not run until you choose another place for them.").arg(name);
     if (runpod) {
         text += QLatin1Char(' ') + tr("Your RunPod key stays.");

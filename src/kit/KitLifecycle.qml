@@ -74,8 +74,8 @@ Row {
         glyph: "trash-2"
         danger: hovered // red on hover only
         activeFocusOnTab: (enabled && interactive && life.tabStop) || activeFocus
-        dimmed: life.locked || life.trashLocked !== ""
-        tip: life.locked ? life.lockedReason : life.trashLocked !== "" ? life.trashLocked : life.trashLabel
+        dimmed: life.locked || life.waiting || life.trashLocked !== ""
+        tip: life.locked ? life.lockedReason : life.waiting ? qsTr("Wait until it has finished") : life.trashLocked !== "" ? life.trashLocked : life.trashLabel
         Accessible.name: life.trashLabel
         Accessible.description: dimmed ? tip : ""
         onTapped: life.askTrash()

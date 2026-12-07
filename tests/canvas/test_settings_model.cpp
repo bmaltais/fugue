@@ -1188,6 +1188,7 @@ private slots:
         QCOMPARE(lifecycle("fal.ai").value("kind").toString(), QStringLiteral("routing"));
         QCOMPARE(row("fal.ai").value("statusText").toString(), QStringLiteral("Used for AI nodes"));
         QCOMPARE(lifecycle("studio").value("kind").toString(), QStringLiteral("routing"));
+        QVERIFY(!lifecycle("studio").value("question").toString().contains("pictures")); // a host on your own network has no consent record to forget
         QCOMPARE(lifecycle("gx10-helper").value("kind").toString(), QStringLiteral("host"));
         QCOMPARE(lifecycle("RunPod A40 EU").value("kind").toString(), QStringLiteral("pod"));
         QCOMPARE(row("fal.ai").value("lifecycle").toMap().value("question").toString().contains("fal.ai"), true);

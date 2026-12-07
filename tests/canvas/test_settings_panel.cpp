@@ -1239,6 +1239,84 @@ private slots:
         QVERIFY(find(sw(app), QStringLiteral("providerRow-%1").arg(row)));
     }
 
+    // The line's one button on a pod that bills (review of the Start/Stop slice): a pod with its id, booting or stale, can be stopped at once and
+    // the stop posts terminate; the round trip before there is an id (a recorded start with no pod yet) waits, trash included; Start on an entry
+    // that was off turns it on and asks; Stop ends this entry's pod and leaves another entry's alone.
+    void runpodLineStopsABootingPodAndOnlyThatOne() {
+        struct Clean {
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); }
+        } clean;
+        fugue::test::FakeHttpServer runpod;
+        QVERIFY(runpod.listen());
+        runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
+            return fugue::test::HttpResponse{200, realisticCatalog()};
+        });
+        for (const char *id : {"podaaa111", "podbbb222"})
+            runpod.on("POST", QByteArray("/v2/pods/") + id + "/action", [](const fugue::test::HttpRequest &) { return fugue::test::HttpResponse{200, "{}"}; });
+        qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        const int a = app.settings.providers().size() - 2, b = a + 1;
+        const auto name = [&](int row) { return app.settings.providers().at(row).toMap().value("name").toString(); };
+        QVERIFY(fugue::RunPodSecrets().setApiKey("rpa_NOTAREALKEY123").isEmpty());
+        QCOMPARE(app.settings.setProviderField(a, "gpus", "NVIDIA RTX A5000"), QString());
+        QCOMPARE(app.settings.setProviderField(b, "gpus", "NVIDIA RTX A5000"), QString());
+        const auto record = [&](const QString &instance, const QString &state, const QString &podId, const QString &nonce) {
+            fugue::RunPodState pod;
+            pod.state = state;
+            pod.podId = podId;
+            pod.nonce = nonce;
+            pod.gpuId = "NVIDIA RTX A5000";
+            pod.gpuName = "RTX A5000";
+            pod.pricePerHour = 0.29;
+            pod.startedAt = QDateTime::currentDateTimeUtc();
+            pod.lastActivity = pod.startedAt;
+            pod.budgetUsd = 2;
+            pod.ownerPid = QCoreApplication::applicationPid(); // a start in progress by a live process
+            pod.heartbeat = pod.startedAt;
+            return std::pair<QString, QJsonObject>(instance, pod.toJson());
+        };
+        const auto write = [&](QList<std::pair<QString, QJsonObject>> pods) {
+            QJsonObject all;
+            for (const auto &pod : pods)
+                all.insert(pod.first, pod.second);
+            QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
+            QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), all).isEmpty());
+        };
+        app.openSettingsWindow();
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        const auto chip = [&](int row) { return NEED(QStringLiteral("providerLifecycle-%1").arg(row)); };
+        const auto trash = [&](int row) { return NEED(QStringLiteral("providerTrash-%1").arg(row)); };
+        // A pod with its id that is still booting, with nothing busy (left by a process that died): stoppable at once, labelled Stop.
+        write({record(name(a), "starting", "podaaa111", QString()), record(name(b), "ready", "podbbb222", QString())});
+        
+        QTRY_COMPARE(chip(a)->property("tip").toString(), QStringLiteral("Stop %1").arg(name(a)));
+        QTRY_VERIFY(!chip(a)->property("dimmed").toBool());
+        QCOMPARE(chip(a)->property("glyph").toString(), QString("square"));
+        QVERIFY(trash(a)->property("dimmed").toBool()); // a held pod: the trash waits for Stop
+        click(app, chip(a));
+        QTRY_VERIFY(!runpod.requestsTo("POST", "/v2/pods/podaaa111/action").isEmpty());
+        QVERIFY(runpod.requestsTo("POST", "/v2/pods/podbbb222/action").isEmpty()); // the other entry's pod is left alone
+        QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123")); // and the key stays
+        // Start on an entry that was off: it is turned on, and the price question opens.
+        QFile::remove(fugue::runPodStatePath());
+        QCOMPARE(app.settings.setProviderField(b, "enabled", false), QString());
+        QTRY_COMPARE(chip(b)->property("glyph").toString(), QString("play"));
+        click(app, chip(b));
+        QTRY_VERIFY(app.settings.providers().at(b).toMap().value("enabled").toBool());
+        QTRY_VERIFY(find(sw(app), "runpodConfirm"));
+        QCOMPARE(app.settings.runpod()->questionFor(), name(b));
+        app.settings.runpod()->cancelStart();
+        // Before any pod id: a start that is only recorded (the create call is out). Start/Stop and the trash wait.
+        write({record(name(a), "creating", QString(), "nonce1")});
+        QTRY_VERIFY(trash(a)->property("dimmed").toBool());
+        QTRY_VERIFY(chip(a)->property("dimmed").toBool());
+    }
+
     // RunPod's data centers (spec 8.12, listDataCenters): the row after GPU shows Any by default; Change… opens a picker that lists each data center
     // with its region and the stock of the chosen GPUs, Any first; a choice is the id in providers.json; the GPU picker then shows that data
     // center's stock, and its Refresh asks again keeping the choice and the search; a volume fixes the data center and offers only the ones that hold

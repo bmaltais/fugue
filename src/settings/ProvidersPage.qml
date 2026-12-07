@@ -403,10 +403,16 @@ ColumnLayout {
                 readonly property bool controlled: page.controlled(modelData)
                 // A pod's state is read each second: Start asks, a starting pod waits, Stop ends it.
                 readonly property string lifeState: !runpod ? lifecycle.state : readPodState()
+                // A pod with its id (booting or ready) can always be stopped: it bills from the start. Only the round trip before it has an id
+                // (the price question's answer, the create call) and the stop itself wait.
+                property bool stopAsked: false
+                onLifeStateChanged: if (lifeState !== "stopping") stopAsked = false
                 function readPodState() {
                     const second = page.model.runpod.tick
                     const s = second >= 0 ? page.model.runpod.status(modelData.name) : ({})
-                    return s.state === "ready" ? (s.busy ? "stopping" : "running") : (s.up || s.busy || s.state === "creating") ? "starting" : "stopped"
+                    if (s.up === true)
+                        return stopAsked && s.busy ? "stopping" : "running"
+                    return s.busy || s.state === "creating" ? "starting" : "stopped"
                 }
                 function startNow() {
                     if (runpod) { // a pod: the tray holds the price question, so it opens there
@@ -419,8 +425,10 @@ ColumnLayout {
                     }
                 }
                 function stopNow() {
-                    if (runpod)
+                    if (runpod) {
+                        stopAsked = true
                         page.model.runpod.stop(modelData.name)
+                    }
                     else
                         page.edit(() => page.model.setProviderField(index, "enabled", false)) // only `enabled`: the key and settings stay
                 }

@@ -848,7 +848,7 @@ QVariantList SettingsModel::providers() const {
         lifeFacts.instance = instance;
         lifeFacts.found = found;
         lifeFacts.origin = originOf(instance);
-        lifeFacts.offMachine = placement != QLatin1String("machine");
+        lifeFacts.offMachine = placement == QLatin1String("cloud"); // only a service on the internet has a consent record
         lifeFacts.keySet = keySet;
         lifeFacts.keyMissing = keyRequired && !keySet;
         lifeFacts.gpusChosen = isRunPod && !RunPodSettings::fromInstance(instance).gpus.isEmpty();
