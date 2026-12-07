@@ -320,9 +320,9 @@ inline bool cudaProviderOrFail(const OnnxRuntime &runtime, const std::string &de
     }
     if (device == "cuda")
         fail("input_invalid", what + ": this host's ONNX Runtime " + runtime.version +
-                                  " has no CUDA provider; install onnxruntime-gpu and point FUGUE_ONNXRUNTIME at it, or use the processor");
+                                  " has no CUDA provider; install Fugue's ONNX CUDA add-on (a pod: `fugue runpod start`; an ssh host: `fugue pair --ssh <host> --upgrade`), or point FUGUE_ONNXRUNTIME at an onnxruntime-gpu, or use the processor");
     if (device == "auto" && cudaDeviceExists())
-        std::fprintf(stderr, "fugue-helper: %s on the processor: this host's ONNX Runtime %s has no CUDA provider (install onnxruntime-gpu and point FUGUE_ONNXRUNTIME at it to use the card)\n",
+        std::fprintf(stderr, "fugue-helper: %s on the processor: this host's ONNX Runtime %s has no CUDA provider (install Fugue's ONNX CUDA add-on, or point FUGUE_ONNXRUNTIME at an onnxruntime-gpu, to use the card)\n",
                      what.c_str(), runtime.version.c_str());
     return false;
 }

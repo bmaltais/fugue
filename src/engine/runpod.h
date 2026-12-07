@@ -181,6 +181,10 @@ struct RunPodState {
     QString layout;          // "volume" (the helper, models and cache are on the network volume) or "disk"
     QString helperBuild;     // the helper's version once installed
     QString watch;           // the pod's watchdog: "ok", "nokey" (it cannot end the pod), "moved" (the pod's address changed: the container may have restarted without it) or ""
+    // The ONNX CUDA add-on on the pod as the last install or check left it (#997), so a process that did not do it knows: "installed", "failed"
+    // (a retry could install it), "unusable" (no retry can: driver too old, none in the release) or "" (not known: going on, or never looked).
+    QString addon;
+    QString addonNote;       // "failed" and "unusable": why
     // Who is starting the pod (state "starting" only): the process and the last time it said it still is. A pod whose starter is gone is ended by the next reap.
     qint64 ownerPid = 0;
     QDateTime heartbeat;
@@ -192,6 +196,14 @@ struct RunPodState {
 };
 
 QString runPodStatePath();
+// The add-on a ready pod's state records, put on `addon` (Installed, or Skipped with its reason, a retry allowed for "failed") when it is Idle
+// (nothing in this process knows better). A pod that is not ready, or a record that knows nothing, leaves it as it is.
+void noteRecordedAddon(HostAddon &addon, const RunPodState &state);
+// The word RunPodState::addon records for where `addon` stands now ("" while it installs or before anything is known).
+QString recordedAddonWord(const HostAddon &addon);
+// noteRecordedAddon for each instance's ready pod in the state file that `addons` has no entry for: a fresh process (a `fugue run`) knows what
+// the process that installed the add-on found, so a step that needs it is gated before the job goes to the helper.
+void noteRecordedPodAddons(HostAddons &addons, const QString &statePath = runPodStatePath());
 RunPodState loadRunPodState(const QString &instance, const QString &path = runPodStatePath());
 // "ssh://<user>@<host>:<port>" of a ready pod that was started over ssh (display text), empty when there is none.
 QString runPodAddress(const RunPodState &state);
@@ -248,6 +260,7 @@ public:
         std::function<PairOutcome(const QString &podId, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks)> install; // runPodInstall
         std::function<Result<Description>(const SshHost &)> describe; // the helper on the pod answers, through a session
         std::shared_ptr<HostAddons> addons;                           // the process's add-ons by host (the window's); empty: this object's own
+        std::function<PairOutcome(const PairOptions &, RemoteShell &)> addonPlan; // planPodAddon (installAddon on a ready pod)
     };
 
     // `http` is kept by the caller (or null: the Qt one).
@@ -294,6 +307,12 @@ public:
     // going or waiting), once per pod in this process; its session restarts as part of the check. Quiet otherwise (progress() says what happened).
     void updateHelper(const std::function<bool()> &busy);
 
+    // The ONNX CUDA add-on on a ready pod that may not have it (`fugue runpod start` again, #997): what the pod has is read over ssh and the
+    // add-on is installed in the background when it is missing or outdated, as after a start (addonSettled() when it is over). `done` gets
+    // status() once that is decided; a pod that is not ready, or a look that fails, is an error. A pod an older Fugue started without ssh
+    // cannot take it: a line says so, and the answer is the status.
+    void installAddon(Done done);
+
     // A job started or is going: the idle time counts from now (at most one write in 5 s).
     void touch();
 
@@ -318,6 +337,8 @@ signals:
     // A download's progress line (download_progress.h): each one replaces the last, until the next progress() line.
     void progressInPlace(const QString &line);
     void changed(); // the state file changed
+    // A background install of the ONNX CUDA add-on is over (installed, failed, or stopped): addon() says how.
+    void addonSettled();
 
 private:
     struct Attempt;
@@ -350,6 +371,10 @@ private:
     void beat();
     void endStartingPod();
     void ended(const RunPodState &old, const QString &reason);
+    void recordAddon(const QString &podId);
+    // installAddon; `retrying`: a person's yes (HostAddon::retry) marked the add-on Installing already, so a look that ends with no
+    // install puts it back as Failed with why, and one that is under way is not waited for.
+    void lookForAddon(Done done, bool retrying);
 
     ProviderInstance m_instance;
     RunPodSettings m_settings;

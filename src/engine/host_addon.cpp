@@ -72,6 +72,14 @@ void HostAddon::expectInstall() {
     m_progress.clear();
 }
 
+void HostAddon::cancelExpected() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_running || m_state != State::Installing)
+        return;
+    m_state = State::Idle;
+    m_progress.clear();
+}
+
 void HostAddon::markInstalled() {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_state = State::Installed;

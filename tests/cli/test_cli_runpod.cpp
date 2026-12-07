@@ -22,7 +22,7 @@ using namespace fugue::test;
 namespace {
 struct Outcome {
     int exitCode = -1;
-    QByteArray out;
+    QByteArray out, err;
     QJsonObject json() const { return QJsonDocument::fromJson(out).object(); }
     QJsonObject data() const { return json().value("data").toObject(); }
     QString firstCode() const { return json().value("errors").toArray().at(0).toObject().value("code").toString(); }
@@ -61,6 +61,7 @@ class TestCliRunPod : public QObject {
         }
         outcome.exitCode = process.exitCode();
         outcome.out = process.readAllStandardOutput();
+        outcome.err = process.readAllStandardError();
         return outcome;
     }
 
@@ -69,9 +70,10 @@ class TestCliRunPod : public QObject {
         QVERIFY(writeJsonFile(config() + "/providers.json", QJsonObject{{"providers", QJsonArray{runpod}}}).isEmpty());
     }
 
-    void writePod(const QDateTime &lastActivity, const QString &podId = QStringLiteral("pod123")) {
+    void writePod(const QDateTime &lastActivity, const QString &podId = QStringLiteral("pod123"), const QString &transport = {}) {
         RunPodState pod;
         pod.state = "ready";
+        pod.transport = transport;
         pod.podId = podId;
         pod.gpuId = "NVIDIA GeForce RTX 4090";
         pod.gpuName = "RTX 4090";
@@ -133,6 +135,23 @@ private slots:
         writePod(QDateTime::currentDateTimeUtc(), "gone404"); // recorded as ready; RunPod answers 404 (its watchdog ended it)
         const Outcome outcome = fugue({"runpod", "start"});
         QCOMPARE(outcome.firstCode(), QString("needs_confirmation")); // a new start is asked for, not "ready"
+        QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
+    }
+
+    // `start` on a ready pod rents nothing and succeeds whatever happens to the ONNX CUDA add-on: an older Fugue's pod (no ssh) says it
+    // gets none; a pod whose key is gone is a warning, not a failed command (#997).
+    void startOnAReadyPodSucceedsWhenTheAddonCannotBePutOn() {
+        writePod(QDateTime::currentDateTimeUtc());
+        Outcome outcome = fugue({"runpod", "start"});
+        QCOMPARE(outcome.exitCode, 0);
+        QCOMPARE(outcome.data().value("state").toString(), QString("ready"));
+        QVERIFY2(outcome.err.contains("started by an older Fugue"), outcome.err.constData());
+        QVERIFY(!outcome.err.contains("has no ready pod"));
+        writePod(QDateTime::currentDateTimeUtc(), "pod123", "ssh");
+        outcome = fugue({"runpod", "start"});
+        QCOMPARE(outcome.exitCode, 0);
+        QCOMPARE(outcome.data().value("state").toString(), QString("ready"));
+        QVERIFY2(outcome.err.contains("WARNING: Fugue has no ssh key for pod pod123"), outcome.err.constData());
         QVERIFY(m_runpod.requestsTo("POST", "/v2/pods").isEmpty());
     }
 

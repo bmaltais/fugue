@@ -4,7 +4,10 @@
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QObject>
 #include <QTextStream>
+
+#include <cstdio>
 
 #include <unistd.h>
 
@@ -12,6 +15,7 @@
 #include "engine/paths.h"
 #include "engine/providers.h"
 #include "engine/runpod.h"
+#include "engine/sandbox.h"
 
 namespace fugue::cli {
 
@@ -72,6 +76,73 @@ QString statusText(const QJsonObject &s) {
     if (!s.value("helper_warning").toString().isEmpty())
         text += QStringLiteral(" WARNING: the pod may not end itself: %1. Stop it yourself when you are done.").arg(s.value("helper_warning").toString());
     return text;
+}
+
+// The pod's log on the terminal: its lines as they come, and a download's one line (RunPod::progressInPlace) rewritten in place on a
+// terminal, a plain line each otherwise.
+class PodLog {
+public:
+    PodLog(RunPod &pod, Context &context) : m_context(context), m_tty(isatty(STDERR_FILENO)) {
+        // Through m_guard: the connections end with this object, so ~RunPod's last lines (it outlives this) reach nothing gone.
+        QObject::connect(&pod, &RunPod::progress, &m_guard, [this](const QString &text) { line(text); });
+        QObject::connect(&pod, &RunPod::progressInPlace, &m_guard, [this](const QString &text) { inPlace(text); });
+    }
+    ~PodLog() { endLine(); }
+    PodLog(const PodLog &) = delete;
+    PodLog &operator=(const PodLog &) = delete;
+
+    void line(const QString &text) {
+        endLine();
+        m_context.log(text);
+    }
+
+private:
+    void inPlace(const QString &text) {
+        if (!m_tty)
+            return m_context.log(text);
+        const QByteArray bytes = '\r' + sandbox::printable(text, true).toUtf8() + "\x1b[K";
+        std::fwrite(bytes.constData(), 1, size_t(bytes.size()), stderr);
+        std::fflush(stderr);
+        m_open = true;
+    }
+    void endLine() {
+        if (!m_open)
+            return;
+        std::fputc('\n', stderr);
+        std::fflush(stderr);
+        m_open = false;
+    }
+
+    QObject m_guard;
+    Context &m_context;
+    bool m_tty = false;
+    bool m_open = false; // the in-place line is on the screen with no line end yet
+};
+
+// The ONNX CUDA add-on a start (or a look at a ready pod) began in the background (#997). This process must not end before it does: ~RunPod
+// stops its worker, and a CLI-started pod never got the add-on. So it waits, the log showing the download, and says how it went. The pod is
+// Ready whatever happens here: a failed add-on is a warning with the way to try again, never a failed start and never a stopped pod.
+QString waitForAddon(RunPod &pod) {
+    const std::shared_ptr<HostAddon> addon = pod.addon();
+    if (addon->state() == HostAddon::State::Installing) {
+        QEventLoop loop;
+        QObject::connect(&pod, &RunPod::addonSettled, &loop, &QEventLoop::quit);
+        if (addon->state() == HostAddon::State::Installing)
+            loop.exec();
+    }
+    switch (addon->state()) {
+    case HostAddon::State::Installed:
+        return QStringLiteral("The ONNX CUDA add-on is installed: ONNX steps (remove background, depth, find, ...) use the pod's GPU.");
+    case HostAddon::State::Failed:
+    case HostAddon::State::Skipped:
+        if (addon->offerable())
+            return QStringLiteral("WARNING: the ONNX CUDA add-on did not install (%1). The pod is up and ready, and still bills; its ONNX steps run on the processor "
+                                  "(device cuda fails) until the add-on is there. Run `fugue runpod start` again to try again.")
+                .arg(addon->reason());
+        return QStringLiteral("The ONNX CUDA add-on cannot run on this pod (%1): its ONNX steps run on the processor.").arg(addon->reason());
+    default:
+        return {};
+    }
 }
 
 Reply answer(const Result<QJsonObject> &result) {
@@ -211,8 +282,26 @@ Reply runpodStart(const Command &command, Context &context) {
     if (const QString state = pod.status().value("state").toString(); state == QLatin1String("ready") || state == QLatin1String("starting")) {
         // One is recorded: ask RunPod first, because a pod that ended itself (its watchdog) must not be reported as running.
         wait([&](RunPod::Done done) { pod.refresh(done); });
-        if (const QString now = pod.status().value("state").toString(); now == QLatin1String("ready") || now == QLatin1String("starting"))
+        const QString now = pod.status().value("state").toString();
+        if (now == QLatin1String("starting"))
             return Reply::success(pod.status(), statusText(pod.status())); // one is there: nothing is spent by asking again
+        if (now == QLatin1String("ready")) {
+            // A ready pod is not rented again, but it may lack the ONNX CUDA add-on (its install failed, or the process that started it ended
+            // first): it is put on now, at no new rent. One known to be there, or known to be unusable, is not looked at again.
+            const HostAddon::State addon = pod.addon()->state();
+            if (addon == HostAddon::State::Installed || (addon == HostAddon::State::Skipped && !pod.addon()->offerable()))
+                return Reply::success(pod.status(), statusText(pod.status()));
+            // The pod is up whatever happens to the add-on: a failed look is a warning, and the answer is still the pod's status.
+            PodLog log(pod, context);
+            const Result<QJsonObject> looked = wait([&](RunPod::Done done) { pod.installAddon(done); });
+            if (!looked) {
+                const Error why = looked.errors().first();
+                log.line(QStringLiteral("WARNING: %1%2 Its ONNX steps run on the processor (device cuda fails).").arg(why.message, why.hint.isEmpty() ? QString() : QLatin1Char(' ') + why.hint));
+            } else if (const QString outcome = waitForAddon(pod); !outcome.isEmpty()) {
+                log.line(outcome);
+            }
+            return Reply::success(pod.status(), statusText(pod.status()));
+        }
     }
     // Starting costs money: every GPU it may use in order with its price from the catalog as it is now, the credit rule and the budget,
     // then a person's yes. No flag answers for the person (13.6), and nothing remembers the yes.
@@ -239,11 +328,15 @@ Reply runpodStart(const Command &command, Context &context) {
     const QString line = QTextStream(stdin).readLine().trimmed().toLower();
     if (line != QLatin1String("y") && line != QLatin1String("yes"))
         return Reply::failure(makeError(QStringLiteral("cancelled"), QStringLiteral("Nothing was started.")));
-    QObject::connect(&pod, &RunPod::progress, [&context](const QString &text) { context.log(text); });
+    PodLog log(pod, context);
     const Result<QJsonObject> started = wait([&](RunPod::Done done) { pod.start(done, quoted->value()); });
-    if (started)
-        context.log(QStringLiteral("The pod bills until it is stopped. An open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes, and a watchdog on the pod ends it that long after the last Fugue connection closes. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
-    return answer(started);
+    if (!started)
+        return answer(started);
+    // Before the add-on's wait: a Ctrl-C during the download must not hide that the pod bills.
+    log.line(QStringLiteral("The pod bills until it is stopped. An open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes, and a watchdog on the pod ends it that long after the last Fugue connection closes. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
+    if (const QString outcome = waitForAddon(pod); !outcome.isEmpty())
+        log.line(outcome);
+    return answer(Result<QJsonObject>(pod.status()));
 }
 
 Reply runpodStop(const Command &command, Context &context) {

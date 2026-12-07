@@ -215,6 +215,22 @@ private slots:
         addon.reset();
         QCOMPARE(addon.state(), HostAddon::State::Idle);
     }
+    // An announced install another process does instead: back to Idle (not known), never Failed; one that runs here is left alone.
+    void cancelExpectedUndoesOnlyAnAnnouncedInstall() {
+        HostAddon addon;
+        addon.expectInstall();
+        addon.cancelExpected();
+        QCOMPARE(addon.state(), HostAddon::State::Idle);
+        addon.markInstalled();
+        addon.cancelExpected();
+        QCOMPARE(addon.state(), HostAddon::State::Installed);
+        HostAddon running;
+        running.install([&running](const std::function<void(const QString &)> &) {
+            running.cancelExpected();
+            return QString();
+        });
+        QCOMPARE(running.state(), HostAddon::State::Installed);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestHostAddon)

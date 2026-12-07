@@ -109,6 +109,11 @@ using PodDescribe = std::function<Result<Description>(const ProviderInstance &ca
 PairOutcome runPodInstall(const QString &podId, const PairOptions &options, RemoteShell &shell, const PodDescribe &describe, const EnginePins &expected,
                           PairCallbacks callbacks = {});
 
+// The ONNX CUDA add-on alone on a pod whose helper is in place (`fugue runpod start` on a ready pod, #997): reads the pod (detectRemote) and
+// plans as runPodInstall would, but runs nothing. `ok` with the plan's add-on decision in `onnxAddon` and its step, when it needs one, in
+// `deferred` (for runOptionalSteps); a pod that cannot be read, or a plan with errors, is `errors`.
+PairOutcome planPodAddon(const PairOptions &options, RemoteShell &shell);
+
 // After an update: the helper must report `expected` (an update that answers with another build is a failure, and is put back).
 Errors updatedBuildProblems(const QString &name, const Description &described, const EnginePins &expected);
 
