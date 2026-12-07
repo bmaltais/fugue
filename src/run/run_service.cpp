@@ -1047,6 +1047,13 @@ public:
 
     // No ends the runs of the question (and stops the fetches under way, which leaves the hosts' parts removed); yes starts the fetches on
     // a thread of their own, so the run thread stays free for Cancel and for other runs.
+    // The person's answer to addonQuestionNeeded: every node of the run that waited on it goes on (yes: the install starts) or fails (no).
+    void answerAddon(const QString &id, bool allow) {
+        const QList<std::function<void(bool)>> answers = m_addonAnswers.take(id);
+        for (const auto &answer : answers)
+            answer(allow);
+    }
+
     void answerHostDownloads(const QString &id, bool allow, int revision) {
         int found = -1;
         for (int i = 0; i < m_downloads.size() && found < 0; ++i)
@@ -1335,6 +1342,7 @@ signals:
     void remoteConsentNeeded(const QString &run, const QJsonArray &services, int revision);
     void budgetQuestionNeeded(const QString &run, const QJsonArray &services, int revision);
     void hostDownloadsNeeded(const QString &run, const QJsonObject &plan, int revision);
+    void addonQuestionNeeded(const QString &run, const QString &text, int revision);
 
 private:
     struct Waiting {
@@ -1503,13 +1511,24 @@ private:
         m_activeFolder = waiting.folder;
         m_activeNoPictures = waiting.noPictures;
         m_cancelAsked = false;
-        m_active.reset(new Run(waiting.graph, waiting.folder, m_process->environment, waiting.options));
+        RunEnvironment environment = m_process->environment;
+        // A host whose ONNX CUDA add-on did not install (#997): the run's node asks through the window's usual question, and goes on with the answer.
+        environment.offerAddon = [this, id](const QString &, const QString &text, std::function<void(bool)> answer) {
+            QMetaObject::invokeMethod(this, [this, id, text, answer = std::move(answer)] {
+                auto &waiting = m_addonAnswers[id];
+                waiting.append(answer);
+                if (waiting.size() == 1) // one question per run: the nodes that need the same add-on share it
+                    emit addonQuestionNeeded(id, text, 1);
+            }, Qt::QueuedConnection);
+        };
+        m_active.reset(new Run(waiting.graph, waiting.folder, environment, waiting.options));
         connect(m_active.get(), &Run::emitted, this, [this, id](const QJsonObject &e) { emit event(id, withThumbnails(e, m_activeNoPictures)); });
         connect(m_active.get(), &Run::finished, this, [this, id] {
             // A run that ends while the window closes (endActiveRun waits for this) is
             // cleared up there.
             if (m_quitting)
                 return;
+            m_addonAnswers.remove(id);
             queue().remove(id);
             m_active.release()->deleteLater();
             m_activeId.clear();
@@ -1762,6 +1781,7 @@ private:
     QList<Waiting> m_waiting;
     std::unique_ptr<Run> m_active;
     QString m_activeId;
+    QHash<QString, QList<std::function<void(bool)>>> m_addonAnswers; // a run's nodes waiting on the add-on question, by run
     std::optional<RunFolder> m_activeFolder;
     QSet<QString> m_activeNoPictures; // of the run in progress
     QHash<QString, QJsonObject> m_itemThumbs; // path|hash -> its thumbnail, for the run in progress
@@ -1864,6 +1884,7 @@ RunService::RunService(RunSetup setup, QObject *parent)
     connect(m_worker, &RunThread::remoteConsentNeeded, this, &RunService::remoteConsentNeeded);
     connect(m_worker, &RunThread::budgetQuestionNeeded, this, &RunService::budgetQuestionNeeded);
     connect(m_worker, &RunThread::hostDownloadsNeeded, this, &RunService::hostDownloadsNeeded);
+    connect(m_worker, &RunThread::addonQuestionNeeded, this, &RunService::addonQuestionNeeded);
     m_worker->m_handOver = [this](const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver) {
         // From the local thread: the lane's thread is made, and spoken to, on this one.
         QMetaObject::invokeMethod(this, [this, run, instance, deliver] { handOver(run, instance, deliver); }, Qt::QueuedConnection);
@@ -1980,6 +2001,10 @@ void RunService::answerRemote(const QString &run, bool allow, int revision) {
 
 void RunService::answerBudget(const QString &run, bool allow, int revision) {
     QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision] { w->answerBudget(run, allow, revision); }, Qt::QueuedConnection);
+}
+
+void RunService::answerAddon(const QString &run, bool allow) {
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow] { w->answerAddon(run, allow); }, Qt::QueuedConnection);
 }
 
 void RunService::answerHostDownloads(const QString &run, bool allow, int revision) {

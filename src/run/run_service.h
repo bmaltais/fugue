@@ -183,6 +183,9 @@ public:
     // of each run of the question) and then starts the runs, no (or a cancel while they download) stops the fetches and ends the runs as
     // cancelled. A yes for a question that is not the lead's, or that cannot be downloaded (a model with no source), does nothing.
     void answerHostDownloads(const QString &run, bool allow, int revision);
+    // The person's answer to addonQuestionNeeded for a run: yes installs the ONNX CUDA add-on on the host that lacks it (a node of the run waits
+    // for it), no fails the nodes that need it. A run that ends first drops the question.
+    void answerAddon(const QString &run, bool allow);
     // The version of model `item` (its place among the models of the question) the person chose in the question of `run`: the plan changes,
     // and hostDownloadsNeeded says it again with a newer revision. Nothing started is changed.
     void chooseHostDownloadVariant(const QString &run, int item, int variant);
@@ -259,6 +262,9 @@ signals:
     // host, size and source host, and `downloadable` false when some model has no known source (only Cancel is then offered). The run waits
     // like it does for the off-machine question; answerHostDownloads answers.
     void hostDownloadsNeeded(const QString &run, const QJsonObject &plan, int revision);
+    // A node of a running run needs a host's ONNX CUDA add-on, which did not install, and a yes could: `text` is the question (size, time). The
+    // run is going on meanwhile; answerAddon answers.
+    void addonQuestionNeeded(const QString &run, const QString &text, int revision);
 
 private:
     // The lane thread of `instance`, made when first asked for; null once the window is closing.

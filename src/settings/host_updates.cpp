@@ -242,7 +242,7 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             outcome = updateManagedHelper(instance, install ? helperInstallOptions(instance, managed, source.value()) : helperUpdateOptions(instance, managed, source.value()), *shell,
                                           seams.providersPath, callbacks, install ? UpdateMode::Install : UpdateMode::Upgrade);
         }
-        QMetaObject::invokeMethod(this, [this, name, outcome, install, automatic, yielded = yielded->load()] {
+        QMetaObject::invokeMethod(this, [this, name, managed, outcome, install, automatic, yielded = yielded->load()] {
             m_running.remove(name);
             if (yielded)
                 for (const QString &key : QSet<QString>(m_autoTried)) // a run came first: tried again when the queue is empty

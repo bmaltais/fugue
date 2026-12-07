@@ -196,6 +196,14 @@ installed, outdated, not_installed, not_needed, driver_too_old, not_in_release; 
 the Providers row data (`HostUpdates`) gets the notes as its hint and the status as `onnxAddon`; a RunPod start says the notes in its progress.
 `--uninstall` removes the add-on with the helper.
 
+In the window the add-on installs in the background (#997): a RunPod pod is Ready, and an ssh host is Done, when the helper answers; the add-on
+follows on a worker of its own (`engine/addon_install.h`, one seam for both, state in `engine/host_addon.h`), under its own cap. A run's job
+of an op that runs on it (`capabilityNeedsOnnxAddon`: depth, remove background, segment, find by text, 3D object, remove object) waits for an
+install in flight and shows its progress on the node; no other job waits, and this computer never does. If the install failed, or could not be
+tried for want of time, the node asks once for the run (size, time): yes installs it and the node goes on, no fails the node plainly. A host
+that cannot run it (driver too old, no add-on in the release) fails the node with the reason; there is no silent processor fallback. `fugue pair`
+has no window and installs inline as before. A pod's end, and a host that is removed or whose helper is being updated, reset its add-on state.
+
 A CUDA that cannot start (a library missing from `lib/`, the driver too old) is one plain sentence, not a Conv node's error: `device cuda`
 fails with `input_invalid` ("cuDNN is missing for ONNX Runtime's CUDA provider; install the ONNX CUDA add-on, or use the processor", "the NVIDIA driver is
 too old ... update the driver to 580 or newer"), and `device auto` runs on the processor and says the same in one log line. The check runs

@@ -64,6 +64,16 @@ private slots:
         QVERIFY(ledger.first(Kind::Remote) != nullptr);
     }
 
+    void theAddonOfferCanBeAskedAgainAtOnceAfterAnAnswer() { // a yes whose install failed offers itself again
+        QuestionLedger ledger;
+        ledger.offer(Kind::Addon, "a", QJsonObject{{"text", "Install?"}}, 1);
+        QCOMPARE(ledger.takeFirst(Kind::Addon).run, QString("a"));
+        ledger.offer(Kind::Addon, "a", QJsonObject{{"text", "Install?"}}, 1); // same revision: not a late copy
+        QVERIFY(ledger.first(Kind::Addon));
+        ledger.finished("a");
+        QVERIFY(!ledger.first(Kind::Addon)); // the run's end takes it away
+    }
+
     void downloadStaysListedAfterYesAndAsksAgainAtTheSameRevision() {
         QuestionLedger ledger;
         QSignalSpy spy(&ledger, &QuestionLedger::changed);
