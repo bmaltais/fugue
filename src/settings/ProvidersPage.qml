@@ -40,6 +40,7 @@ ColumnLayout {
     property string expandedName // the one open row ("" none)
     property var advancedOpen: ({}) // name -> true
     property var storageOpen: ({}) // name -> true: a RunPod row's "Keep models between pods"
+    property var foldersOpen: ({}) // name -> true: an ssh host's "Model folders"
     property bool catalogueOpen: false
     property bool moreWaysOpen: false // the catalogue's "More ways to connect", folded until asked (a search shows what it finds there anyway)
     property string revealName // the row that is opening scrolls itself into view while it grows
@@ -169,6 +170,7 @@ ColumnLayout {
         }
         advancedOpen = moved(advancedOpen)
         storageOpen = moved(storageOpen)
+        foldersOpen = moved(foldersOpen)
     }
     function flip(map, name) {
         const next = Object.assign({}, map)
@@ -797,50 +799,38 @@ ColumnLayout {
                         }
                     }
                 }
-                // An ssh host's model folders, in the Folders page's style (PathsList.qml): each with the files the host said it holds, a
-                // remove button, and a field to add one by typing its path on the host. They are the row's `models` setting.
-                KitRow {
-                    look: page.look
-                    visible: row.ssh && row.modelData.address !== ""
-                    label: qsTr("Model folders")
-                    hintLines: 3
-                    hint: row.modelData.hostFoldersText !== "" ? row.modelData.hostFoldersText
-                          : qsTr("On the host. Empty is the usual ones (ComfyUI/models, fugue-models); Test lists what it holds")
-                }
-                Repeater {
-                    model: row.ssh ? row.modelData.hostFolders : []
-                    delegate: KitRow {
-                        id: folderRow
-                        required property var modelData
-                        required property int index
-                        look: page.look
-                        label: modelData.path
-                        hint: modelData.known ? (modelData.files > 0 ? qsTr("%1 model files").arg(modelData.files) : qsTr("No models found")) : qsTr("Not read yet")
-                        KitChip {
-                            objectName: "providerHostFolderRemove-" + row.index + "-" + folderRow.index
-                            look: page.look
-                            glyph: "x"
-                            round: true
-                            tip: qsTr("Remove")
-                            Accessible.name: qsTr("Remove %1").arg(folderRow.modelData.path)
-                            onTapped: page.edit(() => page.model.removeHostFolder(row.index, folderRow.index))
-                        }
-                    }
-                }
-                KitRow {
-                    look: page.look
+                // An ssh host's model folders, as the Folders page has its extra model folders: a row that opens (KitDisclosureRow) on the
+                // same list (PathsList.qml), each folder with the files the host said it holds, a remove button, and a field to add one by
+                // typing its path on the host. They are the row's `models` setting. Kept open by the instance's name (`foldersOpen`).
+                KitDisclosureRow {
+                    id: hostFoldersRow
+                    readonly property var folders: row.ssh ? row.modelData.hostFolders : []
+                    objectName: "providerHostFoldersRow-" + row.index
                     visible: row.ssh
-                    label: qsTr("Add a folder")
-                    hint: qsTr("Its path on the host; press Enter")
-                    SettingsParts.Field {
-                        id: hostFolderAdd
-                        objectName: "providerHostFolderAdd-" + row.index
-                        label: qsTr("Add a folder")
-                        placeholder: qsTr("/path/on/the/host")
-                        onCommitted: text => {
-                            if (text.trim() !== "" && page.edit(() => page.model.addHostFolder(row.index, text)))
-                                hostFolderAdd.input.text = ""
-                        }
+                    look: page.look
+                    glyph: "folder"
+                    label: qsTr("Model folders")
+                    status: folders.length > 0 ? qsTr("%n folders", "", folders.length) : row.modelData.hostFoldersText !== "" ? qsTr("None") : qsTr("Not read yet")
+                    statusName: "providerHostFoldersStatus-" + row.index
+                    expanded: page.foldersOpen[row.modelData.name] === true
+                    onExpandRequested: value => {
+                        const next = Object.assign({}, page.foldersOpen)
+                        next[row.modelData.name] = value
+                        page.foldersOpen = next
+                    }
+                    PathsList {
+                        host: page.host
+                        key: "providerHostFolders-" + row.index
+                        note: row.modelData.hostFoldersText !== "" ? row.modelData.hostFoldersText
+                              : qsTr("On the host. Empty is the usual ones (ComfyUI/models, fugue-models); Test lists what it holds")
+                        value: hostFoldersRow.folders.map(folder => folder.path)
+                        details: hostFoldersRow.folders.map(folder => !folder.known ? qsTr("Not read yet")
+                                                            : folder.files > 0 ? qsTr("%n model files", "", folder.files) : qsTr("No models found"))
+                        choose: false
+                        addHint: qsTr("Its path on the host; press Enter")
+                        addPlaceholder: qsTr("/path/on/the/host")
+                        addPath: text => { page.noteFocus(); return page.model.addHostFolder(row.index, text) }
+                        removePath: index => { page.noteFocus(); return page.model.removeHostFolder(row.index, index) }
                     }
                 }
                 // The fetch cache of an ssh host or a RunPod pod, read-only: its room as the host's last answer said.

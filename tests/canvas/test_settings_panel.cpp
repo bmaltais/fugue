@@ -638,6 +638,42 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // An ssh host's model folders are the Folders page's row that opens on its list (PathsList): typed one after another, each is added, a
+    // bad one says why where the list's errors show, and there is no Choose… (the file chooser browses this computer, not the host).
+    void anSshHostTakesModelFoldersOneAfterAnother() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("ssh-host"), QString());
+        const int host = app.settings.providers().size() - 1;
+        QCOMPARE(app.settings.setProviderField(host, "address", "spark"), QString());
+        QCOMPARE(app.settings.setProviderField(host, "models", "/data/a"), QString()); // set, so no Test is needed to add to it
+        app.openSettingsWindow();
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        click(app, NEED(QStringLiteral("providerRow-%1").arg(host))->property("header").value<QQuickItem *>());
+        QTRY_VERIFY(openAndGrown(sw(app), QStringLiteral("providerRow-%1").arg(host)));
+        const QString list = QStringLiteral("providerHostFolders-%1").arg(host);
+        // Shut, the row says how many; open, it is the list.
+        QCOMPARE(NEED(QStringLiteral("providerHostFoldersStatus-%1").arg(host))->property("text").toString(), QStringLiteral("1 folder"));
+        QVERIFY(!find(sw(app), list + "-add"));
+        click(app, NEED(QStringLiteral("providerHostFoldersRow-%1").arg(host))->property("header").value<QQuickItem *>());
+        QTRY_VERIFY(openAndGrown(sw(app), QStringLiteral("providerHostFoldersRow-%1").arg(host)));
+        const auto models = [&] { return fugue::loadProviderInstances(app.settings.providersPath()).value().at(host).settings.value("models").toString(); };
+        type(app, NEED(list + "-add"), "/data/b");
+        QTRY_COMPARE(models(), QStringLiteral("/data/a:/data/b"));
+        type(app, NEED(list + "-add"), "/data/c");
+        QTRY_COMPARE(models(), QStringLiteral("/data/a:/data/b:/data/c"));
+        QTRY_VERIFY(find(sw(app), list + "-remove-2")); // still open: the rows are made again on each change, its state kept by name
+        QCOMPARE(NEED(list + "-add")->property("input").value<QObject *>()->property("text").toString(), QString());
+        type(app, NEED(list + "-add"), "relative");
+        QTRY_VERIFY(find(sw(app), "settingsError"));
+        QCOMPARE(models(), QStringLiteral("/data/a:/data/b:/data/c"));
+        QVERIFY(!find(sw(app), list + "-choose"));
+        click(app, NEED(list + "-remove-1"));
+        QTRY_COMPARE(models(), QStringLiteral("/data/a:/data/c"));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // Choose… opens the folder dialog. It once called the callback instead of the dialog (a line starting
     // with "(" continued the one above), which warned "Property 'open' of object false is not a function".
     void chooseOpensTheFolderDialog() {
