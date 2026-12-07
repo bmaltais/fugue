@@ -219,16 +219,23 @@ ColumnLayout {
         }
         catalogueOpen = false
     }
-    function askRemove(row, hasKey) {
-        const at = shownNames.indexOf(model.providers[row].name)
+    // The trash, and the footer's Remove of a line that has no Start/Stop yet: the controlled kinds always ask, naming what is lost
+    // (provider_lifecycle.h); the others ask only when a key is stored.
+    function askRemove(row) {
+        const instance = model.providers[row]
+        const at = shownNames.indexOf(instance.name)
         const next = at >= 0 ? (shownNames[at + 1] ?? shownNames[at - 1] ?? "") : ""
-        if (!hasKey) {
+        if (!page.controlled(instance) && !instance.keySet) {
             page.removeNow(row, next)
             return
         }
         page.removeRow = row
         removeAsk.next = next
         removeAsk.open()
+    }
+    // Whether the line has the Start/Stop and trash (RunPod, and the entries that only choose where AI nodes go).
+    function controlled(instance) {
+        return instance.lifecycle.kind === "routing" || instance.lifecycle.kind === "pod"
     }
     function removeNow(row, next) {
         const name = model.providers[row].name
@@ -392,15 +399,74 @@ ColumnLayout {
                     function onActiveFocusChanged() { if (row.header.activeFocus) page.tabName = row.modelData.name }
                 }
 
-                trailing: SettingsParts.Toggle {
-                    objectName: "providerEnabled-" + row.index
-                    visible: !row.found // the OS (or Fugue itself) starts and stops a found service: there is nothing to switch
-                    enabled: !page.locked
-                    activeFocusOnTab: (enabled && row.tabStop) || activeFocus // Qt refuses to switch it off for the item that has the focus
-                    text: qsTr("Use %1").arg(row.modelData.name)
-                    on: row.modelData.enabled
-                    onToggled: value => page.edit(() => page.model.setProviderField(row.index, "enabled", value))
+                readonly property var lifecycle: modelData.lifecycle
+                readonly property bool controlled: page.controlled(modelData)
+                // A pod's state is read each second: Start asks, a starting pod waits, Stop ends it.
+                readonly property string lifeState: !runpod ? lifecycle.state : readPodState()
+                // A pod with its id (booting or ready) can always be stopped: it bills from the start. Only the round trip before it has an id
+                // (the price question's answer, the create call) and the stop itself wait.
+                property bool stopAsked: false
+                onLifeStateChanged: if (lifeState !== "stopping") stopAsked = false
+                function readPodState() {
+                    const second = page.model.runpod.tick
+                    const s = second >= 0 ? page.model.runpod.status(modelData.name) : ({})
+                    if (s.up === true)
+                        return stopAsked && s.busy ? "stopping" : "running"
+                    return s.busy || s.state === "creating" ? "starting" : "stopped"
                 }
+                function startNow() {
+                    if (runpod) { // a pod: the tray holds the price question, so it opens there
+                        const ask = () => { page.setExpanded(modelData.name, true); page.model.runpod.prepareStart(modelData.name) }
+                        if (!modelData.enabled) // pressing Start on an entry that was off means to use it
+                            page.edit(() => page.model.setProviderField(index, "enabled", true))
+                        Qt.callLater(ask)
+                    } else {
+                        page.edit(() => page.model.setProviderField(index, "enabled", true))
+                    }
+                }
+                function stopNow() {
+                    if (runpod) {
+                        stopAsked = true
+                        page.model.runpod.stop(modelData.name)
+                    }
+                    else
+                        page.edit(() => page.model.setProviderField(index, "enabled", false)) // only `enabled`: the key and settings stay
+                }
+                spaceActs: controlled
+                deletable: controlled
+                onActionRequested: life.activate()
+                onDeleteRequested: life.askTrash()
+
+                trailing: [
+                    SettingsParts.Toggle { // a helper `fugue pair` made and an ssh host keep the switch until their Start/Stop is built
+                        objectName: "providerEnabled-" + row.index
+                        visible: row.lifecycle.kind === "host"
+                        enabled: !page.locked
+                        activeFocusOnTab: (enabled && row.tabStop) || activeFocus // Qt refuses to switch it off for the item that has the focus
+                        text: qsTr("Use %1").arg(row.modelData.name)
+                        on: row.modelData.enabled
+                        onToggled: value => page.edit(() => page.model.setProviderField(row.index, "enabled", value))
+                    },
+                    KitLifecycle {
+                        id: life
+                        toggleName: "providerLifecycle-" + row.index
+                        trashName: "providerTrash-" + row.index
+                        visible: row.controlled
+                        look: page.look
+                        tabStop: row.tabStop
+                        phase: row.lifeState
+                        startLabel: row.lifecycle.startLabel
+                        stopLabel: row.lifecycle.stopLabel
+                        startLocked: row.lifecycle.startLocked
+                        trashLabel: row.lifecycle.trashLabel
+                        trashLocked: row.lifecycle.trashLocked
+                        locked: page.locked
+                        lockedReason: qsTr("Fix providers.json first")
+                        onStartRequested: row.startNow()
+                        onStopRequested: row.stopNow()
+                        onTrashRequested: page.askRemove(row.index)
+                    }
+                ]
 
                 // The rows two places share: a cloud service keeps them under Advanced, the others show them first.
                 Component {
@@ -613,6 +679,7 @@ ColumnLayout {
                         }
                         onPickDataCenter: volumeOnly => dcPicker.openFor(row.modelData.name, volumeOnly)
                         onShowLog: podLog.openFor(row.modelData.name)
+                        onQuestionClosed: Qt.callLater(() => life.toggleChip.forceActiveFocus(Qt.TabFocusReason))
                         onAdvancedToggled: page.advancedOpen = page.flip(page.advancedOpen, row.modelData.name)
                         onEdited: (field, text) => page.edit(() => page.model.setProviderField(row.index, field, text),
                                                              field === "name" ? {from: row.modelData.name, to: text.trim()} : undefined)
@@ -840,7 +907,7 @@ ColumnLayout {
                     }
                     KitChip {
                         objectName: "providerRemove-" + row.index
-                        visible: !row.found // Fugue only reads a found service: a removed one would only come back
+                        visible: row.lifecycle.kind === "host" // the controlled kinds have the trash on the line; a found service is only read: a removed one would only come back
                         anchors { right: parent.right; rightMargin: page.look.params.rowPadRight * page.u; verticalCenter: parent.verticalCenter }
                         look: page.look
                         danger: true
@@ -850,7 +917,7 @@ ColumnLayout {
                         tip: page.locked ? qsTr("Fix providers.json first") : row.podHeld ? qsTr("Stop the pod to remove this service") : ""
                         Accessible.name: qsTr("Remove %1").arg(row.modelData.name)
                         // A stored key is lost with it: ask, with Keep as the answer a stray Enter gives. Nothing stored, nothing lost.
-                        onTapped: if (!dimmed) page.askRemove(row.index, row.modelData.keySet)
+                        onTapped: if (!dimmed) page.askRemove(row.index)
                     }
                 }
         }
@@ -1139,7 +1206,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
-                text: qsTr("Remove %1? Its saved key is deleted from providers.json.").arg(removeAsk.instance ? removeAsk.instance.name : "")
+                text: !removeAsk.instance ? "" : page.controlled(removeAsk.instance) ? removeAsk.instance.lifecycle.question
+                      : qsTr("Remove %1? Its saved key is deleted from providers.json.").arg(removeAsk.instance.name)
             }
             KitDialogButtons {
                 ThemedButton {
@@ -1153,7 +1221,7 @@ ColumnLayout {
                 ThemedButton {
                     objectName: "providerRemoveGo"
                     dialogRole: "destructive"
-                    text: qsTr("Remove")
+                    text: removeAsk.instance && page.controlled(removeAsk.instance) ? removeAsk.instance.lifecycle.trashChoices[0].label : qsTr("Remove")
                     danger: true
                     onClicked: {
                         removeAsk.close()

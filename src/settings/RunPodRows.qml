@@ -25,6 +25,7 @@ Column {
     signal advancedToggled()
     signal pickGpus() // Change…: the page opens the picker for this instance
     signal pickDataCenter(bool volumeOnly) // the data center's Change…, or Create with none: the page opens the picker (DataCenterPickerDialog.qml)
+    signal questionClosed() // the price question was answered with Cancel: the page gives the focus back to the line's Start
     signal showLog() // Log: the page opens the pod's log (PodLogDialog.qml)
 
     readonly property string podName: provider.name
@@ -75,18 +76,19 @@ Column {
         return (f.value ?? "") !== "" ? f.value : (f.defaultValue ?? "")
     }
     function chosenGpus() { return fieldValue("gpus").split(",").map(s => s.trim()).filter(s => s !== "") }
-    function askToStart() {
-        if (!startChip.dimmed)
-            runpod.prepareStart(podName)
-    }
     function cancelStart() {
         runpod.cancelStart()
-        Qt.callLater(() => startChip.forceActiveFocus(Qt.TabFocusReason))
+        questionClosed()
     }
     // The question opens with the focus on Cancel: Enter twice never spends money (docs/ui-ergonomics.md 2026-11-28).
     onConfirmingChanged: if (confirming) Qt.callLater(() => confirmCancel.forceActiveFocus(Qt.TabFocusReason))
     // The GPUs load by themselves as soon as there is a key (and again for another key or cloud); the rows are made again on each change.
-    Component.onCompleted: if (!needsKey) runpod.ensureGpus(podName)
+    Component.onCompleted: {
+        if (!needsKey)
+            runpod.ensureGpus(podName)
+        if (confirming) // Start on the line opened this tray with the question
+            Qt.callLater(() => confirmCancel.forceActiveFocus(Qt.TabFocusReason))
+    }
 
     // --- the action, first: the price question or the cost bar, then Start, right under the key --------------
 
@@ -125,19 +127,8 @@ Column {
         look: rows.look
         visible: !rows.up && !rows.confirming
         label: qsTr("Start the pod")
-        hint: (rows.missing !== "" ? rows.missing : rows.summary) + (rows.podStatus.ended === true ? "\n" + rows.podStatus.line : "")
+        hint: (rows.missing !== "" ? rows.missing : qsTr("The Start button on its line asks first. %1").arg(rows.summary)) + (rows.podStatus.ended === true ? "\n" + rows.podStatus.line : "")
         hintLines: 3
-        KitChip {
-            id: startChip
-            objectName: "runpodStart"
-            look: rows.look
-            primary: true
-            glyph: "play"
-            text: qsTr("Start")
-            dimmed: rows.missing !== ""
-            tip: rows.missing !== "" ? rows.missing : qsTr("Asks first, with the price")
-            onTapped: rows.askToStart()
-        }
     }
     KitRow {
         objectName: "runpodConfirm"
@@ -183,15 +174,6 @@ Column {
             text: qsTr("Log")
             tip: qsTr("Watch the pod boot: what Fugue and RunPod say, live")
             onTapped: rows.showLog()
-        }
-        KitChip {
-            objectName: "runpodStop"
-            look: rows.look
-            visible: rows.up
-            bordered: true
-            text: qsTr("Stop")
-            tip: qsTr("End the pod and its billing; a network volume is kept")
-            onTapped: rows.runpod.stop(rows.podName)
         }
     }
     Item {

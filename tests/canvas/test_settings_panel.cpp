@@ -718,7 +718,7 @@ private slots:
         QVERIFY(!QFile::exists(providers));
         // This machine's omarchy-local-ai is found: its page says what it offers, with no key, address, name, switch or Remove to change.
         NEED("providerOffers-0");
-        for (const char *gone : {"providerKey-0", "providerAddress-0", "providerName-0", "providerEnabled-0", "providerRemove-0"})
+        for (const char *gone : {"providerKey-0", "providerAddress-0", "providerName-0", "providerEnabled-0", "providerRemove-0", "providerLifecycle-0", "providerTrash-0"})
             QVERIFY2(!find(sw(app), gone), gone);
         QVERIFY(!QFile::exists(providers));
         // A server the person added keeps them: the key is hidden, saved with Clear key in its own row, and a bad address is refused.
@@ -745,8 +745,10 @@ private slots:
         QVERIFY(!QJsonDocument::fromVariant(app.settings.providers()).toJson().contains("sk-hidden"));
         type(app, NEED(QStringLiteral("providerAddress-%1").arg(added)), "nonsense address");
         QTRY_VERIFY(find(sw(app), "settingsError"));
-        click(app, NEED(QStringLiteral("providerEnabled-%1").arg(added)));
+        click(app, NEED(QStringLiteral("providerLifecycle-%1").arg(added))); // Stop using it: `enabled` false, the key and address stay
         QTRY_COMPARE(fugue::loadProviderInstances(providers).value().at(added).enabled, false);
+        QCOMPARE(fugue::loadProviderInstances(providers).value().at(added).key, QStringLiteral("sk-hidden-123")); // a Stop deletes nothing
+        QVERIFY(!find(sw(app), QStringLiteral("providerEnabled-%1").arg(added))); // there is no switch
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -902,7 +904,7 @@ private slots:
             if (app.settings.providers().at(at).toMap().value("name").toString().startsWith("Local server"))
                 server = at;
         QVERIFY(server >= 0);
-        const QString toggle = QStringLiteral("providerEnabled-%1").arg(server);
+        const QString toggle = QStringLiteral("providerLifecycle-%1").arg(server);
         NEED(toggle)->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(sw(app), Qt::Key_Space);
         QTRY_COMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().at(server).enabled, false);
@@ -910,6 +912,21 @@ private slots:
         QTest::keyClick(sw(app), Qt::Key_Space); // and again: it still has it
         QTRY_COMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().at(server).enabled, true);
         QTRY_VERIFY(sw(app)->activeFocusItem() == find(sw(app), toggle));
+        // On the line: Space does its Start/Stop (it no longer opens the row; Enter does), and Delete asks to remove, with Keep focused.
+        header(server)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(sw(app), Qt::Key_Space);
+        QTRY_COMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().at(server).enabled, false);
+        QTRY_VERIFY(sw(app)->activeFocusItem() == header(server));
+        QVERIFY(!find(sw(app), QStringLiteral("providerBody-%1").arg(server)));
+        QTest::keyClick(sw(app), Qt::Key_Space);
+        QTRY_COMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().at(server).enabled, true);
+        QTRY_VERIFY(sw(app)->activeFocusItem() == header(server));
+        QTest::keyClick(sw(app), Qt::Key_Delete);
+        QTRY_VERIFY(find(sw(app), "providerRemoveKeep"));
+        QTRY_VERIFY(NEED("providerRemoveKeep")->hasActiveFocus());
+        QTest::keyClick(sw(app), Qt::Key_Escape);
+        QTRY_VERIFY(!find(sw(app), "providerRemoveKeep"));
+        QVERIFY(fugue::loadProviderInstances(app.settings.providersPath()).value().size() > server); // asked, and nothing was removed
         // Down, End, Enter.
         QMetaObject::invokeMethod(NEED("providerSearch"), "focusField");
         QTest::keyClick(sw(app), Qt::Key_Down);
@@ -945,7 +962,9 @@ private slots:
         QTest::keyClick(sw(app), Qt::Key_Return);
         QTRY_VERIFY(find(sw(app), QStringLiteral("providerBody-%1").arg(fal - 1)));
         QTest::keyClick(sw(app), Qt::Key_Tab);
-        QCOMPARE(sw(app)->activeFocusItem(), NEED(QStringLiteral("providerEnabled-%1").arg(fal - 1)));
+        QCOMPARE(sw(app)->activeFocusItem(), NEED(QStringLiteral("providerLifecycle-%1").arg(fal - 1)));
+        QTest::keyClick(sw(app), Qt::Key_Tab);
+        QCOMPARE(sw(app)->activeFocusItem(), NEED(QStringLiteral("providerTrash-%1").arg(fal - 1)));
         QTest::keyClick(sw(app), Qt::Key_Tab);
         QTRY_VERIFY(NEED(QStringLiteral("providerKey-%1").arg(fal - 1))->isAncestorOf(sw(app)->activeFocusItem()));
         QTest::keyClick(sw(app), Qt::Key_Escape); // one layer per press: the row, with the focus on its header
@@ -957,7 +976,13 @@ private slots:
         QTRY_VERIFY(find(sw(app), QStringLiteral("providerBody-%1").arg(fal - 1)));
         QTest::qWait(300);
         test_support::grab(sw(app));
-        click(app, NEED(QStringLiteral("providerRemove-%1").arg(fal - 1)));
+        click(app, NEED(QStringLiteral("providerTrash-%1").arg(fal - 1)));
+        QTRY_VERIFY(NEED("providerRemoveKeep")->hasActiveFocus()); // the trash always asks, with Keep focused
+        QTest::keyClick(sw(app), Qt::Key_Escape); // Escape keeps it
+        QTRY_VERIFY(!find(sw(app), "providerRemoveKeep"));
+        QCOMPARE(app.settings.providers().size(), fal + 1);
+        click(app, NEED(QStringLiteral("providerTrash-%1").arg(fal - 1)));
+        click(app, NEED("providerRemoveGo"));
         QTRY_COMPARE(app.settings.providers().size(), fal);
         QTRY_VERIFY(sw(app)->activeFocusItem() == header(fal - 1));
         QTest::keyClick(sw(app), Qt::Key_Escape); // closed: Escape is the panel's
@@ -1049,6 +1074,7 @@ private slots:
         runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
             return fugue::test::HttpResponse{200, realisticCatalog()};
         });
+        runpod.on("POST", "/v2/pods/pod123/action", [](const fugue::test::HttpRequest &) { return fugue::test::HttpResponse{200, "{}"}; }); // terminate
         runpod.on("GET", "/v2/pods/pod123", [](const fugue::test::HttpRequest &request) { // only the account of rpa_NEWKEY456 knows the pod
             return request.headers.value("authorization") == "Bearer rpa_NEWKEY456" ? fugue::test::HttpResponse{200, R"({"id":"pod123"})"}
                                                                                     : fugue::test::HttpResponse{404, R"({"detail":"pod not found"})"};
@@ -1078,23 +1104,23 @@ private slots:
         const QString rowName = QStringLiteral("providerRow-%1").arg(row);
         click(app, NEED(rowName));
         QTRY_VERIFY(openAndGrown(sw(app), rowName));
-        QVERIFY(NEED("runpodStart")->property("dimmed").toBool()); // no key, and the row says so
+        QVERIFY(NEED(QStringLiteral("providerLifecycle-%1").arg(row))->property("dimmed").toBool()); // no key, and the row says so
         QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("key"));
         QCOMPARE(NEED("runpodBudget")->property("value").toString(), QString("2")); // the defaults are values, not hints
         QCOMPARE(NEED("runpodIdle")->property("value").toString(), QString("10"));
         QVERIFY(runpod.requestsTo("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE").isEmpty()); // nothing asked without a key
         shot("1-empty");
-        shot("1-empty-end", NEED("runpodStart")); // the end of the setup: Start, and what it waits for
+        shot("1-empty-end", NEED(QStringLiteral("providerLifecycle-%1").arg(row))); // the end of the setup: Start, and what it waits for
 
         // The key is all a person types: the catalog comes by itself and the cheapest available GPU with 24 GB is chosen, first; the
         // GPU row is one line (no list of 33 chips).
         QCOMPARE(app.settings.setProviderField(row, "key", "rpa_NOTAREALKEY123"), QString());
         QTRY_COMPARE(app.settings.providers().at(row).toMap().value("keySet").toBool(), true);
         QTRY_COMPARE(NEED("runpodGpus")->property("hint").toString(), QString("1. RTX A5000 24 GB · $0.29 per hour"));
-        QTRY_VERIFY(!NEED("runpodStart")->property("dimmed").toBool());
+        QTRY_VERIFY(!NEED(QStringLiteral("providerLifecycle-%1").arg(row))->property("dimmed").toBool());
         QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("RTX A5000 at $0.29 per hour"));
         QVERIFY(NEED("runpodStartRow")->property("hint").toString().contains("$2.00"));
-        shot("2-ready", NEED("runpodStart"));
+        shot("2-ready", NEED(QStringLiteral("providerLifecycle-%1").arg(row)));
 
         // Change… opens the picker with the focus in the search, which filters as you type; Down goes into the table, Space ticks the
         // row (second in the order); Escape clears the search first; Enter is OK and writes the order.
@@ -1138,7 +1164,7 @@ private slots:
         QVERIFY(NEED("runpodGpus")->property("hint").toString().startsWith("1. RTX A5000"));
 
         // Enter on Start asks, with the focus on Cancel; Escape takes the question back.
-        NEED("runpodStart")->forceActiveFocus(Qt::TabFocusReason);
+        NEED(QStringLiteral("providerLifecycle-%1").arg(row))->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(sw(app), Qt::Key_Return);
         QQuickItem *ask = NEED("runpodConfirm");
         QTRY_VERIFY(NEED("runpodConfirmCancel")->hasActiveFocus());
@@ -1153,7 +1179,7 @@ private slots:
         QTRY_VERIFY(!find(sw(app), "runpodConfirm"));
         QVERIFY(panelOpen(sw(app))); // Escape answered the question, not the panel
         QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty()); // asked, and nothing was started
-        click(app, NEED("runpodStart"));
+        click(app, NEED(QStringLiteral("providerLifecycle-%1").arg(row)));
         click(app, NEED("runpodConfirmCancel"));
         QTRY_VERIFY(!find(sw(app), "runpodConfirm"));
         QVERIFY(runpod.requestsTo("POST", "/v2/pods").isEmpty());
@@ -1181,12 +1207,13 @@ private slots:
         all.insert(app.settings.providers().at(row).toMap().value("name").toString(), up.toJson());
         QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
         QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), all).isEmpty());
-        QTRY_VERIFY(find(sw(app), "runpodStop"));
-        QVERIFY(!find(sw(app), "runpodStart"));
+        QTRY_COMPARE(NEED(QStringLiteral("providerLifecycle-%1").arg(row))->property("glyph").toString(), QString("square")); // the same button now stops
+        QCOMPARE(NEED(QStringLiteral("providerLifecycle-%1").arg(row))->property("tip").toString(), QString("Stop RunPod"));
         QCOMPARE(app.settings.providers().at(row).toMap().value("statusText").toString(), QString("Pod running"));
         QTRY_VERIFY(NEED(QStringLiteral("providerKeyClear-%1").arg(row))->property("dimmed").toBool()); // clearing the key waits until the pod is stopped
         QVERIFY(NEED(QStringLiteral("providerKey-%1").arg(row))->isEnabled()); // a new one does not: it is checked against the pod first
-        QVERIFY(NEED(QStringLiteral("providerRemove-%1").arg(row))->property("dimmed").toBool());
+        QVERIFY(NEED(QStringLiteral("providerTrash-%1").arg(row))->property("dimmed").toBool()); // the trash waits for the pod
+        QVERIFY(NEED(QStringLiteral("providerTrash-%1").arg(row))->property("tip").toString().contains("Stop the pod"));
         QVERIFY(NEED("runpodGpusChange")->property("dimmed").toBool()); // and the GPUs
         QVERIFY(NEED("runpodGpusChange")->property("tip").toString().contains("Stop the pod"));
         shot("4-running", NEED("runpodProgress"));
@@ -1204,6 +1231,90 @@ private slots:
         type(app, NEED(QStringLiteral("providerKey-%1").arg(row)), "rpa_NEWKEY456");
         QTRY_COMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NEWKEY456"));
         QTRY_VERIFY(!find(sw(app), "settingsError") || !find(sw(app), "settingsError")->isVisible());
+        // Stop, on the line, ends this entry's pod and nothing else: the entry and the key stay, and the button is Start again.
+        click(app, NEED(QStringLiteral("providerLifecycle-%1").arg(row)));
+        QTRY_VERIFY(!runpod.requestsTo("POST", "/v2/pods/pod123/action").isEmpty());
+        QTRY_COMPARE(NEED(QStringLiteral("providerLifecycle-%1").arg(row))->property("glyph").toString(), QString("play"));
+        QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NEWKEY456"));
+        QVERIFY(find(sw(app), QStringLiteral("providerRow-%1").arg(row)));
+    }
+
+    // The line's one button on a pod that bills (review of the Start/Stop slice): a pod with its id, booting or stale, can be stopped at once and
+    // the stop posts terminate; the round trip before there is an id (a recorded start with no pod yet) waits, trash included; Start on an entry
+    // that was off turns it on and asks; Stop ends this entry's pod and leaves another entry's alone.
+    void runpodLineStopsABootingPodAndOnlyThatOne() {
+        struct Clean {
+            Clean() { QFile::remove(fugue::runPodStatePath()); }
+            ~Clean() { QFile::remove(fugue::runPodStatePath()); }
+        } clean;
+        fugue::test::FakeHttpServer runpod;
+        QVERIFY(runpod.listen());
+        runpod.on("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE", [](const fugue::test::HttpRequest &) {
+            return fugue::test::HttpResponse{200, realisticCatalog()};
+        });
+        for (const char *id : {"podaaa111", "podbbb222"})
+            runpod.on("POST", QByteArray("/v2/pods/") + id + "/action", [](const fugue::test::HttpRequest &) { return fugue::test::HttpResponse{200, "{}"}; });
+        qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        QCOMPARE(app.settings.addPreset("runpod"), QString());
+        const int a = app.settings.providers().size() - 2, b = a + 1;
+        const auto name = [&](int row) { return app.settings.providers().at(row).toMap().value("name").toString(); };
+        QVERIFY(fugue::RunPodSecrets().setApiKey("rpa_NOTAREALKEY123").isEmpty());
+        QCOMPARE(app.settings.setProviderField(a, "gpus", "NVIDIA RTX A5000"), QString());
+        QCOMPARE(app.settings.setProviderField(b, "gpus", "NVIDIA RTX A5000"), QString());
+        const auto record = [&](const QString &instance, const QString &state, const QString &podId, const QString &nonce) {
+            fugue::RunPodState pod;
+            pod.state = state;
+            pod.podId = podId;
+            pod.nonce = nonce;
+            pod.gpuId = "NVIDIA RTX A5000";
+            pod.gpuName = "RTX A5000";
+            pod.pricePerHour = 0.29;
+            pod.startedAt = QDateTime::currentDateTimeUtc();
+            pod.lastActivity = pod.startedAt;
+            pod.budgetUsd = 2;
+            pod.ownerPid = QCoreApplication::applicationPid(); // a start in progress by a live process
+            pod.heartbeat = pod.startedAt;
+            return std::pair<QString, QJsonObject>(instance, pod.toJson());
+        };
+        const auto write = [&](QList<std::pair<QString, QJsonObject>> pods) {
+            QJsonObject all;
+            for (const auto &pod : pods)
+                all.insert(pod.first, pod.second);
+            QDir().mkpath(QFileInfo(fugue::runPodStatePath()).path());
+            QVERIFY(fugue::writeJsonFile(fugue::runPodStatePath(), all).isEmpty());
+        };
+        app.openSettingsWindow();
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        const auto chip = [&](int row) { return NEED(QStringLiteral("providerLifecycle-%1").arg(row)); };
+        const auto trash = [&](int row) { return NEED(QStringLiteral("providerTrash-%1").arg(row)); };
+        // A pod with its id that is still booting, with nothing busy (left by a process that died): stoppable at once, labelled Stop.
+        write({record(name(a), "starting", "podaaa111", QString()), record(name(b), "ready", "podbbb222", QString())});
+        
+        QTRY_COMPARE(chip(a)->property("tip").toString(), QStringLiteral("Stop %1").arg(name(a)));
+        QTRY_VERIFY(!chip(a)->property("dimmed").toBool());
+        QCOMPARE(chip(a)->property("glyph").toString(), QString("square"));
+        QVERIFY(trash(a)->property("dimmed").toBool()); // a held pod: the trash waits for Stop
+        click(app, chip(a));
+        QTRY_VERIFY(!runpod.requestsTo("POST", "/v2/pods/podaaa111/action").isEmpty());
+        QVERIFY(runpod.requestsTo("POST", "/v2/pods/podbbb222/action").isEmpty()); // the other entry's pod is left alone
+        QCOMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_NOTAREALKEY123")); // and the key stays
+        // Start on an entry that was off: it is turned on, and the price question opens.
+        QFile::remove(fugue::runPodStatePath());
+        QCOMPARE(app.settings.setProviderField(b, "enabled", false), QString());
+        QTRY_COMPARE(chip(b)->property("glyph").toString(), QString("play"));
+        click(app, chip(b));
+        QTRY_VERIFY(app.settings.providers().at(b).toMap().value("enabled").toBool());
+        QTRY_VERIFY(find(sw(app), "runpodConfirm"));
+        QCOMPARE(app.settings.runpod()->questionFor(), name(b));
+        app.settings.runpod()->cancelStart();
+        // Before any pod id: a start that is only recorded (the create call is out). Start/Stop and the trash wait.
+        write({record(name(a), "creating", QString(), "nonce1")});
+        QTRY_VERIFY(trash(a)->property("dimmed").toBool());
+        QTRY_VERIFY(chip(a)->property("dimmed").toBool());
     }
 
     // RunPod's data centers (spec 8.12, listDataCenters): the row after GPU shows Any by default; Change… opens a picker that lists each data center

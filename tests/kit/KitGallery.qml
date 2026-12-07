@@ -95,6 +95,19 @@ Item {
                         KitChip { text: "Ready"; pill: true; toned: true; current: true; glyph: "check" }
                     }
                     KitRow {
+                        label: "Start, stop and remove"
+                        hint: "One round button that swaps, and a trash"
+                        KitLifecycle {
+                            property bool on: false
+                            phase: on ? "running" : "stopped"
+                            startLabel: "Start fal.ai"
+                            stopLabel: "Stop fal.ai"
+                            trashLabel: "Remove fal.ai from the list"
+                            onStartRequested: on = true
+                            onStopRequested: on = false
+                        }
+                    }
+                    KitRow {
                         label: "Chosen, in order"
                         KitChip { text: "RTX 4090 · 24 GB"; success: true; mark: "1" }
                         KitChip { text: "A100 · 80 GB"; success: true; mark: "2" }

@@ -26,6 +26,7 @@
 #include "engine/ssh_session.h"
 #include "fugue_version.h"
 #include "nodes/builtin.h"
+#include "settings/provider_lifecycle.h"
 #include "settings/provider_presets.h"
 #include "settings/settings_model.h"
 #include "theme.h"
@@ -910,7 +911,9 @@ private slots:
         QVERIFY(byName().value("This machine").value("found").toBool());
         // The idle setting of a helper on another machine stays in the file through a save.
         QCOMPARE(model.setProviderField(local, "timeout_s", "5"), QString());
-        for (const ProviderInstance &saved : loadProviderInstances(providersFile()).value())
+        const auto savedList = loadProviderInstances(providersFile()); // kept: a range-for over a temporary's value() reads freed memory
+        QVERIFY(savedList.ok());
+        for (const ProviderInstance &saved : savedList.value())
             if (saved.name == "gx10-helper")
                 QCOMPARE(saved.settings.value("idle_timeout_s").toInt(), 600);
     }
@@ -1098,6 +1101,112 @@ private slots:
         QCOMPARE(instance("Fugue helper").value("placement").toString(), QStringLiteral("machine"));
     }
 
+    // The one control of a line (provider_lifecycle.h): each kind of entry has its labels, its state word, what locks it, and a trash question
+    // that names what is lost. A switch is nowhere; Stop of a routing-only entry says it deletes nothing by what it asks of the trash only.
+    void lifecycleOfEachKind() {
+        const auto facts = [](const QString &name, const QString &type, bool enabled = true) {
+            LifecycleFacts f;
+            f.instance.name = name;
+            f.instance.type = type;
+            f.instance.enabled = enabled;
+            return f;
+        };
+        // Found by the system: no control at all.
+        LifecycleFacts found = facts("This machine", "omarchy");
+        found.found = true;
+        QCOMPARE(lifecycleOf(found).value("kind").toString(), QStringLiteral("none"));
+        QVERIFY(lifecycleOf(found).value("trashChoices").toList().isEmpty());
+        // A helper `fugue pair` made and an ssh host keep what they have until their Start/Stop is built.
+        LifecycleFacts paired = facts("gx10-helper", "fugue-helper");
+        paired.origin = Origin::Paired;
+        QCOMPARE(lifecycleOf(paired).value("kind").toString(), QStringLiteral("host"));
+        QCOMPARE(lifecycleOf(facts("testhost", "ssh")).value("kind").toString(), QStringLiteral("host"));
+        // Routing only: a cloud service. Stop = stop using it; the words say so; the trash names key, settings, consent and workflows.
+        LifecycleFacts fal = facts("fal.ai", "fal");
+        fal.keySet = true;
+        fal.offMachine = true;
+        QVariantMap used = lifecycleOf(fal);
+        QCOMPARE(used.value("kind").toString(), QStringLiteral("routing"));
+        QCOMPARE(used.value("state").toString(), QStringLiteral("running"));
+        QCOMPARE(used.value("stateWord").toString(), QStringLiteral("Used for AI nodes"));
+        QCOMPARE(used.value("startLabel").toString(), QStringLiteral("Start using fal.ai for AI nodes"));
+        QCOMPARE(used.value("stopLabel").toString(), QStringLiteral("Stop using fal.ai for AI nodes"));
+        QCOMPARE(used.value("trashLabel").toString(), QStringLiteral("Remove fal.ai from the list"));
+        QVERIFY(used.value("trashLocked").toString().isEmpty());
+        const QString question = used.value("question").toString();
+        for (const char *named : {"fal.ai", "saved key", "settings", "allowed sending pictures and prompts", "Workflows set to fal.ai"})
+            QVERIFY2(question.contains(named), named);
+        QCOMPARE(used.value("trashChoices").toList().size(), 1);
+        LifecycleFacts stopped = fal;
+        stopped.instance.enabled = false;
+        QCOMPARE(lifecycleOf(stopped).value("state").toString(), QStringLiteral("stopped"));
+        QCOMPARE(lifecycleOf(stopped).value("stateWord").toString(), QStringLiteral("Not used for AI nodes"));
+        QVERIFY(lifecycleOf(stopped).value("startLocked").toString().isEmpty());
+        stopped.keyMissing = true; // a key is needed and there is none: Start waits for it, and says so
+        QVERIFY(lifecycleOf(stopped).value("startLocked").toString().contains("key"));
+        // A server on this computer sends nothing out: no consent in the question; no key stored, no key named.
+        LifecycleFacts local = facts("Local server", "http");
+        const QString localQuestion = lifecycleOf(local).value("question").toString();
+        QVERIFY(!localQuestion.contains("pictures"));
+        QVERIFY(!localQuestion.contains("key"));
+        // RunPod: a pod, not routing. Start waits for a key and a GPU; the trash waits while a pod is held; the RunPod key is never lost.
+        LifecycleFacts pod = facts("RunPod A40 EU", "runpod");
+        pod.offMachine = true;
+        QCOMPARE(lifecycleOf(pod).value("kind").toString(), QStringLiteral("pod"));
+        QCOMPARE(lifecycleOf(pod).value("startLabel").toString(), QStringLiteral("Start RunPod A40 EU"));
+        QCOMPARE(lifecycleOf(pod).value("stopLabel").toString(), QStringLiteral("Stop RunPod A40 EU"));
+        QCOMPARE(lifecycleOf(pod).value("startLocked").toString(), QStringLiteral("Paste your RunPod key first"));
+        pod.keySet = true;
+        QVERIFY(lifecycleOf(pod).value("startLocked").toString().contains("GPU"));
+        pod.gpusChosen = true;
+        QVERIFY(lifecycleOf(pod).value("startLocked").toString().isEmpty());
+        QCOMPARE(lifecycleOf(pod).value("state").toString(), QStringLiteral("stopped"));
+        QVERIFY(lifecycleOf(pod).value("question").toString().contains("Your RunPod key stays"));
+        QVERIFY(!lifecycleOf(pod).value("question").toString().contains("volume"));
+        pod.instance.settings.insert("volume_id", "vol1");
+        QVERIFY(lifecycleOf(pod).value("question").toString().contains("network volume"));
+        pod.podRecorded = true;
+        pod.podUp = true;
+        QCOMPARE(lifecycleOf(pod).value("state").toString(), QStringLiteral("running"));
+        QCOMPARE(lifecycleOf(pod).value("trashLocked").toString(), QStringLiteral("Stop the pod first"));
+    }
+
+    // The model hands each line its lifecycle, and a routing-only entry says Used / Not used for AI nodes, its health moving to the dim line.
+    void aLineCarriesItsLifecycle() {
+        QJsonArray providers;
+        providers.append(QJsonObject{{"name", "fal.ai"}, {"type", "fal"}, {"address", "https://fal.run"}, {"key", "k"}});
+        providers.append(QJsonObject{{"name", "studio"}, {"type", "omarchy"}, {"address", "https://studio.taild10b64.ts.net"}});
+        providers.append(QJsonObject{{"name", "gx10-helper"}, {"type", "fugue-helper"}, {"address", "http://100.84.169.13:8787"}, {"key", "k"}, {"managed", QJsonObject{{"host", "gx10-f5f4"}}}});
+        providers.append(QJsonObject{{"name", "RunPod A40 EU"}, {"type", "runpod"}, {"gpus", "NVIDIA A40"}});
+        writeFile(providersFile(), QJsonDocument(QJsonObject{{"providers", providers}}).toJson());
+        SettingsModel model;
+        const auto row = [&](const QString &name) {
+            for (const QVariant &p : model.providers())
+                if (p.toMap().value("name").toString() == name)
+                    return p.toMap();
+            return QVariantMap();
+        };
+        const auto lifecycle = [&](const QString &name) { return row(name).value("lifecycle").toMap(); };
+        QCOMPARE(lifecycle("fal.ai").value("kind").toString(), QStringLiteral("routing"));
+        QCOMPARE(row("fal.ai").value("statusText").toString(), QStringLiteral("Used for AI nodes"));
+        QCOMPARE(lifecycle("studio").value("kind").toString(), QStringLiteral("routing"));
+        QVERIFY(!lifecycle("studio").value("question").toString().contains("pictures")); // a host on your own network has no consent record to forget
+        QCOMPARE(lifecycle("gx10-helper").value("kind").toString(), QStringLiteral("host"));
+        QCOMPARE(lifecycle("RunPod A40 EU").value("kind").toString(), QStringLiteral("pod"));
+        QCOMPARE(row("fal.ai").value("lifecycle").toMap().value("question").toString().contains("fal.ai"), true);
+        // Stop = `enabled: false`, and only that: the key and settings stay in the file, which keeps its shape for an older Fugue.
+        QCOMPARE(model.setProviderField(0, "enabled", false), QString());
+        QCOMPARE(row("fal.ai").value("statusText").toString(), QStringLiteral("Not used for AI nodes"));
+        QCOMPARE(lifecycle("fal.ai").value("state").toString(), QStringLiteral("stopped"));
+        const ProviderInstance saved = loadProviderInstances(providersFile()).value().at(0);
+        QCOMPARE(saved.key, QStringLiteral("k"));
+        QCOMPARE(saved.address, QStringLiteral("https://fal.run"));
+        QVERIFY(!saved.enabled);
+        // A managed helper keeps its Off word and its switch for now.
+        QCOMPARE(model.setProviderField(2, "enabled", false), QString());
+        QCOMPARE(row("gx10-helper").value("statusText").toString(), QStringLiteral("Off"));
+    }
+
     // A line says what is known: nothing is "Ready" until the service answered; the page's check says Online, or why not.
     void aServiceSaysWhatAnsweredAndWhyNot() {
         QJsonArray providers;
@@ -1131,7 +1240,8 @@ private slots:
         QCOMPARE(asked.size(), 4); // the cloud service is not asked
         QVERIFY(!asked.contains("OpenAI"));
         QCOMPARE(row("gx10-f5f4").value("status").toString(), QStringLiteral("online"));
-        QCOMPARE(row("gx10-f5f4").value("statusText").toString(), QStringLiteral("Online"));
+        QCOMPARE(row("gx10-f5f4").value("statusText").toString(), QStringLiteral("Used for AI nodes")); // by address: routing only, its health is in the dim line
+        QVERIFY(row("gx10-f5f4").value("serviceLine").toString().contains("Online"));
         QVERIFY(!row("gx10-f5f4").value("statusStrong").toBool());
         QCOMPARE(row("gx10-helper").value("status").toString(), QStringLiteral("notAnswering"));
         QVERIFY(row("gx10-helper").value("statusStrong").toBool());
