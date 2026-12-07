@@ -13,23 +13,40 @@
 
 namespace fugue_helper {
 
+// Whether a manifest.json is the add-on's own: it says "addon": "onnx-cuda" (bin/package-onnx-cuda writes it).
+inline bool onnxAddonManifest(const std::string &manifest) {
+    std::string::size_type at = manifest.find("\"addon\"");
+    if (at == std::string::npos)
+        return false;
+    at = manifest.find(':', at + 7);
+    if (at == std::string::npos)
+        return false;
+    at = manifest.find_first_not_of(" \t\r\n", at + 1);
+    return at != std::string::npos && manifest.compare(at, 11, "\"onnx-cuda\"") == 0;
+}
+
 // The add-on's library folder, for the FUGUE_ONNXRUNTIME file the caller gave and the folder of the helper binary. `exists` says whether
-// a file does. Empty when there is no add-on: a library of another kind (the system's, the CPU one in the tarball's lib/) is not one.
-// The mark of the add-on is its CUDA provider beside the core library.
-template <class Exists>
-inline std::string onnxAddonLib(const std::string &envLibrary, const std::string &binaryDir, Exists &&exists) {
-    const auto marked = [&](const std::string &lib) { return exists(lib + "/libonnxruntime.so.1") && exists(lib + "/libonnxruntime_providers_cuda.so"); };
+// a file does, `read` gives a file's text. Empty when there is no add-on. The mark of the add-on is the manifest.json beside its lib/ that
+// says so; any other folder with a CUDA provider (Arch's /usr/lib, ONNX Runtime's GPU release, pip's onnxruntime-gpu) is a system ONNX
+// Runtime, which brings its CUDA from the system.
+template <class Exists, class Read>
+inline std::string onnxAddonLib(const std::string &envLibrary, const std::string &binaryDir, Exists &&exists, Read &&read) {
+    std::string lib;
     if (!envLibrary.empty()) {
         const std::string::size_type slash = envLibrary.rfind('/');
-        if (slash == std::string::npos)
+        if (slash == std::string::npos || !exists(envLibrary))
             return {};
-        const std::string lib = envLibrary.substr(0, slash);
-        return exists(envLibrary) && exists(lib + "/libonnxruntime_providers_cuda.so") ? lib : std::string();
-    }
-    if (binaryDir.empty())
+        lib = envLibrary.substr(0, slash);
+    } else if (!binaryDir.empty()) {
+        lib = binaryDir + "/onnx-cuda/lib";
+        if (!exists(lib + "/libonnxruntime.so.1"))
+            return {};
+    } else {
         return {};
-    const std::string lib = binaryDir + "/onnx-cuda/lib";
-    return marked(lib) ? lib : std::string();
+    }
+    if (!exists(lib + "/libonnxruntime_providers_cuda.so") || !onnxAddonManifest(read(lib + "/../manifest.json")))
+        return {};
+    return lib;
 }
 
 // The CUDA major the add-on was built for, from its manifest.json ("cuda_major": 13); 0 when the text has none.
@@ -95,17 +112,17 @@ inline std::vector<std::string> onnxAddonPreload(const std::string &lib, const s
 inline std::string plainCudaFailure(const std::string &raw, bool addon) {
     std::string text = raw;
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const std::string fix = addon ? "reinstall the ONNX CUDA add-on" : "install the ONNX CUDA add-on";
+    const std::string fix = addon ? "reinstall the ONNX CUDA add-on" : "install CUDA 13 and cuDNN 9 (on Arch: cuda and cudnn) or the ONNX CUDA add-on";
     const auto has = [&](const char *part) { return text.find(part) != std::string::npos; };
     if (has("driver version is insufficient") || has("cuda driver version") || has("driver is too old") || has("cudaerrorinsufficientdriver"))
         return "the NVIDIA driver is too old for this CUDA; update the driver (580 or newer for CUDA 13), or use the processor";
     const struct {
         const char *needle;
         const char *name;
-    } libraries[] = {{"libcudnn", "cuDNN"}, {"cudnn is unavailable", "cuDNN"}, {"libcublaslt", "cuBLAS"}, {"libcublas", "cuBLAS"},
+    } libraries[] = {{"libcudnn", "cuDNN"}, {"libcublaslt", "cuBLAS"}, {"libcublas", "cuBLAS"},
                      {"libcudart", "the CUDA runtime"}, {"libcurand", "cuRAND"}, {"libnvrtc", "NVRTC"}, {"libnvjitlink", "nvJitLink"},
                      {"libcufft", "cuFFT"}};
-    if (has("cannot open shared object file") || has("dlopen failed") || has("cudnn is unavailable") || has("failed to load library"))
+    if (has("cannot open shared object file") || has("dlopen failed") || has("failed to load library"))
         for (const auto &library : libraries)
             if (has(library.needle))
                 return std::string(library.name) + " is missing for ONNX Runtime's CUDA provider; " + fix + ", or use the processor";

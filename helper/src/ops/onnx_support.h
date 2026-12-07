@@ -46,7 +46,11 @@ inline const OnnxRuntime &onnxRuntime() {
         // The ONNX CUDA add-on, when there is one: FUGUE_ONNXRUNTIME at its library, else its onnx-cuda/ folder beside the binary, which is
         // tried before the CPU build in lib/. Without one, the order is what it was.
         r.addonLib = fugue_helper::onnxAddonLib(own ? own : "", ec ? std::string() : self.parent_path().string(),
-                                                [](const std::string &file) { std::error_code none; return fs::exists(file, none); });
+                                                [](const std::string &file) { std::error_code none; return fs::exists(file, none); },
+                                                [](const std::string &file) {
+                                                    std::ifstream in(file);
+                                                    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                                                });
         if (own && *own)
             names.push_back(own);
         else if (!r.addonLib.empty())
@@ -58,13 +62,15 @@ inline const OnnxRuntime &onnxRuntime() {
         names.push_back("libonnxruntime.so.1");
         names.push_back("libonnxruntime.so");
         void *library = nullptr;
-        std::string last;
+        std::string last, loaded;
         for (const std::string &name : names) {
             if (name.find('/') != std::string::npos && !fs::exists(name, ec))
                 continue;
             library = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
-            if (library)
+            if (library) {
+                loaded = name;
                 break;
+            }
             const char *error = dlerror();
             last = error ? error : name;
         }
@@ -72,6 +78,8 @@ inline const OnnxRuntime &onnxRuntime() {
             r.why = "ONNX Runtime is not installed here (" + (last.empty() ? std::string("libonnxruntime.so.1 not found") : last) + ")";
             return r;
         }
+        if (!r.addonLib.empty() && loaded != names.front())
+            r.addonLib.clear(); // the add-on's own library did not open: what loaded is another ONNX Runtime, with its own CUDA
         using GetApiBase = const OrtApiBase *(*)();
         const auto getBase = reinterpret_cast<GetApiBase>(dlsym(library, "OrtGetApiBase"));
         const OrtApiBase *base = getBase ? getBase() : nullptr;
@@ -108,7 +116,7 @@ inline std::string lowered(std::string text) {
 [[noreturn]] inline void failOnnx(const Ort::Exception &e, const std::string &what) {
     const std::string text = lowered(e.what());
     if (const std::string plain = fugue_helper::plainCudaFailure(e.what(), !onnxRuntime().addonLib.empty()); !plain.empty())
-        fail("input_invalid", what + ": " + plain);
+        fail("input_invalid", what + ": " + plain + " (" + fugue_helper::cappedReason(e.what()) + ")");
     if (text.find("out of memory") != std::string::npos || text.find("failed to allocate memory") != std::string::npos)
         fail("out_of_memory", what + ": the GPU ran out of memory (" + fugue_helper::cappedReason(e.what()) + ")");
     fail("helper_failed", what + ": " + fugue_helper::cappedReason(e.what()));
@@ -175,7 +183,7 @@ inline const std::string &cudaLibrariesWhy() {
                 const std::string plain = fugue_helper::plainCudaFailure(raw, true);
                 return plain.empty() ? "the ONNX CUDA add-on's " + fs::path(path).filename().string() + " did not load (" + fugue_helper::cappedReason(raw) +
                                            "); reinstall the ONNX CUDA add-on, or use the processor"
-                                     : plain;
+                                     : plain + " (" + fugue_helper::cappedReason(raw) + ")";
             }
         }
         if (have.find("/libcudnn.so.") == std::string::npos)
@@ -271,9 +279,9 @@ inline OnnxSession openOnnxSession(const fs::path &model, bool cuda, bool cudaRe
             if (cudaRequired)
                 fail("input_invalid", plain.empty() ? std::string("ONNX Runtime's CUDA provider did not start here (") + fugue_helper::cappedReason(e.what()) +
                                                           "); Device auto or cpu runs on the processor"
-                                                    : what + ": " + plain);
+                                                    : what + ": " + plain + " (" + fugue_helper::cappedReason(e.what()) + ")");
             std::fprintf(stderr, "fugue-helper: %s on the processor, ONNX Runtime's CUDA provider did not start: %s\n", what.c_str(),
-                         plain.empty() ? e.what() : plain.c_str());
+                         plain.empty() ? e.what() : (plain + " (" + fugue_helper::cappedReason(e.what()) + ")").c_str());
         }
     }
     try {

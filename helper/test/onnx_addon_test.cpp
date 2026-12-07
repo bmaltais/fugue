@@ -23,18 +23,30 @@ bool has(const std::string &text, const char *part) { return text.find(part) != 
 } // namespace
 
 int main() {
-    const std::set<std::string> files{"/h/onnx-cuda/lib/libonnxruntime.so.1", "/h/onnx-cuda/lib/libonnxruntime_providers_cuda.so",
-                                      "/e/lib/libonnxruntime.so.1", "/e/lib/libonnxruntime_providers_cuda.so", "/cpu/lib/libonnxruntime.so.1"};
-    const auto exists = [&](const std::string &path) { return files.count(path) > 0; };
+    const std::set<std::string> files{"/h/onnx-cuda/lib/libonnxruntime.so.1", "/h/onnx-cuda/lib/libonnxruntime_providers_cuda.so", "/h/onnx-cuda/manifest.json",
+                                      "/e/lib/libonnxruntime.so.1", "/e/lib/libonnxruntime_providers_cuda.so", "/e/manifest.json",
+                                      "/usr/lib/libonnxruntime.so.1", "/usr/lib/libonnxruntime_providers_cuda.so", "/cpu/lib/libonnxruntime.so.1",
+                                      "/cpu/onnx-cuda/lib/libonnxruntime.so.1", "/cpu/onnx-cuda/lib/libonnxruntime_providers_cuda.so"};
+    const auto exists = [&](const std::string &path) {
+        const std::string::size_type up = path.find("/lib/../");
+        return files.count(up == std::string::npos ? path : path.substr(0, up) + "/" + path.substr(up + 8)) > 0;
+    };
+    const auto read = [&](const std::string &path) {
+        return path == "/h/onnx-cuda/lib/../manifest.json" || path == "/e/lib/../manifest.json" ? std::string("{\n  \"addon\": \"onnx-cuda\",\n  \"cuda_major\": 13\n}")
+                                                                                              : std::string();
+    };
 
     // where the add-on is
-    expect(onnxAddonLib("", "/h", exists) == "/h/onnx-cuda/lib", "the add-on beside the binary is found at onnx-cuda/lib");
-    expect(onnxAddonLib("/e/lib/libonnxruntime.so.1", "/h", exists) == "/e/lib", "FUGUE_ONNXRUNTIME at an add-on's library wins, and is the add-on");
-    expect(onnxAddonLib("/cpu/lib/libonnxruntime.so.1", "/h", exists).empty(), "FUGUE_ONNXRUNTIME at a CPU library is no add-on, and the folder beside the binary is not looked at");
-    expect(onnxAddonLib("/nowhere/libonnxruntime.so.1", "/h", exists).empty(), "FUGUE_ONNXRUNTIME at a file that is not there is no add-on");
-    expect(onnxAddonLib("", "/cpu", exists).empty(), "no onnx-cuda folder: no add-on (the system's or the tarball's CPU library as before)");
-    expect(onnxAddonLib("", "", exists).empty(), "no binary folder: no add-on");
-    expect(onnxAddonLib("libonnxruntime.so.1", "/h", exists).empty(), "a bare library name is the loader's, not an add-on");
+    expect(onnxAddonLib("", "/h", exists, read) == "/h/onnx-cuda/lib", "the add-on beside the binary is found at onnx-cuda/lib");
+    expect(onnxAddonLib("/e/lib/libonnxruntime.so.1", "/h", exists, read) == "/e/lib", "FUGUE_ONNXRUNTIME at an add-on's library wins, and is the add-on");
+    expect(onnxAddonLib("/usr/lib/libonnxruntime.so.1", "/h", exists, read).empty(), "FUGUE_ONNXRUNTIME at a GPU folder with no manifest (Arch's /usr/lib) is a system ONNX Runtime, not the add-on");
+    expect(onnxAddonLib("", "/cpu", exists, read).empty(), "an onnx-cuda folder with no manifest is not the add-on");
+    expect(onnxAddonLib("/cpu/lib/libonnxruntime.so.1", "/h", exists, read).empty(), "FUGUE_ONNXRUNTIME at a CPU library is no add-on, and the folder beside the binary is not looked at");
+    expect(onnxAddonLib("/nowhere/libonnxruntime.so.1", "/h", exists, read).empty(), "FUGUE_ONNXRUNTIME at a file that is not there is no add-on");
+    expect(onnxAddonLib("", "/none", exists, read).empty(), "no onnx-cuda folder: no add-on (the system's or the tarball's CPU library as before)");
+    expect(onnxAddonLib("", "", exists, read).empty(), "no binary folder: no add-on");
+    expect(onnxAddonLib("libonnxruntime.so.1", "/h", exists, read).empty(), "a bare library name is the loader's, not an add-on");
+    expect(onnxAddonManifest("{\"addon\":\"onnx-cuda\"}") && !onnxAddonManifest("{\"addon\": \"other\"}") && !onnxAddonManifest("{}"), "the manifest names the add-on");
 
     // the manifest
     expect(onnxAddonCudaMajor("{\n  \"addon\": \"onnx-cuda\",\n  \"cuda_major\": 13,\n  \"onnxruntime\": \"1.32.0\"\n}") == 13, "the CUDA major is read from the manifest");
@@ -65,7 +77,8 @@ int main() {
     const std::string noCudnn = plainCudaFailure("running depth.onnx: Non-zero status code returned while running Conv node. cuDNN is unavailable or disabled for CUDA Execution Provider: dlopen failed for libcudnn.so: Permission denied", true);
     expect(has(noCudnn, "cuDNN is missing") && has(noCudnn, "reinstall the ONNX CUDA add-on") && has(noCudnn, "processor") && noCudnn.size() < 200, "a Conv failure for cuDNN is one short sentence: " + noCudnn);
     const std::string noBlas = plainCudaFailure("Failed to load library /x/libonnxruntime_providers_cuda.so with error: libcublasLt.so.13: cannot open shared object file: No such file or directory", false);
-    expect(has(noBlas, "cuBLAS is missing") && has(noBlas, "install the ONNX CUDA add-on") && !has(noBlas, "reinstall"), "a provider that cannot load for cuBLAS says so, and to install the add-on: " + noBlas);
+    expect(has(noBlas, "cuBLAS is missing") && has(noBlas, "or the ONNX CUDA add-on") && has(noBlas, "cudnn") && !has(noBlas, "reinstall"), "without the add-on, the advice fits a system CUDA: " + noBlas);
+    expect(plainCudaFailure("cuDNN is unavailable or disabled for CUDA Execution Provider", true).empty(), "'cuDNN is unavailable' alone is not read as missing");
     expect(has(plainCudaFailure("CUDA failure 35: CUDA driver version is insufficient for CUDA runtime version", true), "driver is too old"), "the driver too old for the runtime is named");
     expect(plainCudaFailure("Non-zero status code returned while running Add node", true).empty(), "a failure of another kind is not rewritten");
     expect(plainCudaFailure("", false).empty(), "an empty text gives nothing");
