@@ -39,21 +39,24 @@ QString forgetQuestion(const LifecycleFacts &facts) {
 QVariantMap lifecycleOf(const LifecycleFacts &facts) {
     const QString name = facts.instance.name;
     const bool runpod = facts.instance.type == QLatin1String("runpod");
-    const bool ssh = facts.instance.type == QLatin1String("ssh");
-    const bool paired = facts.origin == Origin::Paired && facts.instance.type == QLatin1String("fugue-helper");
     QVariantMap out{{"kind", "routing"}, {"startLabel", QString()}, {"stopLabel", QString()}, {"state", "stopped"}, {"stateWord", QString()},
                     {"startLocked", QString()}, {"trashLocked", QString()}, {"trashLabel", QString()}, {"trashChoices", QVariantList()}, {"question", QString()}};
     if (facts.found) {
         out["kind"] = "none";
         return out;
     }
-    if (ssh || paired) {
-        out["kind"] = "host";
-        return out;
-    }
     out["trashLabel"] = tr("Remove %1 from the list").arg(name);
-    out["trashChoices"] = QVariantList{QVariantMap{{"id", "forget"}, {"label", tr("Remove from the list")}}};
-    out["question"] = forgetQuestion(facts);
+    QVariantList choices{QVariantMap{{"id", "forget"}, {"label", tr("Remove from the list")}}};
+    QString question = forgetQuestion(facts);
+    if (!facts.helperHost.isEmpty()) {
+        // The helper on the host stays unless asked: other computers may use it, and a Stop or a removal never touches a host.
+        choices.append(QVariantMap{{"id", "uninstall"}, {"label", tr("Uninstall from %1 too").arg(facts.helperHost)}});
+        question += QLatin1Char(' ') + tr("Fugue's helper stays installed on %1 unless you uninstall it from there too.").arg(facts.helperHost);
+    }
+    out["trashChoices"] = choices;
+    out["question"] = question;
+    if (facts.hostBusy)
+        out["trashLocked"] = tr("Wait for the helper's install, update or uninstall to end");
     if (runpod) {
         out["kind"] = "pod";
         out["startLabel"] = tr("Start %1").arg(name);

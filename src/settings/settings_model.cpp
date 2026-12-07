@@ -855,6 +855,9 @@ QVariantList SettingsModel::providers() const {
         lifeFacts.gpusChosen = isRunPod && !RunPodSettings::fromInstance(instance).gpus.isEmpty();
         lifeFacts.podRecorded = isRunPod && loadRunPodState(instance.name).recorded();
         lifeFacts.podUp = podUp;
+        if (const std::optional<ManagedHost> target = uninstallTarget(instance))
+            lifeFacts.helperHost = target->host;
+        lifeFacts.hostBusy = m_hostUpdates.hosts().value(instance.name).toMap().value("state").toString() == QLatin1String("running");
         if (isRunPod)
             for (const ProviderInstance &other : m_instances)
                 if (other.type == QLatin1String("runpod") && other.name != instance.name)
@@ -1128,7 +1131,12 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         else
             instance.settings.insert(field, text);
     }
-    return saveProviders(instances);
+    const bool sshStopped = field == QLatin1String("enabled") && !instance.enabled && instance.type == QLatin1String("ssh");
+    const SshHost host = sshStopped ? sshHostOf(instance) : SshHost();
+    const QString saved = saveProviders(instances);
+    if (sshStopped && saved.isEmpty())
+        SshSession::forHost(host)->restart(); // Stop: this Fugue's session to it ends (its helper with it); nothing on the host is stopped or removed
+    return saved;
 }
 
 QVariantList SettingsModel::providerPresets() const { return providerPresetsVariant(); }

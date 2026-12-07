@@ -681,6 +681,39 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // #1034: an ssh host's line has Start/Stop and the trash like every other line (no switch, no Remove in its tray). Stop is `enabled`; the
+    // trash asks, with Keep focused and Uninstall from the host as a second choice.
+    void anSshHostStopsAndItsTrashOffersUninstall() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        QCOMPARE(app.settings.addPreset("ssh-host"), QString());
+        const int host = app.settings.providers().size() - 1;
+        QCOMPARE(app.settings.setProviderField(host, "address", "spark"), QString());
+        app.openSettingsWindow();
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        const auto enabled = [&] { return fugue::loadProviderInstances(app.settings.providersPath()).value().at(host).enabled; };
+        QVERIFY(enabled());
+        click(app, NEED(QStringLiteral("providerLifecycle-%1").arg(host)));
+        QTRY_VERIFY(!enabled());
+        QTRY_COMPARE(NEED(QStringLiteral("providerStatus-%1").arg(host))->property("text").toString(), QStringLiteral("Not used for AI nodes"));
+        click(app, NEED(QStringLiteral("providerLifecycle-%1").arg(host)));
+        QTRY_VERIFY(enabled());
+        click(app, NEED(QStringLiteral("providerRow-%1").arg(host))->property("header").value<QQuickItem *>());
+        QTRY_VERIFY(openAndGrown(sw(app), QStringLiteral("providerRow-%1").arg(host)));
+        for (const QString &gone : {QStringLiteral("providerEnabled-%1").arg(host), QStringLiteral("providerRemove-%1").arg(host)})
+            QVERIFY2(!find(sw(app), gone), qPrintable(gone));
+        click(app, NEED(QStringLiteral("providerTrash-%1").arg(host)));
+        QTRY_VERIFY(NEED("providerRemoveKeep")->hasActiveFocus());
+        QVERIFY(NEED("providerRemoveText")->property("text").toString().contains("stays installed on spark"));
+        QCOMPARE(NEED("providerRemoveUninstall")->property("text").toString(), QStringLiteral("Uninstall from spark too"));
+        QVERIFY(NEED("providerRemoveUninstall")->property("visible").toBool());
+        click(app, NEED("providerRemoveKeep"));
+        QTRY_VERIFY(!find(sw(app), "providerRemoveKeep"));
+        QCOMPARE(app.settings.providers().size(), host + 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // Choose… opens the folder dialog. It once called the callback instead of the dialog (a line starting
     // with "(" continued the one above), which warned "Property 'open' of object false is not a function".
     void chooseOpensTheFolderDialog() {

@@ -231,10 +231,22 @@ private slots:
         QCOMPARE(finished.last().value(1).toBool(), false);
         QVERIFY2(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString().contains(QStringLiteral("already installed")),
                  qPrintable(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString()));
-        // The host is removed from the providers list: its add-on state goes with it.
+        // The trash's Uninstall (#1034): the program goes from the host, the entry stays for the window to remove; a hand-made entry has no host to reach.
+        QSignalSpy uninstalled(&updates, &HostUpdates::uninstalled);
+        updates.uninstall(QStringLiteral("box"));
+        QVERIFY(!updates.running());
+        updates.uninstall(QStringLiteral("spark"));
+        QVERIFY(updates.running());
+        QVERIFY(uninstalled.wait(30000));
+        QCOMPARE(uninstalled.last().value(0).toString(), QStringLiteral("spark"));
+        QCOMPARE(updates.hosts().value(QStringLiteral("spark")).toMap().value("state").toString(), QStringLiteral("done"));
+        QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")));
+        QCOMPARE(loadProviderInstances(providers).value().size(), 2);
+        // The host is removed from the providers list: its add-on state, and the uninstall's line, go with it.
         QVERIFY(saveProviderInstances(providers, {local}).isEmpty());
         updates.refresh();
         QVERIFY(!seams.addons->find(QStringLiteral("spark")));
+        QVERIFY(!updates.hosts().contains(QStringLiteral("spark")));
     }
 
     // The first Test of an ssh host with no helper installs it on its own: once per host in a process, a failure is shown (and not tried

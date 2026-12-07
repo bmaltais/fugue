@@ -3180,6 +3180,13 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Not in this slice: Start/Stop of a helper `fugue pair` made and of an ssh host, and Uninstall in the trash (S-E): those keep their switch and the tray's Remove.
 - Taken without the owner: a plain health answer (Online, Not checked) of a routing-only line moves to its dim line, while a problem to act on (Needs a key, Key refused, Not answering) keeps the status (medium-high); Start on a RunPod entry that was off also turns it on (medium); no "A run is using it" question on Stop yet, there is no run-in-use seam (medium).
 
+### 2026-12-07 Providers: Start/Stop and the trash on paired helpers and ssh hosts (#1034, slice S-E)
+
+- Old: a helper `fugue pair` made and an ssh host kept a switch (`providerEnabled-N`) and a Remove at the foot of their tray (`providerRemove-N`), beside lines with Start/Stop and a trash.
+- New: the same `KitLifecycle` as every other line (`lifecycleOf` kind `routing`): "Start/Stop using <name> for AI nodes" is `enabled`, "Used / Not used for AI nodes" beside it. Stop on an ssh host also ends this Fugue's ssh session to it; nothing on the host is stopped or uninstalled. The trash asks the same question, which adds that the helper stays installed on the host, and a second red choice, **Uninstall from <host> too** (`providerRemoveUninstall`), when Fugue can reach that host (a `fugue pair` mark, or an ssh destination): it runs `fugue pair`'s own remove plan (`uninstallHelper`), the tray opens on the Helper line with each step, and the entry goes once it ends well; a failure stays on that line and the entry stays. The trash waits while the helper's install, update or uninstall runs. The switch and the footer Remove are gone: one way to remove. Found entries keep no control.
+- Why: one control for every line (consistency); the uninstall is the rarer, farther-reaching choice, so it is second, never the focused one (Keep is), and named with the host it touches.
+- Taken without the owner (medium-high): Stop of these lines means the same as on the other routing lines; Uninstall is offered because the code to do it existed (`fugue pair --remove`, `--ssh --remove --uninstall`).
+
 ### 2026-12-06 The ONNX CUDA add-on offer: a question while a run goes on (#997; decided by the agent, confidence medium-high, the owner's to overturn)
 
 - Control: new `src/run/AddonQuestion.qml` (`addonAsk`, `addonTitle`, `addonText`, `addonNotNow`, `addonInstall`), `CanvasRuns.addonQuestion` and `answerAddon`, bound in `src/Main.qml` beside `BudgetQuestion`; same `Question` shell, keys and focus as the budget question.

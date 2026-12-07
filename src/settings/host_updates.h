@@ -66,6 +66,10 @@ public:
     // The first Test of a host found no helper: installs it on its own, once per host in a process (a failure shows its error and the
     // chip stays for a retry; it is not tried again). Returns whether an install was started.
     bool installAutomatically(const QString &name);
+    // Takes the helper off the host of this entry (Settings' trash, "Uninstall"; engine/helper_update.h uninstallHelper), after ending
+    // this Fugue's own ssh session to it (a helper the session runs would refuse it). The row's line says each step and how it ended;
+    // `uninstalled` follows a success, and the entry is then the caller's to remove. Nothing for an entry with no host to reach, or busy.
+    Q_INVOKABLE void uninstall(const QString &name);
     bool running() const;
 public slots:
     // Reads the entries and what each host last said again; starts the automatic updates when update_hosts is on.
@@ -83,11 +87,14 @@ signals:
     // An update or install that Fugue started on its own (update_hosts, or the first Test of a host with no helper) ended: one line for
     // the window's notice ("Updated gx10's helper to this Fugue's build." or why it did not).
     void automaticNotice(const QString &line);
+    // An uninstall ended well: the helper is off the host, and the entry is still in the list.
+    void uninstalled(const QString &name);
 
 private:
     void setHost(const QString &name, const QVariantMap &fields);
     void installAddonAfter(const QString &name, const ManagedHost &managed, const PairOutcome &outcome);
     void start(const ProviderInstance &instance, const ManagedHost &managed, bool install = false, bool automatic = false);
+    void runOnWorker(std::function<void()> work); // on a thread of its own, waited for when this object goes
 
     Seams m_seams;
     QVariantMap m_hosts;

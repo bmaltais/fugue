@@ -1221,11 +1221,30 @@ private slots:
         pairedHost.found = false;
         QCOMPARE(lifecycleOf(pairedHost).value("kind").toString(), QStringLiteral("routing"));
         QVERIFY(!lifecycleOf(pairedHost).value("trashLabel").toString().isEmpty());
-        // A helper `fugue pair` made and an ssh host keep what they have until their Start/Stop is built.
+        // A helper `fugue pair` made and an ssh host: routing lines like the others (Stop uninstalls nothing). Where Fugue reaches the host, the
+        // trash offers Uninstall as a second choice and the question says the helper stays otherwise; it waits while the helper's install runs.
         LifecycleFacts paired = facts("gx10-helper", "fugue-helper");
         paired.origin = Origin::Paired;
-        QCOMPARE(lifecycleOf(paired).value("kind").toString(), QStringLiteral("host"));
-        QCOMPARE(lifecycleOf(facts("testhost", "ssh")).value("kind").toString(), QStringLiteral("host"));
+        paired.helperHost = QStringLiteral("gx10");
+        const QVariantMap pairedLife = lifecycleOf(paired);
+        QCOMPARE(pairedLife.value("kind").toString(), QStringLiteral("routing"));
+        QCOMPARE(pairedLife.value("stopLabel").toString(), QStringLiteral("Stop using gx10-helper for AI nodes"));
+        QCOMPARE(pairedLife.value("stateWord").toString(), QStringLiteral("Used for AI nodes"));
+        const QVariantList pairedChoices = pairedLife.value("trashChoices").toList();
+        QCOMPARE(pairedChoices.size(), 2);
+        QCOMPARE(pairedChoices.at(1).toMap().value("id").toString(), QStringLiteral("uninstall"));
+        QCOMPARE(pairedChoices.at(1).toMap().value("label").toString(), QStringLiteral("Uninstall from gx10 too"));
+        QVERIFY(pairedLife.value("question").toString().contains("stays installed on gx10"));
+        QVERIFY(pairedLife.value("trashLocked").toString().isEmpty());
+        paired.hostBusy = true;
+        QVERIFY(!lifecycleOf(paired).value("trashLocked").toString().isEmpty());
+        LifecycleFacts sshHost = facts("testhost", "ssh", false);
+        sshHost.helperHost = QStringLiteral("testhost");
+        QCOMPARE(lifecycleOf(sshHost).value("kind").toString(), QStringLiteral("routing"));
+        QCOMPARE(lifecycleOf(sshHost).value("stateWord").toString(), QStringLiteral("Not used for AI nodes"));
+        QCOMPARE(lifecycleOf(sshHost).value("trashChoices").toList().size(), 2);
+        sshHost.helperHost.clear(); // no destination ssh would take: nothing to uninstall from
+        QCOMPARE(lifecycleOf(sshHost).value("trashChoices").toList().size(), 1);
         // Routing only: a cloud service. Stop = stop using it; the words say so; the trash names key, settings, consent and workflows.
         LifecycleFacts fal = facts("fal.ai", "fal");
         fal.keySet = true;
