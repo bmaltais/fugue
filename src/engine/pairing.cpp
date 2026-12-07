@@ -2,6 +2,7 @@
 
 #include "engine/download_progress.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -1640,33 +1641,36 @@ PairHostLock::PairHostLock(const QString &host, int waitMs) : m_host(host) {
     m_locked = m_file->tryLock(std::max(0, waitMs));
 }
 
-bool PairHostLock::heldByAnyone(const QString &host) {
-    const QLockFile file(pairHostLockPath(host));
+qint64 PairHostLock::holder(const QString &host, qint64 maxAgeMs) {
+    const QString path = pairHostLockPath(host);
+    const QLockFile file(path);
     qint64 pid = 0;
     QString hostname, appname;
     if (!file.getLockInfo(&pid, &hostname, &appname))
-        return false; // no lock file, or one that does not read (QLockFile takes that over too)
+        return 0; // no lock file, or one that does not read (QLockFile takes that over too)
+    if (maxAgeMs > 0 && QFileInfo(path).lastModified().msecsTo(QDateTime::currentDateTime()) > maxAgeMs)
+        return 0; // older than any holder may take
     if (!hostname.isEmpty() && hostname != QSysInfo::machineHostName())
-        return true; // another computer's (a shared home): QLockFile never judges it stale either
+        return -1; // another computer's (a shared home): QLockFile never judges it stale either
 #ifdef Q_OS_UNIX
     if (pid <= 0 || (::kill(pid_t(pid), 0) == -1 && errno == ESRCH))
-        return false;
+        return 0;
 #endif
 #ifdef Q_OS_LINUX
     // The pid may be another program's now: QLockFile compares the program's name with the one it wrote.
     // An unreadable link is a gone process to it, and an exe replaced since it started ends in " (deleted)".
     QString exe = QFile::symLinkTarget(QStringLiteral("/proc/%1/exe").arg(pid));
     if (exe.isEmpty())
-        return false;
+        return 0;
     if (exe.endsWith(QLatin1String(" (deleted)")))
         exe.chop(10);
     QFileInfo app(appname);
     if (app.isSymLink())
         app.setFile(app.symLinkTarget());
     if (QFileInfo(exe).fileName() != app.fileName())
-        return false;
+        return 0;
 #endif
-    return true;
+    return pid;
 }
 
 PairHostLock::~PairHostLock() {
