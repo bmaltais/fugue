@@ -37,6 +37,7 @@
 #include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/model_use.h"
+#include "engine/onnx_addon.h"
 #include "engine/paths.h"
 #include "engine/budget_check.h"
 #include "engine/cost_estimate.h"
@@ -1050,6 +1051,7 @@ public:
     // The person's answer to addonQuestionNeeded: every node of the run that waited on it goes on (yes: the install starts) or fails (no).
     void answerAddon(const QString &id, bool allow) {
         const QList<std::function<void(bool)>> answers = m_addonAnswers.take(id);
+        m_addonHosts.remove(id);
         for (const auto &answer : answers)
             answer(allow);
     }
@@ -1513,12 +1515,15 @@ private:
         m_cancelAsked = false;
         RunEnvironment environment = m_process->environment;
         // A host whose ONNX CUDA add-on did not install (#997): the run's node asks through the window's usual question, and goes on with the answer.
-        environment.offerAddon = [this, id](const QString &, const QString &text, std::function<void(bool)> answer) {
-            QMetaObject::invokeMethod(this, [this, id, text, answer = std::move(answer)] {
+        environment.offerAddon = [this, id](const QString &host, const QString &text, std::function<void(bool)> answer) {
+            QMetaObject::invokeMethod(this, [this, id, host, text, answer = std::move(answer)] {
                 auto &waiting = m_addonAnswers[id];
                 waiting.append(answer);
-                if (waiting.size() == 1) // one question per run: the nodes that need the same add-on share it
-                    emit addonQuestionNeeded(id, text, 1);
+                // One question per run: the nodes that need the add-on share it, and it names every host that lacks it.
+                QStringList &hosts = m_addonHosts[id];
+                if (!hosts.contains(host))
+                    hosts.append(host);
+                emit addonQuestionNeeded(id, hosts.size() > 1 ? onnxAddonOfferText(hosts) : text, 1);
             }, Qt::QueuedConnection);
         };
         m_active.reset(new Run(waiting.graph, waiting.folder, environment, waiting.options));
@@ -1529,6 +1534,7 @@ private:
             if (m_quitting)
                 return;
             m_addonAnswers.remove(id);
+            m_addonHosts.remove(id);
             queue().remove(id);
             m_active.release()->deleteLater();
             m_activeId.clear();
@@ -1781,6 +1787,7 @@ private:
     QList<Waiting> m_waiting;
     std::unique_ptr<Run> m_active;
     QString m_activeId;
+    QHash<QString, QStringList> m_addonHosts; // the hosts the question of m_addonAnswers names, by run
     QHash<QString, QList<std::function<void(bool)>>> m_addonAnswers; // a run's nodes waiting on the add-on question, by run
     std::optional<RunFolder> m_activeFolder;
     QSet<QString> m_activeNoPictures; // of the run in progress
@@ -1932,6 +1939,8 @@ RunThread *RunService::laneFor(const QString &instance) {
     });
     // A lane run's end frees the next run of its tab, which waits on the local thread.
     connect(worker, &RunThread::event, m_worker, &RunThread::noteEvent);
+    // A node pinned to an instance runs on this lane and asks about the ONNX add-on from here.
+    connect(worker, &RunThread::addonQuestionNeeded, this, &RunService::addonQuestionNeeded);
     thread->start();
     QMetaObject::invokeMethod(worker, [worker] { worker->init(); }, Qt::QueuedConnection);
     m_lanes.insert(instance, LaneThread{thread, worker});
@@ -2004,7 +2013,10 @@ void RunService::answerBudget(const QString &run, bool allow, int revision) {
 }
 
 void RunService::answerAddon(const QString &run, bool allow) {
+    // The run may be on the local thread or on a lane; the thread that does not hold it takes nothing.
     QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow] { w->answerAddon(run, allow); }, Qt::QueuedConnection);
+    for (const LaneThread &lane : std::as_const(m_lanes))
+        QMetaObject::invokeMethod(lane.worker, [w = lane.worker, run, allow] { w->answerAddon(run, allow); }, Qt::QueuedConnection);
 }
 
 void RunService::answerHostDownloads(const QString &run, bool allow, int revision) {

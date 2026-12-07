@@ -3,22 +3,12 @@
 
 #include <QtTest>
 
-#include <thread>
-
 #include "engine/addon_install.h"
 #include "engine/host_addon.h"
 
 using namespace fugue;
 
 namespace {
-struct FakeClock {
-    qint64 now = 0;
-    int sleeps = 0;
-    std::function<void()> onSleep;
-    HostAddon::Clock clock() {
-        return {[this] { return now; }, [this](int ms) { now += ms; ++sleeps; if (onSleep) onSleep(); }};
-    }
-};
 struct ScriptedShell : RemoteShell {
     int *runs;
     int exitCode;
@@ -52,82 +42,49 @@ private slots:
         QCOMPARE(addon.state(), HostAddon::State::Failed);
         QCOMPARE(addon.statusText(), QString("ONNX CUDA add-on not installed: not enough free space"));
         QVERIFY(addon.offerable());
-        FakeClock fake;
-        HostAddon timed(fake.clock());
+        HostAddon timed;
         timed.install([](const auto &) { return QString("x"); });
-        QCOMPARE(timed.wait(1000, {}, {}), HostAddon::Gate::Offer);
+        QCOMPARE(timed.gate().value(), HostAddon::Gate::Offer);
     }
     void aSkipIsOfferableOnlyWhenAYesCouldMendIt() {
-        FakeClock fake;
-        HostAddon noTime(fake.clock()), noCard(fake.clock());
+        HostAddon noTime, noCard;
         noTime.skip("too little of the start time was left", true);
         noCard.skip("no NVIDIA card", false);
-        QCOMPARE(noTime.wait(1000, {}, {}), HostAddon::Gate::Offer);
-        QCOMPARE(noCard.wait(1000, {}, {}), HostAddon::Gate::Unusable);
+        QCOMPARE(noTime.gate().value(), HostAddon::Gate::Offer);
+        QCOMPARE(noCard.gate().value(), HostAddon::Gate::Unusable);
     }
-    void aRunThatDoesNotNeedItNeverWaitsAndAnIdleOrInstalledHostIsReady() {
-        FakeClock fake;
-        HostAddon addon(fake.clock());
-        QCOMPARE(addon.wait(1000, {}, {}), HostAddon::Gate::Ready); // never asked
+    void anIdleOrInstalledHostIsReady() {
+        HostAddon addon;
+        QCOMPARE(addon.gate().value(), HostAddon::Gate::Ready); // never asked
         addon.markInstalled();
-        QCOMPARE(addon.wait(1000, {}, {}), HostAddon::Gate::Ready);
-        QCOMPARE(fake.sleeps, 0);
+        QCOMPARE(addon.gate().value(), HostAddon::Gate::Ready);
     }
-    void aRunWaitsForTheInstallAndSeesItsProgress() {
-        FakeClock fake;
-        HostAddon addon(fake.clock());
-        QStringList shown;
-        // The "installer" is another thread that is held until the waiting run has slept three times, then finishes.
-        std::mutex gate;
-        std::condition_variable cv;
-        bool release = false, started = false;
-        std::thread installer([&] {
-            addon.install([&](const std::function<void(const QString &)> &progress) {
-                progress("Download ONNX CUDA add-on  400 / 1,200 MB");
-                { std::lock_guard<std::mutex> lock(gate); started = true; }
-                cv.notify_all();
-                std::unique_lock<std::mutex> lock(gate);
-                cv.wait(lock, [&] { return release; });
-                return QString();
-            });
+    void aResetDuringAnInstallIgnoresItsEndAndLetsANewOneStart() {
+        HostAddon addon;
+        bool abortedBefore = true, abortedAfter = false;
+        HostAddon::State stateAfterExpect = HostAddon::State::Idle;
+        addon.install([&](const std::function<void(const QString &)> &progress) {
+            const std::function<bool()> aborted = addon.abortFlag();
+            abortedBefore = aborted();
+            addon.reset(); // the host went away while it ran
+            abortedAfter = aborted();
+            addon.expectInstall(); // a new install is expected at once, and is not dropped
+            stateAfterExpect = addon.state();
+            progress("late line");
+            return QString("old install failed");
         });
-        { std::unique_lock<std::mutex> lock(gate); cv.wait(lock, [&] { return started; }); }
-        fake.onSleep = [&] {
-            if (fake.sleeps == 3) {
-                { std::lock_guard<std::mutex> lock(gate); release = true; }
-                cv.notify_all();
-                installer.join(); // finished before the waiting run looks again
-            }
-        };
-        const auto gateResult = addon.wait(60000, {}, [&](const QString &line) { shown << line; });
-        QCOMPARE(gateResult, HostAddon::Gate::Ready);
-        QCOMPARE(shown, QStringList{"Download ONNX CUDA add-on  400 / 1,200 MB"}); // told once, not at every look
-        QCOMPARE(fake.sleeps, 3);
-    }
-    void aWaitStopsWhenTheRunIsCancelledOrTheLimitIsReached() {
-        FakeClock fake;
-        HostAddon addon(fake.clock());
-        std::mutex hold;
-        std::condition_variable cv;
-        bool release = false, started = false;
-        std::thread installer([&] {
-            addon.install([&](const auto &) {
-                { std::lock_guard<std::mutex> lock(hold); started = true; }
-                cv.notify_all();
-                std::unique_lock<std::mutex> lock(hold);
-                cv.wait(lock, [&] { return release; });
-                return QString();
-            });
-        });
-        { std::unique_lock<std::mutex> lock(hold); cv.wait(lock, [&] { return started; }); }
-        QCOMPARE(addon.wait(1000, {}, {}), HostAddon::Gate::TimedOut);
-        QCOMPARE(fake.now, qint64(1000));
-        int looks = 0;
-        QCOMPARE(addon.wait(60000, [&] { return ++looks > 2; }, {}), HostAddon::Gate::Cancelled);
-        { std::lock_guard<std::mutex> lock(hold); release = true; }
-        cv.notify_all();
-        installer.join();
+        QVERIFY(!abortedBefore);
+        QVERIFY(abortedAfter);
+        QCOMPARE(stateAfterExpect, HostAddon::State::Installing);
+        // The old install's end did not write: the new one is still Installing, with no stale line or reason.
+        QCOMPARE(addon.state(), HostAddon::State::Installing);
+        QVERIFY(addon.reason().isEmpty());
+        QVERIFY(addon.progress().isEmpty());
+        bool ran = false;
+        addon.install([&](const auto &) { ran = true; return QString(); });
+        QVERIFY(ran);
         QCOMPARE(addon.state(), HostAddon::State::Installed);
+        QVERIFY(!addon.abortFlag()()); // the new generation is not aborted
     }
     void gateSaysWhatARunIsToDoWithoutWaiting() {
         HostAddon addon;
@@ -211,6 +168,46 @@ private slots:
         decision.state = OnnxAddonState::NotNeeded; // no NVIDIA card: nothing is needed, nothing is waited for
         noteAddonDecision(none, decision);
         QCOMPARE(none.gate().value(), HostAddon::Gate::Ready);
+    }
+    void aNoteTheHelperInstallLeftInTheSeedIsNotThisInstallsFailure() {
+        int runs = 0;
+        AddonInstallJob job;
+        PairStep step;
+        step.command = "ADDON curl --max-time 1500 x";
+        step.optional = true;
+        job.steps = {step};
+        job.seed.notes << "The helper path was set by hand.";
+        job.shell = [&](const SshHost &, std::function<bool()>) {
+            auto shell = std::make_unique<ScriptedShell>();
+            shell->runs = &runs;
+            shell->exitCode = 0;
+            return std::unique_ptr<RemoteShell>(std::move(shell));
+        };
+        QStringList said;
+        job.say = [&](const QString &line) { said << line; };
+        QVERIFY(runAddonInstall(job, [](const QString &) {}).isEmpty());
+        QCOMPARE(runs, 1);
+        QVERIFY(!said.join(' ').contains("set by hand"));
+    }
+    void aJobWhoseHostWasForgottenBeforeItsWorkerRanDoesNotInstall() {
+        const auto addon = std::make_shared<HostAddon>();
+        int runs = 0;
+        AddonInstallJob job;
+        PairStep step;
+        step.command = "ADDON curl --max-time 1500 x";
+        step.optional = true;
+        job.steps = {step};
+        job.shell = [&](const SshHost &, std::function<bool()>) {
+            auto shell = std::make_unique<ScriptedShell>();
+            shell->runs = &runs;
+            return std::unique_ptr<RemoteShell>(std::move(shell));
+        };
+        std::function<void()> queued;
+        startAddonInstall(addon, job, [&](std::function<void()> work) { queued = std::move(work); });
+        addon->reset();
+        queued();
+        QCOMPARE(runs, 0);
+        QCOMPARE(addon->state(), HostAddon::State::Idle);
     }
     void resetGoesBackToIdle() {
         HostAddon addon;

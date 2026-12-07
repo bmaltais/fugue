@@ -231,6 +231,10 @@ private slots:
         QCOMPARE(finished.last().value(1).toBool(), false);
         QVERIFY2(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString().contains(QStringLiteral("already installed")),
                  qPrintable(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString()));
+        // The host is removed from the providers list: its add-on state goes with it.
+        QVERIFY(saveProviderInstances(providers, {local}).isEmpty());
+        updates.refresh();
+        QVERIFY(!seams.addons->find(QStringLiteral("spark")));
     }
 
     // The first Test of an ssh host with no helper installs it on its own: once per host in a process, a failure is shown (and not tried

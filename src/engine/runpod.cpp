@@ -2,6 +2,7 @@
 #include "engine/addon_install.h"
 
 #include <QCoreApplication>
+#include <QPointer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -1391,6 +1392,7 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
         if (!cancel->load())
             QMetaObject::invokeMethod(this, [this, line] { emit progressInPlace(line); }, Qt::QueuedConnection);
     };
+    const std::shared_ptr<HostAddon> podAddon = addon(); // read here: the worker must not read m_instance
     startWorker([=, this] {
         struct Outcome {
             Errors errors;
@@ -1470,7 +1472,7 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
                 out.addonSeed = installed;
                 out.addonHost = later;
             } else if (installed.ok) {
-                noteAddonDecision(*addon(), installed.onnxAddon); // installed already, or why it cannot be here
+                noteAddonDecision(*podAddon, installed.onnxAddon); // installed already, or why it cannot be here
             }
             if (!installed.ok)
                 out.errors = installed.errors.isEmpty() ? Errors{makeError(QStringLiteral("setup_failed"), QStringLiteral("The helper could not be installed on the pod."))} : installed.errors; else {
@@ -1528,7 +1530,22 @@ void RunPod::installAddonInBackground(const QString &podId, const QList<PairStep
     job.cancelled = [cancel, stop] { return cancel->load() || stop->load(); };
     job.say = say;
     job.sayInPlace = sayInPlace;
-    startAddonInstall(addon(), job, [this](std::function<void()> work) { startWorker(std::move(work)); });
+    // From any thread (a run's yes to the offer retries from the run's): the worker is made on this object's thread, and only if it still lives.
+    const QPointer<RunPod> self(this);
+    startAddonInstall(addon(), job, [self](std::function<void()> work) {
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self.data(), [self, work = std::move(work)] {
+            if (!self)
+                return;
+            self->startWorker([self, work] {
+                work();
+                // The pod was in use by the install: the idle clock starts when it ends, not before.
+                if (self)
+                    QMetaObject::invokeMethod(self.data(), [self] { if (self) self->touch(); }, Qt::QueuedConnection);
+            });
+        }, Qt::QueuedConnection);
+    });
 }
 
 // Removes the key folder of every pod this Fugue no longer records (an instance's pod, or the nonce of a start in progress).
@@ -1698,6 +1715,7 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
     startWorker([=, this] {
         QString note, build;
         bool ok = false, updated = false;
+        PairOutcome updatedOutcome;
         [&] {
             // The first look leaves the session as it is (a job may be using it); after the switch it is restarted, so the new program answers.
             const auto ask = [&](bool restart) {
@@ -1734,6 +1752,7 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
             const PairOptions plan = podInstallOptions(s, source.value());
             const PairOutcome outcome = options.install ? options.install(podId, plan, *shell, verify, callbacks) : runPodInstall(podId, plan, *shell, verify, thisFugueEnginePins(), callbacks);
             ok = updated = outcome.ok;
+            updatedOutcome = outcome;
             if (!ok && yielded->load())
                 note = QStringLiteral("A run came first: the pod's helper is updated when none is going.");
             else if (!ok)
@@ -1753,8 +1772,21 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
                     return true;
                 });
             }
-            if (updated)
+            if (updated) {
                 emit progress(QStringLiteral("The pod's helper was updated to %1.").arg(build));
+                // The new helper's add-on goes the way a start's does: in the background when the update deferred it, else as the plan found it.
+                addon()->reset();
+                if (!updatedOutcome.deferred.isEmpty()) {
+                    const QPointer<RunPod> self(this);
+                    const auto say = [self](const QString &line) {
+                        if (self)
+                            QMetaObject::invokeMethod(self.data(), [self, line] { if (self) emit self->progress(line); }, Qt::QueuedConnection);
+                    };
+                    installAddonInBackground(podId, updatedOutcome.deferred, updatedOutcome, target, say, {}, m_cancel, m_provisionStop);
+                } else {
+                    noteAddonDecision(*addon(), updatedOutcome.onnxAddon);
+                }
+            }
         }, Qt::QueuedConnection);
     });
 }
@@ -1781,7 +1813,8 @@ void RunPod::reap(std::function<void(const QString &)> done) {
             reason = QStringLiteral("timeout"); // a start nobody is waiting for any more (its process is gone)
         else if (!m_busy && s.heartbeat.isValid() && s.heartbeat.msecsTo(now()) > m_options.ownerGoneMs && !processAlive(s.ownerPid))
             reason = QStringLiteral("abandoned"); // its starter stopped saying it lives, and is no longer a process: no reason to wait for the ready timeout
-    } else if (s.state == QLatin1String("ready") && s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60) {
+    } else if (s.state == QLatin1String("ready") && s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60 &&
+               addon()->state() != HostAddon::State::Installing) { // an install under way is not idle
         reason = QStringLiteral("idle");
     }
     if (reason.isEmpty())

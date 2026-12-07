@@ -1,8 +1,8 @@
 #pragma once
 
 // Where the ONNX CUDA add-on stands on one host while it installs in the background (#997): a host is Ready when its helper answers, and the
-// add-on arrives afterwards. This is the state a start, the providers list and a run that needs the add-on share. No ssh and no clock of
-// its own: the installer and the clock are handed in, so it is tested with fakes.
+// add-on arrives afterwards. This is the state a start, the providers list and a run that needs the add-on share. No ssh of its own: the
+// installer is handed in, so it is tested with fakes.
 //
 //   Idle        nothing started (a host that has not been asked yet)
 //   Installing  the download is going on; progress() is its one line (download_progress.h)
@@ -13,6 +13,7 @@
 
 #include <QString>
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -29,18 +30,9 @@ public:
     enum class Gate {
         Ready,     // installed (or never needed here): go on
         Offer,     // failed or skipped but installable: ask the person (the usual question)
-        Unusable,  // cannot be installed on this host (no card, driver too old): the run goes on as the helper does without it
-        Cancelled, // the run was cancelled while it waited
-        TimedOut   // the install is still going after the limit
+        Unusable   // cannot be installed on this host (no card, driver too old): a node told to use CUDA fails; with device auto the run goes
+                   // on and the helper falls back to the CPU as it did before the add-on
     };
-
-    // The clock: now in ms, and a pause of ms. The defaults are the real ones.
-    struct Clock {
-        std::function<qint64()> nowMs;
-        std::function<void(int)> sleepMs;
-    };
-    HostAddon();
-    explicit HostAddon(Clock clock);
 
     State state() const;
     QString reason() const;   // Failed and Skipped
@@ -59,9 +51,12 @@ public:
     void expectInstall();
     void markInstalled();                                   // it was there already
     void skip(const QString &reason, bool offerable);       // not tried
-    void reset();                                           // the host went away: back to Idle, and the retry forgotten
+    void reset();                                           // the host went away: back to Idle, the retry forgotten, an install under way told to stop
+                                                            // (abortFlag) and its end ignored; a later install starts at once
+    // True once reset() ran after this call: an install job's `cancelled` reads it.
+    std::function<bool()> abortFlag() const;
 
-    // What a run that needs the add-on is told right now, without waiting: nothing while it installs (still going), else the verdict wait() would give.
+    // What a run that needs the add-on is told right now, without waiting: nothing while it installs (still going; the run looks again).
     std::optional<Gate> gate() const;
 
     // How an install is started again (a person's yes to the offer): set by whoever started it, called from any thread. It starts the install
@@ -69,17 +64,14 @@ public:
     void setRetry(std::function<void()> again);
     bool retry();
 
-    // For a run that needs the add-on: waits (polling every 200 ms) while it installs; `shows` gets the progress line as it changes, for the
-    // run's status. `timeoutMs` is the longest it waits. Never waits for any state but Installing.
-    Gate wait(qint64 timeoutMs, const std::function<bool()> &cancelled, const std::function<void(const QString &)> &shows);
-
 private:
-    Clock m_clock;
     mutable std::mutex m_mutex;
     State m_state = State::Idle;
     QString m_reason, m_progress;
     bool m_offerable = false;
     bool m_running = false; // install() is going
+    int m_generation = 0;   // reset() makes it the next: an install of an earlier one ends without a word
+    std::shared_ptr<std::atomic<bool>> m_abort = std::make_shared<std::atomic<bool>>(false);
     std::function<void()> m_retry;
 };
 

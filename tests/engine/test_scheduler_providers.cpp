@@ -287,7 +287,7 @@ void addStagedType(World &world) {
 // "Run on" (#405): a node of a capability a helper can run, which any instance here offers.
 class RunOnKernel : public FakeGenerateKernel {
 public:
-    explicit RunOnKernel(QString capability = QStringLiteral("text.encode")) : m_capability(std::move(capability)) {}
+    explicit RunOnKernel(QString capability = QStringLiteral("text.encode"), QString device = {}) : m_capability(std::move(capability)), m_device(std::move(device)) {}
     Requirement requirement(const NodeType &type, const Values &inputs) const override {
         Requirement requirement = FakeGenerateKernel::requirement(type, inputs);
         requirement.capability = m_capability;
@@ -297,11 +297,13 @@ public:
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         Result<JobRequest> request = FakeGenerateKernel::request(context, selection);
         request->capability = m_capability;
+        if (!m_device.isEmpty())
+            request->params.insert(QStringLiteral("device"), m_device);
         return request;
     }
 
 private:
-    QString m_capability;
+    QString m_capability, m_device;
 };
 
 Description stageDescription(bool sharesFiles, const QString &capability = QStringLiteral("text.encode")) {
@@ -316,12 +318,12 @@ struct RunOnWorld {
     World world;
     std::shared_ptr<FakeProvider> local;
     std::shared_ptr<FakeProvider> host;
-    explicit RunOnWorld(const QString &capability = QStringLiteral("text.encode")) {
+    explicit RunOnWorld(const QString &capability = QStringLiteral("text.encode"), const QString &device = {}) {
         world.type("fugue/stage",
                    "'inputs': [{'name': 'prompt', 'type': 'text'}],"
                    "'outputs': [{'name': 'text', 'type': 'text'}, {'name': 'model', 'type': 'text'}]",
                    nullptr);
-        world.kernels.add("fugue/stage", std::make_shared<RunOnKernel>(capability));
+        world.kernels.add("fugue/stage", std::make_shared<RunOnKernel>(capability, device));
         local = world.provider("This machine", {"any"});
         local->setDescription(stageDescription(true, capability));
         host = pairedHelper(world, "gx10");
@@ -1233,8 +1235,8 @@ private slots:
         QTRY_VERIFY(run.isFinished());
     }
 
-    void aHostThatCannotRunTheAddonFailsTheNodePlainly() {
-        RunOnWorld w(QStringLiteral("image.depth"));
+    void aHostThatCannotRunTheAddonFailsACudaNodePlainly() {
+        RunOnWorld w(QStringLiteral("image.depth"), QStringLiteral("cuda"));
         HostAddons addons;
         addons.get("gx10")->skip("driver too old (535; needs 580)", false);
         RunEnvironment env = w.world.environment();
@@ -1246,6 +1248,35 @@ private slots:
         QCOMPARE(run.outcome().errors.first().code, QStringLiteral("onnx_addon_unusable"));
         QVERIFY(run.outcome().errors.first().message.contains("driver too old"));
         QCOMPARE(w.host->jobs().size(), 0);
+    }
+
+    void aHostThatCannotRunTheAddonLetsADeviceAutoNodeGoOn() { // the helper falls back to the processor and says why
+        RunOnWorld w(QStringLiteral("image.depth"), QStringLiteral("auto"));
+        HostAddons addons;
+        addons.get("gx10")->skip("driver too old (535; needs 580)", false);
+        RunEnvironment env = w.world.environment();
+        env.addons = &addons;
+        Run run(w.graph("gx10"), w.world.folder(), env);
+        run.start();
+        QTRY_COMPARE(w.host->jobs().size(), 1);
+        w.host->finish(w.host->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
+    }
+
+    void aProcessorNodeIsNeverGatedByTheAddon() {
+        RunOnWorld w(QStringLiteral("image.depth"), QStringLiteral("cpu"));
+        HostAddons addons;
+        addons.get("gx10")->install([](const std::function<void(const QString &)> &) { return QStringLiteral("not enough free space"); });
+        RunEnvironment env = w.world.environment();
+        env.addons = &addons;
+        env.offerAddon = [](const QString &, const QString &, std::function<void(bool)>) { QFAIL("a processor node must not ask"); };
+        Run run(w.graph("gx10"), w.world.folder(), env);
+        run.start();
+        QTRY_COMPARE(w.host->jobs().size(), 1);
+        w.host->finish(w.host->jobs().first(), picture);
+        QTRY_VERIFY(run.isFinished());
+        QCOMPARE(run.outcome().status, RunStatus::Ok);
     }
 
     void aFailedInstallWithNobodyToAskFailsTheNodeAndSaysWhatToDo() {

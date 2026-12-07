@@ -1,6 +1,8 @@
 #include "settings/host_updates.h"
 
 #include <QCoreApplication>
+#include <QPointer>
+#include <QSet>
 #include <QSemaphore>
 #include <QThread>
 #include <QTimer>
@@ -132,6 +134,12 @@ void HostUpdates::refresh() {
     for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it) // an install in progress or just ended is of an entry that has no managed mark yet
         if (!hosts.contains(it.key()) && !it.value().toMap().value("state").toString().isEmpty())
             hosts.insert(it.key(), it.value());
+    QSet<QString> present;
+    for (const ProviderInstance &instance : instances)
+        present.insert(instance.name);
+    for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it) // a host that was removed takes its add-on state with it (an install under way stops)
+        if (!present.contains(it.key()) && !m_running.contains(it.key()))
+            m_seams.addons->forget(it.key());
     if (hosts == m_hosts && automatic.isEmpty())
         return; // asked often (the run queue's changes): nothing to show again
     m_hosts = hosts;
@@ -297,13 +305,19 @@ void HostUpdates::installAddonAfter(const QString &name, const ManagedHost &mana
     job.shell = [managed, shell = m_seams.shell](const SshHost &, std::function<bool()> cancelled) { return shell(managed, cancelled); };
     job.cancelled = [stopping = m_stopping] { return stopping->load(); };
     job.where = name;
-    startAddonInstall(addon, job, [this](std::function<void()> work) {
-        // From any thread (a run's yes to the offer): the worker is made on the window's.
-        QMetaObject::invokeMethod(this, [this, work = std::move(work)] {
+    const QPointer<HostUpdates> self(this);
+    startAddonInstall(addon, job, [self](std::function<void()> work) {
+        // From any thread (a run's yes to the offer): the worker is made on the window's, and only while this object lives (the registry keeps the retry).
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self.data(), [self, work = std::move(work)] {
+            if (!self)
+                return;
+            HostUpdates *const that = self.data();
             QThread *thread = QThread::create(work);
-            m_threads.append(thread);
-            connect(thread, &QThread::finished, this, [this, thread] {
-                m_threads.removeOne(thread);
+            that->m_threads.append(thread);
+            connect(thread, &QThread::finished, that, [that, thread] {
+                that->m_threads.removeOne(thread);
                 thread->deleteLater();
             });
             thread->start();

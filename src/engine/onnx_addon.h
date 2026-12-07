@@ -73,6 +73,6 @@ bool capabilityNeedsOnnxAddon(const QString &capability);
 
 // What the add-on weighs and takes, for the question that offers its install (#997): "about 1.2 GB, a few minutes on a fast line".
 inline constexpr int kOnnxAddonDownloadMb = 1200;
-QString onnxAddonOfferText(const QString &host);
+QString onnxAddonOfferText(const QStringList &hosts); // names every host the run waits on
 
 } // namespace fugue

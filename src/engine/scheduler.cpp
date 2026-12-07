@@ -1948,8 +1948,8 @@ private:
             EarlyJob &early = n.link->jobs[indices.at(i)];
             if (!made.at(i) || made.at(i)->capability.isEmpty())
                 return dropLink(n);
-            if (addonFor(n.instance, made.at(i)->capability)) // sent per stage, after the wait for the host's add-on (submit)
-                return dropLink(n);
+            if (const std::shared_ptr<HostAddon> addon = addonFor(n.instance, made.at(i)->capability); addon && addon->gate() != HostAddon::Gate::Ready)
+                return dropLink(n); // sent per stage, after the wait for the host's add-on (submit)
             JobRequest request = made.at(i).value();
             request.outputDir = early.item >= 0 ? itemDir(n, early.item) : n.workDir;
             if (!QDir().mkpath(request.outputDir)) // its result is written here as soon as the job ends
@@ -3518,6 +3518,9 @@ private:
     bool addonAllows(NodeRun &n, const QString &path, const Result<JobRequest> &made) {
         if (!made)
             return true; // submit reports it
+        const QString device = made.value().params.value(QStringLiteral("device")).toString();
+        if (device == QLatin1String("cpu")) // the processor needs no add-on
+            return true;
         const std::shared_ptr<HostAddon> addon = addonFor(n.instance, made.value().capability);
         if (!addon)
             return true;
@@ -3533,6 +3536,8 @@ private:
         if (gate == HostAddon::Gate::Ready)
             return true;
         if (gate == HostAddon::Gate::Unusable) {
+            if (device != QLatin1String("cuda"))
+                return true; // device auto: the helper falls back to the processor and says why in its log, as before the add-on
             failed(n, nodeError(QStringLiteral("onnx_addon_unusable"), QStringLiteral("%1 cannot run this step: %2").arg(host, addon->statusText().isEmpty() ? addon->reason() : addon->statusText()),
                                 QStringLiteral("This step needs the ONNX CUDA add-on on an NVIDIA card with a recent driver.")));
             return false;
@@ -3554,7 +3559,7 @@ private:
         }
         // Offer: it did not install, and a yes could.
         const QString why = addon->reason().isEmpty() ? QString() : QStringLiteral(" (%1)").arg(addon->reason());
-        if (n.addon.declined) {
+        if (n.addon.declined || m_addonDeclined.contains(host)) {
             failed(n, nodeError(QStringLiteral("onnx_addon_missing"), QStringLiteral("%1 has no ONNX CUDA add-on%2, and this step needs it.").arg(host, why),
                                 QStringLiteral("Install it from Settings > Providers, or run this step on a host that has it.")));
             return false;
@@ -3570,14 +3575,16 @@ private:
         }
         n.addon.asked = true;
         const QPointer<Scheduler> self(this);
-        m_env.offerAddon(host, onnxAddonOfferText(host), [self, path, addon, host](bool yes) {
+        m_env.offerAddon(host, onnxAddonOfferText({host}), [self, path, addon, host](bool yes) {
             if (!self)
                 return;
-            QMetaObject::invokeMethod(self, [self, path, addon, yes] {
+            QMetaObject::invokeMethod(self, [self, path, addon, host, yes] {
                 NodeRun &node = self->m_nodes[path];
                 node.addon.asked = false;
-                if (!yes)
+                if (!yes) {
                     node.addon.declined = true;
+                    self->m_addonDeclined.insert(host); // the run's next node on this host does not ask again
+                }
                 else if (!addon->retry() && addon->gate() == HostAddon::Gate::Offer)
                     node.addon.declined = true; // nothing to install it with (the pod went away): the node fails as for a no
                 node.addon.since = self->now().toMSecsSinceEpoch();
@@ -4203,6 +4210,7 @@ private:
     QThreadPool m_pool;
     QStringList m_order;
     QMap<QString, NodeRun> m_nodes;
+    QSet<QString> m_addonDeclined; // hosts whose ONNX CUDA add-on the person declined in this run: the next node on one fails without asking
     QList<Candidate> m_candidates;
     std::optional<Holder> m_holder; // the workflow file, when a node of the run is frozen (10.4)
     int m_describing = 0;

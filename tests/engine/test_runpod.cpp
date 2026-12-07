@@ -933,6 +933,21 @@ private slots:
         QVERIFY(!QFileInfo::exists(keysRoot() + "/pod123")); // the pod's key pair goes with it
     }
 
+    // The add-on installs in the background and the person may not be running anything: the pod is not idle while it goes, and the count starts when it ends.
+    void anInstallingAddonIsNotIdle() {
+        auto pod = make(instance({{"idle_minutes", 10}}));
+        QVERIFY(start(*pod).ok());
+        pod->addon()->expectInstall();
+        m_time = m_time.addSecs(20 * 60);
+        QString reason = "unset";
+        pod->reap([&](const QString &why) { reason = why; });
+        QTRY_COMPARE(reason, QString());
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 0);
+        pod->addon()->markInstalled();
+        pod->reap([&](const QString &why) { reason = why; });
+        QTRY_COMPARE(reason, QString("idle"));
+    }
+
     // The session budget ends the pod at the limit, whatever the idle time.
     void budgetEndsThePodAndTheCostIsKept() {
         auto pod = make(instance({{"budget_usd", 0.25}, {"idle_minutes", 600}}));
@@ -1144,6 +1159,37 @@ private slots:
         adopted->updateHelper([] { return false; }); // once per pod in a process
         QTest::qWait(50);
         QCOMPARE(m_install.calls, 2);
+    }
+
+    // The update's new helper has an add-on to install too: it goes in the background as a start's does, and the old state is reset.
+    void aHelperUpdateThatDefersTheAddonInstallsItInTheBackground() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        pod->addon()->skip("old state", false);
+        bool current = false;
+        RunPod::Options o = options();
+        o.describe = [&current](const SshHost &) {
+            Description described;
+            described.helperVersion = current ? "10.0.0" : "9.9.9";
+            described.engineFork = current ? thisFugueEnginePins().fork : QStringLiteral("old");
+            described.engineGgml = current ? thisFugueEnginePins().ggml : QStringLiteral("old");
+            return Result<Description>(described);
+        };
+        o.install = [&current](const QString &, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks) {
+            current = true;
+            PairOutcome outcome;
+            outcome.ok = describe(ProviderInstance()).ok();
+            PairStep step;
+            step.command = "ADDON x";
+            step.optional = true;
+            outcome.deferred = {step};
+            return outcome;
+        };
+        m_boot.addonCommands.clear();
+        auto adopted = std::make_unique<RunPod>(instance(), nullptr, o);
+        adopted->updateHelper([] { return false; });
+        QTRY_COMPARE(adopted->addon()->state(), HostAddon::State::Installed);
+        QCOMPARE(m_boot.addonCommands.size(), 1);
     }
 
     // Finding 2: a run that is queued while the update looks or downloads comes first (the pod's session is the run's own): the update gives way before the

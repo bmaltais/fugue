@@ -14,6 +14,7 @@ QString runAddonInstall(const AddonInstallJob &job, const std::function<void(con
     };
     say(QStringLiteral("Installing the ONNX CUDA add-on on %1 in the background (about 1.2 GB, at most %2 minutes)...").arg(job.where).arg((job.capSeconds + 59) / 60));
     PairOutcome outcome = job.seed;
+    const qsizetype notesBefore = outcome.notes.size(); // the seed's notes belong to the helper install, not to this one
     PairCallbacks callbacks;
     callbacks.progress = [&](const QString &text) {
         progress(text);
@@ -23,9 +24,10 @@ QString runAddonInstall(const AddonInstallJob &job, const std::function<void(con
     callbacks.cancelled = job.cancelled;
     const std::unique_ptr<RemoteShell> shell = job.shell ? job.shell(job.host, job.cancelled) : std::make_unique<SshShell>(job.host, job.cancelled);
     runOptionalSteps(steps, *shell, outcome, callbacks);
-    for (const QString &note : outcome.notes)
+    const QStringList notes = outcome.notes.mid(notesBefore);
+    for (const QString &note : notes)
         say(note);
-    return outcome.notes.join(QLatin1Char(' '));
+    return notes.join(QLatin1Char(' ')); // only this install's own: a note the helper install left in the seed is not a failure
 }
 
 void startAddonInstall(const std::shared_ptr<HostAddon> &addon, const AddonInstallJob &job, const std::function<void(std::function<void()>)> &spawn) {
@@ -36,7 +38,13 @@ void startAddonInstall(const std::shared_ptr<HostAddon> &addon, const AddonInsta
         if (!host)
             return;
         host->expectInstall();
-        spawn([host, job] {
+        AddonInstallJob mine = job;
+        // The job also ends when the host is forgotten (HostAddon::reset).
+        const std::function<bool()> aborted = host->abortFlag();
+        mine.cancelled = [own = job.cancelled, aborted] { return aborted() || (own && own()); };
+        spawn([host, aborted, job = std::move(mine)] {
+            if (aborted())
+                return; // forgotten before the worker began: it is Idle, and stays so
             host->install([&job](const std::function<void(const QString &)> &progress) { return runAddonInstall(job, progress); });
         });
     };

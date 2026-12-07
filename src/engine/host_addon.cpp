@@ -1,14 +1,6 @@
 #include "engine/host_addon.h"
 
-#include <QDateTime>
-#include <QThread>
-
 namespace fugue {
-
-HostAddon::HostAddon()
-    : HostAddon(Clock{[] { return QDateTime::currentMSecsSinceEpoch(); }, [](int ms) { QThread::msleep(ulong(ms)); }}) {}
-
-HostAddon::HostAddon(Clock clock) : m_clock(std::move(clock)) {}
 
 HostAddon::State HostAddon::state() const {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -45,6 +37,7 @@ QString HostAddon::statusText() const {
 }
 
 void HostAddon::install(const Installer &installer) {
+    int generation = 0;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_running)
@@ -53,13 +46,16 @@ void HostAddon::install(const Installer &installer) {
         m_state = State::Installing;
         m_reason.clear();
         m_progress.clear();
+        generation = m_generation;
     }
-    const QString failure = installer([this](const QString &line) {
+    const QString failure = installer([this, generation](const QString &line) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_state == State::Installing)
+        if (m_state == State::Installing && m_generation == generation)
             m_progress = line;
     });
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_generation != generation)
+        return; // the host was reset meanwhile: what this install found is of a host that is gone
     m_running = false;
     m_progress.clear();
     m_state = failure.isEmpty() ? State::Installed : State::Failed;
@@ -99,6 +95,15 @@ void HostAddon::reset() {
     m_progress.clear();
     m_offerable = false;
     m_retry = nullptr;
+    m_running = false;
+    ++m_generation;
+    m_abort->store(true);
+    m_abort = std::make_shared<std::atomic<bool>>(false);
+}
+
+std::function<bool()> HostAddon::abortFlag() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return [flag = m_abort] { return flag->load(); };
 }
 
 std::optional<HostAddon::Gate> HostAddon::gate() const {
@@ -129,25 +134,6 @@ bool HostAddon::retry() {
     }
     again(); // outside the lock: it calls expectInstall()
     return true;
-}
-
-HostAddon::Gate HostAddon::wait(qint64 timeoutMs, const std::function<bool()> &cancelled, const std::function<void(const QString &)> &shows) {
-    const qint64 start = m_clock.nowMs();
-    QString shown;
-    for (;;) {
-        if (const std::optional<Gate> done = gate())
-            return *done;
-        const QString line = progress();
-        if (shows && line != shown) {
-            shown = line;
-            shows(line);
-        }
-        if (cancelled && cancelled())
-            return Gate::Cancelled;
-        if (m_clock.nowMs() - start >= timeoutMs)
-            return Gate::TimedOut;
-        m_clock.sleepMs(200);
-    }
 }
 
 std::shared_ptr<HostAddon> HostAddons::get(const QString &name) {
