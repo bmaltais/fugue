@@ -253,7 +253,7 @@ ColumnLayout {
         if (r)
             r.focusHeader()
     }
-    // Up, Down, Home and End on a header: the next visible header, none past the ends (Down from the last goes on to "Add a service").
+    // Up, Down, Home and End on a header: the next visible header, none past the ends (Down from the last goes on to "Add a computer or service").
     function step(name, delta) {
         const at = shownNames.indexOf(name)
         if (at < 0)

@@ -982,7 +982,7 @@ private slots:
         QCOMPARE(loaded.value().last().name, QStringLiteral("studio"));
     }
 
-    // "Add a service…" (spec 8.2): the table is one place, its rows are well formed, and a cloud row can only be https.
+    // "Add a computer or service" (spec 8.2): the table is one place, its rows are well formed, and a cloud row can only be https.
     void providerPresetsAreWellFormed() {
         QSet<QString> ids;
         for (const ProviderPreset &p : knownProviderPresets()) {

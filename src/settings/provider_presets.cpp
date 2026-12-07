@@ -27,7 +27,7 @@ QString providerGroupTitle(const QString &group) {
 QString runPodEntryName(const QJsonObject &settings) {
     QString name = QStringLiteral("RunPod");
     const QJsonValue gpus = settings.value(QStringLiteral("gpus")); // as the GPU row writes it ("a,b") or as an array
-    const QString first = (gpus.isArray() ? gpus.toArray().first().toString() : gpus.toString().section(QLatin1Char(','), 0, 0)).trimmed();
+    const QString first = (gpus.isArray() ? gpus.toArray().at(0).toString() : gpus.toString().section(QLatin1Char(','), 0, 0)).trimmed();
     if (first.isEmpty())
         return name;
     // A GPU id without the maker and the line: "NVIDIA GeForce RTX 3090" is 3090, "NVIDIA A40" A40, "NVIDIA H100 80GB HBM3" H100.
