@@ -4,6 +4,7 @@
 #include "engine/ssh_session.h"
 
 #include <QCoreApplication>
+#include <algorithm>
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QUrl>
@@ -89,6 +90,12 @@ Origin originOf(const ProviderInstance &instance) {
     if (!managedHost(instance).isEmpty())
         return Origin::Paired;
     return Origin::Added;
+}
+
+bool isFound(const ProviderInstance &instance, const QList<ProviderInstance> &detected) {
+    return std::any_of(detected.cbegin(), detected.cend(), [&](const ProviderInstance &each) {
+        return each.name == instance.name && each.type == instance.type && each.address == instance.address;
+    });
 }
 
 QList<ProviderInstance> orderByMachine(QList<ProviderInstance> instances) {

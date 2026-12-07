@@ -290,6 +290,7 @@ signals:
 
 private:
     QVariantMap m_tests;
+    QHash<QString, qint64> m_installFailedAt; // when each host's last install failed, to tell it from a newer Test (engine/provider_todo.h)
     QVariantMap m_testBeforeInstall; // the Test line an install replaced, put back if the install fails
     void loadSettings();
     void loadProviders();
