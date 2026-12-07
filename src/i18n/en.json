@@ -363,6 +363,7 @@
   "Insert node": "Insert node",
   "Install": "Install",
   "Install the %1 pack: Settings asks first, and the pack is not trusted until you allow it": "Install the %1 pack: Settings asks first, and the pack is not trusted until you allow it",
+  "Install the ONNX CUDA add-on?": "Install the ONNX CUDA add-on?",
   "Install the pack first": "Install the pack first",
   "Into: %1": "Into: %1",
   "It stopped at the first failure: %1": "It stopped at the first failure: %1",
