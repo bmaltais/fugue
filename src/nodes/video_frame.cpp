@@ -3,7 +3,7 @@
 // workflow is written. ffmpeg seeks to half a frame before the chosen frame, so the first frame at
 // or after that time is the chosen one even when the container rounds its timestamps; the last
 // frame is then sought before the end, where a seek to the length itself finds nothing. The frame
-// is written as PNG, which keeps it exact.
+// is written as PNG, which keeps it exact. Picking by hand is Pause's mechanism (9.10): the run waits until the video's hash is approved.
 
 #include <QDir>
 #include <QFileInfo>
@@ -21,6 +21,12 @@ namespace {
 class VideoFrameKernel : public NodeKernel {
 public:
     Result<Values> run(const NodeContext &context) override {
+        // Picking by hand (9.10): the run ends here until the person has picked a frame of this video (Use this frame).
+        const QString mode = context.input("mode").text();
+        const bool keeps = mode == QLatin1String("Keep last pick");
+        if (keeps || mode == QLatin1String("Pick by hand"))
+            if (const auto waits = approval(context, context.input("video"), keeps, QStringLiteral("pick a frame of its video")))
+                return Result<Values>(*waits);
         const MediaHandle input = context.input("video").media();
         const Result<MediaHandle> source = input.plainFile(context.workDir, QStringLiteral("source"), *context.hashes);
         if (!source)

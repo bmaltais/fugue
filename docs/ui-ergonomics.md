@@ -119,6 +119,14 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-07 Video Frame: Use this frame (owner's request: stop at the node, pick the frame, go on; details decided by the agent, the owner's to overturn)
+
+- Control: the node's Continue row (`NodeAction.qml`, `nodeAction`, chip `continueButton`) on a Video Frame whose `mode` is Pick by hand and that the run ended at; `CanvasRuns` gives it the text "Step to the frame" and the label "Use this frame".
+- Old: a Video Frame took the frame at `position` and the run went on; picking another frame meant running again.
+- New: the run stops at the node; the face (above) shows the video before it to step through, and under the face the row says "Step to the frame" with **Use this frame** at its right, which is Pause's Continue: the rest of the workflow runs with the frame shown, the video from the cache.
+- Rules met: those of the Continue row (2026-11-29 below): one chip at the bottom right of the node, 7u in an 8u row, 1u under the frame controls.
+- Taken without the owner: the Continue row, not a button beside the readout (medium-high: one place for every node's Continue, and the readout row is full at a node's default width); the label "Use this frame" rather than Continue (medium-high: it says what goes on).
+
 ### 2026-12-07 Video Frame: a face to step through the video and pick the frame (owner's request; details decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: `src/canvas/VideoFrameView.qml` (new: `MediaView` with its bar off, a `ValueSlider`, three compact flat `ViewButton`s and a readout), `CanvasNode.qml` (the slot's `frameComponent`), `MediaView.qml` (`bar`), `ValueSlider.qml` (`released`, `pressed`, `wheelSteps`), `canvas_model.cpp` (`kFrameControlsUnits`), `engine/frame_pick.h` with `canvas/frame_pick_qml.h` (the frame rule the kernel uses).

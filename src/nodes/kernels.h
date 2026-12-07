@@ -25,6 +25,11 @@ void addDrawTextKernels(Kernels &kernels);        // draw_text.cpp
 void addImageGridKernels(Kernels &kernels);       // image_grid.cpp
 void addCollageKernels(Kernels &kernels);         // collage.cpp
 void addPauseKernels(Kernels &kernels);           // pause.cpp
+// A node that waits for a person's approval of one value (Pause; Video Frame picking by hand, 9.10): nothing when the run passes it,
+// from its `resume`, its stored `approved` (the value's content hash) and `keeps` (its mode keeps the last approval); else the node's
+// `waiting_for_you`, or `needs_person` on the command line, holding the value's hash. `what` is what the person does ("look at its
+// value and press Continue").
+std::optional<Error> approval(const NodeContext &context, const Value &value, bool keeps, const QString &what); // pause.cpp
 void addMediaGenerationKernels(Kernels &kernels); // media_generation.cpp
 void addPixelKernels(Kernels &kernels);           // pixel.cpp
 void addSaveMediaKernels(Kernels &kernels);       // save_media.cpp

@@ -240,7 +240,7 @@ public:
     // the node is not waiting or has no such picture.
     Q_INVOKABLE bool togglePick(const QString &node, int index);
     // Continue (9.10): the answer is written in the waiting node (Pause: the hash of what it shows; Choose Images: the picks, or the one
-    // picture there is), and Run from here is queued on it with the answer used for that run. Everything before the node is the cache, and
+    // picture there is; Video Frame, "Use this frame": the hash of its video, the frame being its `position`), and Run from here is queued on it with the answer used for that run. Everything before the node is the cache, and
     // the seeds before it are held at the values they had. Returns the run id; empty when the node is not waiting or has no answer.
     Q_INVOKABLE QString continueNode(const QString &node);
     Q_INVOKABLE void cancel();
@@ -494,7 +494,7 @@ private:
         bool reshapes = false;    // Load Image with `resize` on or a crop: its file is not the picture it gives
         QString crop;             // its crop as written ("linked" when linked), for a group the one its inner Load Image gets
         QString resultFrom;       // a group instance: the path id of the inner node whose image output it shows
-        QString waits;            // Pause ("pause") or Choose Images ("choose"): the run can end at it (#784)
+        QString waits;            // Pause ("pause"), Choose Images ("choose") or Video Frame ("frame"): the run can end at it (#784)
         bool crops = false;       // Crop (#73) and Rotate (#953): its slot shows the picture arriving at its input, under the frame or the level line
         QString paintsOver;       // a node with a mask widget over an image input (Paint Mask): that input's name
         QString cropFrom;         // the path id of the node that feeds the followed input, if one does

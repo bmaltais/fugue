@@ -482,7 +482,7 @@ QString CanvasRuns::continueNode(const QString &row) {
     const QString waits = m_nodeInfo.value(key).waits;
     if (found == m_tabs.value(tab).nodes.constEnd() || found->state != QLatin1String("waiting") || waits.isEmpty() || found->held.isEmpty())
         return {};
-    if (waits == QLatin1String("pause")) {
+    if (waits != QLatin1String("choose")) { // Pause, and Video Frame with its frame picked on its face: the value it holds is approved
         if (!m_canvas->widgets()->setText(row, QStringLiteral("approved"), found->held.first()).isEmpty())
             return {};
     } else {
@@ -1083,14 +1083,18 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     // needs a pick first (a click on its strip); with one, Continue takes it.
     if (view.state == QLatin1String("waiting") && !info.waits.isEmpty()) {
         QString say = tr("Waiting for you");
+        QString label = tr("Continue");
         bool enabled = true;
-        if (info.waits == QLatin1String("choose") && view.held.size() > 1) {
+        if (info.waits == QLatin1String("frame")) {
+            say = tr("Step to the frame");
+            label = tr("Use this frame");
+        } else if (info.waits == QLatin1String("choose") && view.held.size() > 1) {
             const QStringList picks = picksOf(row);
             const int picked = int(std::count_if(view.held.cbegin(), view.held.cend(), [&](const QString &hash) { return picks.contains(hash); }));
             say = picked == 0 ? tr("Click the ones to keep") : tr("%1 of %2 picked").arg(picked).arg(view.held.size());
             enabled = picked > 0;
         }
-        state.insert("action", QVariantMap{{"text", say}, {"label", tr("Continue")}, {"enabled", enabled}});
+        state.insert("action", QVariantMap{{"text", say}, {"label", label}, {"enabled", enabled}});
     }
     // While a node runs, what its slot shows is the last run's, at half strength, until this
     // run's preview comes.
@@ -2019,9 +2023,10 @@ void CanvasRuns::readNodes() {
                          || it->type == QLatin1String("fugue/save-audio");
         info.compares = it->type == QLatin1String("fugue/compare-images");
         info.crops = it->type == QLatin1String("fugue/crop") || it->type == QLatin1String("fugue/rotate"); // Rotate shows its input too (#953)
-        info.waits = it->type == QLatin1String("fugue/pause") ? QStringLiteral("pause")
-                     : it->type == QLatin1String("fugue/choose-images") ? QStringLiteral("choose") : QString();
         info.picksFrame = it->type == QLatin1String("fugue/video-frame");
+        info.waits = it->type == QLatin1String("fugue/pause") ? QStringLiteral("pause")
+                     : it->type == QLatin1String("fugue/choose-images") ? QStringLiteral("choose")
+                     : info.picksFrame ? QStringLiteral("frame") : QString();
         if (const InputValue video = it->inputs.value(QStringLiteral("video")); info.picksFrame && video.kind() == InputValue::Kind::Link)
             info.videoFrom = keyFor(video.from().node);
         if (info.crops) {
@@ -2029,7 +2034,7 @@ void CanvasRuns::readNodes() {
             if (image.kind() == InputValue::Kind::Link)
                 info.cropFrom = keyFor(image.from().node);
         }
-        info.showsResult = it->type == QLatin1String("fugue/preview") || info.savesFile || info.compares || !info.waits.isEmpty();
+        info.showsResult = it->type == QLatin1String("fugue/preview") || info.savesFile || info.compares || (!info.waits.isEmpty() && !info.picksFrame);
         info.picture = m_canvas->showsPicture(it.key());
         info.hideOverride = m_canvas->pictureOverride(it.key()) == PictureOverride::Hide;
         if (info.compares) {

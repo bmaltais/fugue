@@ -1,5 +1,5 @@
-// Choose Images and Continue in the real window (#784, spec 9.10, 12.7): the run ends at the node, which shows its pictures in a strip
-// with a pick ring and its Continue row; a click on a cell picks it (written in the node by the picture's hash); Continue runs only what
+// Choose Images and Continue in the real window (#784, spec 9.10, 12.7), and Video Frame picking by hand (its Use this frame): the run
+// ends at the node, which shows its pictures in a strip with a pick ring and its Continue row; a click on a cell picks it (written in the node by the picture's hash); Continue runs only what
 // follows, with the node's answer, and the run bar says "waiting for you" meanwhile. Offscreen; the engine's rules (the seeds held, the
 // stale picks, Keep last pick, the command line) are tests/nodes/test_pause_choose.cpp.
 
@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QJsonDocument>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -208,6 +209,20 @@ QByteArray promptPause() {
   "layout": {"nodes": {"words": {"pos": [0, 0]}, "check": {"pos": [300, 0], "title": "Check the prompt"}, "show": {"pos": [600, 0]}},
              "view": {"center": [420, 200], "zoom": 1}}
 })").arg(lines.join("\\n")).toUtf8();
+}
+
+// Red, green and blue, one frame each, as an mp4 in `dir`: the colour of a frame names it.
+QString threeFrameClip(const QString &dir) {
+    const QString path = dir + QStringLiteral("/rgb.mp4");
+    QStringList args{"-nostdin", "-hide_banner", "-loglevel", "error", "-y"};
+    for (const char *colour : {"red", "green", "blue"})
+        args << "-f" << "lavfi" << "-i" << QStringLiteral("color=c=%1:s=32x32:r=1:d=1").arg(QLatin1String(colour));
+    args << "-filter_complex" << "[0][1][2]concat=n=3,settb=1/24,setpts=N,fps=24[v]" << "-map" << "[v]" << "-c:v" << "libx264" << "-pix_fmt" << "yuv420p" << path;
+    QProcess ffmpeg;
+    ffmpeg.start(QStringLiteral("ffmpeg"), args);
+    if (!ffmpeg.waitForFinished(30000) || ffmpeg.exitCode() != 0)
+        qFatal("cannot make %s: %s", qPrintable(path), ffmpeg.readAllStandardError().constData());
+    return path;
 }
 
 } // namespace
@@ -516,6 +531,50 @@ private slots:
             QTest::qWait(400);
             QVERIFY(test_support::grab(r.app.window).save(QString("%1/pause-%2-scrolled.png").arg(out, theme)));
         }
+    }
+
+    // Video Frame, Pick by hand (9.10): the run stops at the node with the video made, its face steps to the next frame (written in
+    // `position`), and Use this frame goes on with that frame, the video from the cache.
+    void aVideoFrameWaitsAndUseThisFrameGoesOnWithTheFrameStepped() {
+        QTemporaryDir files;
+        const QByteArray graph = QStringLiteral(R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "clip": {"type": "fugue/load-video", "version": "1.0.0", "inputs": {"file": "%1"}},
+    "frame": {"type": "fugue/video-frame", "version": "1.0.0", "inputs": {"video": {"from": "clip.video"}, "position": 0, "mode": "Pick by hand"}},
+    "show": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "frame.image"}}}
+  }},
+  "layout": {"nodes": {"clip": {"pos": [0, 0]}, "frame": {"pos": [300, 0]}, "show": {"pos": [700, 0]}}, "view": {"center": [500, 250], "zoom": 1}}
+})").arg(threeFrameClip(files.path())).toUtf8();
+        RunApp r(graph, {});
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.last().at(1).toString(), QStringLiteral("ok"));
+        QCOMPARE(r.state("frame"), QStringLiteral("waiting"));
+        QCOMPARE(r.state("show"), QStringLiteral("skipped"));
+        const QVariantMap action = r.role("frame", NodeList::Action).toMap();
+        QCOMPARE(action.value("text").toString(), QStringLiteral("Step to the frame"));
+        QCOMPARE(action.value("label").toString(), QStringLiteral("Use this frame"));
+
+        // The face steps to the next frame: the node still waits, with the green frame in `position`.
+        QTRY_VERIFY(item(r.app.window->contentItem(), "frameNext") && item(r.app.window->contentItem(), "frameNext")->isEnabled());
+        QVERIFY(r.click("frameNext"));
+        QTRY_COMPARE(r.app.model.document().graph.nodes.value("frame").inputs.value("position").literal().toDouble(), 0.5);
+        QCOMPARE(r.state("frame"), QStringLiteral("waiting"));
+
+        QVERIFY(r.click("continueButton"));
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(finished.last().at(1).toString(), QStringLiteral("ok"));
+        QCOMPARE(r.state("clip"), QStringLiteral("cached"));
+        QCOMPARE(r.state("show"), QStringLiteral("cached"));
+        QCOMPARE(r.runs->waitingCount(), 0);
+        const QImage shown(QUrl(r.role("show", NodeList::Thumbnail).toString()).toLocalFile());
+        QVERIFY(!shown.isNull());
+        const QColor middle = shown.pixelColor(shown.width() / 2, shown.height() / 2);
+        QVERIFY2(middle.green() > 100 && middle.red() < 50 && middle.blue() < 50, qPrintable(middle.name())); // the green frame (#008000)
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 };
 
