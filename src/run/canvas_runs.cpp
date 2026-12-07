@@ -199,6 +199,9 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     connect(m_service, &RunService::budgetQuestionNeeded, this, [this](const QString &run, const QJsonArray &services, int revision) {
         m_questions.offer(Kind::Budget, run, services, revision);
     });
+    connect(m_service, &RunService::addonQuestionNeeded, this, [this](const QString &run, const QString &text, int revision) {
+        m_questions.offer(Kind::Addon, run, QJsonObject{{"text", text}}, revision);
+    });
     connect(m_service, &RunService::hostDownloadsNeeded, this, [this](const QString &run, const QJsonObject &plan, int revision) {
         m_questions.offer(Kind::Download, run, plan, revision);
     });
@@ -222,9 +225,12 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
         case Kind::Download:
             emit downloadQuestionChanged();
             break;
+        case Kind::Addon:
+            emit addonQuestionChanged();
+            break;
         }
     });
-    for (const auto signal : {&CanvasRuns::remoteQuestionChanged, &CanvasRuns::budgetQuestionChanged, &CanvasRuns::downloadQuestionChanged})
+    for (const auto signal : {&CanvasRuns::remoteQuestionChanged, &CanvasRuns::budgetQuestionChanged, &CanvasRuns::downloadQuestionChanged, &CanvasRuns::addonQuestionChanged})
         connect(this, signal, this, &CanvasRuns::askingChanged);
     m_checkTimer.setSingleShot(true);
     m_checkTimer.setInterval(300);
@@ -2643,9 +2649,11 @@ QVariantMap CanvasRuns::downloadQuestion() const {
     QVariantMap question = ask->payload.toObject().toVariantMap();
     question.insert("run", ask->run);
     question.insert("downloading", ask->inProgress);
-    if (ask->inProgress)
+    if (ask->inProgress) {
+        question.insert("progress_text", ask->speedText); // the bytes, speed and time left, as the RunPod log says them
         for (const QString key : {"index", "count", "stage", "model", "host", "received", "total"})
             question.insert(QLatin1String("progress_") + key, ask->progress.value(key).toVariant());
+    }
     return question;
 }
 
@@ -2707,6 +2715,20 @@ QVariantMap CanvasRuns::budgetQuestion() const {
             {"title", over ? tr("These %n runs would go past a monthly budget", nullptr, runs) : tr("These %n runs have a job nobody can price", nullptr, runs)},
             {"services", services},
             {"advice", tr("Fugue starts no paid job past a budget unless you say so. Run anyway lets these %n runs go; the budget stays as it is.", nullptr, runs)}};
+}
+
+QVariantMap CanvasRuns::addonQuestion() const {
+    const auto *first = m_questions.first(QuestionLedger::Kind::Addon);
+    if (!first)
+        return {};
+    return {{"run", first->run}, {"text", first->payload.toObject().value("text").toString()}};
+}
+
+void CanvasRuns::answerAddon(bool allow) {
+    const auto ask = m_questions.takeFirst(QuestionLedger::Kind::Addon);
+    if (ask.run.isEmpty())
+        return;
+    m_service->answerAddon(ask.run, allow);
 }
 
 void CanvasRuns::answerBudget(bool allow) {

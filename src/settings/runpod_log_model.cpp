@@ -42,6 +42,19 @@ void RunPodLogModel::add(const QDateTime &time, const QString &source, const QSt
     emit countChanged();
 }
 
+void RunPodLogModel::addLive(const QDateTime &time, const QString &text) { add(time, QStringLiteral("fugue"), text); }
+
+void RunPodLogModel::updateLive(const QDateTime &time, const QString &text) {
+    for (auto at = m_lines.rbegin(); at != m_lines.rend(); ++at)
+        if (at->time == time && at->source == QLatin1String("fugue")) {
+            at->text = text;
+            const QModelIndex row = index(int(m_lines.rend() - at) - 1);
+            emit dataChanged(row, row, {TextRole});
+            return;
+        }
+    addLive(time, text);
+}
+
 void RunPodLogModel::clear() {
     if (m_lines.empty())
         return;

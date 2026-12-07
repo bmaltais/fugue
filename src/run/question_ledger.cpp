@@ -25,7 +25,7 @@ void QuestionLedger::offer(Kind kind, const QString &run, const QJsonValue &payl
                 emit changed(kind);
             return;
         }
-    if (kind != Kind::Download) {
+    if (kind != Kind::Download && kind != Kind::Addon) { // these are asked again after an answer: a failed install offers itself once more
         const auto done = m_answered.find({kind, run});
         if (done != m_answered.end() && revision <= done->second)
             return;
@@ -46,7 +46,7 @@ QuestionLedger::Entry QuestionLedger::takeFirst(Kind kind) {
         if (m_entries[i].kind != kind)
             continue;
         const Entry entry = m_entries.takeAt(i);
-        if (kind != Kind::Download)
+        if (kind != Kind::Download && kind != Kind::Addon)
             m_answered[{kind, entry.run}] = entry.revision;
         emit changed(kind);
         return entry;
@@ -59,6 +59,20 @@ void QuestionLedger::noteDownloading(const QString &run, const QJsonObject &even
         if (entry.kind == Kind::Download && entry.run == run) {
             entry.inProgress = true;
             entry.progress = event;
+            if (event.value("stage").toString() != QLatin1String("hashing")) { // fetching or uploading: bytes move
+                const QString which = event.value("stage").toString() + QString::number(event.value("index").toInt());
+                if (which != entry.rateFor) { // another file or another stage: its own average
+                    entry.rateFor = which;
+                    entry.rate.reset();
+                }
+                entry.rate.add(m_clock.elapsed(), qint64(event.value("received").toDouble()));
+                entry.speedText = formatDownloadProgress({}, qint64(event.value("received").toDouble()), qint64(event.value("total").toDouble()),
+                                                         entry.rate.bytesPerSecond());
+            } else {
+                entry.rate.reset();
+                entry.rateFor.clear();
+                entry.speedText.clear();
+            }
             if (isFirst(Kind::Download, run))
                 emit changed(Kind::Download);
             return;
@@ -79,7 +93,7 @@ void QuestionLedger::leftWaiting(const QString &run) {
 void QuestionLedger::finished(const QString &run) {
     for (auto it = m_answered.begin(); it != m_answered.end();)
         it = it->first.second == run ? m_answered.erase(it) : std::next(it);
-    for (const Kind kind : {Kind::Remote, Kind::Budget, Kind::Download}) {
+    for (const Kind kind : {Kind::Remote, Kind::Budget, Kind::Download, Kind::Addon}) {
         const bool shown = isFirst(kind, run);
         const qsizetype before = m_entries.size();
         m_entries.removeIf([&](const Entry &entry) { return entry.kind == kind && entry.run == run; });

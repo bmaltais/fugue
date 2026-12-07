@@ -31,6 +31,11 @@ public:
 
     // `source`: "fugue", "system" or "container". Put after the last line that is not newer.
     void add(const QDateTime &time, const QString &source, const QString &text);
+    // One Fugue line that is rewritten as it goes (a download's progress): addLive puts it, updateLive changes the text of the Fugue line
+    // made at `time` (or puts it, when it is gone). Which line is live is the caller's (RunPodModel), so lines of the pod arriving
+    // meanwhile change nothing.
+    void addLive(const QDateTime &time, const QString &text);
+    void updateLive(const QDateTime &time, const QString &text);
     void clear();
     // Every line as "HH:mm:ss source text", one per line, for the clipboard.
     Q_INVOKABLE QString plainText() const;

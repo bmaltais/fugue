@@ -1,6 +1,8 @@
 #include "settings/host_updates.h"
 
 #include <QCoreApplication>
+#include <QPointer>
+#include <QSet>
 #include <QSemaphore>
 #include <QThread>
 #include <QTimer>
@@ -8,6 +10,7 @@
 #include <atomic>
 #include <utility>
 
+#include "engine/addon_install.h"
 #include "engine/onnx_addon.h"
 #include "engine/ssh_check.h"
 #include "engine/ssh_session.h"
@@ -76,6 +79,8 @@ HostUpdates::HostUpdates(Seams seams, QObject *parent) : QObject(parent), m_seam
         m_seams.verify = verifyUpdated;
     if (m_seams.providersPath.isEmpty())
         m_seams.providersPath = providersPath();
+    if (!m_seams.addons)
+        m_seams.addons = HostAddons::shared();
 }
 
 HostUpdates::~HostUpdates() {
@@ -129,6 +134,12 @@ void HostUpdates::refresh() {
     for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it) // an install in progress or just ended is of an entry that has no managed mark yet
         if (!hosts.contains(it.key()) && !it.value().toMap().value("state").toString().isEmpty())
             hosts.insert(it.key(), it.value());
+    QSet<QString> present;
+    for (const ProviderInstance &instance : instances)
+        present.insert(instance.name);
+    for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it) // a host that was removed takes its add-on state with it (an install under way stops)
+        if (!present.contains(it.key()) && !m_running.contains(it.key()))
+            m_seams.addons->forget(it.key());
     if (hosts == m_hosts && automatic.isEmpty())
         return; // asked often (the run queue's changes): nothing to show again
     m_hosts = hosts;
@@ -182,6 +193,7 @@ bool HostUpdates::installAutomatically(const QString &name) {
 void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &managed, bool install, bool automatic) {
     const QString name = instance.name;
     m_running.insert(name);
+    m_seams.addons->get(name)->reset(); // the helper changes: what it had is not known any more
     emit started(name, install);
     if (install && !m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
         setHost(name, {{"offered", false}, {"reason", QString()}}); // an entry with no managed mark has no offer, but the row reads the key
@@ -213,6 +225,7 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             const std::unique_ptr<RemoteShell> shell = seams.shell(managed, cancelled);
             PairCallbacks callbacks;
             callbacks.cancelled = stepCancelled;
+            callbacks.deferOptional = true; // the ONNX CUDA add-on installs in the background once the helper answers (below), not before the row says done
             callbacks.stepStarted = [&say, switched](int index, const PairStep &step) {
                 if (index >= 0 && step.title.startsWith(QLatin1String("Switch to the new program")))
                     switched->store(true);
@@ -237,12 +250,14 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             outcome = updateManagedHelper(instance, install ? helperInstallOptions(instance, managed, source.value()) : helperUpdateOptions(instance, managed, source.value()), *shell,
                                           seams.providersPath, callbacks, install ? UpdateMode::Install : UpdateMode::Upgrade);
         }
-        QMetaObject::invokeMethod(this, [this, name, outcome, install, automatic, yielded = yielded->load()] {
+        QMetaObject::invokeMethod(this, [this, name, managed, outcome, install, automatic, yielded = yielded->load()] {
             m_running.remove(name);
             if (yielded)
                 for (const QString &key : QSet<QString>(m_autoTried)) // a run came first: tried again when the queue is empty
                     if (key.startsWith(name + QLatin1Char('|')))
                         m_autoTried.remove(key);
+            if (outcome.ok)
+                installAddonAfter(name, managed, outcome);
             if (outcome.ok) {
                 const QString done = (install ? tr("Installed: %1 runs this Fugue's helper.") : tr("Updated: %1 runs this Fugue's helper.")).arg(name);
                 // The ONNX CUDA add-on notes (not installed, why) go in the hint, and its state beside, as data for the row.
@@ -275,6 +290,39 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
         thread->deleteLater();
     });
     thread->start();
+}
+
+// The helper answers: the host is Done, and the ONNX CUDA add-on comes after on a worker of its own (the shared seam of a RunPod pod's start,
+// engine/addon_install.h). With nothing to install the add-on's state is what the plan found. `fugue pair` has no window to wait in and installs inline.
+void HostUpdates::installAddonAfter(const QString &name, const ManagedHost &managed, const PairOutcome &outcome) {
+    const std::shared_ptr<HostAddon> addon = m_seams.addons->get(name);
+    if (outcome.deferred.isEmpty())
+        return noteAddonDecision(*addon, outcome.onnxAddon);
+    AddonInstallJob job;
+    job.steps = outcome.deferred;
+    job.seed = outcome;
+    job.host.name = name;
+    job.shell = [managed, shell = m_seams.shell](const SshHost &, std::function<bool()> cancelled) { return shell(managed, cancelled); };
+    job.cancelled = [stopping = m_stopping] { return stopping->load(); };
+    job.where = name;
+    const QPointer<HostUpdates> self(this);
+    startAddonInstall(addon, job, [self](std::function<void()> work) {
+        // From any thread (a run's yes to the offer): the worker is made on the window's, and only while this object lives (the registry keeps the retry).
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self.data(), [self, work = std::move(work)] {
+            if (!self)
+                return;
+            HostUpdates *const that = self.data();
+            QThread *thread = QThread::create(work);
+            that->m_threads.append(thread);
+            connect(thread, &QThread::finished, that, [that, thread] {
+                that->m_threads.removeOne(thread);
+                thread->deleteLater();
+            });
+            thread->start();
+        }, Qt::QueuedConnection);
+    });
 }
 
 } // namespace fugue

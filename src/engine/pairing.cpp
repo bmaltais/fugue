@@ -1,5 +1,7 @@
 #include "engine/pairing.h"
 
+#include "engine/download_progress.h"
+
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -45,6 +47,33 @@ QString tail(const QString &text, int lines = 6) {
 }
 
 QString show(const QString &text) { return sandbox::printable(text); }
+
+// Where a step's output lines go: a download's progress line (download_progress.h) becomes one formatted text for callbacks.progress, with
+// the speed over the last few seconds, and is never shown as a line (nothing, when no one asked); any other line goes to callbacks.line.
+std::function<void(const QString &)> lineSink(const PairCallbacks &callbacks) {
+    struct Meter {
+        QElapsedTimer clock;
+        DownloadRate rate;
+        QString label;
+        Meter() { clock.start(); }
+    };
+    const auto meter = std::make_shared<Meter>();
+    return [&callbacks, meter](const QString &text) {
+        if (const std::optional<DownloadSample> sample = parseDownloadProgressLine(text)) {
+            if (sample->label != meter->label) {
+                meter->label = sample->label;
+                meter->rate.reset();
+            }
+            meter->rate.add(meter->clock.elapsed(), sample->done);
+            if (callbacks.progress)
+                callbacks.progress(formatDownloadProgress(show(sample->label), sample->done, sample->total, meter->rate.bytesPerSecond()));
+        } else if (text.startsWith(QLatin1String("fugue-progress:"))) {
+            return; // a progress line that cannot be read is never shown as a line
+        } else if (callbacks.line) {
+            callbacks.line(show(text));
+        }
+    };
+}
 
 // A folder the unit file and sh can carry as they are: no space, quote, `$`, `%`, backslash or newline.
 bool plainPath(const QString &path) {
@@ -129,6 +158,103 @@ QString curlCommand(const QString &base, int maxSeconds = 1800) {
     return QStringLiteral("curl --proto '%1' --proto-redir '%1' --max-time %2 --retry 3 -fsSL").arg(proto).arg(maxSeconds);
 }
 
+// Parallel download: a file of at least kDownloadMinParallelBytes from a server that answers a range request with 206 is fetched in
+// kDownloadParts ranged parts at once (a single stream reaches ~13 MB/s on a pod, four ranges about seven times that).
+constexpr int kDownloadParts = 4;
+constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
+
+// The shell function every download uses: it runs curl in the background and prints `fugue-progress: <total> <done> <label>` once a second
+// (stat of the growing part files and sleep: no new dependency). The total comes from the Content-Range of a one-byte range request (the probe,
+// which also proves the server answers 206 to a range); the fallback is the last Content-Length of a HEAD that follows the redirects (the
+// redirect's own is 0); 0 when the server says neither. A big file is fetched in kDownloadParts parts (`curl -r a-b` into <file>.part<i>). Each
+// part starts from the original URL, and `curl -L` follows the redirect itself, so a part that retries late gets a fresh signature (a signed URL
+// lasts a limited time); each has curl's own --retry. Then the parts are appended in order to <file>. An unknown total, a server that does not
+// answer 206, or a small file uses one stream (the same code with one part). A host with too little free space fails first (exit 7). A failing
+// part stops the others and fails the step with curl's status (curl's message is on stderr). The script's traps (progressTraps) kill every
+// background curl when the connection or the script ends, so a cancel leaves no curl behind.
+// $FUGUE_DL_MIN_PARALLEL overrides the size threshold (tests). Plain POSIX sh. Usage: fugue_dl <label> <file> <url>
+QString downloadFunction(const QString &base, int maxSeconds) {
+    const QString get = curlCommand(base, maxSeconds);
+    const QString shortCurl = curlCommand(base, 20).replace(QStringLiteral("--max-time 20"), QStringLiteral("-m 20")).replace(QStringLiteral("--retry 3"), QStringLiteral("--retry 1"));
+    const QString head = shortCurl + QStringLiteral(" -I");
+    // One byte from the start: prints the headers (-D -), and `fugue-code=<status>` last. A server that ignores the range answers 200 with the
+    // whole body, which --max-filesize 1 refuses at once (curl exit 63, not retried).
+    const QString probe = shortCurl + QStringLiteral(" -r 0-0 --max-filesize 1 -D - -o /dev/null -w '\\nfugue-code=%{http_code}\\n'");
+    return QStringLiteral("fugue_dl_done() {\n"
+                          "  fd=0; fk=0\n"
+                          "  while [ \"$fk\" -lt \"$2\" ]; do\n"
+                          "    fs=$(stat -c %s \"$1.part$fk\" 2>/dev/null || { wc -c < \"$1.part$fk\"; } 2>/dev/null || echo 0)\n"
+                          "    fd=$((fd + ${fs:-0})); fk=$((fk + 1))\n"
+                          "  done\n"
+                          "  echo \"$fd\"\n"
+                          "}\n"
+                          "fugue_dl_abort() {\n"
+                          "  kill $c 2>/dev/null || true\n"
+                          "  wait $c 2>/dev/null || true\n"
+                          "  c=\n"
+                          "  rm -f \"$1\".part*\n"
+                          "}\n"
+                          "fugue_dl() {\n"
+                          "  pr=$(%3 \"$3\" 2>/dev/null | tr -d '\\r') || pr=\n"
+                          "  code=$(echo \"$pr\" | sed -n 's/^fugue-code=//p' | tail -n 1)\n"
+                          "  total=$(echo \"$pr\" | awk 'tolower($1)==\"content-range:\" {v=$3} END {sub(/.*\\//, \"\", v); if (v ~ /^[0-9]+$/) printf \"%.0f\", v}')\n"
+                          "  [ -n \"$total\" ] || total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {if (v != \"\") printf \"%.0f\", v}')\n"
+                          "  free=$(df -Pk \"$(dirname \"$2\")\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
+                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null && [ \"${free:-0}\" -gt 0 ] && [ \"${free:-0}\" -lt $(((total + total / 8) / 1024)) ]; then echo \"not enough free space for $1: needs about $((total / 1048576 + 1)) MB, $((free / 1024)) MB free\" >&2; return 7; fi\n"
+                          "  np=1\n"
+                          "  if [ \"${total:-0}\" -ge \"${FUGUE_DL_MIN_PARALLEL:-%5}\" ] 2>/dev/null && [ \"$code\" = 206 ]; then np=%4; fi\n"
+                          "  rm -f \"$2\" \"$2\".part*\n"
+                          "  run=; i=0\n"
+                          "  if [ \"$np\" -le 1 ]; then\n"
+                          "    %2 -o \"$2.part0\" \"$3\" &\n"
+                          "    run=$!; c=$run\n"
+                          "  else\n"
+                          "    size=$(((total + np - 1) / np)); a=0\n"
+                          "    while [ \"$a\" -lt \"$total\" ]; do\n"
+                          "      b=$((a + size - 1)); [ \"$b\" -lt \"$total\" ] || b=$((total - 1))\n"
+                          "      %2 -r \"$a-$b\" --max-filesize $((b - a + 1)) -o \"$2.part$i\" \"$3\" &\n"
+                          "      run=\"$run $!\"; c=$run\n"
+                          "      a=$((b + 1)); i=$((i + 1))\n"
+                          "    done\n"
+                          "    np=$i\n"
+                          "  fi\n"
+                          "  while [ -n \"$run\" ]; do\n"
+                          "    left=\n"
+                          "    for p in $run; do\n"
+                          "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"download of $1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
+                          "    done\n"
+                          "    run=$left; c=$run\n"
+                          "    echo \"fugue-progress: ${total:-0} $(fugue_dl_done \"$2\" \"$np\") $1\"\n"
+                          "    [ -z \"$run\" ] || sleep 1\n"
+                          "  done\n"
+                          "  if [ \"$np\" -le 1 ]; then\n"
+                          "    mv \"$2.part0\" \"$2\"\n"
+                          "  else\n"
+                          "    i=0; a=0\n"
+                          "    : > \"$2\"\n"
+                          "    while [ \"$i\" -lt \"$np\" ]; do\n"
+                          "      b=$((a + size - 1)); [ \"$b\" -lt \"$total\" ] || b=$((total - 1))\n"
+                          "      got=$(stat -c %s \"$2.part$i\" 2>/dev/null || { wc -c < \"$2.part$i\"; } 2>/dev/null || echo 0)\n"
+                          "      if [ \"$((got + 0))\" -ne \"$((b - a + 1))\" ]; then rm -f \"$2\" \"$2\".part*; echo \"download of $1: part $i has $got bytes, expected $((b - a + 1))\" >&2; return 22; fi\n"
+                          "      cat \"$2.part$i\" >> \"$2\" || { rm -f \"$2\" \"$2\".part*; echo \"joining part $i of $1 failed\" >&2; return 23; }\n"
+                          "      rm -f \"$2.part$i\"\n"
+                          "      a=$((b + 1)); i=$((i + 1))\n"
+                          "    done\n"
+                          "  fi\n"
+                          "  echo \"fugue-progress: ${total:-0} $(stat -c %s \"$2\" 2>/dev/null || echo 0) $1\"\n"
+                          "}\n")
+        .arg(head, get, probe, QString::number(kDownloadParts), QString::number(kDownloadMinParallelBytes));
+}
+
+// The traps of a script that downloads with fugue_dl: whatever ends it (also a closed ssh: a hangup or a broken pipe) ends every curl too
+// (`c` is the list of the running curl pids), then `cleanup` runs (it removes the folder the part files are in).
+QString progressTraps(const QString &cleanup) {
+    return QStringLiteral("c=\n"
+                          "trap '{ [ -z \"$c\" ] || kill $c 2>/dev/null || true; }; %1' EXIT\n"
+                          "trap 'exit 1' HUP INT TERM PIPE\n")
+        .arg(cleanup);
+}
+
 // Downloads the asset, checks its sha256 against the literal from the release's signed SHA256SUMS (verified here before the plan) and
 // unpacks it into the stage folder. Nothing live is touched.
 QString releaseStageScript(const PairOptions &options, const QString &asset, const QString &sha256, const Paths &paths, const QString &backend) {
@@ -136,9 +262,10 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     QString script;
     script += QStringLiteral("set -e\n"
                              "d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-pair.XXXXXX\")\n"
-                             "trap 'rm -rf \"$d\"' EXIT\n"
                              "cd \"$d\"\n");
-    script += QStringLiteral("%1 -o %2 %3\n").arg(curlCommand(options.releaseBase), quotedAsset, shellQuote(options.releaseBase + QStringLiteral("/") + asset));
+    script += progressTraps(QStringLiteral("rm -rf \"$d\""));
+    script += downloadFunction(options.releaseBase, 1800);
+    script += QStringLiteral("fugue_dl 'Download Fugue helper' %1 %2\n").arg(quotedAsset, shellQuote(options.releaseBase + QStringLiteral("/") + asset));
     script += QStringLiteral("got=$(sha256sum %1 | cut -d' ' -f1)\n").arg(quotedAsset);
     script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(sha256), asset, sha256);
     script += QStringLiteral("rm -rf %1 && mkdir -p %1\n").arg(shellQuote(paths.stage));
@@ -147,7 +274,7 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     return script;
 }
 
-// Downloads the ONNX CUDA add-on (about 1.5 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
+// Downloads the ONNX CUDA add-on (about 1.1 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
 // replaces <lib>/onnx-cuda. All the work is in `onnx-cuda.tmp.XXXXXX` made by mktemp in the helper's own folder (the same disk as the target,
 // not a small /tmp; a name of its own, so an ssh left over from a cancelled run cannot clash with the next one). The swap is two renames:
 // the old onnx-cuda goes into the temp folder, the new one takes its place, and if the second fails the first is undone. Between the two
@@ -163,10 +290,11 @@ QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &dec
                              "free=$(df -Pk . | awk 'NR==2 {print $4}')\n"
                              "if [ \"${free:-0}\" -lt %2 ]; then echo \"not enough free space: needs about %3 GB, %4 has $((${free:-0} / 1048576)) GB\" >&2; exit 7; fi\n"
                              "t=$(mktemp -d onnx-cuda.tmp.XXXXXX)\n"
-                             "trap 'rm -rf \"$t\"' EXIT\n"
-                             "echo 'downloading the ONNX CUDA add-on (about 1.5 GB), once per host and add-on build'\n")
+                             "echo 'downloading the ONNX CUDA add-on (about 1.1 GB), once per host and add-on build'\n")
                   .arg(shellQuote(paths.lib), QString::number(decision.needKb), QString::number((decision.needKb + 1048575) / 1048576), shellQuote(paths.lib));
-    script += QStringLiteral("%1 -o \"$t/dl\" %2\n").arg(curlCommand(options.releaseBase, options.addonMaxSeconds), shellQuote(options.releaseBase + QStringLiteral("/") + decision.asset));
+    script += progressTraps(QStringLiteral("rm -rf \"$t\""));
+    script += downloadFunction(options.releaseBase, options.addonMaxSeconds);
+    script += QStringLiteral("fugue_dl 'Download ONNX CUDA add-on' \"$t/dl\" %1\n").arg(shellQuote(options.releaseBase + QStringLiteral("/") + decision.asset));
     script += QStringLiteral("got=$(sha256sum \"$t/dl\" | cut -d' ' -f1)\n");
     script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(decision.sha256), decision.asset, decision.sha256);
     script += QStringLiteral("mkdir \"$t/new\"\n"
@@ -1091,7 +1219,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << warning(plan.onnxAddon.note);
         if (plan.onnxAddon.install) {
             const bool replacing = plan.onnxAddon.state == OnnxAddonState::Outdated;
-            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.5 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
+            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.1 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
                                         .arg(replacing ? QStringLiteral("Update") : QStringLiteral("Download"), releaseLabel(options)),
                                     onnxAddonScript(options, plan.onnxAddon, paths));
             addon.showOutput = true;
@@ -1268,8 +1396,8 @@ PairOutcome rollbackPairing(const PairPlan &plan, RemoteShell &shell, const Pair
     if (callbacks.stepStarted)
         callbacks.stepStarted(-1, plan.rollback);
     std::function<void(const QString &)> shown;
-    if (callbacks.line)
-        shown = [&callbacks](const QString &text) { callbacks.line(show(text)); };
+    if (callbacks.line || callbacks.progress)
+        shown = lineSink(callbacks);
     shell.setCancellable(false);
     const RemoteResult result = shell.run(plan.rollback.command, {}, shown);
     shell.setCancellable(true);
@@ -1286,10 +1414,7 @@ void runOptionalSteps(const QList<PairStep> &steps, RemoteShell &shell, PairOutc
     for (const PairStep &step : steps) {
         if (callbacks.stepStarted)
             callbacks.stepStarted(outcome.stepsDone, step);
-        const RemoteResult result = shell.run(step.command, {}, [&](const QString &text) {
-            if (callbacks.line)
-                callbacks.line(show(text));
-        });
+        const RemoteResult result = shell.run(step.command, {}, lineSink(callbacks));
         const bool ok = result.exitCode == 0;
         if (callbacks.stepDone)
             callbacks.stepDone(outcome.stepsDone, step, ok);
@@ -1353,8 +1478,8 @@ PairOutcome runPairing(const PairPlan &plan, RemoteShell &shell, const QString &
             }
             // The key's own step must not hand what it reads to anything that shows lines.
             std::function<void(const QString &)> shown;
-            if (step.kind != PairStep::Kind::ReadKey && callbacks.line)
-                shown = [&callbacks](const QString &text) { callbacks.line(show(text)); };
+            if (step.kind != PairStep::Kind::ReadKey && (callbacks.line || callbacks.progress))
+                shown = lineSink(callbacks);
             const RemoteResult result = shell.run(step.command, stdinBytes, shown);
             if (result.exitCode != 0) {
                 outcome.errors << stepFailed(step, result);

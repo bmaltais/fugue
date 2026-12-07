@@ -28,6 +28,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "engine/addon_install.h"
 #include "engine/budget_check.h"
 #include "engine/canonical.h"
 #include "engine/cost_estimate.h"
@@ -219,6 +220,13 @@ struct NodeRun {
     int instance = -1;
     QString job;
     bool jobOver = false;
+    // Waiting for the host's ONNX CUDA add-on before the job goes (#997).
+    struct Addon {
+        qint64 since = 0;        // ms of now() when the wait began, 0 before
+        QString shown;           // the progress text the node last showed
+        bool asked = false;      // the person was asked to install it, and has not answered
+        bool declined = false;   // they said no
+    } addon;
     double progressFrom = 0; // the part of the bar the job in flight covers (JobRequest)
     double progressSpan = 1;
 
@@ -1940,6 +1948,14 @@ private:
             EarlyJob &early = n.link->jobs[indices.at(i)];
             if (!made.at(i) || made.at(i)->capability.isEmpty())
                 return dropLink(n);
+            if (const std::shared_ptr<HostAddon> addon = addonFor(n.instance, made.at(i)->capability); addon && addon->gate() != HostAddon::Gate::Ready) {
+                // Only a job that addonAllows would hold back is sent per stage (after the wait for the host's add-on, in submit): not one on the
+                // processor, and not a device `auto` job on an unusable add-on (the helper falls back to the processor).
+                const QString device = made.at(i)->params.value(QStringLiteral("device")).toString();
+                const bool gated = device != QLatin1String("cpu") && !(addon->gate() == HostAddon::Gate::Unusable && device != QLatin1String("cuda"));
+                if (gated)
+                    return dropLink(n);
+            }
             JobRequest request = made.at(i).value();
             request.outputDir = early.item >= 0 ? itemDir(n, early.item) : n.workDir;
             if (!QDir().mkpath(request.outputDir)) // its result is written here as soon as the job ends
@@ -3494,6 +3510,96 @@ private:
             onEvent(event);
     }
 
+    // --- the host's ONNX CUDA add-on (#997) ---
+
+    // The add-on of the host this node's job goes to, when the job's op runs on it and the host has one to wait for (an ssh host or a pod); else null.
+    std::shared_ptr<HostAddon> addonFor(int instance, const QString &capability) const {
+        if (!m_env.addons || instance < 0 || !capabilityNeedsOnnxAddon(capability))
+            return nullptr;
+        return m_env.addons->find(m_providers.at(instance).instance.name);
+    }
+
+    // Whether `made`'s job may go to its host now. False: the node waits (a timer asks again), or has ended in an error. Only a job of an op that
+    // runs on the add-on ever waits; a node's wait shows the install's progress, and a run's cancel ends it.
+    bool addonAllows(NodeRun &n, const QString &path, const Result<JobRequest> &made) {
+        if (!made)
+            return true; // submit reports it
+        const QString device = made.value().params.value(QStringLiteral("device")).toString();
+        if (device == QLatin1String("cpu")) // the processor needs no add-on
+            return true;
+        const std::shared_ptr<HostAddon> addon = addonFor(n.instance, made.value().capability);
+        if (!addon)
+            return true;
+        const QString host = m_providers.at(n.instance).instance.name;
+        const std::optional<HostAddon::Gate> gate = addon->gate();
+        const auto again = [this, path, made] {
+            QTimer::singleShot(200, this, [this, path, made] {
+                if (m_finished || m_nodes[path].phase != Phase::Running)
+                    return;
+                submit(path, made);
+            });
+        };
+        if (gate == HostAddon::Gate::Ready)
+            return true;
+        if (gate == HostAddon::Gate::Unusable) {
+            if (device != QLatin1String("cuda"))
+                return true; // device auto: the helper falls back to the processor and says why in its log, as before the add-on
+            failed(n, nodeError(QStringLiteral("onnx_addon_unusable"), QStringLiteral("%1 cannot run this step: %2").arg(host, addon->statusText().isEmpty() ? addon->reason() : addon->statusText()),
+                                QStringLiteral("This step needs the ONNX CUDA add-on on an NVIDIA card with a recent driver.")));
+            return false;
+        }
+        if (n.addon.since == 0)
+            n.addon.since = now().toMSecsSinceEpoch();
+        if (!gate) { // installing
+            const QString text = addon->statusText();
+            if (text != n.addon.shown) {
+                n.addon.shown = text;
+                progress(path, 0.0, QStringLiteral("Waiting for the add-on"), text, n.mapped ? n.cursor : -1);
+            }
+            if (now().toMSecsSinceEpoch() - n.addon.since > qint64(PairOptions().addonMaxSeconds + 120) * 1000) {
+                failed(n, nodeError(QStringLiteral("onnx_addon_timeout"), QStringLiteral("The ONNX CUDA add-on on %1 is still installing after too long. This step needs it.").arg(host)));
+                return false;
+            }
+            again();
+            return false;
+        }
+        // Offer: it did not install, and a yes could.
+        const QString why = addon->reason().isEmpty() ? QString() : QStringLiteral(" (%1)").arg(addon->reason());
+        if (n.addon.declined || m_addonDeclined.contains(host)) {
+            failed(n, nodeError(QStringLiteral("onnx_addon_missing"), QStringLiteral("%1 has no ONNX CUDA add-on%2, and this step needs it.").arg(host, why),
+                                QStringLiteral("Install it from Settings > Providers, or run this step on a host that has it.")));
+            return false;
+        }
+        if (n.addon.asked) { // the answer has not come: the person has the question
+            again();
+            return false;
+        }
+        if (!m_env.offerAddon) {
+            failed(n, nodeError(QStringLiteral("onnx_addon_missing"), QStringLiteral("%1 has no ONNX CUDA add-on%2, and this step needs it.").arg(host, why),
+                                QStringLiteral("Run `fugue pair --ssh %1 --upgrade` to install it.").arg(host)));
+            return false;
+        }
+        n.addon.asked = true;
+        const QPointer<Scheduler> self(this);
+        m_env.offerAddon(host, onnxAddonOfferText({host}), [self, path, addon, host](bool yes) {
+            if (!self)
+                return;
+            QMetaObject::invokeMethod(self, [self, path, addon, host, yes] {
+                NodeRun &node = self->m_nodes[path];
+                node.addon.asked = false;
+                if (!yes) {
+                    node.addon.declined = true;
+                    self->m_addonDeclined.insert(host); // the run's next node on this host does not ask again
+                }
+                else if (!addon->retry() && addon->gate() == HostAddon::Gate::Offer)
+                    node.addon.declined = true; // nothing to install it with (the pod went away): the node fails as for a no
+                node.addon.since = self->now().toMSecsSinceEpoch();
+            }, Qt::QueuedConnection);
+        });
+        again();
+        return false;
+    }
+
     // --- provider jobs ---
 
     void submit(const QString &path, const Result<JobRequest> &made) {
@@ -3502,6 +3608,8 @@ private:
             return failed(n, made.error());
         if (m_cancel->load())
             return failed(n, nodeError(QStringLiteral("cancelled"), QStringLiteral("The run was cancelled.")));
+        if (!addonAllows(n, path, made))
+            return;
         JobRequest request = made.value();
         request.outputDir = n.mapped ? itemDir(n, n.cursor) : n.workDir;
         request.keepOutputs = keepsOutputs(n);
@@ -4108,6 +4216,7 @@ private:
     QThreadPool m_pool;
     QStringList m_order;
     QMap<QString, NodeRun> m_nodes;
+    QSet<QString> m_addonDeclined; // hosts whose ONNX CUDA add-on the person declined in this run: the next node on one fails without asking
     QList<Candidate> m_candidates;
     std::optional<Holder> m_holder; // the workflow file, when a node of the run is frozen (10.4)
     int m_describing = 0;

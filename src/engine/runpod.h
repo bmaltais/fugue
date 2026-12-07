@@ -34,6 +34,7 @@
 #include <memory>
 
 #include "engine/clock.h"
+#include "engine/host_addon.h"
 #include "engine/pairing.h"
 #include "engine/provider.h"
 #include "engine/providers.h"
@@ -246,6 +247,7 @@ public:
         std::function<std::unique_ptr<RemoteShell>(const SshHost &, std::function<bool()>)> shell; // ssh to the pod
         std::function<PairOutcome(const QString &podId, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks)> install; // runPodInstall
         std::function<Result<Description>(const SshHost &)> describe; // the helper on the pod answers, through a session
+        std::shared_ptr<HostAddons> addons;                           // the process's add-ons by host (the window's); empty: this object's own
     };
 
     // `http` is kept by the caller (or null: the Qt one).
@@ -308,9 +310,13 @@ public:
     // The settings changed (providers.json was saved): the next start uses them. A pod that is up keeps what it started with.
     void setInstance(const ProviderInstance &instance);
     bool busy() const { return m_busy; }
+    // Where the ONNX CUDA add-on stands on this instance's pod: it installs in the background after the pod is Ready (host_addon.h).
+    std::shared_ptr<HostAddon> addon() const { return m_options.addons ? m_options.addons->get(m_instance.name) : m_addon; }
 
 signals:
     void progress(const QString &line);
+    // A download's progress line (download_progress.h): each one replaces the last, until the next progress() line.
+    void progressInPlace(const QString &line);
     void changed(); // the state file changed
 
 private:
@@ -337,6 +343,9 @@ private:
     void provision(const QString &podId, std::shared_ptr<Attempt> attempt, const QString &user, const QString &host, int port, Done done, std::shared_ptr<QElapsedTimer> clock);
     void preflight(std::shared_ptr<Attempt> attempt, std::function<void(const Result<QJsonObject> &)> next);
     void startWorker(std::function<void()> work);
+    void installAddonInBackground(const QString &podId, const QList<PairStep> &deferred, const PairOutcome &seed, const SshHost &host,
+                                  const std::function<void(const QString &)> &say, const std::function<void(const QString &)> &sayInPlace,
+                                  const std::shared_ptr<std::atomic<bool>> &cancel, const std::shared_ptr<std::atomic<bool>> &stop);
     void pruneKeyFolders();
     void beat();
     void endStartingPod();
@@ -353,6 +362,7 @@ private:
     std::shared_ptr<std::atomic<bool>> m_cancel = std::make_shared<std::atomic<bool>>(false); // set by the destructor: workers stop
     std::shared_ptr<std::atomic<bool>> m_provisionStop = std::make_shared<std::atomic<bool>>(false); // set when the pod ends: the install on it stops
     QList<QThread *> m_workers;
+    std::shared_ptr<HostAddon> m_addon = std::make_shared<HostAddon>();
     QSet<QString> m_helperChecked; // pod ids whose helper was looked at in this process
     bool m_updating = false;
     std::shared_ptr<std::atomic<bool>> m_runsBusyNow = std::make_shared<std::atomic<bool>>(true); // the last answer of updateHelper's `busy`

@@ -97,6 +97,52 @@ class TestOnnxAddonInstall : public QObject {
 
     QString providers() const { return m_dir.path() + QStringLiteral("/providers.json"); }
 
+    // A fake curl for the parallel download: a HEAD answers the size of the file:// target, the one-byte range probe answers 206 (200 in mode
+    // "noranges"), every other call logs itself and goes to the real curl, except by mode: "stagger" holds back parts 2 and 3 for 2.5 s,
+    // "hang" never finishes (it logs its pid), "failpart" fails part 2 after a moment while the others hang.
+    void installFakeCurl(const QString &mode) {
+        const QString real = QStandardPaths::findExecutable(QStringLiteral("curl"));
+        QVERIFY(!real.isEmpty());
+        writeText(m_home + QStringLiteral("/dlmode"), mode);
+        QFile::remove(m_home + QStringLiteral("/curl.log"));
+        QFile::remove(m_home + QStringLiteral("/curlpids"));
+        writeExecutable(m_bin + QStringLiteral("/curl"),
+                        ("#!/bin/sh\nmode=$(cat \"$HOME/dlmode\")\necho \"$*\" >> \"$HOME/curl.log\"\nfor last; do :; done\n"
+                         "case \"$*\" in\n"
+                         "*' -I'*) f=${last#file://}; echo \"Content-Length: $(wc -c < \"$f\")\"; exit 0 ;;\n"
+                         "*'-w '*) f=${last#file://}; if [ \"$mode\" = noranges ]; then echo \"fugue-code=200\"; else echo \"Content-Range: bytes 0-0/$(wc -c < \"$f\")\"; echo; echo \"fugue-code=206\"; fi; exit 0 ;;\n"
+                         "esac\n"
+                         "case \"$mode:$*\" in\n"
+                         "hang:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
+                         "failpart:*' -r '*part2*) sleep 0.3; echo 'curl: (22) fake boom' >&2; exit 22 ;;\n"
+                         "failpart:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
+                         "stagger:*' -r '*part2*|stagger:*' -r '*part3*) sleep 2.5 ;;\n"
+                         "esac\nexec " + real + " \"$@\"\n").toUtf8());
+    }
+    QString addonCommand(const PairPlan &plan) const {
+        for (const PairStep &step : plan.steps)
+            if (step.optional)
+                return step.command;
+        return {};
+    }
+    QStringList curlLog() const { return QString::fromUtf8(readAll(m_home + QStringLiteral("/curl.log"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts); }
+    static bool alive(qint64 pid) { return QFileInfo::exists(QStringLiteral("/proc/%1").arg(pid)); }
+    QList<qint64> curlPids() const {
+        QList<qint64> pids;
+        for (const QString &each : QString::fromUtf8(readAll(m_home + QStringLiteral("/curlpids"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+            pids << each.toLongLong();
+        return pids;
+    }
+    bool noTempLeft() const { return QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty(); }
+    bool allGone(const QList<qint64> &pids) const {
+        for (int tries = 0; tries < 50; ++tries) {
+            if (std::none_of(pids.cbegin(), pids.cend(), alive))
+                return true;
+            QTest::qWait(100);
+        }
+        return false;
+    }
+
 private slots:
     void initTestCase() {
         QVERIFY(m_dir.isValid());
@@ -137,7 +183,7 @@ private slots:
         }
         QVERIFY(helperAt >= 0 && switchAt > helperAt);
         QCOMPARE(addonAt, int(plan.steps.size()) - 1); // the last step: after the helper is live and checked
-        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.5 GB")));
+        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.1 GB")));
         const PairOutcome outcome = runPairing(plan, shell, providers());
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QVERIFY(outcome.notes.isEmpty());
@@ -263,6 +309,174 @@ private slots:
         QVERIFY(outcome.notes.isEmpty());
         QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Installed);
         QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"late\"")));
+    }
+
+    void theDownloadSaysWhereItIsOnceASecondAndTheCheckStays() {
+        // A curl that takes its time (the real one finishes a local file at once), so the script's loop has seconds to print.
+        const QString real = QStandardPaths::findExecutable(QStringLiteral("curl"));
+        QVERIFY(!real.isEmpty());
+        writeExecutable(m_bin + QStringLiteral("/curl"), ("#!/bin/sh\ncase \"$*\" in *' -I '*|*' -I') ;; *) sleep 2.5 ;; esac\nexec " + real + " \"$@\"\n").toUtf8());
+        const QString sha = makeAddon(QStringLiteral("slow"));
+        ScratchShell shell(m_home, m_bin);
+        PairCallbacks callbacks;
+        QStringList texts, lines;
+        callbacks.progress = [&](const QString &text) { texts << text; };
+        callbacks.line = [&](const QString &line) { lines << line; };
+        PairOutcome outcome = runPairing(planFor(shell, options(sha)), shell, providers(), callbacks);
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QVERIFY(outcome.notes.isEmpty());
+        QVERIFY(!texts.isEmpty());
+        QVERIFY2(std::any_of(texts.cbegin(), texts.cend(), [](const QString &t) { return t.startsWith(QStringLiteral("Download ONNX CUDA add-on  ")) && t.contains(QStringLiteral(" / ")); }),
+                 qPrintable(texts.join(QLatin1Char('|'))));
+        QVERIFY(std::none_of(lines.cbegin(), lines.cend(), [](const QString &l) { return l.contains(QStringLiteral("fugue-progress")); })); // a progress line is never shown as a line
+        QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), sha); // the signed sha256 was still checked and stamped
+    }
+
+    void aCallerThatTakesOnlyProgressStillSeesTheHelperDownload() {
+        // RunPod sets `progress` and no `line`: the helper's release stage must still report.
+        const QString real = QStandardPaths::findExecutable(QStringLiteral("curl"));
+        QVERIFY(!real.isEmpty());
+        writeExecutable(m_bin + QStringLiteral("/curl"), ("#!/bin/sh\ncase \"$*\" in *-I*) ;; *) sleep 1.5 ;; esac\nexec " + real + " \"$@\"\n").toUtf8());
+        ScratchShell shell(m_home, m_bin);
+        PairCallbacks callbacks;
+        QStringList texts;
+        callbacks.progress = [&](const QString &text) { texts << text; };
+        const PairOutcome outcome = runPairing(planFor(shell, options(makeAddon(QStringLiteral("quiet")))), shell, providers(), callbacks);
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QVERIFY2(std::any_of(texts.cbegin(), texts.cend(), [](const QString &t) { return t.startsWith(QStringLiteral("Download Fugue helper  ")); }), qPrintable(texts.join(QLatin1Char('|'))));
+    }
+
+    void aBigFileComesInFourRangedPartsEachFromTheOriginalUrlAndTheSignedSumStillPasses() {
+        qputenv("FUGUE_DL_MIN_PARALLEL", "1");
+        installFakeCurl(QStringLiteral("ok"));
+        const QString sha = makeAddon(QStringLiteral("ranged"));
+        ScratchShell shell(m_home, m_bin);
+        const PairOutcome outcome = runPairing(planFor(shell, options(sha)), shell, providers());
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        qunsetenv("FUGUE_DL_MIN_PARALLEL");
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QVERIFY(outcome.notes.isEmpty());
+        QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), sha);
+        QStringList ranged;
+        for (const QString &line : curlLog())
+            if (line.contains(QStringLiteral(" -r ")) && line.contains(QStringLiteral("dl.part")))
+                ranged << line;
+        QCOMPARE(ranged.size(), 4);
+        for (const QString &line : ranged) { // each part follows the redirect itself (a late retry gets a fresh signature)
+            QVERIFY2(line.contains(QStringLiteral("fsSL")), qPrintable(line));
+            QVERIFY2(line.endsWith(addonAsset()), qPrintable(line));
+            QVERIFY2(line.contains(QStringLiteral("--max-filesize")), qPrintable(line));
+        }
+        QVERIFY(noTempLeft());
+    }
+
+    void aServerWithoutRangesGetsOneStream() {
+        qputenv("FUGUE_DL_MIN_PARALLEL", "1");
+        installFakeCurl(QStringLiteral("noranges"));
+        const QString sha = makeAddon(QStringLiteral("plain"));
+        ScratchShell shell(m_home, m_bin);
+        const PairOutcome outcome = runPairing(planFor(shell, options(sha)), shell, providers());
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        qunsetenv("FUGUE_DL_MIN_PARALLEL");
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QCOMPARE(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/.tarball-sha256"))).trimmed(), sha);
+        const QStringList log = curlLog();
+        QVERIFY(std::none_of(log.cbegin(), log.cend(), [](const QString &l) { return l.contains(QStringLiteral(" -r ")) && l.contains(QStringLiteral("dl.part")); }));
+        QVERIFY(std::any_of(log.cbegin(), log.cend(), [](const QString &l) { return l.contains(QStringLiteral("-o ")) && l.contains(QStringLiteral("dl.part0")); }));
+    }
+
+    void aSmallFileIsNotSplit() {
+        installFakeCurl(QStringLiteral("ok")); // the default threshold is 32 MB: the fake add-on is a few hundred bytes
+        const QString sha = makeAddon(QStringLiteral("small"));
+        ScratchShell shell(m_home, m_bin);
+        const PairOutcome outcome = runPairing(planFor(shell, options(sha)), shell, providers());
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        const QStringList log = curlLog();
+        QVERIFY(std::none_of(log.cbegin(), log.cend(), [](const QString &l) { return l.contains(QStringLiteral(" -r ")) && l.contains(QStringLiteral("dl.part")); }));
+    }
+
+    void theProgressLinesSumTheParts() {
+        qputenv("FUGUE_DL_MIN_PARALLEL", "1");
+        installFakeCurl(QStringLiteral("stagger"));
+        const QString sha = makeAddon(QStringLiteral("staggered"));
+        ScratchShell shell(m_home, m_bin);
+        const QString command = addonCommand(planFor(shell, options(sha)));
+        QVERIFY(!command.isEmpty());
+        QStringList raw;
+        const RemoteResult result = shell.run(command, {}, [&](const QString &line) { if (line.startsWith(QStringLiteral("fugue-progress:"))) raw << line; });
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        qunsetenv("FUGUE_DL_MIN_PARALLEL");
+        QCOMPARE(result.exitCode, 0);
+        const qint64 size = QFileInfo(m_release + QLatin1Char('/') + addonAsset()).size();
+        QVERIFY(!raw.isEmpty());
+        QVERIFY2(raw.last().startsWith(QStringLiteral("fugue-progress: %1 %1 ").arg(size)), qPrintable(raw.last()));
+        const qint64 part = (size + 3) / 4;
+        QVERIFY2(std::any_of(raw.cbegin(), raw.cend(), [&](const QString &l) { return l.startsWith(QStringLiteral("fugue-progress: %1 %2 ").arg(size).arg(2 * part)); }), qPrintable(raw.join(QLatin1Char('|')))); // parts 0 and 1 done, 2 and 3 held back
+    }
+
+    void aFailingPartFailsTheStepStopsTheOthersAndLeavesNothing() {
+        qputenv("FUGUE_DL_MIN_PARALLEL", "1");
+        installFakeCurl(QStringLiteral("failpart"));
+        const QString sha = makeAddon(QStringLiteral("broken"));
+        ScratchShell shell(m_home, m_bin);
+        const PairPlan plan = planFor(shell, options(sha));
+        const QString command = addonCommand(plan);
+        QVERIFY(!command.isEmpty());
+        const RemoteResult result = shell.run(command, {}, {});
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        qunsetenv("FUGUE_DL_MIN_PARALLEL");
+        QCOMPARE(result.exitCode, 22);
+        QVERIFY2(result.err.contains(QStringLiteral("fake boom")), qPrintable(result.err));
+        QVERIFY2(result.err.contains(QStringLiteral("curl status 22")), qPrintable(result.err));
+        QCOMPARE(curlPids().size(), 3);
+        QVERIFY(allGone(curlPids()));
+        QVERIFY(noTempLeft());
+    }
+
+    void aCancelKillsEveryPartCurlAndRemovesTheParts() {
+        qputenv("FUGUE_DL_MIN_PARALLEL", "1");
+        installFakeCurl(QStringLiteral("hang"));
+        const QString sha = makeAddon(QStringLiteral("cancelled"));
+        ScratchShell shell(m_home, m_bin);
+        const QString command = addonCommand(planFor(shell, options(sha)));
+        QVERIFY(!command.isEmpty());
+        QProcess process;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("HOME"), m_home);
+        env.insert(QStringLiteral("PATH"), m_bin + QLatin1Char(':') + env.value(QStringLiteral("PATH")));
+        env.insert(QStringLiteral("TMPDIR"), m_home);
+        process.setProcessEnvironment(env);
+        process.setWorkingDirectory(m_home);
+        process.start(QStringLiteral("sh"), {QStringLiteral("-c"), command});
+        QVERIFY(process.waitForStarted());
+        for (int tries = 0; tries < 100 && curlPids().size() < 4; ++tries)
+            QTest::qWait(100);
+        const QList<qint64> pids = curlPids();
+        QCOMPARE(pids.size(), 4);
+        process.terminate(); // what a closed ssh does to the script
+        QVERIFY(process.waitForFinished(10000));
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        qunsetenv("FUGUE_DL_MIN_PARALLEL");
+        QVERIFY(allGone(pids));
+        QVERIFY(noTempLeft());
+    }
+
+    void theDownloadScriptIsPlainPosixShell() {
+        ScratchShell shell(m_home, m_bin);
+        const QString command = addonCommand(planFor(shell, options(makeAddon(QStringLiteral("syntax")))));
+        QVERIFY(!command.isEmpty());
+        QCOMPARE(QProcess::execute(QStringLiteral("sh"), {QStringLiteral("-n"), QStringLiteral("-c"), command}), 0);
+        for (const QString &name : {QStringLiteral("dash"), QStringLiteral("busybox")}) {
+            const QString exe = QStandardPaths::findExecutable(name);
+            if (exe.isEmpty())
+                continue;
+            const QStringList args = name == QLatin1String("dash") ? QStringList{QStringLiteral("-n"), QStringLiteral("-c"), command} : QStringList{QStringLiteral("sh"), QStringLiteral("-n"), QStringLiteral("-c"), command};
+            QCOMPARE(QProcess::execute(exe, args), 0);
+        }
+        QVERIFY(!command.contains(QStringLiteral("<(")) && !command.contains(QStringLiteral("[[")));
     }
 
     void uninstallTakesTheAddonToo() {

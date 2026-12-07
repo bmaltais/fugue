@@ -64,6 +64,16 @@ private slots:
         QVERIFY(ledger.first(Kind::Remote) != nullptr);
     }
 
+    void theAddonOfferCanBeAskedAgainAtOnceAfterAnAnswer() { // a yes whose install failed offers itself again
+        QuestionLedger ledger;
+        ledger.offer(Kind::Addon, "a", QJsonObject{{"text", "Install?"}}, 1);
+        QCOMPARE(ledger.takeFirst(Kind::Addon).run, QString("a"));
+        ledger.offer(Kind::Addon, "a", QJsonObject{{"text", "Install?"}}, 1); // same revision: not a late copy
+        QVERIFY(ledger.first(Kind::Addon));
+        ledger.finished("a");
+        QVERIFY(!ledger.first(Kind::Addon)); // the run's end takes it away
+    }
+
     void downloadStaysListedAfterYesAndAsksAgainAtTheSameRevision() {
         QuestionLedger ledger;
         QSignalSpy spy(&ledger, &QuestionLedger::changed);
@@ -81,6 +91,19 @@ private slots:
         ledger.offer(Kind::Download, "a", QJsonObject{{"downloadable", true}}, 1);
         QVERIFY(ledger.first(Kind::Download) != nullptr);
         QVERIFY(!ledger.first(Kind::Download)->inProgress);
+    }
+
+    void downloadKeepsTheSpeedTextTheRunPodLogUses() {
+        QuestionLedger ledger;
+        ledger.offer(Kind::Download, "a", QJsonObject{{"downloadable", true}}, 1);
+        ledger.noteDownloading("a", QJsonObject{{"stage", "fetching"}, {"received", 0}, {"total", 100000000}});
+        QCOMPARE(ledger.first(Kind::Download)->speedText, QString("0 / 100 MB")); // no speed from one sample
+        QTest::qWait(60);
+        ledger.noteDownloading("a", QJsonObject{{"stage", "fetching"}, {"received", 50000000}, {"total", 100000000}});
+        QVERIFY2(ledger.first(Kind::Download)->speedText.startsWith("50 / 100 MB  "), qPrintable(ledger.first(Kind::Download)->speedText));
+        QVERIFY(ledger.first(Kind::Download)->speedText.contains("MB/s"));
+        ledger.noteDownloading("a", QJsonObject{{"stage", "hashing"}, {"received", 0}, {"total", 100000000}});
+        QVERIFY(ledger.first(Kind::Download)->speedText.isEmpty()); // checking a file moves no bytes
     }
 
     void downloadEndsOnDoneAndAnswerNoLeavesNoMemory() {

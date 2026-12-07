@@ -422,7 +422,7 @@ private slots:
         QCOMPARE(m_install.options.libDir, QString("/workspace/fugue/lib"));
         QVERIFY(m_install.options.ssh);
         QVERIFY(progress.contains("The pod runs; ssh at 10.0.0.9:2222."));
-        QVERIFY(progress.contains("Installing Fugue's helper on the pod (about 630 MB, then the ONNX CUDA add-on, about 1.5 GB)..."));
+        QVERIFY(progress.contains("Installing Fugue's helper on the pod (about 630 MB, then the ONNX CUDA add-on, about 1.1 GB)..."));
         QVERIFY(progress.contains("Download the helper"));
         QCOMPARE(progress.last(), QString("Helper 9.9.9 answers. Ready."));
 
@@ -544,40 +544,58 @@ private slots:
         QVERIFY(start(*pod).ok());
         QVERIFY(m_boot.scripts.last().startsWith("touch ") && m_boot.scripts.last().contains("/.fugue-pod/ready"));
     }
-    // The ONNX CUDA add-on runs after the helper answers and before the ready marker, under its own cap (what is left of the ready limit),
-    // and its failure is a progress line, never a failed start.
-    void theAddonRunsAfterTheHelperWithACapAndItsFailureIsOnlyANote() {
+    // The ONNX CUDA add-on does not hold the start (#997): the pod is Ready and its marker is touched when the helper answers, the add-on
+    // installs afterwards in the background under its own hard cap, and its failure is a note and a state (HostAddon), never a failed start.
+    void theAddonInstallsInTheBackgroundAfterTheStartIsReadyAndItsFailureIsOnlyANote() {
         PairStep addon;
         addon.title = "Download the ONNX CUDA add-on";
         addon.command = "ADDON curl --max-time 1500 --retry 3 x";
         addon.optional = true;
         m_install.deferred = {addon};
         m_boot.addonFail = true;
-        RunPod::Options o = options();
-        o.readyTimeoutMs = 400000; // 6.6 minutes: room for a capped add-on
         QStringList progress;
-        RunPod pod(instance(), nullptr, o);
-        QObject::connect(&pod, &RunPod::progress, [&progress](const QString &line) { progress << line; });
-        QVERIFY(start(pod).ok());
+        auto pod = make();
+        QObject::connect(pod.get(), &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        QVERIFY(start(*pod).ok());
+        QCOMPARE(pod->status().value("state").toString(), QString("ready"));
+        QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Failed);
+        QVERIFY(pod->addon()->reason().contains("not enough free space"));
+        QVERIFY(pod->addon()->offerable()); // a run that needs it offers the install again
         QCOMPARE(m_boot.addonCommands.size(), 1);
         const QRegularExpressionMatch cap = QRegularExpression("--max-time ([0-9]+) ").match(m_boot.addonCommands.first());
         QVERIFY(cap.hasMatch());
-        QVERIFY(cap.captured(1).toInt() < 280 && cap.captured(1).toInt() >= 120); // not 1500: what is left of the limit, minus two minutes
+        QCOMPARE(cap.captured(1).toInt(), PairOptions().addonMaxSeconds); // its own cap, not what is left of the start's limit
         QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("The ONNX CUDA add-on was not installed (not enough free space"); }));
-        QVERIFY(m_boot.scripts.last().startsWith("touch ")); // the helper is ready all the same, and the marker comes after the add-on
-        QCOMPARE(pod.status().value("state").toString(), QString("ready"));
+        int ready = -1, addonAt = -1;
+        for (int i = 0; i < int(m_boot.scripts.size()); ++i) {
+            if (m_boot.scripts.at(i).startsWith("touch ") && m_boot.scripts.at(i).contains("/.fugue-pod/ready"))
+                ready = i;
+            if (m_boot.scripts.at(i).startsWith("ADDON"))
+                addonAt = i;
+        }
+        QVERIFY2(ready >= 0 && addonAt > ready, qPrintable(m_boot.scripts.join("|"))); // the marker comes before the add-on
     }
-    void theAddonIsSkippedWhenLittleOfTheStartTimeIsLeft() {
+    void aGoodAddonInstallEndsInstalled() {
         PairStep addon;
         addon.command = "ADDON x";
         addon.optional = true;
         m_install.deferred = {addon};
-        QStringList progress;
-        auto pod = make(); // a 3 s limit: nothing left for a download
-        QObject::connect(pod.get(), &RunPod::progress, [&progress](const QString &line) { progress << line; });
+        auto pod = make();
         QVERIFY(start(*pod).ok());
-        QVERIFY(m_boot.addonCommands.isEmpty());
-        QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QString &l) { return l.contains("Not installing the ONNX CUDA add-on"); }));
+        QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Installed);
+    }
+    // The pod ends: its add-on state goes with it (the next pod starts with none), and a retry of the old install is forgotten.
+    void endingThePodResetsItsAddon() {
+        PairStep addon;
+        addon.command = "ADDON x";
+        addon.optional = true;
+        m_install.deferred = {addon};
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Installed);
+        QVERIFY(run([&](RunPod::Done done) { pod->stop(done); }).ok());
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Idle);
+        QVERIFY(!pod->addon()->retry());
     }
     void aFailedInstallDoesNotTouchTheReadyMarker() {
         m_install.fail = true;
@@ -915,6 +933,21 @@ private slots:
         QVERIFY(!QFileInfo::exists(keysRoot() + "/pod123")); // the pod's key pair goes with it
     }
 
+    // The add-on installs in the background and the person may not be running anything: the pod is not idle while it goes, and the count starts when it ends.
+    void anInstallingAddonIsNotIdle() {
+        auto pod = make(instance({{"idle_minutes", 10}}));
+        QVERIFY(start(*pod).ok());
+        pod->addon()->expectInstall();
+        m_time = m_time.addSecs(20 * 60);
+        QString reason = "unset";
+        pod->reap([&](const QString &why) { reason = why; });
+        QTRY_COMPARE(reason, QString());
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 0);
+        pod->addon()->markInstalled();
+        pod->reap([&](const QString &why) { reason = why; });
+        QTRY_COMPARE(reason, QString("idle"));
+    }
+
     // The session budget ends the pod at the limit, whatever the idle time.
     void budgetEndsThePodAndTheCostIsKept() {
         auto pod = make(instance({{"budget_usd", 0.25}, {"idle_minutes", 600}}));
@@ -1126,6 +1159,37 @@ private slots:
         adopted->updateHelper([] { return false; }); // once per pod in a process
         QTest::qWait(50);
         QCOMPARE(m_install.calls, 2);
+    }
+
+    // The update's new helper has an add-on to install too: it goes in the background as a start's does, and the old state is reset.
+    void aHelperUpdateThatDefersTheAddonInstallsItInTheBackground() {
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        pod->addon()->skip("old state", false);
+        bool current = false;
+        RunPod::Options o = options();
+        o.describe = [&current](const SshHost &) {
+            Description described;
+            described.helperVersion = current ? "10.0.0" : "9.9.9";
+            described.engineFork = current ? thisFugueEnginePins().fork : QStringLiteral("old");
+            described.engineGgml = current ? thisFugueEnginePins().ggml : QStringLiteral("old");
+            return Result<Description>(described);
+        };
+        o.install = [&current](const QString &, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks) {
+            current = true;
+            PairOutcome outcome;
+            outcome.ok = describe(ProviderInstance()).ok();
+            PairStep step;
+            step.command = "ADDON x";
+            step.optional = true;
+            outcome.deferred = {step};
+            return outcome;
+        };
+        m_boot.addonCommands.clear();
+        auto adopted = std::make_unique<RunPod>(instance(), nullptr, o);
+        adopted->updateHelper([] { return false; });
+        QTRY_COMPARE(adopted->addon()->state(), HostAddon::State::Installed);
+        QCOMPARE(m_boot.addonCommands.size(), 1);
     }
 
     // Finding 2: a run that is queued while the update looks or downloads comes first (the pod's session is the run's own): the update gives way before the

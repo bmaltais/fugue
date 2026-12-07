@@ -51,16 +51,26 @@ void RunPodModel::refresh() {
                 cancelStart(); // any edit of the instance withdraws the question: the yes was for what was shown
             pod->setInstance(instance);
         } else {
-            pod = std::make_unique<RunPod>(instance, m_http, m_options);
+            RunPod::Options options = m_options;
+            if (!options.addons)
+                options.addons = HostAddons::shared(); // the window's runs find the pod's add-on by the instance's name
+            pod = std::make_unique<RunPod>(instance, m_http, options);
             connect(pod.get(), &RunPod::progress, this, [this, name = instance.name](const QString &line) {
                 say(line);
                 progressed(name, line);
+            });
+            connect(pod.get(), &RunPod::progressInPlace, this, [this, name = instance.name](const QString &line) {
+                say(line);
+                progressedInPlace(name, line);
             });
             connect(pod.get(), &RunPod::changed, this, &RunPodModel::stateChanged);
             pod->startReaping(); // a pod a restart found is looked after too: idle and budget end it
         }
         kept.emplace(instance.name, std::move(pod));
     }
+    for (const auto &[name, gone] : m_pods) // an instance that is no longer here takes its add-on state with it
+        if (kept.find(name) == kept.end())
+            HostAddons::shared()->forget(name);
     m_pods = std::move(kept);
     setBusy(m_runsBusy);
     if (any)
@@ -332,6 +342,7 @@ void RunPodModel::start(const QString &name) {
         return;
     if (RunPod *pod = manager(name); pod && !pod->busy()) {
         m_fugueLines[name].clear(); // the log shows this start's lines
+        m_liveFugue.erase(name);
         say(tr("Starting the pod."));
         pod->start([this](const Result<QJsonObject> &result) { finished(result); }, shown);
     }
@@ -499,7 +510,23 @@ void RunPodModel::createVolume(const QString &name, int sizeGb, const QString &d
 
 // --- the log view ---------------------------------------------------------------------
 
+void RunPodModel::progressedInPlace(const QString &name, const QString &line) {
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    QList<std::pair<QDateTime, QString>> &kept = m_fugueLines[name];
+    if (m_liveFugue.count(name) && !kept.isEmpty()) {
+        kept.last().second = line;
+        if (m_logName == name)
+            m_logLines.updateLive(kept.last().first, line);
+        return;
+    }
+    kept.append({now, line});
+    m_liveFugue.insert(name);
+    if (m_logName == name)
+        m_logLines.addLive(now, line);
+}
+
 void RunPodModel::progressed(const QString &name, const QString &line) {
+    m_liveFugue.erase(name);
     const QDateTime now = QDateTime::currentDateTimeUtc();
     m_fugueLines[name].append({now, line});
     if (m_logName == name)

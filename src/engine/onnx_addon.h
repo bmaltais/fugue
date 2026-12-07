@@ -67,4 +67,12 @@ QString onnxAddonStatusText(const OnnxAddonDecision &decision);
 // A stable word for the JSON result: installed, outdated, not_installed, not_needed, driver_too_old, not_in_release.
 QString onnxAddonStateName(OnnxAddonState state);
 
+// The one place that says which ops run on the add-on (depth, remove background, segment, find by text, 3D object, remove object): the
+// capabilities their nodes ask a helper for. A run waits for a host's add-on (#997) only before such a job; no other job ever waits.
+bool capabilityNeedsOnnxAddon(const QString &capability);
+
+// What the add-on weighs and takes, for the question that offers its install (#997): "about 1.1 GB, a few minutes on a fast line".
+inline constexpr int kOnnxAddonDownloadMb = 1200;
+QString onnxAddonOfferText(const QStringList &hosts); // names every host the run waits on
+
 } // namespace fugue

@@ -82,6 +82,7 @@
 #include "engine/gpu_memory.h"
 #include "engine/model_library.h"
 #include "engine/node_kernel.h"
+#include "engine/host_addon.h"
 #include "engine/providers.h"
 #include "engine/registry.h"
 #include "engine/remote_consent.h"
@@ -128,6 +129,14 @@ struct RunEnvironment {
     // A randomized seed (`{"auto": "random"}`) within min..max, both
     // included; a random generator when unset.
     std::function<qint64(qint64 min, qint64 max)> randomSeed;
+
+    // Optional. The ONNX CUDA add-on of each ssh host and RunPod pod, by instance name (engine/host_addon.h, #997): a job of an op that runs on the
+    // add-on (capabilityNeedsOnnxAddon) waits for a host whose add-on is still installing, and no other job ever does. Unset, or a host with no
+    // entry (this computer): nothing waits.
+    HostAddons *addons = nullptr;
+    // Optional. The add-on of an instance did not install and a yes could mend it: asks the person (the window's usual question) and calls
+    // `answer` once with their answer, from any thread. Unset: there is nobody to ask, and the node fails with what to do by hand.
+    std::function<void(const QString &instance, const QString &text, std::function<void(bool yes)> answer)> offerAddon;
 };
 
 struct RunOptions {
