@@ -232,6 +232,7 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     });
     for (const auto signal : {&CanvasRuns::remoteQuestionChanged, &CanvasRuns::budgetQuestionChanged, &CanvasRuns::downloadQuestionChanged, &CanvasRuns::addonQuestionChanged})
         connect(this, signal, this, &CanvasRuns::askingChanged);
+    connect(this, &CanvasRuns::askingChanged, this, &CanvasRuns::runTimeChanged); // runTime() says "waiting for your answer"
     m_checkTimer.setSingleShot(true);
     m_checkTimer.setInterval(300);
     connect(&m_checkTimer, &QTimer::timeout, this, &CanvasRuns::checkNow);
@@ -2294,6 +2295,9 @@ QVariantMap CanvasRuns::gpuMemory() const {
 
 QVariantMap CanvasRuns::runTime() const {
     const TabRuns &runs = m_tabs.value(m_shownTab);
+    // A question the run waits on (the add-on's, a download's): the time is the person's, not the run's.
+    if (runs.clock.running() && asking())
+        return {{"text", tr("waiting for your answer")}, {"tip", tr("The run waits for your answer to its question; the time left counts again after it.")}};
     // A node waits for its host's ONNX CUDA add-on (#997): minutes of a download no estimate knows, so no time left.
     if (const Going *going = goingOfTab(m_shownTab); runs.clock.running() && going && going->addonWait)
         return {{"text", tr("waiting for the add-on")}, {"tip", tr("A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it.")}};

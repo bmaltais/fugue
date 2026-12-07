@@ -29,6 +29,7 @@ struct ProviderInstance {
     QString key;          // lives only in providers.json, never in a workflow or export
     bool enabled = true;  // absent means enabled
     QJsonObject settings; // every other field, as the module declares them
+    QString pod;          // a RunPod instance's ready pod (resolveRunPodInstances), never saved: what is kept of a host is that pod's
 };
 
 // The standard path, $XDG_CONFIG_HOME/fugue/providers.json (~/.config/fugue/providers.json).

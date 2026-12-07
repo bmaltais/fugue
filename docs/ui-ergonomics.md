@@ -3171,3 +3171,10 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Stable layout (the pill never covers a control; its right edge stays where it was), Words (the state said as it is, no false countdown), Gaps (2u kept between the toolbar and the pill).
 - Not checked by a person: the pill beside the toolbar in a real window at every text size and right to left.
 
+### 2026-12-07 The run pill goes under the run toolbar when its line does not fit beside it, and says it waits for your answer (#997; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/canvas/RunPill.qml` (`naturalWidth`, `runPillText`), the `runPill` Loader in `src/canvas/FugueCanvas.qml`; `CanvasRuns::runTime` (the toolbar's time readout).
+- Old: at 1280 px the add-on's download line was cut with "…" beside the toolbar, so its size and time left could not be read. While the add-on question was open the pill said "Running <node> · 0:05" with its spinner turning, and the toolbar "almost done".
+- New: the pill moves under the toolbar (full width, as at 960 px) whenever its whole line does not fit beside it. It is judged by the widest line of the run so far, so it stays under the toolbar for the rest of that run instead of jumping back and forth as the line changes; the next run starts beside it again. While a question waits, the pill says "Waiting for your answer" with its mark still, and the toolbar "waiting for your answer".
+- Rules met: Stable layout (the pill still never covers a control; its right edge stays put), Words (the state said as it is, no false countdown).
+- Not checked by a person: the move under the toolbar as a download line grows, in a real window.
