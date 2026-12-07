@@ -2,8 +2,6 @@
 
 #include <QCoreApplication>
 #include <QDesktopServices>
-#include <QFileInfo>
-#include <QMimeDatabase>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QUrl>
@@ -31,24 +29,6 @@ bool startXdgOpen(const QUrl &url) {
     return process.startDetached();
 }
 
-// Whether the person set a program to show the file: xdg-open and Qt's opener both start whether or not one is, so their answer
-// alone is always yes. Asked of xdg-mime in the ordinary session's environment (where mimeapps.list is); yes when it cannot be asked.
-bool hasProgramFor(const QString &file) {
-    const QString xdgMime = QStandardPaths::findExecutable(QStringLiteral("xdg-mime"));
-    if (xdgMime.isEmpty())
-        return true;
-    QProcess query;
-    query.setProcessEnvironment(userEnvironment());
-    query.setStandardInputFile(QProcess::nullDevice());
-    query.start(xdgMime, {QStringLiteral("query"), QStringLiteral("default"), QMimeDatabase().mimeTypeForFile(file).name()});
-    if (!query.waitForFinished(3000)) {
-        query.kill();
-        query.waitForFinished();
-        return true;
-    }
-    return !query.readAllStandardOutput().trimmed().isEmpty();
-}
-
 // QDesktopServices calls a slot of an object for a scheme it was given. The slot cannot answer (openUrl then always says yes),
 // so C++ that needs the answer calls openOutside(); this is for QML's Qt.openUrlExternally.
 class OutsideOpener : public QObject {
@@ -71,11 +51,9 @@ public slots:
 
 } // namespace
 
-bool openOutside(const QUrl &url) {
-    if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile() && !hasProgramFor(url.toLocalFile()))
-        return false;
-    return g_xdgOpen.isEmpty() ? QDesktopServices::openUrl(url) : startXdgOpen(url);
-}
+// xdg-open, and Qt's opener which runs it too, start whether or not a program is set for the file, so the answer is only whether it
+// could be started (#1018: asking xdg-mime first stalled the window and lost xdg-open's own fallbacks).
+bool openOutside(const QUrl &url) { return g_xdgOpen.isEmpty() ? QDesktopServices::openUrl(url) : startXdgOpen(url); }
 
 void openOutsideInProjects() {
     if (fugueHome().isEmpty() || !g_xdgOpen.isEmpty())
@@ -84,6 +62,7 @@ void openOutsideInProjects() {
     if (g_xdgOpen.isEmpty())
         return; // Qt's own opener, as before
     auto *opener = new OutsideOpener(QCoreApplication::instance());
+    opener->setObjectName(QStringLiteral("fugueOutsideOpener")); // deleting it takes the route back (the tests')
     for (const char *scheme : kSchemes)
         QDesktopServices::setUrlHandler(QString::fromLatin1(scheme), opener, "open");
 }

@@ -44,9 +44,9 @@ public:
     // Removes the entry and its icon; none is not a problem. Returns why not, or empty.
     QString remove(const QString &ref) const;
 
-    // The window's start: tidies Fugue's entries in `dataHome` (empty: userDataHome()). An entry of a project whose root has no
-    // project.json any more (deleted or moved: a click would only fail) or of a bare root (those stay in the root) goes, with its
-    // picture; one made before an entry named its session (`fugue --app <ref>`, the Default's) gets today's Exec.
+    // The window's start: tidies Fugue's entries in `dataHome` (empty: userDataHome()), reading no project's root. An entry of a
+    // bare root (those stay in the root) goes, with its picture; one made before an entry named its session (`fugue --app <ref>`)
+    // whose name has no project part, the Default's, gets today's Exec. A project's entries are never removed here.
     static void tidy(QString dataHome = {});
 
     QString entryPath(const QString &ref) const;

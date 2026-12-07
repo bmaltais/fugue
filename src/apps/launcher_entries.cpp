@@ -38,11 +38,12 @@ QString projectKey(const QString &root) {
     return QStringLiteral("p") + QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex().left(8));
 }
 
-// A value of the entry: one line, with the spec's escapes for a string (a backslash doubled, a line break as \n or \r).
+// A value of the entry: one line, with the spec's escapes for a string (a backslash doubled, a line break as \n or \r, a tab as \t).
 QString value(QString text) {
     return text.replace(QLatin1Char('\\'), QStringLiteral("\\\\"))
         .replace(QLatin1Char('\n'), QStringLiteral("\\n"))
-        .replace(QLatin1Char('\r'), QStringLiteral("\\r"));
+        .replace(QLatin1Char('\r'), QStringLiteral("\\r"))
+        .replace(QLatin1Char('\t'), QStringLiteral("\\t"));
 }
 
 // The words of an Exec value as add() wrote it: value()'s escapes undone, then execLine()'s quoting and `%%`.
@@ -194,6 +195,7 @@ void LauncherEntries::tidy(QString dataHome) {
     if (dataHome.isEmpty())
         dataHome = userDataHome();
     const QDir folder(dataHome + QStringLiteral("/applications"));
+    static const QRegularExpression projectPart(QStringLiteral("^fugue-app-p[0-9a-f]{8}-"));
     for (const QString &file : folder.entryList({QStringLiteral("fugue-app-*.desktop")}, QDir::Files)) {
         QFile in(folder.filePath(file));
         if (!in.open(QIODevice::ReadOnly))
@@ -208,11 +210,13 @@ void LauncherEntries::tidy(QString dataHome) {
             const qsizetype at = words.indexOf(option);
             return at >= 0 && at + 1 < words.size() ? std::optional<QString>(words.at(at + 1)) : std::nullopt;
         };
-        const std::optional<QString> project = after(QStringLiteral("--project")), ref = after(QStringLiteral("--app"));
-        // A bare root's entry belongs in that root; a project's whose root has no project.json (deleted or moved) only fails.
-        if (after(QStringLiteral("--home")) || (project && *project != QStringLiteral("default") && !isProject(*project))) {
+        const std::optional<QString> ref = after(QStringLiteral("--app"));
+        // A bare root's entry belongs in that root. A project's is never removed here: a root that is gone may be a drive not
+        // mounted, and stat-ing roots at the start could hang the window on such a mount.
+        if (after(QStringLiteral("--home"))) {
             removeNamed(dataHome, file.chopped(int(sizeof(".desktop") - 1)));
-        } else if (!project && ref) { // made before an entry named its session: the Default's, which now says so
+        } else if (!after(QStringLiteral("--project")) && ref && !file.contains(projectPart)) {
+            // Made before an entry named its session, and not a project's (no `p<hash>-` in its name): the Default's, which now says so.
             *exec = QStringLiteral("Exec=") + value(execLine(words.first(), *ref, {}));
             writeEntry(folder.filePath(file), lines.join(QLatin1Char('\n')));
         }
