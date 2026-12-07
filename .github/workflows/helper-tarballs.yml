@@ -4,25 +4,25 @@ name: Helper tarballs
 # that has no fugue-helper package (docs/helper.md, issue #334), and fugue-helper-cuda-aarch64-linux.tar.zst for an aarch64
 # NVIDIA host such as a DGX Spark (`build-aarch64`, on an arm runner). bin/package-helper builds each x86_64 one in an Ubuntu
 # 22.04 container on the hosted runner, so the glibc floor is the AppImage's (2.35); compiling CUDA needs no GPU.
-# A v* tag adds the four files and their checksum files to the release package.yml makes, and attests each tarball (build provenance); release-sums.yml then writes and signs
+# A v* tag adds the six files (the four tarballs and the two ONNX Runtime CUDA add-ons, `onnx-cuda-addon`) and their checksum files to the release package.yml makes, and attests each tarball (build provenance); release-sums.yml then writes and signs
 # the SHA256SUMS that install.sh and `fugue pair` read;
 # a pull request that changes the script or this file builds them without uploading (only the CUDA tarball is kept for a day, for
 # `cuda-package`). `cuda-package` repackages the x86_64 CUDA tarball as the pacman package fugue-helper-cuda-<ver>-x86_64.pkg.tar.zst
 # (packaging/fugue-helper-cuda/PKGBUILD, in an Arch container, no second CUDA compile); a v* tag uploads it and its checksum file too. A push to main that changes what the cache
 # holds builds and saves the compiler cache (a warm run, docs/ci.md, with the Vulkan and CPU start check) and, with a manual run on main, publishes
-# the rolling build: the `helper-main` pre-release gets the four tarballs, helper-main.json (the commit and its engine pins) and a
+# the rolling build: the `helper-main` pre-release gets the four tarballs and the two ONNX add-ons, helper-main.json (the commit and its engine pins) and a
 # signed SHA256SUMS of them, replacing what it had (`fugue pair --from-main`, Fugue's host updates; docs/release.md).
 on:
   push:
     tags: ['v*']
     branches: [main]
     # Only for the branch push: a path filter is not evaluated for a tag.
-    paths: ['helper/**', '!helper/**/*.md', '!helper/smoke-http.sh', '!helper/smoke-https.sh', '!helper/fugue-helper.service', bin/package-helper, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
+    paths: ['helper/**', '!helper/**/*.md', '!helper/smoke-http.sh', '!helper/smoke-https.sh', '!helper/fugue-helper.service', bin/package-helper, bin/package-onnx-cuda, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
   # Weekly on main: a tag can only read caches made on the default branch, so this keeps the CUDA build warm.
   schedule:
     - cron: '7 7 * * 1'
   pull_request:
-    paths: [bin/package-helper, helper/fugue-helper.service, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
+    paths: [bin/package-helper, bin/package-onnx-cuda, helper/fugue-helper.service, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
   workflow_dispatch:
 
 # A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
@@ -217,9 +217,51 @@ jobs:
           path: dist/*
           compression-level: 0 # already zstd
 
+  onnx-cuda-addon:
+    name: Build the ONNX Runtime CUDA add-on for ${{ matrix.arch }}
+    # fugue-helper-onnx-cuda-<arch>-linux.tar.zst: ONNX Runtime's GPU build and the CUDA 13 and cuDNN 9 libraries it loads, a separate
+    # asset installed beside the helper (the base CUDA tarballs stay as they are). Pinned downloads, unzip and tar only, no compiler and
+    # no GPU; the script runs ldd on every library and fails unless each resolves inside the add-on (bin/package-onnx-cuda). It runs on a
+    # machine of its own architecture for that check. The downloads (about 2.5 GB) are not cached: a cache would crowd out the compiler caches.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-latest}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends patchelf unzip zstd xz-utils curl
+
+      - name: Build the add-on
+        run: bin/package-onnx-cuda dist
+
+      - name: What is inside
+        run: |
+          ls -l dist
+          cat dist/SHA256SUMS
+          f=dist/fugue-helper-onnx-cuda-${{ matrix.arch }}-linux.tar.zst
+          echo "compressed: $(stat -c %s "$f") bytes"
+          tar --zstd -tvf "$f" | awk '{print $3, $6}' | sort -rn | head -25
+          tar --zstd -xOf "$f" --wildcards '*/manifest.json' | head -20
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        # Also on a push to main (helper-main publishes it) and a tag. A pull request builds it only to prove it builds.
+        if: github.event_name != 'pull_request'
+        with:
+          name: helper-onnx-cuda-${{ matrix.arch }}
+          path: dist/*
+          compression-level: 0 # already zstd
+
   helper-main:
     name: Publish the rolling helper-main build
-    needs: [build, build-aarch64]
+    needs: [build, build-aarch64, onnx-cuda-addon]
     # A push to main and a manual run on main: not the weekly run (the same commit again), never a pull request or a tag.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
@@ -244,7 +286,7 @@ jobs:
           printf '{"commit": "%s", "fork": "%s", "ggml": "%s", "date": "%s"}\n' "$GITHUB_SHA" "$fork" "$ggml" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/helper-main.json
           (cd dist && sha256sum -- *.tar.zst helper-main.json > SHA256SUMS)
           cat dist/helper-main.json dist/SHA256SUMS
-          [[ $(wc -l < dist/SHA256SUMS) == 5 ]] || { echo "expected four tarballs and the manifest"; exit 1; }
+          [[ $(wc -l < dist/SHA256SUMS) == 7 ]] || { echo "expected four tarballs, the two ONNX add-ons and the manifest"; exit 1; }
       - name: Sign SHA256SUMS
         # The key is in this step's environment only; the script writes it to a 0600 file, removes it, and never prints it.
         env:
@@ -270,7 +312,7 @@ jobs:
 
   release:
     name: Add them to the release
-    needs: [build, build-aarch64]
+    needs: [build, build-aarch64, onnx-cuda-addon]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:

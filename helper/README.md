@@ -306,6 +306,18 @@ rerun it on the tag by hand after a manual upload). Without the `dist` argument 
 `~/.cache/fugue-package-helper/dist`, shared by every worktree; runs at once wait for each other (a lock in that folder). On the host:
 unpack, put the binary at `~/.local/lib/fugue/fugue-helper-cuda`, and follow the paired-host steps below.
 
+### ONNX Runtime CUDA add-on
+
+The base tarballs carry ONNX Runtime's CPU library only. `fugue-helper-onnx-cuda-<x86_64|aarch64>-linux.tar.zst` is a separate release
+asset (about 1.4 GB, 2.4 GB unpacked) with ONNX Runtime 1.32's GPU build and the CUDA 13 and cuDNN 9 libraries it loads, to be unpacked
+beside the helper (`tar --zstd --strip-components=1 -xf <file> -C <helper folder>`); `manifest.json` lists its versions and the sha256 of
+each file. `bin/package-onnx-cuda` makes it with `unzip` and `tar` from pinned downloads (sha256 in the script: NuGet
+Microsoft.ML.OnnxRuntime.Gpu.Linux for x86_64, the PyPI `onnxruntime-gpu` manylinux_2_34_aarch64 wheel for aarch64, NVIDIA's CUDA 13.0.2 and
+cuDNN 9.29.0 redistributable archives), copies every library unmodified except for `patchelf --set-rpath '$ORIGIN'` on
+`libonnxruntime_providers_cuda.so` (it has no RUNPATH), and fails unless `ldd` finds each library's dependencies inside the add-on (the
+driver's `libcuda.so.1`, glibc, libstdc++ and zlib are the host's). `helper-tarballs.yml` builds it on a runner of each architecture
+(`onnx-cuda-addon`); it is in `packaging/release-assets.txt`.
+
 `FUGUE_SDCPP_SOURCE=<a clone of the fork>` builds that folder instead of the pinned tarball
 (`-DFETCHCONTENT_SOURCE_DIR_SDCPP`): see [Changing the engine](#changing-the-engine).
 
