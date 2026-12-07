@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,34 @@ inline std::string onnxAddonLib(const std::string &envLibrary, const std::string
     if (!exists(lib + "/libonnxruntime_providers_cuda.so") || !onnxAddonManifest(read(lib + "/../manifest.json")))
         return {};
     return lib;
+}
+
+// A file as the filesystem knows it (stat's device and inode): a reinstall puts a new file in place, so the same path is another file.
+struct FileIdentity {
+    unsigned long long device = 0, inode = 0;
+    bool operator==(const FileIdentity &other) const { return device == other.device && inode == other.inode; }
+};
+
+// The add-on's libonnxruntime.so.1 as the helper finds it beside `binaryDir`, or none. `identify` gives a file's identity (nullopt: no file).
+template <class Exists, class Read, class Identify>
+inline std::optional<FileIdentity> onnxAddonIdentity(const std::string &binaryDir, Exists &&exists, Read &&read, Identify &&identify) {
+    const std::string lib = onnxAddonLib({}, binaryDir, exists, read);
+    if (lib.empty())
+        return std::nullopt;
+    return identify(lib + "/libonnxruntime.so.1");
+}
+
+// Whether the ONNX CUDA add-on beside the binary is not the one this process saw when it opened ONNX Runtime (`seen`, nullopt: there was none):
+// it was installed or reinstalled since, and only a new process loads it (a second ONNX Runtime in one process is unsafe). Never with
+// FUGUE_ONNXRUNTIME (`envLibrary`): a library the person named is theirs to change. An add-on that was there and did not load is the same file
+// now, so a broken add-on never makes the helper restart over and over.
+template <class Exists, class Read, class Identify>
+inline bool onnxAddonNewer(const std::optional<FileIdentity> &seen, const std::string &envLibrary, const std::string &binaryDir, Exists &&exists,
+                           Read &&read, Identify &&identify) {
+    if (!envLibrary.empty())
+        return false;
+    const std::optional<FileIdentity> now = onnxAddonIdentity(binaryDir, exists, read, identify);
+    return now && !(seen && *seen == *now);
 }
 
 // The CUDA major the add-on was built for, from its manifest.json ("cuda_major": 13); 0 when the text has none.

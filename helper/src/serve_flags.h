@@ -37,6 +37,26 @@ namespace fugue_helper {
 // while it is merely connected, so they must not keep a helper alive for ever.
 inline bool countsAsActivity(const std::string &op) { return op != "describe" && op != "models" && op != "fetch_status" && op != "shutdown"; }
 
+// The restart for an ONNX CUDA add-on installed since the helper started (ops/op.h onnxRuntimeStale; ONNX Runtime loads once per process).
+// Only a helper something else brings back does it: an ssh session's (--exit-on-stdin-eof; Fugue starts the next session) or a systemd
+// unit's (INVOCATION_ID; Restart=on-failure, on the exit code). It ends once it has been quiet for kRestartQuietSeconds with no job, fetch
+// or upload; until then a job that may use CUDA is refused with helper_restarting, and from its decision on every job and upload is.
+constexpr int kRestartQuietSeconds = 5;
+constexpr int kRestartExitCode = 75; // EX_TEMPFAIL: a failure to systemd, so Restart=on-failure starts it again
+constexpr const char *kRestartLine = "fugue-helper: restarting to load the ONNX CUDA add-on installed since it started";
+constexpr const char *kRestartingWhy = "the helper is restarting to load the ONNX CUDA add-on; send the job again";
+inline bool restartsWhenStale(bool exitOnStdinEof, const char *invocationId) { return exitOnStdinEof || (invocationId && *invocationId); }
+
+// Why a submit is refused with helper_restarting, or empty. `onnxOp`: the capability is an ONNX op; `device` its "device" param ("auto"
+// when none).
+inline std::string restartRefusal(bool closing, bool restarts, bool stale, bool onnxOp, const std::string &device) {
+    if (closing)
+        return kRestartingWhy;
+    if (restarts && stale && onnxOp && device != "cpu")
+        return "the helper restarts to load the ONNX CUDA add-on installed since it started; send the job again once it is back";
+    return {};
+}
+
 // Reads `fd` until end of file (or an error) and throws what it reads away: it only learns when the other end is gone. Then `onEof` runs.
 // The thread is detached; `fd` must stay open for the life of the process (stdin).
 inline void watchForEof(int fd, std::function<void()> onEof) {

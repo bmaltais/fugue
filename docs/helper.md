@@ -187,8 +187,14 @@ gives it what is left of its ready limit, and none when under 2 minutes). It che
 libraries, and only then swaps with **two renames**: the old `onnx-cuda/` moves into the temp folder, the new one takes its place, and the first is
 put back if the second fails. A failure at any point before the swap leaves the old add-on untouched. In the milliseconds between the two renames
 there is no `onnx-cuda/`: a helper that starts loading it then finds none (`device auto` runs that job on the processor, `cuda` fails plainly); a
-helper that has already opened the old libraries keeps them (the files stay mapped). The helper picks its add-on once, at its first ONNX job, so a
-helper that has not run one yet, and every helper started after the swap, use the new one; nothing else is done to a running helper.
+helper that has already opened the old libraries keeps them (the files stay mapped). The helper loads ONNX Runtime once, at its start (the client's
+describe opens it), so only a helper started after the swap uses the new add-on. A helper that something else brings back (an ssh session's, which
+has `--exit-on-stdin-eof`, or a systemd unit's) ends itself for it: once the add-on on disk is another file than the one it saw at start (device and
+inode; `FUGUE_ONNXRUNTIME` unset), it refuses an ONNX job that may use CUDA (`device` not `cpu`) with `helper_restarting`, and after 5 s with no job,
+fetch or upload it prints `fugue-helper: restarting to load the ONNX CUDA add-on installed since it started` and exits with code 75 (the unit's
+`Restart=on-failure` starts it again; Fugue starts the next ssh session and sends the job once more, "Restarting <host>'s helper for the ONNX CUDA
+add-on…"). Its describe lists `restart_when_stale` in `operations`, and says `"restarting": true` until it has ended. A helper started by hand never
+ends itself: its `device cuda` error says to restart it.
 The step is optional: a failure (no space, a bad download, a tarball that is no add-on, a stop) is a note ("The ONNX CUDA add-on was not installed
 (...); ONNX ops run on the processor until it is installed" or "the add-on already there stays in use"), never a failed pairing, and the cancelling
 of the run (a RunPod ready limit, Ctrl-C) cannot undo a helper that is running. The result of `fugue pair` carries `onnx_cuda_addon` (`state`:

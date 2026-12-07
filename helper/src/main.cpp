@@ -1864,13 +1864,23 @@ public:
     void setBlobs(fugue_helper::BlobStore *blobs) { m_blobs = blobs; }
     // A model sent by upload_* with "kind": "model" goes into the fetch cache (model_upload.h, #756). Null: refused.
     void setModelUploads(fugue_helper::ModelUploads *models) { m_modelUploads = models; }
+    // An ssh session's or a systemd unit's helper: it ends itself to load an ONNX CUDA add-on installed since it started (serve_flags.h).
+    void setRestartsWhenStale(bool on) { m_restartsWhenStale = on; }
+    bool restartsWhenStale() const { return m_restartsWhenStale; }
+    // The restart's decision, taken with the jobs' lock so no submit slips in between: true (and every submit and upload refused from now
+    // on) when no job is queued or running.
+    bool closeIfIdle() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (jobUnfinished())
+            return false;
+        m_closing = true;
+        return true;
+    }
+    bool closing() const { return m_closing; }
     // A job is queued or running: the files it may use are not removed from the fetch cache.
     bool busy() {
         std::lock_guard<std::mutex> lock(m_mutex);
-        for (const auto &[id, job] : m_jobs)
-            if (job.finishedSeq == 0)
-                return true;
-        return false;
+        return jobUnfinished();
     }
 
     // One client's conversation: a JSON line per operation from `next` (false: the client hung up), a reply to each. True when the
@@ -2019,10 +2029,19 @@ public:
         httplib::Server http;
         http.set_payload_max_length(512u * 1024 * 1024);
         // Before the body is read (it may be 512 MB): the key and the size of an upload chunk (http_gate.h).
-        http.set_pre_routing_handler(fugue_helper::keyedGate(key, m_blobs ? m_blobs->chunkMost() : 0, [this](const std::string &op) {
+        const auto gate = fugue_helper::keyedGate(key, m_blobs ? m_blobs->chunkMost() : 0, [this](const std::string &op) {
             if (m_idleExit)
                 m_idleExit->admit(op);
-        }, m_blobs ? fugue_helper::chunkArrival(*m_blobs, m_modelUploads) : std::function<void(const std::string &)>()));
+        }, m_blobs ? fugue_helper::chunkArrival(*m_blobs, m_modelUploads) : std::function<void(const std::string &)>());
+        // A helper that is closing to restart (serve_flags.h) takes no new upload: it would be cut off by the exit.
+        http.set_pre_routing_handler([this, gate](const httplib::Request &req, httplib::Response &res) {
+            const httplib::Server::HandlerResponse keyed = gate(req, res);
+            if (keyed == httplib::Server::HandlerResponse::Unhandled && m_closing && fugue_helper::operationOf(req.path) == "upload_begin") {
+                reply(res, {{"error", errorJson("helper_restarting", fugue_helper::kRestartingWhy)}}, 503);
+                return httplib::Server::HandlerResponse::Handled;
+            }
+            return keyed;
+        });
         http.set_socket_options(fugue_helper::listenSocketOptions); // not the library's default, which shares the port (SO_REUSEPORT)
         http.set_error_handler([](const httplib::Request &, httplib::Response &res) {
             if (!res.body.empty())
@@ -2075,6 +2094,9 @@ public:
             }
             if (m_blobs && m_blobs->enabled()) // the client sends inputs over a few MB by upload_* (upload.h), in chunks of at most chunk_most
                 described["upload"] = m_blobs->info();
+            // It ends itself once quiet, to load an ONNX CUDA add-on installed since it started: a paired client waits until it says no more.
+            if (m_restartsWhenStale && (m_closing || fugue_ops::onnxRuntimeStale()))
+                described["restarting"] = true;
             return described;
         });
         post("models", [this](const json &body) {
@@ -2169,9 +2191,19 @@ private:
     };
 
     fugue_helper::IdleExit *m_idleExit = nullptr;
+    bool m_restartsWhenStale = false;
+    std::atomic<bool> m_closing{false}; // set under m_mutex (closeIfIdle)
     fugue_helper::BlobStore *m_blobs = nullptr;
     fugue_helper::ModelUploads *m_modelUploads = nullptr;
     fugue_helper::JobRefs m_refs; // under m_mutex
+
+    // Under m_mutex: a job is queued or running.
+    bool jobUnfinished() const {
+        for (const auto &[id, job] : m_jobs)
+            if (job.finishedSeq == 0)
+                return true;
+        return false;
+    }
 
     // The ops of ops/ only where their runtime is here (ONNX Runtime is optional at run time).
     static json capabilities() {
@@ -2194,6 +2226,8 @@ private:
         }
         if (m_models)
             ops.push_back("job_refs"); // an input may name another job's output (job_refs.h)
+        if (m_restartsWhenStale)
+            ops.push_back("restart_when_stale"); // it ends itself for an ONNX CUDA add-on installed since it started (serve_flags.h)
         return ops;
     }
 
@@ -2782,7 +2816,12 @@ private:
             request["preview_file"] = (dir / "preview.png").string();
         }
 
+        const bool onnxOp = registered && registered->needs != fugue_ops::Needs::Nothing;
+        const bool stale = m_restartsWhenStale && onnxOp && fugue_ops::onnxRuntimeStale(); // before the lock: it looks at files
+        const std::string device = params.contains("device") && params["device"].is_string() ? params["device"].get<std::string>() : "auto";
         std::lock_guard<std::mutex> lock(m_mutex);
+        if (const std::string why = fugue_helper::restartRefusal(m_closing, m_restartsWhenStale, stale, onnxOp, device); !why.empty())
+            return {{"error", errorJson("helper_restarting", why)}};
         // A producer this helper does not have, or that has ended badly already, is the answer now: the job would never run.
         for (const fugue_helper::JobRef &ref : refs) {
             const auto found = m_jobs.find(ref.job);
@@ -3194,14 +3233,16 @@ int serveHttp(int argc, char **argv) {
     sigaddset(&signals, SIGINT);
     sigaddset(&signals, SIGTERM);
     pthread_sigmask(SIG_BLOCK, &signals, nullptr);
-    // The end of this process, from SIGINT, SIGTERM, a closed stdin or the idle exit: jobs die with it, the work folder and the socket go.
-    const auto finish = [base, socketPath] {
+    // The end of this process, from SIGINT, SIGTERM, a closed stdin, the idle exit or the restart: jobs die with it, the work folder and the socket go.
+    const auto finishWith = [base, socketPath](int code) {
         std::error_code ignored;
         fs::remove_all(base, ignored);
         if (!socketPath.empty())
             ::unlink(socketPath.c_str());
-        std::_Exit(0);
+        std::fflush(stderr);
+        std::_Exit(code);
     };
+    const auto finish = [finishWith] { finishWith(0); };
     std::thread([signals, finish]() mutable {
         int received = 0;
         sigwait(&signals, &received);
@@ -3263,6 +3304,22 @@ int serveHttp(int argc, char **argv) {
             std::fprintf(stderr, "fugue-helper: idle for %ld seconds: exiting\n", idleExitSeconds);
             finish();
         });
+    }
+    if (fugue_helper::restartsWhenStale(exitOnStdinEof, std::getenv("INVOCATION_ID"))) {
+        // The restart for an ONNX CUDA add-on installed since it started (serve_flags.h): quiet, and stale, for kRestartQuietSeconds. Never freed.
+        server.setRestartsWhenStale(true);
+        auto *restart = new fugue_helper::IdleExit(std::chrono::seconds(fugue_helper::kRestartQuietSeconds), [&server, &fetcher, &blobs, &modelUploads] {
+            return server.busy() || fetcher.working() || blobs.receiving() || modelUploads.receiving() || !fugue_ops::onnxRuntimeStale();
+        });
+        std::thread([restart, &server, finishWith] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+                if (restart->due() && server.closeIfIdle()) {
+                    std::fprintf(stderr, "%s\n", fugue_helper::kRestartLine);
+                    finishWith(fugue_helper::kRestartExitCode);
+                }
+            }
+        }).detach();
     }
     if (exitOnStdinEof)
         fugue_helper::watchForEof(STDIN_FILENO, [finish] {

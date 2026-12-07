@@ -70,4 +70,14 @@ json onnxRuntimeVersion() {
     return nullptr;
 }
 
+bool onnxRuntimeStale() {
+#ifdef FUGUE_HELPER_ONNX
+    if (!onnxRuntimeTried())
+        return false;
+    return fugue_helper::onnxAddonNewer(onnxRuntime().addonSeen, onnxRuntimeEnv(), binaryDir(), fileThere, fileText, fileIdentity);
+#else
+    return false;
+#endif
+}
+
 } // namespace fugue_ops

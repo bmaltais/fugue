@@ -154,6 +154,37 @@ void testIdle() {
     expect(exits == 1, "and only once");
 }
 
+// The restart for an ONNX CUDA add-on installed since the helper started: who does it, when, and which submits it refuses.
+void testRestart() {
+    expect(restartsWhenStale(true, nullptr) && restartsWhenStale(false, "a1b2") && !restartsWhenStale(false, nullptr) && !restartsWhenStale(false, ""),
+           "an ssh session's helper and a systemd unit's restart for the add-on; one started by hand does not");
+
+    // The quiet time counts only while it is stale and has nothing to do (main.cpp's busy: jobs, fetches, uploads, or not stale).
+    steady_clock::time_point now = steady_clock::time_point() + seconds(1000);
+    bool stale = false, jobs = false;
+    IdleExit restart(seconds(kRestartQuietSeconds), [&] { return jobs || !stale; }, [&] { return now; });
+    now += seconds(60);
+    expect(!restart.due(), "a helper that is not stale never restarts");
+    stale = true;
+    jobs = true;
+    expect(!restart.due(), "nor a stale one with a job");
+    jobs = false;
+    now += seconds(kRestartQuietSeconds - 1);
+    expect(!restart.due(), "a stale helper waits for the quiet time after its last job");
+    now += seconds(1);
+    expect(restart.due(), "and then restarts");
+    restart.admit("describe");
+    expect(restart.due(), "describe does not hold it up");
+
+    expect(restartRefusal(false, true, true, true, "cuda") != "", "stale: an ONNX job on CUDA is refused");
+    expect(restartRefusal(false, true, true, true, "auto") != "", "... and on auto, which may use CUDA");
+    expect(restartRefusal(false, true, true, true, "cpu").empty(), "... but one on the processor runs");
+    expect(restartRefusal(false, true, true, false, "auto").empty(), "... as does a job that is no ONNX op");
+    expect(restartRefusal(false, false, true, true, "cuda").empty(), "a helper started by hand refuses nothing (its CUDA error says to restart it)");
+    expect(restartRefusal(false, true, false, true, "cuda").empty(), "a helper that is not stale refuses nothing");
+    expect(restartRefusal(true, true, false, false, "cpu") == kRestartingWhy, "a closing helper refuses every job");
+}
+
 std::string makeFolder(mode_t mode) {
     char name[] = "/tmp/fugue-flags-XXXXXX";
     if (!::mkdtemp(name))
@@ -237,6 +268,7 @@ int main() {
     testEof();
     testCapLog();
     testIdle();
+    testRestart();
     testSocket();
     testDoublePort();
     std::printf("%d failure(s)\n", failures);

@@ -41,6 +41,10 @@ namespace fugue {
 
 // How long a cold ssh session may take to come up (ssh, the forward, the helper): an answer from a host that was not up waits this long.
 constexpr int kSshStartTimeoutMs = 30000;
+// The longest SshSession::expectEnd waits for a helper to end itself (one that is never idle never does) before it stops the session.
+constexpr int kExpectEndMs = 30 * 60 * 1000;
+// The line a helper prints as it ends itself to load the ONNX CUDA add-on (helper/src/serve_flags.h kRestartLine).
+inline constexpr char kHelperRestartLine[] = "fugue-helper: restarting to load the ONNX CUDA add-on installed since it started";
 
 // What makes one session: the settings of an `ssh` instance (providers.json: address "ssh://<destination>", jump, helper, models,
 // cache, cache_max_gb, idle_timeout_s). Two instances with the same of these share a session.
@@ -158,6 +162,10 @@ public:
     // one. After a host update (engine/helper_update.h): the helper that answers is then the new program, not the one still running.
     // Any thread.
     void restart(const QString &note = {});
+    // The helper of `generation` ends itself soon (it restarts for the ONNX CUDA add-on installed since it started: helper/src/serve_flags.h):
+    // while that generation is up, acquire waits for its end and then starts the next session, as it does while one stops. Nothing is
+    // killed: jobs of other providers on it finish first. After kExpectEndMs it is stopped (restart(note)). Any thread.
+    void expectEnd(quint64 generation);
     // The note of the last restart() that gave one ("gx10 was just updated ..."), until a session is up again; empty otherwise. A job that
     // fails because its session ended says this instead of the generic line. Any thread.
     QString restartNote() const;
@@ -216,6 +224,8 @@ private:
     QTimer *m_startLimit = nullptr;
     QTimer *m_grace = nullptr;
     bool m_terminated = false;
+    quint64 m_endExpected = 0; // expectEnd's generation, while it is up
+    QTimer *m_endLimit = nullptr;
 
     mutable QMutex m_lock;
     std::optional<SshTunnel> m_current; // guarded by m_lock

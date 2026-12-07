@@ -35,6 +35,7 @@ constexpr int kTransferTimeoutMs = 120000; // of silence: a large upload or down
 // describe on a paired helper is a few bytes: a host that does not answer it in this long is gone (#395), so a run or a check says so
 // at once instead of waiting out the transfer timeout. Other http providers (modules, which start_timeout_s governs) keep theirs.
 constexpr int kDescribeTimeoutMs = 10000;
+constexpr int kRestartWaitMs = 60000;  // how long a job waits for a paired helper that restarts for the ONNX CUDA add-on
 constexpr int kLostPolls = 3;              // status requests in a row that may fail before the job does
 
 Error hostError(const QJsonObject &error, const ProviderInstance &instance) {
@@ -60,6 +61,7 @@ Error hostError(const QJsonObject &error, const ProviderInstance &instance) {
     if (code == QLatin1String("out_of_memory") || code == QLatin1String("cancelled") ||
         code == QLatin1String("model_missing") || code == QLatin1String("not_found") || // not_found: a host too old for an operation
         code == QLatin1String("blob_missing") || // a kept or uploaded file the host no longer has: the scheduler makes it again
+        code == QLatin1String("helper_restarting") || // it ends itself to load the ONNX CUDA add-on: the job goes to the next helper (restartsFor)
         code.startsWith(QLatin1String("fetch_"))) // the host's own refusals to fetch a model by source (its --cache, allow-list, quota)
         return makeError(code, message);
     return makeError(QStringLiteral("node_failed"), message);
@@ -332,16 +334,18 @@ Result<QJsonObject> RemoteHelperProvider::parse(QNetworkReply *reply) const {
     return object;
 }
 
-void RemoteHelperProvider::sendPost(const QString &op, const QJsonObject &body, Answer answer) {
+void RemoteHelperProvider::sendPost(const QString &op, const QJsonObject &body, SentAnswer answer) {
     if (!keyVerified())
         return withKeyCheck([this, op, body, answer] { sendPost(op, body, answer); },
-                            [answer](const Error &error) { answer(Result<QJsonObject>(error)); });
+                            [answer](const Error &error) { answer(Result<QJsonObject>(error), 0); });
+    // The generation it goes to, as it goes: its answer may come after that session ended, and another started.
+    const quint64 generation = tunneled() && !tunnelDown() ? m_tunnel.generation : 0;
     QNetworkReply *reply = request(QStringLiteral("POST"), QStringLiteral("/fugue/v1/") + op,
                                    QJsonDocument(body).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, answer = std::move(answer)] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation, answer = std::move(answer)] {
         const Result<QJsonObject> parsed = parse(reply);
         reply->deleteLater();
-        answer(parsed);
+        answer(parsed, generation);
     });
 }
 
@@ -455,28 +459,92 @@ void RemoteHelperProvider::submitCold(const JobRequest &request, Reply<QString> 
         if (found == m_jobs.constEnd() || found->status.isTerminal())
             return;
         emit statusChanged(id, found->status);
-        QPointer<RemoteHelperProvider> self(this);
-        m_options.ssh->acquire(this, [self, id, request](const SshTunnel &tunnel, const Error &error) {
-            if (!self)
-                return;
-            if (error.code.isEmpty()) { // the session is up whatever became of this job: the next one joins it
-                self->m_tunnel = tunnel;
-                self->m_tunnelLost = false;
-            }
-            if (!self->m_jobs.contains(id) || self->m_jobs.value(id).status.isTerminal())
-                return; // cancelled meanwhile: the session stays up for the next job
-            if (!error.code.isEmpty())
-                return self->fail(id, error);
-            // The helper of a session that restarted holds none of the models: the first step waits for them to load again.
-            Job &job = self->m_jobs[id];
-            job.note = tunnel.generation > 1 ? QStringLiteral("Reloading models…") : QString();
-            job.status.message = job.note;
-            job.status.stage = QStringLiteral("starting");
-            emit self->statusChanged(id, job.status);
-            self->submitAs(id, request, [self, id](const Result<QString> &sent) {
-                if (self && !sent)
-                    self->fail(id, sent.error());
-            });
+        joinSession(id, request);
+    });
+}
+
+// The job `id` (that has its id already) goes to the session that is up, or the one that starts for it.
+void RemoteHelperProvider::joinSession(const QString &id, const JobRequest &request) {
+    QPointer<RemoteHelperProvider> self(this);
+    m_options.ssh->acquire(this, [self, id, request](const SshTunnel &tunnel, const Error &error) {
+        if (!self)
+            return;
+        if (error.code.isEmpty()) { // the session is up whatever became of this job: the next one joins it
+            self->m_tunnel = tunnel;
+            self->m_tunnelLost = false;
+        }
+        if (!self->m_jobs.contains(id) || self->m_jobs.value(id).status.isTerminal())
+            return; // cancelled meanwhile: the session stays up for the next job
+        if (!error.code.isEmpty())
+            return self->fail(id, error);
+        // The helper of a session that restarted holds none of the models: the first step waits for them to load again.
+        Job &job = self->m_jobs[id];
+        job.note = tunnel.generation > 1 ? QStringLiteral("Reloading models…") : QString();
+        job.status.message = job.note;
+        job.status.stage = QStringLiteral("starting");
+        emit self->statusChanged(id, job.status);
+        self->submitAs(id, request, [self, id](const Result<QString> &sent) {
+            if (self && !sent)
+                self->fail(id, sent.error());
+        });
+    });
+}
+
+// A job the helper refused with helper_restarting (it ends itself, once quiet, to load the ONNX CUDA add-on installed since it started:
+// helper/src/serve_flags.h) as a job of its own ("start-N"), sent once more to the next helper.
+QString RemoteHelperProvider::restartJob(const JobRequest &request, quint64 generation) {
+    const QString id = QStringLiteral("start-%1").arg(++m_linkCount);
+    Job job;
+    job.outputDir = request.outputDir;
+    job.status.state = QStringLiteral("queued");
+    m_jobs.insert(id, job);
+    QTimer::singleShot(0, this, [this, id, request, generation] {
+        if (m_jobs.contains(id) && !m_jobs.value(id).status.isTerminal())
+            restartsFor(id, request, makeError(QStringLiteral("helper_restarting"), {}), generation);
+    });
+    return id;
+}
+
+// When `error` is the helper's helper_restarting and job `id` was not sent again yet: it waits for the next helper and goes once more (true).
+// An ssh host's session is expected to end (SshSession::expectEnd: the next acquire waits for it, and starts the next one); a paired helper is
+// asked until its describe no longer says "restarting". A second refusal fails the job as the helper said, and so does the first of a linked
+// job: the outputs it reads are the ending helper's.
+bool RemoteHelperProvider::restartsFor(const QString &id, const JobRequest &request, const Error &error, quint64 generation) {
+    if (error.code != QLatin1String("helper_restarting") || !m_jobs.contains(id) || m_jobs.value(id).restarted || id.startsWith(QLatin1String("link-")))
+        return false;
+    Job &job = m_jobs[id];
+    job.restarted = true;
+    job.hostJob.clear();
+    job.generation = 0;
+    job.status.state = QStringLiteral("running");
+    job.status.stage = QStringLiteral("restarting");
+    job.status.message = QStringLiteral("Restarting %1's helper for the ONNX CUDA add-on…").arg(m_instance.name);
+    emit statusChanged(id, job.status);
+    if (tunneled()) {
+        m_options.ssh->expectEnd(generation);
+        joinSession(id, request);
+    } else {
+        whenRestarted(id, request, QDeadlineTimer(kRestartWaitMs));
+    }
+    return true;
+}
+
+// A paired helper that restarts (systemd brings it back): its describe is asked every second until it answers without "restarting", or
+// the wait is over; then the job goes once more.
+void RemoteHelperProvider::whenRestarted(const QString &id, const JobRequest &request, const QDeadlineTimer &deadline) {
+    if (!m_jobs.contains(id) || m_jobs.value(id).status.isTerminal())
+        return;
+    sendPost(QStringLiteral("describe"), {}, [this, id, request, deadline](const Result<QJsonObject> &answer, quint64) {
+        if (!m_jobs.contains(id) || m_jobs.value(id).status.isTerminal())
+            return;
+        if ((!answer || answer->value(QStringLiteral("restarting")).toBool()) && !deadline.hasExpired()) {
+            QTimer::singleShot(retryDelayMs(), this, [this, id, request, deadline] { whenRestarted(id, request, deadline); });
+            return;
+        }
+        m_described = false; // the new helper may offer more (the ops that need CUDA)
+        submitAs(id, request, [this, id](const Result<QString> &sent) {
+            if (!sent)
+                fail(id, sent.error());
         });
     });
 }
@@ -599,7 +667,13 @@ void RemoteHelperProvider::submitAs(const QString &id, const JobRequest &request
 
 void RemoteHelperProvider::submitInline(const JobRequest &request, Reply<QString> reply, const QString &linkedId) {
     const QString outputDir = request.outputDir;
-    submitNow(request, {}, [this, reply, outputDir, linkedId](const Result<QJsonObject> &answer) {
+    submitNow(request, {}, [this, reply, outputDir, linkedId, request](const Result<QJsonObject> &answer, quint64 generation) {
+        if (!answer && answer.error().code == QLatin1String("helper_restarting")) {
+            if (linkedId.isEmpty()) // refused by a helper that restarts for the ONNX CUDA add-on: the job gets an id now, and goes to the next helper
+                return reply(Result<QString>(restartJob(request, generation)));
+            if (restartsFor(linkedId, request, answer.error(), generation))
+                return;
+        }
         if (!answer)
             return reply(Result<QString>(answer.errors()));
         const QString hostJob = answer->value("job").toString();
@@ -611,7 +685,7 @@ void RemoteHelperProvider::submitInline(const JobRequest &request, Reply<QString
                 return;
             }
             m_jobs[linkedId].hostJob = hostJob;
-            m_jobs[linkedId].generation = m_tunnel.generation;
+            m_jobs[linkedId].generation = generation;
             JobStatus queued;
             queued.state = QStringLiteral("queued");
             change(linkedId, queued);
@@ -622,7 +696,7 @@ void RemoteHelperProvider::submitInline(const JobRequest &request, Reply<QString
         }
         Job job;
         job.hostJob = hostJob;
-        job.generation = m_tunnel.generation;
+        job.generation = generation;
         job.outputDir = outputDir;
         job.status.state = QStringLiteral("queued");
         // The host's ids restart at 1 with each helper process: over ssh the provider's id names the generation too, or a job of the next one
@@ -636,13 +710,14 @@ void RemoteHelperProvider::submitInline(const JobRequest &request, Reply<QString
     });
 }
 
-void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QString, QString> &blobs, Answer answer) {
+void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QString, QString> &blobs, SentAnswer answer) {
+    const Reply<QJsonObject> unsent = [answer](const Result<QJsonObject> &result) { answer(result, 0); };
     // The files go with the job, read now: a stage file of an earlier node is already in the run folder.
     QJsonObject inputs;
     for (auto it = request.inputs.begin(); it != request.inputs.end(); ++it) {
         const Result<QJsonValue> data = dataOf(it.key(), it.value(), blobs);
         if (!data)
-            return later(Reply<QJsonObject>(answer), Result<QJsonObject>(data.errors()));
+            return later(unsent, Result<QJsonObject>(data.errors()));
         inputs.insert(it.key(), data.value());
     }
     // Edit references are files in the generation options (ref_images: [{"image": PATH}]).
@@ -658,7 +733,7 @@ void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QStr
                 } else {
                     const Result<QJsonObject> data = asData(QStringLiteral("ref_images"), path);
                     if (!data)
-                        return later(Reply<QJsonObject>(answer), Result<QJsonObject>(data.errors()));
+                        return later(unsent, Result<QJsonObject>(data.errors()));
                     reference.insert("image", data.value());
                 }
             }
@@ -674,7 +749,7 @@ void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QStr
     // The picture of the sampling (8.10), as the local helper is asked: a key a helper without it ignores, so it gives no frames.
     if (const QString preview = HelperProvider::previewMode(request.capability); !preview.isEmpty())
         message.insert("preview", preview);
-    post(QStringLiteral("submit"), message, std::move(answer), true);
+    postSent(QStringLiteral("submit"), message, std::move(answer), true);
 }
 
 void RemoteHelperProvider::startUpload(const JobRequest &request, const QList<UploadFile> &files, Reply<QString> reply, const QString &linkedId) {
@@ -709,7 +784,7 @@ void RemoteHelperProvider::uploadNext(const QString &id) {
         QHash<QString, QString> blobs;
         for (const UploadFile &file : std::as_const(upload->files))
             blobs.insert(file.path, file.sha);
-        submitNow(upload->request, blobs, [this, id, upload](const Result<QJsonObject> &answer) {
+        submitNow(upload->request, blobs, [this, id, upload](const Result<QJsonObject> &answer, quint64 generation) {
             m_uploads.remove(id);
             if (upload->cancelled->load()) { // cancelled while the submit was out: the host's job is cancelled too
                 if (answer)
@@ -718,11 +793,13 @@ void RemoteHelperProvider::uploadNext(const QString &id) {
             }
             if (!m_jobs.contains(id))
                 return;
+            if (!answer && restartsFor(id, upload->request, answer.error(), generation))
+                return;
             if (!answer)
                 return fail(id, answer.error());
             Job &job = m_jobs[id];
             job.hostJob = answer->value("job").toString();
-            job.generation = m_tunnel.generation;
+            job.generation = generation;
             JobStatus queued;
             queued.state = QStringLiteral("queued");
             change(id, queued);
@@ -753,10 +830,15 @@ void RemoteHelperProvider::beginFile(const QString &id) {
     if (!upload || upload->cancelled->load())
         return;
     const UploadFile file = upload->files.at(upload->next);
-    post(QStringLiteral("upload_begin"), QJsonObject{{"sha256", file.sha}, {"size", double(file.size)}, {"kind", "input"}},
-         [this, id, upload, file](const Result<QJsonObject> &answer) {
+    postSent(QStringLiteral("upload_begin"), QJsonObject{{"sha256", file.sha}, {"size", double(file.size)}, {"kind", "input"}},
+         [this, id, upload, file](const Result<QJsonObject> &answer, quint64 generation) {
              if (upload->cancelled->load() || !m_uploads.contains(id))
                  return;
+             if (!answer && answer.error().code == QLatin1String("helper_restarting")) { // a helper that is closing to restart: the job goes to the next one
+                 m_uploads.remove(id);
+                 if (restartsFor(id, upload->request, answer.error(), generation))
+                     return;
+             }
              if (!answer)
                  return uploadFailed(id, answer.error());
              if (answer->value("state").toString() == QLatin1String("hashing")) { // it reads the part it kept again: asked again after a wait
@@ -1415,19 +1497,23 @@ void RemoteHelperProvider::downloadBlob(const QString &blob, qint64 size, const 
 }
 
 void RemoteHelperProvider::post(const QString &op, const QJsonObject &body, Answer answer, bool mayStart) {
+    postSent(op, body, [answer = std::move(answer)](const Result<QJsonObject> &result, quint64) { answer(result); }, mayStart);
+}
+
+void RemoteHelperProvider::postSent(const QString &op, const QJsonObject &body, SentAnswer answer, bool mayStart) {
+    const Reply<QJsonObject> unsent = [answer](const Result<QJsonObject> &result) { answer(result, 0); };
     if (tunneled()) {
         const bool starts = mayStart || op == QLatin1String("models") || op == QLatin1String("fetch");
         if (!tunnelDown())
             return sendPost(op, body, std::move(answer));
         if (!starts)
-            return later(Reply<QJsonObject>(answer),
-                         Result<QJsonObject>(unreachable(QStringLiteral("the ssh session ended (it starts again on the next job)."))));
+            return later(unsent, Result<QJsonObject>(unreachable(QStringLiteral("the ssh session ended (it starts again on the next job)."))));
         QPointer<RemoteHelperProvider> self(this);
-        return m_options.ssh->acquire(this, [self, op, body, answer](const SshTunnel &tunnel, const Error &error) {
+        return m_options.ssh->acquire(this, [self, op, body, answer, unsent](const SshTunnel &tunnel, const Error &error) {
             if (!self)
                 return;
             if (!error.code.isEmpty())
-                return answer(Result<QJsonObject>(error));
+                return unsent(Result<QJsonObject>(error));
             self->m_tunnel = tunnel;
             self->m_tunnelLost = false;
             self->sendPost(op, body, answer);
@@ -1436,15 +1522,14 @@ void RemoteHelperProvider::post(const QString &op, const QJsonObject &body, Answ
     if (!launched())
         return sendPost(op, body, std::move(answer));
     if (!mayStart && !m_up)
-        return later(Reply<QJsonObject>(answer),
-                     Result<QJsonObject>(unreachable(QStringLiteral("it is not running (it stopped, and starts again on the next job)."))));
+        return later(unsent, Result<QJsonObject>(unreachable(QStringLiteral("it is not running (it stopped, and starts again on the next job)."))));
     if (mayStart)
         touch();
     if (m_up)
         return sendPost(op, body, std::move(answer));
-    whenUp([this, op, body, answer = std::move(answer)](const QString &why) {
+    whenUp([this, op, body, answer = std::move(answer), unsent](const QString &why) {
         if (!why.isEmpty())
-            return answer(Result<QJsonObject>(unreachable(why)));
+            return unsent(Result<QJsonObject>(unreachable(why)));
         sendPost(op, body, answer);
     });
 }
@@ -1506,7 +1591,7 @@ void RemoteHelperProvider::probe() {
     if (!m_starting || !m_process)
         return;
     QProcess *process = m_process;
-    sendPost(QStringLiteral("describe"), {}, [this, process](const Result<QJsonObject> &answer) {
+    sendPost(QStringLiteral("describe"), {}, [this, process](const Result<QJsonObject> &answer, quint64) {
         if (!m_starting || process != m_process)
             return;
         // Anything the server says, even an error, means it is listening.
@@ -1534,11 +1619,13 @@ void RemoteHelperProvider::startDone(const QString &why) {
 void RemoteHelperProvider::sessionEnded(const QString &why) {
     m_tunnel = {};
     m_tunnelLost = true;
+    m_described = false; // the next session's helper is another process: its operations and chunk size are asked again
     // A cold job (submitCold) that only waits for its session has nothing on the ended one: a late `ended` of the generation before
     // must not fail it.
     QSet<QString> waiting;
     for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it)
-        if (it->hostJob.isEmpty() && it->generation == 0 && !m_uploads.contains(it.key()) && !m_linked.contains(it.key()) && it.key().startsWith(QLatin1String("start-")))
+        if (it->hostJob.isEmpty() && it->generation == 0 && !m_uploads.contains(it.key()) && !m_linked.contains(it.key()) &&
+            (it.key().startsWith(QLatin1String("start-")) || it->restarted))
             waiting.insert(it.key());
     for (const std::shared_ptr<Upload> &upload : std::as_const(m_uploads)) {
         upload->cancelled->store(true);

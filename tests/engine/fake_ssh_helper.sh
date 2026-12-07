@@ -1,7 +1,8 @@
 #!/bin/sh
 # A stand-in for fugue-helper on the host (the `helper` setting of the ssh tests): logs how it was started, then says it serves.
 # $FAKE_SSH_DIR/helper-mode: `busy-once` (cannot listen the first time), `busy` (always), `silent` (never serves), `slow` (serves after 0.15 s,
-# and makes the file `served` just before it says so), else serves.
+# and makes the file `served` just before it says so), `restart` (the first start serves until the file `restart-now` is made, then ends itself
+# as a helper does to load the ONNX CUDA add-on: its line, exit 75; later starts serve), else serves.
 dir=${FAKE_SSH_DIR:?}
 # `--serve-http` alone is how the script asks which options there are: the usage, and a failure, as the real helper does. A helper of an earlier
 # release (the file helper-old) has no --upload-dir and refuses it as unknown; one of the release before the session options (helper-prev) has
@@ -46,6 +47,16 @@ case $mode in
 esac
 if [ -n "$socket" ]; then echo "fugue-helper: serving unix:$socket (models: 1 roots)" >&2
 else echo "fugue-helper: serving http://127.0.0.1:$port/fugue/v1/ (models: 1 roots)" >&2; fi
+if [ "$mode" = restart ] && [ ! -f "$dir/helper-restarted" ]; then
+  : > "$dir/helper-restarted"
+  exec 4<&0 # a background job's stdin is /dev/null: the session's is given by number
+  cat <&4 >/dev/null & reader=$!
+  while kill -0 "$reader" 2>/dev/null && [ ! -f "$dir/restart-now" ]; do sleep 0.02; done
+  kill "$reader" 2>/dev/null
+  [ -f "$dir/restart-now" ] || exit 0
+  echo "fugue-helper: restarting to load the ONNX CUDA add-on installed since it started" >&2
+  exit 75
+fi
 # --exit-on-stdin-eof: the helper has the session's stdin and ends when it closes (it reads and drops what comes).
 if [ -n "$eof" ]; then cat >/dev/null; echo "stdin closed" > "$dir/helper-stdin-closed"; exit 0; fi
 exec sleep 600

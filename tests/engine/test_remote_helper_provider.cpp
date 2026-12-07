@@ -706,6 +706,43 @@ private slots:
         QCOMPARE(over.error.code, QStringLiteral("provider_unreachable"));
     }
 
+    // A paired helper refuses a job while it restarts for the ONNX CUDA add-on (systemd brings it back): the job waits until its describe no
+    // longer says "restarting", goes once more and finishes. A second refusal fails it.
+    void aJobRefusedForTheAddonRestartGoesOnceMoreWhenThePairedHelperIsBack() {
+        Host host;
+        int submits = 0, describes = 0;
+        host.op("submit", [&submits](const QJsonObject &) {
+            if (++submits == 1)
+                return failure(200, QStringLiteral("helper_restarting"), QStringLiteral("restarting"));
+            return HttpResponse{200, json({{"job", "j1"}})};
+        });
+        host.op("describe", [&describes](const QJsonObject &) {
+            QJsonObject body = describeBody();
+            if (++describes < 3)
+                body.insert("restarting", true);
+            return HttpResponse{200, json(body)};
+        });
+        host.op("status", [](const QJsonObject &) { return HttpResponse{200, json({{"state", "done"}})}; });
+        host.op("result", [](const QJsonObject &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        const auto remote = provider(host);
+        QStringList messages;
+        QObject::connect(remote.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { messages << status.message; });
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { remote->submit(sample(newDir("out10")), r); });
+        QVERIFY2(job.ok(), qPrintable(why(job)));
+        QCOMPARE(waitDone(*remote, *job).state, QStringLiteral("done"));
+        QCOMPARE(submits, 2);
+        QVERIFY(describes >= 3);
+        QVERIFY2(messages.contains(QStringLiteral("Restarting gx10's helper for the ONNX CUDA add-on…")), qPrintable(messages.join('|')));
+
+        // Refused again after the wait: the job fails as the helper said.
+        host.op("submit", [](const QJsonObject &) { return failure(200, QStringLiteral("helper_restarting"), QStringLiteral("restarting")); });
+        const Result<QString> again = await<QString>([&](Reply<QString> r) { remote->submit(sample(newDir("out11")), r); });
+        QVERIFY(again.ok());
+        const JobStatus over = waitDone(*remote, *again);
+        QCOMPARE(over.state, QStringLiteral("error"));
+        QCOMPARE(over.error.code, QStringLiteral("helper_restarting"));
+    }
+
     void unknownJobs() {
         Host host;
         const auto remote = provider(host);

@@ -286,7 +286,7 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
 // the old onnx-cuda goes into the temp folder, the new one takes its place, and if the second fails the first is undone. Between the two
 // renames (milliseconds) there is no onnx-cuda: a helper that starts then finds none (`auto` runs ONNX jobs on the processor, `cuda` says so
 // plainly); a helper that has opened the old libraries keeps them (the files stay mapped until it exits). The helper loads ONNX Runtime once, at
-// its start (the client's describe asks what it can run, which opens it), so only a helper started after the swap uses the new add-on. The stamp .tarball-sha256 is what the next run compares. Free space is checked first (exit 7).
+// its start (the client's describe asks what it can run, which opens it), so only a helper started after the swap uses the new add-on: a session's or a unit's helper ends itself once quiet to load it (helper/src/serve_flags.h). The stamp .tarball-sha256 is what the next run compares. Free space is checked first (exit 7).
 QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &decision, const Paths &paths) {
     QString script;
     script += QStringLiteral("set -e\n"

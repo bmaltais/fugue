@@ -686,6 +686,59 @@ private slots:
         QCOMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().state, QStringLiteral("error"));
     }
 
+    // A helper that ends itself to load the ONNX CUDA add-on (helper/src/serve_flags.h): expectEnd holds the next acquire until it has, kills
+    // nothing meanwhile, and then starts generation 2; the end says why.
+    void expectEndWaitsForTheHelperToEndItselfAndThenStartsTheNextSession() {
+        writeText(path(QStringLiteral("helper-mode")), QStringLiteral("restart"));
+        addHost(QStringLiteral("gx10"));
+        const auto session = SshSession::forHost(sshHostOf(instanceFor(QStringLiteral("gx10"))));
+        QObject context;
+        SshTunnel first;
+        session->acquire(&context, [&](const SshTunnel &tunnel, const Error &) { first = tunnel; });
+        FUGUE_WAIT_COMPARE(first.generation, quint64(1), 5000);
+        QString ended;
+        QObject::connect(session.get(), &SshSession::ended, &context, [&](quint64, const QString &why) { ended = why; });
+        session->expectEnd(1);
+        SshTunnel second;
+        session->acquire(&context, [&](const SshTunnel &tunnel, const Error &) { second = tunnel; });
+        QTest::qWait(200);
+        QCOMPARE(second.generation, quint64(0)); // parked while generation 1 is up
+        QCOMPARE(helperPids(), 1);               // and nothing was killed
+        QVERIFY(session->isCurrent(1));
+        writeText(path(QStringLiteral("restart-now")), QStringLiteral("1"));
+        FUGUE_WAIT_COMPARE(second.generation, quint64(2), 5000);
+        QVERIFY2(ended.contains(QStringLiteral("ONNX CUDA add-on")), qPrintable(ended));
+        QCOMPARE(starts(QStringLiteral("gx10")), 2);
+    }
+
+    // A job the helper refuses with helper_restarting waits for the next session, says so, and finishes there.
+    void aJobRefusedForTheAddonRestartFinishesOnTheNextSession() {
+        writeText(path(QStringLiteral("helper-mode")), QStringLiteral("restart"));
+        Host &host = addHost(QStringLiteral("gx10"));
+        int submits = 0;
+        host.server.on("POST", "/fugue/v1/submit", [&submits](const HttpRequest &) {
+            if (++submits == 1)
+                return HttpResponse{200, json({{"error", QJsonObject{{"code", "helper_restarting"}, {"message", "restarting"}}}})};
+            return HttpResponse{200, json({{"job", "1"}})};
+        });
+        host.server.on("POST", "/fugue/v1/status", [](const HttpRequest &) { return HttpResponse{200, json({{"state", "done"}})}; });
+        host.server.on("POST", "/fugue/v1/result", [](const HttpRequest &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        const auto provider = providerFor(instanceFor(QStringLiteral("gx10")));
+        QStringList messages;
+        QObject::connect(provider.get(), &Provider::statusChanged, this, [&](const QString &, const JobStatus &status) { messages << status.message; });
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(job.ok(), qPrintable(why(job)));
+        FUGUE_WAIT_VERIFY(messages.contains(QStringLiteral("Restarting gx10's helper for the ONNX CUDA add-on…")), 5000);
+        QTest::qWait(100);
+        QCOMPARE(submits, 1); // it waits for the helper to end, which it does once quiet
+        writeText(path(QStringLiteral("restart-now")), QStringLiteral("1"));
+        FUGUE_WAIT_COMPARE(await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value().state, QStringLiteral("done"), 5000);
+        QCOMPARE(submits, 2);
+        QCOMPARE(starts(QStringLiteral("gx10")), 2);
+        // The second submit went with the second session's key.
+        QCOMPARE(host.server.requestsTo("POST", "/fugue/v1/submit").last().headers.value("authorization"), "Bearer " + keyOf(QStringLiteral("gx10")).toLatin1());
+    }
+
     // The helper numbers its jobs from 1 in each process: a finished job of the first session and a new job of the second are both "1" on their
     // hosts. The provider's ids name the generation, so the new one never takes the old one's place, and a job that reads the old one is refused.
     void idsNeverCollideAcrossSessionsAndALinkToAnEndedSessionIsRefused() {

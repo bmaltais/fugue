@@ -313,6 +313,17 @@ public:
     const fs::path &dir() const { return m_config.dir; }
     uint64_t chunkMost() const { return m_config.chunkMost; }
 
+    // An upload is under way: one a request touched within idleSlot (one left longer has given up its claim to a slot, so it holds
+    // nothing up either).
+    bool receiving() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto now = m_clock();
+        for (const auto &[sha, upload] : m_uploads)
+            if (now - upload->touched < m_config.idleSlot)
+                return true;
+        return false;
+    }
+
     // For describe and the tests: the store's numbers.
     json info() {
         std::lock_guard<std::mutex> lock(m_mutex);

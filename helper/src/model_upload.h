@@ -63,6 +63,15 @@ public:
 
     bool enabled() const { return m_fetcher.uploadsEnabled(); }
     bool owns(const std::string &id) const override { return id.compare(0, 6, kPrefix) == 0; }
+    // A model upload is under way: one a request touched within idleSlot (as BlobStore::receiving).
+    bool receiving() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto now = clockNow();
+        for (const auto &[id, upload] : m_uploads)
+            if (upload->working || now - upload->touched < m_idleSlot)
+                return true;
+        return false;
+    }
 
     json begin(const json &body) override {
         if (!enabled())

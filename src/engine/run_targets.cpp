@@ -718,7 +718,12 @@ QList<ProviderInstance> configuredInstancesQuick(bool *unreadable) {
             instances = *parsed;
         } else {
             for (const QJsonValue &entry : file->value(QStringLiteral("providers")).toArray()) // a bad entry: the names still count
-                instances.append(ProviderInstance{entry.toObject().value(QStringLiteral("name")).toString(), {}, {}, {}, false, {}});
+            {
+                ProviderInstance named;
+                named.name = entry.toObject().value(QStringLiteral("name")).toString();
+                named.enabled = false;
+                instances.append(named);
+            }
         }
     } else if (QFileInfo::exists(providersPath())) {
         if (unreadable)

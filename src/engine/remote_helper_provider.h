@@ -33,6 +33,7 @@
 // - Errors: out_of_memory, cancelled and model_missing keep their codes; an unreachable host or a
 //   rejected key is provider_unreachable; anything else is node_failed.
 
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QPointer>
 #include <QNetworkAccessManager>
@@ -143,9 +144,13 @@ private:
         bool previewBusy = false; // a frame is being fetched
         QString note;            // a line shown while the job has made no progress yet ("Reloading models..."), until its first step
         quint64 generation = 0; // an ssh host: the session generation the host's id belongs to (the helper numbers jobs from 1 in each process)
+        bool restarted = false; // sent once more after its helper refused it to restart (helper_restarting): a second refusal fails it
     };
 
     using Answer = std::function<void(const Result<QJsonObject> &)>;
+    // The answer, and the ssh session generation the request went to (0: none, or not an ssh host). Read as it is sent: the answer may come
+    // after that session ended and another began.
+    using SentAnswer = std::function<void(const Result<QJsonObject> &, quint64 generation)>;
 
     // A file of a job that goes by upload, and the upload of a job's files before its submit.
     struct UploadFile {
@@ -169,7 +174,7 @@ private:
     // What the host's describe says of its operations (upload, and its largest chunk).
     void learn(const QJsonObject &described);
     // What the job's files are on the host: {"path"} values become {"data"} inline, or {"blob"} for an uploaded one.
-    void submitNow(const JobRequest &request, const QHash<QString, QString> &blobs, Answer answer);
+    void submitNow(const JobRequest &request, const QHash<QString, QString> &blobs, SentAnswer answer);
     // `linkedId`: the id of a linked job that has one already (submitLinked), else the job gets the host's.
     void submitAs(const QString &linkedId, const JobRequest &request, Reply<QString> reply);
     void submitInline(const JobRequest &request, Reply<QString> reply, const QString &linkedId = {});
@@ -195,7 +200,8 @@ private:
     // `mayStart`: describe and submit start a module that is not running; the other operations
     // belong to a job of the running one, which has died if it is not (its jobs then fail).
     void post(const QString &op, const QJsonObject &body, Answer answer, bool mayStart = false);
-    void sendPost(const QString &op, const QJsonObject &body, Answer answer);
+    void postSent(const QString &op, const QJsonObject &body, SentAnswer answer, bool mayStart = false);
+    void sendPost(const QString &op, const QJsonObject &body, SentAnswer answer);
     QString address() const;
     // The key goes in clear only to the own network, by the addresses the host name resolves to (remote::checkKeyMayGoInClear);
     // checked once per address, before the first keyed request. `go` runs when it may, else `refuse` with the error.
@@ -233,6 +239,11 @@ private:
     void fetch(const QString &job);
     void change(const QString &job, const JobStatus &status);
     void submitCold(const JobRequest &request, Reply<QString> reply);
+    void joinSession(const QString &id, const JobRequest &request);
+    // A helper that ends itself to load the ONNX CUDA add-on refused a job (helper_restarting): it waits for the next helper and goes once more.
+    QString restartJob(const JobRequest &request, quint64 generation);
+    bool restartsFor(const QString &id, const JobRequest &request, const Error &error, quint64 generation);
+    void whenRestarted(const QString &id, const JobRequest &request, const QDeadlineTimer &deadline);
     void fail(const QString &job, const Error &error);
     // Fetches the newest sampling frame of a running job (GET /fugue/v1/preview/<job>) when the host says there is one not seen yet.
     void fetchPreview(const QString &id);

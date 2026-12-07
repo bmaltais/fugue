@@ -543,6 +543,17 @@ SshSession::SshSession(const SshHost &host) : m_host(host) {
                                                                   problem.line.isEmpty() ? QString() : QStringLiteral(" ssh said: ") + problem.line),
                          problem.hint));
     });
+    m_endLimit = new QTimer(this);
+    m_endLimit->setSingleShot(true);
+    connect(m_endLimit, &QTimer::timeout, this, [this] {
+        {
+            QMutexLocker locker(&m_lock);
+            m_restartNote = QStringLiteral("%1's helper did not restart for the ONNX CUDA add-on within %2 minutes; Fugue ended its session.")
+                                .arg(m_host.name)
+                                .arg(kExpectEndMs / 60000);
+        }
+        stop();
+    });
     m_grace = new QTimer(this);
     m_grace->setSingleShot(true);
     connect(m_grace, &QTimer::timeout, this, [this] {
@@ -636,6 +647,15 @@ void SshSession::restart(const QString &note) {
     QMetaObject::invokeMethod(this, [this] { stop(); }, Qt::QueuedConnection);
 }
 
+void SshSession::expectEnd(quint64 generation) {
+    QMetaObject::invokeMethod(this, [this, generation] {
+        if (m_state != State::Up || m_tunnel.generation != generation || m_endExpected == generation)
+            return;
+        m_endExpected = generation;
+        m_endLimit->start(kExpectEndMs);
+    }, Qt::QueuedConnection);
+}
+
 std::optional<SshTunnel> SshSession::current() const {
     QMutexLocker locker(&m_lock);
     return m_current;
@@ -677,6 +697,8 @@ void SshSession::armIdle() {
 void SshSession::begin() {
     switch (m_state) {
     case State::Up:
+        if (m_endExpected == m_tunnel.generation)
+            return; // its helper ends itself soon (expectEnd): started again when it has (finished)
         return settle({});
     case State::Idle:
         m_attempts = 0;
@@ -879,6 +901,8 @@ void SshSession::endProcess() {
     m_startLimit->stop();
     m_grace->stop();
     m_idle->stop();
+    m_endLimit->stop();
+    m_endExpected = 0;
     m_terminated = false;
     m_state = State::Idle;
     if (QProcess *process = std::exchange(m_process, nullptr)) {
@@ -913,7 +937,9 @@ void SshSession::finished() {
         return settle(makeError(QStringLiteral("provider_unreachable"),
                                 QStringLiteral("%1 (ssh %2): %3 ssh said: %4").arg(m_host.name, m_host.destination, problem.message, problem.line), problem.hint));
     }
-    if (was == State::Up) {
+    if (was == State::Up && log.contains(QLatin1String(kHelperRestartLine))) {
+        emit ended(generation, QStringLiteral("its helper restarted to load the ONNX CUDA add-on."));
+    } else if (was == State::Up) {
         SshProblem problem = sshProblem(log, m_host);
         const QString why = problem.known ? problem.message + (problem.line.isEmpty() ? QString() : QStringLiteral(" ssh said: ") + problem.line)
                                           : (problem.line.isEmpty() ? QStringLiteral("ssh exited with code %1.").arg(code) : QStringLiteral("ssh said: ") + problem.line);
