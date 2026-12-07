@@ -41,6 +41,7 @@ ColumnLayout {
     property var keep: null // {name, part}: the focus to put back once the list is made again
     property string tabName // the last header used: the only one Tab stops on
     property int removeRow: -1
+    property string keepMachine // the machine whose heading has the focus again once the cards are made again (after a move by key)
 
     readonly property string query: search.text.trim()
     readonly property bool searching: query !== ""
@@ -127,6 +128,13 @@ ColumnLayout {
         if (!ok && rename)
             page.carry(rename.to, rename.from)
         return ok
+    }
+    function moveMachine(card, delta) {
+        if (page.searching || page.locked || card.index + delta < 0 || card.index + delta >= page.machineGroups.length)
+            return
+        page.keepMachine = card.modelData.id
+        if (!page.edit(() => page.model.moveMachine(card.modelData.members[0].row, delta)))
+            page.keepMachine = ""
     }
     function carry(from, to) {
         if (expandedName === from)
@@ -352,6 +360,7 @@ ColumnLayout {
                 look: page.look
                 visible: !page.searching || page.shownNames.includes(modelData.name)
                 label: modelData.offerTitle
+                accessibleName: modelData.offerTitle === modelData.machineTitle ? modelData.offerTitle : qsTr("%1 on %2").arg(modelData.offerTitle).arg(modelData.machineTitle)
                 note: modelData.serviceTitle
                 subtitle: modelData.serviceLine
                 chips: modelData.chips
@@ -870,11 +879,32 @@ ColumnLayout {
                 look: page.look
                 visible: !page.searching || card.modelData.members.some(m => page.shownNames.includes(m.name))
                 Item { // the heading: the machine's name and what is true of all its services
+                    id: heading
                     objectName: "providerMachine-" + card.index
                     width: parent.width
                     height: 9 * page.u
+                    activeFocusOnTab: false // Tab walks the rows; a heading is reached with Up and Down from its first row, or by a click
                     Accessible.role: Accessible.Heading
                     Accessible.name: card.modelData.title
+                    Accessible.description: qsTr("Alt+Up or Alt+Down moves %1 and its services").arg(card.modelData.title)
+                    Component.onCompleted: if (page.keepMachine === card.modelData.id) {
+                        page.keepMachine = ""
+                        Qt.callLater(() => heading.forceActiveFocus(Qt.OtherFocusReason))
+                    }
+                    Keys.onPressed: event => {
+                        if ((event.modifiers & Qt.AltModifier) && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                            page.moveMachine(card, event.key === Qt.Key_Up ? -1 : 1)
+                            event.accepted = true
+                        }
+                    }
+                    TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: heading.forceActiveFocus(Qt.MouseFocusReason) }
+                    Rectangle { // the focus ring, as a row's
+                        anchors { fill: parent; margins: page.u }
+                        radius: Math.min(page.look.params.cornerWell * page.u, height / 2)
+                        color: "transparent"
+                        border.width: heading.activeFocus && FocusInput.keyboard ? 2 : 0
+                        border.color: page.look.accent
+                    }
                     RowLayout {
                         anchors {
                             fill: parent
@@ -918,7 +948,7 @@ ColumnLayout {
                                 dimmed: card.index === 0 || page.locked
                                 tip: page.locked ? qsTr("Fix providers.json first") : card.index === 0 ? qsTr("Already first") : qsTr("Move %1 up").arg(card.modelData.title)
                                 Accessible.name: qsTr("Move %1 up").arg(card.modelData.title)
-                                onTapped: if (!dimmed) page.edit(() => page.model.moveMachine(card.modelData.members[0].row, -1))
+                                onTapped: if (!dimmed) page.moveMachine(card, -1)
                             }
                             KitChip {
                                 objectName: "providerMachineDown-" + card.index
@@ -928,7 +958,7 @@ ColumnLayout {
                                 dimmed: card.index >= page.machineGroups.length - 1 || page.locked
                                 tip: page.locked ? qsTr("Fix providers.json first") : card.index >= page.machineGroups.length - 1 ? qsTr("Already last") : qsTr("Move %1 down").arg(card.modelData.title)
                                 Accessible.name: qsTr("Move %1 down").arg(card.modelData.title)
-                                onTapped: if (!dimmed) page.edit(() => page.model.moveMachine(card.modelData.members[0].row, 1))
+                                onTapped: if (!dimmed) page.moveMachine(card, 1)
                             }
                         }
                     }

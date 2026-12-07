@@ -802,10 +802,20 @@ private slots:
         QCOMPARE(model.addPreset("omarchy-host"), QString());
         const int added = model.providers().size() - 1;
         const QString name = model.providers().at(added).toMap().value("name").toString();
-        QCOMPARE(model.moveProvider(added, 0), QString()); // no address: it is on This computer, and moves inside that card
-        QCOMPARE(loadProviderInstances(providersFile()).value().first().name, name);
-        QCOMPARE(model.removeProvider(0), QString());
-        QCOMPARE(loadProviderInstances(providersFile()).value().first().name, QStringLiteral("This machine"));
+        // It moves to the first place of its own machine's card, wherever the defaults put that card.
+        int first = added;
+        const QString machine = model.providers().at(added).toMap().value("machineId").toString();
+        for (int at = added; at >= 0 && model.providers().at(at).toMap().value("machineId").toString() == machine; --at)
+            first = at;
+        QCOMPARE(model.moveProvider(added, first), QString());
+        QCOMPARE(model.providers().at(first).toMap().value("name").toString(), name);
+        QCOMPARE(model.moveProvider(first, 0), QString()); // never out of its card, so the order of the cards stays
+        QCOMPARE(model.providers().at(first).toMap().value("name").toString(), name);
+        QCOMPARE(model.removeProvider(first), QString());
+        const auto after = loadProviderInstances(providersFile()); // kept: a range-for over the temporary's value() would dangle
+        QVERIFY(after);
+        for (const ProviderInstance &left : after.value())
+            QVERIFY(left.name != name);
     }
 
     // The page's lines: each entry says which machine's card it is in, what it offers and who made it (the engine keeps a machine together).

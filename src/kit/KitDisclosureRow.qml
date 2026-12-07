@@ -22,6 +22,7 @@ Item {
     id: row
     property CanvasLook look: App.theme.look // App.theme.look unless a host gives another
     property string label
+    property string accessibleName // what a screen reader says for the header; the label when empty
     property string glyph
     property string note // dim words after the name on the same line ("Text models" then "omarchy-local-ai")
     property string subtitle // one dim line under the name; the header is taller while it is set
@@ -84,8 +85,10 @@ Item {
         height: (row.narrow || row.subtitle !== "" ? 13 : 10) * row.look.unit
         activeFocusOnTab: (row.tabStop && row.enabled) || activeFocus // Qt refuses to switch it off for the item that has the focus
         Accessible.role: Accessible.Button
-        Accessible.name: row.label
-        Accessible.description: [row.where !== "" ? row.where : row.detail, row.note, row.status].filter(t => t !== "").join(", ")
+        Accessible.name: row.accessibleName !== "" ? row.accessibleName : row.label
+        // Each part once: the place (or the instance's own name), the product, the subtitle, the chips, the status.
+        Accessible.description: [row.where !== "" ? row.where : row.detail, row.note, row.subtitle, row.chips.join(", "), row.status]
+                                    .filter((t, i, all) => t !== "" && all.indexOf(t) === i).join(". ")
         Accessible.expandable: true
         Accessible.expanded: row.expanded
         Accessible.onPressAction: row.expandRequested(!row.expanded)
