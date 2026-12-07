@@ -6,8 +6,10 @@
 
 #ifdef FUGUE_HELPER_ONNX
 #include <dlfcn.h>
+#include <sys/stat.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,38 +36,67 @@ struct OnnxRuntime {
     std::string why;     // why not, when not
     std::string version; // the library's, when it opened
     std::string addonLib; // the ONNX CUDA add-on's lib/ when the library is its (src/onnx_addon.h), else empty
+    std::optional<fugue_helper::FileIdentity> addonSeen; // the add-on's libonnxruntime.so.1 beside the binary when the library was opened, loaded or not
     Ort::Env *env = nullptr; // never freed: the process ends with _Exit
 };
 
+// The files as onnx_addon.h asks for them: whether one is there, its text, its identity.
+inline bool fileThere(const std::string &file) {
+    std::error_code none;
+    return fs::exists(file, none);
+}
+inline std::string fileText(const std::string &file) {
+    std::ifstream in(file);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+inline std::optional<fugue_helper::FileIdentity> fileIdentity(const std::string &file) {
+    struct stat info {};
+    if (::stat(file.c_str(), &info) != 0)
+        return std::nullopt;
+    return fugue_helper::FileIdentity{static_cast<unsigned long long>(info.st_dev), static_cast<unsigned long long>(info.st_ino)};
+}
+// The folder of the helper binary, or empty.
+inline std::string binaryDir() {
+    std::error_code ec;
+    const fs::path self = fs::read_symlink("/proc/self/exe", ec);
+    return ec ? std::string() : self.parent_path().string();
+}
+inline std::string onnxRuntimeEnv() {
+    const char *own = std::getenv("FUGUE_ONNXRUNTIME");
+    return own ? own : "";
+}
+
+// Set as onnxRuntime() first runs: before it, nothing is loaded, so nothing can be stale (onnxRuntimeStale, registry.cpp).
+inline std::atomic<bool> &onnxRuntimeTried() {
+    static std::atomic<bool> tried{false};
+    return tried;
+}
+
 inline const OnnxRuntime &onnxRuntime() {
     static const OnnxRuntime runtime = [] {
+        onnxRuntimeTried() = true;
         OnnxRuntime r;
         std::vector<std::string> names;
-        std::error_code ec;
-        const fs::path self = fs::read_symlink("/proc/self/exe", ec);
-        const char *own = std::getenv("FUGUE_ONNXRUNTIME");
+        const std::string dir = binaryDir();
+        const std::string own = onnxRuntimeEnv();
+        r.addonSeen = fugue_helper::onnxAddonIdentity(dir, fileThere, fileText, fileIdentity);
         // The ONNX CUDA add-on, when there is one: FUGUE_ONNXRUNTIME at its library, else its onnx-cuda/ folder beside the binary, which is
         // tried before the CPU build in lib/. Without one, the order is what it was.
-        r.addonLib = fugue_helper::onnxAddonLib(own ? own : "", ec ? std::string() : self.parent_path().string(),
-                                                [](const std::string &file) { std::error_code none; return fs::exists(file, none); },
-                                                [](const std::string &file) {
-                                                    std::ifstream in(file);
-                                                    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                                                });
-        if (own && *own)
+        r.addonLib = fugue_helper::onnxAddonLib(own, dir, fileThere, fileText);
+        if (!own.empty())
             names.push_back(own);
         else if (!r.addonLib.empty())
             names.push_back(r.addonLib + "/libonnxruntime.so.1");
-        if (!ec) { // beside the binary, then in its lib/, where the portable tarballs carry a CPU build (bin/package-helper)
-            names.push_back((self.parent_path() / "libonnxruntime.so.1").string());
-            names.push_back((self.parent_path() / "lib" / "libonnxruntime.so.1").string());
+        if (!dir.empty()) { // beside the binary, then in its lib/, where the portable tarballs carry a CPU build (bin/package-helper)
+            names.push_back((fs::path(dir) / "libonnxruntime.so.1").string());
+            names.push_back((fs::path(dir) / "lib" / "libonnxruntime.so.1").string());
         }
         names.push_back("libonnxruntime.so.1");
         names.push_back("libonnxruntime.so");
         void *library = nullptr;
         std::string last, loaded;
         for (const std::string &name : names) {
-            if (name.find('/') != std::string::npos && !fs::exists(name, ec))
+            if (name.find('/') != std::string::npos && !fileThere(name))
                 continue;
             library = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
             if (library) {

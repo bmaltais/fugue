@@ -107,7 +107,7 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/data/bert-base-uncased-vocab.txt FUGUE
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/data/bert-base-uncased-vocab.txt)
 configure_file(src/data/bert_vocab_data.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/bert_vocab_data.cpp @ONLY)
 
-add_executable(fugue-helper src/main.cpp src/ops/registry.cpp src/ops/reconstruct.cpp src/ops/removebg.cpp src/ops/segment.cpp src/ops/find.cpp src/ops/removeobject.cpp src/ops/depth.cpp src/ops/object3d.cpp src/ops/op.h src/ops/onnx_support.h src/ops/segment.h src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/sam.h src/sam_run.h src/sam_zip.h src/dino.h src/dino_run.h src/wordpiece.h src/wordpiece_tables.h src/bert_vocab.h src/lama.h src/lama_run.h src/depth.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h)
+add_executable(fugue-helper src/main.cpp src/ops/registry.cpp src/ops/reconstruct.cpp src/ops/removebg.cpp src/ops/segment.cpp src/ops/find.cpp src/ops/removeobject.cpp src/ops/depth.cpp src/ops/object3d.cpp src/ops/op.h src/ops/onnx_support.h src/ops/segment.h src/model_pick.h src/job_refs.h src/restore.h src/reconstruct.h src/object3d.h src/birefnet.h src/sam.h src/sam_run.h src/sam_zip.h src/dino.h src/dino_run.h src/wordpiece.h src/wordpiece_tables.h src/bert_vocab.h src/lama.h src/lama_run.h src/depth.h src/onnx_image.h src/onnx_file.h src/pil_resize.h src/fetch.h src/sha256.h src/upload.h src/http_gate.h src/tls_trust.h src/run_job.h)
 target_link_libraries(fugue-helper PRIVATE stable-diffusion)
 # TLS for `fetch` (src/fetch.h, spec 8.7): the helper's own client (src/http_get.h) over OpenSSL, certificates
 # verified against the system's store (src/tls_trust.h). Without OpenSSL the helper still builds and serves, and says in `describe` that
@@ -177,8 +177,9 @@ target_link_libraries(fugue-helper-fetch-test PRIVATE fugue_helper_tls)
 target_compile_options(fugue-helper-fetch-test PRIVATE -Wall -Wextra)
 add_test(NAME fetch COMMAND fugue-helper-fetch-test)
 
-# The options for a session someone else starts (src/serve_flags.h): stdin EOF, idle exit, the Unix socket, no shared port. No engine: not built by default.
-add_executable(fugue-helper-serve-flags-test EXCLUDE_FROM_ALL test/serve_flags_test.cpp src/serve_flags.h)
+# The options for a session someone else starts (src/serve_flags.h): stdin EOF, idle exit, the Unix socket, no shared port; and a job in a child
+# process (src/run_job.h). No engine: not built by default.
+add_executable(fugue-helper-serve-flags-test EXCLUDE_FROM_ALL test/serve_flags_test.cpp src/serve_flags.h src/run_job.h)
 target_include_directories(fugue-helper-serve-flags-test SYSTEM PRIVATE ${sdcpp_SOURCE_DIR}/thirdparty)
 target_include_directories(fugue-helper-serve-flags-test PRIVATE src)
 target_link_libraries(fugue-helper-serve-flags-test PRIVATE Threads::Threads)
