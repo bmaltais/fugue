@@ -2584,6 +2584,16 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Decisions: the ask is once per run batch, in the same question as the downloads, so one yes covers both (medium-high); Cancel is the only no, there is no "download it instead" here: Get ready still offers "Get it on <host>" for such a file (medium).
 - Not checked by a person: the dialog on a real display.
 
+### 2026-12-07 Download question: "Always use <host>'s copy of this file" (#997 item 5, owner's decision; confidence medium-high)
+
+- Control: `src/run/HostDownloadQuestion.qml`, a `KitGroup` (`hostDownloadAlwaysRow`) with one `KitRow` and a `KitToggle` (`hostDownloadAlways`); `CanvasRuns::answerDownload(allow, remember)`; the answers live in `remote-consent.json` (`hostFiles`, `RemoteConsent`).
+- Old: a host's own file of the workflow's file's name and another size ("Use the files gx10 has?") was asked on every run.
+- New: below the question's sentence, a switch row "Always use gx10's copy of this file" ("of these files" with more than one), unticked each time. Shown only while the question offers a host's own file (the rows with "Use it?"), never while it downloads. Ticked with **Use and run** (or **Download and run**), each such file is kept for that host and that file (the workflow's file's name and size, the host's file's name and size); a later run for them does not ask and its output still says the node read the host's own file. **Cancel**, Escape and a no keep nothing, ticked or not. Removing the host forgets its files (as it forgets the off-machine answers); a host whose address changed asks again.
+- Convention: the kit's switch row (as the settings rows); Space flips it, Tab reaches it, assistive tools hear a checkbox named by its text. Refs: Chrome's "Always allow" on a permission prompt, kept per site.
+- Rules met: Floor (the kit's 7u switch), Primary (still one: the yes), Words (names the host and says what it keeps and how it is forgotten), Keyboard (Tab to the switch, Space flips, Enter and Escape as the question's), Right-to-left (the question's mirrored layout).
+- Decisions (each to confirm): a switch in the kit's row, not a Qt CheckBox, as every other yes/no setting is (high); unticked by default and not remembered across questions (high); kept per host and per file, so a changed file on the host asks again (high); the command line keeps `--use-host-files` and does not read the stored answers (medium).
+- Not checked by a person: the question on a real display (a picture is written with FUGUE_SHOT_DIR by test_host_download_shots).
+
 ### 2026-11-28 Providers page: the SSH host row (epic #735; decided without the owner, to confirm)
 
 - Control: an `ssh` row of `ProvidersPage.qml` (`providerAddress-N` as the Destination, `providerField-N-jump`, `providerField-N-models`, the Advanced `providerField-N-helper`, `-cache`, `-cache_max_gb`, `-idle_timeout_s`, and `providerTest-N`), the preset "SSH host" of Add a service > Your own machines (`provider_presets.cpp`); `SettingsModel::testProvider` and `providerTests`.

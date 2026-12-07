@@ -19,6 +19,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutex>
@@ -47,16 +48,26 @@ QMutex &fileLock() {
     return mutex;
 }
 
-QJsonObject readInstances(const QString &path) {
+QJsonObject readDocument(const QString &path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
-    return QJsonDocument::fromJson(file.readAll()).object().value("instances").toObject();
+    return QJsonDocument::fromJson(file.readAll()).object();
 }
 
-Errors writeInstances(const QString &path, const QJsonObject &instances) {
-    return replaceFile(path, writeJson(QJsonObject{{"instances", instances}}), QFileInfo(path).fileName(), FileMode::OwnerOnly);
+QJsonObject readInstances(const QString &path) { return readDocument(path).value("instances").toObject(); }
+
+// The host files the person said to always use (#997): {"<instance>": {"fingerprint": ..., "files": [key, ...]}}.
+QJsonObject readHostFiles(const QString &path) { return readDocument(path).value("hostFiles").toObject(); }
+
+Errors writeDocument(const QString &path, const QJsonObject &instances, const QJsonObject &hostFiles) {
+    QJsonObject document{{"instances", instances}};
+    if (!hostFiles.isEmpty())
+        document.insert("hostFiles", hostFiles);
+    return replaceFile(path, writeJson(document), QFileInfo(path).fileName(), FileMode::OwnerOnly);
 }
+
+Errors writeInstances(const QString &path, const QJsonObject &instances) { return writeDocument(path, instances, readHostFiles(path)); }
 
 } // namespace
 
@@ -299,9 +310,48 @@ Errors RemoteConsent::prune(const QList<ProviderInstance> &instances) {
         for (const ProviderInstance &instance : instances)
             if (instance.name == it.key() && consentFingerprint(instance) == it.value().toString())
                 left.insert(it.key(), it.value());
-    if (left.size() == kept.size())
+    // The always-use answers go with their host: gone when the instance is removed or its address or type changed.
+    const QJsonObject keptFiles = readHostFiles(m_path);
+    QJsonObject leftFiles;
+    for (auto it = keptFiles.begin(); it != keptFiles.end(); ++it)
+        for (const ProviderInstance &instance : instances)
+            if (instance.name == it.key() && consentFingerprint(instance) == it.value().toObject().value("fingerprint").toString())
+                leftFiles.insert(it.key(), it.value());
+    if (left.size() == kept.size() && leftFiles.size() == keptFiles.size())
         return {};
-    return writeInstances(m_path, left);
+    return writeDocument(m_path, left, leftFiles);
+}
+
+bool RemoteConsent::hostFileAllowed(const ProviderInstance &host, const QString &key, const QString &hostHash) const {
+    const QJsonObject entry = readHostFiles(m_path).value(host.name).toObject();
+    if (entry.value("fingerprint").toString() != consentFingerprint(host) || !entry.value("files").toArray().contains(key))
+        return false;
+    const QString kept = entry.value("hashes").toObject().value(key).toString();
+    return kept.isEmpty() || hostHash.isEmpty() || kept == hostHash; // a file known to have changed content asks again
+}
+
+Errors RemoteConsent::allowHostFiles(const ProviderInstance &host, const QMap<QString, QString> &keys) {
+    if (keys.isEmpty())
+        return {};
+    QMutexLocker lock(&fileLock());
+    QJsonObject all = readHostFiles(m_path);
+    QJsonObject entry = all.value(host.name).toObject();
+    const bool same = entry.value("fingerprint").toString() == consentFingerprint(host);
+    QJsonArray files = same ? entry.value("files").toArray() : QJsonArray();
+    QJsonObject hashes = same ? entry.value("hashes").toObject() : QJsonObject();
+    for (auto it = keys.cbegin(); it != keys.cend(); ++it) {
+        if (!files.contains(it.key()))
+            files.append(it.key());
+        if (it.value().isEmpty())
+            hashes.remove(it.key());
+        else
+            hashes.insert(it.key(), it.value());
+    }
+    QJsonObject made{{"fingerprint", consentFingerprint(host)}, {"files", files}};
+    if (!hashes.isEmpty())
+        made.insert("hashes", hashes);
+    all.insert(host.name, made);
+    return writeDocument(m_path, readInstances(m_path), all);
 }
 
 } // namespace fugue

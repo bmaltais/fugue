@@ -1181,6 +1181,111 @@ private slots:
         QVERIFY(rig.kept->unverified(gx10Instance()).isEmpty()); // chosen knowingly: nothing waits to be dropped
     }
 
+    // #997: "Always use gx10's copy of this file": a yes with it ticked is kept per host and file with the remembered consents; the next run
+    // does not ask and says in its output that it read the host's file; another file of that host (another size) asks again.
+    void alwaysUsingAHostsFileIsKeptAndSkipsTheQuestion() {
+        Rig rig;
+        rig.documentModels = recordedModels();
+        const QString onHost = QStringLiteral("diffusion_models/flux-2-klein-4b.safetensors");
+        rig.hostList = listOf(onHost, kSize + 1000);
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        QJsonObject done;
+        connect(rig.service.get(), &RunService::event, this, [&](const QString &, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.done"))
+                done = event;
+        });
+        const QString first = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        QTRY_COMPARE(asked.size(), 1);
+        rig.service->answerHostDownloads(first, true, asked.first().at(2).toInt(), true);
+        finishJobs(rig);
+        QTRY_VERIFY(!done.isEmpty());
+        QFile file(rig.dir.path() + "/remote-consent.json");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject kept = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(kept.value("hostFiles").toObject().value("gx10").toObject().value("files").toArray().size(), 1);
+
+        // The same file again: nothing is asked, the run reads the host's file and says so.
+        done = {};
+        rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        finishJobs(rig);
+        QTRY_VERIFY(!done.isEmpty());
+        QCOMPARE(asked.size(), 1);
+        bool said = false;
+        for (const QJsonValue &error : done.value("errors").toArray())
+            said |= error.toObject().value("code").toString() == QLatin1String("model_other_size_on_host");
+        QVERIFY(said);
+
+        // The host's file changed (another size): another file, so it asks again.
+        rig.hostList = listOf(onHost, kSize + 2000);
+        done = {};
+        rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        QTRY_COMPARE(asked.size(), 2);
+    }
+
+    // #997: the question's rows leave out a trusted file, so a row index chosen in the question is the plan's item among the listed ones.
+    void chooseCountsOnlyTheRowsTheQuestionLists() {
+        HostDownload trusted;
+        trusted.sameName = true;
+        trusted.trusted = true;
+        trusted.model = QStringLiteral("own.safetensors");
+        HostDownload fetch;
+        fetch.model = QStringLiteral("a.safetensors");
+        fetch.hostName = QStringLiteral("diffusion_models/a.safetensors");
+        DownloadVariant first, second;
+        first.name = QStringLiteral("a.safetensors");
+        second.name = QStringLiteral("a-fp8.safetensors");
+        second.size = 100;
+        fetch.variants = {first, second};
+        HostDownloadPlan plan;
+        plan.items = {trusted, fetch};
+        QVERIFY(plan.choose(0, 1)); // row 0 is the download, not the trusted file
+        QCOMPARE(plan.items.at(1).variant, 1);
+        QCOMPARE(plan.items.at(1).model, QStringLiteral("a-fp8.safetensors"));
+        QVERIFY(!plan.choose(1, 1)); // only one row
+    }
+
+    // #997: what a yes is kept for names the workflow's file by its hash, and the host's own file's hash is compared apart from the key.
+    void theTrustKeyNamesTheWorkflowsFileByItsHash() {
+        HostDownload item;
+        item.resource = QStringLiteral("fugue/diffusion-model");
+        item.model = QStringLiteral("a.safetensors");
+        item.size = 10;
+        item.hostFile = QStringLiteral("a.safetensors");
+        item.hostSize = 11;
+        item.baseHash = QStringLiteral("sha256:aa");
+        HostDownload other = item;
+        other.baseHash = QStringLiteral("sha256:bb"); // another workflow file of the same name and size
+        QVERIFY(item.trustKey() != other.trustKey());
+        other = item;
+        other.hostHash = QStringLiteral("sha256:cc"); // the host's hash is not in the key
+        QCOMPARE(item.trustKey(), other.trustKey());
+    }
+
+    // #997: a plain yes keeps nothing, and a no (even with the box ticked) keeps nothing: the question comes back.
+    void aYesWithoutAlwaysAndANoKeepNothing() {
+        Rig rig;
+        rig.documentModels = recordedModels();
+        rig.hostList = listOf(QStringLiteral("diffusion_models/flux-2-klein-4b.safetensors"), kSize + 1000);
+        QSignalSpy asked(rig.service.get(), &RunService::hostDownloadsNeeded);
+        QString queuedRun;
+        connect(rig.service.get(), &RunService::event, this, [&](const QString &run, const QJsonObject &event) {
+            if (event.value("event").toString() == QLatin1String("run.queued"))
+                queuedRun = run;
+        });
+        const QString yes = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        QTRY_COMPARE(asked.size(), 1);
+        rig.service->answerHostDownloads(yes, true, asked.first().at(2).toInt());
+        QTRY_COMPARE(queuedRun, yes);
+        QVERIFY(!QFileInfo::exists(rig.dir.path() + "/remote-consent.json"));
+        const QString no = rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        QTRY_COMPARE(asked.size(), 2);
+        rig.service->answerHostDownloads(no, false, asked.last().at(2).toInt(), true);
+        QTest::qWait(100);
+        QVERIFY(!QFileInfo::exists(rig.dir.path() + "/remote-consent.json"));
+        rig.service->start(rig.request(handleOf("flux-2-klein-4b.safetensors", kHash)));
+        QTRY_COMPARE(asked.size(), 3);
+    }
+
     // #814 on the command line: a file the host has by name and size runs at once (the replacement) and is asked to be hashed; one of another
     // size refuses with the list and names --use-host-files, which uses it.
     void theCliUsesAHostsFileByNameAndAsksForAnotherSize() {

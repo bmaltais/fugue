@@ -170,6 +170,9 @@ struct HostDownload {
     QString hostFile;
     qint64 hostSize = -1;
     QString hostHash; // the host's hash of its file, when it has one (a sameName file hashed to another content)
+    // The person said to always use this host's file (#997, RemoteConsent::hostFileAllowed): the question does not list it and the run reads it,
+    // saying so as it does after a yes.
+    bool trusted = false;
     // The versions to choose among (the file the workflow names first); fewer than two: no choice. `variant` is the one chosen: the fields
     // above (model, hostName, size, source, sha256, replacement) are its.
     QList<DownloadVariant> variants;
@@ -185,6 +188,10 @@ struct HostDownload {
     // One model on one host: what makes two questions' lists the same.
     // (the replaced hash and the file that replaces it are part of it: two runs with different swapped-in files are not one question)
     QString key() const;
+    // What "always use the host's copy" is kept for: this host's file of this name and size, for the workflow's file of that name and size.
+    QString trustKey() const;
+    // A host's own file of another size that the person can say yes to (so also to always).
+    bool trustable() const { return sameName && downloadable(); }
     QString sourceHost() const { return source.host(); }
     QJsonObject toJson() const;
 };
@@ -197,6 +204,8 @@ struct HostDownloadPlan {
     bool allDownloadable() const;
     // Some model has to be fetched, or a host's file of the same name and another size confirmed (not every one is there already): the run asks.
     bool needsDownload() const;
+    // Marks the files `trusted` says the person always uses; the question then leaves them out.
+    void markTrusted(const std::function<bool(const HostDownload &)> &trusted);
     // The models to fetch (not a `sameName` one: nothing is fetched for it, and not an upload).
     QList<HostDownload> toFetch() const;
     // The files of this computer to send (#756), after the fetches.
@@ -210,7 +219,7 @@ struct HostDownloadPlan {
     qint64 totalBytes() const;
     // The bytes to send from this computer.
     qint64 uploadBytes() const;
-    // Chooses version `variant` of item `item` of toFetch(): the file, its source and its hash are the version's, and the run reads that file on the
+    // Chooses version `variant` of item `item` of the rows the question lists (toAsk(), so not a present or trusted one): the file, its source and its hash are the version's, and the run reads that file on the
     // host (uses()). False for an index that is out of range.
     bool choose(int item, int variant);
     // Re-checks a source's host against these offers (set by planHostDownloads), when a version is chosen.

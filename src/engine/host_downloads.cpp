@@ -232,7 +232,7 @@ void fillVariants(HostDownload &item, const SourceLookup &lookup) {
 bool HostDownloadPlan::choose(int itemIndex, int variantIndex) {
     int seen = 0;
     for (HostDownload &item : items) {
-        if (item.present)
+        if (item.present || item.trusted) // the rows the question lists (toAsk)
             continue;
         if (seen++ != itemIndex)
             continue;
@@ -274,6 +274,10 @@ bool HostDownloadPlan::choose(int itemIndex, int variantIndex) {
 QString HostDownload::key() const {
     return QStringLiteral("%1\n%2\n%3\n%4\n%5\n%6\n%7").arg(host, resource, model, QString::number(size), replaces, replacement.value(QStringLiteral("hash")).toString(),
                                                           sameName || byName ? hostFile + QLatin1Char('/') + QString::number(hostSize) : QString());
+}
+
+QString HostDownload::trustKey() const {
+    return QStringLiteral("%1\n%2\n%3\n%4\n%5\n%6").arg(resource, model, QString::number(size), baseHash, hostFile, QString::number(hostSize));
 }
 
 QString replacementNote(const HostDownload &item) {
@@ -349,7 +353,12 @@ bool HostDownloadPlan::allDownloadable() const {
 }
 
 bool HostDownloadPlan::needsDownload() const {
-    return std::any_of(items.cbegin(), items.cend(), [](const HostDownload &item) { return !item.present; });
+    return std::any_of(items.cbegin(), items.cend(), [](const HostDownload &item) { return !item.present && !item.trusted; });
+}
+
+void HostDownloadPlan::markTrusted(const std::function<bool(const HostDownload &)> &trusted) {
+    for (HostDownload &item : items)
+        item.trusted = item.trustable() && !item.present && trusted(item);
 }
 
 QList<HostDownload> HostDownloadPlan::toFetch() const {
@@ -371,7 +380,7 @@ QList<HostDownload> HostDownloadPlan::toUpload() const {
 QList<HostDownload> HostDownloadPlan::toAsk() const {
     QList<HostDownload> list;
     for (const HostDownload &item : items)
-        if (!item.present)
+        if (!item.present && !item.trusted)
             list.append(item);
     return list;
 }

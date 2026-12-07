@@ -164,6 +164,44 @@ private slots:
         shot(app, "host-download-progress");
         press(app, "hostDownloadCancel");
         QTRY_VERIFY(!box->property("visible").toBool());
+        // #997: "Always use gx10's copy of this file" appears only on a question that offers a host's own file; unticked by default, reachable by
+        // Tab, named for assistive tools, and a question that is cancelled leaves nothing ticked for the next.
+        QJsonObject own = model("flux-2-klein-4b.safetensors", 7751105712, "huggingface.co", true);
+        own["same_name"] = true;
+        own["host_file"] = "diffusion_models/flux-2-klein-4b.safetensors";
+        own["host_size"] = 7751106712.0;
+        QJsonObject use{{"models", QJsonArray{own}}, {"hosts", QJsonArray{"gx10"}}, {"downloadable", true}, {"fetches", 0}, {"uploads", 0}};
+        emit service.hostDownloadsNeeded("run-4", use, 1);
+        QTRY_VERIFY(box->property("opened").toBool());
+        QObject *always = app.window->findChild<QObject *>("hostDownloadAlways");
+        QVERIFY(always);
+        QVERIFY(always->property("visible").toBool());
+        QVERIFY(!always->property("checked").toBool());
+        QVERIFY(always->property("activeFocusOnTab").toBool());
+        QCOMPARE(always->property("text").toString(), QStringLiteral("Always use gx10's copy of this file"));
+        QVERIFY(QMetaObject::invokeMethod(always, "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(box->property("always").toBool());
+        shot(app, "host-download-always");
+        press(app, "hostDownloadCancel"); // a no keeps nothing, and the next question starts unticked
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QVERIFY(!box->property("always").toBool());
+        // Two questions waiting: the second replaces the first in one change and starts unticked.
+        emit service.hostDownloadsNeeded("run-6", use, 1);
+        QTRY_VERIFY(box->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(always, "toggled", Q_ARG(bool, true)));
+        QTRY_VERIFY(box->property("always").toBool());
+        emit service.hostDownloadsNeeded("run-7", use, 1); // queued behind run-6
+        press(app, "hostDownloadCancel");                 // run-6 answered: run-7's question is shown
+        QTRY_COMPARE(box->property("shownRun").toString(), QStringLiteral("run-7"));
+        QVERIFY(!box->property("always").toBool());
+        QVERIFY(!always->property("checked").toBool());
+        press(app, "hostDownloadCancel");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        emit service.hostDownloadsNeeded("run-5", askable, 1); // a download of files the host lacks: no such choice
+        QTRY_VERIFY(box->property("opened").toBool());
+        QVERIFY(!always->property("visible").toBool());
+        press(app, "hostDownloadCancel");
+        QTRY_VERIFY(!box->property("visible").toBool());
         qDeleteAll(app.engine.rootObjects()); // the window goes before the runs and the bar it shows, as in main()
     }
 };

@@ -2664,7 +2664,7 @@ void CanvasRuns::chooseDownloadVariant(int item, int variant) {
     m_service->chooseHostDownloadVariant(ask->run, item, variant);
 }
 
-void CanvasRuns::answerDownload(bool allow) {
+void CanvasRuns::answerDownload(bool allow, bool remember) {
     const auto *ask = m_questions.first(QuestionLedger::Kind::Download);
     if (!ask)
         return;
@@ -2674,7 +2674,7 @@ void CanvasRuns::answerDownload(bool allow) {
     const int revision = ask->revision;
     if (!allow)
         m_questions.takeFirst(QuestionLedger::Kind::Download); // the run's own run.done comes from the run thread
-    m_service->answerHostDownloads(run, allow, revision);
+    m_service->answerHostDownloads(run, allow, revision, allow && remember); // only a yes is ever kept
 }
 
 namespace {
