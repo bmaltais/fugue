@@ -3,6 +3,8 @@
   " at %1": " at %1",
   " or ": " or ",
   "Start pod: %1…": "Start pod: %1…",
+  "Automatic (%1)": "Automatic (%1)",
+  "$%1/h": "$%1/h",
   "Sets Run AI nodes on to this host; a workflow's own choice and a node's own setting still win": "Sets Run AI nodes on to this host; a workflow's own choice and a node's own setting still win",
   "Use %1 for AI nodes": "Use %1 for AI nodes",
   "Run the AI nodes of every workflow left on Automatic here": "Run the AI nodes of every workflow left on Automatic here",

@@ -38,6 +38,10 @@ struct Machine {
 
 Machine machineOf(const ProviderInstance &instance);
 
+// The product an entry is, as the Providers page names it under its machine: "omarchy-local-ai", "Fugue helper", "Fugue helper over ssh",
+// "Fugue helper on a pod"; empty for any other type (a cloud API, a model server the person added), which goes by its own name.
+QString serviceProduct(const ProviderInstance &instance);
+
 // Where an entry came from, for its dim line: Found (omarchy-local-ai's own servers, read from its files), Paired (`fugue pair` wrote it),
 // Added (the person did), None (an entry on this computer: nothing to say).
 enum class Origin { None, Found, Paired, Added };

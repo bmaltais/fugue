@@ -696,16 +696,16 @@ ServiceFacts serviceFacts(const ProviderInstance &instance, Origin origin, const
     ServiceFacts facts;
     QString base;
     if (instance.type == QLatin1String("omarchy")) {
-        facts = {tr("Text models"), QStringLiteral("omarchy-local-ai"), {}, {tr("Text")}};
+        facts = {tr("Text models"), serviceProduct(instance), {}, {tr("Text")}};
         base = origin == Origin::None ? tr("The models omarchy-local-ai serves here") : tr("The models omarchy-local-ai serves there");
     } else if (instance.type == QLatin1String("fugue-helper")) {
-        facts = {tr("Images and model tools"), tr("Fugue helper"), {}, helperChips};
+        facts = {tr("Images and model tools"), serviceProduct(instance), {}, helperChips};
         base = instance.address.isEmpty() ? tr("Starts when a run needs it") : QString();
     } else if (instance.type == QLatin1String("ssh")) {
-        facts = {tr("Images and model tools"), tr("Fugue helper over ssh"), {}, helperChips};
+        facts = {tr("Images and model tools"), serviceProduct(instance), {}, helperChips};
     } else if (instance.type == QLatin1String("runpod")) {
         const RunPodSettings settings = RunPodSettings::fromInstance(instance);
-        facts = {instance.name, tr("Fugue helper on a pod"), {}, helperChips};
+        facts = {instance.name, serviceProduct(instance), {}, helperChips};
         QStringList parts;
         parts << (settings.gpus.isEmpty() ? tr("any GPU") : settings.gpus.first() + (settings.gpus.size() > 1 ? QStringLiteral(" +%1").arg(settings.gpus.size() - 1) : QString()));
         parts << (settings.dataCenter.isEmpty() ? tr("any data center") : settings.dataCenter);

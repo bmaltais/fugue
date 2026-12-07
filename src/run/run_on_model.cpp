@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <QLocale>
 
 #include <algorithm>
 
@@ -9,6 +10,7 @@
 #include "engine/helper_provider.h"
 #include "engine/links.h"
 #include "engine/paths.h"
+#include "engine/provider_machine.h"
 #include "engine/providers.h"
 #include "engine/runpod.h"
 #include "engine/settings.h"
@@ -39,6 +41,53 @@ QString placeOf(const QString &kind) {
 // The header mark's kind: as placeOf, but a model server on another machine of the network is a `server`, not this computer.
 QString markOf(const QString &kind) {
     return kind == QLatin1String("server") ? QStringLiteral("host") : placeOf(kind);
+}
+
+// A host or RunPod line as Settings > Providers places it (engine/provider_machine.h): "<machine> · <service>", such as "gx10-f5f4 · Fugue
+// helper" or "RunPod · RunPod A40 EU". A pod goes by its entry's name (one account, many pods), and so does an entry with no product or one
+// whose product another enabled entry of its machine shares, so no two lines read the same.
+QString lineText(const ProviderInstance &instance, const QList<Candidate> &all) {
+    const Machine machine = machineOf(instance);
+    QString service = instance.type == QLatin1String("runpod") ? QString() : serviceProduct(instance);
+    for (const Candidate &other : all)
+        if (!service.isEmpty() && other.instance.name != instance.name && other.instance.enabled && machineOf(other.instance) == machine &&
+            serviceProduct(other.instance) == service)
+            service.clear();
+    if (service.isEmpty())
+        service = instance.name;
+    return service == machine.title ? service : RunOnModel::tr("%1 · %2").arg(machine.title, service);
+}
+
+// A pod that is up adds its price per hour, as runpod.json kept it when it started (a file read; RunPod is not asked).
+QString pricedDetail(const QString &detail, const ProviderInstance &instance, const QString &state) {
+    if (instance.type != QLatin1String("runpod") || state != QLatin1String("ready"))
+        return detail;
+    const double price = loadRunPodState(instance.name).pricePerHour;
+    if (price <= 0)
+        return detail;
+    const QString hourly = RunOnModel::tr("$%1/h").arg(QLocale().toString(price, 'f', 2));
+    return detail.isEmpty() ? hourly : RunOnModel::tr("%1 · %2").arg(detail, hourly);
+}
+
+// The machine Automatic sends a helper's work to now, by the scheduler's own choice (selectProvider with no pin, over the answers of now):
+// its title when every stage someone offers goes to one machine; empty when nothing has answered yet, nothing offers a stage, or they split.
+QString automaticMachine(const QList<Candidate> &all) {
+    QString title;
+    for (const QString &capability : helperCapabilities()) {
+        Requirement requirement;
+        requirement.capability = capability;
+        const Result<Selection> chosen = selectProvider(all, requirement);
+        if (!chosen.ok())
+            continue;
+        for (const Candidate &candidate : all)
+            if (candidate.instance.name == chosen->instance) {
+                const QString here = machineOf(candidate.instance).title;
+                if (!title.isEmpty() && here != title)
+                    return {};
+                title = here;
+            }
+    }
+    return title;
 }
 
 } // namespace
@@ -228,23 +277,39 @@ QVariantList RunOnModel::podStartEntries(const QStringList &only) const {
 QVariantList RunOnModel::workflowEntries() const {
     QVariantList entries;
     const QList<Candidate> all = candidates();
+    const auto candidateNamed = [&all](const QString &name) -> const Candidate * {
+        for (const Candidate &candidate : all)
+            if (candidate.instance.name == name)
+                return &candidate;
+        return nullptr;
+    };
     for (const RunTarget &target : workflowTargets(all)) {
         const QString value = target.kind == QLatin1String("auto") ? QStringLiteral("auto") : target.name;
         QString state = target.state;
+        QString text = targetText(value);
+        QString detail;
+        const Candidate *candidate = nullptr;
         if (target.kind == QLatin1String("host") || target.kind == QLatin1String("runpod"))
-            for (const Candidate &candidate : all)
-                if (candidate.instance.name == target.name)
-                    state = stateOf(candidate);
-        QVariantMap entry{{"text", targetText(value)}, {"value", value}, {"detail", stateText(state)},
+            candidate = candidateNamed(target.name);
+        if (candidate) {
+            state = stateOf(*candidate);
+            text = lineText(candidate->instance, all);
+            detail = pricedDetail(stateText(state), candidate->instance, state);
+        } else {
+            detail = stateText(state);
+        }
+        QVariantMap entry{{"text", text}, {"value", value}, {"detail", detail},
                           {"checked", target.name == m_workflow}, {"dim", state == QLatin1String("not_running") || state == QLatin1String("not_answering")}};
         if (target.kind != QLatin1String("auto")) {
             entry.insert("place", placeOf(target.kind));
             entry.insert("placeHost", target.kind == QLatin1String("local") ? QString() : target.name);
         } else if (!m_default.target.isEmpty()) { // Automatic follows this computer's setting: the row says where that is
-            entry.insert("text", tr("%1 (your default)").arg(targetText(m_default.target)));
+            entry.insert("text", tr("%1 (your default)").arg(targetText(m_default.target))); // as the run bar says it (workflowText)
             const QString kind = kindOfTarget(m_default.target);
             entry.insert("place", kind);
             entry.insert("placeHost", kind == QLatin1String("local") ? QString() : m_default.target);
+        } else if (const QString where = automaticMachine(all); !where.isEmpty()) { // where the scheduler would send the work now
+            entry.insert("text", tr("Automatic (%1)").arg(where));
         }
         entries.append(entry);
     }
@@ -300,7 +365,8 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
     entries.append(QVariantMap{{"text", tr("Workflow default (%1)").arg(targetText(choice()))}, {"value", QStringLiteral("auto")},
                                {"checked", pinnedAll(QString())}});
     QStringList pods; // the RunPod instances that could run these nodes, for their Start
-    for (const Candidate &candidate : candidates()) {
+    const QList<Candidate> all = candidates();
+    for (const Candidate &candidate : all) {
         int can = 0;
         for (const QString &id : placeable)
             can += canRunAll(candidate, m_canvas->needsOf(id)) ? 1 : 0;
@@ -308,9 +374,9 @@ QVariantList RunOnModel::nodeEntries(const QStringList &nodes) const {
             continue;
         const QString kind = targetKind(candidate.instance);
         const QString state = stateOf(candidate);
-        const QString detail = can < placeable.size() ? tr("%1 of %2 nodes").arg(can).arg(placeable.size()) : stateText(state);
+        const QString detail = can < placeable.size() ? tr("%1 of %2 nodes").arg(can).arg(placeable.size()) : pricedDetail(stateText(state), candidate.instance, state);
         const bool local = kind == QLatin1String("local");
-        QVariantMap entry{{"text", local ? tr("This computer (%1)").arg(candidate.instance.name) : candidate.instance.name},
+        QVariantMap entry{{"text", local ? tr("This computer (%1)").arg(candidate.instance.name) : lineText(candidate.instance, all)},
                           {"value", candidate.instance.name}, {"detail", detail}, {"checked", pinnedAll(candidate.instance.name)},
                           {"dim", state == QLatin1String("not_running") || state == QLatin1String("not_answering")},
                           {"place", placeOf(kind)}};
