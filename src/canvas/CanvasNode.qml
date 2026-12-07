@@ -61,6 +61,7 @@ Item {
     required property var compare          // Compare Images: its result's pictures (#62), else empty
     required property var compareView      // its viewer's state
     required property var media            // a video or sound result's player (#116): {type, url, label, file, ...}, else empty
+    required property var frameVideo       // Video Frame: the video at its input, as `media` with frames and fps, else empty
     required property var viewport         // a 3D view's (spec 14.6): {points, overlay} once it made a cloud, else empty
     required property string updateAvailable // a group the library has a newer version of (5.3)
     required property string newerMajor // a node on an older installed major: the newest version to move to (3.6)
@@ -843,6 +844,8 @@ Item {
             readonly property bool framed: node.thumbnailCrop.width > 0
             // A video or a sound result (Save Video, Save Audio, Preview): a player in the slot at full detail.
             readonly property bool playable: node.media.url !== undefined
+            // Video Frame: the video at its input, to step through and pick the frame from, at full detail; zoomed out, its own result.
+            readonly property bool picking: node.frameVideo.url !== undefined
             // One Loader, so a node costs the one item it always did (#5).
             Loader {
                 id: pictureLoader
@@ -854,7 +857,7 @@ Item {
                 objectName: "thumbnail"
                 sourceComponent: !face.full ? (face.cropping || face.framed ? cropThumbnailComponent : thumbnailComponent) : face.comparing ? compareComponent
                                  : face.viewing ? viewportComponent : face.making ? makeComponent
-                                 : face.cropping ? cropComponent : face.straightening ? straightenComponent : face.masked ? maskComponent
+                                 : face.picking ? frameComponent : face.cropping ? cropComponent : face.straightening ? straightenComponent : face.masked ? maskComponent
                                  : face.playable ? mediaComponent : face.framed ? cropThumbnailComponent : thumbnailComponent
                 onItemChanged: node.compareItem = face.comparing && face.full ? item : null
                 Component {
@@ -1011,6 +1014,22 @@ Item {
                         kept: node.thumbnailCrop
                         compact: face.compact
                         opacity: node.thumbnailDim ? 0.5 : 1
+                    }
+                }
+                Component {
+                    id: frameComponent
+                    VideoFrameView {
+                        objectName: "frameViewer"
+                        card: node
+                        canvasModel: node.canvasModel
+                        nodeId: node.nodeId
+                        look: node.look
+                        video: node.frameVideo
+                        port: node.inputs.find(p => p.name === "position") ?? ({})
+                        // The file is opened only while the node is in view, as the player's is.
+                        inView: node.inView
+                        corner: face.compact ? face.pictureCorner : node.look.thumbCorner
+                        onPressed: node.canvasModel.select([node.nodeId])
                     }
                 }
                 Component {

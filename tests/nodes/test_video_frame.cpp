@@ -7,6 +7,7 @@
 #include <QtTest>
 
 #include "engine/file_hashes.h"
+#include "engine/frame_pick.h"
 #include "engine/media.h"
 #include "engine/registry.h"
 #include "engine/vips.h"
@@ -87,6 +88,20 @@ private slots:
         QCOMPARE(brightestChannel(video, 0.5), 1);
         QCOMPARE(brightestChannel(video, 1.0), 2);
         QCOMPARE(brightestChannel(video, 0.8), 2); // 1.6 frames in: the nearest is the last
+    }
+
+    // The face writes a frame's position as framepick::position and the kernel reads it back with framepick::at: every frame of
+    // every length comes back as itself, also where the fraction is not a whole number of the input's 0.05 steps.
+    void aFramesPositionPicksThatFrame() {
+        for (qint64 count = 1; count <= 2000; ++count)
+            for (qint64 frame = 0; frame < count; ++frame)
+                QCOMPARE(framepick::at(framepick::position(frame, count), count), frame);
+        QCOMPARE(framepick::count(0, 2.0, 24), qint64(48)); // no count in the container: its length times its rate
+        QCOMPARE(framepick::count(47, 2.0, 24), qint64(47));
+        QCOMPARE(framepick::at(-1, 10), qint64(0));
+        QCOMPARE(framepick::at(2, 10), qint64(9));
+        const MediaHandle video = clip(QStringLiteral("mp4"));
+        QCOMPARE(brightestChannel(video, framepick::position(1, 3)), 1);
     }
 };
 

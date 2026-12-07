@@ -30,6 +30,8 @@ Item {
     property string kind: "video"
     property string label
     property bool expandable: false
+    // The bar; off where the caller draws its own controls (Video Frame's face), which drive the player through `engine` and seek().
+    property bool bar: true
     // The card showing it (CanvasNode), none off the canvas: where another card lies over this one its bar and volume wheel are not its own.
     property var card: null
     // The picture's corner: the thumbnail's by default; the Compact node card gives the well's (docs/canvas-look.md 20.14).
@@ -119,7 +121,7 @@ Item {
         visible: view.kind !== "video" || view.failed || !view.hasSource
         anchors.fill: parent
         anchors.margins: 2 * view.look.unit
-        anchors.bottomMargin: view.barHeight + 2 * view.look.unit
+        anchors.bottomMargin: (view.bar ? view.barHeight : 0) + 2 * view.look.unit
         text: view.failed ? qsTr("Cannot play this file") : view.label
         textFormat: Text.PlainText
         horizontalAlignment: Text.AlignHCenter
@@ -149,6 +151,7 @@ Item {
     Rectangle {
         id: bar
         objectName: "mediaBar"
+        visible: view.bar
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom

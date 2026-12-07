@@ -2155,6 +2155,49 @@ private slots:
         QTRY_VERIFY((button = item(r.app.window->contentItem(), "make3dButton")) && !button->isEnabled());
     }
 
+    // Video Frame's face (VideoFrameView.qml): before any run it shows the clip of the Load Video that feeds it, counted as the kernel
+    // counts it; a pick writes the frame's exact fraction (not the 0.05 step) as one undo step, and a run takes that frame. The clip's
+    // four frames are red, green, blue and white, so the picture names the frame.
+    void aVideoFrameFacePicksTheFrameARunTakes() {
+        const QString clip = pictures.filePath("rgbw.mp4");
+        QStringList args{"-nostdin", "-hide_banner", "-loglevel", "error", "-y"};
+        for (const char *colour : {"red", "lime", "blue", "white"})
+            args << "-f" << "lavfi" << "-i" << QStringLiteral("color=c=%1:s=32x32:r=1:d=1").arg(QLatin1String(colour));
+        args << "-filter_complex" << "[0][1][2][3]concat=n=4,settb=1/24,setpts=N,fps=24[v]"
+             << "-map" << "[v]" << "-c:v" << "libx264" << "-pix_fmt" << "yuv444p" << "-qp" << "0" << clip;
+        QProcess ffmpeg;
+        ffmpeg.start(QStringLiteral("ffmpeg"), args);
+        QVERIFY(ffmpeg.waitForFinished(30000) && ffmpeg.exitCode() == 0);
+        const QByteArray graph = QStringLiteral(R"({"fugue": 1,
+  "graph": {"nodes": {"load": {"type": "fugue/load-video", "version": "1.0.0", "inputs": {"file": "%1"}},
+                      "vf": {"type": "fugue/video-frame", "version": "1.0.0", "inputs": {"video": {"from": "load.video"}}}}},
+  "layout": {"nodes": {"load": {"pos": [0, 0]}, "vf": {"pos": [400, 0]}}, "view": {"center": [500, 300], "zoom": 1}}})").arg(clip).toUtf8();
+        RunApp r(graph);
+        QVERIFY(r.app.open());
+        QTRY_COMPARE(r.role("vf", NodeList::FrameVideo).toMap().value("frames").toInt(), 4);
+        QCOMPARE(r.role("vf", NodeList::FrameVideo).toMap().value("fps").toDouble(), 24.0);
+        QQuickItem *face = nullptr;
+        QTRY_VERIFY((face = item(r.app.window->contentItem(), "frameViewer")));
+        QCOMPARE(face->property("picked").toInt(), 3); // the default position, 1: the last frame
+        QVERIFY(QMetaObject::invokeMethod(face, "pick", Q_ARG(QVariant, 1)));
+        QCOMPARE(r.app.model.undoStack()->count(), 1);
+        QCOMPARE(r.app.model.widgets()->value("vf", "position").toDouble(), 1.0 / 3.0);
+        QTRY_COMPARE(item(face, "frameReadout")->property("text").toString(), QStringLiteral("Frame 2 of 4 (0.04 s)"));
+        // Picking the frame it already has writes nothing.
+        QVERIFY(QMetaObject::invokeMethod(face, "pick", Q_ARG(QVariant, 1)));
+        QCOMPARE(r.app.model.undoStack()->count(), 1);
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        r.app.model.select({"vf"});
+        QVERIFY(!r.runs->runToSelected().isEmpty());
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.last().at(1).toString(), QStringLiteral("ok"));
+        QTRY_VERIFY(!r.role("vf", NodeList::Thumbnail).toString().isEmpty());
+        const QImage taken(QUrl(r.role("vf", NodeList::Thumbnail).toString()).toLocalFile());
+        const QColor middle = taken.pixelColor(taken.width() / 2, taken.height() / 2);
+        QVERIFY2(middle.green() > 200 && middle.red() < 60 && middle.blue() < 60, qPrintable(middle.name()));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
     // Run from here (#701): the nodes before the selected one are held as the shown result had them, so they are cache hits; the
     // selected node and the sinks after it run, a sink beside them does not, and the canvas's own seed is left as it was.
     void runFromHereHoldsARandomSeedUpstreamAndRunsOnlyWhatFollows() {

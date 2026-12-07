@@ -372,6 +372,7 @@ private:
         int inputWidth = 0;
         int inputHeight = 0;
         bool inputMissing = false;
+        QVariantMap inputMedia; // a Load Video's file before it runs: its player (playerOf), for the Video Frame it feeds
         QHash<QString, QString> inner; // a group's nodes: path id -> state
         QHash<QString, qreal> innerSeconds;
         bool fromCheck = false; // `error` is a kernel's check() error (#600), not a run's: the next check decides it
@@ -444,6 +445,8 @@ private:
     static QString pictureId(const QString &thumbnailUrl);
     Picture cropSource(const QString &tab, const QString &node) const;
     Picture pictureOf(const QString &tab, const QString &from) const;
+    // The video a node `from` gives (its result, else a Load Video's file before it runs): its player (playerOf), else empty.
+    QVariantMap videoOf(const QString &tab, const QString &from) const;
     // The photo a 3D view reads now (spec 14.6): its link's source, the picture's id and the file of a Load Image there.
     struct Photo {
         QString source, picture, file;
@@ -484,6 +487,9 @@ private:
         bool compares = false;    // Compare Images: its slot is a viewer of A and B (#62)
         QString labelA, labelB;   // what produced A and B: the linked node's title
         QString imageFile;        // the image file its file input names
+        QString videoFile;        // Load Video: the video file its file input names
+        bool picksFrame = false;  // Video Frame: its face shows the video at its input to pick a frame of
+        QString videoFrom;        // and the path id of the node that feeds that input, if one does
         bool loadsImage = false;  // Load Image: its own result is that file, cropped and resized
         bool reshapes = false;    // Load Image with `resize` on or a crop: its file is not the picture it gives
         QString crop;             // its crop as written ("linked" when linked), for a group the one its inner Load Image gets
@@ -499,6 +505,7 @@ private:
         // The slot shows the picture arriving at an input of the node, not its own result.
         bool followsInput() const { return crops || !paintsOver.isEmpty(); }
     };
+    static QString inputFileOf(const NodeInfo &info);
     // The nodes of the shown level whose pictures are not made: hidden ones that no shown Crop or Paint Mask follows (#263).
     QSet<QString> noPictures() const;
     QHash<QString, NodeInfo> m_nodeInfo; // of the shown workflow

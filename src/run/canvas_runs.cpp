@@ -96,6 +96,19 @@ QString shownMessage(const Error &error) {
 constexpr const char *kBlank = "data:image/png;base64,"
                                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
+// The player of a video or a sound, from its thumbnail (run_service's mediaLabel): what the node's MediaView plays, and for a
+// video the frames and rate Video Frame's face counts with (engine/frame_pick.h).
+QVariantMap playerOf(const QJsonObject &thumbnail) {
+    return {{"type", thumbnail.value("type").toString()},
+            {"url", QUrl::fromLocalFile(thumbnail.value("mediaPath").toString()).toString()},
+            {"label", thumbnail.value("label").toString()},
+            {"width", thumbnail.value("width").toInt()},
+            {"height", thumbnail.value("height").toInt()},
+            {"duration", thumbnail.value("duration").toDouble()},
+            {"frames", thumbnail.value("frames").toInteger()},
+            {"fps", thumbnail.value("fps").toDouble()}};
+}
+
 bool isImagePath(const QString &path) {
     static const QStringList extensions{"png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "avif"};
     return extensions.contains(QFileInfo(path).suffix().toLower());
@@ -780,6 +793,11 @@ QString CanvasRuns::nodeTitle(const QString &tab, const QString &path) const {
     return path;
 }
 
+// The file a node's file input names, whose preview it shows before it runs: Load Image's picture, Load Video's video.
+QString CanvasRuns::inputFileOf(const NodeInfo &info) {
+    return info.imageFile.isEmpty() ? info.videoFile : info.imageFile;
+}
+
 // The picture arriving at a Crop's image input (#73).
 CanvasRuns::Picture CanvasRuns::cropSource(const QString &tab, const QString &node) const {
     return pictureOf(tab, m_nodeInfo.value(node).cropFrom);
@@ -814,6 +832,17 @@ CanvasRuns::Picture CanvasRuns::pictureOf(const QString &tab, const QString &fro
     return {};
 }
 
+QVariantMap CanvasRuns::videoOf(const QString &tab, const QString &from) const {
+    const auto nodes = m_tabs.value(tab).nodes;
+    const auto found = nodes.constFind(from);
+    if (from.isEmpty() || found == nodes.constEnd())
+        return {};
+    const QVariantMap media = found->items.size() >= 2 ? selectedItem(*found, rowFor(from)).media
+                              : !found->media.isEmpty() ? found->media
+                                                        : found->inputMedia;
+    return media.value("type") == QLatin1String("video") ? media : QVariantMap();
+}
+
 CanvasRuns::Photo CanvasRuns::photoOf(const QString &tab, const QString &node) const {
     const NodeInfo info = m_nodeInfo.value(node);
     Photo photo;
@@ -843,7 +872,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     // iterator into it is held across the call.
     QStringList followers;
     for (auto it = m_nodeInfo.cbegin(); it != m_nodeInfo.cend(); ++it)
-        if ((it->followsInput() && it->cropFrom == node) || (it->views && it->overlayFrom == node))
+        if ((it->followsInput() && it->cropFrom == node) || (it->views && it->overlayFrom == node) || (it->picksFrame && it->videoFrom == node))
             followers << it.key();
     for (const QString &follower : std::as_const(followers))
         show(tab, follower);
@@ -963,6 +992,17 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         text(aggregate(view) == QLatin1String("running") ? QString() : tr("No result yet"), 0.5, true);
     else if (info.views)
         text(info.splats ? tr("No 3D object yet") : tr("No point cloud yet"), 0.75, true); // the slot of a 3D view before its cloud: the face's Make 3D (spec 14.6)
+    // Video Frame: the video at its input, for the face that picks the frame; its slot is there before a run too, shaped as the video.
+    if (info.picture && info.picksFrame) {
+        const QVariantMap video = videoOf(tab, info.videoFrom);
+        if (!video.isEmpty()) {
+            state.insert("frameVideo", video);
+            if (!state.contains("thumbnail"))
+                text({}, video.value("width").toInt() > 0 ? video.value("height").toReal() / video.value("width").toReal() : 0.5, true);
+        } else if (!state.contains("thumbnail")) {
+            text(tr("No video yet"), 0.5, true);
+        }
+    }
     // The end of the answer a text node is writing (#837), in the same overlay as a live frame: never in the card.
     if (const auto found = m_tabs.constFind(tab); found != m_tabs.cend() && !info.hideOverride) {
         if (const LiveText writing = found->writing.of(node); !writing.isEmpty()) {
@@ -1534,14 +1574,10 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
                 view.textAspect = view.thumbnailWidth > 0 && view.thumbnail.isEmpty()
                                       ? qreal(view.thumbnailHeight) / view.thumbnailWidth : 0.5;
                 view.media.clear();
-                if (const QString media = thumbnail.value("mediaPath").toString(); !media.isEmpty())
-                    view.media = {{"type", thumbnail.value("type").toString()},
-                                  {"url", QUrl::fromLocalFile(media).toString()},
-                                  {"label", view.text},
-                                  {"width", view.thumbnailWidth},
-                                  {"height", view.thumbnailHeight},
-                                  {"duration", thumbnail.value("duration").toDouble()},
-                                  {"file", view.thumbnailFile}};
+                if (!thumbnail.value("mediaPath").toString().isEmpty()) {
+                    view.media = playerOf(thumbnail);
+                    view.media.insert("file", view.thumbnailFile);
+                }
             } else if (!inner) {
                 // What a Preview shows when it is a text or a number: its excerpt in the slot.
                 const QJsonObject shown = event.value("shown").toObject();
@@ -1601,12 +1637,7 @@ CanvasRuns::ItemView CanvasRuns::itemOf(const QJsonObject &thumbnail, const QJso
         item.width = thumbnail.value("width").toInt();
         item.height = thumbnail.value("height").toInt();
         item.file = thumbnail.value("file").toString();
-        item.media = {{"type", thumbnail.value("type").toString()},
-                      {"url", QUrl::fromLocalFile(media).toString()},
-                      {"label", item.text},
-                      {"width", item.width},
-                      {"height", item.height},
-                      {"duration", thumbnail.value("duration").toDouble()}};
+        item.media = playerOf(thumbnail);
     } else if (value.isString()) {
         item.text = value.toString().size() > 8000 ? value.toString().left(7999) + QChar(0x2026) : value.toString();
     } else if (value.isDouble() || value.isBool()) {
@@ -1990,6 +2021,9 @@ void CanvasRuns::readNodes() {
         info.crops = it->type == QLatin1String("fugue/crop") || it->type == QLatin1String("fugue/rotate"); // Rotate shows its input too (#953)
         info.waits = it->type == QLatin1String("fugue/pause") ? QStringLiteral("pause")
                      : it->type == QLatin1String("fugue/choose-images") ? QStringLiteral("choose") : QString();
+        info.picksFrame = it->type == QLatin1String("fugue/video-frame");
+        if (const InputValue video = it->inputs.value(QStringLiteral("video")); info.picksFrame && video.kind() == InputValue::Kind::Link)
+            info.videoFrom = keyFor(video.from().node);
         if (info.crops) {
             const InputValue image = it->inputs.value(QStringLiteral("image"));
             if (image.kind() == InputValue::Kind::Link)
@@ -2083,6 +2117,13 @@ void CanvasRuns::readNodes() {
                     if (over.kind() == InputValue::Kind::Link)
                         info.cropFrom = keyFor(over.from().node);
                 }
+                if (it->type == QLatin1String("fugue/load-video") && input.widget() == QLatin1String("file")
+                    && value.kind() == InputValue::Kind::Literal && value.literal().isString() && !value.literal().toString().isEmpty()) {
+                    const QString text = value.literal().toString();
+                    const Result<QString> located = inputFilePath(text, m_workflows->pathOf(m_workflows->current()), input.name);
+                    info.videoFile = located ? located.value() : text;
+                    break;
+                }
                 if (input.widget() == QLatin1String("file") && value.kind() == InputValue::Kind::Literal
                     && value.literal().isString() && isImagePath(value.literal().toString())) {
                     // As the run will read it: a relative path is the workflow folder's.
@@ -2093,12 +2134,13 @@ void CanvasRuns::readNodes() {
                 }
             }
         }
-        if (info.showsResult || info.followsInput() || info.views || !info.imageFile.isEmpty() || !info.resultFrom.isEmpty() || !info.picture || info.reshapes)
+        if (info.showsResult || info.followsInput() || info.views || !info.imageFile.isEmpty() || !info.videoFile.isEmpty() || info.picksFrame
+            || !info.resultFrom.isEmpty() || !info.picture || info.reshapes)
             m_nodeInfo.insert(keyFor(it.key()), info);
     }
     TabRuns &runs = m_tabs[m_shownTab];
     for (auto it = m_nodeInfo.cbegin(); it != m_nodeInfo.cend(); ++it)
-        if ((it->showsResult || it->followsInput() || it->views) && !runs.nodes.contains(it.key()))
+        if ((it->showsResult || it->followsInput() || it->views || it->picksFrame) && !runs.nodes.contains(it.key()))
             runs.nodes.insert(it.key(), NodeView{});
 }
 
@@ -2130,7 +2172,7 @@ void CanvasRuns::refreshInputs() {
     for (auto it = m_nodeInfo.cbegin(); it != m_nodeInfo.cend(); ++it)
         nodes.insert(it.key());
     for (const QString &node : std::as_const(nodes)) {
-        const QString was = before.value(node).imageFile, now = m_nodeInfo.value(node).imageFile;
+        const QString was = inputFileOf(before.value(node)), now = inputFileOf(m_nodeInfo.value(node));
         // Another crop makes the last result another picture, as another file does: the slot shows the file again.
         const bool recropped = before.contains(node) && before.value(node).crop != m_nodeInfo.value(node).crop;
         if (was == now && !recropped) {
@@ -2138,7 +2180,7 @@ void CanvasRuns::refreshInputs() {
             // A picture shown or hidden (the mode, the node's override): its slot comes or goes (#263).
             const bool pictureChanged = before.value(node).picture != m_nodeInfo.value(node).picture;
             if (!before.contains(node) || before.value(node).reshapes != m_nodeInfo.value(node).reshapes
-                || before.value(node).cropFrom != m_nodeInfo.value(node).cropFrom
+                || before.value(node).cropFrom != m_nodeInfo.value(node).cropFrom || before.value(node).videoFrom != m_nodeInfo.value(node).videoFrom
                 || before.value(node).overlayFrom != m_nodeInfo.value(node).overlayFrom
                 || before.value(node).overlayPort != m_nodeInfo.value(node).overlayPort || pictureChanged)
                 show(m_shownTab, node);
@@ -2154,6 +2196,7 @@ void CanvasRuns::refreshInputs() {
             view.textKey.clear();
             view.media.clear();
             if (was != now) {
+                view.inputMedia.clear();
                 view.inputThumbnail.clear();
                 view.inputMissing = false;
             }
@@ -2164,18 +2207,19 @@ void CanvasRuns::refreshInputs() {
 }
 
 void CanvasRuns::requestInputPreview(const QString &node) {
-    const QString file = m_nodeInfo.value(node).imageFile;
+    const QString file = inputFileOf(m_nodeInfo.value(node));
     // A hidden picture is not made (#263).
     if (file.isEmpty() || !m_nodeInfo.value(node).picture || !m_rowsMade.contains(rowFor(node)))
         return;
-    m_service->previewFile(m_shownTab + '\n' + node, file);
+    m_service->previewFile(m_shownTab + '\n' + node, file, !m_nodeInfo.value(node).videoFile.isEmpty());
 }
 
 void CanvasRuns::onFilePreviewed(const QString &token, const QString &path, const QJsonObject &thumbnail) {
     const QString tab = token.section('\n', 0, 0), node = token.section('\n', 1);
-    if (tab != m_shownTab || m_nodeInfo.value(node).imageFile != path)
+    if (tab != m_shownTab || inputFileOf(m_nodeInfo.value(node)) != path)
         return; // the file changed since
     NodeView &view = m_tabs[tab].nodes[node];
+    view.inputMedia = thumbnail.value("type") == QLatin1String("video") ? playerOf(thumbnail) : QVariantMap();
     view.inputMissing = thumbnail.value("missing").toBool();
     view.inputThumbnail = thumbnail.value("url").toString();
     view.inputWidth = thumbnail.value("width").toInt();

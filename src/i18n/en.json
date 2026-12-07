@@ -3845,5 +3845,12 @@
   "Waiting: its job goes when the ONNX CUDA add-on is installed on its host.": "Waiting: its job goes when the ONNX CUDA add-on is installed on its host.",
   "waiting for the add-on": "waiting for the add-on",
   "waiting for your answer": "waiting for your answer",
-  "A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it.": "A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it."
+  "A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it.": "A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it.",
+  "No video yet": "No video yet",
+  "Drag for a rough pick; Left and Right step one frame, Shift ten": "Drag for a rough pick; Left and Right step one frame, Shift ten",
+  "Pause: the frame it stops on is picked": "Pause: the frame it stops on is picked",
+  "Previous frame (Left; Shift: ten)": "Previous frame (Left; Shift: ten)",
+  "Next frame (Right; Shift: ten)": "Next frame (Right; Shift: ten)",
+  "Frame %1 of %2 (%3 s)": "Frame %1 of %2 (%3 s)",
+  "No frames to pick": "No frames to pick"
 }

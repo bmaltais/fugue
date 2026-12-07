@@ -198,8 +198,9 @@ public:
     // A thumbnail of the image file at `path` (a Load Image's input, before any run), made on
     // the run thread like a result's (cached by path, time and size) and answered by
     // filePreviewed() with the same token: {"url", "width", "height"}, or {"missing": true}
-    // for a file that is gone, unreadable, not an image or outside the runs' file roots.
-    void previewFile(const QString &token, const QString &path);
+    // for a file that is gone, unreadable, not an image or outside the runs' file roots. With `video` (a Load Video's input) the
+    // file is probed instead and answered as a video result's player is: {"type": "video", "mediaPath", "frames", "fps", ...}.
+    void previewFile(const QString &token, const QString &path, bool video = false);
 
     // The results of a finished run again, answered by event() with the run's own id: its node
     // and run.done events from the run folder (see RunThread::replay).

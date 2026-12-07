@@ -158,6 +158,7 @@ public:
         Compare,       // a Compare Images node's result: {a, b, difference, composite: {url, source, width, height}, labelA, labelB}, else empty
         CompareView,   // its viewer's state (compareView), session only
         Media,         // a video or sound result's player: {type, url, label, width, height, duration, file}, else empty
+        FrameVideo,    // Video Frame: the video at its input, as Media's map with its frames and fps, for its face; else empty
         Viewport,      // a 3D view's (spec 14.6): {points, overlay}, else empty
         Notice,        // why the node cannot run now and how to fix it (8.5), from a check
         UpdateAvailable, // a group whose library version is newer: that version (5.3), else empty
@@ -1455,6 +1456,7 @@ private:
         QString liveStage;
         QVariantMap compare;
         QVariantMap media;
+        QVariantMap frameVideo; // NodeList::FrameVideo
         QString viewPhoto;    // a 3D view: the identity of the photo of the cloud it holds (empty with none), and which result it is
         int viewRun = 0;
         QVariantMap viewport; // a 3D view (spec 14.6): {points: the last cloud's file, overlay: the photo's picture url}

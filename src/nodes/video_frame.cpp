@@ -8,12 +8,10 @@
 #include <QDir>
 #include <QFileInfo>
 
-#include <algorithm>
-#include <cmath>
-
 #include "engine/ffmpeg.h"
 #include "engine/file_hashes.h"
 #include "engine/media.h"
+#include "engine/frame_pick.h"
 #include "nodes/kernels.h"
 
 namespace fugue::nodes {
@@ -32,12 +30,11 @@ public:
                                   QStringLiteral("The video file is gone: %1.").arg(source->path()),
                                   QStringLiteral("Run the node that makes it again."));
         const double fps = source->fps();
-        const qint64 frames = source->frames() > 0 ? source->frames() : std::llround(source->duration() * fps);
+        const qint64 frames = framepick::count(source->frames(), source->duration(), fps);
         if (fps <= 0 || frames <= 0)
             return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("video"),
                                   QStringLiteral("The video has no frames to take: %1.").arg(source->path()));
-        const double position = std::clamp(context.input("position").number(), 0.0, 1.0);
-        const qint64 frame = std::llround(position * double(frames - 1));
+        const qint64 frame = framepick::at(context.input("position").number(), frames);
 
         const QString out = QDir(context.workDir).filePath(QStringLiteral("frame.png"));
         QStringList args{"-nostdin", "-hide_banner", "-loglevel", "error", "-y"};
