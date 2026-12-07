@@ -247,6 +247,7 @@ public:
         std::function<std::unique_ptr<RemoteShell>(const SshHost &, std::function<bool()>)> shell; // ssh to the pod
         std::function<PairOutcome(const QString &podId, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks)> install; // runPodInstall
         std::function<Result<Description>(const SshHost &)> describe; // the helper on the pod answers, through a session
+        std::shared_ptr<HostAddons> addons;                           // the process's add-ons by host (the window's); empty: this object's own
     };
 
     // `http` is kept by the caller (or null: the Qt one).
@@ -310,7 +311,7 @@ public:
     void setInstance(const ProviderInstance &instance);
     bool busy() const { return m_busy; }
     // Where the ONNX CUDA add-on stands on this instance's pod: it installs in the background after the pod is Ready (host_addon.h).
-    std::shared_ptr<HostAddon> addon() const { return m_addon; }
+    std::shared_ptr<HostAddon> addon() const { return m_options.addons ? m_options.addons->get(m_instance.name) : m_addon; }
 
 signals:
     void progress(const QString &line);

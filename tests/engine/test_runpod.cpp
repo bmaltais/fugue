@@ -584,6 +584,19 @@ private slots:
         QVERIFY(start(*pod).ok());
         QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Installed);
     }
+    // The pod ends: its add-on state goes with it (the next pod starts with none), and a retry of the old install is forgotten.
+    void endingThePodResetsItsAddon() {
+        PairStep addon;
+        addon.command = "ADDON x";
+        addon.optional = true;
+        m_install.deferred = {addon};
+        auto pod = make();
+        QVERIFY(start(*pod).ok());
+        QTRY_COMPARE(pod->addon()->state(), HostAddon::State::Installed);
+        QVERIFY(run([&](RunPod::Done done) { pod->stop(done); }).ok());
+        QCOMPARE(pod->addon()->state(), HostAddon::State::Idle);
+        QVERIFY(!pod->addon()->retry());
+    }
     void aFailedInstallDoesNotTouchTheReadyMarker() {
         m_install.fail = true;
         auto pod = make();

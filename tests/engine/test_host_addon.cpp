@@ -5,6 +5,7 @@
 
 #include <thread>
 
+#include "engine/addon_install.h"
 #include "engine/host_addon.h"
 
 using namespace fugue;
@@ -16,6 +17,14 @@ struct FakeClock {
     std::function<void()> onSleep;
     HostAddon::Clock clock() {
         return {[this] { return now; }, [this](int ms) { now += ms; ++sleeps; if (onSleep) onSleep(); }};
+    }
+};
+struct ScriptedShell : RemoteShell {
+    int *runs;
+    int exitCode;
+    RemoteResult run(const QString &, const QByteArray &, const std::function<void(const QString &)> &) override {
+        ++*runs;
+        return RemoteResult{exitCode, {}, exitCode ? QStringLiteral("not enough free space") : QString()};
     }
 };
 } // namespace
@@ -119,6 +128,89 @@ private slots:
         cv.notify_all();
         installer.join();
         QCOMPARE(addon.state(), HostAddon::State::Installed);
+    }
+    void gateSaysWhatARunIsToDoWithoutWaiting() {
+        HostAddon addon;
+        QCOMPARE(addon.gate().value(), HostAddon::Gate::Ready); // never asked: nothing to wait for
+        addon.expectInstall();
+        QVERIFY(!addon.gate()); // installing
+        addon.skip("x", true); // ignored while installing
+        QVERIFY(!addon.gate());
+        addon.install([](const auto &) { return QStringLiteral("no space"); });
+        QCOMPARE(addon.gate().value(), HostAddon::Gate::Offer);
+        addon.markInstalled();
+        addon.reset();
+        addon.skip("driver too old", false);
+        QCOMPARE(addon.gate().value(), HostAddon::Gate::Unusable);
+    }
+    void retryRunsTheKeptInstallOnlyWhenOneCouldHelp() {
+        HostAddon addon;
+        int starts = 0;
+        QVERIFY(!addon.retry()); // nothing kept
+        addon.setRetry([&] { ++starts; });
+        QVERIFY(addon.retry());
+        addon.markInstalled();
+        QVERIFY(!addon.retry());
+        addon.expectInstall();
+        QVERIFY(!addon.retry()); // already installing
+        addon.reset();
+        QVERIFY(!addon.retry()); // the host went away: forgotten
+        QCOMPARE(starts, 1);
+    }
+    void theRegistryGivesOneAddonPerHostAndForgetResetsIt() {
+        HostAddons all;
+        QVERIFY(!all.find("gx10"));
+        const auto one = all.get("gx10");
+        QCOMPARE(all.get("gx10"), one);
+        one->markInstalled();
+        all.forget("gx10");
+        QVERIFY(!all.find("gx10"));
+        QCOMPARE(one->state(), HostAddon::State::Idle);
+    }
+
+    // The shared start (a pod's and an ssh host's): installing at once, the worker is the caller's, a failure is offered again, a yes retries it.
+    void aBackgroundInstallFailsThenAYesRunsItAgain() {
+        const auto addon = std::make_shared<HostAddon>();
+        int runs = 0, exitCode = 1;
+        AddonInstallJob job;
+        PairStep step;
+        step.command = "ADDON curl --max-time 1500 x";
+        step.optional = true;
+        job.steps = {step};
+        job.shell = [&](const SshHost &, std::function<bool()>) {
+            auto shell = std::make_unique<ScriptedShell>();
+            shell->runs = &runs;
+            shell->exitCode = exitCode;
+            return std::unique_ptr<RemoteShell>(std::move(shell));
+        };
+        std::function<void()> queued;
+        startAddonInstall(addon, job, [&](std::function<void()> work) { queued = std::move(work); });
+        QCOMPARE(addon->state(), HostAddon::State::Installing); // before the worker ran: a run that looks now waits
+        QVERIFY(!addon->gate());
+        queued();
+        QCOMPARE(addon->state(), HostAddon::State::Failed);
+        QVERIFY(addon->reason().contains("not enough free space"));
+        QCOMPARE(addon->gate().value(), HostAddon::Gate::Offer);
+        exitCode = 0;
+        QVERIFY(addon->retry()); // the person's yes
+        QCOMPARE(addon->state(), HostAddon::State::Installing);
+        queued();
+        QCOMPARE(addon->state(), HostAddon::State::Installed);
+        QCOMPARE(runs, 2);
+    }
+    void noAddonStepLeavesTheStateOfWhatThePlanFound() {
+        HostAddon fine, old, none;
+        OnnxAddonDecision decision;
+        decision.state = OnnxAddonState::Installed;
+        noteAddonDecision(fine, decision);
+        QCOMPARE(fine.state(), HostAddon::State::Installed);
+        decision.state = OnnxAddonState::DriverTooOld;
+        decision.version = "535";
+        noteAddonDecision(old, decision);
+        QCOMPARE(old.gate().value(), HostAddon::Gate::Unusable);
+        decision.state = OnnxAddonState::NotNeeded; // no NVIDIA card: nothing is needed, nothing is waited for
+        noteAddonDecision(none, decision);
+        QCOMPARE(none.gate().value(), HostAddon::Gate::Ready);
     }
     void resetGoesBackToIdle() {
         HostAddon addon;

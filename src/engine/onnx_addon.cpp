@@ -91,4 +91,14 @@ QString onnxAddonStateName(OnnxAddonState state) {
     return {};
 }
 
+bool capabilityNeedsOnnxAddon(const QString &capability) {
+    static const QStringList kCapabilities{QStringLiteral("image.depth"),      QStringLiteral("image.removebg"), QStringLiteral("image.segment"),
+                                           QStringLiteral("image.find"),       QStringLiteral("image.object3d"), QStringLiteral("image.removeobject")};
+    return kCapabilities.contains(capability);
+}
+
+QString onnxAddonOfferText(const QString &host) {
+    return QStringLiteral("%1 has no ONNX CUDA add-on, which this step needs. Install it now? It is about 1.2 GB and takes a few minutes (2 to 10, by the host's connection).").arg(host);
+}
+
 } // namespace fugue

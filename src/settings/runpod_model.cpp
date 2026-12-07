@@ -51,7 +51,10 @@ void RunPodModel::refresh() {
                 cancelStart(); // any edit of the instance withdraws the question: the yes was for what was shown
             pod->setInstance(instance);
         } else {
-            pod = std::make_unique<RunPod>(instance, m_http, m_options);
+            RunPod::Options options = m_options;
+            if (!options.addons)
+                options.addons = HostAddons::shared(); // the window's runs find the pod's add-on by the instance's name
+            pod = std::make_unique<RunPod>(instance, m_http, options);
             connect(pod.get(), &RunPod::progress, this, [this, name = instance.name](const QString &line) {
                 say(line);
                 progressed(name, line);
@@ -65,6 +68,9 @@ void RunPodModel::refresh() {
         }
         kept.emplace(instance.name, std::move(pod));
     }
+    for (const auto &[name, gone] : m_pods) // an instance that is no longer here takes its add-on state with it
+        if (kept.find(name) == kept.end())
+            HostAddons::shared()->forget(name);
     m_pods = std::move(kept);
     setBusy(m_runsBusy);
     if (any)

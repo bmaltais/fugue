@@ -1,4 +1,5 @@
 #include "engine/runpod.h"
+#include "engine/addon_install.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -1468,6 +1469,8 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
                 out.addonSteps = installed.deferred;
                 out.addonSeed = installed;
                 out.addonHost = later;
+            } else if (installed.ok) {
+                noteAddonDecision(*addon(), installed.onnxAddon); // installed already, or why it cannot be here
             }
             if (!installed.ok)
                 out.errors = installed.errors.isEmpty() ? Errors{makeError(QStringLiteral("setup_failed"), QStringLiteral("The helper could not be installed on the pod."))} : installed.errors; else {
@@ -1516,32 +1519,16 @@ void RunPod::provision(const QString &podId, std::shared_ptr<Attempt> attempt, c
 void RunPod::installAddonInBackground(const QString &podId, const QList<PairStep> &deferred, const PairOutcome &seed, const SshHost &host,
                                       const std::function<void(const QString &)> &say, const std::function<void(const QString &)> &sayInPlace,
                                       const std::shared_ptr<std::atomic<bool>> &cancel, const std::shared_ptr<std::atomic<bool>> &stop) {
-    const Options options = m_options;
-    const std::shared_ptr<HostAddon> addon = m_addon;
-    const int capSeconds = PairOptions().addonMaxSeconds;
-    QList<PairStep> steps = deferred;
-    for (PairStep &each : steps) // the download's own cap
-        each.command.replace(QRegularExpression(QStringLiteral("--max-time [0-9]+ ")), QStringLiteral("--max-time %1 ").arg(capSeconds));
-    addon->expectInstall(); // Installing from now, not from when the worker gets going: a run that looks in between waits
-    startWorker([=, this] {
-        addon->install([&](const std::function<void(const QString &)> &progress) -> QString {
-            say(QStringLiteral("Installing the ONNX CUDA add-on on the pod in the background (about 1.2 GB, at most %1 minutes)...").arg((capSeconds + 59) / 60));
-            PairOutcome outcome = seed;
-            PairCallbacks callbacks;
-            callbacks.progress = [&](const QString &text) {
-                progress(text);
-                sayInPlace(text);
-            };
-            const std::function<bool()> cancelled = [cancel, stop] { return cancel->load() || stop->load(); };
-            callbacks.cancelled = cancelled;
-            const std::unique_ptr<RemoteShell> shell = options.shell ? options.shell(host, cancelled) : std::make_unique<SshShell>(host, cancelled);
-            runOptionalSteps(steps, *shell, outcome, callbacks);
-            for (const QString &note : outcome.notes)
-                say(note);
-            return outcome.notes.isEmpty() ? QString() : outcome.notes.join(QLatin1Char(' '));
-        });
-        Q_UNUSED(podId)
-    });
+    Q_UNUSED(podId)
+    AddonInstallJob job;
+    job.steps = deferred;
+    job.seed = seed;
+    job.host = host;
+    job.shell = m_options.shell;
+    job.cancelled = [cancel, stop] { return cancel->load() || stop->load(); };
+    job.say = say;
+    job.sayInPlace = sayInPlace;
+    startAddonInstall(addon(), job, [this](std::function<void()> work) { startWorker(std::move(work)); });
 }
 
 // Removes the key folder of every pod this Fugue no longer records (an instance's pod, or the nonce of a start in progress).
@@ -1566,6 +1553,7 @@ void RunPod::ended(const RunPodState &old, const QString &reason) {
     const double cost = costOf(old);
     RunPodSecrets(m_options.secretsPath).clearPodKey(old.podId); // a pod an older Fugue started
     m_provisionStop->store(true);                                // an install that is still going on it stops
+    addon()->reset();                                            // the next pod starts with no add-on
     s.state = QStringLiteral("stopped");
     s.podId.clear();
     s.endedAt = now();

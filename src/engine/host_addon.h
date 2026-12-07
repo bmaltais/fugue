@@ -13,9 +13,11 @@
 
 #include <QString>
 
-#include <condition_variable>
 #include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
+#include <optional>
 
 namespace fugue {
 
@@ -57,7 +59,15 @@ public:
     void expectInstall();
     void markInstalled();                                   // it was there already
     void skip(const QString &reason, bool offerable);       // not tried
-    void reset();                                           // the host went away: back to Idle
+    void reset();                                           // the host went away: back to Idle, and the retry forgotten
+
+    // What a run that needs the add-on is told right now, without waiting: nothing while it installs (still going), else the verdict wait() would give.
+    std::optional<Gate> gate() const;
+
+    // How an install is started again (a person's yes to the offer): set by whoever started it, called from any thread. It starts the install
+    // on its own worker and returns at once. retry() is false when there is none, or when the add-on is installing or installed.
+    void setRetry(std::function<void()> again);
+    bool retry();
 
     // For a run that needs the add-on: waits (polling every 200 ms) while it installs; `shows` gets the progress line as it changes, for the
     // run's status. `timeoutMs` is the longest it waits. Never waits for any state but Installing.
@@ -70,6 +80,21 @@ private:
     QString m_reason, m_progress;
     bool m_offerable = false;
     bool m_running = false; // install() is going
+    std::function<void()> m_retry;
+};
+
+// The add-on of each host by the instance's name, one for the process: what the providers list, a start and a run share. A host's entry is
+// made when first asked for and stays until forget().
+class HostAddons {
+public:
+    std::shared_ptr<HostAddon> get(const QString &name);
+    std::shared_ptr<HostAddon> find(const QString &name) const; // null when never asked for
+    void forget(const QString &name);
+    static std::shared_ptr<HostAddons> shared();
+
+private:
+    mutable std::mutex m_mutex;
+    std::map<QString, std::shared_ptr<HostAddon>> m_hosts;
 };
 
 } // namespace fugue

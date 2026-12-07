@@ -98,23 +98,46 @@ void HostAddon::reset() {
     m_reason.clear();
     m_progress.clear();
     m_offerable = false;
+    m_retry = nullptr;
+}
+
+std::optional<HostAddon::Gate> HostAddon::gate() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    switch (m_state) {
+    case State::Installing:
+        return std::nullopt;
+    case State::Installed:
+    case State::Idle:
+        return Gate::Ready;
+    default:
+        return (m_state == State::Failed || m_offerable) ? Gate::Offer : Gate::Unusable;
+    }
+}
+
+void HostAddon::setRetry(std::function<void()> again) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_retry = std::move(again);
+}
+
+bool HostAddon::retry() {
+    std::function<void()> again;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_retry || m_state == State::Installing || m_state == State::Installed || m_running)
+            return false;
+        again = m_retry;
+    }
+    again(); // outside the lock: it calls expectInstall()
+    return true;
 }
 
 HostAddon::Gate HostAddon::wait(qint64 timeoutMs, const std::function<bool()> &cancelled, const std::function<void(const QString &)> &shows) {
     const qint64 start = m_clock.nowMs();
     QString shown;
     for (;;) {
-        State state;
-        QString line;
-        bool mendable;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            state = m_state;
-            line = m_progress;
-            mendable = m_state == State::Failed || (m_state == State::Skipped && m_offerable);
-        }
-        if (state != State::Installing)
-            return state == State::Installed || state == State::Idle ? Gate::Ready : mendable ? Gate::Offer : Gate::Unusable;
+        if (const std::optional<Gate> done = gate())
+            return *done;
+        const QString line = progress();
         if (shows && line != shown) {
             shown = line;
             shows(line);
@@ -125,6 +148,38 @@ HostAddon::Gate HostAddon::wait(qint64 timeoutMs, const std::function<bool()> &c
             return Gate::TimedOut;
         m_clock.sleepMs(200);
     }
+}
+
+std::shared_ptr<HostAddon> HostAddons::get(const QString &name) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::shared_ptr<HostAddon> &entry = m_hosts[name];
+    if (!entry)
+        entry = std::make_shared<HostAddon>();
+    return entry;
+}
+
+std::shared_ptr<HostAddon> HostAddons::find(const QString &name) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto found = m_hosts.find(name);
+    return found == m_hosts.end() ? nullptr : found->second;
+}
+
+void HostAddons::forget(const QString &name) {
+    std::shared_ptr<HostAddon> gone;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto found = m_hosts.find(name);
+        if (found == m_hosts.end())
+            return;
+        gone = found->second;
+        m_hosts.erase(found);
+    }
+    gone->reset();
+}
+
+std::shared_ptr<HostAddons> HostAddons::shared() {
+    static const std::shared_ptr<HostAddons> all = std::make_shared<HostAddons>();
+    return all;
 }
 
 } // namespace fugue

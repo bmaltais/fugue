@@ -8,6 +8,7 @@
 #include <atomic>
 #include <utility>
 
+#include "engine/addon_install.h"
 #include "engine/onnx_addon.h"
 #include "engine/ssh_check.h"
 #include "engine/ssh_session.h"
@@ -76,6 +77,8 @@ HostUpdates::HostUpdates(Seams seams, QObject *parent) : QObject(parent), m_seam
         m_seams.verify = verifyUpdated;
     if (m_seams.providersPath.isEmpty())
         m_seams.providersPath = providersPath();
+    if (!m_seams.addons)
+        m_seams.addons = HostAddons::shared();
 }
 
 HostUpdates::~HostUpdates() {
@@ -182,6 +185,7 @@ bool HostUpdates::installAutomatically(const QString &name) {
 void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &managed, bool install, bool automatic) {
     const QString name = instance.name;
     m_running.insert(name);
+    m_seams.addons->get(name)->reset(); // the helper changes: what it had is not known any more
     emit started(name, install);
     if (install && !m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
         setHost(name, {{"offered", false}, {"reason", QString()}}); // an entry with no managed mark has no offer, but the row reads the key
@@ -213,6 +217,7 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             const std::unique_ptr<RemoteShell> shell = seams.shell(managed, cancelled);
             PairCallbacks callbacks;
             callbacks.cancelled = stepCancelled;
+            callbacks.deferOptional = true; // the ONNX CUDA add-on installs in the background once the helper answers (below), not before the row says done
             callbacks.stepStarted = [&say, switched](int index, const PairStep &step) {
                 if (index >= 0 && step.title.startsWith(QLatin1String("Switch to the new program")))
                     switched->store(true);
@@ -243,6 +248,8 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
                 for (const QString &key : QSet<QString>(m_autoTried)) // a run came first: tried again when the queue is empty
                     if (key.startsWith(name + QLatin1Char('|')))
                         m_autoTried.remove(key);
+            if (outcome.ok)
+                installAddonAfter(name, managed, outcome);
             if (outcome.ok) {
                 const QString done = (install ? tr("Installed: %1 runs this Fugue's helper.") : tr("Updated: %1 runs this Fugue's helper.")).arg(name);
                 // The ONNX CUDA add-on notes (not installed, why) go in the hint, and its state beside, as data for the row.
@@ -275,6 +282,33 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
         thread->deleteLater();
     });
     thread->start();
+}
+
+// The helper answers: the host is Done, and the ONNX CUDA add-on comes after on a worker of its own (the shared seam of a RunPod pod's start,
+// engine/addon_install.h). With nothing to install the add-on's state is what the plan found. `fugue pair` has no window to wait in and installs inline.
+void HostUpdates::installAddonAfter(const QString &name, const ManagedHost &managed, const PairOutcome &outcome) {
+    const std::shared_ptr<HostAddon> addon = m_seams.addons->get(name);
+    if (outcome.deferred.isEmpty())
+        return noteAddonDecision(*addon, outcome.onnxAddon);
+    AddonInstallJob job;
+    job.steps = outcome.deferred;
+    job.seed = outcome;
+    job.host.name = name;
+    job.shell = [managed, shell = m_seams.shell](const SshHost &, std::function<bool()> cancelled) { return shell(managed, cancelled); };
+    job.cancelled = [stopping = m_stopping] { return stopping->load(); };
+    job.where = name;
+    startAddonInstall(addon, job, [this](std::function<void()> work) {
+        // From any thread (a run's yes to the offer): the worker is made on the window's.
+        QMetaObject::invokeMethod(this, [this, work = std::move(work)] {
+            QThread *thread = QThread::create(work);
+            m_threads.append(thread);
+            connect(thread, &QThread::finished, this, [this, thread] {
+                m_threads.removeOne(thread);
+                thread->deleteLater();
+            });
+            thread->start();
+        }, Qt::QueuedConnection);
+    });
 }
 
 } // namespace fugue
