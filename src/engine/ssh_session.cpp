@@ -661,6 +661,17 @@ QString SshSession::restartNote() const {
     return m_restartNote;
 }
 
+void SshSession::markStale() {
+    QMutexLocker locker(&m_lock);
+    if (m_current)
+        m_stale = m_current->generation;
+}
+
+bool SshSession::isStale(quint64 generation) const {
+    QMutexLocker locker(&m_lock);
+    return generation != 0 && generation == m_stale;
+}
+
 QString SshSession::notice() const {
     QMutexLocker locker(&m_lock);
     return m_notice;

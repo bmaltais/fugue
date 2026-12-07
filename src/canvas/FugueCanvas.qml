@@ -2763,7 +2763,7 @@ FocusScope {
     }
 
     // The run, top right (11). Beside the floating run toolbar when that is at the same height, never under it: the room between them caps
-    // its width, and with too little room (a narrow canvas, the bar dragged right) it sits under the bar instead.
+    // its width, and with too little room for its line (a narrow canvas, the bar dragged right, a long line) it sits under the bar instead.
     Loader {
         id: runPill
         objectName: "runPill"
@@ -2771,7 +2771,8 @@ FocusScope {
         readonly property Item bar: canvas.floatingBar
         readonly property bool besideBar: bar !== null && bar.visible && bar.y < 11 * u && bar.y + bar.height > 4 * u
         readonly property real room: besideBar ? canvas.width - 4 * u - (bar.x + bar.width + 2 * u) : canvas.width - 8 * u
-        readonly property bool underBar: besideBar && room < 40 * u
+        // Under the bar also when its whole line does not fit beside it (the add-on's download line at 1280 px): cut there, it could not be read.
+        readonly property bool underBar: besideBar && (room < 40 * u || (item !== null && item.naturalWidth > room))
         active: canvas.runPillShown && canvas.windowRuns !== null
         x: canvas.width - width - 4 * u
         y: underBar ? bar.y + bar.height + u : 4 * u

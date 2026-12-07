@@ -250,14 +250,14 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             outcome = updateManagedHelper(instance, install ? helperInstallOptions(instance, managed, source.value()) : helperUpdateOptions(instance, managed, source.value()), *shell,
                                           seams.providersPath, callbacks, install ? UpdateMode::Install : UpdateMode::Upgrade);
         }
-        QMetaObject::invokeMethod(this, [this, name, managed, outcome, install, automatic, yielded = yielded->load()] {
+        QMetaObject::invokeMethod(this, [this, instance, name, managed, outcome, install, automatic, yielded = yielded->load()] {
             m_running.remove(name);
             if (yielded)
                 for (const QString &key : QSet<QString>(m_autoTried)) // a run came first: tried again when the queue is empty
                     if (key.startsWith(name + QLatin1Char('|')))
                         m_autoTried.remove(key);
             if (outcome.ok)
-                installAddonAfter(name, managed, outcome);
+                installAddonAfter(instance, managed, outcome);
             if (outcome.ok) {
                 const QString done = (install ? tr("Installed: %1 runs this Fugue's helper.") : tr("Updated: %1 runs this Fugue's helper.")).arg(name);
                 // The ONNX CUDA add-on notes (not installed, why) go in the hint, and its state beside, as data for the row.
@@ -294,13 +294,15 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
 
 // The helper answers: the host is Done, and the ONNX CUDA add-on comes after on a worker of its own (the shared seam of a RunPod pod's start,
 // engine/addon_install.h). With nothing to install the add-on's state is what the plan found. `fugue pair` has no window to wait in and installs inline.
-void HostUpdates::installAddonAfter(const QString &name, const ManagedHost &managed, const PairOutcome &outcome) {
+void HostUpdates::installAddonAfter(const ProviderInstance &instance, const ManagedHost &managed, const PairOutcome &outcome) {
+    const QString &name = instance.name;
     const std::shared_ptr<HostAddon> addon = m_seams.addons->get(name);
     if (outcome.deferred.isEmpty())
         return noteAddonDecision(*addon, outcome.onnxAddon);
     AddonInstallJob job;
     job.steps = outcome.deferred;
     job.seed = outcome;
+    job.host = managed.ssh ? sshHostOf(instance) : SshHost{}; // its session's; a local helper has none
     job.host.name = name;
     job.shell = [managed, shell = m_seams.shell](const SshHost &, std::function<bool()> cancelled) { return shell(managed, cancelled); };
     job.cancelled = [stopping = m_stopping] { return stopping->load(); };

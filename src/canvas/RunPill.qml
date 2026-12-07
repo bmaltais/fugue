@@ -17,6 +17,8 @@ Item {
     readonly property real u: look.unit
     // The widest the box may be (the room beside the run toolbar, FugueCanvas): a longer line is cut at its end, never run under the toolbar.
     property real maxWidth: Infinity
+    // How wide the box would be with its whole line: FugueCanvas puts the pill under the toolbar when this is more than the room beside it.
+    readonly property real naturalWidth: pillMark.width + row.spacing + pillText.implicitWidth + (pillCount.visible ? row.spacing + pillCount.implicitWidth : 0) + 6 * u
     readonly property int errorCount: runs.errors.length
     property bool listOpen: false
     function escaped(text) { return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") } // lint:markup escape for the StyledText below
@@ -65,7 +67,7 @@ Item {
                 name: pill.runs.busy ? "loader-circle" : pill.waiting ? "pause" : pill.errorCount > 0 ? "triangle-alert" : "check"
                 color: pill.runs.busy || pill.waiting ? pill.look.accent : pill.errorCount > 0 ? pill.look.error : pill.look.label
                 RotationAnimator on rotation {
-                    running: pill.runs.running
+                    running: pill.runs.running && !pill.runs.asking
                     // A stopped animator leaves the angle it reached: the warning that follows would stay tilted.
                     onRunningChanged: if (!running) pillMark.rotation = 0
                     loops: Animation.Infinite
@@ -75,17 +77,20 @@ Item {
                 }
             }
             Text {
+                id: pillText
                 objectName: "runPillText"
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, Math.max(10 * pill.u, pill.maxWidth - 6 * pill.u - pillMark.width - row.spacing
                                                         - (pillCount.visible ? pillCount.implicitWidth + row.spacing : 0)))
                 elide: Text.ElideRight
-                // The provider's own words while it says what it does (an upload: "Sending 245 MB to RunPod… 40%").
-                text: pill.runs.running ? (pill.runs.activeMessage !== "" ? pill.runs.activeMessage + pill.percent(pill.runs.progress)
+                // A question the run waits on comes first (the add-on's opens while its node runs). Then the provider's own words while it says
+                // what it does (an upload: "Sending 245 MB to RunPod… 40%").
+                text: pill.runs.busy && pill.runs.asking ? qsTr("Waiting for your answer")
+                      : pill.runs.running ? (pill.runs.activeMessage !== "" ? pill.runs.activeMessage + pill.percent(pill.runs.progress)
                                            : pill.runs.activeNode !== ""
                                            ? qsTr("Running %1").arg(pill.runs.activeNode) + pill.itemText() + pill.percent(pill.runs.progress)
                                            : qsTr("Running")) + (pill.runs.clockTime !== "" ? " · " + pill.runs.clockTime : "")
-                      : pill.runs.busy ? (pill.runs.asking ? qsTr("Waiting for your answer") : qsTr("Waiting for the GPU"))
+                      : pill.runs.busy ? qsTr("Waiting for the GPU")
                       : pill.total ? pill.runs.clockLine + (pill.errorCount > 0 ? " · " + qsTr("%n errors", "", pill.errorCount) : "")
                       : pill.waiting ? qsTr("Waiting for you")
                       : qsTr("%n errors", "", pill.errorCount)

@@ -86,7 +86,7 @@ signals:
 
 private:
     void setHost(const QString &name, const QVariantMap &fields);
-    void installAddonAfter(const QString &name, const ManagedHost &managed, const PairOutcome &outcome);
+    void installAddonAfter(const ProviderInstance &instance, const ManagedHost &managed, const PairOutcome &outcome);
     void start(const ProviderInstance &instance, const ManagedHost &managed, bool install = false, bool automatic = false);
 
     Seams m_seams;

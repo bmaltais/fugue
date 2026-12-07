@@ -162,6 +162,11 @@ public:
     // fails because its session ended says this instead of the generic line. Any thread.
     QString restartNote() const;
     void clearRestartNote();
+    // The helper that is up started before the ONNX CUDA add-on was installed on its host, so its ONNX Runtime has no CUDA provider: its
+    // generation is marked, and the next job that finds none of its provider's jobs out on it restarts the session first (a job in flight
+    // is never ended for it). A session that is not up needs nothing. Any thread.
+    void markStale();
+    bool isStale(quint64 generation) const;
     // The tunnel of the generation that is up now. Any thread.
     std::optional<SshTunnel> current() const;
     bool isCurrent(quint64 generation) const;
@@ -222,6 +227,7 @@ private:
     SshProblem m_problem;               // guarded by m_lock
     QString m_notice;                   // guarded by m_lock
     QString m_restartNote;              // guarded by m_lock
+    quint64 m_stale = 0;                // guarded by m_lock: the generation markStale() found up
 };
 
 } // namespace fugue

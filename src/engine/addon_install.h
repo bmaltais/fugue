@@ -21,7 +21,7 @@ namespace fugue {
 struct AddonInstallJob {
     QList<PairStep> steps;   // PairOutcome::deferred
     PairOutcome seed;        // the outcome of the install that deferred them (its onnxAddon decision)
-    SshHost host;
+    SshHost host;            // also names the host's helper session (SshSession::forHost), restarted before its next job once the add-on is in
     std::function<std::unique_ptr<RemoteShell>(const SshHost &, std::function<bool()>)> shell; // empty: ssh
     std::function<bool()> cancelled;                       // the host's end, or this object's
     std::function<void(const QString &)> say;              // a line for the host's log

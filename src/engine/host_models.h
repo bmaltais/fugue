@@ -155,6 +155,9 @@ public:
     void refresh(const ProviderInstance &instance, bool hash, const QStringList &names, Done done, const Make &make = {});
     // Keeps a `models` reply the caller got itself (the fetch's end: the host now has the file), for any thread.
     void record(const ProviderInstance &instance, const QJsonObject &reply) const;
+    // The host said a file is not there (a job's model_missing): the kept list is wrong, so it is dropped and the next look asks the host.
+    // Any thread.
+    void forget(const ProviderInstance &instance) const;
     // The refresh of every paired helper whose list is stale (a few minutes); `changed` is called for each list that was fetched.
     void refreshStale(const QList<ProviderInstance> &instances, int ttlSeconds, const Done &changed, const Make &make = {});
 

@@ -23,6 +23,7 @@
 #include <atomic>
 
 #include "engine/helper_provider.h"
+#include "engine/host_models.h"
 #include "engine/remote_request.h"
 
 namespace fugue {
@@ -52,6 +53,9 @@ Error hostError(const QJsonObject &error, const ProviderInstance &instance) {
                              .arg(ling ? QStringLiteral("Ling") : QStringLiteral("Qwen3.5"), file, ling ? QStringLiteral("Ming-Image") : QStringLiteral("MOSS Image")),
                          QStringLiteral("Put %1 in the tokenizers folder of the paired host (Get ready here downloads it to this computer only).").arg(file));
     }
+    // The host lacks a file: a list kept of its models may say otherwise (a new pod, a folder emptied), so it is dropped and the next run asks.
+    if (code == QLatin1String("model_missing"))
+        HostModelCache::shared().forget(instance);
     // These keep their codes (8.5, 8.8, 9.5); everything else the host says is about this job's work.
     if (code == QLatin1String("out_of_memory") || code == QLatin1String("cancelled") ||
         code == QLatin1String("model_missing") || code == QLatin1String("not_found") || // not_found: a host too old for an operation
@@ -217,9 +221,8 @@ RemoteHelperProvider::RemoteHelperProvider(const ProviderInstance &instance, Rem
     connect(&m_poll, &QTimer::timeout, this, &RemoteHelperProvider::poll);
     m_idle.setSingleShot(true);
     connect(&m_idle, &QTimer::timeout, this, [this] {
-        for (const Job &job : std::as_const(m_jobs))
-            if (!job.status.isTerminal())
-                return touch(); // a job is still out: wait again
+        if (jobOut())
+            return touch(); // a job is still out: wait again
         stopServer();
     });
     m_startLimit.setSingleShot(true);
@@ -430,7 +433,7 @@ JobRequest withHostJobs(JobRequest request, const QHash<QString, QString> &hostJ
 void RemoteHelperProvider::submit(const JobRequest &request, Reply<QString> reply) {
     if (const QStringList linked = linkedJobsOf(request); !linked.isEmpty())
         return submitLinked(request, linked, std::move(reply));
-    if (tunneled() && tunnelDown())
+    if (tunneled() && (tunnelDown() || restartStale()))
         return submitCold(request, std::move(reply));
     submitAs({}, request, std::move(reply));
 }
@@ -1553,6 +1556,21 @@ void RemoteHelperProvider::sessionEnded(const QString &why) {
             fail(id, error);
         m_jobs[id].hostJob.clear(); // an id of the ended helper: it means nothing now, and the next helper's "1" is another job
     }
+}
+
+bool RemoteHelperProvider::restartStale() {
+    if (!m_options.ssh->isStale(m_tunnel.generation) || jobOut())
+        return false;
+    m_options.ssh->restart();
+    sessionEnded({}); // at once (it fails nothing: no job is out), so a job submitted before the session's own end arrives also waits for the next one
+    return true;
+}
+
+bool RemoteHelperProvider::jobOut() const {
+    for (const Job &job : m_jobs)
+        if (!job.status.isTerminal())
+            return true;
+    return false;
 }
 
 void RemoteHelperProvider::touch() {

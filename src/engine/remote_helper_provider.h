@@ -216,6 +216,10 @@ private:
     }
     // The session ended under this provider's jobs (or it was stopped): they fail, and the next describe or submit starts it again.
     void sessionEnded(const QString &why);
+    // The session's helper started before the ONNX CUDA add-on was installed under it (SshSession::markStale): with none of this provider's
+    // jobs out on it, the session is restarted so the next job goes to a helper that loads the add-on. True when it was.
+    bool restartStale();
+    bool jobOut() const; // a job of this provider is not over yet
     using Ready = std::function<void(const QString &why)>;
     void whenUp(Ready ready);
     void probe();

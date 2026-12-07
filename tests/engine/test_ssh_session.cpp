@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "engine/addon_install.h"
 #include "engine/pairing.h"
 #include "engine/providers.h"
 #include "engine/remote_consent.h"
@@ -648,6 +649,53 @@ private slots:
         JobStatus status;
         FUGUE_WAIT_VERIFY((status = await<JobStatus>([&](Reply<JobStatus> r) { provider->status(job.value(), r); }).value()).state == QLatin1String("done"), 5000);
         QVERIFY(status.error.code.isEmpty());
+    }
+
+    // An add-on installed while a helper runs (#997): an ONNX Runtime never takes a new provider, so the session is restarted before the next
+    // job, never under one in flight. The job out when it finished goes on and ends on the old helper; the job after it gets a new one.
+    void anAddonInstallRestartsTheSessionBeforeTheNextJobNotUnderOne() {
+        Host &host = addHost(QStringLiteral("gx10"));
+        auto hold = std::make_shared<std::atomic<bool>>(true);
+        host.server.on("POST", "/fugue/v1/status", [hold](const HttpRequest &) {
+            return HttpResponse{200, json({{"state", hold->load() ? "running" : "done"}})};
+        });
+        host.server.on("POST", "/fugue/v1/result", [](const HttpRequest &) { return HttpResponse{200, json({{"outputs", QJsonObject()}})}; });
+        const ProviderInstance instance = instanceFor(QStringLiteral("gx10"));
+        const auto provider = providerFor(instance);
+        const auto stateOf = [&](const QString &id) { return await<JobStatus>([&](Reply<JobStatus> r) { provider->status(id, r); }).value().state; };
+        const Result<QString> first = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(first.ok(), qPrintable(why(first)));
+        FUGUE_WAIT_VERIFY(host.server.requestsTo("POST", "/fugue/v1/status").size() >= 1, 5000);
+        const auto session = SshSession::forHost(sshHostOf(instance));
+        const quint64 before = session->current().value().generation;
+
+        AddonInstallJob job; // no steps: an install that succeeds at once
+        job.host = sshHostOf(instance);
+        struct NoShell : RemoteShell { // nothing is run: there are no steps
+            RemoteResult run(const QString &, const QByteArray &, const std::function<void(const QString &)> &) override { return {}; }
+        };
+        job.shell = [](const SshHost &, std::function<bool()>) -> std::unique_ptr<RemoteShell> { return std::make_unique<NoShell>(); };
+        const auto addon = std::make_shared<HostAddon>();
+        startAddonInstall(addon, job, [](std::function<void()> work) { work(); });
+        QCOMPARE(addon->state(), HostAddon::State::Installed);
+        QVERIFY(session->isStale(before));
+
+        // A job while the first is out goes to the same helper: the first is never ended for the restart.
+        const Result<QString> second = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(second.ok() && !second.value().startsWith(QStringLiteral("start-")), qPrintable(second.ok() ? second.value() : why(second)));
+        hold->store(false);
+        FUGUE_WAIT_COMPARE(stateOf(first.value()), QStringLiteral("done"), 5000);
+        FUGUE_WAIT_COMPARE(stateOf(second.value()), QStringLiteral("done"), 5000);
+        QCOMPARE(starts(QStringLiteral("gx10")), 1);
+
+        // None out: the next job restarts the session first and runs on the new helper.
+        const Result<QString> third = await<QString>([&](Reply<QString> r) { provider->submit(sample(), r); });
+        QVERIFY2(third.ok() && third.value().startsWith(QStringLiteral("start-")), qPrintable(third.ok() ? third.value() : why(third)));
+        FUGUE_WAIT_COMPARE(stateOf(third.value()), QStringLiteral("done"), 5000);
+        QCOMPARE(starts(QStringLiteral("gx10")), 2);
+        QVERIFY(session->current().value().generation > before);
+        QVERIFY(!session->isStale(session->current().value().generation));
+        QCOMPARE(stateOf(first.value()), QStringLiteral("done")); // the restart failed nothing that had ended
     }
 
     // A cold job cancelled before its session is up leaves the session usable: the next job does not claim to connect again.

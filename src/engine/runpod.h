@@ -231,7 +231,8 @@ RunPodLayout runPodLayout(bool volume, const QString &workspace = QStringLiteral
 SshHost runPodSshHostOf(const QString &instanceName, const RunPodState &state, const QString &keysRoot = runPodKeysRoot(), bool firstConnect = false);
 // The ssh target of the ready pod of this instance (runpod.json and the key folder), or none: no pod, a legacy one, or its key is gone.
 std::optional<SshHost> runPodSshHost(const ProviderInstance &instance, const QString &statePath = runPodStatePath(), const QString &keysRoot = runPodKeysRoot());
-// A runpod instance whose pod is ready and reachable gets `address` = runPodAddress (display text, and the key of the describe memo); no instance gets a key.
+// A runpod instance whose pod is ready and reachable gets `address` = runPodAddress (display text, and the key of the describe memo) and `pod` = its
+// id; no instance gets a key.
 QList<ProviderInstance> resolveRunPodInstances(QList<ProviderInstance> instances, const QString &statePath = runPodStatePath(), const QString &keysRoot = runPodKeysRoot());
 // A pod an older Fugue started from the helper image is recorded: this Fugue can only end it.
 bool runPodIsLegacy(const QString &instanceName, const QString &statePath = runPodStatePath());

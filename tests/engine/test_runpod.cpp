@@ -1417,6 +1417,7 @@ private slots:
         const RunPodState ready = loadRunPodState("RunPod", statePath());
         const QList<ProviderInstance> resolved = resolveRunPodInstances({instance()}, statePath());
         QCOMPARE(resolved.first().address, QStringLiteral("ssh://%1@%2:%3").arg(ready.sshUser, ready.sshHost).arg(ready.sshPort));
+        QCOMPARE(resolved.first().pod, ready.podId); // what is kept of the host (its models) is this pod's
         QVERIFY(resolved.first().key.isEmpty());
         QVERIFY(usesSshSession(resolved.first()));
         QVERIFY(isPairedHelper(resolved.first()));
