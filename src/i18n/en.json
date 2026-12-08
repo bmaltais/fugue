@@ -3960,5 +3960,6 @@
   "Fugue: %1 done. Choose a variation in Fugue.": "Fugue: %1 done. Choose a variation in Fugue.",
   "Fugue: %1 done": "Fugue: %1 done",
   "Fugue: %1 failed": "Fugue: %1 failed",
-  "Fugue: %1": "Fugue: %1"
+  "Fugue: %1": "Fugue: %1",
+  "Project: %1. Your workflows come from it.": "Project: %1. Your workflows come from it."
 }

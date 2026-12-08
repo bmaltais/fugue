@@ -4,7 +4,9 @@
 
 #include <algorithm>
 
+#include <QDir>
 #include <QFile>
+#include <QHash>
 #include <QImage>
 #include <QPointer>
 #include <QQmlComponent>
@@ -15,10 +17,14 @@
 
 #include "../canvas/canvas_actions_rig.h"
 #include "../canvas/canvas_app.h"
+#include "../fugue_home_variables.h"
 #include "../test_paths.h"
 #include "../window_grab.h"
 #include "own_knobs.h"
+#include "engine/fugue_home.h"
+#include "engine/project.h"
 #include "photocraft/photocraft_panel.h"
+#include "settings/project_model.h"
 
 using namespace canvas_test;
 using namespace fugue;
@@ -195,6 +201,26 @@ void fitsTheWindow(QQuickWindow *window, const QString &when) {
     misfits(window->contentItem(), window->width(), found);
     QVERIFY2(found.isEmpty(), qPrintable(when + QStringLiteral(": ") + found.join(QStringLiteral("; "))));
 }
+
+// The environment a root changes (FUGUE_HOME and the XDG folders), put back when it goes, so a test that enters a project leaves none behind.
+struct SavedHome {
+    QHash<QByteArray, QByteArray> values;
+    QList<QByteArray> unset;
+    SavedHome() {
+        for (const char *variable : kFugueHomeVariables) {
+            if (qEnvironmentVariableIsSet(variable))
+                values.insert(variable, qgetenv(variable));
+            else
+                unset << variable;
+        }
+    }
+    ~SavedHome() {
+        for (auto it = values.cbegin(); it != values.cend(); ++it)
+            qputenv(it.key().constData(), it.value());
+        for (const QByteArray &variable : std::as_const(unset))
+            qunsetenv(variable.constData());
+    }
+};
 
 // The first misfit ends the test: what follows would tap where the controls are not.
 #define FITS(when)                                                                                                                             \
@@ -1207,6 +1233,59 @@ private slots:
         QTRY_VERIFY2(called(QStringLiteral("--on studio --use-host-files --json")), "the yes is in the run's flags");
         QTRY_VERIFY(panel.resultKind() == QStringLiteral("done"));
         app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // The header names the project the panel works in, as the full window's chip (`fugue photocraft` opens in the last-used one, and its
+    // workflows are the ones under Your workflows), and says nothing in the Default. A long name is elided and never widens the window.
+    void theHeaderNamesTheProjectOutsideTheDefault_data() {
+        QTest::addColumn<int>("textSize");
+        QTest::newRow("12") << 12;
+        QTest::newRow("16") << 16;
+    }
+    void theHeaderNamesTheProjectOutsideTheDefault() {
+        QFETCH(int, textSize);
+        const SavedHome saved;
+        QTemporaryDir dir;
+        QTemporaryDir emptyBin;
+        for (const char *variable : kFugueHomeVariables)
+            qunsetenv(variable);
+        for (const auto &[variable, folder] : {std::pair{"XDG_CONFIG_HOME", "base/config"}, std::pair{"XDG_DATA_HOME", "base/data"},
+                                               std::pair{"XDG_STATE_HOME", "base/state"}, std::pair{"XDG_CACHE_HOME", "base/cache"},
+                                               std::pair{"XDG_RUNTIME_DIR", "base/run"}})
+            qputenv(variable, dir.filePath(QLatin1String(folder)).toLocal8Bit());
+        QDir().mkpath(dir.filePath("base/run"));
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setSearchPaths({emptyBin.path()});
+        panel.setBundledFolder({});
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        ProjectModel projects([](const LaunchSpec &) { return true; }); // nothing is started
+        Look look;
+        look.textSize = textSize;
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"), {}, look);
+        app.photoCraft = &panel;
+        app.projects = &projects;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_VERIFY(find(window, "photoCraftStatus"));
+        QVERIFY(!find(window, "photoCraftProject")); // the Default: nothing to tell, as the chip
+
+        const QString name = QStringLiteral("A project with a very long name indeed");
+        const Result<ProjectEntry> made = createProject(name, dir.filePath("p/long"), {});
+        QVERIFY2(made.ok(), "project not made");
+        QVERIFY(setFugueHome(made->root, nullptr));
+        projects.refresh();
+        QQuickItem *label = nullptr;
+        QTRY_VERIFY((label = find(window, "photoCraftProject")));
+        QCOMPARE(label->property("text").toString(), name);
+        QTRY_VERIFY(label->property("truncated").toBool()); // elided, never wider than its quarter
+        QVERIFY(label->width() <= qreal(window->width()) / 4 + 0.5);
+        QVERIFY(label->property("tip").toString().contains(name)); // whole in the tooltip
+        QCOMPARE(window->title(), QStringLiteral("Fugue PhotoCraft")); // the title stays fixed, for a window rule
+        FITS(QStringLiteral("a long project name"));
+        shoot(window, QStringLiteral("project-%1").arg(textSize));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
