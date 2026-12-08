@@ -93,7 +93,9 @@ scripts/devkit/bin/dev shot out.png; scripts/devkit/bin/dev errors; scripts/devk
 ```
 
 `find`, `press`, `rpress`, `gone`, `chord` and `drag` are `devkit.conf`'s; the rest (`click`, `type`, `key`, `scroll`, `move`,
-`status`, `reload`) are the devkit's. Each exits 1 and names the target when it is not there. One session at a time.
+`status`, `reload`) are the devkit's. Each exits 1 and names the target when it is not there. One session per worktree: each
+checkout drives its own app, sandbox home and probe, and every command acts on the session of the worktree it is run in
+(`DEV_SESSION=NAME` for a second one from the same worktree; every command of it needs the same name).
 
 `dev find` also lists the items of the Settings window (when it is popped out of its sheet into a window of its own, #942), after the main window's, in the Settings window's own coordinates:
 its place in the session is the compositor's (`swaymsg -t get_tree` in the session's socket, the node's `rect` plus `window_rect`), so `dev press`
