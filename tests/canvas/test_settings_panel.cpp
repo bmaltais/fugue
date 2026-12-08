@@ -828,6 +828,60 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A key typed and then tabbed to its eye is still in the field (#1043), and a close saves it: Ctrl+W in the window, the pop-out chip in the
+    // sheet (#1044). A refused value keeps Settings open with the words.
+    void aKeyTabbedToItsEyeIsSavedByTheClose() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        const QString providers = app.settings.providersPath();
+        QCOMPARE(app.settings.addPreset("local-openai"), QString());
+        const int added = app.settings.providers().size() - 1;
+        const QString key = QStringLiteral("providerKey-%1").arg(added);
+        const QString eye = QStringLiteral("providerKeyShow-%1").arg(added);
+        const auto savedKey = [&] { return fugue::loadProviderInstances(providers).value().at(added).key; };
+        app.openSettingsWindow();
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        click(app, NEED(QStringLiteral("providerRow-%1").arg(added)));
+        QTRY_VERIFY(openAndGrown(sw(app), QStringLiteral("providerRow-%1").arg(added)));
+        click(app, NEED(key));
+        for (const char c : QByteArray("sk-window"))
+            QTest::keyClick(sw(app), c);
+        QTest::keyClick(sw(app), Qt::Key_Tab);
+        QVERIFY(NEED(eye)->hasActiveFocus());
+        QTest::keyClick(sw(app), Qt::Key_W, Qt::ControlModifier); // (Escape here shuts the open row first, one layer per press)
+        QTRY_VERIFY(!sw(app)->isVisible());
+        QCOMPARE(savedKey(), QStringLiteral("sk-window"));
+
+        // The sheet: the pop-out chip saves it before Settings moves to its window.
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettings", Q_ARG(QString, QString()))); // where the window was left: the row open
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("settingsSheet")) && sheet->property("opened").toBool());
+        QQuickItem *input = qvariant_cast<QQuickItem *>(mainItem(app, key)->property("input"));
+        input->forceActiveFocus();
+        QTRY_VERIFY(input->hasActiveFocus());
+        for (const char c : QByteArray("sk-sheet"))
+            QTest::keyClick(app.window, c);
+        QTest::keyClick(app.window, Qt::Key_Tab);
+        QTRY_VERIFY(mainItem(app, eye)->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(mainItem(app, "settingsPopOut"), "tapped"));
+        QTRY_VERIFY(panelOpen(sw(app)));
+        QCOMPARE(savedKey(), QStringLiteral("sk-sheet"));
+
+        // A refused value: Ctrl+W leaves Settings open, the error under the page.
+        QTest::qWait(300); // the rows are made again from the new list
+        QTRY_VERIFY(openAndGrown(sw(app), QStringLiteral("providerRow-%1").arg(added)));
+        click(app, NEED(QStringLiteral("providerAddress-%1").arg(added)));
+        QTRY_VERIFY(qvariant_cast<QQuickItem *>(NEED(QStringLiteral("providerAddress-%1").arg(added))->property("input"))->hasActiveFocus());
+        QTest::keySequence(sw(app), QKeySequence::SelectAll);
+        for (const char c : QByteArray("nonsense address"))
+            QTest::keyClick(sw(app), c);
+        QTest::keyClick(sw(app), Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY(find(sw(app), "settingsError"));
+        QVERIFY(panelOpen(sw(app)));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // #403 part 4: a service that bills per job has a "Monthly budget" field in its card, with the month's spend as its hint; a model server of this
     // computer has none. What is typed is kept as a number in dollars, empty removes it, and a word is refused with the panel's error line.
     void theBudgetFieldIsInTheCardOfAPaidServiceOnly() {

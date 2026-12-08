@@ -52,9 +52,13 @@ FocusScope {
 
     // Closing and popping out. A field commits as the keyboard leaves it, so that happens here, while the page is still seen: false when
     // the model refuses what was typed there and then (or it starts the check of a held pod's new key), and Settings stays with the
-    // words. Asked again it goes: the field has the stored value back.
+    // words. Asked again it goes: the field has the stored value back. A Field commits only when the focus leaves all of it, so the focus
+    // on its eye (Tab from the key) counts as in it.
     function settle(): bool {
-        if (!(Window.activeFocusItem instanceof TextInput))
+        let inField = false
+        for (let item = Window.activeFocusItem; item && !inField; item = item.parent)
+            inField = item instanceof TextInput || item.input instanceof TextInput // a SettingsParts.Field (an inline component: no instanceof)
+        if (!inField)
             return true
         const checking = model.runpod.keyChecking
         error = ""
