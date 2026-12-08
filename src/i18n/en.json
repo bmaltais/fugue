@@ -3402,6 +3402,8 @@
   "no picture open": "no picture open",
   "Open a picture in PhotoCraft.": "Open a picture in PhotoCraft.",
   "Opened in PhotoCraft · %1": "Opened in PhotoCraft · %1",
+  "You switched pictures before %1 started. Pick it again.": "You switched pictures before %1 started. Pick it again.",
+  "You switched pictures before Fugue started. Pick it again.": "You switched pictures before Fugue started. Pick it again.",
   "PhotoCraft %1": "PhotoCraft %1",
   "PhotoCraft could not be asked: %1": "PhotoCraft could not be asked: %1",
   "PhotoCraft could not be asked: the companion did not answer in %n seconds.": {
