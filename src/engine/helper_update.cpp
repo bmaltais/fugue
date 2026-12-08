@@ -52,6 +52,7 @@ HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Desc
         return offer;
     }
     offer.offered = true;
+    offer.automatic = !samePins;
     if (samePins)
         offer.reason = QStringLiteral("%1's helper is older than this Fugue: the update runs its ONNX nodes on the GPU.").arg(instance.name);
     else if (described->engineFork.isEmpty())

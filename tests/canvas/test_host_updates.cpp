@@ -349,6 +349,16 @@ private slots:
         QSignalSpy notices(&updates, &HostUpdates::automaticNotice);
         updates.refresh();
         QCOMPARE(sources, 0); // nothing remembered: not known
+        // A CUDA helper of these pins that only lacks ONNX Runtime's (#1059) may be the person's own --build: offered, never on its own.
+        Description noOnnx;
+        noOnnx.engine = QStringLiteral("engine-same");
+        noOnnx.engineFork = kPins.fork;
+        noOnnx.engineGgml = kPins.ggml;
+        noOnnx.engineBackend = QStringLiteral("cuda");
+        rememberPairedHelper(gx10, noOnnx);
+        updates.refresh();
+        QVERIFY(updates.hosts().value(QStringLiteral("gx10")).toMap().value("offered").toBool());
+        QVERIFY(!updates.running());
         Description said;
         said.engine = QStringLiteral("engine-old");
         said.engineFork = fork;
