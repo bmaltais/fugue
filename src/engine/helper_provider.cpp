@@ -136,8 +136,8 @@ Error helperLacksCapability(const QString &capability, const QString &host, cons
     else
         fix = QStringLiteral("Update its helper with `fugue pair %1`").arg(host);
     if (cudaOnnx)
-        fix += host.isEmpty() ? QStringLiteral(", or install onnxruntime-cuda (an NVIDIA card is needed).")
-                              : QStringLiteral(", and install onnxruntime-cuda on it (an NVIDIA card is needed).");
+        fix += host.isEmpty() ? QStringLiteral(", or on Arch install fugue-helper-cuda (an NVIDIA card is needed).")
+                              : QStringLiteral(" (an NVIDIA card is needed): the CUDA helper carries ONNX Runtime.");
     else if (onnx)
         fix += host.isEmpty() ? QStringLiteral(", or install onnxruntime-cuda or onnxruntime-cpu.") : QStringLiteral(", and install onnxruntime-cuda or onnxruntime-cpu on it.");
     else

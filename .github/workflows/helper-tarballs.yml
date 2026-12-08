@@ -319,7 +319,7 @@ jobs:
 
   cuda-package:
     name: Repackage the CUDA tarball as a pacman package
-    # fugue-helper-cuda for Arch: the tarball above in /usr/lib/fugue (packaging/fugue-helper-cuda/PKGBUILD), so no second CUDA compile
+    # fugue-helper-cuda for Arch: the tarball above in /usr/lib/fugue/cuda (packaging/fugue-helper-cuda/PKGBUILD), so no second CUDA compile
     # and no GPU machine. It depends on the NVIDIA driver, not on Arch's `cuda`. Built on every run that has the tarball; only a tag
     # uploads (the other runs keep nothing, and the compiler caches are saved by `build`, on main).
     needs: [build]
