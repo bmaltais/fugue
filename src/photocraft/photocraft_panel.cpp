@@ -13,7 +13,7 @@
 #include <QImage>
 #include <QProcessEnvironment>
 #include <QRandomGenerator>
-#include <QStandardPaths>
+#include <QRegularExpression>
 
 #include "canvas/canvas_actions.h"
 #include "engine/json.h"
@@ -21,6 +21,7 @@
 #include "engine/model_name.h"
 #include "open_outside.h"
 #include "photocraft/photocraft_json.h"
+#include "photocraft/photocraft_theme.h"
 #include "workflow/model_downloads.h"
 
 namespace fugue {
@@ -31,7 +32,7 @@ namespace {
 
 constexpr int kStartGraceMs = 20000; // how long PhotoCraft may take to answer after `launch` has answered
 constexpr int kFrameBox = 512;       // the largest side of a kept preview frame
-constexpr int kThumbBox = 240;       // the largest side of a kept variation picture (the strip shows them under 25u, about 100 px)
+constexpr int kThumbBox = 600;       // the largest side of a kept variation picture: the review view shows the chosen one 274 px wide, twice that on a 2x screen
 
 // A name or a file that is the person's or the companion's, kept in place inside a sentence of another direction (first strong isolate).
 QString isolated(const QString &text) { return QString(QChar(0x2068)) + text + QString(QChar(0x2069)); }
@@ -229,9 +230,9 @@ bool photoCraftRuns(const StatusReply &status) {
     return !status.code.isEmpty() && status.code != QLatin1String("not_launched");
 }
 
-// PhotoCraft's settings file as the person finds it: ~/.config/photocraft/config.toml (its own folder name; XDG_CONFIG_HOME is followed).
+// PhotoCraft's settings file as the person finds it: ~/.config/photocraft/config.toml, or in PHOTOCRAFT_CONFIG_DIR.
 QString photoCraftConfigFile() {
-    const QString path = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/photocraft/config.toml");
+    const QString path = photoCraftConfigFolder() + QStringLiteral("/config.toml");
     const QString home = QDir::homePath();
     return path.startsWith(home + QLatin1Char('/')) ? QStringLiteral("~") + path.mid(home.size()) : path;
 }
@@ -341,7 +342,7 @@ QString PhotoCraftPanel::statusDetails() const {
     case Phase::Unavailable:
         if (m_lookup.found())
             return m_state.reason;
-        return m_state.reason + QLatin1Char('\n') + hintToInstall(m_lookup);
+        return m_state.reason.isEmpty() ? hintToInstall(m_lookup) : m_state.reason + QLatin1Char('\n') + hintToInstall(m_lookup);
     case Phase::NotRunning:
         if (!m_state.launchError.isEmpty())
             return m_state.launchError;
@@ -398,6 +399,11 @@ QString PhotoCraftPanel::whyNotFound(const Lookup &lookup) const {
     return {};
 }
 
+// Why a status could not be read, with the companion's words when it said any (never a trailing colon and space).
+QString PhotoCraftPanel::couldNotAsk(const QString &why) const {
+    return why.trimmed().isEmpty() ? tr("PhotoCraft could not be asked.") : tr("PhotoCraft could not be asked: %1").arg(why.trimmed());
+}
+
 QString PhotoCraftPanel::companion() const { return m_lookup.found() ? m_lookup.argv.join(QLatin1Char(' ')) : QString(); }
 
 QString PhotoCraftPanel::blocker() const {
@@ -442,6 +448,7 @@ void PhotoCraftPanel::setPrompt(const QString &text) {
     m_prompts.insert(action(), text);
     m_historyStep = -1; // the person typed: what Up brings back next is the newest again
     emit changed();
+    forgetCaption();
 }
 
 bool PhotoCraftPanel::stepHistory(bool older) {
@@ -456,6 +463,7 @@ bool PhotoCraftPanel::stepHistory(bool older) {
     m_historyStep = qBound(-1, (shows ? m_historyStep : -1) + (older ? 1 : -1), int(list.size()) - 1);
     m_prompts.insert(action->row.name, m_historyStep < 0 ? QString() : list.at(m_historyStep));
     emit changed();
+    forgetCaption();
     return true;
 }
 
@@ -523,6 +531,53 @@ QString PhotoCraftPanel::resultText() const {
 }
 
 // What a finished run says, by how its action answers (a layer, a grown canvas, another picture) and by what was asked, with the time.
+QVariantMap PhotoCraftPanel::reasonWords(const QString &reason) const {
+    const QString text = reason.trimmed();
+    static const QRegularExpression end(QStringLiteral("[.!?…](\\s|$)"));
+    const QRegularExpressionMatch stop = end.match(text);
+    const QString first = stop.hasMatch() ? text.left(stop.capturedStart() + 1) : text;
+    // A path, a URL, a setting or an environment variable's name, code or a traceback: a machine's words.
+    static const QRegularExpression machine(QStringLiteral("[/\\\\=`<>{}]|--\\w|\\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\\b|Traceback|[A-Za-z]*[Ee]rror:|\\.py\\b"));
+    const bool plain = !first.isEmpty() && first.size() <= 160 && !machine.match(first).hasMatch();
+    return QVariantMap{{QStringLiteral("line"), plain ? first : QString()}, {QStringLiteral("details"), (plain ? text.mid(first.size()) : text).trimmed()}};
+}
+
+QString PhotoCraftPanel::failureLine() const {
+    const FillResult &last = m_state.last;
+    if (last.outcome != Outcome::Failed || deciding())
+        return {};
+    const QString said = reasonWords(last.reason).value(QStringLiteral("line")).toString();
+    // The run finished and only putting it in the picture was refused: the companion's own words, never "did not finish".
+    if (last.code == QLatin1String("not_pasted") || last.code == QLatin1String("moved"))
+        return said.isEmpty() ? tr("Fugue's result is ready, but it was not put in the picture.") : said;
+    const auto row = std::find_if(m_actions.cbegin(), m_actions.cend(), [&](const ShownAction &a) { return a.row.name == last.request.action; });
+    const QString what = row != m_actions.cend() ? tr("%1 did not finish.").arg(row->label) : tr("The action did not finish.");
+    return said.isEmpty() ? what : what + QLatin1Char(' ') + said;
+}
+
+QString PhotoCraftPanel::failureDetails() const {
+    if (m_state.last.outcome != Outcome::Failed || deciding())
+        return {};
+    return reasonWords(m_state.last.reason).value(QStringLiteral("details")).toString();
+}
+
+QString PhotoCraftPanel::runCaption() const {
+    if (!running() && !deciding())
+        return {};
+    const Request &request = m_state.request;
+    QString text = request.prompt.isEmpty() ? QString() : tr("“%1”").arg(isolated(request.prompt));
+    if (text.isEmpty()) {
+        const auto row = std::find_if(m_actions.cbegin(), m_actions.cend(), [&](const ShownAction &a) { return a.row.name == request.action; });
+        text = row != m_actions.cend() ? row->label : QString();
+    }
+    return request.count > 1 && running() ? tr("%1 · %n variations", "", request.count).arg(text) : text;
+}
+
+void PhotoCraftPanel::forgetCaption() {
+    if (m_state.last.outcome == Outcome::Done || m_state.last.outcome == Outcome::Cancelled)
+        dispatch(Event::plain(Ev::ResultDismissed));
+}
+
 QString PhotoCraftPanel::resultWords() const {
     const FillResult &last = m_state.last;
     switch (last.settled) {
@@ -672,8 +727,10 @@ void PhotoCraftPanel::dropProcess(QProcess *&process) {
     QProcess *gone = process;
     process = nullptr;
     gone->disconnect(this);
-    if (gone->state() != QProcess::NotRunning)
+    if (gone->state() != QProcess::NotRunning) {
         gone->kill();
+        gone->waitForFinished(1000); // SIGKILL ends it at once: reaped here, so the QProcess never goes while its child runs
+    }
     gone->deleteLater();
 }
 
@@ -712,7 +769,7 @@ void PhotoCraftPanel::requestStatus() {
             return;
         const QString why = process->errorString();
         abortStatus();
-        dispatch(Event::ofText(Ev::StatusFailed, tr("PhotoCraft could not be asked: %1").arg(why)));
+        dispatch(Event::ofText(Ev::StatusFailed, couldNotAsk(why)));
     });
     process->start(m_lookup.argv.first(), m_lookup.argv.mid(1) + QStringList{QStringLiteral("status"), QStringLiteral("--json")});
     m_statusLimit.start(kStatusLimitMs);
@@ -725,14 +782,13 @@ void PhotoCraftPanel::endStatus(int exitCode, QProcess::ExitStatus how) {
     abortStatus();
     if (how != QProcess::NormalExit || exitCode != 0) {
         const QString said = oneLineOf(err);
-        dispatch(Event::ofText(Ev::StatusFailed, tr("PhotoCraft could not be asked: %1")
-                                                      .arg(said.isEmpty() ? tr("The companion ended with code %1.").arg(exitCode) : said)));
+        dispatch(Event::ofText(Ev::StatusFailed, couldNotAsk(said.isEmpty() ? tr("The companion ended with code %1.").arg(exitCode) : said)));
         return;
     }
     QString why;
     const std::optional<StatusReply> reply = parseStatus(out, &why);
     if (!reply) {
-        dispatch(Event::ofText(Ev::StatusFailed, tr("PhotoCraft could not be asked: %1").arg(why)));
+        dispatch(Event::ofText(Ev::StatusFailed, couldNotAsk(why)));
         return;
     }
     // PhotoCraft is slow to open its control channel after `launch`: it is still starting until it answers or the time is up.
@@ -900,7 +956,7 @@ void PhotoCraftPanel::handleFillLine(const QByteArray &line) {
 
 void PhotoCraftPanel::keepThumbnails(Variations &variations) {
     for (Variation &item : variations.items) {
-        QImage image(item.preview);
+        QImage image = item.preview.isEmpty() ? QImage() : QImage(item.preview);
         item.preview.clear(); // none unless a copy is made: the strip shows the number alone
         if (image.isNull() || !m_frames.isValid())
             continue;
@@ -1284,6 +1340,8 @@ void PhotoCraftPanel::setVariationCount(int count) {
 QString PhotoCraftPanel::primaryText() const {
     if (m_places->fetchesOnRun())
         return tr("Download and run");
+    if (canGetReady())
+        return m_models.size.isEmpty() ? tr("Download") : tr("Download %1").arg(m_models.size);
     const ShownAction *action = selected();
     if (!action)
         return tr("Generate");
@@ -1328,6 +1386,7 @@ QVariantList PhotoCraftPanel::variationRows() const {
         const QString tip = item.seed >= 0 ? tr("Variation %1 of %2 · seed %3").arg(item.index).arg(variations.items.size()).arg(item.seed)
                                            : tr("Variation %1 of %2").arg(item.index).arg(variations.items.size());
         rows.append(QVariantMap{{"index", item.index},
+                                {"seed", item.seed >= 0 ? tr("seed %1").arg(item.seed) : QString()},
                                 {"preview", item.preview.isEmpty() ? QUrl() : QUrl::fromLocalFile(item.preview)},
                                 {"shown", shown},
                                 {"text", QString::number(item.index)},
@@ -1372,6 +1431,7 @@ void PhotoCraftPanel::selectAction(const QString &name) {
             m_wanted = name;
             saveChoice();
             actionChanged();
+            forgetCaption();
             return;
         }
 }

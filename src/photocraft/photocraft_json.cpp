@@ -418,6 +418,7 @@ FillLine parseFillLine(const QByteArray &line) {
         result.outcome = Outcome::Failed;
         result.reason = object->value(QLatin1String("reason")).toString();
         result.savedTo = object->value(QLatin1String("saved_to")).toString();
+        result.code = object->value(QLatin1String("code")).toString();
         out.event = Event::ofResult(result);
     } else if (event == QLatin1String("cancelled")) {
         FillResult result;

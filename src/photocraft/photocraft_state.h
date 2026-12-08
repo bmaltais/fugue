@@ -153,7 +153,11 @@ struct FillResult {
     Request request;
     FillSeconds seconds;
     QString reason;
+    QString code; // Failed: the companion's code ("not_pasted": the run finished and its result is kept in `savedTo`; "moved"), empty: none said
     QString savedTo;
+    // A Done or Cancelled is a caption about the picture as the run left it: it goes once PhotoCraft's document or selection changes. The
+    // first status after the end is that picture (an Expand grows the canvas, a Create opens another), so it is only taken in (`seen`).
+    bool seen = false;
     Variations variations; // Done with a count above 1: what waits for a choice (Choosing); moved out of the result when it ends
     Settled settled = Settled::None; // Done after Choosing: kept, kept all or discarded
     int keptCount = 0;               // Settled::Kept and KeptAll: how many variations stay

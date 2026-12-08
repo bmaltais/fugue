@@ -90,7 +90,7 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString scopeHint READ scopeHint NOTIFY changed) // where an action that makes a selection looks; empty for any other
     Q_PROPERTY(QString description READ description NOTIFY changed) // one line for an action with nothing to fill in (Remove: what it does)
     // The primary's word: the chosen action's verb ("Generate", "Remove background"), "Generate 3" with variations, "Download and run" when the place
-    // fetches models first.
+    // fetches models first, "Download 8.7 GB" when this computer lacks models it can get (the primary is then Get ready: `canGetReady`).
     Q_PROPERTY(QString primaryText READ primaryText NOTIFY changed)
     // The Options section (strength, margin, seed, model, run on): open or closed, kept across opens; closed, its header lists what is not at its
     // default ("Seed 42 · gx10"), empty when all are.
@@ -138,6 +138,9 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString seedText READ seedText NOTIFY changed)
     // A fill is going: its state in words, the sampler's step (progress 0 to 1, -1 when it has none), the newest preview picture, Cancel.
     Q_PROPERTY(bool running READ running NOTIFY changed)
+    // What the run that is going (or whose variations wait) was asked, as a caption: its words quoted and the count ("“a brass lamp” · 3
+    // variations"), or the action's name when it has no words ("Remove").
+    Q_PROPERTY(QString runCaption READ runCaption NOTIFY changed)
     Q_PROPERTY(QString runWords READ runWords NOTIFY changed)
     Q_PROPERTY(qreal progress READ progress NOTIFY changed)
     Q_PROPERTY(QUrl preview READ preview NOTIFY changed)
@@ -147,6 +150,10 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString resultKind READ resultKind NOTIFY changed)
     Q_PROPERTY(QString resultText READ resultText NOTIFY changed)
     Q_PROPERTY(QString savedTo READ savedTo NOTIFY changed)
+    // A failed run as the message says it: one line in plain words ("Generative fill did not finish. The graphics card ran out of memory.",
+    // or for a run that finished but was not pasted the companion's own "Fugue's result is ready, but …"), and the machine's words for Details.
+    Q_PROPERTY(QString failureLine READ failureLine NOTIFY changed)
+    Q_PROPERTY(QString failureDetails READ failureDetails NOTIFY changed)
     // The models of the chosen action: "unknown", "ready", "missing", "downloading" or "broken", in words, with Get ready for a missing one.
     Q_PROPERTY(QString modelsKind READ modelsKind NOTIFY changed)
     Q_PROPERTY(QString modelsText READ modelsText NOTIFY changed)
@@ -247,6 +254,12 @@ public:
     QString resultKind() const;
     QString resultText() const;
     QString savedTo() const { return m_state.last.savedTo; }
+    QString failureLine() const;
+    QString failureDetails() const;
+    // A reason as a message says it (spec 4.4): {line: its first sentence when that is plain words, else "", details: the rest, or all of it}. A
+    // sentence with a path, a URL, an environment variable's name or a traceback in it is a machine's: only Details shows it.
+    Q_INVOKABLE QVariantMap reasonWords(const QString &reason) const;
+    QString runCaption() const;
     QString modelsKind() const;
     QString modelsText() const;
     bool canGetReady() const;
@@ -326,6 +339,7 @@ private:
     ModelsReadiness::Kind localModels() const;
     void saveChoice() const;
     QString resultWords() const;
+    void forgetCaption(); // a Done or Cancelled caption goes: the action or the words changed
     void abortStatus();
     void endStatus(int exitCode, QProcess::ExitStatus how);
     void endLaunch(int exitCode, QProcess::ExitStatus how);
@@ -343,6 +357,7 @@ private:
     void dropProcess(QProcess *&process);
     bool askFor();
     QString whyNotFound(const photocraft::Lookup &lookup) const;
+    QString couldNotAsk(const QString &why) const;
     QString hintToInstall(const photocraft::Lookup &lookup) const;
 
     photocraft::State m_state;

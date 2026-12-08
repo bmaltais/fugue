@@ -96,7 +96,6 @@ ApplicationWindow {
         value: 0
         when: win.menusOpen > 0 && tipStyle.tip.parent !== null && tipStyle.tip.parent.Window.window === win
     }
-    PhotoCraftPlaceQuestion { places: win.panel ? win.panel.places : null }
 
     // The poll runs only while the window is on screen.
     readonly property bool shown: visible && visibility !== Window.Minimized
@@ -205,6 +204,11 @@ ApplicationWindow {
     readonly property var variationRows: JSON.parse(variationRowsKey)
     // The form waits while a run goes and while variations wait for a choice.
     readonly property bool busy: win.panel !== null && (win.panel.running || win.panel.deciding)
+    // The question a run waits on (a budget, sending the picture off this computer, a host's own file): a sheet that takes the body's place
+    // (spec 4.4), asked again at every run. Cancel has the focus and Enter does nothing on it: a stray key never spends or sends.
+    readonly property var question: win.panel ? win.panel.places.question : ({})
+    readonly property bool asking: (win.question.lines ?? []).length > 0
+    onAskingChanged: Qt.callLater(() => { if (win.asking) sheetCancel.forceActiveFocus(); else win.focusPrompt() })
     readonly property string phase: win.panel ? win.panel.phase : "checking"
     readonly property bool problemPhase: phase === "unavailable" || phase === "not-running" || phase === "starting"
     // The form has something to run on: PhotoCraft has answered, and its list of actions is read.
@@ -218,12 +222,13 @@ ApplicationWindow {
         const p = win.panel
         if (!p)
             return null
-        if (p.resultKind === "failed") // the action's name, the reason's first sentence; the rest is the Details'
-            return {name: "photoCraftFailure", tone: "bad", text: qsTr("%1 did not finish.").arg(win.chosenAction ? win.chosenAction.text : qsTr("The action"))
-                         + " " + win.firstSentence(p.resultText), details: win.afterFirstSentence(p.resultText),
+        if (win.asking)
+            return null // the sheet is the whole question
+        if (p.resultKind === "failed") // one line in plain words; the machine's words are the Details'
+            return {name: "photoCraftFailure", tone: "bad", text: p.failureLine, details: p.failureDetails,
                     action: p.savedTo !== "" ? "showFile" : "", dismiss: () => p.dismissResult()}
         if (p.deciding && p.variationsProblem !== "")
-            return {name: "photoCraftVariationsProblem", tone: "bad", text: win.firstSentence(p.variationsProblem), details: win.afterFirstSentence(p.variationsProblem)}
+            return win.said("photoCraftVariationsProblem", "bad", p.variationsProblem, qsTr("Fugue could not do that to the variations."))
         if (p.running && p.problem !== "")
             return {name: "photoCraftBadLine", tone: "bad", text: qsTr("The companion said something Fugue cannot read."), details: p.problem}
         if (!win.problemPhase && win.phase !== "checking" && (p.actionsKind === "failed" || p.actionsKind === "none"))
@@ -235,27 +240,26 @@ ApplicationWindow {
         if (!win.formShown || p.running || p.deciding || win.phase === "finished")
             return null
         if (p.places.shown && p.places.tone === "error") // "gx10 is not answering." and the reason Fugue gives (a URL, an error) under Details
-            return {name: "photoCraftPlaceLine", tone: "bad", text: win.firstSentence(p.places.line), details: win.afterFirstSentence(p.places.line), action: "placeAgain"}
+            return Object.assign(win.said("photoCraftPlaceLine", "bad", p.places.line, qsTr("The place this runs on is not answering.")), {action: "placeAgain"})
         const promptsOwn = win.phase === "ready" && p.showsPrompt && p.prompt.trim() === "" && !win.modelsSay
         if (!p.canGenerate && !win.modelsSay && !promptsOwn)
             return {name: "photoCraftBlocker", tone: "info", text: p.blocker}
         if (win.modelsSay)
-            return {name: "photoCraftModelsText", tone: p.modelsKind === "broken" ? "warn" : "info", text: p.modelsText, action: p.canGetReady ? "getReady" : ""}
+            return {name: "photoCraftModelsText", tone: p.modelsKind === "broken" ? "warn" : "info", text: p.modelsText} // Download is the primary
         if (p.places.shown && p.places.line !== "")
             return {name: "photoCraftPlaceLine", tone: "info", text: p.places.line}
         return null
     }
-    // A reason's first sentence is said; what follows (a path, a URL, a traceback's last line) is the Details'.
-    function firstSentence(text) {
-        const end = text.search(/[.!?…](\s|$)/)
-        return end < 0 ? text : text.slice(0, end + 1)
+    // A reason as a message: its first sentence when that is plain words, the rest under Details (PhotoCraftPanel::reasonWords); a reason
+    // that is a machine's from its first word is said by `fallback` instead.
+    function said(name, tone, reason, fallback) {
+        const words = win.panel.reasonWords(reason)
+        return {name: name, tone: tone, text: words.line !== "" ? words.line : fallback, details: words.details}
     }
-    function afterFirstSentence(text) { return text.slice(win.firstSentence(text).length).trim() }
     readonly property var messageActions: ({
         showFile: {name: "photoCraftShowFile", text: qsTr("Show file"), glyph: "folder", tip: win.panel ? win.panel.savedTo : "", run: () => win.panel.showSavedFile()},
         actionsAgain: {name: "photoCraftActionsAgain", text: qsTr("Try again"), glyph: "refresh-cw", tip: qsTr("Read what the companion can do again"), run: () => win.panel.refreshActions()},
-        placeAgain: {name: "photoCraftPlaceAgain", text: qsTr("Check again"), glyph: "refresh-cw", tip: qsTr("Ask where this can run again"), run: () => win.panel.places.refresh()},
-        getReady: {name: "photoCraftGetReady", text: qsTr("Get ready"), glyph: "download", tip: qsTr("Download the models this action needs"), run: () => win.panel.getReady()}
+        placeAgain: {name: "photoCraftPlaceAgain", text: qsTr("Check again"), glyph: "refresh-cw", tip: qsTr("Ask where this can run again"), run: () => win.panel.places.refresh()}
     })
 
     // The frame: PhotoCraft's floating surface (its panel fill, a 1 px border, the window's corner).
@@ -272,12 +276,18 @@ ApplicationWindow {
         anchors { fill: parent; margins: 1 }
         focus: true
         Keys.onEscapePressed: event => {
-            // Cancel a run that is going, and nothing else: Escape never closes this window.
-            if (win.panel && win.panel.running)
+            // Cancel a run that is going, or the question's run, and nothing else: Escape never closes this window.
+            if (win.asking)
+                win.panel.places.answer(false)
+            else if (win.panel && win.panel.running)
                 win.panel.cancel()
             event.accepted = true
         }
         Keys.onPressed: event => {
+            if (win.panel && win.panel.deciding && !win.panel.settling && win.chooseByKey(event)) {
+                event.accepted = true
+                return
+            }
             if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_W) {
                 win.close()
             } else if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_Q) {
@@ -432,50 +442,113 @@ ApplicationWindow {
                         }
                     }
 
-                    // A run that is going: the newest preview frame, the state in words, the progress. First, so it is what is seen.
+                    // The action bar (spec 4.3): Fill, Remove and Expand as segments, a radio group with one tab stop; More, a menu button, holds
+                    // the rest and shows the one chosen from it ("Upscale ▾"). Four equal segments, 4 apart.
+                    RowLayout {
+                        id: picker
+                        objectName: "photoCraftActions"
+                        Layout.fillWidth: true
+                        visible: win.formShown && win.actionRows.length > 1
+                        spacing: win.s.gapInline
+                        enabled: !win.busy && !win.asking
+                        readonly property int slots: win.barActions.length + (win.menuActions.length > 0 ? 1 : 0)
+                        // One quarter each, from the body's width (not the row's own: that would lay it out again and again).
+                        readonly property real slot: (column.width - (slots - 1) * win.s.gapInline) / Math.max(1, slots)
+                        PhotoCraftSegmented {
+                            objectName: "photoCraftActionBar"
+                            craft: win.craft
+                            visible: win.barActions.length > 0
+                            Layout.preferredWidth: win.barActions.length * picker.slot + Math.max(0, win.barActions.length - 1) * win.s.gapInline
+                            options: win.barActions.map(row => row.short)
+                            optionNames: win.barActions.map(row => "photoCraftAction-" + row.value)
+                            currentIndex: win.barActions.findIndex(row => win.panel && row.value === win.panel.action)
+                            text: qsTr("Action")
+                            onMoved: index => win.chooseBarAction(index)
+                        }
+                        PhotoCraftSegment {
+                            id: moreSegment
+                            objectName: "photoCraftActionMore"
+                            craft: win.craft
+                            visible: win.menuActions.length > 0
+                            Layout.preferredWidth: picker.slot
+                            text: win.menuActionChosen ? win.chosenAction.short : qsTr("More")
+                            opensMenu: true
+                            chosen: win.menuActionChosen
+                            activeFocusOnTab: enabled
+                            opacity: enabled ? 1 : 0.6
+                            Accessible.role: Accessible.ButtonMenu
+                            Accessible.name: win.menuActionChosen ? win.chosenAction.text : qsTr("More actions")
+                            Accessible.onPressAction: win.openActionMenu()
+                            Keys.onReturnPressed: event => KitKeys.press(event, () => win.openActionMenu())
+                            Keys.onEnterPressed: event => KitKeys.press(event, () => win.openActionMenu())
+                            Keys.onSpacePressed: event => KitKeys.press(event, () => win.openActionMenu())
+                            Keys.onDownPressed: win.openActionMenu()
+                            onClicked: win.openActionMenu()
+                            PhotoCraftFocusRing { craft: win.craft; target: moreSegment; radius: win.s.radiusControl + 1; anchors.margins: -1 }
+                        }
+                    }
+
+                    // A run that is going (spec 4.4 Running): what was asked, the newest frame (the canvas colour and a spinner until the first),
+                    // the step and the time so far, the progress.
                     ColumnLayout {
                         objectName: "photoCraftRun"
                         Layout.fillWidth: true
                         visible: win.panel !== null && win.panel.running
                         spacing: win.s.gapStack
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Math.round(width * 154 / 274)
-                            radius: win.s.radiusSurface
-                            color: win.c.surfaceCanvas
-                            border.width: 1
-                            border.color: win.c.lineFrame
-                            Image {
-                                objectName: "photoCraftPreview"
-                                anchors { fill: parent; margins: 1 }
-                                source: win.panel ? win.panel.preview : ""
-                                fillMode: Image.PreserveAspectFit
-                                cache: false
-                                asynchronous: true
-                                mirror: false
-                                visible: status === Image.Ready
-                            }
-                            BusyIndicator {
-                                anchors.centerIn: parent
-                                width: 2 * win.s.control
-                                height: width
-                                running: visible
-                                visible: win.panel !== null && win.panel.running && String(win.panel.preview) === ""
-                            }
-                        }
                         Text {
-                            objectName: "photoCraftRunWords"
+                            objectName: "photoCraftRunCaption"
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
-                            text: win.panel ? win.panel.runWords : ""
-                            wrapMode: Text.Wrap
+                            text: win.panel ? win.panel.runCaption : ""
+                            elide: Text.ElideRight
                             font.family: win.craft.font
-                            font.pixelSize: Math.round(win.s.bodySize)
-                            font.features: { "tnum": 1 }
-                            color: win.c.textNormal
+                            font.pixelSize: Math.round(win.s.captionSize)
+                            color: win.c.textFaint
                             textFormat: Text.PlainText
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: text
+                        }
+                        PhotoCraftPreview {
+                            craft: win.craft
+                            Layout.fillWidth: true
+                            pictureName: "photoCraftPreview"
+                            source: win.panel ? win.panel.preview : ""
+                            waiting: win.panel !== null && win.panel.running && String(win.panel.preview) === ""
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: win.s.gapItem
+                            Text {
+                                objectName: "photoCraftRunWords"
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                                text: win.panel ? win.panel.runWords : ""
+                                elide: Text.ElideRight
+                                font.family: win.craft.font
+                                font.pixelSize: Math.round(win.s.bodySize)
+                                font.features: { "tnum": 1 }
+                                color: win.c.textNormal
+                                textFormat: Text.PlainText
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: text
+                            }
+                            Text {
+                                objectName: "photoCraftRunTime"
+                                text: qsTr("%1 s").arg(runClock.seconds)
+                                font.family: "monospace" // the system's mono face, as the rest of Fugue's mono text
+                                font.pixelSize: Math.round(win.s.monoSize)
+                                color: win.c.textMuted
+                                textFormat: Text.PlainText
+                                // Seconds since the run started, counted here: it is the window's clock, not the run's state.
+                                Timer {
+                                    id: runClock
+                                    property real started: 0
+                                    property int seconds: 0
+                                    interval: 1000
+                                    repeat: true
+                                    running: win.panel !== null && win.panel.running
+                                    onRunningChanged: if (running) { started = Date.now(); seconds = 0 }
+                                    onTriggered: seconds = Math.floor((Date.now() - started) / 1000)
+                                }
+                            }
                         }
                         KitProgress {
                             objectName: "photoCraftProgress"
@@ -487,26 +560,49 @@ ApplicationWindow {
                         }
                     }
 
-                    // Variations that wait for a choice: one tile each, the shown one ringed in the accent; a click shows another in
-                    // PhotoCraft. Keep, Keep all and Discard are the footer's.
+                    // Variations that wait for a choice (spec 4.4 Variations): which is shown and its seed, a large picture of it, a tile for each
+                    // (a click, ← →, or 1–4 shows another in PhotoCraft), what was asked. Keep, Keep all and Discard are the footer's. Settling dims it.
                     ColumnLayout {
+                        id: review
                         objectName: "photoCraftVariationsStrip"
                         Layout.fillWidth: true
-                        visible: win.panel !== null && win.panel.deciding
+                        visible: win.deciding
                         spacing: win.s.gapStack
-                        Text {
-                            objectName: "photoCraftVariationsTitle"
+                        opacity: win.panel !== null && win.panel.settling ? 0.6 : 1
+                        enabled: win.panel !== null && !win.panel.settling
+                        readonly property var shownRow: win.variationRows.find(row => row.shown) ?? null
+                        RowLayout {
                             Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
-                            text: win.panel ? (win.panel.settling ? win.panel.settleWords : win.panel.variationsTitle) : ""
-                            wrapMode: Text.Wrap
-                            font.family: win.craft.font
-                            font.pixelSize: Math.round(win.s.bodySize)
-                            font.weight: Font.DemiBold
-                            color: win.c.textNormal
-                            textFormat: Text.PlainText
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: text
+                            spacing: win.s.gapItem
+                            Text {
+                                objectName: "photoCraftVariationsTitle"
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                                text: win.panel ? (win.panel.settling ? win.panel.settleWords : win.panel.variationsTitle) : ""
+                                elide: Text.ElideRight
+                                font.family: win.craft.font
+                                font.pixelSize: Math.round(win.s.bodySize)
+                                font.weight: Font.DemiBold
+                                color: win.c.textNormal
+                                textFormat: Text.PlainText
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: text
+                            }
+                            Text {
+                                objectName: "photoCraftVariationSeed"
+                                visible: text !== ""
+                                text: review.shownRow ? review.shownRow.seed : ""
+                                font.family: "monospace"
+                                font.pixelSize: Math.round(win.s.captionSize)
+                                color: win.c.textFaint
+                                textFormat: Text.PlainText
+                            }
+                        }
+                        PhotoCraftPreview {
+                            craft: win.craft
+                            Layout.fillWidth: true
+                            pictureName: "photoCraftVariationPreview"
+                            source: review.shownRow ? review.shownRow.preview : ""
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -517,18 +613,16 @@ ApplicationWindow {
                                     id: tile
                                     required property var modelData
                                     objectName: "photoCraftVariation-" + modelData.index
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
-                                    Layout.preferredHeight: Math.round(width * 3 / 4)
-                                    Layout.maximumWidth: Math.round(64 * App.theme.textSize / 12)
-                                    opacity: win.panel !== null && win.panel.settling ? 0.6 : 1
+                                    Layout.preferredWidth: Math.round(64 * App.theme.textSize / 12)
+                                    Layout.preferredHeight: Math.round(48 * App.theme.textSize / 12)
+                                    Layout.topMargin: 4 // room for the ring
+                                    Layout.bottomMargin: 4
                                     activeFocusOnTab: true
                                     Accessible.role: Accessible.Button
                                     Accessible.name: tile.modelData.name
                                     Accessible.onPressAction: tile.pick()
                                     function pick() { if (win.panel && !win.panel.settling) win.panel.pickVariation(tile.modelData.index) }
-                                    Keys.onReturnPressed: event => KitKeys.press(event, () => tile.pick())
-                                    Keys.onEnterPressed: event => KitKeys.press(event, () => tile.pick())
+                                    // Space shows it; Enter is Keep, as everywhere while the variations wait.
                                     Keys.onSpacePressed: event => KitKeys.press(event, () => tile.pick())
                                     Rectangle {
                                         anchors.fill: parent
@@ -537,7 +631,17 @@ ApplicationWindow {
                                         border.width: 1
                                         border.color: win.c.lineFrame
                                     }
+                                    Text { // no picture: the image-off glyph on the sunken well
+                                        anchors.centerIn: parent
+                                        visible: !picture.visible
+                                        text: win.look.glyph("image-off")
+                                        font.family: win.look.iconFont
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: Math.round(win.s.iconMd)
+                                        color: win.c.textFaint
+                                    }
                                     Image {
+                                        id: picture
                                         objectName: "photoCraftVariationPicture-" + tile.modelData.index
                                         anchors { fill: parent; margins: 1 }
                                         source: tile.modelData.preview
@@ -592,51 +696,82 @@ ApplicationWindow {
                             }
                             Item { Layout.fillWidth: true }
                         }
+                        Text {
+                            objectName: "photoCraftVariationsCaption"
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                            text: win.panel ? win.panel.runCaption : ""
+                            elide: Text.ElideRight
+                            font.family: win.craft.font
+                            font.pixelSize: Math.round(win.s.captionSize)
+                            color: win.c.textFaint
+                            textFormat: Text.PlainText
+                        }
                     }
 
-                    // The action bar (spec 4.3): Fill, Remove and Expand as segments, a radio group with one tab stop; More, a menu button, holds
-                    // the rest and shows the one chosen from it ("Upscale ▾"). Four equal segments, 4 apart.
-                    RowLayout {
-                        id: picker
-                        objectName: "photoCraftActions"
+                    // The question a run waits on, in place of the form (spec 4.4 Question): its title, a line for each thing it asks, what the
+                    // answer covers. Cancel and the yes are the footer's.
+                    ColumnLayout {
+                        objectName: "photoCraftPlaceAsk"
                         Layout.fillWidth: true
-                        visible: win.formShown && win.actionRows.length > 1
-                        spacing: win.s.gapInline
-                        enabled: !win.busy
-                        readonly property int slots: win.barActions.length + (win.menuActions.length > 0 ? 1 : 0)
-                        // One quarter each, from the body's width (not the row's own: that would lay it out again and again).
-                        readonly property real slot: (column.width - (slots - 1) * win.s.gapInline) / Math.max(1, slots)
-                        PhotoCraftSegmented {
-                            objectName: "photoCraftActionBar"
-                            craft: win.craft
-                            visible: win.barActions.length > 0
-                            Layout.preferredWidth: win.barActions.length * picker.slot + Math.max(0, win.barActions.length - 1) * win.s.gapInline
-                            options: win.barActions.map(row => row.short)
-                            optionNames: win.barActions.map(row => "photoCraftAction-" + row.value)
-                            currentIndex: win.barActions.findIndex(row => win.panel && row.value === win.panel.action)
-                            text: qsTr("Action")
-                            onMoved: index => win.chooseBarAction(index)
+                        visible: win.asking
+                        spacing: win.s.gapStack
+                        Text {
+                            objectName: "photoCraftPlaceAskTitle"
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                            text: win.question.title ?? ""
+                            wrapMode: Text.Wrap
+                            font.family: win.craft.font
+                            font.pixelSize: Math.round(win.s.titleSize)
+                            font.weight: Font.DemiBold
+                            color: win.c.textNormal
+                            textFormat: Text.PlainText
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
                         }
-                        PhotoCraftSegment {
-                            id: moreSegment
-                            objectName: "photoCraftActionMore"
-                            craft: win.craft
-                            visible: win.menuActions.length > 0
-                            Layout.preferredWidth: picker.slot
-                            text: win.menuActionChosen ? win.chosenAction.short : qsTr("More")
-                            opensMenu: true
-                            chosen: win.menuActionChosen
-                            activeFocusOnTab: enabled
-                            opacity: enabled ? 1 : 0.6
-                            Accessible.role: Accessible.ButtonMenu
-                            Accessible.name: win.menuActionChosen ? win.chosenAction.text : qsTr("More actions")
-                            Accessible.onPressAction: win.openActionMenu()
-                            Keys.onReturnPressed: event => KitKeys.press(event, () => win.openActionMenu())
-                            Keys.onEnterPressed: event => KitKeys.press(event, () => win.openActionMenu())
-                            Keys.onSpacePressed: event => KitKeys.press(event, () => win.openActionMenu())
-                            Keys.onDownPressed: win.openActionMenu()
-                            onClicked: win.openActionMenu()
-                            PhotoCraftFocusRing { craft: win.craft; target: moreSegment; radius: win.s.radiusControl + 1; anchors.margins: -1 }
+                        Repeater {
+                            model: win.question.lines ?? []
+                            delegate: RowLayout {
+                                id: askLine
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: win.s.gapItem
+                                Text {
+                                    Layout.alignment: Qt.AlignTop
+                                    text: win.look.glyph("info")
+                                    font.family: win.look.iconFont
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: Math.round(win.s.iconMd)
+                                    color: win.c.textMuted
+                                }
+                                Text {
+                                    objectName: "photoCraftPlaceAskLine"
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                                    text: askLine.modelData
+                                    wrapMode: Text.Wrap
+                                    font.family: win.craft.font
+                                    font.pixelSize: Math.round(win.s.bodySize)
+                                    color: win.c.textNormal
+                                    textFormat: Text.PlainText
+                                    Accessible.role: Accessible.StaticText
+                                    Accessible.name: text
+                                }
+                            }
+                        }
+                        Text {
+                            objectName: "photoCraftPlaceAskAdvice"
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                            text: win.question.advice ?? ""
+                            wrapMode: Text.Wrap
+                            font.family: win.craft.font
+                            font.pixelSize: Math.round(win.s.captionSize)
+                            color: win.c.textMuted
+                            textFormat: Text.PlainText
                         }
                     }
 
@@ -645,7 +780,7 @@ ApplicationWindow {
                         id: form
                         objectName: "photoCraftForm"
                         Layout.fillWidth: true
-                        visible: win.formShown
+                        visible: win.formShown && !win.busy && !win.asking
                         spacing: win.s.gapStack
 
                         AppTextArea {
@@ -966,7 +1101,7 @@ ApplicationWindow {
                 RowLayout {
                     objectName: "photoCraftResult"
                     Layout.fillWidth: true
-                    visible: !parent.deciding && win.panel !== null && win.panel.resultKind !== "" && win.panel.resultKind !== "failed"
+                    visible: !parent.deciding && !win.asking && win.panel !== null && win.panel.resultKind !== "" && win.panel.resultKind !== "failed"
                     spacing: win.s.gapInline
                     property string text: win.panel ? win.panel.resultText : ""
                     Text {
@@ -994,10 +1129,12 @@ ApplicationWindow {
                         ToolTip.text: text
                     }
                 }
-                // A place other than Automatic, so where it runs stays in sight with the fold closed.
+                // A place off this computer (a host, a pod, a service), so where it runs stays in sight with the fold closed. Automatic and This
+                // computer are where a run goes by default: no chip.
                 Rectangle {
                     objectName: "photoCraftPlaceChip"
-                    visible: !parent.deciding && win.formShown && win.placeChosen !== null && win.panel.places.current !== "auto"
+                    visible: !parent.deciding && !win.asking && win.formShown && win.placeChosen !== null
+                             && win.panel.places.kind !== "auto" && win.panel.places.kind !== "local"
                              && !(win.panel.resultKind !== "" && win.panel.resultKind !== "failed")
                     implicitHeight: Math.round(20 * App.theme.textSize / 12)
                     implicitWidth: chipRow.implicitWidth + 2 * win.s.padControl
@@ -1047,6 +1184,26 @@ ApplicationWindow {
                     tip: qsTr("Keep the shown variation as one layer")
                     onTapped: win.panel.keepVariation()
                 }
+                // The question's answers: Cancel, which has the focus, and the yes. Neither is the accent: Enter presses neither.
+                PhotoCraftButton {
+                    id: sheetCancel
+                    objectName: "photoCraftPlaceAskCancel"
+                    craft: win.craft
+                    visible: win.asking
+                    enterPresses: false
+                    text: qsTr("Cancel")
+                    tip: qsTr("Do not run (Escape)")
+                    onTapped: win.panel.places.answer(false)
+                }
+                PhotoCraftButton {
+                    objectName: "photoCraftPlaceAskYes"
+                    craft: win.craft
+                    visible: win.asking
+                    enterPresses: false
+                    text: win.question.yes ?? ""
+                    tip: qsTr("This answer is for this run only")
+                    onTapped: win.panel.places.answer(true)
+                }
                 PhotoCraftButton {
                     objectName: "photoCraftCancel"
                     craft: win.craft
@@ -1081,21 +1238,62 @@ ApplicationWindow {
                 PhotoCraftButton {
                     objectName: "photoCraftGenerate"
                     craft: win.craft
-                    visible: win.panel !== null && !win.panel.running && !parent.deciding && !win.panel.canStart && win.panel.recheckText === ""
-                    enabled: win.formShown && win.panel.canGenerate
+                    visible: win.panel !== null && !win.panel.running && !parent.deciding && !win.asking && !win.panel.canStart && win.panel.recheckText === ""
+                    enabled: win.formShown && (win.panel.canGenerate || win.panel.canGetReady)
                     kind: "primary"
+                    glyph: win.panel && win.panel.canGetReady ? "download" : ""
                     text: win.panel ? win.panel.primaryText : qsTr("Generate")
-                    tip: win.panel ? (win.panel.canGenerate ? win.panel.generateTip : win.panel.blocker) : ""
+                    tip: !win.panel ? "" : win.panel.canGetReady ? qsTr("Download the models this action needs")
+                                                                 : win.panel.canGenerate ? win.panel.generateTip : win.panel.blocker
                     onTapped: win.generate()
                 }
             }
         }
     }
 
+    // The primary of the form: Download when this computer lacks models it can get, else the action.
     function generate() {
-        if (win.panel && win.panel.canGenerate)
+        if (!win.panel || win.asking)
+            return
+        if (win.panel.canGetReady)
+            win.panel.getReady()
+        else if (win.panel.canGenerate)
             win.panel.generate()
     }
+    // While variations wait (spec 4.5): ← → or 1–4 show one, Enter keeps the shown one, Shift+Enter keeps them all. Discard has no key.
+    function chooseByKey(event) {
+        const count = win.variationRows.length
+        const shownAt = win.variationRows.findIndex(row => row.shown) + 1
+        const plain = event.modifiers === Qt.NoModifier || event.modifiers === Qt.KeypadModifier
+        const forward = LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right
+        const back = LayoutMirroring.enabled ? Qt.Key_Right : Qt.Key_Left
+        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ShiftModifier))
+            win.panel.keepAllVariations()
+        else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && plain)
+            win.panel.keepVariation()
+        else if ((event.key === forward || event.key === back) && plain) {
+            const next = shownAt + (event.key === forward ? 1 : -1)
+            if (next >= 1 && next <= count)
+                win.panel.pickVariation(next)
+        } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_4 && plain) {
+            if (event.key - Qt.Key_0 <= count && event.key - Qt.Key_0 !== shownAt)
+                win.panel.pickVariation(event.key - Qt.Key_0)
+        } else
+            return false
+        return true
+    }
     // The prompt has the keyboard when the window comes up.
-    onVisibleChanged: if (visible) Qt.callLater(prompt.focusEdit)
+    onVisibleChanged: if (visible) Qt.callLater(win.focusPrompt)
+    // A run and the variations take the keys (Escape; ← →, 1–4, Enter) while the form is away, and the prompt takes them back after.
+    readonly property bool deciding: win.panel !== null && win.panel.deciding
+    onBusyChanged: {
+        if (busy)
+            keys.forceActiveFocus()
+        else
+            Qt.callLater(win.focusPrompt)
+    }
+    function focusPrompt() {
+        if (!win.busy && !win.asking)
+            prompt.focusEdit()
+    }
 }

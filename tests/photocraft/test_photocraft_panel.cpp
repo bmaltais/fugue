@@ -351,7 +351,21 @@ private slots:
         QVERIFY(sameState(transition(state, Event::ofResult(done)), state)); // a second ending is no event
         state = transition(state, Event::ofStatus(ready()));
         QCOMPARE(state.phase, Phase::Ready);
-        QCOMPARE(state.last.outcome, Outcome::Done); // still shown
+        QCOMPARE(state.last.outcome, Outcome::Done); // still shown: the first status after the end is the picture the run left
+        state = transition(state, Event::ofStatus(ready()));
+        QCOMPARE(state.last.outcome, Outcome::Done); // the same picture: still shown
+        // The caption goes once the picture or its selection changes (spec 4.4 Done); a failure stays until it is dismissed or the next run.
+        StatusReply moved = ready();
+        moved.selection->x += 10;
+        QCOMPARE(transition(state, Event::ofStatus(moved)).last.outcome, Outcome::None);
+        StatusReply grown = ready();
+        grown.document->width += 100;
+        QCOMPARE(transition(state, Event::ofStatus(grown)).last.outcome, Outcome::None);
+        State failed = state;
+        failed.last = FillResult();
+        failed.last.outcome = Outcome::Failed;
+        failed.last.seen = true;
+        QCOMPARE(transition(failed, Event::ofStatus(moved)).last.outcome, Outcome::Failed);
     }
 
     // A done line that made 3 variations, as the state sees it.
@@ -1399,6 +1413,9 @@ wait
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
         QCOMPARE(panel.resultText(), QStringLiteral("fugue-photocraft: error: --prompt needs a value"));
+        // The message's first line is plain words; what a program printed is only under Details.
+        QCOMPARE(panel.failureLine(), QStringLiteral("Generative fill did not finish."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("fugue-photocraft: error: --prompt needs a value"));
         QVERIFY(panel.savedTo().isEmpty());
         m_scene->write("fill.script", "exit 4\n");
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
@@ -1437,6 +1454,35 @@ wait
         QCOMPARE(panel.savedTo(), kept);
         panel.showSavedFile();
         QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(m_scene->dir.path())});
+        // The run finished and only the paste was refused (the companion's not_pasted): its words, never "did not finish"; the path under Details.
+        m_scene->write("fill.script", QStringLiteral(R"({"event": "failed", "reason": "Fugue's result is ready, but the picture changed size, so it was not pasted. Fugue's result is kept in %1.", "saved_to": "%1", "code": "not_pasted"}
+)").arg(kept));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.failureLine(), QStringLiteral("Fugue's result is ready, but the picture changed size, so it was not pasted."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("Fugue's result is kept in %1.").arg(kept));
+    }
+
+    // Every failure's first line is plain words (owner's test, 2026-12-08: a raw `FUGUE_BIN is set to …` showed): a sentence with an environment
+    // variable, a path, a flag or a traceback is the Details', and the line is the action's name alone.
+    void aFailuresFirstLineIsPlainWords() {
+        const auto line = [](const QString &reason) { return PhotoCraftPanel().reasonWords(reason).value(QStringLiteral("line")).toString(); };
+        QCOMPARE(line(QStringLiteral("The graphics card ran out of memory. CUDA error: out of memory")), QStringLiteral("The graphics card ran out of memory."));
+        for (const char *raw : {"FUGUE_BIN is set to /opt/x/fugue, which is not an executable file.", "Traceback (most recent call last):",
+                                "fugue-photocraft: error: --prompt needs a value", "RuntimeError: CUDA out of memory.", "Could not read /tmp/a.png.",
+                                "Set connectAgents = true first."})
+            QVERIFY2(line(QString::fromUtf8(raw)).isEmpty(), raw);
+        const QVariantMap memory = PhotoCraftPanel().reasonWords(QStringLiteral("The graphics card ran out of memory. CUDA error: out of memory"));
+        QCOMPARE(memory.value(QStringLiteral("details")).toString(), QStringLiteral("CUDA error: out of memory"));
+        m_scene->write("fill.script", R"({"event": "failed", "reason": "FUGUE_BIN is set to /opt/x/fugue, which is not an executable file.", "saved_to": null}
+)");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.failureLine(), QStringLiteral("Generative fill did not finish."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("FUGUE_BIN is set to /opt/x/fugue, which is not an executable file."));
     }
 
     // The Model (#847): an input that is a model file's name, not a choice; the panel does not list the files, Fugue does.
@@ -1837,6 +1883,7 @@ wait
         QCOMPARE(panel.modelsKind(), QStringLiteral("missing"));
         QCOMPARE(panel.modelsText(), QStringLiteral("Generative fill needs 3 models (8.9 GB) the first time. License: Apache-2.0."));
         QVERIFY(panel.canGetReady());
+        QCOMPARE(panel.primaryText(), QStringLiteral("Download 8.9 GB")); // the one next step is the primary (spec 4.4 Models missing)
         QVERIFY(!panel.canGenerate());
         QCOMPARE(panel.blocker(), QStringLiteral("Get the models first."));
         QVERIFY(!panel.generate());
@@ -1847,6 +1894,7 @@ wait
         panel.readinessChanged();
         QCOMPARE(panel.modelsText(), QStringLiteral("Downloading 1 of 3 · 1.2 of 8.9 GB"));
         QVERIFY(!panel.canGetReady());
+        QCOMPARE(panel.primaryText(), QStringLiteral("Generate")); // disabled while it downloads
         QCOMPARE(panel.blocker(), QStringLiteral("The models are downloading."));
         models.kind = ModelsReadiness::Kind::Broken;
         models.reason = QStringLiteral("Generative fill needs the Segment pack.");
@@ -2128,6 +2176,12 @@ wait
         QCOMPARE(panel.modelsText(), models.reason);
         QCOMPARE(panel.blocker(), QStringLiteral("Remove background cannot run.")); // not the same words twice: the models line says why
         QVERIFY(!panel.canGenerate());
+        // A pack that is not installed: said once, with where to get it (spec 4.4 Pack missing); this window has no Settings of its own.
+        models.reason.clear();
+        models.packMissing = true;
+        panel.readinessChanged();
+        QCOMPARE(panel.modelsText(), QStringLiteral("Remove background needs its pack. Install it in Fugue › Settings › Packs."));
+        QVERIFY(!panel.canGenerate() && !panel.canGetReady());
     }
 
     // Fill with no words (#847, OpenFill's empty prompt): allowed, nothing is sent as a prompt (Fugue then fills from the surroundings), the field says so.

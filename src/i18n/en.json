@@ -3937,8 +3937,17 @@
   "Subject": "Subject",
   "The PhotoCraft companion is missing.": "The PhotoCraft companion is missing.",
   "The PhotoCraft companion needs Python 3.10 or newer.": "The PhotoCraft companion needs Python 3.10 or newer.",
-  "The action": "The action",
   "This is PhotoCraft %1. Update PhotoCraft, or update Fugue.": "This is PhotoCraft %1. Update PhotoCraft, or update Fugue.",
   "Update PhotoCraft, or update Fugue.": "Update PhotoCraft, or update Fugue.",
-  "What to select, e.g. the left flower pot": "What to select, e.g. the left flower pot"
+  "What to select, e.g. the left flower pot": "What to select, e.g. the left flower pot",
+  "Do not run (Escape)": "Do not run (Escape)",
+  "Fugue could not do that to the variations.": "Fugue could not do that to the variations.",
+  "Fugue's result is ready, but it was not put in the picture.": "Fugue's result is ready, but it was not put in the picture.",
+  "PhotoCraft could not be asked.": "PhotoCraft could not be asked.",
+  "The place this runs on is not answering.": "The place this runs on is not answering.",
+  "This answer is for this run only": "This answer is for this run only",
+  "%1 · %n variations": {
+    "one": "%1 · %n variation",
+    "other": "%1 · %n variations"
+  }
 }
