@@ -322,7 +322,7 @@ private slots:
     // the two is refused before anything is downloaded, saying where and how much; nothing is left behind.
     void aHostWithoutRoomForTheDownloadAndItsUnpackingIsRefusedFirst() {
         installFakeCurl(QStringLiteral("ok"));
-        writeExecutable(m_bin + QStringLiteral("/df"), "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho \"fake 1000 999 1 99% $2\"\n");
+        writeExecutable(m_bin + QStringLiteral("/df"), "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho \"fake 1000 1000 0 100% $2\"\n");
         const auto restore = qScopeGuard([this] { QFile::remove(m_bin + QStringLiteral("/df")); QFile::remove(m_bin + QStringLiteral("/curl")); });
         ScratchShell shell(m_home, m_bin);
         const QString command = downloadCommand(planFor(shell, options()));

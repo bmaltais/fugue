@@ -184,7 +184,8 @@ constexpr qint64 kFreeSpaceMarginBytes = 256LL * 1024 * 1024;
 // part starts from the original URL, and `curl -L` follows the redirect itself, so a part that retries late gets a fresh signature (a signed URL
 // lasts a limited time); each has curl's own --retry. Then the parts are appended in order to <file>. An unknown total, a server that does not
 // answer 206, or a small file uses one stream (the same code with one part). A host with too little free space in <file>'s folder for the download
-// and what it unpacks to (kUnpackedPerDownloaded) fails first, saying how much is needed there (exit 7). A failing
+// and what it unpacks to (kUnpackedPerDownloaded) fails first, saying how much is needed there (exit 7); a full disk's 0 is refused too, and
+// only a df that prints no number skips the check. A failing
 // part stops the others and fails the step with curl's status (curl's message is on stderr). `maxSeconds` caps the whole download, retries
 // included (curl's --max-time bounds one attempt, and --retry retries a timeout): past it every curl is stopped and the step fails (exit 28),
 // so an install never outlives the age its lock is trusted for (#1029). The script's traps (progressTraps) kill every
@@ -220,7 +221,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  dir=$(cd \"$(dirname \"$2\")\" && pwd)\n"
                           "  free=$(df -Pk \"$dir\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
                           "  need=$(((${total:-0} * %7 + %8) / 1024))\n"
-                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null && [ \"${free:-0}\" -gt 0 ] && [ \"${free:-0}\" -lt \"$need\" ]; then echo \"$1: not enough free space in $dir: it needs about $((need / 1024 + 1)) MB there (the download and what it unpacks to), and $((free / 1024)) MB are free\" >&2; return 7; fi\n"
+                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null && [ \"$free\" -lt \"$need\" ] 2>/dev/null; then echo \"$1: not enough free space in $dir: it needs about $((need / 1024 + 1)) MB there (the download and what it unpacks to), and $((free / 1024)) MB are free\" >&2; return 7; fi\n"
                           "  np=1\n"
                           "  if [ \"${total:-0}\" -ge \"${FUGUE_DL_MIN_PARALLEL:-%5}\" ] 2>/dev/null && [ \"$code\" = 206 ]; then np=%4; fi\n"
                           "  rm -f \"$2\" \"$2\".part*\n"

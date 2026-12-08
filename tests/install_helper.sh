@@ -256,7 +256,7 @@ compgen -G "$work/data/fugue/.install.*" >/dev/null && fail "the download folder
 # shellcheck disable=SC2016 # the fake's own variables
 printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "fake 1 1 $FREE_KB 99%% $2"\n' >"$fakebin/df"; chmod +x "$fakebin/df"
 rm -rf "$hd"
-export FREE_KB=1
+export FREE_KB=0 # a full disk
 refused "no free space" "not enough free space in $work/data/fugue: this needs about 257 MB there"
 compgen -G "$work/data/fugue/.install.*" >/dev/null && fail "a refused install left its download folder"
 export FREE_KB=400000 # 390 MB: room for a small tarball, not for one listed at 100 MB (300 MB and the margin)
