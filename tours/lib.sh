@@ -29,12 +29,13 @@ probe_all() {
 # probe_wait QUERY [seconds] [which]: wait for the QUERY to match (the which-th match, from 1), print "x y width height".
 # A target that never shows fails the tour at once with its name, instead of clicking into the void.
 probe_wait() {
-  local query=$1 limit=${2:-30} which=${3:-1} line end=$((SECONDS + ${2:-30}))
+  local query=$1 limit=${2:-30} which=${3:-1} line fields end=$((SECONDS + ${2:-30}))
   while ((SECONDS < end)); do
     line=$(probe_all "$query" | sed -n "${which}p")
     if [[ -n $line ]]; then
-      read -r _ x y w h <<<"$line"
-      echo "$x $y $w $h"
+      # The last four fields: an objectName may hold spaces ("widgetMenuChip-host:SSH host").
+      read -ra fields <<<"$line"
+      echo "${fields[*]: -4}"
       return 0
     fi
     sleep 0.3
