@@ -97,6 +97,7 @@ class TestHelperDownload : public QObject {
                          "case \"$mode:$*\" in\n"
                          "hang:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
                          "failpart:*' -r '*part2*) sleep 0.1; echo 'curl: (22) fake boom' >&2; exit 22 ;;\n"
+                         "noconnect:*) echo 'curl: (7) Failed to connect' >&2; exit 7 ;;\n"
                          "failpart:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
                          "stagger:*' -r '*part2*|stagger:*' -r '*part3*) sleep 0.5 ;;\n"
                          "esac\nexec " + real + " \"$@\"\n").toUtf8());
@@ -335,6 +336,24 @@ private slots:
         QVERIFY(std::none_of(log.cbegin(), log.cend(), [](const QString &l) { return l.contains(QStringLiteral(".part")); })); // nothing downloaded
         QVERIFY(noTempLeft());
         QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/.stage")));
+        // What the person sees (the app's helper update, `fugue pair`): one plain sentence, not the step's title, its exit code or the rerun hint.
+        const PairOutcome outcome = runPairing(planFor(shell, options()), shell, providers());
+        QVERIFY(!outcome.ok);
+        QCOMPARE(outcome.errors.first().message,
+                 QStringLiteral("The host has too little free space for the helper: it needs about 257 MB in %1/.download and has 0 MB free there, "
+                                "so free some space there and try again.").arg(lib()));
+        QVERIFY(outcome.errors.first().hint.isEmpty());
+    }
+
+    // curl's own exit 7 (no connection) is not a full disk: it keeps the step's message.
+    void curlsOwnExitSevenIsNotTakenForAFullDisk() {
+        installFakeCurl(QStringLiteral("noconnect"));
+        ScratchShell shell(m_home, m_bin);
+        const PairOutcome outcome = runPairing(planFor(shell, options()), shell, providers());
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        QVERIFY(!outcome.ok);
+        QVERIFY2(outcome.errors.first().message.contains(QStringLiteral("(exit 7)")), qPrintable(outcome.errors.first().message));
+        QVERIFY(!outcome.errors.first().message.contains(QStringLiteral("free space")));
     }
 
     void theDownloadScriptIsPlainPosixShell() {

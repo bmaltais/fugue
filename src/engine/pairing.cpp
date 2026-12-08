@@ -184,8 +184,8 @@ constexpr qint64 kFreeSpaceMarginBytes = 256LL * 1024 * 1024;
 // part starts from the original URL, and `curl -L` follows the redirect itself, so a part that retries late gets a fresh signature (a signed URL
 // lasts a limited time); each has curl's own --retry. Then the parts are appended in order to <file>. An unknown total, a server that does not
 // answer 206, or a small file uses one stream (the same code with one part). A host with too little free space in <file>'s folder for the download
-// and what it unpacks to (kUnpackedPerDownloaded) fails first, saying how much is needed there (exit 7); a full disk's 0 is refused too, and
-// only a df that prints no number skips the check. A failing
+// and what it unpacks to (kUnpackedPerDownloaded) fails first, saying how much is needed there (exit 7; stepFailed reads that line, so the
+// two change together); a full disk's 0 is refused too, and only a df that prints no number skips the check. A failing
 // part stops the others and fails the step with curl's status (curl's message is on stderr). `maxSeconds` caps the whole download, retries
 // included (curl's --max-time bounds one attempt, and --retry retries a timeout): past it every curl is stopped and the step fails (exit 28),
 // so an install never outlives the age its lock is trusted for (#1029). The script's traps (progressTraps) kill every
@@ -1358,6 +1358,14 @@ RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes,
 namespace {
 
 Error stepFailed(const PairStep &step, const RemoteResult &result) {
+    // fugue_dl's refusal for want of room (exit 7; curl's own 7 lacks the line): what to do, not the step's title, its exit code or the rerun hint.
+    static const QRegularExpression noRoom(
+        QStringLiteral("not enough free space in (.+): it needs about (\\d+) MB there \\(the download and what it unpacks to\\), and (\\d+) MB are free"));
+    if (result.exitCode == 7)
+        if (const QRegularExpressionMatch room = noRoom.match(result.err); room.hasMatch())
+            return problem(QStringLiteral("setup_failed"),
+                           QStringLiteral("The host has too little free space for the helper: it needs about %1 MB in %2 and has %3 MB free there, so free some space there and try again.")
+                               .arg(room.captured(2), show(room.captured(1)), room.captured(3)));
     const bool ssh = result.exitCode < 0 || result.exitCode == 255;
     QString message = QStringLiteral("\"%1\" failed on the host (exit %2).").arg(step.title).arg(result.exitCode);
     if (step.kind != PairStep::Kind::ReadKey && !result.err.trimmed().isEmpty())
