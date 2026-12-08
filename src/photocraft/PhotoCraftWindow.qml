@@ -165,12 +165,12 @@ ApplicationWindow {
         const rows = win.panel.modelChoices()
         const entries = []
         for (const row of rows.filter(r => r.here || r.own))
-            entries.push({text: row.own ? qsTr("%1 (default)").arg(row.title) : row.title, detail: row.detail, tip: row.value, value: row.value, checked: row.checked})
+            entries.push({text: row.own ? qsTr("%1 (default)").arg(row.title) : row.title, detail: row.detail, tip: row.file ?? "", value: row.value, checked: row.checked})
         const more = rows.filter(r => !r.here && !r.own)
         if (more.length > 0)
             entries.push({text: qsTr("Not on this computer"), heading: true, enabled: false})
         for (const row of more)
-            entries.push({text: row.title, detail: row.detail, note: row.note, tip: row.value, value: row.value, checked: row.checked})
+            entries.push({text: row.title, detail: row.detail, note: row.note, tip: row.file ?? "", value: row.value, checked: row.checked})
         win.openList(button, "photoCraftModelMenu", entries, value => win.panel.setInput(win.modelInput.name, value))
     }
     // ⋯: PhotoCraft's version and Fugue's own Model library.

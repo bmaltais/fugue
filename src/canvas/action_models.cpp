@@ -24,6 +24,14 @@ const CatalogModel *catalogFile(const ModelCatalog &catalog, const QString &type
 
 bool sameFile(const QString &a, const QString &b) { return QFileInfo(a).fileName() == QFileInfo(b).fileName(); }
 
+// What a chooser calls a file: the catalog's name for it ("FLUX.2 Klein 4B (Q8_0)"), else its name without the extension.
+QString titleOf(const ModelCatalog &catalog, const QString &type, const QString &file) {
+    for (const CatalogModel &model : catalog.all())
+        if (model.resource == type && sameFile(model.file, file))
+            return model.title;
+    return modelDisplayName(file);
+}
+
 } // namespace
 
 std::optional<ModelInput> modelInputOf(const Action &action, const Document &document) {
@@ -66,7 +74,8 @@ QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, 
     const auto ownFile = std::find_if(files.cbegin(), files.cend(), [&](const ModelFile &file) { return sameFile(file.name, input.name()); });
     qint64 ownSize = ownFile != files.cend() ? ownFile->size : qint64(input.handle.value(QStringLiteral("size")).toDouble());
     rows.append(QVariantMap{{"value", QString()},
-                            {"title", modelDisplayName(input.name())},
+                            {"title", titleOf(catalog, input.type, input.name())},
+                            {"file", QFileInfo(input.name()).fileName()},
                             {"size", ownSize},
                             {"here", ownFile != files.cend()},
                             {"own", true},
@@ -76,7 +85,8 @@ QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, 
         if (sameFile(file.name, input.name()) || modelFamily(input.type, QFileInfo(file.path).fileName()) != family || isBase(file.name) != base)
             continue;
         rows.append(QVariantMap{{"value", file.name},
-                                {"title", modelDisplayName(file.name)},
+                                {"title", titleOf(catalog, input.type, file.name)},
+                                {"file", QFileInfo(file.name).fileName()},
                                 {"size", file.size},
                                 {"here", true},
                                 {"own", false},
@@ -88,6 +98,7 @@ QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, 
             continue;
         rows.append(QVariantMap{{"value", model.file},
                                 {"title", model.title},
+                                {"file", QFileInfo(model.file).fileName()},
                                 {"size", model.size},
                                 {"here", false},
                                 {"own", false},

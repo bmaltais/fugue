@@ -1082,6 +1082,11 @@ private slots:
         writeModel(folder + "diffusion_models/my-merge.safetensors", 4);      // no family the table names
         writeModel(folder + "diffusion_models/flux-2-klein-base-4b-fp8.safetensors", 5); // the base of a distilled action: not offered
         writeKleinCatalog();
+        // A file that is here and that the catalog lists is called by the catalog's name; its file name is the row's `file` (the tooltip).
+        const QJsonObject q4{{"id", "klein-4b-q4"}, {"resource", "fugue/diffusion-model"}, {"title", "FLUX.2 Klein 4B (Q4_K_M)"},
+                             {"file", "flux-2-klein-4b-Q4_K_M.gguf"}, {"url", "https://example.org/q4"}, {"size", 2},
+                             {"sha256", QString(64, QLatin1Char('c'))}, {"license", "Apache-2.0"}};
+        writeFile(dataDir() + "/catalog/q4.json", QJsonDocument(QJsonObject{{"catalog", 1}, {"models", QJsonArray{q4}}}).toJson());
         Rig r;
         r.addTemplate("model-fill", modelFillWithModelInput());
         r.addTemplate("plain-fill", kModelFill);
@@ -1095,6 +1100,8 @@ private slots:
         QCOMPARE(own.value("title").toString(), QStringLiteral("flux-2-klein-4b-fp8"));
         const QVariantMap here = rows.at(1).toMap();
         QVERIFY(here.value("here").toBool() && !here.value("own").toBool());
+        QCOMPARE(here.value("title").toString(), QStringLiteral("FLUX.2 Klein 4B (Q4_K_M)"));
+        QCOMPARE(here.value("file").toString(), QStringLiteral("flux-2-klein-4b-Q4_K_M.gguf"));
         QVERIFY(here.value("size").toLongLong() > 0);
         const QVariantMap download = rows.at(2).toMap();
         QVERIFY(!download.value("here").toBool());

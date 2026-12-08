@@ -35,8 +35,9 @@ struct ModelInput {
 std::optional<ModelInput> modelInputOf(const Action &action, const Document &document);
 
 // What a panel lists, own model first, then the others on this computer by name, then the catalog's not yet here:
-//   {value ("" for the action's own, else the file's name: what `--set model=` takes), title, size (bytes, 0 when not known), here, own, note (the
-//    license line of a catalog model), id (a catalog model's)}.
+//   {value ("" for the action's own, else the file's name: what `--set model=` takes), title (the catalog's name for the file, else its name
+//    without the extension), file (its file name, for a tooltip), size (bytes, 0 when not known), here, own, note (the license line of a catalog
+//    model), id (a catalog model's)}.
 // Empty when the input's model has no family the table names: nothing is known to fit it.
 QVariantList modelChoices(const ModelInput &input, const ModelLibrary &library, FileHashes &hashes, const ModelCatalog &catalog);
 
