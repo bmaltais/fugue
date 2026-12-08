@@ -39,50 +39,33 @@ vulkan_sdk_sha256=b7867d8ca658563813af666f34b93db87f1b1c7d9d69d97e924c210c7ba33e
 # Turing (75), Ampere (86), Ada (89) and Blackwell (120), machine code; PTX of 75 for the rest.
 cuda_archs='75-real;86-real;89-real;120-real;75-virtual'
 glibc_floor=2.35
-# ONNX Runtime for image.reconstruct (helper/CMakeLists.txt FUGUE_HELPER_ONNXRUNTIME): Microsoft's NuGet package Microsoft.ML.OnnxRuntime, which
-# holds the C/C++ headers and the CPU library for linux-x64 and linux-arm64 (github.com/microsoft/onnxruntime's release tarballs answer 404
-# since 2026-11). The headers set the oldest library the helper takes (its C API version); the library in lib/ is what runs where nothing else
-# is pointed at, so it is the newest release (1.26 failed to load GroundingDINO fp16 and ran LaMa at half the speed of 1.32). The Vulkan and CPU
-# tarballs carry that release's CPU library in lib/; the CUDA tarball carries its GPU build instead, with the CUDA libraries its provider
-# loads (bundle_onnx_cuda), so every ONNX op runs on the card with nothing else to install; docs/helper.md.
-onnxruntime_version=1.32.0
-onnxruntime_sha256=a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db
-# ONNX Runtime's GPU build and the NVIDIA libraries it loads that the helper does not link (cuRAND, NVRTC, cuDNN 9), each pinned by sha256 and
-# cross-checked against what its publisher lists (2026-12-06): x86_64 from NuGet Microsoft.ML.OnnxRuntime.Gpu.Linux (catalog packageHash),
-# aarch64 from the PyPI wheel onnxruntime-gpu manylinux_2_34_aarch64 (the JSON API's sha256), the NVIDIA libraries from the CUDA 13.0.2 and
-# cuDNN 9.29.0 redistributable archives (redistrib_*.json; linux-x86_64 and linux-sbsa). Archive: <name>/linux-<arch>/<name>-linux-<arch>-<version>-archive.tar.xz
-# (cuDNN: ..._cuda13-archive.tar.xz).
-nvidia_cuda_base=https://developer.download.nvidia.com/compute/cuda/redist
-nvidia_cudnn_base=https://developer.download.nvidia.com/compute/cudnn/redist
-cudnn_version=9.29.0.40
-case $(uname -m) in
-  x86_64)
-    ort_gpu_url="https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/$onnxruntime_version/microsoft.ml.onnxruntime.gpu.linux.$onnxruntime_version.nupkg"
-    ort_gpu_sha256=3d01949bc846d41961b37988d1e63d782a6effcb93b650a6e0577fef982d38b5
-    ort_gpu_member_dir=runtimes/linux-x64/native
-    ort_gpu_source="Microsoft's NuGet package Microsoft.ML.OnnxRuntime.Gpu.Linux"
-    nvidia_arch=x86_64
-    nvidia_pins=(
-      "libcurand 10.4.0.35 ee0dbf473998050bda876cb945634bec87d44b90b05a5550e9c2499ab7c1a5c3"
-      "cuda_nvrtc 13.0.88 00038aac08e1dba6f1933237dbfb217ac6452ae24fab970edcac808f103ca64b"
-    )
-    cudnn_sha256=2d3bd3b2a0eea4ac499f6c42004d14c38bb485bb771f7df1c445baf0352cb9c6
-    ;;
-  aarch64)
-    ort_gpu_url="https://files.pythonhosted.org/packages/23/ae/49cf240c83e71385e482b37bfdf592d3c5da5d4736d8d27b4b551f3ca9d9/onnxruntime_gpu-$onnxruntime_version-cp312-cp312-manylinux_2_34_aarch64.whl"
-    ort_gpu_sha256=44c135429a1a24a5b7fa417dc0164164c34aadc1c6c03273a5b918a1339530f2
-    ort_gpu_member_dir=onnxruntime/capi
-    ort_gpu_source="Microsoft's PyPI wheel onnxruntime-gpu"
-    nvidia_arch=sbsa
-    nvidia_pins=(
-      "libcurand 10.4.0.35 12a0afe1ee73e806924fc6c9bdd33a47a970d31967a634ec9ab2f0662a502ed2"
-      "cuda_nvrtc 13.0.88 decf9977ab114ff195c8cdfce6fbc94aea4a62efdae628092cbb9fd1c31cda1a"
-    )
-    cudnn_sha256=1898267b3cd5e8349d2c6b078348c5eba8c99c1b954c14ac2abe2304bf038518
-    ;;
-esac
 
 die() { echo "package-helper: $*" >&2; exit 2; }
+
+# ONNX Runtime for image.reconstruct (helper/CMakeLists.txt FUGUE_HELPER_ONNXRUNTIME), and the NVIDIA libraries its CUDA provider loads: pinned
+# in helper/onnxruntime.pins, the one list `fugue pair --build` fetches on the host too (what each is and where it comes from is there). The
+# Vulkan and CPU tarballs carry the CPU library in lib/; the CUDA tarball carries the GPU build instead, with the CUDA libraries its provider
+# loads (bundle_onnx_cuda), so every ONNX op runs on the card with nothing else to install; docs/helper.md.
+read_pins() { # arch pins-file: sets onnxruntime_{version,sha256,url}, ort_gpu_{url,sha256}, cudnn_version and nvidia_pins ("name version sha256 url")
+  local pin_arch pkg version sha url
+  nvidia_pins=()
+  while read -r pin_arch pkg version sha url; do
+    [[ -z $pin_arch || $pin_arch == \#* ]] && continue
+    [[ $pin_arch == any || $pin_arch == "$1" ]] || continue
+    case $pkg in
+      onnxruntime) onnxruntime_version=$version onnxruntime_sha256=$sha onnxruntime_url=$url ;;
+      onnxruntime-gpu) ort_gpu_url=$url ort_gpu_sha256=$sha ;;
+      cudnn) cudnn_version=$version; nvidia_pins+=("$pkg $version $sha $url") ;;
+      *) nvidia_pins+=("$pkg $version $sha $url") ;;
+    esac
+  done <"$2"
+  [[ -n ${onnxruntime_url:-} ]] || die "$2 pins no onnxruntime"
+}
+read_pins "$(uname -m)" "$root/helper/onnxruntime.pins"
+case $(uname -m) in
+  x86_64) ort_gpu_member_dir=runtimes/linux-x64/native ort_gpu_source="Microsoft's NuGet package Microsoft.ML.OnnxRuntime.Gpu.Linux" ;;
+  aarch64) ort_gpu_member_dir=onnxruntime/capi ort_gpu_source="Microsoft's PyPI wheel onnxruntime-gpu" ;;
+esac
 
 # --- arguments -----------------------------------------------------------------------------------
 backend="" out="" container=0
@@ -201,8 +184,7 @@ fetch_onnxruntime() { # destination
   local f dir=$1 rid
   case $arch in x86_64) rid=linux-x64 ;; aarch64) rid=linux-arm64 ;; *) die "no ONNX Runtime for $arch" ;; esac
   command -v unzip >/dev/null || die "unzip is needed to unpack ONNX Runtime's NuGet package"
-  f="$(download "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$onnxruntime_version/microsoft.ml.onnxruntime.$onnxruntime_version.nupkg" \
-    "$onnxruntime_sha256" "onnxruntime-$onnxruntime_version.nupkg")"
+  f="$(download "$onnxruntime_url" "$onnxruntime_sha256" "onnxruntime-$onnxruntime_version.nupkg")"
   rm -rf "$dir" && mkdir -p "$dir/include" "$dir/lib"
   unzip -q -j -o "$f" 'build/native/include/*' -d "$dir/include"
   unzip -q -j -o "$f" "runtimes/$rid/native/libonnxruntime.so" LICENSE ThirdPartyNotices.txt -d "$dir/lib"
@@ -215,7 +197,7 @@ fetch_onnxruntime() { # destination
 # but for one RUNPATH, so the CUDA EULA's and cuDNN licence's terms for applications hold. The CUDA runtime and cuBLAS are the helper's own
 # (bundle_libs on x86_64, the host's CUDA 13 on aarch64), already in the process when ONNX Runtime opens.
 bundle_onnx_cuda() { # lib-folder licences-folder
-  local lib=$1 lic=$2 f unpack="$stage/ort-gpu" pkg version sha url archive extract license
+  local lib=$1 lic=$2 f unpack="$stage/ort-gpu" pin pkg version sha url archive extract license
   f="$(download "$ort_gpu_url" "$ort_gpu_sha256" "${ort_gpu_url##*/}")"
   mkdir -p "$unpack" "$lib" "$lic"
   case $arch in
@@ -232,10 +214,8 @@ bundle_onnx_cuda() { # lib-folder licences-folder
   # is lib/ itself. (libonnxruntime.so has $ORIGIN already, and providers_shared needs only libc and libstdc++.)
   # shellcheck disable=SC2016 # $ORIGIN is for the loader, not the shell
   patchelf --set-rpath '$ORIGIN' "$lib/libonnxruntime_providers_cuda.so"
-  for pin in "${nvidia_pins[@]}" "cudnn $cudnn_version $cudnn_sha256"; do
-    read -r pkg version sha <<<"$pin"
-    if [[ $pkg == cudnn ]]; then url="$nvidia_cudnn_base/cudnn/linux-$nvidia_arch/cudnn-linux-$nvidia_arch-${version}_cuda13-archive.tar.xz"
-    else url="$nvidia_cuda_base/$pkg/linux-$nvidia_arch/$pkg-linux-$nvidia_arch-$version-archive.tar.xz"; fi
+  for pin in "${nvidia_pins[@]}"; do
+    read -r pkg version sha url <<<"$pin"
     archive="$(download "$url" "$sha" "${url##*/}")"
     extract="$stage/x-$pkg"
     mkdir -p "$extract"

@@ -607,6 +607,8 @@ add_test(NAME pod_watch COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pod_watch.sh ${CM
 add_test(NAME install_helper COMMAND bash ${CMAKE_SOURCE_DIR}/tests/install_helper.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME package_helper_lock COMMAND bash ${CMAKE_SOURCE_DIR}/tests/package_helper_lock.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME package_helper_readme COMMAND bash ${CMAKE_SOURCE_DIR}/tests/package_helper_readme.sh ${CMAKE_SOURCE_DIR})
+# helper/onnxruntime.pins, the list package-helper bundles and `fugue pair --build` fetches: well formed, whole for each arch.
+add_test(NAME onnxruntime_pins COMMAND bash ${CMAKE_SOURCE_DIR}/tests/onnxruntime_pins.sh ${CMAKE_SOURCE_DIR})
 # bin/worktree links the main checkout's helper builds into a new worktree (bin/link-helpers), against a scratch repository.
 add_test(NAME link_helpers COMMAND bash ${CMAKE_SOURCE_DIR}/tests/link_helpers.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME apprun COMMAND bash ${CMAKE_SOURCE_DIR}/packaging/appimage/test-apprun.sh)

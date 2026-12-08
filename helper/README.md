@@ -117,10 +117,12 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
 - **Packaging** ([docs/helper.md](../docs/helper.md#onnx-runtime-the-onnx-ops)): the Arch package built from source builds with `onnxruntime` in
   `makedepends_x86_64` (any variant: headers only) and lists `onnxruntime-cuda` and `onnxruntime-cpu` as `optdepends`; Arch Linux ARM
   has no onnxruntime, so the aarch64 package's helper has no reconstruct. `bin/package-helper` builds every tarball (x86_64 and aarch64)
-  against ONNX Runtime 1.32.0's headers from Microsoft's NuGet package (pinned, sha256). The CUDA tarballs carry its GPU build in `lib/`
-  with cuRAND, NVRTC and cuDNN 9, so reconstruct runs on the card out of the box (2.6 s on a 3090); the Vulkan and CPU tarballs carry its
-  CPU build (50 to 90 s a photo on a 12-thread Ryzen 5 5600X with 1.26). A tarball's helper loads 1.32 or newer (the headers' C API
-  version); the Arch packages built from source load Arch's 1.29 or newer.
+  against ONNX Runtime 1.32.0's headers from Microsoft's NuGet package (pinned by sha256 in `helper/onnxruntime.pins`, the one list of
+  these downloads). The CUDA tarballs carry its GPU build in `lib/` with cuRAND, NVRTC and cuDNN 9, so reconstruct runs on the card out
+  of the box (2.6 s on a 3090); `fugue pair --build` fetches the same files from the same list on the host and builds against the same
+  headers, so a helper built there has the same `lib/` (spec 8.7). The Vulkan and CPU tarballs carry its CPU build (50 to 90 s a
+  photo on a 12-thread Ryzen 5 5600X with 1.26). A tarball's helper loads 1.32 or newer (the headers' C API version); the Arch
+  packages built from source load Arch's 1.29 or newer.
 
 ## Remove Background (`image.removebg`, BiRefNet)
 
@@ -387,7 +389,8 @@ the host as your ssh config names it). Nothing is hidden: it prints every comman
 ```sh
 fugue pair gx10                                  # builds on the host from HEAD; a release build carrying checksums installs the release asset
 fugue pair gx10 --models ~/models:/mnt/big/comfy # the folders the host serves; else the unit's, else it lists candidates
-fugue pair gx10 --build [--dirty]                # copy helper/ (at HEAD, or as is) to the host and build it there (an hour cold on a GB10)
+fugue pair gx10 --build [--dirty]                # copy helper/ (at HEAD, or as is) to the host and build it there (an hour cold on a GB10),
+                                                 # with the CUDA tarball's ONNX Runtime bundle from helper/onnxruntime.pins in lib/
 fugue pair gx10 --remove [--forget-key]          # stop and remove the unit and the program, and the entry here
 fugue pair --ssh gx10 [--jump bastion] [--models <dir>] # an SSH host: the same install or upgrade, no unit, tailnet or key; Fugue starts the helper per session
 fugue pair --ssh gx10 --remove [--uninstall]            # remove the entry here (--uninstall: the program on the host too)
@@ -397,7 +400,7 @@ It reads the host first (arch, NVIDIA GPU, `tailscale ip -4`, `systemctl --user`
 installs the program in `~/.local/lib/fugue/fugue-helper-cuda` in one rename (the old one stays as `.prev`), makes
 `~/.config/fugue/helper.key` (0600) if there is none and reads it back into `providers.json`, writes
 `~/.config/systemd/user/fugue-helper.service` bound to the tailnet address (`0.0.0.0` is refused; with no tailnet name an address with
-`--listen`), enables and restarts it, adds or updates the provider here and checks `describe`. A release asset (`--from-release`, or the rolling build with `--from-main`) is checked on the host against the line of the release's `SHA256SUMS`, whose Ed25519 signature Fugue verifies first with the key it carries ([docs/release.md](../docs/release.md)); a release without a valid signature is refused, and `--build` builds on the host instead. A host set up this way is *managed*: Settings > Providers offers Update when its helper is another engine build than Fugue's (or does it alone with "Update my hosts"). A failed restart or a helper that does not answer puts the previous program (`.prev`) back. Run it again to upgrade: the key, port and folders are kept.
+`--listen`), enables and restarts it, adds or updates the provider here and checks `describe`. A release asset (`--from-release`, or the rolling build with `--from-main`) is checked on the host against the line of the release's `SHA256SUMS`, whose Ed25519 signature Fugue verifies first with the key it carries ([docs/release.md](../docs/release.md)); a release without a valid signature is refused, and `--build` builds on the host instead. A host set up this way is *managed*: Settings > Providers offers Update when its helper is another engine build than Fugue's (or does it alone with "Update my hosts", except for a helper built on the host with `--build`: the mark records where the program came from, and Fugue never replaces a build of yours on its own). A failed restart or a helper that does not answer puts the previous program (`.prev`) back. Run it again to upgrade: the key, port and folders are kept.
 Links under the model folders that leave them are warned about (the helper refuses them); it offers to add their folders.
 `loginctl enable-linger` is run only if you say yes. Specification: [spec 8.7](../docs/spec.md#87-shipped-providers); code: `src/engine/pairing.*`.
 

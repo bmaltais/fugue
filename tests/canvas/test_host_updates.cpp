@@ -520,6 +520,55 @@ private slots:
         }
     }
 
+    // A helper built on the host (the mark's `source` is "build") is offered an update but never given one on its own (#1062); a mark from
+    // before the field counts as a release and is updated on its own, as before.
+    void aHostBuiltHelperIsOfferedButNeverUpdatedOnItsOwn() {
+        for (const bool built : {true, false}) {
+            const QString providers = m_dir.path() + QStringLiteral("/providers-built.json");
+            QJsonObject mark{{"by", "fugue pair"}, {"host", "built"}};
+            if (built)
+                mark.insert(QStringLiteral("source"), QStringLiteral("build"));
+            ProviderInstance row;
+            row.name = QStringLiteral("built");
+            row.type = QStringLiteral("ssh");
+            row.address = QStringLiteral("ssh://built");
+            row.settings = QJsonObject{{"managed", mark}};
+            QVERIFY(saveProviderInstances(providers, {row}).isEmpty());
+            HostUpdates::Seams seams;
+            seams.instances = [providers] {
+                const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providers);
+                return loaded ? loaded.value() : QList<ProviderInstance>();
+            };
+            seams.known = [](const ProviderInstance &) {
+                Description old;
+                old.engineFork = QString(40, QLatin1Char('1'));
+                old.engineGgml = kPins.ggml;
+                return std::optional<Description>(old);
+            };
+            seams.automatic = [] { return true; };
+            seams.busy = [] { return false; };
+            seams.pins = kPins;
+            int sources = 0;
+            seams.source = [&sources](const std::function<bool()> &) {
+                ++sources;
+                return Result<SignedRelease>(makeError(QStringLiteral("no_prebuilt_helper"), QStringLiteral("no")));
+            };
+            HostUpdates updates(seams);
+            QSignalSpy finished(&updates, &HostUpdates::finished);
+            updates.refresh();
+            const QVariantMap host = updates.hosts().value(QStringLiteral("built")).toMap();
+            QVERIFY(host.value("offered").toBool());
+            if (built) {
+                QVERIFY(!updates.running());
+                QCOMPARE(sources, 0);
+                QVERIFY2(host.value("reason").toString().contains(QStringLiteral("built on the host")), qPrintable(host.value("reason").toString()));
+            } else {
+                QVERIFY(finished.wait(10000));
+                QCOMPARE(sources, 1);
+            }
+        }
+    }
+
     // Without a way to tell the window's runs (before the run queue is read), nothing starts on its own.
     void nothingStartsBeforeTheWindowSaysItIsIdle() {
         HostUpdates::Seams seams;

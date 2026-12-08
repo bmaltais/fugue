@@ -139,7 +139,8 @@ Seven ops run through ONNX Runtime, which the helper opens at run time: `image.r
 | aarch64 CUDA tarball (DGX Spark) | 1.32.0 from NuGet | the aarch64 GPU build in `lib/`, on the card |
 | x86_64 Vulkan and CPU tarballs | 1.32.0 from NuGet | the CPU build in `lib/`, on the processor (no `image.object3d`) |
 
-- **Source.** `bin/package-helper` downloads, each pinned by version and sha256: Microsoft's NuGet package `Microsoft.ML.OnnxRuntime`
+- **Source.** `bin/package-helper` downloads, each pinned by version and sha256 in `helper/onnxruntime.pins` (the one list; `fugue pair
+  --build` fetches the same files on the host, spec 8.7): Microsoft's NuGet package `Microsoft.ML.OnnxRuntime`
   (the headers, and the CPU library of the Vulkan and CPU tarballs); for the CUDA tarballs ONNX Runtime's GPU build (x86_64: NuGet
   `Microsoft.ML.OnnxRuntime.Gpu.Linux`; aarch64: the PyPI wheel `onnxruntime-gpu` manylinux_2_34) and NVIDIA's CUDA 13.0 and cuDNN 9.29
   redistributable archives (cuRAND, NVRTC, cuDNN). All are copied unmodified, except that the CUDA provider's `RUNPATH` is set to
@@ -147,7 +148,7 @@ Seven ops run through ONNX Runtime, which the helper opens at run time: `image.r
   runtime, zlib and the driver excepted; on aarch64 also the host's CUDA runtime and cuBLAS).
 - **Version.** The headers set the oldest library the helper accepts (the C API version), so a tarball's helper loads 1.32.0 or newer and
   refuses an older library (Arch's 1.29 through `FUGUE_ONNXRUNTIME`: "older than this helper was built for"). 1.32 was chosen because 1.26
-  failed to load GroundingDINO fp16 and ran LaMa at half 1.32's speed (2026-12). Move the version in `bin/package-helper`.
+  failed to load GroundingDINO fp16 and ran LaMa at half 1.32's speed (2026-12). Move the version in `helper/onnxruntime.pins`.
 - **CUDA in the CUDA tarballs (owner, 2026-12-08; fugue#1057).** All seven ops run on the card with nothing else to install. This
   replaced the separate ONNX CUDA add-on (a 0.7 GB second download beside the helper, 2026-12-06 to 2026-12-08) at the cost of a larger
   CUDA download (sizes below). The CUDA runtime and cuBLAS are the helper's own (x86_64: in `lib/`; aarch64: the host's CUDA 13), already

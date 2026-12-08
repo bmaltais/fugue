@@ -22,7 +22,7 @@ on:
   schedule:
     - cron: '7 7 * * 1'
   pull_request:
-    paths: [bin/package-helper, helper/fugue-helper.service, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
+    paths: [bin/package-helper, helper/onnxruntime.pins, helper/fugue-helper.service, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
   workflow_dispatch:
 
 # A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
@@ -137,7 +137,7 @@ jobs:
           BACKEND: ${{ matrix.backend }}
         run: |
           # The ONNX Runtime beside the binary must open there: describe then offers image.reconstruct with that version.
-          FUGUE_SMOKE_ONNXRUNTIME="$(sed -n 's/^onnxruntime_version=\([0-9.]*\).*/\1/p' bin/package-helper)"
+          FUGUE_SMOKE_ONNXRUNTIME="$(awk '$1 !~ /^#/ && $2 == "onnxruntime" {print $3}' helper/onnxruntime.pins)"
           export FUGUE_SMOKE_ONNXRUNTIME
           for image in ubuntu:22.04 fedora:latest; do
             echo "::group::$image"

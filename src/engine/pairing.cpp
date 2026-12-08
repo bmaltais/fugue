@@ -301,6 +301,55 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     return script;
 }
 
+// For --build: the ONNX Runtime the release's CUDA tarball carries, from the same list bin/package-helper bundles (helper/onnxruntime.pins,
+// uploaded with the sources; this host's `uname -m` lines and the `any` ones): the headers the helper builds against into onnxruntime/include,
+// the GPU build and cuRAND, NVRTC and cuDNN 9 into onnxruntime/lib, which the stage step puts beside the program as lib/. A download is
+// kept in onnxruntime-downloads while its sha256 matches (a file the list no longer names goes), and each fetch has fugue_dl's free-space
+// check. Unlike the tarball, nothing is patched (no patchelf on the host): the CUDA provider has no RUNPATH, and finds cuRAND because the
+// helper loads cuRAND, NVRTC and cuDNN from lib/ by full path before it (helper/src/ops/onnx_support.h cudaLibrariesWhy). The CUDA runtime
+// and cuBLAS are the host's CUDA 13, which the helper links, as on aarch64 packaging.
+// Its own variables have names fugue_dl does not use (that function sets a, b, got and more as globals).
+QString onnxRuntimeFetchScript(const PairOptions &options, const Paths &paths) {
+    QString script = QStringLiteral("set -e\n"
+                                    "ob=%1; o=\"$ob/onnxruntime\"; d=\"$ob/onnxruntime-downloads\"; oa=$(uname -m)\n"
+                                    "mkdir -p \"$d\"\n")
+                         .arg(shellQuote(paths.build));
+    script += progressTraps(QStringLiteral("rm -f \"$d\"/*.part*"));
+    script += downloadFunction(options.releaseBase, options.downloadMaxSeconds);
+    script += QStringLiteral(
+        "rm -rf \"$o\" && mkdir -p \"$o/include\" \"$o/lib\" \"$o/x\"\n"
+        "keep=\n"
+        "while read -r pa name version sha url <&3; do\n"
+        "  case \"$pa\" in ''|'#'*) continue ;; esac\n"
+        "  [ \"$pa\" = any ] || [ \"$pa\" = \"$oa\" ] || continue\n"
+        "  f=\"$d/${url##*/}\"; keep=\"$keep $f\"\n"
+        "  if ! { [ -f \"$f\" ] && echo \"$sha  $f\" | sha256sum -c - >/dev/null 2>&1; }; then\n"
+        "    fugue_dl \"Download $name $version\" \"$f\" \"$url\"\n"
+        "    osum=$(sha256sum \"$f\" | cut -d' ' -f1)\n"
+        "    if [ \"$osum\" != \"$sha\" ]; then rm -f \"$f\"; echo \"sha256 of ${url##*/} is $osum, expected $sha (helper/onnxruntime.pins)\" >&2; exit 4; fi\n"
+        "  fi\n"
+        "  case \"$name\" in\n"
+        "    onnxruntime) unzip -q -j -o \"$f\" 'build/native/include/*' -d \"$o/include\" ;;\n"
+        "    onnxruntime-gpu)\n"
+        // The NuGet package names its core library libonnxruntime.so, the wheel libonnxruntime.so.<version>.
+        "      unzip -q -j -o \"$f\" '*/libonnxruntime.so*' '*/libonnxruntime_providers_cuda.so' '*/libonnxruntime_providers_shared.so' -d \"$o/x\"\n"
+        "      if [ -f \"$o/x/libonnxruntime.so.$version\" ]; then mv \"$o/x/libonnxruntime.so.$version\" \"$o/lib/libonnxruntime.so.1\"; else mv \"$o/x/libonnxruntime.so\" \"$o/lib/libonnxruntime.so.1\"; fi\n"
+        "      mv \"$o/x\"/libonnxruntime_providers_*.so \"$o/lib/\" ;;\n"
+        // Only the versioned shared libraries (soname links included): no headers, static libraries or development links.
+        "    *) tar --no-same-owner -xJf \"$f\" -C \"$o/x\" --strip-components=1 --wildcards '*/lib/lib*.so.*'\n"
+        "       cp -a \"$o/x/lib\"/lib*.so.* \"$o/lib/\"\n"
+        "       rm -rf \"$o/x/lib\" ;;\n"
+        "  esac\n"
+        "done 3< \"$ob/helper/onnxruntime.pins\"\n"
+        // As package-helper's bundle_onnx_cuda: cuDNN's RNN and attention part, which no op of the helper loads, is left out.
+        "rm -rf \"$o/x\" \"$o/lib\"/libcudnn_adv.so*\n"
+        "for f in \"$d\"/*; do case \" $keep \" in *\" $f \"*) ;; *) rm -f \"$f\" ;; esac; done\n"
+        "for f in include/onnxruntime_cxx_api.h lib/libonnxruntime.so.1 lib/libonnxruntime_providers_cuda.so lib/libonnxruntime_providers_shared.so lib/libcurand.so.10 lib/libnvrtc.so.13 lib/libcudnn.so.9; do\n"
+        "  [ -e \"$o/$f\" ] || { echo \"helper/onnxruntime.pins gives no $f for $oa\" >&2; exit 5; }\n"
+        "done");
+    return script;
+}
+
 // The folders the ONNX CUDA add-on of older releases left beside the helper (the add-on and what an interrupted install left), as one word
 // list for an rm. The helper carries those libraries itself now: an install or update reclaims the space, a removal takes them too.
 QString leftoverOnnxFolders(const Paths &paths) {
@@ -643,7 +692,7 @@ QString detectionScript(const QString &libDir) {
         "if systemctl --user show-environment >/dev/null 2>&1; then echo systemd=1; fi\n"
         "l=$(loginctl show-user \"$(id -un)\" -p Linger 2>/dev/null)\n"
         "if [ \"$l\" = Linger=yes ]; then echo linger=1; fi\n"
-        "for t in curl zstd tar bash cmake; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
+        "for t in curl zstd tar bash cmake unzip xz; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
         // A Vulkan loader, found as install.sh finds it: what the Vulkan helper needs on a host whose driver is too old for CUDA 13.0.
         "vk=; for f in /usr/lib*/libvulkan.so.1 /usr/lib/*-linux-gnu/libvulkan.so.1; do if [ -e \"$f\" ]; then vk=1; fi; done\n"
         "if [ -z \"$vk\" ] && \"$(command -v ldconfig || echo /sbin/ldconfig)\" -p 2>/dev/null | grep -q 'libvulkan\\.so\\.1'; then vk=1; fi\n"
@@ -740,6 +789,8 @@ RemoteState parseDetection(const QString &text) {
         else if (key == QLatin1String("tar")) state.tar = value == QLatin1String("1");
         else if (key == QLatin1String("bash")) state.bash = value == QLatin1String("1");
         else if (key == QLatin1String("cmake")) state.cmake = value == QLatin1String("1");
+        else if (key == QLatin1String("unzip")) state.unzip = value == QLatin1String("1");
+        else if (key == QLatin1String("xz")) state.xz = value == QLatin1String("1");
         else if (key == QLatin1String("key")) state.keyExists = value == QLatin1String("1");
         else if (key == QLatin1String("running")) state.running << value;
         else if (key == QLatin1String("service")) state.serviceActive = value == QLatin1String("1");
@@ -1055,11 +1106,12 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no NVIDIA GPU (nvidia-smi answers nothing); --build makes the CUDA helper."));
         else if (!state.nvcc)
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no CUDA toolkit (nvcc), which building the helper needs."), QStringLiteral("Install it there."));
-        for (const QString &tool : {QStringLiteral("bash"), QStringLiteral("cmake"), QStringLiteral("tar")}) {
-            const bool have = tool == QLatin1String("bash") ? state.bash : tool == QLatin1String("cmake") ? state.cmake : state.tar;
+        // curl, unzip and xz fetch and unpack ONNX Runtime's CUDA bundle (onnxRuntimeFetchScript).
+        const QList<QPair<QString, bool>> tools{{QStringLiteral("bash"), state.bash}, {QStringLiteral("cmake"), state.cmake}, {QStringLiteral("tar"), state.tar},
+                                                {QStringLiteral("curl"), state.curl}, {QStringLiteral("unzip"), state.unzip}, {QStringLiteral("xz"), state.xz}};
+        for (const auto &[tool, have] : tools)
             if (!have)
                 plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no `%1`, which building the helper needs.").arg(tool));
-        }
         if (options.sourceRoot.isEmpty())
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("--build needs the helper's sources, and this Fugue is not running from a checkout."));
         else if (!options.allowDirty && (!options.sourceIsGit || options.sourceDirty))
@@ -1165,7 +1217,10 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     }
     // `fugue pair` installed it, so Fugue may keep it up to date (engine/helper_update.h); a hand-made entry has no such mark and is
     // never touched. The ssh host is how to reach it again (a paired entry's address is the helper's, not ssh's).
-    plan.provider.settings.insert(QStringLiteral("managed"), QJsonObject{{"by", "fugue pair"}, {"host", options.host}});
+    // `source` says where the program came from: an automatic update never replaces a build of the person's own (helperUpdateOffer).
+    plan.provider.settings.insert(QStringLiteral("managed"), QJsonObject{{"by", "fugue pair"},
+                                                                         {"host", options.host},
+                                                                         {"source", options.source == PairOptions::Source::Build ? "build" : "release"}});
     if (options.source == PairOptions::Source::Release) {
         PairStep stageStep = remote(QStringLiteral("Download %1 from the %2 and check it against its signed SHA256SUMS (sha256 %3)").arg(asset, releaseLabel(options), sha256.left(12) + QStringLiteral("...")),
                                     releaseStageScript(options, asset, sha256, paths, backend));
@@ -1183,12 +1238,21 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         }
         upload.localStdinDir = options.sourceRoot;
         plan.steps << upload;
+        PairStep fetch = remote(QStringLiteral("Download ONNX Runtime's CUDA build and the NVIDIA libraries it loads, as the release tarball carries them "
+                                               "(helper/onnxruntime.pins, each checked against its sha256; kept in %1 for the next upgrade)")
+                                    .arg(show(paths.build + QStringLiteral("/onnxruntime-downloads"))),
+                                onnxRuntimeFetchScript(options, paths));
+        fetch.showOutput = true;
+        plan.steps << fetch;
+        // Against the pinned headers, never the host's own: the bundled library must be at least their version (helper/CMakeLists.txt).
         PairStep build = remote(QStringLiteral("Build the CUDA helper (it can take an hour the first time)"),
-                                QStringLiteral("cd %1 && %2bin/build-helper cuda").arg(shellQuote(paths.build), options.jobsNice ? QStringLiteral("nice -n 15 ") : QString()));
+                                QStringLiteral("cd %1 && %2bin/build-helper cuda -DFUGUE_HELPER_ONNXRUNTIME=ON -DFUGUE_ONNXRUNTIME_INCLUDE=%3")
+                                    .arg(shellQuote(paths.build), options.jobsNice ? QStringLiteral("nice -n 15 ") : QString(),
+                                         shellQuote(paths.build + QStringLiteral("/onnxruntime/include"))));
         build.showOutput = true;
         plan.steps << build;
-        plan.steps << remote(QStringLiteral("Stage the built helper"),
-                             QStringLiteral("set -e\nrm -rf %1 && mkdir -p %1\ncp %2/build-helper-cuda/fugue-helper-cuda %1/")
+        plan.steps << remote(QStringLiteral("Stage the built helper and ONNX Runtime's CUDA libraries (lib/)"),
+                             QStringLiteral("set -e\nrm -rf %1 && mkdir -p %1\ncp %2/build-helper-cuda/fugue-helper-cuda %1/\ncp -a %2/onnxruntime/lib %1/lib")
                                  .arg(shellQuote(paths.stage), shellQuote(paths.build)));
     }
     if (options.ssh) {

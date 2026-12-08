@@ -1,6 +1,7 @@
 // `fugue pair` (epic #735, engine/pairing.h): the plan from a detected host, and the run through a shell that is a scratch HOME on
 // this machine. No ssh is ever started.
 
+#include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -28,7 +29,7 @@ RemoteState freshHost() {
     state.nvcc = true;
     state.tailnetIp = QStringLiteral("100.64.0.7");
     state.systemdUser = true;
-    state.curl = state.zstd = state.tar = state.bash = state.cmake = true;
+    state.curl = state.zstd = state.tar = state.bash = state.cmake = state.unzip = state.xz = true;
     return state;
 }
 
@@ -120,6 +121,35 @@ class TestPairing : public QObject {
 
     Result<RemoteState> detect(ScratchShell &shell, const QStringList &roots = {}) { return detectRemote(shell, roots); }
 
+    // A checkout's helper/onnxruntime.pins, the bundle --build fetches (#1062), as stand-ins served from file:// with their sha256s: the
+    // headers' zip, the GPU build's zip and one NVIDIA archive (with cuDNN's adv part, which is left out, and a header, which is not taken).
+    // `badSha` pins the GPU build with a wrong sha256.
+    void writeOnnxPins(const QString &checkout, bool badSha = false) {
+        const QString dir = m_dir.path() + QStringLiteral("/onnx");
+        if (!QFileInfo::exists(dir + QStringLiteral("/nvidia.tar.xz"))) {
+            QDir().mkpath(dir);
+            const QString zip = QStringLiteral("import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z:\n    for n in sys.argv[2:]: z.writestr(n, n)\n");
+            QCOMPARE(QProcess::execute(QStringLiteral("python3"), {QStringLiteral("-c"), zip, dir + QStringLiteral("/headers.zip"), QStringLiteral("build/native/include/onnxruntime_cxx_api.h")}), 0);
+            QStringList gpu{QStringLiteral("-c"), zip, dir + QStringLiteral("/gpu.zip")};
+            for (const char *name : {"libonnxruntime.so", "libonnxruntime_providers_cuda.so", "libonnxruntime_providers_shared.so", "libonnxruntime_providers_tensorrt.so"})
+                gpu << QStringLiteral("runtimes/linux-x64/native/") + QLatin1String(name);
+            QCOMPARE(QProcess::execute(QStringLiteral("python3"), gpu), 0);
+            for (const char *name : {"lib/libcurand.so.10", "lib/libnvrtc.so.13", "lib/libcudnn.so.9", "lib/libcudnn_adv.so.9", "include/cudnn.h"})
+                writeFile(dir + QStringLiteral("/x/nvidia-x/") + QLatin1String(name), name);
+            QCOMPARE(QProcess::execute(QStringLiteral("tar"), {QStringLiteral("-cJf"), dir + QStringLiteral("/nvidia.tar.xz"), QStringLiteral("-C"), dir + QStringLiteral("/x"), QStringLiteral("nvidia-x")}), 0);
+        }
+        QString pins = QStringLiteral("# stand-ins\n\n");
+        for (const char *file : {"headers.zip", "gpu.zip", "nvidia.tar.xz"}) {
+            const QString path = dir + QLatin1Char('/') + QLatin1String(file);
+            QString sha = QString::fromLatin1(QCryptographicHash::hash(readFile(path), QCryptographicHash::Sha256).toHex());
+            if (badSha && QLatin1String(file) == QLatin1String("gpu.zip"))
+                sha = QString(64, QLatin1Char('0'));
+            const char *name = QLatin1String(file) == QLatin1String("headers.zip") ? "onnxruntime" : QLatin1String(file) == QLatin1String("gpu.zip") ? "onnxruntime-gpu" : "cudnn";
+            pins += QStringLiteral("any %1 1.0 %2 file://%3\n").arg(QLatin1String(name), sha, path);
+        }
+        writeFile(checkout + QStringLiteral("/helper/onnxruntime.pins"), pins.toUtf8());
+    }
+
     QList<ProviderInstance> savedProviders() const {
         const Result<QList<ProviderInstance>> loaded = loadProviderInstances(m_providers);
         return loaded ? loaded.value() : QList<ProviderInstance>();
@@ -153,6 +183,7 @@ private slots:
         writeFile(m_source + QStringLiteral("/bin/build-helper"),
                   "#!/bin/sh\nmkdir -p build-helper-$1 && printf '#!/bin/sh\\necho built\\n' > build-helper-$1/fugue-helper-$1 && chmod +x build-helper-$1/fugue-helper-$1\n",
                   QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        writeOnnxPins(m_source);
         // fugue_dl sleeps a second between its looks at a running curl, so every download would cost at least a second: look often.
         qputenv("FUGUE_DL_POLL", "0.05");
     }
@@ -168,7 +199,7 @@ private slots:
         QCOMPARE(plan.provider.name, QStringLiteral("gx10"));
         QCOMPARE(plan.provider.address, QStringLiteral("http://100.64.0.7:8765"));
         // `fugue pair` marks what it set up, with the ssh host to reach it again (engine/helper_update.h).
-        QCOMPARE(plan.provider.settings.value("managed").toObject(), (QJsonObject{{"by", "fugue pair"}, {"host", "gx10"}}));
+        QCOMPARE(plan.provider.settings.value("managed").toObject(), (QJsonObject{{"by", "fugue pair"}, {"host", "gx10"}, {"source", "release"}}));
         QList<PairStep::Kind> kinds;
         for (const PairStep &step : plan.steps)
             kinds << step.kind;
@@ -484,16 +515,23 @@ private slots:
         PairPlan plan = planPairing(options, freshHost());
         QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
         const QString all = commands(plan).join(QLatin1Char('\n'));
-        QVERIFY(all.contains(QStringLiteral("nice -n 15 bin/build-helper cuda")));
-        QVERIFY(all.contains(QStringLiteral(".cache/fugue-pair/build")));
+        // Built against the pinned ONNX Runtime headers, with the release's CUDA bundle from the list the sources carry (#1062).
+        QVERIFY(all.contains(QStringLiteral("nice -n 15 bin/build-helper cuda -DFUGUE_HELPER_ONNXRUNTIME=ON -DFUGUE_ONNXRUNTIME_INCLUDE='/home/bob/.cache/fugue-pair/build/onnxruntime/include'")));
+        QVERIFY(all.contains(QStringLiteral("/helper/onnxruntime.pins")));
+        QVERIFY(all.contains(QStringLiteral("cp -a '/home/bob/.cache/fugue-pair/build'/onnxruntime/lib '/home/bob/.local/lib/fugue/.stage'/lib")));
         QCOMPARE(plan.steps.at(1).localStdinArgv.mid(0, 3), (QStringList{QStringLiteral("git"), QStringLiteral("archive"), QStringLiteral("--format=tar")}));
+        // The mark says it is the person's own build, which an automatic update never replaces (helperUpdateOffer).
+        QCOMPARE(plan.provider.settings.value("managed").toObject().value("source").toString(), QStringLiteral("build"));
         RemoteState host = freshHost();
         host.nvcc = false;
         QVERIFY(!planPairing(options, host).ok());
-        for (int tool = 0; tool < 2; ++tool) {
+        const QList<QPair<bool RemoteState::*, QString>> tools{{&RemoteState::bash, QStringLiteral("`bash`")}, {&RemoteState::cmake, QStringLiteral("`cmake`")},
+                                                               {&RemoteState::curl, QStringLiteral("`curl`")}, {&RemoteState::unzip, QStringLiteral("`unzip`")},
+                                                               {&RemoteState::xz, QStringLiteral("`xz`")}};
+        for (const auto &[tool, name] : tools) {
             host = freshHost();
-            (tool ? host.cmake : host.bash) = false;
-            QVERIFY(hasCode(planPairing(options, host).problems, QStringLiteral("usage"), tool ? QStringLiteral("cmake") : QStringLiteral("bash")));
+            host.*tool = false;
+            QVERIFY2(hasCode(planPairing(options, host).problems, QStringLiteral("usage"), name), qPrintable(name));
         }
         // Uncommitted changes are not sent unless --dirty says so.
         PairOptions dirty = options;
@@ -902,9 +940,16 @@ private slots:
         QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
         const PairOutcome outcome = runPairing(plan, shell, m_providers);
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
-        // The build folder stays, so the next upgrade builds incrementally.
+        // The build folder stays, so the next upgrade builds incrementally, and so do the downloads of the bundle.
         QVERIFY(QFileInfo::exists(m_home + QStringLiteral("/.cache/fugue-pair/build/build-helper-cuda/fugue-helper-cuda")));
+        QCOMPARE(QDir(m_home + QStringLiteral("/.cache/fugue-pair/build/onnxruntime-downloads")).entryList(QDir::Files, QDir::Name),
+                 (QStringList{QStringLiteral("gpu.zip"), QStringLiteral("headers.zip"), QStringLiteral("nvidia.tar.xz")}));
+        QVERIFY(QFileInfo::exists(m_home + QStringLiteral("/.cache/fugue-pair/build/onnxruntime/include/onnxruntime_cxx_api.h")));
         QVERIFY(!QFileInfo::exists(m_home + QStringLiteral("/.local/lib/fugue/.stage")));
+        // The release tarball's lib/ beside the program: ONNX Runtime's GPU build (no TensorRT), cuRAND, NVRTC and cuDNN without its adv part.
+        QCOMPARE(QDir(m_home + QStringLiteral("/.local/lib/fugue/lib")).entryList(QDir::Files, QDir::Name),
+                 (QStringList{QStringLiteral("libcudnn.so.9"), QStringLiteral("libcurand.so.10"), QStringLiteral("libnvrtc.so.13"), QStringLiteral("libonnxruntime.so.1"),
+                              QStringLiteral("libonnxruntime_providers_cuda.so"), QStringLiteral("libonnxruntime_providers_shared.so")}));
         QProcess built;
         built.start(m_home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda"));
         built.waitForFinished();
@@ -1193,6 +1238,7 @@ private slots:
         const QString repo = m_dir.path() + QStringLiteral("/repo");
         writeFile(repo + QStringLiteral("/helper/CMakeLists.txt"), "project(x)\n");
         writeFile(repo + QStringLiteral("/helper/MARK"), "committed\n");
+        writeOnnxPins(repo);
         writeFile(repo + QStringLiteral("/bin/build-helper"),
                   "#!/bin/sh\nmkdir -p build-helper-$1 && printf '#!/bin/sh\\necho %s\\n' \"$(cat helper/MARK)\" > build-helper-$1/fugue-helper-$1 && chmod +x build-helper-$1/fugue-helper-$1\n",
                   QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
@@ -1214,6 +1260,25 @@ private slots:
         const PairOutcome outcome = pair(shell, opts);
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QCOMPARE(run(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")), QStringLiteral("committed"));
+    }
+
+    void buildRefusesABundleFileWhoseSha256IsNotThePin() {
+        const QString checkout = m_dir.path() + QStringLiteral("/checkout-bad-pin");
+        QVERIFY(QDir().mkpath(checkout + QStringLiteral("/bin")));
+        QVERIFY(QFile::copy(m_source + QStringLiteral("/bin/build-helper"), checkout + QStringLiteral("/bin/build-helper")));
+        writeFile(checkout + QStringLiteral("/helper/CMakeLists.txt"), "project(x)\n");
+        writeOnnxPins(checkout, true);
+        const QString home = newHost(QStringLiteral("bad-pin"));
+        ScratchShell shell(home, m_bin);
+        PairOptions opts = optionsFor(home, QStringLiteral("bad-pin"));
+        opts.source = PairOptions::Source::Build;
+        opts.sourceRoot = checkout;
+        opts.allowDirty = true;
+        const PairOutcome outcome = pair(shell, opts);
+        QVERIFY(!outcome.ok);
+        QVERIFY(hasCode(outcome.errors, QStringLiteral("setup_failed"), QStringLiteral("sha256")));
+        QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")));
+        QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.cache/fugue-pair/build/build-helper-cuda"))); // stopped before the build
     }
 
     void aProviderOfAnotherTypeWithTheNameIsNotOverwritten() {

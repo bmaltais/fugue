@@ -132,6 +132,15 @@ private slots:
         Description vulkan = same;
         vulkan.engineBackend = QStringLiteral("vulkan");
         QVERIFY(!helperUpdateOffer(paired(QStringLiteral("gx10"), true), &vulkan, kPins).offered);
+        // Another build is updated on its own, unless the helper was built on the host (#1062): then it waits for the click and says why.
+        // A mark from before its `source` counts as a release.
+        QVERIFY(helperUpdateOffer(paired(QStringLiteral("gx10"), true), &otherFork, kPins).automatic);
+        ProviderInstance own = paired(QStringLiteral("gx10"), true);
+        own.settings.insert(QStringLiteral("managed"), QJsonObject{{"by", "fugue pair"}, {"host", "gx10"}, {"source", "build"}});
+        QVERIFY(managedHost(own)->built && !managedHost(paired(QStringLiteral("gx10"), true))->built);
+        const HelperUpdateOffer ownBuild = helperUpdateOffer(own, &otherFork, kPins);
+        QVERIFY(ownBuild.offered && !ownBuild.automatic);
+        QVERIFY2(ownBuild.reason.contains(QStringLiteral("built on the host")) && ownBuild.reason.contains(QStringLiteral("`fugue pair gx10 --build`")), qPrintable(ownBuild.reason));
         // Unmanaged: never, whatever it runs. Unknown (no answer yet) or turned off: nothing either.
         const HelperUpdateOffer hand = helperUpdateOffer(paired(QStringLiteral("box"), false), &otherFork, kPins);
         QVERIFY(!hand.offered && hand.reason.contains(QStringLiteral("not set up by `fugue pair`")));
