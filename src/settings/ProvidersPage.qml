@@ -5,7 +5,6 @@ import QtQuick.Layouts
 import Fugue
 import "../kit"
 import "../canvas"
-import "../kit/KitKeys.js" as KitKeys
 
 // The Providers page of the settings panel (spec 8.2, 8.8), on the Drift kit: a search box, then one line per service in a list
 // (name, what it offers, its status, its switch) in a card per machine (heading: This computer, gx10, RunPod, Cloud services), one of them

@@ -210,6 +210,7 @@ void Theme::setSystemScheme(Qt::ColorScheme scheme) {
         return;
     m_scheme = scheme;
     reload();
+    emit systemSchemeChanged();
 }
 
 void Theme::setPortalScheme(Qt::ColorScheme scheme) {
@@ -217,6 +218,7 @@ void Theme::setPortalScheme(Qt::ColorScheme scheme) {
         return;
     m_portalScheme = scheme;
     reload();
+    emit systemSchemeChanged();
 }
 
 void Theme::followPortal(const QDBusConnection &bus) {

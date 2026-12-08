@@ -1,40 +1,31 @@
 import QtQuick
 import QtQuick.Layouts
 import Fugue
-import "../kit"
 
-// The panel's seed, in the shape of the form's other rows: its label at the left (`labelWidth`, the widest label of the form, so the choosers line
-// up) and the mode, Random or Fixed, beside it. Random is the usual choice and sends no seed, so it is that one row. Fixed adds the App view's seed
-// field (apps/AppSeedInput.qml) under the mode: the number in a recessed well, − and + to step it by one (held at the ends of the range) and a dice for
-// another number. The mode and the number live in PhotoCraftPanel; this only shows them.
-
+// The panel's seed, in the shape of the form's other rows and in PhotoCraft's look: its label in the label column and the mode, Random or Fixed,
+// beside it. Random is the usual choice and sends no seed, so it is that one row. Fixed adds a row under the mode: the number in a field, − and +
+// to step it by one (held at the ends of the range) and a dice for another number. The mode and the number live in PhotoCraftPanel; this only
+// shows them.
 ColumnLayout {
     id: row
     required property PhotoCraftPanel panel
-    required property CanvasLook look
-    property real labelWidth: 0
+    required property PhotoCraftTheme craft
+    property real labelWidth: 88
     readonly property bool random: panel.seedMode === "random"
     readonly property var steps: panel.seedSteps
-    readonly property bool narrow: number.width > 0 && number.width < 47 * look.unit // not room for the number, − and + and the dice on one line
     readonly property var modes: ["random", "fixed"]
-    spacing: look.unit
+    readonly property var c: craft.colors
+    readonly property var s: craft.sizes
+    spacing: s.gapStack
     enabled: !panel.running && !panel.deciding
 
     RowLayout {
         Layout.fillWidth: true
-        spacing: 2 * row.look.unit
-        Text {
-            horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
-            Layout.preferredWidth: row.labelWidth
-            text: qsTr("Seed")
-            color: row.look.label
-            font.pixelSize: row.look.labelSize
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-        }
-        KitSegmented {
+        spacing: 0
+        PhotoCraftLabel { craft: row.craft; text: qsTr("Seed"); column: row.labelWidth }
+        PhotoCraftSegmented {
             objectName: "photoCraftSeedMode"
-            look: row.look
+            craft: row.craft
             Layout.fillWidth: true
             options: [qsTr("Random"), qsTr("Fixed")]
             currentIndex: Math.max(0, row.modes.indexOf(row.panel.seedMode))
@@ -44,75 +35,67 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
+        Layout.leftMargin: row.labelWidth
         visible: !row.random
-        spacing: 2 * row.look.unit
-        Item { Layout.preferredWidth: row.labelWidth }
-        GridLayout {
-            id: number
+        spacing: row.s.gapInline
+        Rectangle {
             Layout.fillWidth: true
-            columns: row.narrow ? 1 : 2
-            rowSpacing: row.look.unit
-            columnSpacing: row.look.unit
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 16 * row.look.unit
-                implicitHeight: 7 * row.look.unit
-                radius: row.look.params.cornerWell * row.look.unit
-                color: "transparent"
-                KitWell { look: row.look; focused: input.activeFocus }
-                TextInput {
-                    id: input
-                    objectName: "photoCraftSeed"
-                    anchors { fill: parent; leftMargin: 2 * row.look.unit; rightMargin: 2 * row.look.unit }
-                    verticalAlignment: TextInput.AlignVCenter
-                    clip: true
-                    text: row.panel.seedText
-                    color: row.look.text
-                    selectionColor: row.look.accent
-                    selectedTextColor: row.look.accentForeground
-                    font.pixelSize: row.look.textSize
-                    font.features: { "tnum": 1 }
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,16}$/ }
-                    selectByMouse: true
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.EditableText
-                    Accessible.name: qsTr("Seed")
-                    onTextEdited: row.panel.setSeedText(text)
-                }
+            implicitHeight: row.s.control
+            radius: row.s.radiusControl
+            color: row.enabled ? row.c.surfaceSunken : row.c.stateDisabledFill
+            border.width: input.activeFocus ? row.s.strokeFocus : 1
+            border.color: input.activeFocus ? row.c.lineFocus : row.enabled ? row.c.lineControlEdge : row.c.lineDivider
+            TextInput {
+                id: input
+                objectName: "photoCraftSeed"
+                anchors { fill: parent; leftMargin: row.s.padControl; rightMargin: row.s.padControl }
+                verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                text: row.panel.seedText
+                color: row.enabled ? row.c.textNormal : row.c.textDisabled
+                selectionColor: row.c.stateTextSelection
+                selectedTextColor: row.c.textNormal
+                font.family: row.craft.font
+                font.pixelSize: Math.round(row.s.monoSize)
+                font.features: { "tnum": 1 }
+                inputMethodHints: Qt.ImhDigitsOnly
+                validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,16}$/ }
+                selectByMouse: true
+                activeFocusOnTab: true
+                Accessible.role: Accessible.EditableText
+                Accessible.name: qsTr("Seed")
+                onTextEdited: row.panel.setSeedText(text)
             }
-            RowLayout {
-                spacing: row.look.unit
-                KitChip {
-                    objectName: "photoCraftSeedLess"
-                    look: row.look
-                    visible: row.steps.shown
-                    text: "−"
-                    tip: qsTr("Lower the seed by 1")
-                    Accessible.name: tip
-                    enabled: row.steps.down
-                    onTapped: row.panel.stepSeed(-1)
-                }
-                KitChip {
-                    objectName: "photoCraftSeedMore"
-                    look: row.look
-                    visible: row.steps.shown
-                    text: "+"
-                    tip: qsTr("Raise the seed by 1")
-                    Accessible.name: tip
-                    enabled: row.steps.up
-                    onTapped: row.panel.stepSeed(1)
-                }
-                KitChip {
-                    objectName: "photoCraftSeedRoll"
-                    look: row.look
-                    pill: !row.narrow
-                    round: row.narrow
-                    glyph: "dices"
-                    tip: qsTr("A new random number")
-                    onTapped: row.panel.rollSeed()
-                }
-            }
+        }
+        PhotoCraftButton {
+            objectName: "photoCraftSeedLess"
+            craft: row.craft
+            Layout.preferredWidth: row.s.button // square, so the number keeps the room
+            visible: row.steps.shown
+            kind: "ghost"
+            text: "−"
+            tip: qsTr("Lower the seed by 1")
+            enabled: row.steps.down
+            onTapped: row.panel.stepSeed(-1)
+        }
+        PhotoCraftButton {
+            objectName: "photoCraftSeedMore"
+            craft: row.craft
+            Layout.preferredWidth: row.s.button // square, so the number keeps the room
+            visible: row.steps.shown
+            kind: "ghost"
+            text: "+"
+            tip: qsTr("Raise the seed by 1")
+            enabled: row.steps.up
+            onTapped: row.panel.stepSeed(1)
+        }
+        PhotoCraftButton {
+            objectName: "photoCraftSeedRoll"
+            craft: row.craft
+            kind: "icon"
+            glyph: "dices"
+            tip: qsTr("A new random number")
+            onTapped: row.panel.rollSeed()
         }
     }
 }

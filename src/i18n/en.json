@@ -3612,7 +3612,6 @@
   "Duplicate the selected layers into copies above them": "Duplicate the selected layers into copies above them",
   "Layer &mask": "Layer &mask",
   "Model library…": "Model library…",
-  "Open Fugue's Model library": "Open Fugue's Model library",
   "%1 is no longer in Fugue's model folders. Choose another Model.": "%1 is no longer in Fugue's model folders. Choose another Model.",
   "Select no nodes": "Select no nodes",
   "Select none": "Select none",
@@ -3910,5 +3909,10 @@
     "other": "%n phones and tablets are not listed"
   },
   "A file here has its name, and could be this one.": "A file here has its name, and could be this one.",
-  "Not on %1": "Not on %1"
+  "Not on %1": "Not on %1",
+  "%1 · no selection": "%1 · no selection",
+  "Copy these words": "Copy these words",
+  "Where this action runs": "Where this action runs",
+  "looking for PhotoCraft": "looking for PhotoCraft",
+  "not connected": "not connected"
 }

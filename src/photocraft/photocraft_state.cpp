@@ -12,23 +12,23 @@ namespace {
 enum class Go { No, Keep, Unavailable, NotRunning, Starting, ByStatus, Running, ByResult, Settling, BySettled };
 
 constexpr int kPhases = 11;
-constexpr int kEvents = 15;
+constexpr int kEvents = 16;
 
 // Rows are Phase in enum order, columns Ev in enum order. Read across: what a phase does with each event.
 //
-//                  Status  StatusFailed NoCompanion Launch   Launched LaunchFailed FillStart FillStep FillProgress FillBadLine FillEnd     CancelAsked ActionChanged Settle      Settled
+//                  Status  StatusFailed NoCompanion Launch   Launched LaunchFailed FillStart FillStep FillProgress FillBadLine FillEnd     CancelAsked ActionChanged Settle      Settled        Dismiss
 constexpr std::array<std::array<Go, kEvents>, kPhases> kTable{{
-    /* Checking    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
-    /* Unavailable */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
-    /* NotRunning  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::Starting, Go::No,  Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
-    /* Starting    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::Keep, Go::NotRunning, Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
-    /* NoDocument  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No},
-    /* NoSelection */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No},
-    /* Ready       */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::Running, Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No},
-    /* Running     */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::Keep, Go::Keep,     Go::Keep,    Go::ByResult, Go::Keep, Go::No,       Go::No,       Go::No},
-    /* Choosing    */ {Go::Keep,     Go::Keep,        Go::Keep,        Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::Settling, Go::No},
-    /* Settling    */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::BySettled},
-    /* Finished    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No},
+    /* Checking    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No,  Go::Keep},
+    /* Unavailable */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No,  Go::Keep},
+    /* NotRunning  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::Starting, Go::No,  Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No,  Go::Keep},
+    /* Starting    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::Keep, Go::NotRunning, Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No,  Go::Keep},
+    /* NoDocument  */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No,  Go::Keep},
+    /* NoSelection */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No,  Go::Keep},
+    /* Ready       */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::Running, Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::ByStatus, Go::No,       Go::No,  Go::Keep},
+    /* Running     */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::Keep, Go::Keep,     Go::Keep,    Go::ByResult, Go::Keep, Go::No,       Go::No,       Go::No,  Go::No},
+    /* Choosing    */ {Go::Keep,     Go::Keep,        Go::Keep,        Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::Settling, Go::No,  Go::No},
+    /* Settling    */ {Go::No,       Go::No,          Go::No,          Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::BySettled,  Go::No},
+    /* Finished    */ {Go::ByStatus, Go::Unavailable, Go::Unavailable, Go::No,      Go::No,   Go::No,         Go::No,      Go::No,   Go::No,       Go::No,      Go::No,       Go::No,  Go::Keep,     Go::No,       Go::No,  Go::Keep},
 }};
 
 Go cell(Phase phase, Ev kind) { return kTable[size_t(phase)][size_t(kind)]; }
@@ -224,6 +224,9 @@ State transition(const State &state, const Event &event) {
         break;
     case Ev::CancelAsked:
         next.run.cancelling = true;
+        break;
+    case Ev::ResultDismissed:
+        next.last = FillResult();
         break;
     case Ev::ActionChanged:
         next.need = event.need;

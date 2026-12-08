@@ -204,6 +204,7 @@ enum class Ev {
     ActionChanged, // another action was chosen, or the list was read: `need` (what it asks of a selection)
     Settle,       // a pick, Keep, Keep all or Discard was pressed: `ask`
     Settled,      // the companion answered it: `answer`
+    ResultDismissed, // the last result was dismissed (its × in the window): it goes, as when the next fill starts
 };
 
 struct Event {

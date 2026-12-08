@@ -105,6 +105,10 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString variationsProblem READ variationsProblem NOTIFY changed)
     // The first line of the window: "PhotoCraft 0.23.1 · nook.jpg · selection 200 × 330", or the reason there is none.
     Q_PROPERTY(QString statusLine READ statusLine NOTIFY changed)
+    // The window's header caption: "nook.jpg · 200 × 330", "nook.jpg · no selection", "no picture open", or "not connected" while
+    // PhotoCraft cannot be used; and PhotoCraft's version ("0.23.1"), empty when it has not said.
+    Q_PROPERTY(QString documentLine READ documentLine NOTIFY changed)
+    Q_PROPERTY(QString version READ version NOTIFY changed)
     // The status line is a problem to fix (no companion, a status that cannot be read, PhotoCraft not running), not a fact.
     Q_PROPERTY(bool statusIsProblem READ statusIsProblem NOTIFY changed)
     // What to install or do about it, a line under the status line for an Unavailable phase; empty otherwise.
@@ -179,6 +183,8 @@ public:
     photocraft::Phase phase() const { return m_state.phase; }
     const photocraft::State &state() const { return m_state; }
     QString statusLine() const;
+    QString documentLine() const;
+    QString version() const { return m_state.status.version; }
     bool statusIsProblem() const;
     QString statusHint() const;
     bool canStart() const { return m_state.phase == photocraft::Phase::NotRunning || m_state.phase == photocraft::Phase::Starting; }
@@ -208,7 +214,7 @@ public:
     QString variationsTitle() const;
     QString settleWords() const;
     QString variationsProblem() const { return deciding() ? m_state.last.variations.problem : QString(); }
-    QString prompt() const { return m_prompt; }
+    QString prompt() const { return m_prompts.value(action()); }
     void setPrompt(const QString &text);
     QString seedMode() const { return m_seedFixed ? QStringLiteral("fixed") : QStringLiteral("random"); }
     QString seedText() const;
@@ -258,6 +264,8 @@ public:
     Q_INVOKABLE void getReady();
     // Show file: the folder a failed fill kept its result in.
     Q_INVOKABLE void showSavedFile();
+    // The last result's × (a failure the window shows until the next run): it goes now. Nothing while a run goes or variations wait.
+    Q_INVOKABLE void dismissResult();
     // The seed (not while a fill goes). Random: a new number each time. Fixed: the shown number is used; the − and + step it by one.
     Q_INVOKABLE void setSeedMode(const QString &mode);
     Q_INVOKABLE void setSeedText(const QString &digits);
@@ -320,7 +328,7 @@ private:
 
     photocraft::State m_state;
     photocraft::Lookup m_lookup; // the last companion looked for
-    QString m_prompt;
+    QHash<QString, QString> m_prompts; // each action's own words: Create's never show in Fill
     bool m_seedFixed = false;
     qint64 m_seed = 0;
     bool m_active = false;

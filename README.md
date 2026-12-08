@@ -150,3 +150,6 @@ bin/build-helper cuda     # the generation helper (or vulkan, cpu), into build-h
 MIT ([LICENSE](LICENSE)).
 
 The icon and wordmarks use letterforms outlined from Fraunces (SIL OFL 1.1); see `share/brand/CREDITS.md`.
+
+The PhotoCraft panel draws in Inter (SIL OFL 1.1; `share/fonts/LICENSE.inter`, `share/fonts/README.Inter.md`) with PhotoCraft's own
+colours and sizes, generated from storytold/craft-libs (MIT; the notice is in `share/photocraft/craft-theme.json`).

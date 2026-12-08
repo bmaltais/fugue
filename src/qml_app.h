@@ -54,6 +54,7 @@
 #include "canvas/canvas_export_model.h" // a QML type (CanvasExportModel, the two export dialogs'): the module registers it from here
 #include "menu/menu_layout_qml.h" // a QML singleton (MenuLayout): the module registers it from here
 #include "photocraft/photocraft_panel.h" // a QML type (PhotoCraftPanel, the PhotoCraft panel's model, #847): the module registers it from here
+#include "photocraft/photocraft_theme.h" // a QML type (PhotoCraftTheme, the PhotoCraft panel's look): the module registers it from here
 #include "settings/project_model.h"
 #include "settings/settings_model.h"
 #include "settings/settings_window_size.h" // a QML type (SettingsWindowSize, what the Settings window remembers, #748): the module registers it from here

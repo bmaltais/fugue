@@ -1,6 +1,7 @@
 // The PhotoCraft panel's model (#847, src/photocraft): the state table, what the companion prints read into it, the companion found, and the
 // panel's processes against a fake companion (tests/photocraft/fake_companion.sh), with no window. The window is test_photocraft_window.
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
@@ -18,6 +19,7 @@
 #include "photocraft/photocraft_companion.h"
 #include "photocraft/photocraft_json.h"
 #include "photocraft/photocraft_panel.h"
+#include "photocraft/photocraft_theme.h"
 #include "photocraft/photocraft_state.h"
 
 using namespace fugue;
@@ -120,6 +122,47 @@ class TestPhotoCraftPanel : public QObject {
     }
 
 private slots:
+    // The panel shows the theme PhotoCraft shows (docs/photocraft-panel.md "Look"): PhotoCraft's own config first, then the suite's choice, then
+    // PhotoCraft's defaults; "system" follows the desktop, and a theme the panel has no colours for is its mode's default.
+    void thePanelFollowsPhotoCraftsOwnTheme() {
+        using Choice = PhotoCraftTheme::Choice;
+        const auto is = [](const Choice &choice, const char *theme, bool light) { return choice.theme == QLatin1String(theme) && choice.light == light; };
+        QVERIFY(is(PhotoCraftTheme::choose({}, {}, false), "craft.artcraft", false)); // nothing said: PhotoCraft's default
+        const QByteArray own = "[integrations]\nappearanceMode = \"light\"\n[interface]\nappearanceMode = \"dark\"\ndarkTheme = \"craft.pro\"\nlightTheme = \"craft.studio\"\n";
+        QVERIFY(is(PhotoCraftTheme::choose(own, {}, false), "craft.pro", false)); // only [interface] counts
+        QByteArray light = own;
+        light.replace("appearanceMode = \"dark\"", "appearanceMode = \"light\"");
+        QVERIFY(is(PhotoCraftTheme::choose(light, {}, false), "craft.studio", true));
+        QByteArray system = own;
+        system.replace("appearanceMode = \"dark\"", "appearanceMode = \"system\"");
+        QVERIFY(is(PhotoCraftTheme::choose(system, {}, true), "craft.pro", false));
+        QVERIFY(is(PhotoCraftTheme::choose(system, {}, false), "craft.studio", true));
+        const QByteArray suite = R"({"suite": {"mode": "light", "theme": {"light": "craft.studio"}}})";
+        QVERIFY(is(PhotoCraftTheme::choose({}, suite, false), "craft.studio", true)); // the suite's, when PhotoCraft says nothing
+        QVERIFY(is(PhotoCraftTheme::choose("[interface]\nappearanceMode = \"light\"\n", suite, false), "craft.studio", true));
+        QVERIFY(is(PhotoCraftTheme::choose("[interface]\nappearanceMode = \"light\"\nlightTheme = \"my.own\"\n", {}, false), "craft.pro", true)); // a user's theme
+    }
+
+    // The panel follows PhotoCraft's choice while it is open, even when PhotoCraft makes its config folder for the first time meanwhile.
+    void thePanelFollowsAThemeChosenWhileItIsOpen() {
+        QTemporaryDir home;
+        const QByteArray saved = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
+        PhotoCraftTheme theme;
+        QCOMPARE(theme.themeId(), QStringLiteral("craft.artcraft"));
+        QVERIFY(QDir(home.path()).mkpath(QStringLiteral("photocraft")));
+        QFile config(home.filePath(QStringLiteral("photocraft/config.toml")));
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        config.write("[interface]\nappearanceMode = \"light\"\nlightTheme = \"craft.studio\"\n");
+        config.close();
+        QTRY_COMPARE(theme.themeId(), QStringLiteral("craft.studio"));
+        QVERIFY(theme.light());
+        if (saved.isNull())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", saved);
+    }
+
     void init() {
         m_scene = new Scene;
         qputenv("FAKE_PC_DIR", m_scene->dir.path().toUtf8());

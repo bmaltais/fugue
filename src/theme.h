@@ -56,6 +56,9 @@ class Theme : public QObject {
     Q_PROPERTY(QColor error READ error NOTIFY changed)
     Q_PROPERTY(QVariantMap portColors READ portColors NOTIFY changed)
     Q_PROPERTY(CanvasLook *look READ look CONSTANT)
+    // The system's own colour scheme is dark (Qt's answer, else the portal's), whatever the Omarchy theme: the PhotoCraft panel follows
+    // it when PhotoCraft's appearance is "system" (photocraft/photocraft_theme.h).
+    Q_PROPERTY(bool systemDark READ systemDark NOTIFY systemSchemeChanged)
 
 public:
     // Tests pass a temp directory, a fake hyprctl, and their own event socket.
@@ -81,6 +84,7 @@ public:
     // (docs/canvas-look.md 6.2).
     Q_INVOKABLE QColor portColor(const QString &type) const;
     CanvasLook *look() const { return m_look; }
+    bool systemDark() const { return (m_scheme != Qt::ColorScheme::Unknown ? m_scheme : m_portalScheme) == Qt::ColorScheme::Dark; }
     // settings.json's look_corners slider and look_corners_omarchy (look::corners). Only the look
     // changes (and says so); Theme's own properties stay.
     void setCorners(double slider, bool followOmarchy);
@@ -116,6 +120,7 @@ public:
 
 signals:
     void changed();
+    void systemSchemeChanged();
 
 private:
     QColor color(const QString &key) const;
