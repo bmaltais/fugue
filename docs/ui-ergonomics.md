@@ -3283,3 +3283,10 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Test: `test_photocraft_window` `everyControlFitsTheWindow` walks every shown item in each state (each action, Options closed, open, and open after a wider moment; a run, the review, a question, the problems, a message) at text size 12 and 16 and names any item past the edge, a text cut inside its own width, or a segment's word cut.
 - Pictures: `~/.cache/fugue-verify/2026-12-08-panel-fit/` (each action with Options open, contact sheet), not kept in the repository.
 - Not checked by a person: the panel under Hyprland on a real display (the moment the window was wider is inferred, not seen).
+
+### 2026-12-08 The ONNX CUDA add-on's question and wait are gone (#1057; owner decision)
+
+- Control: removed `src/run/AddonQuestion.qml` (`addonAsk` and its buttons), `CanvasRuns.addonQuestion` and `answerAddon`, and the "Waiting for the add-on" footer and "waiting for the add-on" toolbar readout. Supersedes the add-on parts of the 2026-12-06 and 2026-12-07 entries (#997); the pill's place beside or under the run toolbar stays.
+- Old: a run whose ONNX node's host lacked the add-on waited for its background install, or asked "Install the ONNX CUDA add-on?".
+- New: the CUDA helper carries ONNX Runtime's CUDA libraries, so no run waits for an install or asks about one.
+- Not checked by a person: nothing new is on screen.
