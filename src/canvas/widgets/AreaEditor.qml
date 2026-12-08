@@ -66,14 +66,15 @@ Rectangle {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
-        onHeightChanged: edit.updateGutter()
+        onHeightChanged: Qt.callLater(edit.updateGutter)
         ScrollBar.vertical: FugueScrollBar { look: area.host.look }
 
         TextEdit {
             id: edit
             objectName: "widgetArea"
             // The room the scroll bar takes: set when the text overflows, not bound (the bar shows by the text's height, which the width
-            // decides; and the field's own height follows the line count: a binding loop).
+            // decides; and the field's own height follows the line count: a binding loop). Set later, not at once: a new width reflows the
+            // text inside the write of `width`, and a gutter changed there re-enters the binding (a binding loop on a resize).
             property real gutter: 0
             width: flick.width - gutter
             wrapMode: TextEdit.Wrap
@@ -95,7 +96,7 @@ Rectangle {
             function updateGutter() {
                 gutter = contentHeight > flick.height ? (flick.ScrollBar.vertical as FugueScrollBar).breadth : 0
             }
-            onContentHeightChanged: updateGutter()
+            onContentHeightChanged: Qt.callLater(updateGutter)
             onCursorRectangleChanged: {
                 if (cursorRectangle.y < flick.contentY)
                     flick.contentY = cursorRectangle.y
