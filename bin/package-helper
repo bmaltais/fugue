@@ -60,6 +60,7 @@ case $(uname -m) in
     ort_gpu_url="https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/$onnxruntime_version/microsoft.ml.onnxruntime.gpu.linux.$onnxruntime_version.nupkg"
     ort_gpu_sha256=3d01949bc846d41961b37988d1e63d782a6effcb93b650a6e0577fef982d38b5
     ort_gpu_member_dir=runtimes/linux-x64/native
+    ort_gpu_source="Microsoft's NuGet package Microsoft.ML.OnnxRuntime.Gpu.Linux"
     nvidia_arch=x86_64
     nvidia_pins=(
       "libcurand 10.4.0.35 ee0dbf473998050bda876cb945634bec87d44b90b05a5550e9c2499ab7c1a5c3"
@@ -71,6 +72,7 @@ case $(uname -m) in
     ort_gpu_url="https://files.pythonhosted.org/packages/23/ae/49cf240c83e71385e482b37bfdf592d3c5da5d4736d8d27b4b551f3ca9d9/onnxruntime_gpu-$onnxruntime_version-cp312-cp312-manylinux_2_34_aarch64.whl"
     ort_gpu_sha256=44c135429a1a24a5b7fa417dc0164164c34aadc1c6c03273a5b918a1339530f2
     ort_gpu_member_dir=onnxruntime/capi
+    ort_gpu_source="Microsoft's PyPI wheel onnxruntime-gpu"
     nvidia_arch=sbsa
     nvidia_pins=(
       "libcurand 10.4.0.35 12a0afe1ee73e806924fc6c9bdd33a47a970d31967a634ec9ab2f0662a502ed2"
@@ -251,6 +253,52 @@ bundle_onnx_cuda() { # lib-folder licences-folder
   for f in libcurand.so.10 libnvrtc.so.13 libcudnn.so.9; do [[ -e $lib/$f ]] || die "ONNX Runtime's CUDA libraries lack $f"; done
 }
 
+# licenses/README of a CUDA tarball: each file of lib/, where it comes from and the licence that lets it travel. Written from lib/ itself, so
+# it names what this arch bundles (aarch64 takes the CUDA runtime and cuBLAS from the host, and NVIDIA's aarch64 NVRTC has no .alt build);
+# a file it cannot place, or a licence file it names that is missing, fails the build.
+write_cuda_readme() { # tarball-folder
+  local dir=$1 f group
+  local -A files=()
+  for f in "$dir"/lib/*; do
+    f=${f##*/}
+    case $f in
+      libgomp.so*) group=gomp ;;
+      libcudart.so* | libcublas.so* | libcublasLt.so*) group=cuda ;;
+      libonnxruntime*.so*) group=ort ;;
+      libcurand.so* | libnvrtc*.so*) group=toolkit ;;
+      libcudnn*.so*) group=cudnn ;;
+      *) die "licenses/README: no licence known for lib/$f" ;;
+    esac
+    files[$group]+="${files[$group]:+, }$f"
+  done
+  for group in ort toolkit cudnn; do [[ -n ${files[$group]:-} ]] || die "licenses/README: lib/ lacks the $group libraries"; done
+  local named=(onnxruntime-LICENSE.txt onnxruntime-ThirdPartyNotices.txt libcurand-LICENSE.txt cuda_nvrtc-LICENSE.txt cudnn-LICENSE.txt
+    OpenSSL-LICENSE-Apache-2.0.txt OpenSSL-copyright.txt)
+  [[ -n ${files[gomp]:-} ]] && named+=(libgomp-copyright.txt)
+  [[ -n ${files[cuda]:-} ]] && named+=(NVIDIA-CUDA-EULA.txt)
+  for f in "${named[@]}"; do [[ -f $dir/licenses/$f ]] || die "licenses/README names $f, which is not in licenses/"; done
+  {
+    if [[ -n ${files[gomp]:-} ]]; then
+      echo "lib/ holds GCC's OpenMP runtime (${files[gomp]}; libgomp-copyright.txt)."
+    fi
+    if [[ -n ${files[cuda]:-} ]]; then
+      echo "lib/ holds the CUDA runtime and cuBLAS of the CUDA Toolkit (${files[cuda]}), unmodified, as Attachment A of the NVIDIA CUDA" \
+        "Toolkit EULA (NVIDIA-CUDA-EULA.txt, 2.2 and 2.6) lets applications distribute them."
+    else
+      echo "The CUDA runtime (libcudart) and cuBLAS (libcublas, libcublasLt) are not in lib/: the helper uses the host's CUDA 13."
+    fi
+    echo "The GPU driver (libcuda.so.1) is never included: it comes from the host."
+    echo "ONNX Runtime $onnxruntime_version's GPU build (${files[ort]}), from $ort_gpu_source (MIT: onnxruntime-LICENSE.txt," \
+      "onnxruntime-ThirdPartyNotices.txt), unmodified except that the RUNPATH of libonnxruntime_providers_cuda.so is set to \$ORIGIN."
+    echo "The CUDA libraries ONNX Runtime's CUDA provider loads, unmodified: cuRAND and NVRTC of the CUDA Toolkit (${files[toolkit]};" \
+      "Attachment A of the CUDA Toolkit EULA, libcurand-LICENSE.txt, cuda_nvrtc-LICENSE.txt) and cuDNN $cudnn_version for" \
+      "CUDA 13 (${files[cudnn]}; cudnn-LICENSE.txt, whose Attachment A lets applications distribute it)."
+    echo "The binary has OpenSSL linked in (Apache-2.0: OpenSSL-LICENSE-Apache-2.0.txt, OpenSSL-copyright.txt)."
+    echo "The binary holds the bert-base-uncased vocabulary (Apache-2.0, Google Research; the Apache-2.0 text is" \
+      "OpenSSL-LICENSE-Apache-2.0.txt), used by the Find by Text op's tokenizer."
+  } | fold -s -w 120 | sed 's/ *$//' >"$dir/licenses/README"
+}
+
 # Every library in lib/ finds what it needs in lib/ itself (RUNPATH $ORIGIN, or the loader's default dirs for glibc, libstdc++ and zlib): ldd
 # runs without the caller's LD_LIBRARY_PATH. Only the GPU driver may be missing or elsewhere, and on aarch64 the host's CUDA runtime and cuBLAS.
 check_lib_folder() { # lib-folder
@@ -391,20 +439,6 @@ if [[ $arch == x86_64 ]]; then
       bundle_libs "$bin" "$dir/lib" libgomp.so libcudart.so libcublas.so libcublasLt.so
       # The NVIDIA licence and its third-party list is the toolkit packages' copyright file.
       install -m644 /usr/share/doc/cuda-cudart-13-0/copyright "$dir/licenses/NVIDIA-CUDA-EULA.txt"
-      cat >"$dir/licenses/README" <<EOF
-lib/ holds libgomp (GCC's OpenMP runtime, libgomp-copyright.txt) and the CUDA runtime (libcudart) and cuBLAS (libcublas,
-libcublasLt) of the CUDA Toolkit, unmodified, as Attachment A of the NVIDIA CUDA Toolkit EULA (NVIDIA-CUDA-EULA.txt, 2.2
-and 2.6) lets applications distribute them. The GPU driver (libcuda.so.1) is never included: it comes from the host.
-The binary has OpenSSL linked in (Apache-2.0: OpenSSL-LICENSE-Apache-2.0.txt, OpenSSL-copyright.txt).
-lib/libonnxruntime.so.1 and libonnxruntime_providers_*.so are ONNX Runtime $onnxruntime_version's GPU build, from Microsoft's NuGet package
-Microsoft.ML.OnnxRuntime.Gpu.Linux (MIT: onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt), unmodified except that the
-RUNPATH of libonnxruntime_providers_cuda.so is set to \$ORIGIN.
-lib/ also holds the CUDA libraries ONNX Runtime's CUDA provider loads: libcurand and libnvrtc of the CUDA Toolkit (Attachment A of
-the EULA above; libcurand-LICENSE.txt, cuda_nvrtc-LICENSE.txt) and cuDNN $cudnn_version for CUDA 13 (cudnn-LICENSE.txt, whose
-Attachment A lets applications distribute it), unmodified.
-The binary holds the bert-base-uncased vocabulary (Apache-2.0, Google Research; the Apache-2.0 text is OpenSSL-LICENSE-Apache-2.0.txt),
-used by the Find by Text op's tokenizer.
-EOF
       ;;
     vulkan | cpu) bundle_libs "$bin" "$dir/lib" libgomp.so ;;
   esac
@@ -441,6 +475,7 @@ check_openssl "$dir/fugue-helper-$backend" "$FUGUE_HELPER_BUILD_DIR"
 mkdir -p "$dir/licenses"
 install -m644 /usr/share/doc/libssl-dev/copyright "$dir/licenses/OpenSSL-copyright.txt"
 install -m644 /usr/share/common-licenses/Apache-2.0 "$dir/licenses/OpenSSL-LICENSE-Apache-2.0.txt"
+if [[ $backend == cuda ]]; then write_cuda_readme "$dir"; fi
 
 # zstd -10: the CUDA libraries are mostly compressed machine code; a higher level costs minutes for a few percent.
 # Packed outside the output folder's lock (it takes minutes), then moved in with the SHA256SUMS line under it.
