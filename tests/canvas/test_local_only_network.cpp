@@ -23,9 +23,9 @@ Item {
     id: root
     property string address
     width: 400; height: 300
-    Text { id: rich; width: 300; textFormat: Text.RichText; text: "<img src=\"" + root.address + "\">" }
-    Text { y: 60; width: 300; textFormat: Text.StyledText; text: "<img src=\"" + root.address + "\">" }
-    ToolTip { y: 120; visible: true; text: "<img src=\"" + root.address + "\">" }
+    Text { id: rich; width: 300; textFormat: Text.RichText; text: '<img src="' + root.address + '">' }
+    Text { y: 60; width: 300; textFormat: Text.StyledText; text: '<img src="' + root.address + '">' }
+    ToolTip { y: 120; visible: true; text: '<img src="' + root.address + '">' }
     Image { y: 180; source: root.address }
 }
 )";

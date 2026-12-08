@@ -10,6 +10,8 @@ set -euo pipefail
 #    (a test's slots) when the braces moc then sees do not balance, each file with such a string and a Q_OBJECT is run through moc,
 #    which must give every Q_OBJECT its meta object (about 1 s; skipped where moc is not installed, and the link says it there).
 #    Escape the string, build it in pieces (QStringLiteral("https:") + "//..."), define it outside the class, or move the text to a file.
+#    A third: a raw string with `\"` in it (an escaped quote in JSON) makes moc read the rest of the class wrongly and drop slots
+#    without a word (2026-12-08: about twenty tests of test_photocraft_panel had not run); it builds, the tests just never run.
 # 2. templates submodule (#641): a branch must not move the `templates` gitlink to a commit that does not
 #    contain the one on the base (origin/main): a stale submodule checkout committed with `git commit -a`
 #    rolled it back once (#622). A deliberate rollback says so with "templates rollback" in a commit message.
@@ -54,11 +56,22 @@ if ((${#files[@]})); then
     echo "  Move the // to the string's last line or build it in pieces; see docs/testing.md." >&2
     failed=1
   fi
+  escaped=$(perl -0777 -ne '
+    while (/R"([^(\s]{0,16})\((.*?)\)\1"/gs) {
+      my $start = $-[0];
+      print "$ARGV:", 1 + (substr($_, 0, $start) =~ tr/\n//), "\n" if $2 =~ /\\"/;
+    }' "${files[@]}" || true)
+  if [[ -n $escaped ]]; then
+    echo "bin/check-quick: a raw string with \\\" in a file moc reads (moc then drops the slots after it, and their tests never run):" >&2
+    echo "  ${escaped//$'\n'/$'\n'  }" >&2
+    echo "  Use an ordinary literal for it; see docs/testing.md." >&2
+    failed=1
+  fi
   moc=$(command -v /usr/lib/qt6/moc /usr/lib/qt6/libexec/moc | head -n 1 || true)
   if [[ -n $moc ]]; then
     lost=()
     while IFS= read -r file; do
-      grep -qE 'R"[^(]{0,16}\(' "$file" && grep -qE '//.*"' "$file" || continue
+      if ! grep -qE 'R"[^(]{0,16}\(' "$file" || ! grep -qE '//.*"' "$file"; then continue; fi
       want=$(grep -cE '^[[:space:]]*Q_OBJECT\b' "$file" || true)
       ((want)) || continue
       got=$("$moc" "$file" 2>/dev/null | grep -cE 'QMetaObject [A-Za-z0-9_:]+::staticMetaObject = ' || true)
@@ -182,7 +195,7 @@ if ((${#qml[@]})); then
   if [[ -n $hits ]]; then
     echo "bin/check-quick: an html tag or entity in a QML string on a line not marked lint:markup (a PlainText item and the shared tooltip draw it as typed):" >&2
     echo "  ${hits//$'\n'/$'\n'  }" >&2
-    echo "  Use \"\\n\" for a line break and no escaping. Markup on purpose (a StyledText or RichText item): add lint:markup <how the string is made safe> to that line." >&2
+    printf '%s\n' '  Use "\n" for a line break and no escaping. Markup on purpose (a StyledText or RichText item): add lint:markup <how the string is made safe> to that line.' >&2
     failed=1
   fi
 fi
