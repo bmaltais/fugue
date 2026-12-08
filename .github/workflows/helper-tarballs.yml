@@ -301,7 +301,10 @@ jobs:
           tag=helper-main
           notes="The helper built from main at $GITHUB_SHA, replaced on each push to main that changes the helper. Install it with \`fugue pair <host> --from-main\`: Fugue verifies the signed SHA256SUMS first."
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            # GitHub refuses this job's token a ref move that brings in a change to a workflow file (403, no "workflows" permission
+            # exists for it). The tag is only a label: Fugue reads the commit from helper-main.json, so the files are replaced anyway.
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true >/dev/null ||
+              echo "::warning::the helper-main tag was not moved to $GITHUB_SHA (a workflow file changed since it); helper-main.json names the commit"
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --prerelease --notes "$notes"
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "Fugue helper (main)" --notes "$notes"
