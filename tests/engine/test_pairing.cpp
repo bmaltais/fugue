@@ -175,6 +175,19 @@ private slots:
         script(QStringLiteral("journalctl"), QStringLiteral("echo journal"));
         script(QStringLiteral("nvcc"), QStringLiteral("echo nvcc"));
         script(QStringLiteral("cmake"), QStringLiteral("echo cmake"));
+        // --build unpacks the bundle's zips with `unzip -q -j -o FILE PATTERN... -d DIR`; the CI containers have none, so Python's zipfile
+        // stands in (unzip's * matches across '/', as fnmatch's does).
+        script(QStringLiteral("unzip"), QStringLiteral("exec python3 -c '\n"
+                                                         "import fnmatch, os, sys, zipfile\n"
+                                                         "a = [x for x in sys.argv[1:] if x not in (\"-q\", \"-j\", \"-o\")]\n"
+                                                         "d = a[a.index(\"-d\") + 1]\n"
+                                                         "a = a[:a.index(\"-d\")]\n"
+                                                         "os.makedirs(d, exist_ok=True)\n"
+                                                         "z = zipfile.ZipFile(a[0])\n"
+                                                         "for n in z.namelist():\n"
+                                                         "    if any(fnmatch.fnmatchcase(n, p) for p in a[1:]):\n"
+                                                         "        open(os.path.join(d, os.path.basename(n)), \"wb\").write(z.read(n))\n"
+                                                         "' \"$@\""));
         // restart fails once when the test asks (the flag is used up), so the rollback's own restart works
         script(QStringLiteral("systemctl"), QStringLiteral("echo \"$*\" >> \"$HOME/systemctl.log\"\n"
                                                               "if [ \"$2\" = restart ] && [ -e \"$HOME/fail-restart\" ]; then rm \"$HOME/fail-restart\"; exit 1; fi\n"

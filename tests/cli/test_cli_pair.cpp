@@ -78,6 +78,7 @@ private slots:
         script("loginctl", "echo Linger=no");
         script("nvcc", "echo nvcc");
         script("cmake", "echo cmake");
+        script("unzip", "exit 1"); // --build checks the host has unzip (the CI containers have none); never run here
     }
 
     void badArgumentsAreUsageErrors() {
