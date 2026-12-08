@@ -177,6 +177,17 @@ constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
 constexpr int kUnpackedPerDownloaded = 2;
 constexpr qint64 kFreeSpaceMarginBytes = 256LL * 1024 * 1024;
 
+// The one free-space check of a script that writes beside the helper: `fugue_room <label> <dir> <KB needed> <what>` fails with exit 7
+// and the line stepFailed reads (the two change together) when <dir> has less free space; a full disk's 0 is refused too, and only a df
+// that prints no number skips the check.
+QString freeSpaceFunction() {
+    return QStringLiteral("fugue_room() {\n"
+                          "  local free\n"
+                          "  free=$(df -Pk \"$2\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
+                          "  if [ \"$free\" -lt \"$3\" ] 2>/dev/null; then echo \"$1: not enough free space in $2: it needs about $(($3 / 1024 + 1)) MB there ($4), and $((free / 1024)) MB are free\" >&2; return 7; fi\n"
+                          "}\n");
+}
+
 // The shell function every download uses: it runs curl in the background and prints `fugue-progress: <total> <done> <label>` once a second
 // (stat of the growing part files and sleep: no new dependency). The total comes from the Content-Range of a one-byte range request (the probe,
 // which also proves the server answers 206 to a range); the fallback is the last Content-Length of a HEAD that follows the redirects (the
@@ -184,12 +195,13 @@ constexpr qint64 kFreeSpaceMarginBytes = 256LL * 1024 * 1024;
 // part starts from the original URL, and `curl -L` follows the redirect itself, so a part that retries late gets a fresh signature (a signed URL
 // lasts a limited time); each has curl's own --retry. Then the parts are appended in order to <file>. An unknown total, a server that does not
 // answer 206, or a small file uses one stream (the same code with one part). A host with too little free space in <file>'s folder for the download
-// and what it unpacks to (kUnpackedPerDownloaded) fails first, saying how much is needed there (exit 7; stepFailed reads that line, so the
-// two change together); a full disk's 0 is refused too, and only a df that prints no number skips the check. A failing
+// and what it unpacks to (kUnpackedPerDownloaded) fails first (fugue_room, exit 7), saying how much is needed there. A failing
 // part stops the others and fails the step with curl's status (curl's message is on stderr). `maxSeconds` caps the whole download, retries
 // included (curl's --max-time bounds one attempt, and --retry retries a timeout): past it every curl is stopped and the step fails (exit 28),
-// so an install never outlives the age its lock is trusted for (#1029). The script's traps (progressTraps) kill every
-// background curl when the connection or the script ends, so a cancel leaves no curl behind.
+// so an install never outlives the age its lock is trusted for (#1029). A broken connection (curl 16, 18, 35, 52, 55, 56 or 92: an HTTP/2
+// stream or TLS reset, a short read, as a CDN does now and then) is tried again from the start, three tries in all, inside that cap; any
+// other failure is final. The script's traps (progressTraps) kill every background curl when the connection or the script ends, so a
+// cancel leaves no curl behind. Every variable of these functions is `local` (dash, bash and busybox sh have it) but `c`, which the traps read.
 // $FUGUE_DL_MIN_PARALLEL overrides the size threshold and $FUGUE_DL_POLL the seconds between progress lines (tests). Plain POSIX sh. Usage: fugue_dl <label> <file> <url>
 QString downloadFunction(const QString &base, int maxSeconds) {
     const QString get = curlCommand(base, maxSeconds);
@@ -198,8 +210,8 @@ QString downloadFunction(const QString &base, int maxSeconds) {
     // One byte from the start: prints the headers (-D -), and `fugue-code=<status>` last. A server that ignores the range answers 200 with the
     // whole body, which --max-filesize 1 refuses at once (curl exit 63, not retried).
     const QString probe = shortCurl + QStringLiteral(" -r 0-0 --max-filesize 1 -D - -o /dev/null -w '\\nfugue-code=%{http_code}\\n'");
-    return QStringLiteral("fugue_dl_done() {\n"
-                          "  fd=0; fk=0\n"
+    return freeSpaceFunction() + QStringLiteral("fugue_dl_done() {\n"
+                          "  local fd=0 fk=0 fs\n"
                           "  while [ \"$fk\" -lt \"$2\" ]; do\n"
                           "    fs=$(stat -c %s \"$1.part$fk\" 2>/dev/null || { wc -c < \"$1.part$fk\"; } 2>/dev/null || echo 0)\n"
                           "    fd=$((fd + ${fs:-0})); fk=$((fk + 1))\n"
@@ -212,16 +224,14 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  c=\n"
                           "  rm -f \"$1\".part*\n"
                           "}\n"
-                          "fugue_dl() {\n"
-                          "  dl_end=$(($(date +%s) + %6)) # the cap counts from here: the probe and the HEAD are inside it\n"
+                          "fugue_dl_try() {\n"
+                          "  local pr code total dir np run i size a b got left p fst\n"
                           "  pr=$(%3 \"$3\" 2>/dev/null | tr -d '\\r') || pr=\n"
                           "  code=$(echo \"$pr\" | sed -n 's/^fugue-code=//p' | tail -n 1)\n"
                           "  total=$(echo \"$pr\" | awk 'tolower($1)==\"content-range:\" {v=$3} END {sub(/.*\\//, \"\", v); if (v ~ /^[0-9]+$/) printf \"%.0f\", v}')\n"
                           "  [ -n \"$total\" ] || total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {if (v != \"\") printf \"%.0f\", v}')\n"
                           "  dir=$(cd \"$(dirname \"$2\")\" && pwd)\n"
-                          "  free=$(df -Pk \"$dir\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
-                          "  need=$(((${total:-0} * %7 + %8) / 1024))\n"
-                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null && [ \"$free\" -lt \"$need\" ] 2>/dev/null; then echo \"$1: not enough free space in $dir: it needs about $((need / 1024 + 1)) MB there (the download and what it unpacks to), and $((free / 1024)) MB are free\" >&2; return 7; fi\n"
+                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null; then fugue_room \"$1\" \"$dir\" $(((total * %7 + %8) / 1024)) 'the download and what it unpacks to' || return 7; fi\n"
                           "  np=1\n"
                           "  if [ \"${total:-0}\" -ge \"${FUGUE_DL_MIN_PARALLEL:-%5}\" ] 2>/dev/null && [ \"$code\" = 206 ]; then np=%4; fi\n"
                           "  rm -f \"$2\" \"$2\".part*\n"
@@ -245,12 +255,12 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"$1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
                           "    done\n"
                           "    run=$left; c=$run\n"
-                          "    if [ -n \"$run\" ] && [ \"$(date +%s)\" -ge \"$dl_end\" ]; then fugue_dl_abort \"$2\"; echo \"$1 took longer than %6 s\" >&2; return 28; fi\n"
+                          "    if [ -n \"$run\" ] && [ \"$(date +%s)\" -ge \"$4\" ]; then fugue_dl_abort \"$2\"; echo \"$1 took longer than %6 s\" >&2; return 28; fi\n"
                           "    echo \"fugue-progress: ${total:-0} $(fugue_dl_done \"$2\" \"$np\") $1\"\n"
                           "    [ -z \"$run\" ] || sleep \"${FUGUE_DL_POLL:-1}\"\n"
                           "  done\n"
                           "  if [ \"$np\" -le 1 ]; then\n"
-                          "    mv \"$2.part0\" \"$2\"\n"
+                          "    mv \"$2.part0\" \"$2\" || return 23\n"
                           "  else\n"
                           "    i=0; a=0\n"
                           "    : > \"$2\"\n"
@@ -264,6 +274,17 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "    done\n"
                           "  fi\n"
                           "  echo \"fugue-progress: ${total:-0} $(stat -c %s \"$2\" 2>/dev/null || echo 0) $1\"\n"
+                          "}\n"
+                          "fugue_dl() {\n"
+                          "  local end try=1 st\n"
+                          "  end=$(($(date +%s) + %6)) # the cap counts from here: the probe, the HEAD and every try are inside it\n"
+                          "  while :; do\n"
+                          "    st=0; fugue_dl_try \"$1\" \"$2\" \"$3\" \"$end\" || st=$?\n"
+                          "    case $st in 16|18|35|52|55|56|92) ;; *) return $st ;; esac\n"
+                          "    if [ \"$try\" -ge 3 ] || [ \"$(date +%s)\" -ge \"$end\" ]; then return $st; fi\n"
+                          "    echo \"$1: the connection broke (curl status $st), trying again\" >&2\n"
+                          "    sleep \"$try\"; try=$((try + 1))\n"
+                          "  done\n"
                           "}\n")
         .arg(head, get, probe, QString::number(kDownloadParts), QString::number(kDownloadMinParallelBytes), QString::number(maxSeconds),
              QString::number(1 + kUnpackedPerDownloaded), QString::number(kFreeSpaceMarginBytes));
@@ -299,6 +320,68 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     script += QStringLiteral("[ -f %1/fugue-helper-%2 ] || { echo \"%3 holds no fugue-helper-%2\" >&2; exit 5; }\n").arg(shellQuote(paths.stage), backend, asset);
     script += QStringLiteral("staged=1");
     return script;
+}
+
+// For --build: the ONNX Runtime the release's CUDA tarball carries, from the same list bin/package-helper bundles (helper/onnxruntime.pins,
+// uploaded with the sources; this host's `uname -m` lines and the `any` ones): the headers the helper builds against into onnxruntime/include,
+// the GPU build and cuRAND, NVRTC and cuDNN 9 into onnxruntime/lib, which the stage step puts beside the program as lib/. A download is
+// kept in onnxruntime-downloads while its sha256 matches (a file the list no longer names goes), and each fetch has fugue_dl's free-space
+// check. Unlike the tarball, nothing is patched (no patchelf on the host): the CUDA provider has no RUNPATH, and finds cuRAND because the
+// helper loads cuRAND, NVRTC and cuDNN from lib/ by full path before it (helper/src/ops/onnx_support.h cudaLibrariesWhy). The CUDA runtime
+// and cuBLAS are the host's CUDA 13, which the helper links, as on aarch64 packaging.
+QString onnxRuntimeFetchScript(const PairOptions &options, const Paths &paths) {
+    QString script = QStringLiteral("set -e\n"
+                                    "ob=%1; o=\"$ob/onnxruntime\"; d=\"$ob/onnxruntime-downloads\"; oa=$(uname -m)\n"
+                                    "mkdir -p \"$d\"\n")
+                         .arg(shellQuote(paths.build));
+    script += progressTraps(QStringLiteral("rm -f \"$d\"/*.part*"));
+    script += downloadFunction(options.releaseBase, options.downloadMaxSeconds);
+    script += QStringLiteral(
+        "rm -rf \"$o\" && mkdir -p \"$o/include\" \"$o/lib\" \"$o/x\"\n"
+        "keep=\n"
+        "while read -r pa name version sha url <&3; do\n"
+        "  case \"$pa\" in ''|'#'*) continue ;; esac\n"
+        "  [ \"$pa\" = any ] || [ \"$pa\" = \"$oa\" ] || continue\n"
+        "  f=\"$d/${url##*/}\"; keep=\"$keep $f\"\n"
+        "  if ! { [ -f \"$f\" ] && echo \"$sha  $f\" | sha256sum -c - >/dev/null 2>&1; }; then\n"
+        "    fugue_dl \"Download $name $version\" \"$f\" \"$url\"\n"
+        "    osum=$(sha256sum \"$f\" | cut -d' ' -f1)\n"
+        "    if [ \"$osum\" != \"$sha\" ]; then rm -f \"$f\"; echo \"sha256 of ${url##*/} is $osum, expected $sha (helper/onnxruntime.pins)\" >&2; exit 4; fi\n"
+        "  fi\n"
+        "  case \"$name\" in\n"
+        "    onnxruntime) unzip -q -j -o \"$f\" 'build/native/include/*' -d \"$o/include\" ;;\n"
+        "    onnxruntime-gpu)\n"
+        // The NuGet package names its core library libonnxruntime.so, the wheel libonnxruntime.so.<version>.
+        "      unzip -q -j -o \"$f\" '*/libonnxruntime.so*' '*/libonnxruntime_providers_cuda.so' '*/libonnxruntime_providers_shared.so' -d \"$o/x\"\n"
+        "      if [ -f \"$o/x/libonnxruntime.so.$version\" ]; then mv \"$o/x/libonnxruntime.so.$version\" \"$o/lib/libonnxruntime.so.1\"; else mv \"$o/x/libonnxruntime.so\" \"$o/lib/libonnxruntime.so.1\"; fi\n"
+        "      mv \"$o/x\"/libonnxruntime_providers_*.so \"$o/lib/\" ;;\n"
+        // Only the versioned shared libraries (soname links included): no headers, static libraries or development links.
+        "    *) tar --no-same-owner -xJf \"$f\" -C \"$o/x\" --strip-components=1 --wildcards '*/lib/lib*.so.*'\n"
+        "       cp -a \"$o/x/lib\"/lib*.so.* \"$o/lib/\"\n"
+        "       rm -rf \"$o/x/lib\" ;;\n"
+        "  esac\n"
+        "done 3< \"$ob/helper/onnxruntime.pins\"\n"
+        // As package-helper's bundle_onnx_cuda: cuDNN's RNN and attention part, which no op of the helper loads, is left out.
+        "rm -rf \"$o/x\" \"$o/lib\"/libcudnn_adv.so*\n"
+        "for f in \"$d\"/*; do case \" $keep \" in *\" $f \"*) ;; *) rm -f \"$f\" ;; esac; done\n"
+        "for f in include/onnxruntime_cxx_api.h lib/libonnxruntime.so.1 lib/libonnxruntime_providers_cuda.so lib/libonnxruntime_providers_shared.so lib/libcurand.so.10 lib/libnvrtc.so.13 lib/libcudnn.so.9; do\n"
+        "  [ -e \"$o/$f\" ] || { echo \"helper/onnxruntime.pins gives no $f for $oa\" >&2; exit 5; }\n"
+        "done");
+    return script;
+}
+
+// For --build: copies the built program and ONNX Runtime's lib/ into the stage folder, once fugue_room finds room for them there (with
+// fugue_dl's margin), then removes the unpacked onnxruntime folder (about 1.4 GB): the next run unpacks it again from the kept downloads.
+QString buildStageScript(const Paths &paths) {
+    return QStringLiteral("set -e\n") + freeSpaceFunction() +
+           QStringLiteral("s=%1; b=%2\n"
+                          "rm -rf \"$s\" && mkdir -p \"$s\"\n"
+                          "fugue_room 'Stage the built helper' \"$s\" $(($(du -sk \"$b/build-helper-cuda/fugue-helper-cuda\" \"$b/onnxruntime/lib\" | awk '{k += $1} END {print k}') + %3)) "
+                          "'the built helper and its libraries'\n"
+                          "cp \"$b/build-helper-cuda/fugue-helper-cuda\" \"$s/\"\n"
+                          "cp -a \"$b/onnxruntime/lib\" \"$s/lib\"\n"
+                          "rm -rf \"$b/onnxruntime\"")
+               .arg(shellQuote(paths.stage), shellQuote(paths.build), QString::number(kFreeSpaceMarginBytes / 1024));
 }
 
 // The folders the ONNX CUDA add-on of older releases left beside the helper (the add-on and what an interrupted install left), as one word
@@ -643,7 +726,7 @@ QString detectionScript(const QString &libDir) {
         "if systemctl --user show-environment >/dev/null 2>&1; then echo systemd=1; fi\n"
         "l=$(loginctl show-user \"$(id -un)\" -p Linger 2>/dev/null)\n"
         "if [ \"$l\" = Linger=yes ]; then echo linger=1; fi\n"
-        "for t in curl zstd tar bash cmake; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
+        "for t in curl zstd tar bash cmake unzip xz; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
         // A Vulkan loader, found as install.sh finds it: what the Vulkan helper needs on a host whose driver is too old for CUDA 13.0.
         "vk=; for f in /usr/lib*/libvulkan.so.1 /usr/lib/*-linux-gnu/libvulkan.so.1; do if [ -e \"$f\" ]; then vk=1; fi; done\n"
         "if [ -z \"$vk\" ] && \"$(command -v ldconfig || echo /sbin/ldconfig)\" -p 2>/dev/null | grep -q 'libvulkan\\.so\\.1'; then vk=1; fi\n"
@@ -740,6 +823,8 @@ RemoteState parseDetection(const QString &text) {
         else if (key == QLatin1String("tar")) state.tar = value == QLatin1String("1");
         else if (key == QLatin1String("bash")) state.bash = value == QLatin1String("1");
         else if (key == QLatin1String("cmake")) state.cmake = value == QLatin1String("1");
+        else if (key == QLatin1String("unzip")) state.unzip = value == QLatin1String("1");
+        else if (key == QLatin1String("xz")) state.xz = value == QLatin1String("1");
         else if (key == QLatin1String("key")) state.keyExists = value == QLatin1String("1");
         else if (key == QLatin1String("running")) state.running << value;
         else if (key == QLatin1String("service")) state.serviceActive = value == QLatin1String("1");
@@ -1055,11 +1140,12 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no NVIDIA GPU (nvidia-smi answers nothing); --build makes the CUDA helper."));
         else if (!state.nvcc)
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no CUDA toolkit (nvcc), which building the helper needs."), QStringLiteral("Install it there."));
-        for (const QString &tool : {QStringLiteral("bash"), QStringLiteral("cmake"), QStringLiteral("tar")}) {
-            const bool have = tool == QLatin1String("bash") ? state.bash : tool == QLatin1String("cmake") ? state.cmake : state.tar;
+        // curl, unzip and xz fetch and unpack ONNX Runtime's CUDA bundle (onnxRuntimeFetchScript).
+        const QList<QPair<QString, bool>> tools{{QStringLiteral("bash"), state.bash}, {QStringLiteral("cmake"), state.cmake}, {QStringLiteral("tar"), state.tar},
+                                                {QStringLiteral("curl"), state.curl}, {QStringLiteral("unzip"), state.unzip}, {QStringLiteral("xz"), state.xz}};
+        for (const auto &[tool, have] : tools)
             if (!have)
                 plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host has no `%1`, which building the helper needs.").arg(tool));
-        }
         if (options.sourceRoot.isEmpty())
             plan.problems << problem(QStringLiteral("usage"), QStringLiteral("--build needs the helper's sources, and this Fugue is not running from a checkout."));
         else if (!options.allowDirty && (!options.sourceIsGit || options.sourceDirty))
@@ -1165,7 +1251,10 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
     }
     // `fugue pair` installed it, so Fugue may keep it up to date (engine/helper_update.h); a hand-made entry has no such mark and is
     // never touched. The ssh host is how to reach it again (a paired entry's address is the helper's, not ssh's).
-    plan.provider.settings.insert(QStringLiteral("managed"), QJsonObject{{"by", "fugue pair"}, {"host", options.host}});
+    // `source` says where the program came from: an automatic update never replaces a build of the person's own (helperUpdateOffer).
+    plan.provider.settings.insert(QStringLiteral("managed"), QJsonObject{{"by", "fugue pair"},
+                                                                         {"host", options.host},
+                                                                         {"source", options.source == PairOptions::Source::Build ? "build" : "release"}});
     if (options.source == PairOptions::Source::Release) {
         PairStep stageStep = remote(QStringLiteral("Download %1 from the %2 and check it against its signed SHA256SUMS (sha256 %3)").arg(asset, releaseLabel(options), sha256.left(12) + QStringLiteral("...")),
                                     releaseStageScript(options, asset, sha256, paths, backend));
@@ -1183,13 +1272,21 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         }
         upload.localStdinDir = options.sourceRoot;
         plan.steps << upload;
+        PairStep fetch = remote(QStringLiteral("Download ONNX Runtime's CUDA build and the NVIDIA libraries it loads, as the release tarball carries them "
+                                               "(helper/onnxruntime.pins, each checked against its sha256; kept in %1 for the next upgrade)")
+                                    .arg(show(paths.build + QStringLiteral("/onnxruntime-downloads"))),
+                                onnxRuntimeFetchScript(options, paths));
+        fetch.showOutput = true;
+        plan.steps << fetch;
+        // Against the pinned headers, never the host's own: the bundled library must be at least their version (helper/CMakeLists.txt).
         PairStep build = remote(QStringLiteral("Build the CUDA helper (it can take an hour the first time)"),
-                                QStringLiteral("cd %1 && %2bin/build-helper cuda").arg(shellQuote(paths.build), options.jobsNice ? QStringLiteral("nice -n 15 ") : QString()));
+                                QStringLiteral("cd %1 && %2bin/build-helper cuda -DFUGUE_HELPER_ONNXRUNTIME=ON -DFUGUE_ONNXRUNTIME_INCLUDE=%3")
+                                    .arg(shellQuote(paths.build), options.jobsNice ? QStringLiteral("nice -n 15 ") : QString(),
+                                         shellQuote(paths.build + QStringLiteral("/onnxruntime/include"))));
         build.showOutput = true;
         plan.steps << build;
-        plan.steps << remote(QStringLiteral("Stage the built helper"),
-                             QStringLiteral("set -e\nrm -rf %1 && mkdir -p %1\ncp %2/build-helper-cuda/fugue-helper-cuda %1/")
-                                 .arg(shellQuote(paths.stage), shellQuote(paths.build)));
+        plan.steps << remote(QStringLiteral("Stage the built helper and ONNX Runtime's CUDA libraries (lib/)"),
+                             buildStageScript(paths));
     }
     if (options.ssh) {
         // From here on a failure puts the old program and libraries back (or, on a first install, removes what was put there).
@@ -1358,9 +1455,9 @@ RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes,
 namespace {
 
 Error stepFailed(const PairStep &step, const RemoteResult &result) {
-    // fugue_dl's refusal for want of room (exit 7; curl's own 7 lacks the line): what to do, not the step's title, its exit code or the rerun hint.
+    // fugue_room's refusal for want of room (exit 7; curl's own 7 lacks the line): what to do, not the step's title, its exit code or the rerun hint.
     static const QRegularExpression noRoom(
-        QStringLiteral("not enough free space in (.+): it needs about (\\d+) MB there \\(the download and what it unpacks to\\), and (\\d+) MB are free"));
+        QStringLiteral("not enough free space in (.+): it needs about (\\d+) MB there \\([^)]*\\), and (\\d+) MB are free"));
     if (result.exitCode == 7)
         if (const QRegularExpressionMatch room = noRoom.match(result.err); room.hasMatch())
             return problem(QStringLiteral("setup_failed"),

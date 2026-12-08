@@ -22,7 +22,7 @@ on:
   schedule:
     - cron: '7 7 * * 1'
   pull_request:
-    paths: [bin/package-helper, helper/fugue-helper.service, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
+    paths: [bin/package-helper, helper/onnxruntime.pins, helper/fugue-helper.service, 'packaging/fugue-helper-cuda/**', .github/workflows/helper-tarballs.yml]
   workflow_dispatch:
 
 # A new push to a pull request cancels that pull request's older run, and a new push to main cancels the older warm run
@@ -73,10 +73,11 @@ jobs:
 
       - name: Key for the tool downloads
         id: tools-key
-        # The versions and checksums pinned in bin/package-helper, so an edit elsewhere in the script keeps the cache.
+        # The versions and checksums pinned in bin/package-helper and helper/onnxruntime.pins, so an edit elsewhere in the script
+        # or a comment in the list keeps the cache.
         # A block scalar: in a plain one, YAML reads " #" as the start of a comment and cuts the command at sed's pattern.
         run: |
-          echo "pins=$(grep -E '^(cmake|vulkan_sdk|onnxruntime)_(version|sha256)=' bin/package-helper | sed 's/ #.*//' | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "pins=$({ grep -E '^(cmake|vulkan_sdk)_(version|sha256)=' bin/package-helper | sed 's/ #.*//'; grep -v '^#' helper/onnxruntime.pins; } | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the tool downloads
         id: tools
@@ -136,9 +137,12 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
         run: |
-          # The ONNX Runtime beside the binary must open there: describe then offers image.reconstruct with that version.
-          FUGUE_SMOKE_ONNXRUNTIME="$(sed -n 's/^onnxruntime_version=\([0-9.]*\).*/\1/p' bin/package-helper)"
-          export FUGUE_SMOKE_ONNXRUNTIME
+          # The ONNX Runtime beside the binary must open there: describe then offers image.reconstruct with that version, read
+          # from helper/onnxruntime.pins by package-helper's own read_pins (as tests/onnxruntime_pins.sh does).
+          die() { echo "$*" >&2; exit 1; }
+          eval "$(sed -n '/^read_pins() {/,/^}/p' bin/package-helper)"
+          read_pins x86_64 helper/onnxruntime.pins
+          export FUGUE_SMOKE_ONNXRUNTIME="$onnxruntime_version"
           for image in ubuntu:22.04 fedora:latest; do
             echo "::group::$image"
             docker run --rm -e BACKEND -e FUGUE_SMOKE_ONNXRUNTIME -v "$PWD:/w" -w /w "$image" bash -c '

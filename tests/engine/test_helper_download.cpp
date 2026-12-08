@@ -88,6 +88,7 @@ class TestHelperDownload : public QObject {
         writeText(m_home + QStringLiteral("/dlmode"), mode);
         QFile::remove(m_home + QStringLiteral("/curl.log"));
         QFile::remove(m_home + QStringLiteral("/curlpids"));
+        QFile::remove(m_home + QStringLiteral("/reset.done"));
         writeExecutable(m_bin + QStringLiteral("/curl"),
                         ("#!/bin/sh\nmode=$(cat \"$HOME/dlmode\")\necho \"$*\" >> \"$HOME/curl.log\"\nfor last; do :; done\n"
                          "case \"$*\" in\n"
@@ -98,6 +99,7 @@ class TestHelperDownload : public QObject {
                          "hang:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
                          "failpart:*' -r '*part2*) sleep 0.1; echo 'curl: (22) fake boom' >&2; exit 22 ;;\n"
                          "noconnect:*) echo 'curl: (7) Failed to connect' >&2; exit 7 ;;\n"
+                         "reset:*.part*) if [ ! -e \"$HOME/reset.done\" ]; then : > \"$HOME/reset.done\"; echo 'curl: (92) HTTP/2 stream 1 was not closed cleanly' >&2; exit 92; fi ;;\n"
                          "failpart:*) echo $$ >> \"$HOME/curlpids\"; exec sleep 30 ;;\n"
                          "stagger:*' -r '*part2*|stagger:*' -r '*part3*) sleep 0.5 ;;\n"
                          "esac\nexec " + real + " \"$@\"\n").toUtf8());
@@ -354,6 +356,19 @@ private slots:
         QVERIFY(!outcome.ok);
         QVERIFY2(outcome.errors.first().message.contains(QStringLiteral("(exit 7)")), qPrintable(outcome.errors.first().message));
         QVERIFY(!outcome.errors.first().message.contains(QStringLiteral("free space")));
+    }
+
+    // A CDN's reset of the connection (curl 92, seen on NVIDIA's) is tried again inside the cap, and the install goes on.
+    void aBrokenConnectionIsTriedAgain() {
+        installFakeCurl(QStringLiteral("reset"));
+        ScratchShell shell(m_home, m_bin);
+        const QString command = downloadCommand(planFor(shell, options()));
+        QVERIFY(!command.isEmpty());
+        const RemoteResult result = shell.run(command, {}, {});
+        QFile::remove(m_bin + QStringLiteral("/curl"));
+        QVERIFY2(result.exitCode == 0, qPrintable(result.err));
+        QVERIFY2(result.err.contains(QStringLiteral("(curl status 92), trying again")), qPrintable(result.err));
+        QVERIFY(noTempLeft());
     }
 
     void theDownloadScriptIsPlainPosixShell() {

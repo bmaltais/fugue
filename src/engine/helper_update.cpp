@@ -17,6 +17,7 @@ std::optional<ManagedHost> managedHost(const ProviderInstance &instance) {
     ManagedHost managed;
     managed.host = mark.value("host").toString();
     managed.ssh = instance.type == QLatin1String("ssh");
+    managed.built = mark.value("source").toString() == QLatin1String("build");
     if (managed.ssh)
         managed.jump = instance.settings.value(QStringLiteral("jump")).toString();
     // The host is checked as `fugue pair` checks it: a mark that names something ssh would take for an option is no mark.
@@ -52,7 +53,7 @@ HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Desc
         return offer;
     }
     offer.offered = true;
-    offer.automatic = !samePins;
+    offer.automatic = !samePins && !managed->built;
     if (samePins)
         offer.reason = QStringLiteral("%1's helper is older than this Fugue: the update runs its ONNX nodes on the GPU.").arg(instance.name);
     else if (described->engineFork.isEmpty())
@@ -61,6 +62,10 @@ HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Desc
         offer.reason = QStringLiteral("%1's helper is engine build %2; this Fugue expects %3.").arg(instance.name, described->engineFork.left(7), pins.fork.left(7));
     else
         offer.reason = QStringLiteral("%1's helper is built with ggml %2; this Fugue expects %3.").arg(instance.name, described->engineGgml.left(7), pins.ggml.left(7));
+    if (managed->built)
+        offer.reason += QStringLiteral(" It was built on the host, so Fugue never replaces it on its own: Update puts the prebuilt helper in its place, "
+                                       "and `fugue pair %1%2 --build` builds it again instead.")
+                            .arg(managed->ssh ? QStringLiteral("--ssh ") : QString(), managed->host);
     return offer;
 }
 

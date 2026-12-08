@@ -3,7 +3,8 @@
 // Keeping the hosts `fugue pair` set up on this Fugue's engine build (spec 8.7, "Keeping managed hosts up to date").
 //
 // A host is *managed* when `fugue pair` installed its helper: the provider entry (a paired `fugue-helper` or an `ssh` host) carries
-// `"managed": {"by": "fugue pair", "host": <ssh host>}`. Only a managed host is ever updated; a hand-made entry is never touched.
+// `"managed": {"by": "fugue pair", "host": <ssh host>, "source": "release" | "build"}`. Only a managed host is ever updated; a hand-made
+// entry is never touched, and a helper built on the host (`--build`) is offered an update but never given one on its own.
 // When the helper's build (the #772 handshake: describe's `build`) differs from the engine pins this Fugue was built with, Settings
 // offers "Update <host>" and the CLI's hints name `fugue pair`. The update takes a prebuilt helper, verified like any release
 // (engine/release_signing.h): this Fugue's own release when it is a release build, else the rolling `helper-main` build when its
@@ -27,6 +28,9 @@ struct ManagedHost {
     QString host;
     bool ssh = false;
     QString jump; // an ssh host's jump host (-J), from the entry
+    // The mark's `source` is "build": the helper was built on the host with `--build`. A mark without `source` (a `fugue pair` older than
+    // the field) counts as a release, as every mark did before.
+    bool built = false;
 };
 std::optional<ManagedHost> managedHost(const ProviderInstance &instance);
 
@@ -41,8 +45,9 @@ EnginePins thisFugueEnginePins();
 // Whether to offer an update, and why (or why not), as a sentence for a person.
 struct HelperUpdateOffer {
     bool offered = false;
-    // Whether update_hosts may run it without the click: only for another engine build. A CUDA helper that only lacks ONNX Runtime's
-    // (helperLacksOnnxCuda) may be the person's own `--build` from before the field, which nothing else tells apart: it waits for the click.
+    // Whether update_hosts may run it without the click: only for another engine build of a release install. A helper built on the host
+    // (ManagedHost::built) is the person's own and waits for the click. So does a CUDA helper that only lacks ONNX Runtime's
+    // (helperLacksOnnxCuda): it may be a `--build` from before the mark's `source`, which nothing else tells apart.
     bool automatic = false;
     QString reason;
 };
@@ -52,8 +57,9 @@ HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Desc
 
 // A CUDA helper older than the tarball that carries ONNX Runtime's CUDA provider (#1060): it does not say `onnxruntime_cuda`, so its
 // ONNX nodes run on the processor (its separate add-on may never have installed), whatever its engine pins. A newer helper that says
-// false (built on the host with `--build`) is the person's own build: an update would replace it with a prebuilt one, so it is left. An
-// older `--build` helper says nothing either, so this offer is never automatic (HelperUpdateOffer::automatic).
+// false (built on the host with `--build` before it fetched the bundle, #1062) is the person's own build: an update would replace it
+// with a prebuilt one, so it is left. An older `--build` helper says nothing either, so this offer is never automatic
+// (HelperUpdateOffer::automatic).
 bool helperLacksOnnxCuda(const Description &described);
 
 // The hint for a helper of another build (the scheduler's linked_jobs_off, `fugue pair`'s check): the command that updates it when it

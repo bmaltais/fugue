@@ -87,6 +87,8 @@ struct RemoteState {
     bool tar = false;
     bool bash = false;
     bool cmake = false;
+    bool unzip = false; // unzip and xz: what --build needs to unpack ONNX Runtime's CUDA bundle (helper/onnxruntime.pins)
+    bool xz = false;
     bool keyExists = false;
     QStringList running;          // backends whose installed helper binary is executed by a process now (any unit, any user process)
     bool serviceActive = false;   // `systemctl --user is-active fugue-helper.service`: a helper of the host's own runs now

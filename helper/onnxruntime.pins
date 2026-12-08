@@ -1,0 +1,23 @@
+# ONNX Runtime and the NVIDIA libraries its CUDA provider loads: the one list that bin/package-helper bundles into the release tarballs
+# and that `fugue pair --build` fetches on the host (src/engine/pairing.cpp), so a helper built either way carries the same files.
+# A change here is a change to the release.
+#
+# One file a line: <arch> <name> <version> <sha256> <url>. <arch> is `uname -m` (x86_64, aarch64) or `any`.
+#   onnxruntime      Microsoft's NuGet package Microsoft.ML.OnnxRuntime (a zip): the C/C++ headers every helper builds against and the CPU
+#                    library the Vulkan and CPU tarballs carry. The headers set the oldest library the helper takes (its C API version); the
+#                    library is the newest release (1.26 failed to load GroundingDINO fp16 and ran LaMa at half the speed of 1.32).
+#                    (github.com/microsoft/onnxruntime's release tarballs answer 404 since 2026-11.)
+#   onnxruntime-gpu  ONNX Runtime's GPU build (a zip): x86_64 from NuGet Microsoft.ML.OnnxRuntime.Gpu.Linux (catalog packageHash), aarch64
+#                    from the PyPI wheel onnxruntime-gpu manylinux_2_34_aarch64 (the JSON API's sha256).
+#   the rest         NVIDIA's redistributable archives (tar.xz) of the libraries the CUDA provider loads that the helper does not link:
+#                    cuRAND, NVRTC (CUDA 13.0.2) and cuDNN 9 (redistrib_*.json; linux-x86_64 and linux-sbsa).
+# Each sha256 cross-checked against what its publisher lists (2026-12-06).
+any     onnxruntime     1.32.0     a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg
+x86_64  onnxruntime-gpu 1.32.0     3d01949bc846d41961b37988d1e63d782a6effcb93b650a6e0577fef982d38b5 https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.32.0/microsoft.ml.onnxruntime.gpu.linux.1.32.0.nupkg
+x86_64  libcurand       10.4.0.35  ee0dbf473998050bda876cb945634bec87d44b90b05a5550e9c2499ab7c1a5c3 https://developer.download.nvidia.com/compute/cuda/redist/libcurand/linux-x86_64/libcurand-linux-x86_64-10.4.0.35-archive.tar.xz
+x86_64  cuda_nvrtc      13.0.88    00038aac08e1dba6f1933237dbfb217ac6452ae24fab970edcac808f103ca64b https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-x86_64/cuda_nvrtc-linux-x86_64-13.0.88-archive.tar.xz
+x86_64  cudnn           9.29.0.40  2d3bd3b2a0eea4ac499f6c42004d14c38bb485bb771f7df1c445baf0352cb9c6 https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/linux-x86_64/cudnn-linux-x86_64-9.29.0.40_cuda13-archive.tar.xz
+aarch64 onnxruntime-gpu 1.32.0     44c135429a1a24a5b7fa417dc0164164c34aadc1c6c03273a5b918a1339530f2 https://files.pythonhosted.org/packages/23/ae/49cf240c83e71385e482b37bfdf592d3c5da5d4736d8d27b4b551f3ca9d9/onnxruntime_gpu-1.32.0-cp312-cp312-manylinux_2_34_aarch64.whl
+aarch64 libcurand       10.4.0.35  12a0afe1ee73e806924fc6c9bdd33a47a970d31967a634ec9ab2f0662a502ed2 https://developer.download.nvidia.com/compute/cuda/redist/libcurand/linux-sbsa/libcurand-linux-sbsa-10.4.0.35-archive.tar.xz
+aarch64 cuda_nvrtc      13.0.88    decf9977ab114ff195c8cdfce6fbc94aea4a62efdae628092cbb9fd1c31cda1a https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-sbsa/cuda_nvrtc-linux-sbsa-13.0.88-archive.tar.xz
+aarch64 cudnn           9.29.0.40  1898267b3cd5e8349d2c6b078348c5eba8c99c1b954c14ac2abe2304bf038518 https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/linux-sbsa/cudnn-linux-sbsa-9.29.0.40_cuda13-archive.tar.xz
