@@ -560,7 +560,11 @@ QString PhotoCraftPanel::failureLine() const {
 QString PhotoCraftPanel::failureDetails() const {
     if (m_state.last.outcome != Outcome::Failed || deciding())
         return {};
-    return reasonWords(m_state.last.reason).value(QStringLiteral("details")).toString();
+    // The code Fugue or the companion gave goes with the words: the plain line is the same for several (model_missing on a host and
+    // capability_unavailable here both say "No model on this computer can run …"), and the code tells them apart.
+    const QString details = reasonWords(m_state.last.reason).value(QStringLiteral("details")).toString();
+    const QString code = m_state.last.code.isEmpty() ? QString() : tr("Code: %1").arg(m_state.last.code);
+    return details.isEmpty() || code.isEmpty() ? details + code : details + QLatin1Char('\n') + code;
 }
 
 QString PhotoCraftPanel::runCaption() const {

@@ -1472,7 +1472,24 @@ wait
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.failureLine(), QStringLiteral("Fugue's result is ready, but the picture changed size, so it was not pasted."));
-        QCOMPARE(panel.failureDetails(), QStringLiteral("Fugue's result is kept in %1.").arg(kept));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("Fugue's result is kept in %1.\nCode: not_pasted").arg(kept));
+    }
+
+    // A Fill sent to a host that lacked a file (owner's test, 2026-12-08): the line says "No model on this computer", as it does when nothing
+    // here can run it, so Details carries Fugue's code with its words, and the two can be told apart.
+    void aFailuresDetailsCarryFuguesCode() {
+        m_scene->write("fill.script", R"json({"event": "failed", "reason": "No model on this computer can run Generative fill. (0 of 2 run(s) finished.) (the model file \"qwen3/Qwen3-4B-Q8_0.gguf\" of 4280404704 bytes is not under /home/x/fugue-models)", "saved_to": null, "code": "model_missing"}
+)json");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setPrompt(QStringLiteral("a fern"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
+        QCOMPARE(panel.failureLine(), QStringLiteral("Generative fill did not finish. No model on this computer can run Generative fill."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("(0 of 2 run(s) finished.) (the model file \"qwen3/Qwen3-4B-Q8_0.gguf\" of 4280404704 bytes is not under "
+                                                        "/home/x/fugue-models)\nCode: model_missing"));
     }
 
     // Every failure's first line is plain words (owner's test, 2026-12-08: a raw `FUGUE_BIN is set to …` showed): a sentence with an environment
