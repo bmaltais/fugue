@@ -2,6 +2,8 @@
 // Shift+Enter in the prompt, Escape, Get ready. The states themselves are test_photocraft_panel's; here a fake companion
 // (tests/photocraft/fake_companion.sh) puts the panel in each one and the window is looked at.
 
+#include <algorithm>
+
 #include <QFile>
 #include <QImage>
 #include <QPointer>
@@ -14,6 +16,7 @@
 #include "../canvas/canvas_actions_rig.h"
 #include "../canvas/canvas_app.h"
 #include "../test_paths.h"
+#include "../window_grab.h"
 #include "photocraft/photocraft_panel.h"
 
 using namespace canvas_test;
@@ -47,6 +50,15 @@ void reveal(QQuickWindow *window, QQuickItem *item) {
         body->setProperty("contentY", y + at.y());
     else if (at.y() + item->height() > body->height())
         body->setProperty("contentY", y + at.y() + item->height() - body->height());
+}
+
+// Whether the item lies whole within what the body shows now (not scrolled out above or below).
+bool inView(QQuickWindow *window, QQuickItem *item) {
+    QQuickItem *body = shown(window->contentItem(), QStringLiteral("photoCraftBody"));
+    if (!body || !item)
+        return false;
+    const QPointF at = item->mapToItem(body, QPointF());
+    return at.y() >= 0 && at.y() + item->height() <= body->height();
 }
 
 // A tap lands where the button is now: wait until a layout that is still moving (a row that appeared, a section that opened) has stopped.
@@ -117,11 +129,79 @@ QQuickItem *primary(QQuickWindow *window) {
     return nullptr;
 }
 
+// A picture of the window for a person to compare with the spec's mockup, only when FUGUE_SHOT_DIR names a folder: the states the hidden
+// session cannot reach with a real Fugue (a stand-in place's question, models that are not here).
+void shoot(QQuickWindow *window, const QString &name) {
+    const QString folder = qEnvironmentVariable("FUGUE_SHOT_DIR");
+    if (folder.isEmpty())
+        return;
+    QTest::qWait(50); // the layout and the images settle
+    QVERIFY(test_support::grab(window).save(folder + QLatin1Char('/') + name + QStringLiteral(".png")));
+}
+
 void write(const QString &path, const QString &text) {
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
     file.write(text.toUtf8());
 }
+
+// What an item is called in a failure: its objectName, else its text, else its type, with the named item it is in.
+QString nameOf(QQuickItem *item) {
+    QString name = item->objectName();
+    if (name.isEmpty())
+        name = item->property("text").toString().left(40);
+    if (name.isEmpty())
+        name = QString::fromLatin1(item->metaObject()->className());
+    for (QQuickItem *up = item->parentItem(); up; up = up->parentItem())
+        if (!up->objectName().isEmpty())
+            return name + QStringLiteral(" (in ") + up->objectName() + QLatin1Char(')');
+    return name;
+}
+
+// Every shown item that does not fit the window across (owner's test, 2026-12-08: Remove's description, the Margin field, the dice and the
+// choosers' chevrons ran past the window's right edge), and every text that cannot fit its own width: a wrapped text with a word wider than
+// it, or a text that neither wraps nor elides and is cut. Eliding is meant for open-ended words (a file or model name, a label in its
+// column), never for a segment's word, a fixed choice ("Upsc…" for Upscale). Only the outermost item that does not fit is named: what is
+// inside it is past the edge with it.
+void misfits(QQuickItem *item, qreal windowWidth, QStringList &found) {
+    for (QQuickItem *child : item->childItems()) {
+        if (!child->isVisible() || child->opacity() <= 0)
+            continue;
+        if (child->width() > 0 && child->height() > 0) {
+            const QRectF at = child->mapRectToScene(QRectF(0, 0, child->width(), child->height()));
+            if (at.left() < -0.5 || at.right() > windowWidth + 0.5) {
+                found << QStringLiteral("%1 spans %2 to %3").arg(nameOf(child)).arg(at.left()).arg(at.right());
+                continue;
+            }
+            if (child->inherits("QQuickText")) {
+                const bool wraps = child->property("wrapMode").toInt() != 0;
+                const bool elides = child->property("elide").toInt() != 0;
+                const qreal content = child->property("contentWidth").toReal();
+                const qreal room = child->width() - child->property("leftPadding").toReal() - child->property("rightPadding").toReal();
+                if ((wraps || !elides) && content > room + 0.5)
+                    found << QStringLiteral("%1 is %2 wide in %3").arg(nameOf(child)).arg(content).arg(room);
+                if (child->objectName() == QLatin1String("photoCraftSegmentLabel") && child->property("truncated").toBool())
+                    found << QStringLiteral("%1 is cut").arg(nameOf(child));
+            }
+        }
+        misfits(child, windowWidth, found);
+    }
+}
+
+void fitsTheWindow(QQuickWindow *window, const QString &when) {
+    QTest::qWait(30); // the layout settles
+    QStringList found;
+    misfits(window->contentItem(), window->width(), found);
+    QVERIFY2(found.isEmpty(), qPrintable(when + QStringLiteral(": ") + found.join(QStringLiteral("; "))));
+}
+
+// The first misfit ends the test: what follows would tap where the controls are not.
+#define FITS(when)                                                                                                                             \
+    do {                                                                                                                                       \
+        fitsTheWindow(window, when);                                                                                                           \
+        if (QTest::currentTestFailed())                                                                                                        \
+            return;                                                                                                                            \
+    } while (false)
 
 } // namespace
 
@@ -352,42 +432,73 @@ private slots:
         tap(window, find(window, "photoCraftVariations-3"));
         QTRY_COMPARE(panel.variationCount(), 3);
 
-        // Generate: the strip of three, the first marked, and no Generate under it; Keep is the one primary.
+        // Generate: the review takes the form's place (spec 4.4 Variations): which is shown and its seed, its large picture, the strip of three with
+        // the first marked, what was asked; Keep is the one primary.
         panel.setPrompt(QStringLiteral("a tall potted fern"));
         QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        const auto endOf = [window](const char *name) { QQuickItem *b = find(window, QLatin1String(name)); return b ? b->mapToScene(QPointF(b->width(), b->height())) : QPointF(); };
+        const QPointF primaryEnd = endOf("photoCraftGenerate");
+        const int height = window->height();
         tap(window, find(window, "photoCraftGenerate"));
         QTRY_VERIFY(find(window, "photoCraftVariationsStrip"));
+        QTRY_COMPARE(endOf("photoCraftKeep"), primaryEnd); // the frame stays through the review: Keep is where Generate was
+        QCOMPARE(window->height(), height);
         QCOMPARE(textOf(window, "photoCraftVariationsTitle"), QStringLiteral("Variation 1 of 3"));
+        QCOMPARE(textOf(window, "photoCraftVariationSeed"), QStringLiteral("seed 7"));
+        QCOMPARE(textOf(window, "photoCraftVariationsCaption"), QStringLiteral("“\u2068a tall potted fern\u2069”"));
         QVERIFY(find(window, "photoCraftVariation-1") && find(window, "photoCraftVariation-2") && find(window, "photoCraftVariation-3") && !find(window, "photoCraftVariation-4"));
         QTRY_VERIFY(find(window, "photoCraftVariationPicture-1") && find(window, "photoCraftVariationPicture-2")); // a picture for each that has one
         QVERIFY(!find(window, "photoCraftVariationPicture-3"));                                                     // the third has its number alone
+        QTRY_VERIFY(find(window, "photoCraftVariationPreview"));                                                    // the shown one, large
         QVERIFY(!find(window, "photoCraftGenerate") && !find(window, "photoCraftRun") && !find(window, "photoCraftResult"));
         QVERIFY(find(window, "photoCraftKeep")->property("primary").toBool());
         QVERIFY(find(window, "photoCraftKeepAll") && find(window, "photoCraftDiscard"));
-        QVERIFY(!find(window, "photoCraftPrompt-edit")->isEnabled()); // the form waits for the choice
+        QVERIFY(!find(window, "photoCraftForm") && !find(window, "photoCraftActions")->isEnabled()); // the form waits for the choice
+        const auto picks = [&scene] {
+            QFile calls(scene.filePath("calls"));
+            return calls.open(QIODevice::ReadOnly) ? QString::fromUtf8(calls.readAll()).count(QStringLiteral("start pick")) : -1;
+        };
 
+        // The keys (spec 4.5): → and ← step through them, a number shows that one; past the ends and the shown one's number ask nothing.
+        QTest::keyClick(window, Qt::Key_Left);
+        QTest::keyClick(window, Qt::Key_1);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(textOf(window, "photoCraftVariationsTitle"), QStringLiteral("Variation 2 of 3"));
+        QCOMPARE(textOf(window, "photoCraftVariationSeed"), QStringLiteral("seed 8"));
+        QTest::keyClick(window, Qt::Key_3);
+        QTRY_COMPARE(textOf(window, "photoCraftVariationsTitle"), QStringLiteral("Variation 3 of 3"));
+        QVERIFY(find(window, "photoCraftVariationPreviewSpinner") == nullptr); // no picture: the canvas alone, no spinner
+        QTest::keyClick(window, Qt::Key_Right);
+        QTest::keyClick(window, Qt::Key_4);
+        QTest::keyClick(window, Qt::Key_1);
+        QTRY_COMPARE(textOf(window, "photoCraftVariationsTitle"), QStringLiteral("Variation 1 of 3"));
+        QCOMPARE(picks(), 3);
         // A click shows another one in PhotoCraft and moves the mark.
         tap(window, find(window, "photoCraftVariation-2"));
         QTRY_COMPARE(textOf(window, "photoCraftVariationsTitle"), QStringLiteral("Variation 2 of 3"));
-        QFile calls(scene.filePath("calls"));
-        QVERIFY(calls.open(QIODevice::ReadOnly));
-        QVERIFY(QString::fromUtf8(calls.readAll()).contains(QStringLiteral("start pick 3fa9c1 2 --json")));
+        QCOMPARE(picks(), 4);
 
-        // Keep keeps the shown one: the strip goes, the words say which, Generate is back.
-        tap(window, find(window, "photoCraftKeep"));
+        // Enter keeps the shown one: the strip goes, the words say which, Generate is back.
+        QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!find(window, "photoCraftVariationsStrip"));
         QTRY_COMPARE(noticeTitle(window, "photoCraftResult"), QStringLiteral("Kept variation 2 as the layer “\u2068Fill 1\u2069”."));
         QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
-        QVERIFY(find(window, "photoCraftPrompt-edit")->isEnabled());
+        QTRY_VERIFY(find(window, "photoCraftPrompt-edit")->hasActiveFocus()); // the prompt has the keys back
 
-        // Another run, and PhotoCraft's picture was changed meanwhile: the refusal in words, no strip, nothing kept.
+        // Another run, and PhotoCraft's picture was changed meanwhile: Shift+Enter keeps them all, refused in the companion's words (the run
+        // finished: never "did not finish"), no strip, nothing kept.
         write(scene.filePath("keep.json"), R"({"event": "failed", "reason": "The picture was changed since the fill, so Fugue leaves it alone.", "code": "moved"})");
         write(scene.filePath("keep.exit"), "1");
         tap(window, find(window, "photoCraftGenerate"));
         QTRY_VERIFY(find(window, "photoCraftVariationsStrip"));
-        tap(window, find(window, "photoCraftKeepAll"));
+        QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
         QTRY_VERIFY(!find(window, "photoCraftVariationsStrip"));
-        QTRY_COMPARE(noticeTitle(window, "photoCraftFailure"), QStringLiteral("Generative fill did not finish. The picture was changed since the fill, so Fugue leaves it alone."));
+        QTRY_COMPARE(noticeTitle(window, "photoCraftFailure"), QStringLiteral("The picture was changed since the fill, so Fugue leaves it alone."));
+        {
+            QFile calls(scene.filePath("calls"));
+            QVERIFY(calls.open(QIODevice::ReadOnly));
+            QVERIFY(QString::fromUtf8(calls.readAll()).contains(QStringLiteral("start keep 3fa9c1 all --json")));
+        }
         QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
 
         // A refusal that leaves them as they were: the strip stays, with the words, and Discard still ends it.
@@ -466,30 +577,41 @@ private slots:
         qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
         write(scene.filePath("actions.json"), R"([
             {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "result": "layer", "count": {"max": 4},
-             "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}]},
+             "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                        {"name": "strength", "choices": [], "default": "100", "range": {"min": 10, "max": 100}, "advanced": true},
+                        {"name": "size", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}]},
             {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "none", "seed": true, "result": "layer", "inputs": []},
             {"name": "create", "fugue_action": "create", "selection": "optional", "prompt": "required", "seed": true, "result": "document", "inputs": []}])");
         write(scene.filePath("fill.script"), "{\"event\": \"state\", \"state\": \"generating\"}\nwait\n");
+        write(scene.filePath("places.json"), R"({"ok": true, "data": {"action": "generative-fill", "places": [
+            {"name": "", "kind": "auto", "state": "unknown", "billed": false},
+            {"name": "local", "kind": "local", "state": "ready", "billed": false},
+            {"name": "gx10", "kind": "host", "state": "ready", "billed": false}]}})");
         PhotoCraftPanel panel;
         panel.setPollInterval(40);
         panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
         panel.setBundledFolder({});
         panel.setChoicePath(kept.filePath("photocraft.json"));
+        panel.setPlacesProgram(fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_places_fugue.sh"));
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
         app.photoCraft = &panel;
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
-        QTRY_VERIFY(primary(window) && find(window, "photoCraftActionMore"));
+        QTRY_VERIFY(primary(window) && find(window, "photoCraftActionMore") && panel.places()->shown());
         QCOMPARE(window->width(), 290);
-        const int height = window->height();
-        QVERIFY2(height >= 280 && height <= 320, qPrintable(QString::number(height))); // Fill with Options closed and one message, no void
+        const int base = window->height();
+        QVERIFY2(base >= 370 && base <= 390, qPrintable(QString::number(base))); // the review whole: its picture is 274 × 154
+        // The frame is as tall as `height`, its least and most size with it (a tiling compositor floats it), and the primary ends the footer.
+        int height = base;
         const auto still = [&](const char *when) {
             QTest::qWait(30); // a layout that would move has moved
             QQuickItem *button = primary(window);
             QVERIFY2(button, when);
             QCOMPARE(window->height(), height);
+            QCOMPARE(window->minimumHeight(), height);
+            QCOMPARE(window->maximumHeight(), height);
             const QPointF at = button->mapToScene(QPointF(button->width(), button->height()));
             QVERIFY2(qAbs(at.y() - (height - 1 - 8)) <= 1 && qAbs(at.x() - (window->width() - 1 - 8)) <= 1,
                      qPrintable(QStringLiteral("%1: the primary ends at %2,%3").arg(QLatin1String(when)).arg(at.x()).arg(at.y())));
@@ -545,10 +667,18 @@ private slots:
         QTRY_VERIFY(!menu || !menu->property("opened").toBool());
         QCOMPARE(panel.action(), QStringLiteral("fill"));
 
-        // The fold, open and closed.
+        // The fold, open and closed: the window grows down to Options, Run on (their last row) in view with no scrolling (owner,
+        // 2026-12-08: "expand down to not hide options"), and back when they close.
+        QQuickItem *body = find(window, "photoCraftBody");
         tap(window, find(window, "photoCraftOptions"));
-        QTRY_VERIFY(find(window, "photoCraftInput-repaint_margin"));
+        QTRY_VERIFY(find(window, "photoCraftInput-repaint_margin") && find(window, "photoCraftPlace"));
+        QTRY_VERIFY(window->height() > base);
+        const int grown = window->height();
+        height = grown;
         still("advanced open");
+        QCOMPARE(body->property("contentY").toReal(), 0.0);
+        QVERIFY(!body->property("interactive").toBool()); // nothing to scroll
+        QVERIFY(inView(window, find(window, "photoCraftPlace")));
         { // the slider fills its row to the panel's padding, its typed value inside it
             QQuickItem *value = find(window, "photoCraftInput-repaint_margin");
             QVERIFY(value);
@@ -557,9 +687,14 @@ private slots:
         }
         tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(!find(window, "photoCraftInput-repaint_margin"));
+        height = base;
         still("advanced closed");
 
-        // A run (Cancel takes the primary's place), then its result.
+        // A run (Cancel takes the primary's place), then its result: the window keeps the form's height, Options open.
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(find(window, "photoCraftPlace"));
+        height = grown;
+        still("advanced open again");
         tap(window, find(window, "photoCraftGenerate"));
         QTRY_VERIFY(find(window, "photoCraftCancel"));
         QVERIFY(!find(window, "photoCraftGenerate"));
@@ -568,6 +703,21 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftResult"));
         QTRY_VERIFY(find(window, "photoCraftGenerate"));
         still("result");
+
+        // A screen too short for the form: the window stops at it less a margin and the body scrolls; opening Options brings Run on into view.
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(!find(window, "photoCraftPlace"));
+        window->setProperty("availableHeight", grown + 48 - 40);
+        height = std::min(base, grown - 40);
+        still("short screen, advanced closed");
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(find(window, "photoCraftPlace"));
+        height = grown - 40;
+        still("short screen, advanced open");
+        QVERIFY(body->property("interactive").toBool());
+        QTRY_VERIFY(inView(window, find(window, "photoCraftPlace")));
+        QVERIFY(body->property("contentY").toReal() > 0);
+        QVERIFY(find(window, "fugueScrollBar"));
 
         // The engine's one tooltip is PhotoCraft's only over this window: another of Fugue's windows keeps Fugue's look.
         QQmlComponent other(&app.engine);
@@ -610,7 +760,9 @@ private slots:
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
         QCOMPARE(window->title(), QStringLiteral("Fugue PhotoCraft")); // fixed, for a window rule
-        QCOMPARE(window->minimumWidth(), window->maximumWidth());      // a fixed width: a compositor floats it
+        QCOMPARE(window->minimumWidth(), window->maximumWidth());      // a fixed size: a tiling compositor floats it at that size
+        QCOMPARE(window->minimumHeight(), window->maximumHeight());
+        QCOMPARE(window->height(), window->minimumHeight());
         QVERIFY(window->width() < 400);
         QVERIFY(panel.active()); // shown: the poll runs
 
@@ -707,13 +859,17 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QCOMPARE(panel.phaseName(), QStringLiteral("running"));
 
-        // The fill is going: its words, the frame, Cancel; nothing else can be changed.
+        // The fill is going: the run takes the form's place (spec 4.4 Running): what was asked, the frame, the step and its time, Cancel.
         QTRY_VERIFY(find(window, "photoCraftRun"));
+        QCOMPARE(textOf(window, "photoCraftRunCaption"), QStringLiteral("“\u2068a fern\nin the corner\u2069”"));
         QTRY_COMPARE(textOf(window, "photoCraftRunWords"), QStringLiteral("Fugue is working · step 2 of 4"));
+        QCOMPARE(textOf(window, "photoCraftRunTime"), QStringLiteral("0 s"));
         QTRY_VERIFY(find(window, "photoCraftPreview"));
+        QVERIFY(!find(window, "photoCraftPreviewSpinner")); // the frame came: no spinner
         QVERIFY(find(window, "photoCraftCancel")->isEnabled());
+        QVERIFY(!find(window, "photoCraftCancel")->property("primary").toBool()); // a calm outline: Cancel is safe
         QVERIFY(!find(window, "photoCraftGenerate"));
-        QVERIFY(!edit->isEnabled());
+        QVERIFY(!find(window, "photoCraftForm") && !find(window, "photoCraftActions")->isEnabled());
 
         // Escape cancels the fill and goes no further.
         QTest::keyClick(window, Qt::Key_Escape);
@@ -726,13 +882,19 @@ private slots:
         QVERIFY(window->isVisible());
         QCOMPARE(panel.phaseName(), QStringLiteral("ready"));
         QCOMPARE(panel.prompt(), QStringLiteral("a fern\nin the corner"));
+        // The caption is about the picture as the run left it: changing the words takes it away (spec 4.4 Done).
+        QVERIFY(find(window, "photoCraftResult"));
+        typeText(window, "s");
+        QTRY_VERIFY(!find(window, "photoCraftResult"));
 
-        // A fill that could not be put back keeps its result: the reason, and Show file.
+        // A fill that could not be put back keeps its result: plain words (the run finished: never "did not finish"), the path under Details, Show file.
         write(scene.filePath("result.psd"), "psd");
-        write(scene.filePath("fill.script"), QStringLiteral("{\"event\": \"failed\", \"reason\": \"The picture changed while Fugue worked.\", \"saved_to\": \"%1\"}\n")
+        write(scene.filePath("fill.script"), QStringLiteral("{\"event\": \"failed\", \"reason\": \"Fugue's result is ready, but the picture changed size, so it was not pasted. "
+                                                           "Fugue's result is kept in %1.\", \"saved_to\": \"%1\", \"code\": \"not_pasted\"}\n")
                                                  .arg(scene.filePath("result.psd")));
         tap(window, find(window, "photoCraftGenerate"));
-        QTRY_COMPARE(noticeTitle(window, "photoCraftFailure"), QStringLiteral("Generative fill did not finish. The picture changed while Fugue worked."));
+        QTRY_COMPARE(noticeTitle(window, "photoCraftFailure"), QStringLiteral("Fugue's result is ready, but the picture changed size, so it was not pasted."));
+        QVERIFY(find(window, "photoCraftFailure")->property("details").toString().contains(scene.filePath("result.psd")));
         QVERIFY(!find(window, "photoCraftResult")); // the footer's caption is not the message's words again
         QTRY_VERIFY(find(window, "photoCraftShowFile"));
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
@@ -741,23 +903,25 @@ private slots:
         // Its × takes the failure away (one message at a time: the next one shows).
         tap(window, find(window, "photoCraftFailureDismiss"));
         QTRY_VERIFY(!find(window, "photoCraftFailure"));
-        // Models that are not here: what is missing, Get ready, and Generate waits.
+        // Models that are not here: what is missing, and the primary is the download, with its size (spec 4.4 Models missing).
         models.kind = ModelsReadiness::Kind::Missing;
         models.missing = 3;
         models.size = QStringLiteral("8.9 GB");
         models.canFetch = true;
         panel.readinessChanged();
-        QTRY_VERIFY(find(window, "photoCraftGetReady"));
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Download 8.9 GB"));
         QCOMPARE(textOf(window, "photoCraftModelsText"), QStringLiteral("Generative fill needs 3 models (8.9 GB) the first time."));
-        QVERIFY(!find(window, "photoCraftGenerate")->isEnabled());
+        QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
         QVERIFY(!find(window, "photoCraftBlocker")); // one message: the models say why, and the blocker is not said twice
-        tap(window, find(window, "photoCraftGetReady"));
+        shoot(window, QStringLiteral("models-missing"));
+        tap(window, find(window, "photoCraftGenerate"));
         QCOMPARE(fetched, 1);
 
         // Right to left: the row's buttons trade sides, as every Fugue window's do.
         models.kind = ModelsReadiness::Kind::Ready;
         panel.readinessChanged();
-        QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
+        QTest::qWait(30); // the footer lays out the shorter word
         const qreal ltr = find(window, "photoCraftGenerate")->mapToScene(QPointF(0, 0)).x();
         QGuiApplication::setLayoutDirection(Qt::RightToLeft);
         QTRY_VERIFY(find(window, "photoCraftGenerate")->mapToScene(QPointF(0, 0)).x() < window->width() / 2);
@@ -783,18 +947,58 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // Run on (#847 slice 6): the places Fugue lists are a row of choosers, what Fugue says of the chosen one is under it, Generate says Download and run where a
-    // host gets the models first, and a run that would pass a budget or send the picture off this computer asks first, with Cancel as the default.
-    void runOnIsAChoiceOfPlacesAndAPaidRunAsksFirst() {
+    // A finished run's caption is one line beside the primary at text size 12 (owner's screenshot, 2026-12-08: the "s" of "24.8 s" sat alone on
+    // a second line): a long layer name gives way in its middle, and the time, its number and unit together, ends it whole.
+    void aFinishedRunsCaptionIsOneLine() {
+        QTemporaryDir scene;
+        QTemporaryDir kept;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Remove the lamp post and the bench by the window\", \"document\": null, "
+                                             "\"seconds\": {\"out\": 1.2, \"fugue\": 22.4, \"back\": 1.2}}\n");
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setChoicePath(kept.filePath("photocraft.json"));
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_VERIFY(find(window, "photoCraftGenerate") && find(window, "photoCraftGenerate")->isEnabled());
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(find(window, "photoCraftResultTitle"));
+        QQuickItem *caption = find(window, "photoCraftResultTitle");
+        QVERIFY(caption->property("text").toString().endsWith(QStringLiteral(" · 24.8 s")));
+        QTRY_COMPARE(caption->property("lineCount").toInt(), 1);
+        QVERIFY(caption->property("truncated").toBool()); // the name gave way, not the time
+        app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // Run on (#847 slice 6): the places Fugue lists are a chooser under Options, what Fugue says of the chosen one is the message, Generate says Download and
+    // run where a host gets the models first, and a run that would pass a budget, send the picture off this computer or use a host's own file of a model's name
+    // asks first. The question is a sheet in place of the form (spec 4.4 Question): Cancel has the focus, Enter does nothing, Escape is Cancel, the yes is
+    // that run's alone and the next run asks again.
+    void runOnIsAChoiceOfPlacesAndARunAsksFirstOnASheet() {
         QTemporaryDir scene;
         QTemporaryDir kept;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
         qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
         write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Fill\", \"document\": null, \"seconds\": {\"out\": 1, \"fugue\": 2, \"back\": 1}}\n");
+        // Options taller than the least window: it grows down to them when they open.
+        write(scene.filePath("actions.json"), R"([{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "result": "layer", "count": {"max": 4},
+            "inputs": [{"name": "strength", "choices": [], "default": "100", "range": {"min": 10, "max": 100}, "advanced": true},
+                       {"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                       {"name": "size", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                       {"name": "amount", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}]},
+            {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "none", "seed": true, "result": "layer", "inputs": []}])");
         write(scene.filePath("places.json"), R"({"ok": true, "data": {"action": "generative-fill", "places": [
             {"name": "", "kind": "auto", "state": "unknown", "billed": false},
             {"name": "local", "kind": "local", "state": "ready", "billed": false},
             {"name": "gx10", "kind": "host", "state": "ready", "billed": false, "models": {"total": 3, "missing": 2, "missing_here": 0, "fetchable": 2, "size_bytes": 8351029224, "unknown_sizes": 0, "licenses": [], "problems": []}},
+            {"name": "studio", "kind": "host", "state": "ready", "billed": false, "models": {"total": 3, "missing": 1, "missing_here": 0, "fetchable": 0, "size_bytes": 0, "unknown_sizes": 0, "licenses": [], "problems": [],
+              "host_files": [{"model": "qwen3/Qwen3-4B-Q8_0.gguf", "file": "klein/Qwen3-4B-Q8_0.gguf", "size": 4280404704}]}},
             {"name": "Cloud", "kind": "cloud", "state": "ready", "billed": false, "off_machine": true, "allowed": false, "cost": {"kind": "about", "amount": "$0.02"},
              "budget": [{"instance": "Cloud", "state": "over", "budget_usd": 0.05, "spent_usd": 0.04, "reserved_usd": 0, "remaining_usd": 0.01, "estimate_usd": 0.02, "at_least": false, "percent": 120}]}]}})");
         PhotoCraftPanel panel;
@@ -810,10 +1014,18 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftOptions") && panel.places()->shown());
         tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(find(window, "photoCraftPlace"));
+        // Opening Options brings them into view, Run on (the last row) included, with no scrolling by the person (owner's test, 2026-12-08:
+        // it opened below the fold of the fixed window).
+        QTRY_VERIFY(inView(window, find(window, "photoCraftPlace")));
+        QVERIFY(inView(window, find(window, "photoCraftOptions")));
         QCOMPARE(textOf(window, "photoCraftPlaces"), QStringLiteral("Automatic"));
         QVERIFY(!find(window, "photoCraftPlaceLine")); // Automatic says nothing
         QVERIFY(!find(window, "photoCraftPlaceChip"));
         QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
+        // This computer is where a run goes by default: no chip either (owner's test, 2026-12-08).
+        choosePlace(window, "local");
+        QTRY_COMPARE(textOf(window, "photoCraftPlaces"), QStringLiteral("This computer"));
+        QVERIFY(!find(window, "photoCraftPlaceChip"));
         // A host that lacks models it can get: said, and Generate is Download and run; where it runs shows in the footer too.
         choosePlace(window, "gx10");
         QTRY_VERIFY(textOf(window, "photoCraftPlaceLine").startsWith(QStringLiteral("gx10 does not have 2 of the models for Generative fill")));
@@ -824,80 +1036,224 @@ private slots:
         QTRY_VERIFY(textOf(window, "photoCraftPlaceLine").contains(QStringLiteral("This run costs about $0.02.")));
         QVERIFY(textOf(window, "photoCraftPlaceLine").contains(QStringLiteral("Sends your picture and words to Cloud.")));
         QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        const QPointF primaryEnd = find(window, "photoCraftGenerate")->mapToScene(QPointF(find(window, "photoCraftGenerate")->width(), find(window, "photoCraftGenerate")->height()));
+        const int height = window->height();
         tap(window, find(window, "photoCraftGenerate"));
-        QObject *ask = nullptr;
-        QTRY_VERIFY((ask = window->findChild<QObject *>("photoCraftPlaceAsk")) && ask->property("opened").toBool());
+        QTRY_VERIFY(find(window, "photoCraftPlaceAsk"));
         QCOMPARE(textOf(window, "photoCraftPlaceAskTitle"), QStringLiteral("This run would go past a monthly budget"));
         QVERIFY(textOf(window, "photoCraftPlaceAskLine").contains(QStringLiteral("Cloud: this run costs $0.020")));
-        QVERIFY(panel.phaseName() != QStringLiteral("running")); // nothing started yet
-        tap(window, find(window, "photoCraftPlaceAskCancel")); // Cancel: the question goes and nothing runs
-        QTRY_VERIFY(!ask->property("opened").toBool());
-        QTest::qWait(100);
-        {
-            QFile before(scene.filePath("calls"));
-            QVERIFY(before.open(QIODevice::ReadOnly));
-            QVERIFY2(!QString::fromUtf8(before.readAll()).contains(QStringLiteral(" start run ")), "a No starts nothing");
-        }
+        QVERIFY(!find(window, "photoCraftForm") && !find(window, "photoCraftGenerate") && !find(window, "photoCraftPlaceLine")); // the sheet is the whole question
+        QVERIFY(!find(window, "photoCraftActions")->isEnabled());
+        QVERIFY(!find(window, "photoCraftPlaceAskYes")->property("primary").toBool());
+        // The frame stays: the same height, and the yes ends where the primary ends.
+        QCOMPARE(window->height(), height);
+        QTRY_COMPARE(find(window, "photoCraftPlaceAskYes")->mapToScene(QPointF(find(window, "photoCraftPlaceAskYes")->width(), find(window, "photoCraftPlaceAskYes")->height())), primaryEnd);
+        QTRY_VERIFY(find(window, "photoCraftPlaceAskCancel")->hasActiveFocus());
+        shoot(window, QStringLiteral("question-sheet"));
+        QTest::keyClick(window, Qt::Key_Return); // Enter does nothing here: never a yes, never a no
+        QTest::keyClick(window, Qt::Key_Enter);
+        const QString asked = panel.action();
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier); // the question is for this action: the shortcut cannot swap it under the yes
+        QVERIFY(find(window, "photoCraftPlaceAsk") && !panel.running());
+        QCOMPARE(panel.action(), asked);
+        tap(window, find(window, "photoCraftPlaceAskCancel")); // Cancel: the sheet goes and nothing runs
+        QTRY_VERIFY(!find(window, "photoCraftPlaceAsk"));
+        QVERIFY(!panel.running() && find(window, "photoCraftForm"));
         tap(window, find(window, "photoCraftGenerate"));
-        QTRY_VERIFY(ask->property("opened").toBool());
+        QTRY_VERIFY(find(window, "photoCraftPlaceAsk"));
+        QTest::keyClick(window, Qt::Key_Escape); // Escape is Cancel
+        QTRY_VERIFY(!find(window, "photoCraftPlaceAsk"));
+        QVERIFY(!panel.running());
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(find(window, "photoCraftPlaceAsk"));
         tap(window, find(window, "photoCraftPlaceAskYes")); // Run anyway
         QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QFile calls(scene.filePath("calls"));
-        QVERIFY(calls.open(QIODevice::ReadOnly));
-        QVERIFY2(QString::fromUtf8(calls.readAll()).contains(QStringLiteral("--provider Cloud --allow-remote Cloud --over-budget Cloud --json")), "the yes is in the run's flags");
+        {
+            QFile calls(scene.filePath("calls"));
+            QVERIFY(calls.open(QIODevice::ReadOnly));
+            QVERIFY2(QString::fromUtf8(calls.readAll()).contains(QStringLiteral("--provider Cloud --allow-remote Cloud --over-budget Cloud --json")), "the yes is in the run's flags");
+        }
+        tap(window, find(window, "photoCraftGenerate")); // the yes was for that run alone
+        QTRY_VERIFY(find(window, "photoCraftPlaceAsk"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(window, "photoCraftPlaceAsk"));
+
+        // A host that has its own file of a model's name and another size: the window's question, and the yes is --use-host-files of that run.
+        choosePlace(window, "studio");
+        QTRY_VERIFY(textOf(window, "photoCraftPlaceLine").contains(QStringLiteral("studio has a file named klein/Qwen3-4B-Q8_0.gguf (4.3 GB)")));
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
+        QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(find(window, "photoCraftPlaceAsk"));
+        QCOMPARE(textOf(window, "photoCraftPlaceAskTitle"), QStringLiteral("Use the files studio has?"));
+        QCOMPARE(textOf(window, "photoCraftPlaceAskLine"), QStringLiteral("studio has a file named klein/Qwen3-4B-Q8_0.gguf (4.3 GB). Use it?"));
+        QCOMPARE(textOf(window, "photoCraftPlaceAskYes"), QStringLiteral("Use and run"));
+        tap(window, find(window, "photoCraftPlaceAskYes"));
+        const auto called = [&scene](const QString &what) {
+            QFile calls(scene.filePath("calls"));
+            return calls.open(QIODevice::ReadOnly) && QString::fromUtf8(calls.readAll()).contains(what);
+        };
+        QTRY_VERIFY2(called(QStringLiteral("--on studio --use-host-files --json")), "the yes is in the run's flags");
+        QTRY_VERIFY(panel.resultKind() == QStringLiteral("done"));
         app.closeWindow();
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // A host that has its own file of a model's name and another size: the panel asks the window's question, `Use the files gx10 has?`, and the yes (`Use and run`)
-    // is --use-host-files of that run; Cancel starts nothing.
-    void aHostsOwnFileIsAskedInTheWindowsWords() {
+    // Every control and every line fits the 290 px window across, in every state, at text size 12 (the owner's, 2026-12-08) and larger: each
+    // action with Options closed and open, a run, its result, the review, the question, the problems and a message (owner's test,
+    // 2026-12-08: on Remove with Options open the description, the Margin field, the dice and the choosers' chevrons ran past the right edge).
+    void everyControlFitsTheWindow_data() {
+        QTest::addColumn<int>("textSize");
+        QTest::newRow("12") << 12;
+        QTest::newRow("16") << 16;
+    }
+    void everyControlFitsTheWindow() {
+        QFETCH(int, textSize);
         QTemporaryDir scene;
         QTemporaryDir kept;
+        QTemporaryDir emptyBin;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
-        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
-        write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Fill\", \"document\": null, \"seconds\": {\"out\": 1, \"fugue\": 2, \"back\": 1}}\n");
+        const QString fake = fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_companion.sh");
+        // The companion's eight actions as it lists them, each with what it can show: Remove's margin and Model, Expand's shapes and sides,
+        // Create's sizes, Upscale's choosers, a long model name.
+        write(scene.filePath("actions.json"), R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "result": "layer", "count": {"max": 4},
+             "inputs": [{"name": "strength", "choices": [], "default": "100", "range": {"min": 10, "max": 100}, "advanced": true},
+                        {"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                        {"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]},
+            {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "none", "seed": true, "result": "layer",
+             "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                        {"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]},
+            {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "optional", "seed": true, "result": "grow",
+             "inputs": [{"name": "ratio", "choices": ["none", "original", "1:1", "5:4", "4:3", "3:2", "16:9"], "default": "none"},
+                        {"name": "orientation", "choices": ["landscape", "portrait"], "default": "landscape", "only_when": {"input": "ratio", "choices": ["5:4", "4:3", "3:2", "16:9"]}},
+                        {"name": "side", "choices": ["left", "right", "top", "bottom"], "default": "right", "only_when": {"input": "ratio", "choices": ["none"]}},
+                        {"name": "amount", "choices": ["25%", "50%"], "default": "25%", "only_when": {"input": "ratio", "choices": ["none"]}},
+                        {"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]},
+            {"name": "create", "fugue_action": "create", "selection": "optional", "prompt": "required", "seed": true, "result": "document", "count": {"max": 4},
+             "inputs": [{"name": "size", "choices": ["square", "landscape", "portrait"], "default": "square"},
+                        {"name": "result_as", "choices": ["image", "layer"], "default": "image", "results": {"image": "document", "layer": "layer"}, "fugue_actions": {"image": "create", "layer": "create-layer"}}]},
+            {"name": "select", "fugue_action": "select-by-words", "selection": "optional", "prompt": "required", "seed": false, "inputs": [], "result": "selection"},
+            {"name": "select-subject", "fugue_action": "select-subject", "selection": "none", "prompt": "none", "seed": false, "inputs": [], "result": "selection"},
+            {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "result": "document",
+             "inputs": [{"name": "method", "choices": ["fast", "best"], "default": "fast", "fugue_actions": {"fast": "upscale", "best": "upscale-best-detail"}},
+                        {"name": "scale", "choices": ["2x", "4x"], "default": "2x", "depends_on": {"input": "method", "choices": {"fast": ["2x", "4x"], "best": ["2x", "3x"]}}}]},
+            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}])");
         write(scene.filePath("places.json"), R"({"ok": true, "data": {"action": "generative-fill", "places": [
             {"name": "", "kind": "auto", "state": "unknown", "billed": false},
             {"name": "local", "kind": "local", "state": "ready", "billed": false},
-            {"name": "gx10", "kind": "host", "state": "ready", "billed": false, "models": {"total": 3, "missing": 1, "missing_here": 0, "fetchable": 0, "size_bytes": 0, "unknown_sizes": 0, "licenses": [], "problems": [],
-              "host_files": [{"model": "qwen3/Qwen3-4B-Q8_0.gguf", "file": "klein/Qwen3-4B-Q8_0.gguf", "size": 4280404704}]}}]}})");
+            {"name": "Cloud", "kind": "cloud", "state": "ready", "billed": false, "off_machine": true, "allowed": false, "cost": {"kind": "about", "amount": "$0.02"},
+             "budget": [{"instance": "Cloud", "state": "over", "budget_usd": 0.05, "spent_usd": 0.04, "reserved_usd": 0, "remaining_usd": 0.01, "estimate_usd": 0.02, "at_least": false, "percent": 120}]}]}})");
         PhotoCraftPanel panel;
         panel.setPollInterval(40);
+        panel.setSearchPaths({emptyBin.path()});
+        panel.setBundledFolder({});
         panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
         panel.setChoicePath(kept.filePath("photocraft.json"));
         panel.setPlacesProgram(fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_places_fugue.sh"));
-        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        panel.setModelChoices([](const QString &) {
+            return QVariantList{QVariantMap{{"value", ""}, {"title", "flux-2-klein-4b-fp8-with-a-long-name"}, {"size", 4070624520LL}, {"here", true}, {"own", true}}};
+        });
+        ModelsReadiness models;
+        models.kind = ModelsReadiness::Kind::Ready;
+        panel.setReadiness([&models](const QString &, const QString &) { return models; }, [](const QString &, const QString &) {});
+        Look look;
+        look.textSize = textSize;
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"), {}, look);
         app.photoCraft = &panel;
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
-        QTRY_VERIFY(find(window, "photoCraftOptions") && panel.places()->shown());
-        choosePlace(window, "gx10");
-        QTRY_VERIFY(textOf(window, "photoCraftPlaceLine").contains(QStringLiteral("gx10 has a file named klein/Qwen3-4B-Q8_0.gguf (4.3 GB)")));
-        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
+        QCOMPARE(app.theme.textSize(), textSize);
+
+        // The problems: no companion, then PhotoCraft not open.
+        QTRY_VERIFY(find(window, "photoCraftProblem"));
+        FITS("no companion");
+        write(scene.filePath("down"), "");
+        qputenv("FUGUE_PHOTOCRAFT", fake.toUtf8());
+        QTRY_VERIFY(find(window, "photoCraftStart"));
+        FITS("not open");
+        QFile::remove(scene.filePath("down"));
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QTRY_VERIFY(panel.places()->shown());
+
+        // Each action, Options closed and open.
+        for (const char *action : {"fill", "remove", "expand", "create", "select", "select-subject", "upscale", "cutout"}) {
+            pickAction(window, QLatin1String(action));
+            QTRY_COMPARE(panel.action(), QLatin1String(action));
+            FITS(QLatin1String(action) + QStringLiteral(", Options closed"));
+            if (!find(window, "photoCraftOptions"))
+                continue;
+            tap(window, find(window, "photoCraftOptions"));
+            QTRY_VERIFY(panel.optionsOpen());
+            panel.setSeedText(QStringLiteral("1234567890123456")); // the widest seed, its × shown
+            FITS(QLatin1String(action) + QStringLiteral(", Options open"));
+            // A compositor that sizes the window wider for a moment (Hyprland tiles a new window before it floats it at its fixed size):
+            // the form lays out again at 290 px once the window is back.
+            const int width = window->width();
+            window->setMaximumWidth(width * 2);
+            window->resize(width * 2, window->height());
+            QTRY_COMPARE(window->contentItem()->width(), qreal(width * 2));
+            QTest::qWait(30);
+            window->resize(width, window->height());
+            window->setMaximumWidth(width);
+            QTRY_COMPARE(window->contentItem()->width(), qreal(width));
+            FITS(QLatin1String(action) + QStringLiteral(", Options open, after a wider moment"));
+            panel.setSeedText(QString());
+            tap(window, find(window, "photoCraftOptions"));
+            QTRY_VERIFY(!panel.optionsOpen());
+        }
+
+        // A message: the models are not here.
+        pickAction(window, "fill");
+        QTRY_COMPARE(panel.action(), QStringLiteral("fill"));
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(panel.optionsOpen());
+        models.kind = ModelsReadiness::Kind::Missing;
+        models.missing = 3;
+        models.size = QStringLiteral("8.9 GB");
+        models.canFetch = true;
+        panel.readinessChanged();
+        QTRY_VERIFY(find(window, "photoCraftModelsText"));
+        FITS("models missing");
+        models.kind = ModelsReadiness::Kind::Ready;
+        panel.readinessChanged();
+        QTRY_COMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
+
+        // A run, then its result.
+        panel.setPrompt(QStringLiteral("a tall potted fern by the window, in the evening light"));
+        write(scene.filePath("fill.script"), "{\"event\": \"state\", \"state\": \"generating\"}\n{\"event\": \"progress\", \"step\": 2, \"of\": 4}\nwait\n");
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(find(window, "photoCraftRun") && find(window, "photoCraftCancel"));
+        FITS("running");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(find(window, "photoCraftResult"));
+        FITS("cancelled");
+
+        // The review of three variations.
+        write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Generative Fill\", \"document\": null, \"seconds\": {\"out\": 1, \"fugue\": 2, \"back\": 1}, "
+                                             "\"job\": \"3fa9c1\", \"visible\": 1, \"variations\": [{\"index\": 1, \"layer\": \"Fill 1 (1 of 3)\", \"preview\": null, \"seed\": 7}, "
+                                             "{\"index\": 2, \"layer\": \"Fill 1 (2 of 3)\", \"preview\": null, \"seed\": 8}, {\"index\": 3, \"layer\": \"Fill 1 (3 of 3)\", \"preview\": null, \"seed\": 9}]}\n");
+        panel.setVariationCount(3);
         QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
         tap(window, find(window, "photoCraftGenerate"));
-        QObject *ask = nullptr;
-        QTRY_VERIFY((ask = window->findChild<QObject *>("photoCraftPlaceAsk")) && ask->property("opened").toBool());
-        QCOMPARE(textOf(window, "photoCraftPlaceAskTitle"), QStringLiteral("Use the files gx10 has?"));
-        QCOMPARE(textOf(window, "photoCraftPlaceAskLine"), QStringLiteral("gx10 has a file named klein/Qwen3-4B-Q8_0.gguf (4.3 GB). Use it?"));
-        QCOMPARE(textOf(window, "photoCraftPlaceAskYes"), QStringLiteral("Use and run"));
-        tap(window, find(window, "photoCraftPlaceAskCancel"));
-        QTRY_VERIFY(!ask->property("opened").toBool());
-        QTest::qWait(100);
-        {
-            QFile before(scene.filePath("calls"));
-            QVERIFY(before.open(QIODevice::ReadOnly));
-            QVERIFY2(!QString::fromUtf8(before.readAll()).contains(QStringLiteral(" start run ")), "a No starts nothing");
-        }
+        QTRY_VERIFY(find(window, "photoCraftVariationsStrip") && find(window, "photoCraftKeep"));
+        FITS("review");
+        tap(window, find(window, "photoCraftDiscard"));
+        QTRY_VERIFY(find(window, "photoCraftGenerate"));
+        FITS("discarded");
+
+        // The question: a service past its month.
+        panel.setVariationCount(1);
+        choosePlace(window, "Cloud");
+        QTRY_VERIFY(find(window, "photoCraftPlaceLine"));
+        FITS("a place's line");
+        QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
         tap(window, find(window, "photoCraftGenerate"));
-        QTRY_VERIFY(ask->property("opened").toBool());
-        tap(window, find(window, "photoCraftPlaceAskYes"));
-        QTRY_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QFile calls(scene.filePath("calls"));
-        QVERIFY(calls.open(QIODevice::ReadOnly));
-        QVERIFY2(QString::fromUtf8(calls.readAll()).contains(QStringLiteral("--on gx10 --use-host-files --json")), "the yes is in the run's flags");
+        QTRY_VERIFY(find(window, "photoCraftPlaceAsk"));
+        FITS("question");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find(window, "photoCraftPlaceAsk"));
         app.closeWindow();
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }

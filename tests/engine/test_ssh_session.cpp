@@ -1326,7 +1326,7 @@ private slots:
             QCOMPARE(targetState(candidate), QStringLiteral("ready"));
         }
         QStringList names;
-        for (const RunTarget &target : workflowTargets(answered))
+        for (const RunTarget &target : workflowTargets(answered, true))
             if (target.kind == QLatin1String("host"))
                 names << target.name;
         QCOMPARE(names, (QStringList{QStringLiteral("alpha (ssh)"), QStringLiteral("beta (ssh)")}));

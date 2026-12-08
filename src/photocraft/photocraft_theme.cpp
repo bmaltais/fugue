@@ -100,9 +100,14 @@ QHash<QString, QString> interfaceKeys(const QByteArray &toml) {
 
 } // namespace
 
+QString photoCraftConfigFolder() {
+    const QString own = qEnvironmentVariable("PHOTOCRAFT_CONFIG_DIR");
+    return own.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/photocraft") : own;
+}
+
 PhotoCraftTheme::PhotoCraftTheme(QObject *parent)
     : QObject(parent),
-      m_config(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/photocraft/config.toml")),
+      m_config(photoCraftConfigFolder() + QStringLiteral("/config.toml")),
       m_selection(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/ArtCraft/themes/selection.json")),
       m_look(new CanvasLook(this)) {
     // The Flat look (no glow, frost or depth) with PhotoCraft's corners, in u at text size 12 (u = 4 px): a field 3 px, a card 6.

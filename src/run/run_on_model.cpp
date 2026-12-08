@@ -27,6 +27,8 @@ QString stateText(const QString &state) {
         return RunOnModel::tr("not running");
     if (state == QLatin1String("not_answering"))
         return RunOnModel::tr("not answering");
+    if (state == QLatin1String("no_helper"))
+        return RunOnModel::tr("no Fugue helper");
     return {};
 }
 
@@ -130,7 +132,7 @@ void RunOnModel::syncDefault() {
 bool RunOnModel::canSetDefault() const {
     if (m_workflow.isEmpty() || m_workflow == m_default.target)
         return false;
-    const QList<RunTarget> targets = workflowTargets(candidates());
+    const QList<RunTarget> targets = workflowTargets(candidates(), localHelperInstalled());
     return std::any_of(targets.cbegin(), targets.cend(), [this](const RunTarget &target) { return target.name == m_workflow; });
 }
 
@@ -315,7 +317,7 @@ QVariantList RunOnModel::workflowEntries() const {
                 return &candidate;
         return nullptr;
     };
-    for (const RunTarget &target : workflowTargets(all)) {
+    for (const RunTarget &target : workflowTargets(all, localHelperInstalled())) {
         const QString value = target.kind == QLatin1String("auto") ? QStringLiteral("auto") : target.name;
         QString state = target.state;
         QString text = targetText(value);
@@ -331,7 +333,7 @@ QVariantList RunOnModel::workflowEntries() const {
             detail = stateText(state);
         }
         QVariantMap entry{{"text", text}, {"value", value}, {"detail", detail},
-                          {"checked", target.name == m_workflow}, {"dim", state == QLatin1String("not_running") || state == QLatin1String("not_answering")}};
+                          {"checked", target.name == m_workflow}, {"dim", placeCannotRun(state)}};
         if (target.kind != QLatin1String("auto")) {
             entry.insert("place", placeOf(target.kind));
             entry.insert("placeHost", target.kind == QLatin1String("local") ? QString() : target.name);

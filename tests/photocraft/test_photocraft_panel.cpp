@@ -125,6 +125,17 @@ class TestPhotoCraftPanel : public QObject {
 private slots:
     // The panel shows the theme PhotoCraft shows (docs/photocraft-panel.md "Look"): PhotoCraft's own config first, then the suite's choice, then
     // PhotoCraft's defaults; "system" follows the desktop, and a theme the panel has no colours for is its mode's default.
+    // PhotoCraft's own override of its settings folder, which the companion follows too, is where the panel reads PhotoCraft's choice.
+    void photoCraftsConfigFolderMayBeMovedByItsOwnVariable() {
+        QTemporaryDir own;
+        qputenv("PHOTOCRAFT_CONFIG_DIR", own.path().toUtf8());
+        QCOMPARE(photoCraftConfigFolder(), own.path());
+        PhotoCraftTheme theme;
+        QVERIFY2(theme.watched().contains(own.path()), qPrintable(theme.watched().join(' ')));
+        qunsetenv("PHOTOCRAFT_CONFIG_DIR");
+        QVERIFY(photoCraftConfigFolder().endsWith(QStringLiteral("/photocraft")));
+    }
+
     void thePanelFollowsPhotoCraftsOwnTheme() {
         using Choice = PhotoCraftTheme::Choice;
         const auto is = [](const Choice &choice, const char *theme, bool light) { return choice.theme == QLatin1String(theme) && choice.light == light; };
@@ -351,7 +362,21 @@ private slots:
         QVERIFY(sameState(transition(state, Event::ofResult(done)), state)); // a second ending is no event
         state = transition(state, Event::ofStatus(ready()));
         QCOMPARE(state.phase, Phase::Ready);
-        QCOMPARE(state.last.outcome, Outcome::Done); // still shown
+        QCOMPARE(state.last.outcome, Outcome::Done); // still shown: the first status after the end is the picture the run left
+        state = transition(state, Event::ofStatus(ready()));
+        QCOMPARE(state.last.outcome, Outcome::Done); // the same picture: still shown
+        // The caption goes once the picture or its selection changes (spec 4.4 Done); a failure stays until it is dismissed or the next run.
+        StatusReply moved = ready();
+        moved.selection->x += 10;
+        QCOMPARE(transition(state, Event::ofStatus(moved)).last.outcome, Outcome::None);
+        StatusReply grown = ready();
+        grown.document->width += 100;
+        QCOMPARE(transition(state, Event::ofStatus(grown)).last.outcome, Outcome::None);
+        State failed = state;
+        failed.last = FillResult();
+        failed.last.outcome = Outcome::Failed;
+        failed.last.seen = true;
+        QCOMPARE(transition(failed, Event::ofStatus(moved)).last.outcome, Outcome::Failed);
     }
 
     // A done line that made 3 variations, as the state sees it.
@@ -547,7 +572,7 @@ private slots:
         QCOMPARE(line.event.variations, 0);
         line = read(R"j({"event": "done", "layer": "Generative Fill", "document": null, "seconds": {"out": 0.7, "fugue": 31.2, "back": 0.9}, "job": "3fa9c1", "visible": 1,
             "variations": [{"index": 1, "layer": "Fill 1 (1 of 3)", "preview": "/c/preview-1.png", "seed": 7},
-                           {"index": 2, "layer": "Fill 1 (2 of 3)", "preview": null, "seed": 8},
+                           {"index": 2, "layer": "Fill 1 (2 of 3)", "preview": null, "seed": 4294967295},
                            {"index": 3, "layer": "Fill 1 (3 of 3)", "preview": "/c/preview-3.png", "seed": null}]})j");
         QCOMPARE(line.kind, FillLine::Kind::Event);
         const Variations &variations = line.event.result.variations;
@@ -556,6 +581,7 @@ private slots:
         QCOMPARE(variations.items.size(), 3);
         QCOMPARE(variations.items.at(0).preview, QStringLiteral("/c/preview-1.png"));
         QCOMPARE(variations.items.at(0).seed, qint64(7));
+        QCOMPARE(variations.items.at(1).seed, qint64(4294967295)); // a seed past 32 bits, as Fugue's random ones are, keeps the variations
         QVERIFY(variations.items.at(1).preview.isEmpty()); // a picture Fugue could not make
         QCOMPARE(variations.items.at(2).seed, qint64(-1));
         QCOMPARE(line.event.result.layer, QStringLiteral("Generative Fill"));
@@ -1082,7 +1108,7 @@ until %5
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QCOMPARE(ended.count(), 1);
         QCOMPARE(ended.first().first().toString(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 6.1 s").arg(isolated(QStringLiteral("Fill"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 6.1\u00A0s").arg(isolated(QStringLiteral("Fill"))));
         QVERIFY(!panel.running());
         QVERIFY(panel.preview().isEmpty());
         // It is read again at once, and the result stays through it.
@@ -1166,7 +1192,7 @@ until %5
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready")); // no choice, no strip
         QVERIFY(!panel.deciding() && panel.variationRows().isEmpty());
         QVERIFY2(m_scene->started("run").first().startsWith(QStringLiteral("run fill --prompt a fern --json ")), qPrintable(m_scene->started("run").first())); // no --count
-        QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.0 s").arg(isolated(QStringLiteral("Fill"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.0\u00A0s").arg(isolated(QStringLiteral("Fill"))));
     }
 
     void theRepaintMarginIsSentOnlyWhenItIsNotTheDefaultAndOnlyAsANumberInRange() {
@@ -1399,6 +1425,9 @@ wait
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
         QCOMPARE(panel.resultText(), QStringLiteral("fugue-photocraft: error: --prompt needs a value"));
+        // The message's first line is plain words; what a program printed is only under Details.
+        QCOMPARE(panel.failureLine(), QStringLiteral("Generative fill did not finish."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("fugue-photocraft: error: --prompt needs a value"));
         QVERIFY(panel.savedTo().isEmpty());
         m_scene->write("fill.script", "exit 4\n");
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
@@ -1437,6 +1466,55 @@ wait
         QCOMPARE(panel.savedTo(), kept);
         panel.showSavedFile();
         QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(m_scene->dir.path())});
+        // The run finished and only the paste was refused (the companion's not_pasted): its words, never "did not finish"; the path under Details.
+        m_scene->write("fill.script", QStringLiteral(R"({"event": "failed", "reason": "Fugue's result is ready, but the picture changed size, so it was not pasted. Fugue's result is kept in %1.", "saved_to": "%1", "code": "not_pasted"}
+)").arg(kept));
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.failureLine(), QStringLiteral("Fugue's result is ready, but the picture changed size, so it was not pasted."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("Fugue's result is kept in %1.\nCode: not_pasted").arg(kept));
+    }
+
+    // A Fill that no model here can run (Fugue names a host that lacked the file instead, canvas_act_outcome): the line is the same for several
+    // codes, so Details carries Fugue's code with its words, and they can be told apart.
+    void aFailuresDetailsCarryFuguesCode() {
+        m_scene->write("fill.script", R"json({"event": "failed", "reason": "No model on this computer can run Generative fill. (0 of 2 run(s) finished.) (the model file \"qwen3/Qwen3-4B-Q8_0.gguf\" of 4280404704 bytes is not under /home/x/fugue-models)", "saved_to": null, "code": "model_missing"}
+)json");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        panel.setPrompt(QStringLiteral("a fern"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
+        QCOMPARE(panel.failureLine(), QStringLiteral("Generative fill did not finish. No model on this computer can run Generative fill."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("(0 of 2 run(s) finished.) (the model file \"qwen3/Qwen3-4B-Q8_0.gguf\" of 4280404704 bytes is not under "
+                                                        "/home/x/fugue-models)\nCode: model_missing"));
+    }
+
+    // Every failure's first line is plain words (owner's test, 2026-12-08: a raw `FUGUE_BIN is set to …` showed): a sentence with an environment
+    // variable, a path, a flag or a traceback is the Details', and the line is the action's name alone.
+    void aFailuresFirstLineIsPlainWords() {
+        const auto line = [](const QString &reason) { return PhotoCraftPanel().reasonWords(reason).value(QStringLiteral("line")).toString(); };
+        QCOMPARE(line(QStringLiteral("The graphics card ran out of memory. CUDA error: out of memory")), QStringLiteral("The graphics card ran out of memory."));
+        // A camera's file name is the person's, not a machine's: a variations refusal that names it is said.
+        QCOMPARE(line(QStringLiteral("The active document is now IMG_2041.jpg, not DSC_0001.jpg. Switch back to it.")),
+                 QStringLiteral("The active document is now IMG_2041.jpg, not DSC_0001.jpg."));
+        for (const char *raw : {"FUGUE_BIN is set to /opt/x/fugue, which is not an executable file.", "Traceback (most recent call last):",
+                                "fugue-photocraft: error: --prompt needs a value", "RuntimeError: CUDA out of memory.", "Could not read /tmp/a.png.",
+                                "Set connectAgents = true first."})
+            QVERIFY2(line(QString::fromUtf8(raw)).isEmpty(), raw);
+        const QVariantMap memory = PhotoCraftPanel().reasonWords(QStringLiteral("The graphics card ran out of memory. CUDA error: out of memory"));
+        QCOMPARE(memory.value(QStringLiteral("details")).toString(), QStringLiteral("CUDA error: out of memory"));
+        m_scene->write("fill.script", R"({"event": "failed", "reason": "FUGUE_BIN is set to /opt/x/fugue, which is not an executable file.", "saved_to": null}
+)");
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.failureLine(), QStringLiteral("Generative fill did not finish."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("FUGUE_BIN is set to /opt/x/fugue, which is not an executable file."));
     }
 
     // The Model (#847): an input that is a model file's name, not a choice; the panel does not list the files, Fugue does.
@@ -1679,14 +1757,14 @@ wait
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run expand --input ratio=16:9 --input orientation=portrait --json ")), qPrintable(m_scene->started("run").last()));
-        QCOMPARE(panel.resultText(), QStringLiteral("Expanded to 16:9, portrait · 6.1 s"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Expanded to 16:9, portrait · 6.1\u00A0s"));
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setInput(QStringLiteral("ratio"), QStringLiteral("original")); // one way round: no orientation
         QCOMPARE(inputNames(), (QStringList{"ratio"}));
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run expand --input ratio=original --json ")), qPrintable(m_scene->started("run").last()));
-        QCOMPARE(panel.resultText(), QStringLiteral("Expanded to the original shape · 6.1 s"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Expanded to the original shape · 6.1\u00A0s"));
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         panel.setInput(QStringLiteral("ratio"), QStringLiteral("none")); // back to one side: the side and the amount are sent again
         QVERIFY(panel.generate());
@@ -1722,7 +1800,7 @@ wait
                                         "\n");
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 6.1 s").arg(isolated(QStringLiteral("a red barn"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 6.1\u00A0s").arg(isolated(QStringLiteral("a red barn"))));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run create --prompt a red barn --input size=landscape --input result_as=image --json ")),
                  qPrintable(m_scene->started("run").last()));
         // As a layer: the run answers with a layer, and the words are a layer's.
@@ -1731,7 +1809,7 @@ wait
         m_scene->write("create.script", R"({"event": "done", "layer": "Create", "document": null, "seconds": {"out": 0.1, "fugue": 5, "back": 1}})"
                                         "\n");
         QVERIFY(panel.generate());
-        SOON_COMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 6.1 s").arg(isolated(QStringLiteral("Create"))));
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Added “%1” · 6.1\u00A0s").arg(isolated(QStringLiteral("Create"))));
         QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--input result_as=layer")), qPrintable(m_scene->started("run").last()));
         // Variations of a new image are a picture each, with nothing to choose from.
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
@@ -1740,7 +1818,7 @@ wait
         m_scene->write("create.script", R"j({"event": "done", "layer": null, "document": "a red barn (1 of 2)", "documents": ["a red barn (1 of 2)", "a red barn (2 of 2)"], "seconds": {"out": 0.1, "fugue": 5, "back": 1}})j"
                                         "\n");
         QVERIFY(panel.generate());
-        SOON_COMPARE(panel.resultText(), QStringLiteral("Opened 2 pictures in PhotoCraft · 6.1 s"));
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Opened 2 pictures in PhotoCraft · 6.1\u00A0s"));
         QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--count 2")), qPrintable(m_scene->started("run").last()));
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
     }
@@ -1794,7 +1872,7 @@ wait
                                         "\n");
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Selected “%1” · 7.0 s").arg(isolated(QStringLiteral("the left flower pot"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Selected “%1” · 7.0\u00A0s").arg(isolated(QStringLiteral("the left flower pot"))));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run select --prompt the left flower pot --json ")), qPrintable(m_scene->started("run").last()));
         // With a selection it is the area to look in, and the form says so.
         m_scene->write("status.json", R"({"connected": true, "version": "0.24.0", "document": {"name": "pots.png", "width": 1152, "height": 896}, "selection": {"x": 45, "y": 565, "width": 137, "height": 207}, "reason": null, "code": null})"
@@ -1810,7 +1888,7 @@ wait
                                                 "\n");
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY(panel.generate());
-        SOON_COMPARE(panel.resultText(), QStringLiteral("Selected the subject · 19.0 s"));
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Selected the subject · 19.0\u00A0s"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run select-subject --json ")), qPrintable(m_scene->started("run").last()));
         // Any other action has nothing to say about where it looks.
         panel.selectAction(QStringLiteral("select"));
@@ -1837,6 +1915,7 @@ wait
         QCOMPARE(panel.modelsKind(), QStringLiteral("missing"));
         QCOMPARE(panel.modelsText(), QStringLiteral("Generative fill needs 3 models (8.9 GB) the first time. License: Apache-2.0."));
         QVERIFY(panel.canGetReady());
+        QCOMPARE(panel.primaryText(), QStringLiteral("Download 8.9 GB")); // the one next step is the primary (spec 4.4 Models missing)
         QVERIFY(!panel.canGenerate());
         QCOMPARE(panel.blocker(), QStringLiteral("Get the models first."));
         QVERIFY(!panel.generate());
@@ -1847,6 +1926,7 @@ wait
         panel.readinessChanged();
         QCOMPARE(panel.modelsText(), QStringLiteral("Downloading 1 of 3 · 1.2 of 8.9 GB"));
         QVERIFY(!panel.canGetReady());
+        QCOMPARE(panel.primaryText(), QStringLiteral("Generate")); // disabled while it downloads
         QCOMPARE(panel.blocker(), QStringLiteral("The models are downloading."));
         models.kind = ModelsReadiness::Kind::Broken;
         models.reason = QStringLiteral("Generative fill needs the Segment pack.");
@@ -2030,7 +2110,7 @@ wait
         // Remove: no prompt of its own, and a fixed seed.
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run remove --json ")), qPrintable(line)); // no prompt: none is sent
-        QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.5 s").arg(isolated(QStringLiteral("Removed"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.5\u00A0s").arg(isolated(QStringLiteral("Removed"))));
         panel.setPrompt(QStringLiteral("a clean wall"));
         panel.setSeedText(QStringLiteral("77"));
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
@@ -2038,26 +2118,26 @@ wait
         // Expand: no prompt, the seed it takes, one --input for each choice, and its result in words of what was asked.
         runOnce(QStringLiteral("expand"), done(R"("layer": null, "document": null,)"));
         QVERIFY2(line.startsWith(QStringLiteral("run expand --seed 77 --input side=right --input amount=25% --json ")), qPrintable(line)); // no prompt although one was typed
-        QCOMPARE(panel.resultText(), QStringLiteral("Expanded right by 25% · 3.5 s"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Expanded right by 25% · 3.5\u00A0s"));
         panel.setInput(QStringLiteral("side"), QStringLiteral("left"));
         panel.setInput(QStringLiteral("amount"), QStringLiteral("50%"));
         panel.setInput(QStringLiteral("side"), QStringLiteral("sideways")); // not a choice: nothing changes
         panel.setInput(QStringLiteral("mood"), QStringLiteral("calm"));     // not an input
         runOnce(QStringLiteral("expand"), done(QString()));
         QVERIFY2(line.startsWith(QStringLiteral("run expand --seed 77 --input side=left --input amount=50% --json ")), qPrintable(line));
-        QCOMPARE(panel.resultText(), QStringLiteral("Expanded left by 50% · 3.5 s"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Expanded left by 50% · 3.5\u00A0s"));
         // Upscale: no seed (it takes none, though one is fixed), a scale; a picture opened in PhotoCraft.
         panel.selectAction(QStringLiteral("upscale"));
         panel.setInput(QStringLiteral("scale"), QStringLiteral("4x"));
         runOnce(QStringLiteral("upscale"), done(R"("layer": null, "document": "nook-4x.png",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run upscale --input method=fast --input scale=4x --json ")), qPrintable(line));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 3.5 s").arg(isolated(QStringLiteral("nook-4x.png"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 3.5\u00A0s").arg(isolated(QStringLiteral("nook-4x.png"))));
         runOnce(QStringLiteral("upscale"), done(QString()));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened a picture in PhotoCraft · 3.5 s"));
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened a picture in PhotoCraft · 3.5\u00A0s"));
         // Cut out: nothing but its name.
         runOnce(QStringLiteral("cutout"), done(R"("layer": "Cutout",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run cutout --json ")), qPrintable(line));
-        QCOMPARE(panel.resultText(), QStringLiteral("Added layer “%1” · 3.5 s").arg(isolated(QStringLiteral("Cutout"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.5\u00A0s").arg(isolated(QStringLiteral("Cutout"))));
         // A refusal is the companion's plain words, as a failed line says it.
         runOnce(QStringLiteral("remove"), QStringLiteral(R"({"event": "failed", "reason": "Select an area in PhotoCraft first.", "saved_to": null})") + "\n");
         QCOMPARE(panel.resultKind(), QStringLiteral("failed"));
@@ -2128,6 +2208,12 @@ wait
         QCOMPARE(panel.modelsText(), models.reason);
         QCOMPARE(panel.blocker(), QStringLiteral("Remove background cannot run.")); // not the same words twice: the models line says why
         QVERIFY(!panel.canGenerate());
+        // A pack that is not installed: said once, with where to get it (spec 4.4 Pack missing); this window has no Settings of its own.
+        models.reason.clear();
+        models.packMissing = true;
+        panel.readinessChanged();
+        QCOMPARE(panel.modelsText(), QStringLiteral("Remove background needs its pack. Install it in Fugue › Settings › Packs."));
+        QVERIFY(!panel.canGenerate() && !panel.canGetReady());
     }
 
     // Fill with no words (#847, OpenFill's empty prompt): allowed, nothing is sent as a prompt (Fugue then fills from the surroundings), the field says so.

@@ -331,9 +331,12 @@ private slots:
                                    candidate("gx10", "fugue-helper", "http://gx10.example:8787", {}, false),
                                    candidate("Pod", "runpod", {}, {}, false), candidate("fal", "fal", "https://fal.run", {})};
         QStringList names;
-        for (const RunTarget &target : workflowTargets(all))
+        for (const RunTarget &target : workflowTargets(all, true))
             names << target.name + ":" + target.state;
         QCOMPARE(names, (QStringList{":unknown", "local:ready", "gx10:not_answering", "Pod:not_running"}));
+        // With no Fugue helper here, This computer is not ready (owner's test, 2026-12-08: a worktree with none was called ready, and
+        // Automatic sent the run to a host).
+        QCOMPARE(workflowTargets(all, false).at(1).state, QStringLiteral("no_helper"));
     }
 
     // --- pins ---

@@ -73,11 +73,12 @@ bool sameVariations(const Variations &a, const Variations &b) {
 }
 
 bool sameResult(const FillResult &a, const FillResult &b) {
-    return a.outcome == b.outcome && a.settled == b.settled && a.keptCount == b.keptCount && a.keptIndex == b.keptIndex && sameVariations(a.variations, b.variations) && a.layer == b.layer && a.document == b.document && a.documents == b.documents && sameRequest(a.request, b.request) && a.reason == b.reason && a.savedTo == b.savedTo && a.seconds.out == b.seconds.out
+    return a.outcome == b.outcome && a.code == b.code && a.seen == b.seen && a.settled == b.settled && a.keptCount == b.keptCount && a.keptIndex == b.keptIndex && sameVariations(a.variations, b.variations) && a.layer == b.layer && a.document == b.document && a.documents == b.documents && sameRequest(a.request, b.request) && a.reason == b.reason && a.savedTo == b.savedTo && a.seconds.out == b.seconds.out
            && a.seconds.fugue == b.seconds.fugue && a.seconds.back == b.seconds.back;
 }
 
-bool sameStatus(const StatusReply &a, const StatusReply &b) {
+// The same picture and the same selection in it.
+bool samePicture(const StatusReply &a, const StatusReply &b) {
     const auto sameDocument = [&] {
         if (a.document.has_value() != b.document.has_value())
             return false;
@@ -89,7 +90,11 @@ bool sameStatus(const StatusReply &a, const StatusReply &b) {
         return !a.selection || (a.selection->x == b.selection->x && a.selection->y == b.selection->y && a.selection->width == b.selection->width
                                 && a.selection->height == b.selection->height);
     };
-    return a.connected == b.connected && a.version == b.version && a.reason == b.reason && a.code == b.code && sameDocument() && sameSelection();
+    return sameDocument() && sameSelection();
+}
+
+bool sameStatus(const StatusReply &a, const StatusReply &b) {
+    return a.connected == b.connected && a.version == b.version && a.reason == b.reason && a.code == b.code && samePicture(a, b);
 }
 
 } // namespace
@@ -117,6 +122,7 @@ void settled(State &next, const State &before, const SettleAnswer &answer) {
         }
         result.outcome = Outcome::Failed;
         result.reason = answer.reason;
+        result.code = answer.code;
         break;
     case SettleAnswer::Kind::Kept:
         result.outcome = Outcome::Done;
@@ -177,6 +183,12 @@ State transition(const State &state, const Event &event) {
     // The data the event carries, by the event.
     switch (event.kind) {
     case Ev::Status:
+        if (next.phase != Phase::Choosing && (state.last.outcome == Outcome::Done || state.last.outcome == Outcome::Cancelled)) {
+            if (!state.last.seen)
+                next.last.seen = true;
+            else if (!samePicture(state.status, event.status))
+                next.last = FillResult(); // the caption was about a picture that is no longer as it was
+        }
         next.status = event.status;
         next.reason = next.phase == Phase::NotRunning ? event.status.reason : QString();
         if (event.status.connected)

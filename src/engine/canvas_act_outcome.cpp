@@ -53,12 +53,12 @@ std::optional<Error> nothingSelected(const Errors &errors, const ActionGraph &gr
     return std::nullopt;
 }
 
-Error failureOf(const Errors &errors, const QString &actionName) {
+Error failureOf(const Errors &errors, const QString &actionName, const QHash<QString, QString> &hosts) {
     const auto hard = std::find_if(errors.cbegin(), errors.cend(), [](const Error &e) { return e.severity == Error::Severity::Error; });
     const Error first = hard != errors.cend()
                             ? *hard
                             : makeError(QStringLiteral("node_failed"), QCoreApplication::translate("CanvasActions", "%1 did not finish.").arg(actionName));
-    const QString words = plainWords(first, actionName);
+    const QString words = plainWords(first, actionName, hosts.value(first.node));
     return makeError(first.code, words, first.message != words ? first.message : QString());
 }
 
@@ -106,6 +106,8 @@ QString ActOutcome::note(const QString &run, const QJsonObject &event) {
         return landed;
     } else if (kind == QLatin1String("node.error")) {
         m_errors[run] << Error::fromJson(event.value("error").toObject());
+        if (const QString host = event.value("host").toString(); !host.isEmpty())
+            m_hosts[run].insert(event.value("node").toString(), host);
     } else if (kind == QLatin1String("run.done")) {
         for (const QJsonValue &value : event.value("errors").toArray())
             m_errors[run] << Error::fromJson(value.toObject());
@@ -150,12 +152,13 @@ ActOutcome::RunEnd ActOutcome::settle(const QString &run, const QString &status,
     const QStringList made = m_made.take(run);
     const QList<Selected> selected = m_selected.take(run);
     const Errors seen = m_errors.take(run) + errors;
+    const QHash<QString, QString> hosts = m_hosts.take(run);
     RunEnd end;
     if (status != QLatin1String("ok")) {
         if (m_firstNotOk.isEmpty())
             m_firstNotOk = status;
         if (status != QLatin1String("cancelled"))
-            end.error = nothingSelected(seen, m_graph, m_words, m_inArea, m_aim).value_or(failureOf(seen, m_actionName));
+            end.error = nothingSelected(seen, m_graph, m_words, m_inArea, m_aim).value_or(failureOf(seen, m_actionName, hosts));
         return end;
     }
     if ((end.error = elsewhere(run, writes, made)))

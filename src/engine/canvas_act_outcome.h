@@ -29,9 +29,10 @@
 
 namespace fugue::canvas {
 
-// The error a failed run is reported by: its first hard error, else "<action> did not finish." `message` is in plain words (design 4);
-// `hint` holds the original sentence when the plain words replaced it.
-Error failureOf(const Errors &errors, const QString &actionName);
+// The error a failed run is reported by: its first hard error, else "<action> did not finish." `message` is in plain words (design 4),
+// naming the place off this computer its node ran on (`hosts`, node to instance: node.error's `host`); `hint` holds the original sentence
+// when the plain words replaced it.
+Error failureOf(const Errors &errors, const QString &actionName, const QHash<QString, QString> &hosts = {});
 
 // A select action's run that found nothing (#238), in plain words: "Nothing matched “mug”. Try fewer words.", "Nothing matched “mug” in the
 // area. Try fewer words, or look in the whole picture." when the run looked only in an area (`inArea`), or, for an action with no
@@ -93,6 +94,7 @@ private:
     };
     QHash<QString, QList<Selected>> m_selected;
     QHash<QString, Errors> m_errors;
+    QHash<QString, QHash<QString, QString>> m_hosts; // by run: a failed node's place off this computer (node.error's `host`)
 };
 
 } // namespace fugue::canvas

@@ -606,6 +606,8 @@ add_test(NAME sign_sums COMMAND bash ${CMAKE_SOURCE_DIR}/tests/sign_sums.sh ${CM
 add_test(NAME pod_watch COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pod_watch.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME install_helper COMMAND bash ${CMAKE_SOURCE_DIR}/tests/install_helper.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME package_helper_lock COMMAND bash ${CMAKE_SOURCE_DIR}/tests/package_helper_lock.sh ${CMAKE_SOURCE_DIR})
+# bin/worktree links the main checkout's helper builds into a new worktree (bin/link-helpers), against a scratch repository.
+add_test(NAME link_helpers COMMAND bash ${CMAKE_SOURCE_DIR}/tests/link_helpers.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME apprun COMMAND bash ${CMAKE_SOURCE_DIR}/packaging/appimage/test-apprun.sh)
 add_test(NAME qml_imports COMMAND bash ${CMAKE_SOURCE_DIR}/packaging/appimage/check-qml-imports.sh)
 add_test(NAME qml_web_links COMMAND bash ${CMAKE_SOURCE_DIR}/tests/qml_web_links.sh ${CMAKE_SOURCE_DIR})

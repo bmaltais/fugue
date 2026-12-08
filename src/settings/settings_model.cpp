@@ -356,7 +356,7 @@ QVariantList SettingsModel::runOnPlaces() const {
     }
     QVariantList places;
     QStringList values;
-    for (const RunTarget &target : workflowTargets(candidates)) {
+    for (const RunTarget &target : workflowTargets(candidates, localHelperInstalled())) {
         const QString value = target.kind == QLatin1String("auto") ? QStringLiteral("auto") : target.name;
         const QString text = value == QLatin1String("auto") ? tr("Automatic") : value == QLatin1String("local") ? tr("This computer") : value;
         places.append(QVariantMap{{"value", value}, {"text", text}});

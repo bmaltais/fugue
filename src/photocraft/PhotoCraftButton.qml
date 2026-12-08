@@ -29,8 +29,10 @@ Item {
     Accessible.role: Accessible.Button
     Accessible.name: text !== "" ? text : tip
     Accessible.onPressAction: if (enabled) button.tapped()
-    Keys.onReturnPressed: event => KitKeys.press(event, () => button.tapped())
-    Keys.onEnterPressed: event => KitKeys.press(event, () => button.tapped())
+    // False: Return and Enter do nothing here (a question's answers: a stray Enter never answers it). Space still presses it.
+    property bool enterPresses: true
+    Keys.onReturnPressed: event => { if (button.enterPresses) KitKeys.press(event, () => button.tapped()); else event.accepted = true }
+    Keys.onEnterPressed: event => { if (button.enterPresses) KitKeys.press(event, () => button.tapped()); else event.accepted = true }
     Keys.onSpacePressed: event => KitKeys.press(event, () => button.tapped())
 
     Rectangle {

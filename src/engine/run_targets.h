@@ -31,10 +31,17 @@ struct RunTarget {
     QString name;
     // "auto", "local", "host" (a paired helper), "runpod", "cloud" (a service off this machine), "server" (a model server such as omarchy).
     QString kind;
-    // "ready", "not_running" (a RunPod instance with no pod up), "not_answering", or "unknown" (not asked yet; Automatic and This computer).
+    // "ready", "not_running" (a RunPod instance with no pod up), "not_answering", "no_helper" (This computer, with no Fugue helper installed),
+    // or "unknown" (not asked yet; Automatic).
     QString state;
     QString title;
 };
+
+// Whether a place in `state` cannot run a stage now: "not_running", "not_answering" or "no_helper". The one list the window's Run on, the
+// PhotoCraft panel's tone and its Generate blocker read.
+bool placeCannotRun(const QString &state);
+// The one sentence, translated, for This computer with no Fugue helper ("no_helper").
+QString noHelperText();
 
 QString targetKind(const ProviderInstance &instance);
 
@@ -47,8 +54,11 @@ QString targetState(const Candidate &candidate);
 // helper serves.
 bool canRunCapability(const Candidate &candidate, const QString &capability);
 
-// The workflow's choices: Automatic, This computer, then each enabled paired helper and RunPod instance in the user's order.
-QList<RunTarget> workflowTargets(const QList<Candidate> &candidates);
+// The workflow's choices: Automatic, This computer, then each enabled paired helper and RunPod instance in the user's order. This computer is
+// ready when it has a Fugue helper (`localHelper`, localHelperInstalled()), else "no_helper": nothing here runs a stage.
+QList<RunTarget> workflowTargets(const QList<Candidate> &candidates, bool localHelper);
+// Whether this computer has a Fugue helper to run stages (helperProgram finds one; FUGUE_HELPER set empty is none).
+bool localHelperInstalled();
 
 // The choices for one node that needs `capability`: Automatic first, then only the instances that can run it, in the user's order.
 // This computer is the local helper's own instance (a stage) or a model server on this machine.

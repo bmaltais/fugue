@@ -119,6 +119,14 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-08 The PhotoCraft panel's run and review (#847, slice 3 of workbench fugue-photocraft/panel-ux-spec.md; details decided by the agent, confidence per point, the owner's to overturn)
+
+- Control: `src/photocraft/PhotoCraftWindow.qml`: the run view `photoCraftRun` (`photoCraftRunCaption`, `photoCraftPreview`, `photoCraftRunWords`, `photoCraftRunTime`, `photoCraftProgress`), the review `photoCraftVariationsStrip` (`photoCraftVariationsTitle`, `photoCraftVariationSeed`, `photoCraftVariationPreview`, tiles `photoCraftVariation-N`, `photoCraftVariationsCaption`), the question sheet `photoCraftPlaceAsk` with `photoCraftPlaceAskCancel` and `photoCraftPlaceAskYes` in the footer; new `PhotoCraftPreview`; `PhotoCraftPlaceQuestion` (a dialog) removed.
+- Old: the run and a small strip above a dimmed form; Enter on a tile showed it; the question a separate dialog wherever the compositor put it; Get ready in the message with Generate disabled; the last result until the next run; a raw first sentence after "did not finish"; a free height that Hyprland tiled.
+- New: the body becomes the run, then the review (keys ← → 1–4, Enter, Shift+Enter); the question a sheet in the body (Cancel focused, Enter nothing, Escape Cancel); the primary **Download 8.7 GB** when models are missing; the caption goes on any change; a plain first line; a fixed size in both directions; the place chip only off this computer.
+- Taken without the owner: **a fixed height of about 380 px, what the review needs whole** (medium: only min = max floats a window in Hyprland and sway with no rule, and the frame is meant still; the large picture is what a person judges, so the review sets the height and Fill with Options closed has room left below, which the coordinator's 300 px default had avoided; Options open scrolls); **the result caption goes on a status change but a failure stays** (medium-high: a refused paste reports a size change, which the next status shows, and its Show file must stay); **a `moved` refusal of the variations is said without "did not finish"** (medium-high: the run finished); **the plain-words test is a pattern** (paths, URLs, flags, `NAME_LIKE` names, tracebacks; medium: the companion has no separate plain line); **the elapsed seconds are the window's clock** (high: presentation only).
+- Not checked by a person: a real PhotoCraft beside it, a screen reader, the float on the owner's Hyprland (inferred from the min = max rule).
+
 ### 2026-12-08 The PhotoCraft panel's actions and words (#847, slice 2 of workbench fugue-photocraft/panel-ux-spec.md; details decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: `src/photocraft/PhotoCraftWindow.qml`: the action bar `photoCraftActions` (`photoCraftActionBar`, a radio group with segments `photoCraftAction-<name>`; `photoCraftActionMore`, a menu button opening `photoCraftActionMenu`), `photoCraftDescription`, Options `photoCraftOptions` with `photoCraftOptionsSummary`, the seed row `photoCraftSeedRow` (`photoCraftSeed`, `photoCraftSeedClear`, `photoCraftSeedRoll`), `photoCraftRecheck`, `photoCraftProblemDetails`, the failure message `photoCraftFailure` (the footer caption stays `photoCraftResult`). Shared parts: `PhotoCraftSegment`, `PhotoCraftFocusRing`, `PhotoCraftTipRule`, `PhotoCraftDetails`.
@@ -3255,3 +3263,23 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Floor (rows the menu's 2 × text size), Keyboard (one Tab stop, arrows, Enter, Escape returns to the chip), Learned place (the chip is where it was; the rows are the node mark's and the App view's menu), Right to left (the menu mirrors from the overlay: `aDifferingRowSaysWhereItRunsAtTheEndEdge`, `theLinesMirrorRightToLeft`), Accessible (each row a menu item named by its text and detail, a line static text). Tests: `test_run_on_window`, `test_run_cost_window`.
 - Pictures: `~/.cache/fugue-verify/2026-12-07-run-on-one-menu/` (the common case, and every section shown), not kept in the repository.
 - Not checked by a person: the menu on a real display, a long service or node name at the menu's widest.
+
+### 2026-12-08 The PhotoCraft panel grows down to its Options (#847, slice 3; owner: "I would rather the window expand down to not hide options unless absolutely necessary"; the rule decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/photocraft/PhotoCraftWindow.qml` (`frameHeight`, `formHeight`). Supersedes the fixed 380 px height of the slice-1 entry above.
+- Old: about 380 px tall always; Options open scrolled the body, and Run on, their last row, sat below the fold.
+- New: the height is the most of 380 px and the action bar with the form as it is, Options open or closed, up to the screen less 48 px; least and most size move together, so a tiling compositor still floats it. A run, the variations and a question keep the height; a message takes its room from the body. Past the screen the body scrolls and opening Options scrolls them into view, as before.
+- Why: no scrolling to reach a control the person just opened (steering: a scroll to find a row is a second motion); the primary stays at the footer's end, so its place relative to the window never changes.
+- Rules met: Learned place (the footer and its primary end the window at every height), Keyboard (unchanged), Right to left (unchanged).
+- Not checked by a person: the resize under Hyprland and sway on a real display.
+
+### 2026-12-08 Every PhotoCraft panel control fits the window, every segment's word whole (#847, slice 3; owner's test: "content cut off on the right"; decided by the agent, confidence high, the owner's to overturn)
+
+- Controls: `src/photocraft/PhotoCraftWindow.qml` (the Options sliders' rail, the action bar's More, an input row's segments or list), `PhotoCraftSegment.qml` (`texts`, `fullWidth`), `PhotoCraftSegmented.qml` (its least width).
+- Old: an Options slider's rail took the form's width, and the slider sets that width, so once the window was wider for a moment the form stayed wider: on Remove with Options open the description, the Margin field, the Seed's dice and the Model and Run on chevrons ran past the right edge. More cut "Upscale" to "Upsc…"; Create's Size cut "Landscape".
+- New: the rail takes the body's width, which follows the window. More is as wide as its widest name with the chevron needs (one quarter when that is enough), and the bar's three segments share the rest, so the bar does not move as the choice changes. A chooser whose words do not fit its segments is a list, as one with more than four choices already was (a glyph segment, Expand's sides, needs only its glyph's room).
+- Why: a control past the window's edge cannot be read or pressed; a cut word on a fixed choice hides which choice it is (Floor).
+- Rules met: Floor (every word whole), Learned place (More's width is fixed by the names it can show, not by the one shown), Keyboard (unchanged).
+- Test: `test_photocraft_window` `everyControlFitsTheWindow` walks every shown item in each state (each action, Options closed, open, and open after a wider moment; a run, the review, a question, the problems, a message) at text size 12 and 16 and names any item past the edge, a text cut inside its own width, or a segment's word cut.
+- Pictures: `~/.cache/fugue-verify/2026-12-08-panel-fit/` (each action with Options open, contact sheet), not kept in the repository.
+- Not checked by a person: the panel under Hyprland on a real display (the moment the window was wider is inferred, not seen).

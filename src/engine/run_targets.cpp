@@ -1,5 +1,6 @@
 #include "engine/run_targets.h"
 
+#include <QCoreApplication>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -76,10 +77,18 @@ bool canRunAll(const Candidate &candidate, const QList<QStringList> &needs) {
     });
 }
 
-QList<RunTarget> workflowTargets(const QList<Candidate> &candidates) {
+bool localHelperInstalled() { return !helperProgram(hasNvidiaGpu()).isEmpty(); }
+
+bool placeCannotRun(const QString &state) {
+    return state == QLatin1String("not_running") || state == QLatin1String("not_answering") || state == QLatin1String("no_helper");
+}
+
+QString noHelperText() { return QCoreApplication::translate("fugue::RunTargets", "This computer has no Fugue helper installed."); }
+
+QList<RunTarget> workflowTargets(const QList<Candidate> &candidates, bool localHelper) {
     QList<RunTarget> targets;
     targets.append({QString(), QStringLiteral("auto"), QStringLiteral("unknown"), QString()});
-    targets.append({QStringLiteral("local"), QStringLiteral("local"), QStringLiteral("ready"), QString()});
+    targets.append({QStringLiteral("local"), QStringLiteral("local"), localHelper ? QStringLiteral("ready") : QStringLiteral("no_helper"), QString()});
     for (const Candidate &candidate : candidates) {
         if (!candidate.instance.enabled)
             continue;

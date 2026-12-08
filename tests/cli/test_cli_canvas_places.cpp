@@ -145,7 +145,11 @@ private slots:
         QVERIFY(pod.value("off_machine").toBool());
         QVERIFY(!pod.value("allowed").toBool());
         QVERIFY(!listed.place("local").contains("off_machine"));
-        QCOMPARE(listed.place("local").value("state").toString(), QString("ready"));
+        // This computer has no Fugue helper here (FUGUE_HELPER is set empty): not ready, and Automatic says where it goes instead (owner's test,
+        // 2026-12-08: a worktree with none was called ready while Automatic sent the run to a host).
+        QCOMPARE(listed.place("local").value("state").toString(), QString("no_helper"));
+        QCOMPARE(listed.place("local").value("reason").toString(), QString("This computer has no Fugue helper installed."));
+        QVERIFY(listed.place("").value("reason").toString().contains("Automatic runs AI work on a host or service"));
         // An action that is not there is named back with the ones that are.
         QCOMPARE(fugue({"canvas", "places", "nowhere", "--json"}).errorCode(), QString("file_not_found"));
     }
@@ -220,8 +224,11 @@ private slots:
         QCOMPARE(away.errorCode(), QString("provider_unreachable"));
         QVERIFY2(away.error().value("message").toString().contains("gx10"), away.out.constData());
         QCOMPARE(fugue(act + QStringList{"--on", "auto"}).errorCode(), QString("model_missing"));
-        QCOMPARE(fugue({"canvas", "places", "generative-fill", "--json"}).place("").value("default").toString(), QString("gx10"));
-        QCOMPARE(fugue({"canvas", "places", "generative-fill", "--json"}).place("").value("default_by").toString(), QString("computer"));
+        const QJsonObject automatic = fugue({"canvas", "places", "generative-fill", "--json"}).place("");
+        QCOMPARE(automatic.value("default").toString(), QString("gx10"));
+        QCOMPARE(automatic.value("default_by").toString(), QString("computer"));
+        // With no Fugue helper here, Automatic's reason names the place the setting sends the work to.
+        QVERIFY2(automatic.value("reason").toString().endsWith("Automatic runs AI work on gx10."), qPrintable(automatic.value("reason").toString()));
         write(path("config/fugue/settings.json"), R"({"run_on": "gone"})");
         QCOMPARE(fugue(act).errorCode(), QString("model_missing"));
         QVERIFY(!fugue({"canvas", "places", "generative-fill", "--json"}).place("").contains("default"));
