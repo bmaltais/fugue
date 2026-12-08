@@ -645,6 +645,9 @@ set(fugue_test_bin ${CMAKE_BINARY_DIR}/test-bin)
 file(MAKE_DIRECTORY ${fugue_test_bin})
 file(WRITE ${fugue_test_bin}/omarchy-local-ai "#!/bin/sh\necho 'tests never run the real omarchy-local-ai' >&2\nexit 1\n")
 file(CHMOD ${fugue_test_bin}/omarchy-local-ai PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+# Nor the real tailscale (Settings > Providers lists the tailnet from `tailscale status`): a test gives SettingsModel a fake runner.
+file(WRITE ${fugue_test_bin}/tailscale "#!/bin/sh\necho 'tests never run the real tailscale' >&2\nexit 1\n")
+file(CHMOD ${fugue_test_bin}/tailscale PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 # A test run by hand has no ctest to prepend it: tests/test_environment.cpp puts the same folder first on PATH (a machine that has the real
 # omarchy-local-ai listed its models in the first-run picker test, which passed only under ctest, 2026-11-27).
 target_compile_definitions(fugue_test_support PRIVATE FUGUE_TEST_BIN="${fugue_test_bin}")

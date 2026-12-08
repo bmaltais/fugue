@@ -291,6 +291,27 @@ QString pairedHostsProblem(const OmarchyPaths &omarchy) {
 
 namespace {
 
+// A host row of network.json (omarchy-local-ai agent_local.py survey_network): its `host`, else the first part of its `dns`.
+QString networkHostName(const QJsonObject &row) {
+    return row.value("host").toString(row.value("dns").toString().section(QLatin1Char('.'), 0, 0));
+}
+
+} // namespace
+
+QStringList omarchyNetworkHosts(const OmarchyPaths &omarchy) {
+    const Result<QJsonObject> network = readJsonObject(QDir(omarchy.stateDir).filePath("network.json"));
+    QStringList hosts;
+    if (!network)
+        return hosts;
+    const QJsonObject rows = network->value("hosts").toObject();
+    for (auto it = rows.begin(); it != rows.end(); ++it)
+        if (const QString host = networkHostName(it.value().toObject()); !host.isEmpty())
+            hosts << host;
+    return hosts;
+}
+
+namespace {
+
 // This computer's and each paired host's omarchy instance (8.2).
 QList<ProviderInstance> omarchyDefaults(const OmarchyPaths &omarchy) {
     ProviderInstance local;
@@ -306,7 +327,7 @@ QList<ProviderInstance> omarchyDefaults(const OmarchyPaths &omarchy) {
     QMap<QString, QString> paired; // host -> dns, in name order
     const auto take = [&paired](const QJsonObject &row) {
         const QString dns = row.value("dns").toString();
-        const QString host = row.value("host").toString(dns.section(QLatin1Char('.'), 0, 0));
+        const QString host = networkHostName(row);
         if (row.value("paired").toBool() && !host.isEmpty() && !dns.isEmpty() && !paired.contains(host))
             paired.insert(host, dns);
     };

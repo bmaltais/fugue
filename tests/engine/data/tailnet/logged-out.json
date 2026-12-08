@@ -1,0 +1,29 @@
+{
+  "Version": "1.90.6-t",
+  "TUN": true,
+  "HaveNodeKey": false,
+  "AuthURL": "",
+  "TailscaleIPs": null,
+  "MagicDNSSuffix": "tail1234.ts.net",
+  "Health": [],
+  "User": {},
+  "BackendState": "NeedsLogin",
+  "Self": {
+    "ID": "nlaptop",
+    "PublicKey": "nodekey:laptop",
+    "HostName": "laptop",
+    "DNSName": ".tail1234.ts.net.",
+    "OS": "linux",
+    "UserID": 1,
+    "TailscaleIPs": [
+      "100.64.0.1",
+      "fd7a:115c:a1e0::1"
+    ],
+    "Online": false,
+    "LastSeen": "0001-01-01T00:00:00Z",
+    "Active": false,
+    "ExitNode": false,
+    "ExitNodeOption": false
+  },
+  "Peer": null
+}

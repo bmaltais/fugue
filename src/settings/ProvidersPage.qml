@@ -225,16 +225,17 @@ ColumnLayout {
     function presetAdded(p) {
         return p.keyUrl !== "" && p.type !== "runpod" && model.providers.some(x => x.preset === p.id)
     }
-    // `address`: what the person typed on the row of a preset that asks for it first (a helper by address).
+    // `address`: what the person typed on the row of a preset that asks for it first (a helper by address), or an ssh host's
+    // destination from the computer field. The name of the entry added, or "" when none was.
     function addPreset(id, address) {
         const p = presets.find(x => x.id === id)
         if (!p)
-            return
+            return ""
         if (presetAdded(p)) {
             page.show(model.providers.find(x => x.preset === id).name, "providerKey-#")
-            return
+            return ""
         }
-        const name = model.presetName(id)
+        const name = model.presetName(id, address ?? "")
         const wasOpen = expandedName
         const accountWasOpen = accountOpen
         search.text = ""
@@ -248,10 +249,20 @@ ColumnLayout {
             expandedName = wasOpen
             accountOpen = accountWasOpen
             keep = null
-            return
+            return ""
         }
         catalogueOpen = false
+        return name
     }
+    // The computer field of "Run AI models on another computer": an ssh host by the name typed or chosen, then today's Test (connect and
+    // describe; with no helper there, the install it offers).
+    function addComputer(destination) {
+        const name = addPreset("ssh-host", destination)
+        if (name !== "")
+            model.testProvider(name)
+    }
+    // The Tailscale network as the computer field lists it (SettingsModel::readTailnet), read when the field opens; empty until then.
+    property var tailnet: ({})
     // The trash always asks, naming what is lost (provider_lifecycle.h).
     function askRemove(row) {
         page.removeRow = row
@@ -1275,6 +1286,46 @@ ColumnLayout {
                                             function onAccepted() { addChip.tapped() } // Enter adds
                                         }
                                     }
+                                    // An ssh host: the computer, typed or picked from the Tailscale network (read when the list opens).
+                                    KitComboBox {
+                                        id: computer
+                                        objectName: "providerPresetComputer-" + preset.modelData.id
+                                        readonly property var read: page.tailnet
+                                        look: page.look
+                                        visible: preset.modelData.type === "ssh"
+                                        Layout.fillWidth: false
+                                        implicitWidth: 40 * page.u
+                                        label: qsTr("Computer")
+                                        placeholder: qsTr("gx10 or user@host")
+                                        offered: page.model.tailnetOffered
+                                        rows: (read.rows ?? []).map(r => ({text: r.name, detail: r.line, dot: r.online ? "on" : "off", dim: !r.online || !r.choosable,
+                                                                           enabled: r.choosable || r.added !== "", mark: r.added !== "" ? qsTr("Added: show it") : "", added: r.added,
+                                                                           name: qsTr("%1, %2").arg(r.name).arg(r.line.replace(/ · /g, ", "))}))
+                                        message: read.state === "loggedOut" ? qsTr("Tailscale is logged out on this computer: type a name, or log in to Tailscale to pick from your network.")
+                                               : read.state === "failed" || read.state === "notInstalled" ? qsTr("Couldn't read your Tailscale network: type a name.")
+                                               : read.state === "running" && rows.length === 0 ? qsTr("No other computers on your Tailscale network: type a name.") : ""
+                                        detail: read.state === "failed" ? (read.detail ?? "") : ""
+                                        retry: read.state === "loggedOut" ? qsTr("Try again") : ""
+                                        note: (read.devices ?? 0) > 0 ? qsTr("%n phones and tablets are not listed", "", read.devices) : ""
+                                        footer: qsTr("Not listed? Type its name. The list is read on this computer from tailscale status and never sent anywhere.")
+                                        onOpening: page.tailnet = page.model.readTailnet()
+                                        onRetried: page.tailnet = page.model.readTailnet()
+                                        onChosen: row => {
+                                            text = "" // what is added (or shown) is the field's last use: the next Add starts empty
+                                            if (row.added !== "") { // already there: Add closes on that machine's group
+                                                page.catalogueOpen = false
+                                                page.show(row.added, "header")
+                                            } else {
+                                                page.addComputer(row.text)
+                                            }
+                                        }
+                                        onAccepted: {
+                                            const typed = text.trim()
+                                            text = ""
+                                            if (typed !== "")
+                                                page.addComputer(typed)
+                                        }
+                                    }
                                     KitChip {
                                         id: showChip
                                         objectName: "providerPresetShow-" + preset.modelData.id
@@ -1294,6 +1345,8 @@ ColumnLayout {
                                         tip: page.locked ? qsTr("Fix providers.json first") : ""
                                         function toggle() { tapped() }
                                         onTapped: {
+                                            if (computer.visible && computer.text.trim() !== "")
+                                                return computer.accepted()
                                             if (!preset.modelData.addressFirst)
                                                 return page.addPreset(preset.modelData.id)
                                             const address = presetAddress.input.text.trim() || presetAddress.typed

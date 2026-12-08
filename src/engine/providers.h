@@ -10,6 +10,7 @@
 #include <QList>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <memory>
@@ -62,6 +63,10 @@ QList<ProviderInstance> defaultProviderInstances(const OmarchyPaths &omarchy);
 // providers.json, where a file that is there wins for good.
 QString pairedHostsProblem();
 QString pairedHostsProblem(const OmarchyPaths &omarchy);
+
+// Every host network.json lists (omarchy-local-ai runs there), paired or not, by its short name; none when the file is missing or does
+// not read.
+QStringList omarchyNetworkHosts(const OmarchyPaths &omarchy);
 
 // The names an instance may not be given: "local" and "auto" are what Run on and `--on` read as This computer and Automatic, so an
 // instance of that name could never be chosen as a target (case ignored, so a name cannot read as one either).

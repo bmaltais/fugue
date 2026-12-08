@@ -3894,5 +3894,21 @@
   "Uninstall from %1 too": "Uninstall from %1 too",
   "Uninstalled: the helper is off %1.": "Uninstalled: the helper is off %1.",
   "Uninstalling the helper from %1…": "Uninstalling the helper from %1…",
-  "Wait for the helper's install, update or uninstall to end": "Wait for the helper's install, update or uninstall to end"
+  "Wait for the helper's install, update or uninstall to end": "Wait for the helper's install, update or uninstall to end",
+  "Unknown system": "Unknown system",
+  "%1 · the Fugue helper needs Linux": "%1 · the Fugue helper needs Linux",
+  "%1 · online": "%1 · online",
+  "%1 · offline, last seen %2": "%1 · offline, last seen %2",
+  "%1 · offline": "%1 · offline",
+  "%1 · omarchy-local-ai found there": "%1 · omarchy-local-ai found there",
+  "Computer": "Computer",
+  "Added: show it": "Added: show it",
+  "Tailscale is logged out on this computer: type a name, or log in to Tailscale to pick from your network.": "Tailscale is logged out on this computer: type a name, or log in to Tailscale to pick from your network.",
+  "Couldn't read your Tailscale network: type a name.": "Couldn't read your Tailscale network: type a name.",
+  "No other computers on your Tailscale network: type a name.": "No other computers on your Tailscale network: type a name.",
+  "Not listed? Type its name. The list is read on this computer from tailscale status and never sent anywhere.": "Not listed? Type its name. The list is read on this computer from tailscale status and never sent anywhere.",
+  "%n phones and tablets are not listed": {
+    "one": "%n phone or tablet is not listed",
+    "other": "%n phones and tablets are not listed"
+  }
 }
