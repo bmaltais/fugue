@@ -319,6 +319,9 @@ ApplicationWindow {
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: contentHeight > height
                 ScrollBar.vertical: FugueScrollBar { look: win.look }
+                // A run and the variations strip are at the top of the body: bring them into view when they start.
+                readonly property bool live: win.panel !== null && (win.panel.running || win.panel.deciding)
+                onLiveChanged: if (live) contentY = 0
 
                 ColumnLayout {
                     id: column
@@ -569,6 +572,7 @@ ApplicationWindow {
 
                     // What the chosen action takes: the prompt, a chooser for each input, the count, the seed, then the fold.
                     ColumnLayout {
+                        id: form
                         objectName: "photoCraftForm"
                         Layout.fillWidth: true
                         visible: win.formShown
@@ -669,7 +673,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             visible: win.panel !== null && win.panel.showsSeed
                             panel: win.panel
-                            look: win.look
+                            craft: win.craft
                             labelWidth: win.labelWidth
                         }
                         // Where a select action looks: in the selection when there is one, else the whole picture.
@@ -762,7 +766,8 @@ ApplicationWindow {
                                 KitSlider {
                                     objectName: "photoCraftInput-" + advanced.modelData.name
                                     look: win.look
-                                    Layout.fillWidth: true
+                                    // The kit slider is as wide as its rail says: the rail takes what the label column and the value leave.
+                                    railWidth: Math.max(10 * win.look.unit, form.width - win.labelWidth - endWidth - win.look.unit)
                                     from: advanced.modelData.low
                                     to: advanced.modelData.high
                                     stepSize: 1

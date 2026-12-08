@@ -3,8 +3,8 @@ import QtQuick.Layouts
 import Fugue
 
 // The PhotoCraft panel's one message (docs/photocraft-panel.md "Messages"), in PhotoCraft's look (craft's bar notice): a full-width bar in
-// its tone's colours (`tone`: info, warn, bad or good), radius 4, a glyph, the words, and at its end the one thing to do about it (a ghost
-// button, `actionText`), a copy button for words worth copying (`copyText`) and a dismiss button (`dismissible`). The window decides
+// its tone's colours (`tone`: info, warn, bad or good), radius 4, a glyph, the words with the one thing to do about it under them (a ghost
+// button, `actionText`), and at its end a copy button for words worth copying (`copyText`) and a dismiss button (`dismissible`). The window decides
 // which message shows; this only draws it. Its words are also `text`, and its title item is objectName + "Title" (as KitNotice's).
 Rectangle {
     id: bar
@@ -44,30 +44,33 @@ Rectangle {
             font.pixelSize: Math.round(bar.s.iconMd)
             color: bar.c["status" + bar.key + "Solid"]
         }
-        Text {
-            objectName: bar.objectName + "Title"
+        ColumnLayout { // the words, and under them the one thing to do (a 290 px panel has no room for both on one line)
             Layout.fillWidth: true
-            Layout.alignment: Qt.AlignVCenter
-            text: bar.text
-            horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
-            wrapMode: Text.Wrap
-            lineHeight: bar.s.bodyLine
-            lineHeightMode: Text.FixedHeight
-            font.family: bar.craft.font
-            font.pixelSize: Math.round(bar.s.bodySize)
-            color: bar.c["status" + bar.key + "Fg"]
-            textFormat: Text.PlainText
-        }
-        PhotoCraftButton {
-            objectName: bar.actionName
-            craft: bar.craft
-            Layout.alignment: Qt.AlignTop
-            visible: bar.actionText !== ""
-            kind: "ghost"
-            glyph: bar.actionGlyph
-            text: bar.actionText
-            tip: bar.actionTip
-            onTapped: bar.action()
+            spacing: bar.s.gapInline
+            Text {
+                objectName: bar.objectName + "Title"
+                Layout.fillWidth: true
+                text: bar.text
+                horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
+                wrapMode: Text.Wrap
+                lineHeight: bar.s.bodyLine
+                lineHeightMode: Text.FixedHeight
+                font.family: bar.craft.font
+                font.pixelSize: Math.round(bar.s.bodySize)
+                color: bar.c["status" + bar.key + "Fg"]
+                textFormat: Text.PlainText
+            }
+            PhotoCraftButton {
+                objectName: bar.actionName
+                craft: bar.craft
+                Layout.leftMargin: -(bar.s.button / 2 + bar.s.gapInline) // the ghost's glyph lines up with the words
+                visible: bar.actionText !== ""
+                kind: "ghost"
+                glyph: bar.actionGlyph
+                text: bar.actionText
+                tip: bar.actionTip
+                onTapped: bar.action()
+            }
         }
         PhotoCraftButton {
             objectName: bar.objectName + "Copy"

@@ -502,6 +502,12 @@ private slots:
         tap(window, find(window, "photoCraftAdvanced"));
         QTRY_VERIFY(find(window, "photoCraftInput-repaint_margin"));
         still("advanced open");
+        { // the slider fills its row to the panel's padding, its typed value inside it
+            QQuickItem *value = find(window, "photoCraftInput-repaint_margin");
+            QVERIFY(value);
+            const qreal end = value->mapToScene(QPointF(value->width(), 0)).x();
+            QVERIFY2(qAbs(end - (window->width() - 9)) <= 1, qPrintable(QStringLiteral("the value ends at %1, not at the padding").arg(end)));
+        }
         tap(window, find(window, "photoCraftAdvanced"));
         QTRY_VERIFY(!find(window, "photoCraftInput-repaint_margin"));
         still("advanced closed");
