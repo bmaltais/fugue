@@ -42,8 +42,6 @@ RunPodModel::RunPodModel(std::function<QList<ProviderInstance>()> instances, QOb
             const QJsonObject &status = m_seen[name] = pod->status(file);
             if (podIsUp(status))
                 up.insert(name);
-            // Another process may have stopped the pod and started another, or installed its add-on: the add-on runs wait on is the record's.
-            pod->followRecord(RunPodState::fromJson(file ? file.value().value(name).toObject() : QJsonObject()));
         }
         logSync();
         if (up != m_up) {
@@ -76,10 +74,7 @@ void RunPodModel::refresh() {
                 cancelStart(); // any edit of the instance withdraws the question: the yes was for what was shown
             pod->setInstance(instance);
         } else {
-            RunPod::Options options = m_options;
-            if (!options.addons)
-                options.addons = HostAddons::shared(); // the window's runs find the pod's add-on by the instance's name
-            pod = std::make_unique<RunPod>(instance, m_http, options);
+            pod = std::make_unique<RunPod>(instance, m_http, m_options);
             connect(pod.get(), &RunPod::progress, this, [this, name = instance.name](const QString &line) {
                 say(line);
                 progressed(name, line);
@@ -96,9 +91,6 @@ void RunPodModel::refresh() {
         }
         kept.emplace(instance.name, std::move(pod));
     }
-    for (const auto &[name, gone] : m_pods) // an instance that is no longer here takes its add-on state with it
-        if (kept.find(name) == kept.end())
-            HostAddons::shared()->forget(name);
     m_pods = std::move(kept);
     m_seen.clear(); // an entry's settings are in its status (its budget, its volume)
     setBusy(m_runsBusy);

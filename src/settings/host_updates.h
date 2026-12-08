@@ -21,7 +21,6 @@
 #include <optional>
 
 #include "engine/helper_update.h"
-#include "engine/host_addon.h"
 
 namespace fugue {
 
@@ -48,8 +47,6 @@ public:
         // will be saved (a fresh ssh session for an ssh host), asked for up to a minute. Its build must then be `pins`.
         std::function<void(const ProviderInstance &candidate, std::function<void(const Result<Description> &)> done)> verify;
         QString providersPath; // empty: providersPath()
-        // The ONNX CUDA add-on of each host (engine/host_addon.h): installed in the background once the helper answers. Default: the process's.
-        std::shared_ptr<HostAddons> addons;
         std::optional<EnginePins> pins;
         // Ends this Fugue's own session to the host of an entry, calling `done` on the window's thread once it is gone (or after a limit);
         // default: an ssh host's SshSession::stopAndWait, up to 15 s; at once for any other entry.
@@ -96,7 +93,6 @@ signals:
 
 private:
     void setHost(const QString &name, const QVariantMap &fields);
-    void installAddonAfter(const QString &name, const ManagedHost &managed, const PairOutcome &outcome);
     void start(const ProviderInstance &instance, const ManagedHost &managed, bool install = false, bool automatic = false);
     void runOnWorker(std::function<void()> work); // on a thread of its own, waited for when this object goes
 

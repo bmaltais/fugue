@@ -1,20 +1,17 @@
 // `fugue runpod status|start|stop|terminate|gpus|datacenters` (spec 13.1, 8.12, epic #735): the pod a `runpod` provider
 // instance rents, from the command line. The work is engine/runpod.h's; this reads the options, asks before it spends money, and prints.
 
-#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QTextStream>
-#include <QThread>
 
 #include <cstdio>
 
 #include <unistd.h>
 
 #include "cli/commands.h"
-#include "engine/pairing.h"
 #include "engine/paths.h"
 #include "engine/providers.h"
 #include "engine/runpod.h"
@@ -121,50 +118,6 @@ private:
     bool m_tty = false;
     bool m_open = false; // the in-place line is on the screen with no line end yet
 };
-
-// The ONNX CUDA add-on a start (or a look at a ready pod) began in the background (#997). This process must not end before it does: ~RunPod
-// stops its worker, and a CLI-started pod never got the add-on. So it waits, the log showing the download, and says how it went. The pod is
-// Ready whatever happens here: a failed add-on is a warning with the way to try again, never a failed start and never a stopped pod.
-// An install another Fugue on this computer runs on the pod (the window's, #997) is waited for the same way, up to the add-on's own cap, by
-// reading the pod's record each second until that process lets go of the pod's install lock.
-QString waitForAddon(RunPod &pod, const std::function<void(const QString &)> &say) {
-    const std::shared_ptr<HostAddon> addon = pod.addon();
-    if (addon->state() == HostAddon::State::Installing && !addon->elsewhere()) {
-        QEventLoop loop;
-        QObject::connect(&pod, &RunPod::addonSettled, &loop, &QEventLoop::quit);
-        if (addon->state() == HostAddon::State::Installing && !addon->elsewhere())
-            loop.exec();
-    }
-    pod.followRecord(); // this one's install found another's going (or the record moved on meanwhile)
-    if (addon->elsewhere()) {
-        say(QStringLiteral("Another Fugue on this computer is installing the ONNX CUDA add-on on this pod; waiting for it."));
-        QElapsedTimer clock;
-        clock.start();
-        const qint64 limit = qint64(PairOptions().addonMaxSeconds + 120) * 1000;
-        const QString waitedOn = addon->pod();
-        while (addon->elsewhere() && clock.elapsed() < limit) {
-            QThread::msleep(1000);
-            pod.followRecord();
-            if (addon->pod() != waitedOn) // the record moved on: another Fugue stopped that pod (and maybe started another)
-                return QStringLiteral("Pod %1 was stopped or replaced by another Fugue while its ONNX CUDA add-on installed: `fugue runpod status` says what runs now.").arg(waitedOn);
-        }
-        if (addon->elsewhere())
-            return QStringLiteral("The ONNX CUDA add-on is still being installed on this pod by another Fugue; try again in a few minutes.");
-    }
-    switch (addon->state()) {
-    case HostAddon::State::Installed:
-        return QStringLiteral("The ONNX CUDA add-on is installed: ONNX steps (remove background, depth, find, ...) use the pod's GPU.");
-    case HostAddon::State::Failed:
-    case HostAddon::State::Skipped:
-        if (addon->offerable())
-            return QStringLiteral("WARNING: the ONNX CUDA add-on did not install (%1). The pod is up and ready, and still bills; its ONNX steps run on the processor "
-                                  "(device cuda fails) until the add-on is there. Run `fugue runpod start` again to try again.")
-                .arg(addon->reason());
-        return QStringLiteral("The ONNX CUDA add-on cannot run on this pod (%1): its ONNX steps run on the processor.").arg(addon->reason());
-    default:
-        return {};
-    }
-}
 
 Reply answer(const Result<QJsonObject> &result) {
     if (!result)
@@ -304,25 +257,8 @@ Reply runpodStart(const Command &command, Context &context) {
         // One is recorded: ask RunPod first, because a pod that ended itself (its watchdog) must not be reported as running.
         wait([&](RunPod::Done done) { pod.refresh(done); });
         const QString now = pod.status().value("state").toString();
-        if (now == QLatin1String("starting"))
+        if (now == QLatin1String("starting") || now == QLatin1String("ready"))
             return Reply::success(pod.status(), statusText(pod.status())); // one is there: nothing is spent by asking again
-        if (now == QLatin1String("ready")) {
-            // A ready pod is not rented again, but it may lack the ONNX CUDA add-on (its install failed, or the process that started it ended
-            // first): it is put on now, at no new rent. One known to be there, or known to be unusable, is not looked at again.
-            const HostAddon::State addon = pod.addon()->state();
-            if (addon == HostAddon::State::Installed || (addon == HostAddon::State::Skipped && !pod.addon()->offerable()))
-                return Reply::success(pod.status(), statusText(pod.status()));
-            // The pod is up whatever happens to the add-on: a failed look is a warning, and the answer is still the pod's status.
-            PodLog log(pod, context);
-            const Result<QJsonObject> looked = wait([&](RunPod::Done done) { pod.installAddon(done); });
-            if (!looked) {
-                const Error why = looked.errors().first();
-                log.line(QStringLiteral("WARNING: %1%2 Its ONNX steps run on the processor (device cuda fails).").arg(why.message, why.hint.isEmpty() ? QString() : QLatin1Char(' ') + why.hint));
-            } else if (const QString outcome = waitForAddon(pod, [&log](const QString &line) { log.line(line); }); !outcome.isEmpty()) {
-                log.line(outcome);
-            }
-            return Reply::success(pod.status(), statusText(pod.status()));
-        }
     }
     // Starting costs money: every GPU it may use in order with its price from the catalog as it is now, the credit rule and the budget,
     // then a person's yes. No flag answers for the person (13.6), and nothing remembers the yes.
@@ -353,10 +289,7 @@ Reply runpodStart(const Command &command, Context &context) {
     const Result<QJsonObject> started = wait([&](RunPod::Done done) { pod.start(done, quoted->value()); });
     if (!started)
         return answer(started);
-    // Before the add-on's wait: a Ctrl-C during the download must not hide that the pod bills.
     log.line(QStringLiteral("The pod bills until it is stopped. An open Fugue window (or `fugue runpod status`) ends it after %1 idle minutes, and a watchdog on the pod ends it that long after the last Fugue connection closes. Run `fugue runpod stop` when you are done.").arg(settings.idleMinutes));
-    if (const QString outcome = waitForAddon(pod, [&log](const QString &line) { log.line(line); }); !outcome.isEmpty())
-        log.line(outcome);
     return answer(Result<QJsonObject>(pod.status()));
 }
 

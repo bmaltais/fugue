@@ -408,6 +408,24 @@ private slots:
         QVERIFY(!planPairing(releaseOptions(), host).ok());
     }
 
+    void theDriverMajorIsReadFromNvidiaSmi_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<int>("major");
+        QTest::newRow("full") << QStringLiteral("580.95.05\n") << 580;
+        QTest::newRow("two gpus: the first") << QStringLiteral("570.1\n590.2\n") << 570;
+        QTest::newRow("crlf and spaces") << QStringLiteral("  535.104.05 \r\n") << 535;
+        QTest::newRow("empty") << QString() << 0;
+        QTest::newRow("na") << QStringLiteral("N/A") << 0;
+        QTest::newRow("words") << QStringLiteral("Fake GPU 1") << 0;
+        QTest::newRow("a version with no dot") << QStringLiteral("580") << 580;
+        QTest::newRow("absurd") << QStringLiteral("99999999999.1") << 0;
+    }
+    void theDriverMajorIsReadFromNvidiaSmi() {
+        QFETCH(QString, text);
+        QFETCH(int, major);
+        QCOMPARE(driverMajorOf(text), major);
+    }
+
     void aDriverTooOldForCuda13GetsVulkanOnX86AndIsRefusedOnArm() {
         PairOptions options = releaseOptions();
         options.assetSha256.insert(QStringLiteral("fugue-helper-vulkan-x86_64-linux.tar.zst"), QString(64, QLatin1Char('b')));

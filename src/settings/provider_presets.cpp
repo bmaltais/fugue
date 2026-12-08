@@ -51,8 +51,8 @@ QList<ProviderPreset> knownProviderPresets() {
     QList<ProviderPreset> rows;
 
     // Run AI models on another computer: the helper on any machine the person can ssh into (type `ssh`, spec 8.7): no key, the
-    // destination is the address. Any number of them. The sizes are the install's (the helper about 630 MB, the ONNX CUDA add-on
-    // about 0.7 GB, as RunPod's price question says).
+    // destination is the address. Any number of them. The size is the install's (the x86_64 CUDA helper about 1.2 GB, as RunPod's price
+    // question says).
     ProviderPreset ssh;
     ssh.id = QStringLiteral("ssh-host");
     ssh.name = QCoreApplication::translate("fugue::ProviderPresets", "SSH host");
@@ -60,7 +60,7 @@ QList<ProviderPreset> knownProviderPresets() {
     ssh.type = QStringLiteral("ssh");
     ssh.needsAddress = true;
     ssh.settings.insert(QStringLiteral("cache"), QStringLiteral("~/fugue-cache")); // so models can be fetched onto the host, as onto this computer; empty it to turn off
-    ssh.description = QCoreApplication::translate("fugue::ProviderPresets", "A Linux computer you can ssh into. Test it, and with no Fugue helper there Fugue offers to install one: about 0.6 GB, plus the ONNX add-on (about 0.7 GB) when its GPU suits it.");
+    ssh.description = QCoreApplication::translate("fugue::ProviderPresets", "A Linux computer you can ssh into. Test it, and with no Fugue helper there Fugue offers to install one: up to about 1.2 GB (the CUDA helper carries ONNX Runtime's CUDA libraries).");
     ssh.keywords = {QStringLiteral("ssh"), QStringLiteral("gpu"), QStringLiteral("server"), QStringLiteral("remote")};
     rows.append(ssh);
 
