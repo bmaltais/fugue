@@ -177,6 +177,17 @@ constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
 constexpr int kUnpackedPerDownloaded = 2;
 constexpr qint64 kFreeSpaceMarginBytes = 256LL * 1024 * 1024;
 
+// The one free-space check of a script that writes beside the helper: `fugue_room <label> <dir> <KB needed> <what>` fails with exit 7
+// and the line stepFailed reads (the two change together) when <dir> has less free space; a full disk's 0 is refused too, and only a df
+// that prints no number skips the check.
+QString freeSpaceFunction() {
+    return QStringLiteral("fugue_room() {\n"
+                          "  local free\n"
+                          "  free=$(df -Pk \"$2\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
+                          "  if [ \"$free\" -lt \"$3\" ] 2>/dev/null; then echo \"$1: not enough free space in $2: it needs about $(($3 / 1024 + 1)) MB there ($4), and $((free / 1024)) MB are free\" >&2; return 7; fi\n"
+                          "}\n");
+}
+
 // The shell function every download uses: it runs curl in the background and prints `fugue-progress: <total> <done> <label>` once a second
 // (stat of the growing part files and sleep: no new dependency). The total comes from the Content-Range of a one-byte range request (the probe,
 // which also proves the server answers 206 to a range); the fallback is the last Content-Length of a HEAD that follows the redirects (the
@@ -184,8 +195,7 @@ constexpr qint64 kFreeSpaceMarginBytes = 256LL * 1024 * 1024;
 // part starts from the original URL, and `curl -L` follows the redirect itself, so a part that retries late gets a fresh signature (a signed URL
 // lasts a limited time); each has curl's own --retry. Then the parts are appended in order to <file>. An unknown total, a server that does not
 // answer 206, or a small file uses one stream (the same code with one part). A host with too little free space in <file>'s folder for the download
-// and what it unpacks to (kUnpackedPerDownloaded) fails first, saying how much is needed there (exit 7; stepFailed reads that line, so the
-// two change together); a full disk's 0 is refused too, and only a df that prints no number skips the check. A failing
+// and what it unpacks to (kUnpackedPerDownloaded) fails first (fugue_room, exit 7), saying how much is needed there. A failing
 // part stops the others and fails the step with curl's status (curl's message is on stderr). `maxSeconds` caps the whole download, retries
 // included (curl's --max-time bounds one attempt, and --retry retries a timeout): past it every curl is stopped and the step fails (exit 28),
 // so an install never outlives the age its lock is trusted for (#1029). A broken connection (curl 16, 18, 35, 52, 55, 56 or 92: an HTTP/2
@@ -200,7 +210,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
     // One byte from the start: prints the headers (-D -), and `fugue-code=<status>` last. A server that ignores the range answers 200 with the
     // whole body, which --max-filesize 1 refuses at once (curl exit 63, not retried).
     const QString probe = shortCurl + QStringLiteral(" -r 0-0 --max-filesize 1 -D - -o /dev/null -w '\\nfugue-code=%{http_code}\\n'");
-    return QStringLiteral("fugue_dl_done() {\n"
+    return freeSpaceFunction() + QStringLiteral("fugue_dl_done() {\n"
                           "  local fd=0 fk=0 fs\n"
                           "  while [ \"$fk\" -lt \"$2\" ]; do\n"
                           "    fs=$(stat -c %s \"$1.part$fk\" 2>/dev/null || { wc -c < \"$1.part$fk\"; } 2>/dev/null || echo 0)\n"
@@ -215,15 +225,13 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  rm -f \"$1\".part*\n"
                           "}\n"
                           "fugue_dl_try() {\n"
-                          "  local pr code total dir free need np run i size a b got left p fst\n"
+                          "  local pr code total dir np run i size a b got left p fst\n"
                           "  pr=$(%3 \"$3\" 2>/dev/null | tr -d '\\r') || pr=\n"
                           "  code=$(echo \"$pr\" | sed -n 's/^fugue-code=//p' | tail -n 1)\n"
                           "  total=$(echo \"$pr\" | awk 'tolower($1)==\"content-range:\" {v=$3} END {sub(/.*\\//, \"\", v); if (v ~ /^[0-9]+$/) printf \"%.0f\", v}')\n"
                           "  [ -n \"$total\" ] || total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {if (v != \"\") printf \"%.0f\", v}')\n"
                           "  dir=$(cd \"$(dirname \"$2\")\" && pwd)\n"
-                          "  free=$(df -Pk \"$dir\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
-                          "  need=$(((${total:-0} * %7 + %8) / 1024))\n"
-                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null && [ \"$free\" -lt \"$need\" ] 2>/dev/null; then echo \"$1: not enough free space in $dir: it needs about $((need / 1024 + 1)) MB there (the download and what it unpacks to), and $((free / 1024)) MB are free\" >&2; return 7; fi\n"
+                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null; then fugue_room \"$1\" \"$dir\" $(((total * %7 + %8) / 1024)) 'the download and what it unpacks to' || return 7; fi\n"
                           "  np=1\n"
                           "  if [ \"${total:-0}\" -ge \"${FUGUE_DL_MIN_PARALLEL:-%5}\" ] 2>/dev/null && [ \"$code\" = 206 ]; then np=%4; fi\n"
                           "  rm -f \"$2\" \"$2\".part*\n"
@@ -360,6 +368,20 @@ QString onnxRuntimeFetchScript(const PairOptions &options, const Paths &paths) {
         "  [ -e \"$o/$f\" ] || { echo \"helper/onnxruntime.pins gives no $f for $oa\" >&2; exit 5; }\n"
         "done");
     return script;
+}
+
+// For --build: copies the built program and ONNX Runtime's lib/ into the stage folder, once fugue_room finds room for them there (with
+// fugue_dl's margin), then removes the unpacked onnxruntime folder (about 1.4 GB): the next run unpacks it again from the kept downloads.
+QString buildStageScript(const Paths &paths) {
+    return QStringLiteral("set -e\n") + freeSpaceFunction() +
+           QStringLiteral("s=%1; b=%2\n"
+                          "rm -rf \"$s\" && mkdir -p \"$s\"\n"
+                          "fugue_room 'Stage the built helper' \"$s\" $(($(du -sk \"$b/build-helper-cuda/fugue-helper-cuda\" \"$b/onnxruntime/lib\" | awk '{k += $1} END {print k}') + %3)) "
+                          "'the built helper and its libraries'\n"
+                          "cp \"$b/build-helper-cuda/fugue-helper-cuda\" \"$s/\"\n"
+                          "cp -a \"$b/onnxruntime/lib\" \"$s/lib\"\n"
+                          "rm -rf \"$b/onnxruntime\"")
+               .arg(shellQuote(paths.stage), shellQuote(paths.build), QString::number(kFreeSpaceMarginBytes / 1024));
 }
 
 // The folders the ONNX CUDA add-on of older releases left beside the helper (the add-on and what an interrupted install left), as one word
@@ -1264,8 +1286,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         build.showOutput = true;
         plan.steps << build;
         plan.steps << remote(QStringLiteral("Stage the built helper and ONNX Runtime's CUDA libraries (lib/)"),
-                             QStringLiteral("set -e\nrm -rf %1 && mkdir -p %1\ncp %2/build-helper-cuda/fugue-helper-cuda %1/\ncp -a %2/onnxruntime/lib %1/lib")
-                                 .arg(shellQuote(paths.stage), shellQuote(paths.build)));
+                             buildStageScript(paths));
     }
     if (options.ssh) {
         // From here on a failure puts the old program and libraries back (or, on a first install, removes what was put there).
@@ -1434,9 +1455,9 @@ RemoteResult SshShell::run(const QString &command, const QByteArray &stdinBytes,
 namespace {
 
 Error stepFailed(const PairStep &step, const RemoteResult &result) {
-    // fugue_dl's refusal for want of room (exit 7; curl's own 7 lacks the line): what to do, not the step's title, its exit code or the rerun hint.
+    // fugue_room's refusal for want of room (exit 7; curl's own 7 lacks the line): what to do, not the step's title, its exit code or the rerun hint.
     static const QRegularExpression noRoom(
-        QStringLiteral("not enough free space in (.+): it needs about (\\d+) MB there \\(the download and what it unpacks to\\), and (\\d+) MB are free"));
+        QStringLiteral("not enough free space in (.+): it needs about (\\d+) MB there \\([^)]*\\), and (\\d+) MB are free"));
     if (result.exitCode == 7)
         if (const QRegularExpressionMatch room = noRoom.match(result.err); room.hasMatch())
             return problem(QStringLiteral("setup_failed"),

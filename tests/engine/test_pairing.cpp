@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -518,7 +519,6 @@ private slots:
         // Built against the pinned ONNX Runtime headers, with the release's CUDA bundle from the list the sources carry (#1062).
         QVERIFY(all.contains(QStringLiteral("nice -n 15 bin/build-helper cuda -DFUGUE_HELPER_ONNXRUNTIME=ON -DFUGUE_ONNXRUNTIME_INCLUDE='/home/bob/.cache/fugue-pair/build/onnxruntime/include'")));
         QVERIFY(all.contains(QStringLiteral("/helper/onnxruntime.pins")));
-        QVERIFY(all.contains(QStringLiteral("cp -a '/home/bob/.cache/fugue-pair/build'/onnxruntime/lib '/home/bob/.local/lib/fugue/.stage'/lib")));
         QCOMPARE(plan.steps.at(1).localStdinArgv.mid(0, 3), (QStringList{QStringLiteral("git"), QStringLiteral("archive"), QStringLiteral("--format=tar")}));
         // The mark says it is the person's own build, which an automatic update never replaces (helperUpdateOffer).
         QCOMPARE(plan.provider.settings.value("managed").toObject().value("source").toString(), QStringLiteral("build"));
@@ -944,7 +944,7 @@ private slots:
         QVERIFY(QFileInfo::exists(m_home + QStringLiteral("/.cache/fugue-pair/build/build-helper-cuda/fugue-helper-cuda")));
         QCOMPARE(QDir(m_home + QStringLiteral("/.cache/fugue-pair/build/onnxruntime-downloads")).entryList(QDir::Files, QDir::Name),
                  (QStringList{QStringLiteral("gpu.zip"), QStringLiteral("headers.zip"), QStringLiteral("nvidia.tar.xz")}));
-        QVERIFY(QFileInfo::exists(m_home + QStringLiteral("/.cache/fugue-pair/build/onnxruntime/include/onnxruntime_cxx_api.h")));
+        QVERIFY(!QFileInfo::exists(m_home + QStringLiteral("/.cache/fugue-pair/build/onnxruntime"))); // the unpacked bundle, once staged
         QVERIFY(!QFileInfo::exists(m_home + QStringLiteral("/.local/lib/fugue/.stage")));
         // The release tarball's lib/ beside the program: ONNX Runtime's GPU build (no TensorRT), cuRAND, NVRTC and cuDNN without its adv part.
         QCOMPARE(QDir(m_home + QStringLiteral("/.local/lib/fugue/lib")).entryList(QDir::Files, QDir::Name),
@@ -958,6 +958,27 @@ private slots:
         for (const ProviderInstance &each : savedProviders())
             found = found || each.name == QLatin1String("built");
         QVERIFY(found);
+    }
+
+    // The copy of the built helper and its libraries into .stage has the downloads' free-space check: the same plain sentence.
+    void buildStagingWithoutRoomIsRefusedPlainly() {
+        script(QStringLiteral("df"), QStringLiteral("echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n"
+                                                    "case \"$2\" in *.stage) echo \"fake 1000 1000 0 100% $2\" ;; *) echo \"fake 1 0 99999999 0% $2\" ;; esac"));
+        const auto restore = qScopeGuard([this] { QFile::remove(m_bin + QStringLiteral("/df")); });
+        ScratchShell shell(m_home, m_bin);
+        PairOptions opts = options();
+        opts.source = PairOptions::Source::Build;
+        opts.sourceRoot = m_source;
+        opts.sourceIsGit = false;
+        opts.allowDirty = true;
+        const Result<RemoteState> state = detect(shell);
+        QVERIFY(state);
+        const PairOutcome outcome = runPairing(planPairing(opts, *state), shell, m_providers);
+        QVERIFY(!outcome.ok);
+        QVERIFY2(outcome.errors.first().message.startsWith(QStringLiteral("The host has too little free space for the helper: it needs about 257 MB in %1/.local/lib/fugue/.stage and has 0 MB free there")
+                                                               .arg(m_home)),
+                 qPrintable(outcome.errors.first().message));
+        QVERIFY(outcome.errors.first().hint.isEmpty());
     }
 
 private:
