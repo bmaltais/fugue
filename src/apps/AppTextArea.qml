@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import Fugue
@@ -15,6 +16,8 @@ import "../kit"
 // (an earlier prompt now fills the field). Null, or false, leaves the keys to the cursor.
 // `expandable` (#715 slice 5): while the pointer is over the well an expand button (Lucide `maximize-2`) shows at its top right, and
 // Alt+T in the field does the same: both ask for the text window (`expandRequested`), a larger editor on this field's own value.
+// `well`, `font` and `placeholderColor` (the PhotoCraft panel's prompt, in PhotoCraft's look): the field's background, the face of its
+// words and the placeholder's ink; the kit's well, the window's face and the label colour unless a host gives its own.
 Rectangle {
     id: area
     required property CanvasLook look
@@ -26,6 +29,9 @@ Rectangle {
     property bool expandable: false
     property bool enterAccepts: false
     property var stepHistory: null
+    property Component well: kitWell
+    property alias font: edit.font
+    property color placeholderColor: look.label
     readonly property bool focusedInside: edit.activeFocus
     function focusEdit() { edit.forceActiveFocus() }
     signal edited(string text)
@@ -47,7 +53,11 @@ Rectangle {
     implicitHeight: Math.max(minLines, Math.min(8, edit.lineCount)) * lineHeight + 2 * look.unit + 8
     radius: look.params.cornerWell * look.unit
     color: "transparent"
-    KitWell { look: area.look; focused: edit.activeFocus }
+    Component {
+        id: kitWell
+        KitWell { look: area.look; focused: edit.activeFocus }
+    }
+    Loader { anchors.fill: parent; sourceComponent: area.well }
 
     Flickable {
         id: flick
@@ -80,8 +90,8 @@ Rectangle {
                 visible: edit.length === 0 && edit.preeditText.length === 0 && area.placeholder !== ""
                 width: parent.width
                 text: area.placeholder
-                color: area.look.label
-                font.pixelSize: area.look.textSize
+                color: area.placeholderColor
+                font: edit.font
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 horizontalAlignment: Text.AlignLeft // mirrored right to left with the window

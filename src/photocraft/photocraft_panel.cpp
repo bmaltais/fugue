@@ -257,6 +257,25 @@ QString PhotoCraftPanel::statusLine() const {
     return parts.join(QStringLiteral(" · "));
 }
 
+QString PhotoCraftPanel::documentLine() const {
+    switch (m_state.phase) {
+    case Phase::Checking:
+        return tr("looking for PhotoCraft");
+    case Phase::Unavailable:
+    case Phase::NotRunning:
+    case Phase::Starting:
+        return tr("not connected");
+    default:
+        break;
+    }
+    const StatusReply &status = m_state.status;
+    if (!status.document)
+        return tr("no picture open");
+    const QString name = isolated(status.document->name);
+    return status.selection ? tr("%1 · %2 × %3").arg(name).arg(status.selection->width).arg(status.selection->height)
+                            : tr("%1 · no selection").arg(name);
+}
+
 bool PhotoCraftPanel::statusIsProblem() const {
     return m_state.phase == Phase::Unavailable || m_state.phase == Phase::NotRunning;
 }
@@ -343,15 +362,15 @@ QString PhotoCraftPanel::blocker() const {
     case ModelsReadiness::Kind::Unknown:
     case ModelsReadiness::Kind::Ready: break;
     }
-    if (action->row.prompt == Need::Required && m_prompt.trimmed().isEmpty())
+    if (action->row.prompt == Need::Required && prompt().trimmed().isEmpty())
         return action->promptBlocker.isEmpty() ? tr("Describe what to put in the selection.") : action->promptBlocker;
     return {};
 }
 
 void PhotoCraftPanel::setPrompt(const QString &text) {
-    if (text == m_prompt)
+    if (text == prompt())
         return;
-    m_prompt = text;
+    m_prompts.insert(action(), text);
     m_historyStep = -1; // the person typed: what Up brings back next is the newest again
     emit changed();
 }
@@ -362,11 +381,11 @@ bool PhotoCraftPanel::stepHistory(bool older) {
         return false;
     const QStringList list = m_readHistory(fugueActionOf(*action));
     // The task bar's rule: stepping goes on only while the field is empty or shows the prompt it brought back.
-    const bool shows = m_historyStep >= 0 && m_historyStep < list.size() && m_prompt == list.at(m_historyStep);
-    if (list.isEmpty() || (!m_prompt.isEmpty() && !shows))
+    const bool shows = m_historyStep >= 0 && m_historyStep < list.size() && prompt() == list.at(m_historyStep);
+    if (list.isEmpty() || (!prompt().isEmpty() && !shows))
         return false;
     m_historyStep = qBound(-1, (shows ? m_historyStep : -1) + (older ? 1 : -1), int(list.size()) - 1);
-    m_prompt = m_historyStep < 0 ? QString() : list.at(m_historyStep);
+    m_prompts.insert(action->row.name, m_historyStep < 0 ? QString() : list.at(m_historyStep));
     emit changed();
     return true;
 }
@@ -722,16 +741,16 @@ bool PhotoCraftPanel::generate() {
     const ShownAction &action = *selected();
     if (m_places->mustAsk(action.label))
         return false; // a monthly budget or sending the picture off this computer: the window asks, and a yes comes back here
-    if (m_remember && action.row.prompt != Need::None && !m_prompt.trimmed().isEmpty())
-        m_remember(fugueActionOf(action), m_prompt.trimmed());
+    if (m_remember && action.row.prompt != Need::None && !prompt().trimmed().isEmpty())
+        m_remember(fugueActionOf(action), prompt().trimmed());
     m_historyStep = -1;
     QStringList arguments{QStringLiteral("run"), action.row.name};
     Request request;
     request.action = action.row.name;
-    request.prompt = action.row.prompt != Need::None ? m_prompt.trimmed() : QString();
+    request.prompt = action.row.prompt != Need::None ? prompt().trimmed() : QString();
     request.result = resultOf(action);
-    if (action.row.prompt != Need::None && !m_prompt.trimmed().isEmpty())
-        arguments << QStringLiteral("--prompt") << m_prompt.trimmed();
+    if (action.row.prompt != Need::None && !prompt().trimmed().isEmpty())
+        arguments << QStringLiteral("--prompt") << prompt().trimmed();
     if (action.row.seed && m_seedFixed)
         arguments << QStringLiteral("--seed") << QString::number(m_seed);
     if (showsVariations() && variationCount() > 1) {
@@ -899,6 +918,8 @@ void PhotoCraftPanel::getReady() {
     if (canGetReady())
         m_fetchModels(fugueActionOf(*selected()), chosenModel(*selected()));
 }
+
+void PhotoCraftPanel::dismissResult() { dispatch(Event::plain(Ev::ResultDismissed)); }
 
 void PhotoCraftPanel::showSavedFile() {
     const QString saved = m_state.last.savedTo;

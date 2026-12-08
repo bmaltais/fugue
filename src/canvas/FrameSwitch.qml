@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import Fugue
 import "../kit"
 
 // A Frame's switch (spec 5.1), on the Frame's title and in a control panel: the kit's switch, on while the Frame's nodes run,
