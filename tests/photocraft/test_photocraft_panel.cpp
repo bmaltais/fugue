@@ -75,6 +75,10 @@ struct Scene {
         }
         return out;
     }
+    QString read(const QString &name) const {
+        QFile file(dir.filePath(name));
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    }
     bool saw(const QString &what) const {
         for (const QString &line : calls())
             if (line.contains(what))
@@ -912,9 +916,11 @@ private slots:
         panel.setActive(true);
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         SOON_VERIFY(m_scene->started("status").size() >= 3); // polls that would overlap a slow status have had the time to
-        // Every start has its end before the next start.
+        // Every start of a status has its end before the next start (`doors`, which runs as long as the window, is not a status).
         int open = 0, most = 0, starts = 0;
         for (const QString &line : m_scene->calls()) {
+            if (line.section(' ', 2, 2) != QLatin1String("status"))
+                continue;
             const QString kind = line.section(' ', 1, 1);
             if (kind == QLatin1String("start")) {
                 most = qMax(most, ++open);
@@ -1108,7 +1114,7 @@ until %5
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QCOMPARE(ended.count(), 1);
         QCOMPARE(ended.first().first().toString(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 6.1\u00A0s").arg(isolated(QStringLiteral("Fill"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added a layer · 6.1\u00A0s"));
         QVERIFY(!panel.running());
         QVERIFY(panel.preview().isEmpty());
         // It is read again at once, and the result stays through it.
@@ -1192,7 +1198,7 @@ until %5
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready")); // no choice, no strip
         QVERIFY(!panel.deciding() && panel.variationRows().isEmpty());
         QVERIFY2(m_scene->started("run").first().startsWith(QStringLiteral("run fill --prompt a fern --json ")), qPrintable(m_scene->started("run").first())); // no --count
-        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.0\u00A0s").arg(isolated(QStringLiteral("Fill"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added a layer · 3.0\u00A0s"));
     }
 
     void theRepaintMarginIsSentOnlyWhenItIsNotTheDefaultAndOnlyAsANumberInRange() {
@@ -1478,8 +1484,10 @@ wait
     // A Fill that no model here can run (Fugue names a host that lacked the file instead, canvas_act_outcome): the line is the same for several
     // codes, so Details carries Fugue's code with its words, and they can be told apart.
     void aFailuresDetailsCarryFuguesCode() {
-        m_scene->write("fill.script", R"json({"event": "failed", "reason": "No model on this computer can run Generative fill. (0 of 2 run(s) finished.) (the model file \"qwen3/Qwen3-4B-Q8_0.gguf\" of 4280404704 bytes is not under /home/x/fugue-models)", "saved_to": null, "code": "model_missing"}
-)json");
+        // An ordinary literal: in a raw string, moc reads the \" as code and drops every slot after it (#617).
+        m_scene->write("fill.script", "{\"event\": \"failed\", \"reason\": \"No model on this computer can run Generative fill. (0 of 2 run(s) finished.) "
+                                      "(the model file \\\"qwen3/Qwen3-4B-Q8_0.gguf\\\" of 4280404704 bytes is not under /home/x/fugue-models)\", "
+                                      "\"saved_to\": null, \"code\": \"model_missing\"}\n");
         PhotoCraftPanel panel;
         tune(panel);
         panel.refresh();
@@ -1719,7 +1727,6 @@ wait
                     "inputs": [{"name": "result_as", "choices": ["image"], "results": ["document"]}]}])"), &why));
         const FillLine line = parseFillLine(R"j({"event": "done", "layer": null, "document": "a barn (1 of 2)", "documents": ["a barn (1 of 2)", "a barn (2 of 2)"], "seconds": {}})j");
         QVERIFY(line.kind == FillLine::Kind::Event);
-        QCOMPARE(line.event.result.document, QStringLiteral("a barn (1 of 2)"));
         QCOMPARE(line.event.result.documents, 2);
         QCOMPARE(parseFillLine(R"({"event": "done", "layer": null, "document": "a barn", "seconds": {}})").event.result.documents, 0);
     }
@@ -1800,7 +1807,7 @@ wait
                                         "\n");
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 6.1\u00A0s").arg(isolated(QStringLiteral("a red barn"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened in PhotoCraft · 6.1\u00A0s"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run create --prompt a red barn --input size=landscape --input result_as=image --json ")),
                  qPrintable(m_scene->started("run").last()));
         // As a layer: the run answers with a layer, and the words are a layer's.
@@ -1809,7 +1816,7 @@ wait
         m_scene->write("create.script", R"({"event": "done", "layer": "Create", "document": null, "seconds": {"out": 0.1, "fugue": 5, "back": 1}})"
                                         "\n");
         QVERIFY(panel.generate());
-        SOON_COMPARE(panel.resultText(), QStringLiteral("Added “%1” · 6.1\u00A0s").arg(isolated(QStringLiteral("Create"))));
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Added a layer · 6.1\u00A0s"));
         QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--input result_as=layer")), qPrintable(m_scene->started("run").last()));
         // Variations of a new image are a picture each, with nothing to choose from.
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
@@ -1818,7 +1825,7 @@ wait
         m_scene->write("create.script", R"j({"event": "done", "layer": null, "document": "a red barn (1 of 2)", "documents": ["a red barn (1 of 2)", "a red barn (2 of 2)"], "seconds": {"out": 0.1, "fugue": 5, "back": 1}})j"
                                         "\n");
         QVERIFY(panel.generate());
-        SOON_COMPARE(panel.resultText(), QStringLiteral("Opened 2 pictures in PhotoCraft · 6.1\u00A0s"));
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Opened 2 pictures · 6.1\u00A0s"));
         QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--count 2")), qPrintable(m_scene->started("run").last()));
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
     }
@@ -1847,7 +1854,7 @@ wait
                     "inputs": [{"name": "x", "choices": ["a", "b"], "results": {"a": "selection", "b": "document"}}]}])"), &why)->size() == 1);
         QCOMPARE(parseActions(QByteArray(R"([{"name": "select", "fugue_action": "s", "selection": "optional", "prompt": "required", "seed": false, "result": "mask", "inputs": []}])"), &why)->size(), 0);
         const FillLine line = parseFillLine(R"({"event": "done", "layer": null, "document": null, "selection": true, "seconds": {"out": 0.5, "fugue": 6, "back": 0.5}})");
-        QVERIFY(line.kind == FillLine::Kind::Event && line.event.result.layer.isEmpty() && line.event.result.document.isEmpty());
+        QVERIFY(line.kind == FillLine::Kind::Event && line.event.result.layer.isEmpty());
     }
 
     void selectByWordsRunsWithAndWithoutASelectionAndSaysWhatItSelected() {
@@ -1872,7 +1879,7 @@ wait
                                         "\n");
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Selected “%1” · 7.0\u00A0s").arg(isolated(QStringLiteral("the left flower pot"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Selected by words · 7.0\u00A0s"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run select --prompt the left flower pot --json ")), qPrintable(m_scene->started("run").last()));
         // With a selection it is the area to look in, and the form says so.
         m_scene->write("status.json", R"({"connected": true, "version": "0.24.0", "document": {"name": "pots.png", "width": 1152, "height": 896}, "selection": {"x": 45, "y": 565, "width": 137, "height": 207}, "reason": null, "code": null})"
@@ -1956,9 +1963,9 @@ wait
         QCOMPARE(panel.action(), QStringLiteral("fill"));
         QTest::qWait(100); // some polls go by
         QCOMPARE(m_scene->started("actions").size(), 1);
-        QStringList order; // the list came before the first status
+        QStringList order; // the list came before the first status (`doors`, which runs beside them, is not in this)
         for (const QString &line : m_scene->calls())
-            if (line.section(' ', 1, 1) == QLatin1String("start"))
+            if (line.section(' ', 1, 1) == QLatin1String("start") && line.section(' ', 2, 2) != QLatin1String("doors"))
                 order << line.section(' ', 2, 2);
         QCOMPARE(order.first(), QStringLiteral("actions"));
         QCOMPARE(order.at(1), QStringLiteral("status"));
@@ -2110,7 +2117,7 @@ wait
         // Remove: no prompt of its own, and a fixed seed.
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run remove --json ")), qPrintable(line)); // no prompt: none is sent
-        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.5\u00A0s").arg(isolated(QStringLiteral("Removed"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added a layer · 3.5\u00A0s"));
         panel.setPrompt(QStringLiteral("a clean wall"));
         panel.setSeedText(QStringLiteral("77"));
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
@@ -2131,13 +2138,11 @@ wait
         panel.setInput(QStringLiteral("scale"), QStringLiteral("4x"));
         runOnce(QStringLiteral("upscale"), done(R"("layer": null, "document": "nook-4x.png",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run upscale --input method=fast --input scale=4x --json ")), qPrintable(line));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 3.5\u00A0s").arg(isolated(QStringLiteral("nook-4x.png"))));
-        runOnce(QStringLiteral("upscale"), done(QString()));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened a picture in PhotoCraft · 3.5\u00A0s"));
-        // Cut out: nothing but its name.
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened in PhotoCraft · 3.5\u00A0s"));
+        // Remove background: nothing but its name.
         runOnce(QStringLiteral("cutout"), done(R"("layer": "Cutout",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run cutout --json ")), qPrintable(line));
-        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.5\u00A0s").arg(isolated(QStringLiteral("Cutout"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added a layer · 3.5\u00A0s"));
         // A refusal is the companion's plain words, as a failed line says it.
         runOnce(QStringLiteral("remove"), QStringLiteral(R"({"event": "failed", "reason": "Select an area in PhotoCraft first.", "saved_to": null})") + "\n");
         QCOMPARE(panel.resultKind(), QStringLiteral("failed"));
@@ -2358,7 +2363,7 @@ wait
             order << row.toMap().value(QStringLiteral("short")).toString();
             groups << row.toMap().value(QStringLiteral("group")).toString();
         }
-        QCOMPARE(order, (QStringList{"Fill", "Remove", "Expand", "Cut out", "Upscale"})); // Fugue's order, not the companion's
+        QCOMPARE(order, (QStringList{"Fill", "Remove", "Expand", "Remove background", "Upscale"})); // Fugue's order, not the companion's
         QCOMPARE(groups, (QStringList{"bar", "bar", "bar", "picture", "picture"}));
         QCOMPARE(panel.primaryText(), QStringLiteral("Generate"));
         QVERIFY(panel.description().isEmpty());
@@ -2416,6 +2421,108 @@ wait
         QCOMPARE(panel.seedText(), QStringLiteral("9007199254740991"));
         panel.setSeedText(QString());
         QVERIFY(panel.seedText().isEmpty());
+    }
+
+    // Doors from PhotoCraft (#847 slice 4): from the first time the window is shown, `doors` runs. Fugue… brings the window; an action's door runs
+    // it with no words; a run that ends while the window has not the keyboard is a notice in PhotoCraft; quitting ends the companion's input.
+    void aDoorBringsTheWindowOrRunsItsActionAndTheEndIsToldInPhotoCraft() {
+        m_scene->write("remove.script", QStringLiteral(R"({"event": "done", "layer": "Remove", "seconds": {"out": 0.1, "fugue": 1.0, "back": 0.1}})"
+                                                       "\n"));
+        m_scene->write("doors.script", QStringLiteral("{\"event\": \"ready\"}\n{\"event\": \"door\", \"door\": \"panel\"}\nuntil %1\n"
+                                                      "{\"event\": \"door\", \"door\": \"remove\"}\nuntil %2\n{\"event\": \"door\", \"door\": \"select-subject\"}\n")
+                                           .arg(m_scene->gate(1), m_scene->gate(2)));
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            QSignalSpy raised(&panel, &PhotoCraftPanel::raiseRequested);
+            panel.setActive(true);
+            SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            SOON_COMPARE(raised.size(), 1); // Fugue…
+            QCOMPARE(m_scene->started("doors"), QStringList{QStringLiteral("doors --json FUGUE_BIN=/opt/this/fugue")});
+            m_scene->open(1);
+            SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+            QVERIFY(m_scene->started("run").value(0).startsWith(QStringLiteral("run remove ")));
+            QCOMPARE(panel.action(), QStringLiteral("remove"));
+            QCOMPARE(raised.size(), 1); // it ran: the window stays where it is
+            SOON_VERIFY(m_scene->read("notices").contains(QStringLiteral(R"({"notice":{"title":"Fugue: Remove done","tone":"good"}})")));
+            // An action this companion does not list brings the window; with the window focused no notice is sent.
+            panel.setFocused(true);
+            m_scene->open(2);
+            SOON_COMPARE(raised.size(), 2);
+        }
+        QVERIFY(m_scene->saw(QStringLiteral("end doors"))); // the panel went: the end of its input ended it
+        QCOMPARE(m_scene->read("notices").count('\n'), 1);
+    }
+
+    // A run from a door that fails is told in PhotoCraft in the window's own line, which names the action once (driven 2026-12-08: the notice said
+    // "Remove background failed. Remove background did not finish. …").
+    void aDoorsFailedRunIsToldInTheWindowsOwnLine() {
+        m_scene->write("remove.script", QStringLiteral(R"({"event": "failed", "reason": "The model is busy."})" "\n"));
+        m_scene->write("doors.script", QStringLiteral("{\"event\": \"ready\"}\nuntil %1\n{\"event\": \"door\", \"door\": \"remove\"}\n").arg(m_scene->gate(1)));
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setActive(true);
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        m_scene->open(1);
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
+        SOON_COMPARE(m_scene->read("notices").trimmed(),
+                     QStringLiteral(R"({"notice":{"title":"Fugue: Remove did not finish. The model is busy.","tone":"bad"}})"));
+    }
+
+    // A door's run is for the document it was picked in: `--document` goes with it, and the companion's refusal once another picture is active
+    // (code document_changed) asks for the pick again, in the window and in PhotoCraft.
+    void aDoorsRunNamesItsDocumentAndARefusalAsksForThePickAgain() {
+        m_scene->write("remove.script", QStringLiteral(R"({"event": "failed", "reason": "The active document is now nook.jpg, not photo.png.", )"
+                                                       R"("code": "document_changed"})" "\n"));
+        m_scene->write("doors.script", QStringLiteral("{\"event\": \"ready\"}\nuntil %1\n{\"event\": \"door\", \"door\": \"remove\", \"document\": \"0:photo.png\"}\n")
+                                           .arg(m_scene->gate(1)));
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setActive(true);
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        m_scene->open(1);
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
+        QVERIFY(m_scene->started("run").value(0).contains(QStringLiteral(" --document 0:photo.png ")));
+        QCOMPARE(panel.failureLine(), QStringLiteral("You switched pictures before Remove started. Pick it again."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("The active document is now nook.jpg, not photo.png.\nCode: document_changed")); // which pictures
+        SOON_COMPARE(m_scene->read("notices").trimmed(),
+                     QStringLiteral(R"({"notice":{"title":"Fugue: You switched pictures before Remove started. Pick it again.","tone":"bad"}})"));
+    }
+
+    // A companion the person chose that is older than `doors` (argparse's usage error, exit 2) is said by where it was chosen, with the path
+    // on PATH; it is not asked again, and the line goes when dismissed. Another end of `doors` is not this.
+    void aChosenCompanionWithoutDoorsIsSaidNamingWhereItIs() {
+        m_scene->write("doors.exit", "2");
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            panel.setActive(true);
+            SOON_VERIFY(panel.doorsProblem().startsWith(QStringLiteral("The companion that FUGUE_PHOTOCRAFT names, %1, is older than this Fugue").arg(fake())));
+            panel.dismissDoorsProblem();
+            QVERIFY(panel.doorsProblem().isEmpty());
+        }
+        QTemporaryDir bin;
+        const QString onPath = bin.filePath("fugue-photocraft");
+        QVERIFY(QFile::copy(fake(), onPath));
+        QVERIFY(QFile::setPermissions(onPath, QFile::permissions(onPath) | QFile::ExeUser));
+        qunsetenv("FUGUE_PHOTOCRAFT");
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            panel.setSearchPaths({bin.path()});
+            panel.setActive(true);
+            SOON_COMPARE(panel.doorsProblem(), QStringLiteral("The fugue-photocraft at %1 is older than this Fugue, so PhotoCraft's Filter menu has no "
+                                                              "Fugue rows. Update or remove it.").arg(onPath));
+            QCOMPARE(m_scene->started("doors").size(), 2); // once per panel: never again
+        }
+        m_scene->write("doors.exit", "1"); // a `doors` that fails another way says nothing
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setSearchPaths({bin.path()});
+        panel.setActive(true);
+        SOON_COMPARE(m_scene->started("doors").size(), 3);
+        QTest::qWait(200);
+        QVERIFY(panel.doorsProblem().isEmpty());
     }
 };
 

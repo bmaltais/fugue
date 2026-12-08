@@ -151,7 +151,6 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString resultText READ resultText NOTIFY changed)
     // The caption is a finished run's what and time ("Added “Fill” · 24.8 s"), one line beside the primary; not a sentence (Cancelled,
     // Kept, Discarded), which may take two.
-    Q_PROPERTY(bool resultTimed READ resultTimed NOTIFY changed)
     Q_PROPERTY(QString savedTo READ savedTo NOTIFY changed)
     // A failed run as the message says it: one line in plain words ("Generative fill did not finish. The graphics card ran out of memory.",
     // or for a run that finished but was not pasted the companion's own "Fugue's result is ready, but …"), and the machine's words for Details.
@@ -165,8 +164,12 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(fugue::PhotoCraftPlaces *places READ places CONSTANT)
     // The window is shown: the poll runs only then.
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY changed)
+    // The window has the keyboard: a run that ends while it has not is also told in PhotoCraft, as a notice (doors, below).
+    Q_PROPERTY(bool focused READ focused WRITE setFocused NOTIFY changed)
     // The companion in use, as one line, or "" when none was found (the tip of the status line).
     Q_PROPERTY(QString companion READ companion NOTIFY changed)
+    // A companion the person chose (PATH, the setting or the variable) that has no `doors`: one line that names it, else "" (doors, below).
+    Q_PROPERTY(QString doorsProblem READ doorsProblem NOTIFY changed)
 
 public:
     explicit PhotoCraftPanel(QObject *parent = nullptr);
@@ -176,6 +179,7 @@ public:
     static constexpr int kLaunchLimitMs = 60000;
     static constexpr int kCancelLimitMs = 10000;
     static constexpr int kActionsLimitMs = 10000;
+    static constexpr int kDoorsRestartMs = 5000;
 
     // Where things come from, for a test or main(): the settings value of `photocraft_companion` (the environment variable is read at each run),
     // the PATH the companion is looked up on (empty: this process's), and what is set as FUGUE_BIN (empty: this program).
@@ -256,7 +260,6 @@ public:
     QString problem() const { return m_state.run.problem; }
     QString resultKind() const;
     QString resultText() const;
-    bool resultTimed() const { return m_state.last.outcome == photocraft::Outcome::Done && m_state.last.settled == photocraft::Settled::None; }
     QString savedTo() const { return m_state.last.savedTo; }
     QString failureLine() const;
     QString failureDetails() const;
@@ -269,7 +272,10 @@ public:
     bool canGetReady() const;
     bool active() const { return m_active; }
     void setActive(bool active);
+    bool focused() const { return m_focused; }
+    void setFocused(bool focused);
     QString companion() const;
+    QString doorsProblem() const { return m_doorsProblem; }
     PhotoCraftPlaces *places() const { return m_places; }
 
     // Reads the status now, unless one is being read or a fill or a launch is going. The timer calls it.
@@ -277,8 +283,9 @@ public:
     // Start PhotoCraft (`launch`). Only from NotRunning.
     Q_INVOKABLE void start();
     // Generate: `run` the chosen action with what its form shows (the prompt, the seed when it is fixed, a choice for each input). Only when
-    // canGenerate(); false (and nothing started) when not.
-    Q_INVOKABLE bool generate();
+    // canGenerate(); false (and nothing started) when not. `document` is the one a door was picked in (INDEX:NAME), which the companion refuses
+    // to run on once another is active.
+    Q_INVOKABLE bool generate(const QString &document = QString());
     // Cancel the run that is going (SIGINT). Nothing otherwise.
     Q_INVOKABLE void cancel();
     // Another action, by the companion's name (not while a run goes, and only one the list shows); kept for the next time the panel opens.
@@ -302,6 +309,7 @@ public:
     Q_INVOKABLE void showSavedFile();
     // The last result's × (a failure the window shows until the next run): it goes now. Nothing while a run goes or variations wait.
     Q_INVOKABLE void dismissResult();
+    Q_INVOKABLE void dismissDoorsProblem();
     // The seed (not while a fill goes): digits fix it, "" makes it random again. The dice fixes a new random number; Up and Down step a fixed one by
     // one (false when there is none, or at the end of the range).
     Q_INVOKABLE void setSeedText(const QString &digits);
@@ -317,6 +325,8 @@ signals:
     void changed();
     // A run ended: "done", "failed" or "cancelled".
     void finished(const QString &outcome);
+    // A door in PhotoCraft asked for the window: Fugue… was picked, or an action that cannot run from there now.
+    void raiseRequested();
 
 private:
     void dispatch(const photocraft::Event &event);
@@ -409,6 +419,19 @@ private:
     QTimer m_launchLimit;
     QProcess *m_fillProcess = nullptr;
     QProcess *m_settleProcess = nullptr; // a pick, a keep or a discard
+    // Doors from PhotoCraft (#847 slice 4, docs/photocraft-panel.md "Doors"): `doors --json` keeps Fugue's rows in PhotoCraft's Filter > Plug-ins
+    // from the first time the window is shown until Fugue quits, and says which one is picked. A line on its input is a notice in PhotoCraft;
+    // the end of its input tells it Fugue is gone, and it takes the rows away. It is started again when it ends.
+    QProcess *m_doorsProcess = nullptr;
+    QByteArray m_doorsBuffer;
+    QTimer m_doorsRestart;
+    QString m_doorsProblem;
+    bool m_focused = false;
+    void startDoors();
+    void readDoors();
+    void olderCompanion();
+    void openDoor(const QString &door, const QString &document);
+    void tellPhotoCraft(const QString &outcome);
     QByteArray m_settleOut, m_settleErr;
     QStringList m_thumbnails; // copies of the variations' pictures, taken when the run ends (the companion's own files go with a keep or a discard)
     QByteArray m_launchOut, m_launchErr;

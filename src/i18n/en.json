@@ -3357,7 +3357,6 @@
     "other": "%n jobs of unknown cost, counted at their estimate where there was one"
   },
   "Added a layer · %1": "Added a layer · %1",
-  "Added “%1” · %2": "Added “%1” · %2",
   "Cancelled. The picture is as it was.": "Cancelled. The picture is as it was.",
   "%1 cannot run.": "%1 cannot run.",
   "%1 in PhotoCraft": "%1 in PhotoCraft",
@@ -3402,8 +3401,9 @@
   "Name a program that exists in the environment variable %1, or take it away to look for fugue-photocraft on your PATH.": "Name a program that exists in the environment variable %1, or take it away to look for fugue-photocraft on your PATH.",
   "no picture open": "no picture open",
   "Open a picture in PhotoCraft.": "Open a picture in PhotoCraft.",
-  "Opened a picture in PhotoCraft · %1": "Opened a picture in PhotoCraft · %1",
-  "Opened “%1” in PhotoCraft · %2": "Opened “%1” in PhotoCraft · %2",
+  "Opened in PhotoCraft · %1": "Opened in PhotoCraft · %1",
+  "You switched pictures before %1 started. Pick it again.": "You switched pictures before %1 started. Pick it again.",
+  "You switched pictures before Fugue started. Pick it again.": "You switched pictures before Fugue started. Pick it again.",
   "PhotoCraft %1": "PhotoCraft %1",
   "PhotoCraft could not be asked: %1": "PhotoCraft could not be asked: %1",
   "PhotoCraft could not be asked: the companion did not answer in %n seconds.": {
@@ -3566,9 +3566,9 @@
   "Describe the picture.": "Describe the picture.",
   "Landscape": "Landscape",
   "New image": "New image",
-  "Opened %n pictures in PhotoCraft · %1": {
-    "one": "Opened %n picture in PhotoCraft · %1",
-    "other": "Opened %n pictures in PhotoCraft · %1"
+  "Opened %n pictures · %1": {
+    "one": "Opened %n picture · %1",
+    "other": "Opened %n pictures · %1"
   },
   "Portrait": "Portrait",
   "Select by words": "Select by words",
@@ -3578,7 +3578,7 @@
   "Looks in the whole picture. Select an area first to look only there.": "Looks in the whole picture. Select an area first to look only there.",
   "Looks only in the selection. What it finds replaces the selection.": "Looks only in the selection. What it finds replaces the selection.",
   "Selected the subject · %1": "Selected the subject · %1",
-  "Selected “%1” · %2": "Selected “%1” · %2",
+  "Selected by words · %1": "Selected by words · %1",
   "a layer": "a layer",
   "a new image": "a new image",
   "landscape": "landscape",
@@ -3903,7 +3903,6 @@
   "Amount": "Amount",
   "Ask PhotoCraft again": "Ask PhotoCraft again",
   "Close PhotoCraft, set connectAgents = true in the [integrations] section of %1, then open PhotoCraft again.": "Close PhotoCraft, set connectAgents = true in the [integrations] section of %1, then open PhotoCraft again.",
-  "Cut out": "Cut out",
   "Describe the new area (optional)": "Describe the new area (optional)",
   "Describe what goes here, or leave empty to fill from around it": "Describe what goes here, or leave empty to fill from around it",
   "Fill": "Fill",
@@ -3933,11 +3932,13 @@
   "All at default": "All at default",
   "Shape": "Shape",
   "Side": "Side",
-  "Subject": "Subject",
   "The PhotoCraft companion is missing.": "The PhotoCraft companion is missing.",
   "The PhotoCraft companion needs Python 3.10 or newer.": "The PhotoCraft companion needs Python 3.10 or newer.",
   "This is PhotoCraft %1. Update PhotoCraft, or update Fugue.": "This is PhotoCraft %1. Update PhotoCraft, or update Fugue.",
   "Update PhotoCraft, or update Fugue.": "Update PhotoCraft, or update Fugue.",
+  "The fugue-photocraft at %1 is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. Update or remove it.": "The fugue-photocraft at %1 is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. Update or remove it.",
+  "The companion that %1 (settings.json) names, %2, is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. Update it, or change %1.": "The companion that %1 (settings.json) names, %2, is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. Update it, or change %1.",
+  "The companion that %1 names, %2, is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. Update it, or change %1.": "The companion that %1 names, %2, is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. Update it, or change %1.",
   "What to select, e.g. the left flower pot": "What to select, e.g. the left flower pot",
   "Do not run (Escape)": "Do not run (Escape)",
   "Fugue could not do that to the variations.": "Fugue could not do that to the variations.",
@@ -3949,5 +3950,10 @@
   "%1 · %n variations": {
     "one": "%1 · %n variation",
     "other": "%1 · %n variations"
-  }
+  },
+  "The action": "The action",
+  "Fugue: %1 done. Choose a variation in Fugue.": "Fugue: %1 done. Choose a variation in Fugue.",
+  "Fugue: %1 done": "Fugue: %1 done",
+  "Fugue: %1 failed": "Fugue: %1 failed",
+  "Fugue: %1": "Fugue: %1"
 }

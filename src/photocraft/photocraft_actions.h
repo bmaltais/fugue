@@ -2,7 +2,7 @@
 
 // The actions the companion offers, and the words Fugue has for them (#847, docs/photocraft-panel.md).
 //
-// `fugue-photocraft actions --json` lists what the companion can do: Fill, Remove, Expand, Upscale, Cut out, Create, Select by words,
+// `fugue-photocraft actions --json` lists what the companion can do: Fill, Remove, Expand, Upscale, Remove background, Create, Select by words,
 // Select subject. Each row says what the action asks
 // of a selection and of a prompt, whether it takes a seed, which choices it has (a side, an amount, a scale) and how it answers (a layer, a
 // grown canvas, another picture). The window is built from that table and holds no branch per action: the prompt shows when `prompt` is not
@@ -103,7 +103,7 @@ enum class ActionPlace { Bar, Make, Select, Picture };
 struct ShownAction {
     ActionRow row;
     QString label; // "Generative fill", "Remove background": the More menu's text and the models' sentence
-    QString shortLabel;    // the action bar's segment ("Fill", "Cut out"): fits a quarter of the 290 px panel
+    QString shortLabel;    // the action bar's segment ("Fill"): fits a quarter of the 290 px panel; an action in More says its label
     QString verb;          // the primary button ("Generate", "Remove background"): what pressing it does
     QString glyph;         // the More menu's icon (a Lucide name); empty for an action of the bar
     QString description;   // one line under the bar for an action whose form is otherwise empty ("Removes what is selected…"); empty: none

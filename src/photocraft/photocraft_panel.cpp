@@ -4,11 +4,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <utility>
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QImage>
 #include <QProcessEnvironment>
@@ -95,6 +97,10 @@ PhotoCraftPanel::PhotoCraftPanel(QObject *parent) : QObject(parent), m_places(ne
             generate(); // the yes is in the run's flags
     });
     connect(this, &PhotoCraftPanel::finished, m_places, &PhotoCraftPlaces::refresh);
+    connect(this, &PhotoCraftPanel::finished, this, &PhotoCraftPanel::tellPhotoCraft);
+    m_doorsRestart.setSingleShot(true);
+    m_doorsRestart.setInterval(kDoorsRestartMs);
+    connect(&m_doorsRestart, &QTimer::timeout, this, &PhotoCraftPanel::startDoors);
     m_poll.setInterval(1000);
     connect(&m_poll, &QTimer::timeout, this, &PhotoCraftPanel::refresh);
     m_statusLimit.setSingleShot(true);
@@ -126,6 +132,15 @@ PhotoCraftPanel::PhotoCraftPanel(QObject *parent) : QObject(parent), m_places(ne
 
 PhotoCraftPanel::~PhotoCraftPanel() {
     m_poll.stop();
+    m_doorsRestart.stop();
+    if (QProcess *doors = std::exchange(m_doorsProcess, nullptr)) {
+        doors->disconnect(this);
+        doors->closeWriteChannel(); // the end of its input: it takes Fugue's rows out of PhotoCraft and ends
+        if (!doors->waitForFinished(3000)) {
+            doors->kill();
+            doors->waitForFinished(1000);
+        }
+    }
     if (m_fillProcess) {
         QProcess *fill = m_fillProcess;
         m_fillProcess = nullptr;
@@ -558,6 +573,10 @@ QString PhotoCraftPanel::failureLine() const {
     if (last.code == QLatin1String("moved"))
         return said.isEmpty() ? tr("Fugue could not do that to the variations.") : said;
     const auto row = std::find_if(m_actions.cbegin(), m_actions.cend(), [&](const ShownAction &a) { return a.row.name == last.request.action; });
+    // A door's run, refused because another picture became the active one between the pick and the start: nothing was done to either.
+    if (last.code == QLatin1String("document_changed"))
+        return row != m_actions.cend() ? tr("You switched pictures before %1 started. Pick it again.").arg(row->label)
+                                       : tr("You switched pictures before Fugue started. Pick it again.");
     const QString what = row != m_actions.cend() ? tr("%1 did not finish.").arg(row->label) : tr("The action did not finish.");
     return said.isEmpty() ? what : what + QLatin1Char(' ') + said;
 }
@@ -567,7 +586,10 @@ QString PhotoCraftPanel::failureDetails() const {
         return {};
     // The code Fugue or the companion gave goes with the words: the plain line is the same for several (model_missing and
     // capability_unavailable here both say "No model on this computer can run …"), and the code tells them apart.
-    const QString details = reasonWords(m_state.last.reason).value(QStringLiteral("details")).toString();
+    // A switched picture's line is the window's own, so the companion's words, which name both pictures, are all details.
+    const QString details = m_state.last.code == QLatin1String("document_changed")
+                                ? m_state.last.reason.trimmed()
+                                : reasonWords(m_state.last.reason).value(QStringLiteral("details")).toString();
     const QString code = m_state.last.code.isEmpty() ? QString() : tr("Code: %1").arg(m_state.last.code);
     return details.isEmpty() || code.isEmpty() ? details + code : details + QLatin1Char('\n') + code;
 }
@@ -598,19 +620,16 @@ QString PhotoCraftPanel::resultWords() const {
     case Settled::Discarded: return tr("Discarded the variations. The picture is as it was.");
     case Settled::None: break;
     }
+    // No layer, file or prompt in it, which gave way mid-word beside the primary (2026-12-08: "Opened “photo...oCraft"). PhotoCraft shows the
+    // new layer, picture or selection itself.
     const QString seconds = secondsText(last.seconds.total());
     switch (last.request.result) {
     case ResultKind::Layer:
-        return last.layer.isEmpty() ? tr("Added a layer · %1").arg(seconds) : tr("Added “%1” · %2").arg(isolated(last.layer), seconds);
+        return tr("Added a layer · %1").arg(seconds);
     case ResultKind::Document:
-        if (last.documents > 1)
-            return tr("Opened %n pictures in PhotoCraft · %1", "", last.documents).arg(seconds);
-        return last.document.isEmpty() ? tr("Opened a picture in PhotoCraft · %1").arg(seconds)
-                                       : tr("Opened “%1” in PhotoCraft · %2").arg(isolated(last.document), seconds);
+        return last.documents > 1 ? tr("Opened %n pictures · %1", "", last.documents).arg(seconds) : tr("Opened in PhotoCraft · %1").arg(seconds);
     case ResultKind::Selection:
-        // Select by words says what was asked for; Select subject has no words.
-        return last.request.prompt.isEmpty() ? tr("Selected the subject · %1").arg(seconds)
-                                             : tr("Selected “%1” · %2").arg(isolated(last.request.prompt), seconds);
+        return last.request.prompt.isEmpty() ? tr("Selected the subject · %1").arg(seconds) : tr("Selected by words · %1").arg(seconds);
     case ResultKind::Grow: {
         QString side, amount, shape, way;
         for (const InputChoice &input : last.request.inputs) {
@@ -708,6 +727,7 @@ void PhotoCraftPanel::setActive(bool active) {
     m_active = active;
     m_places->setActive(active);
     if (active) {
+        startDoors(); // from the first time the window is shown on, for as long as Fugue runs
         m_poll.start();
         QTimer::singleShot(0, this, &PhotoCraftPanel::refresh);
         readModels(); // the first time somebody looks
@@ -744,6 +764,117 @@ void PhotoCraftPanel::dropProcess(QProcess *&process) {
         gone->waitForFinished(1000); // SIGKILL ends it at once: reaped here, so the QProcess never goes while its child runs
     }
     gone->deleteLater();
+}
+
+// --- doors from PhotoCraft (#847 slice 4) -------------------------------------------------------------------------
+
+void PhotoCraftPanel::setFocused(bool focused) {
+    if (focused == m_focused)
+        return;
+    m_focused = focused;
+    emit changed();
+}
+
+void PhotoCraftPanel::startDoors() {
+    if (m_doorsProcess || !askFor())
+        return;
+    QProcess *process = makeProcess(false);
+    process->setStandardInputFile(QString()); // a pipe: notices go in, and its end tells the companion that Fugue is gone
+    process->setStandardErrorFile(QProcess::nullDevice());
+    m_doorsProcess = process;
+    m_doorsBuffer.clear();
+    connect(process, &QProcess::readyReadStandardOutput, this, &PhotoCraftPanel::readDoors);
+    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus how) {
+        if (process != m_doorsProcess)
+            return;
+        dropProcess(m_doorsProcess);
+        if (how == QProcess::NormalExit && code == 2) { // argparse's usage error: a companion without `doors`, not asked again
+            olderCompanion();
+            return;
+        }
+        m_doorsRestart.start();
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || process != m_doorsProcess)
+            return;
+        dropProcess(m_doorsProcess);
+        m_doorsRestart.start();
+    });
+    process->start(m_lookup.argv.first(), m_lookup.argv.mid(1) + QStringList{QStringLiteral("doors"), QStringLiteral("--json")});
+}
+
+// No rows in PhotoCraft is said when the person's own companion is older than this Fugue; the bundled one always has `doors`.
+void PhotoCraftPanel::olderCompanion() {
+    switch (m_lookup.source) {
+    case photocraft::Source::Path:
+        m_doorsProblem = tr("The fugue-photocraft at %1 is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. Update or remove it.")
+                             .arg(m_lookup.argv.first());
+        break;
+    case photocraft::Source::Setting:
+        m_doorsProblem = tr("The companion that %1 (settings.json) names, %2, is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. "
+                            "Update it, or change %1.")
+                             .arg(QLatin1String(photocraft::kSettingKey), companion());
+        break;
+    case photocraft::Source::Environment:
+        m_doorsProblem = tr("The companion that %1 names, %2, is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. "
+                            "Update it, or change %1.")
+                             .arg(QLatin1String(photocraft::kEnvironmentVariable), companion());
+        break;
+    case photocraft::Source::Bundled:
+        return;
+    }
+    emit changed();
+}
+
+void PhotoCraftPanel::dismissDoorsProblem() {
+    m_doorsProblem.clear();
+    emit changed();
+}
+
+void PhotoCraftPanel::readDoors() {
+    if (!m_doorsProcess)
+        return;
+    m_doorsBuffer += m_doorsProcess->readAllStandardOutput();
+    for (qsizetype end = m_doorsBuffer.indexOf('\n'); end >= 0; end = m_doorsBuffer.indexOf('\n')) {
+        const QJsonObject line = QJsonDocument::fromJson(m_doorsBuffer.left(end)).object();
+        m_doorsBuffer.remove(0, end + 1);
+        if (line.value(QStringLiteral("event")).toString() == QLatin1String("door"))
+            openDoor(line.value(QStringLiteral("door")).toString(), line.value(QStringLiteral("document")).toString());
+    }
+}
+
+// An action's door runs it with what is chosen for it, no words; "panel" (Fugue…), or an action that cannot run now, brings the window, which
+// says why. The run is for the document it was picked in: one switched to meanwhile is not worked on.
+void PhotoCraftPanel::openDoor(const QString &door, const QString &document) {
+    const bool known = std::any_of(m_actions.cbegin(), m_actions.cend(), [&](const ShownAction &a) { return a.row.name == door; });
+    if (known && !running() && !deciding()) {
+        selectAction(door);
+        if (action() == door && generate(document))
+            return;
+    }
+    emit raiseRequested();
+}
+
+// A run that ended while the window did not have the keyboard is told where the person is: one notice in PhotoCraft. Its title only: 0.24.3
+// draws a notice's other lines pale on white. A cancel was asked in this window, so it is not told.
+void PhotoCraftPanel::tellPhotoCraft(const QString &outcome) {
+    if (m_focused || !m_doorsProcess || m_doorsProcess->state() != QProcess::Running)
+        return;
+    const ShownAction *shown = selected();
+    const QString label = shown ? shown->label : tr("The action");
+    QString title;
+    QString tone = QStringLiteral("good");
+    if (outcome == QLatin1String("done")) {
+        title = deciding() ? tr("Fugue: %1 done. Choose a variation in Fugue.").arg(label) : tr("Fugue: %1 done").arg(label);
+    } else if (outcome == QLatin1String("failed")) {
+        const QString why = failureLine(); // the window's own line, which names the action ("Remove did not finish. …")
+        title = why.isEmpty() ? tr("Fugue: %1 failed").arg(label) : tr("Fugue: %1").arg(why);
+        tone = QStringLiteral("bad");
+    } else {
+        return;
+    }
+    const QJsonObject note{{QStringLiteral("notice"), QJsonObject{{QStringLiteral("title"), title}, {QStringLiteral("tone"), tone}}}};
+    m_doorsProcess->write(QJsonDocument(note).toJson(QJsonDocument::Compact) + '\n');
 }
 
 bool PhotoCraftPanel::askFor() {
@@ -862,7 +993,7 @@ void PhotoCraftPanel::endLaunch(int exitCode, QProcess::ExitStatus how) {
     requestStatus(); // and again with each poll, until PhotoCraft answers
 }
 
-bool PhotoCraftPanel::generate() {
+bool PhotoCraftPanel::generate(const QString &document) {
     if (!canGenerate())
         return false;
     abortStatus();
@@ -897,6 +1028,8 @@ bool PhotoCraftPanel::generate() {
         arguments << QStringLiteral("--input") << input.name + QLatin1Char('=') + value;
         request.inputs.append({input.name, value});
     }
+    if (!document.isEmpty())
+        arguments << QStringLiteral("--document") << document;
     arguments << m_places->arguments(); // where it runs, and the yes to what that asked (Fugue's own flags)
     arguments << QStringLiteral("--json");
     m_fillBuffer.clear();

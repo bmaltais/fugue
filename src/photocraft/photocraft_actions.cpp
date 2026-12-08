@@ -10,7 +10,8 @@ namespace {
 
 // Fugue's words, one table: the companion's name, then the words. The texts are listed with QT_TRANSLATE_NOOP and translated when they are
 // shown. The labels are the Canvas task bar's (the names of its actions: Generative fill, Remove, Expand, Upscale, Remove background). The
-// primary says what pressing it does, with the More menu's name where it fits (spec 4.3: Remove background on both).
+// primary says what pressing it does, with the More menu's name where it fits (spec 4.3: Remove background on both). An action in More has
+// one name: the menu's row, the segment that shows it once chosen (More grows to its widest name), the primary and PhotoCraft's Filter row.
 struct ActionWords {
     const char *name;
     const char *label;
@@ -31,12 +32,12 @@ constexpr ActionWords kActions[] = {
      ActionPlace::Bar, "", nullptr, QT_TRANSLATE_NOOP("PhotoCraft", "Describe the new area (optional)")},
     {"create", QT_TRANSLATE_NOOP("PhotoCraft", "Create"), QT_TRANSLATE_NOOP("PhotoCraft", "Create"), QT_TRANSLATE_NOOP("PhotoCraft", "Create"),
      ActionPlace::Make, "image-plus", nullptr, QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture"), QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture.")},
-    {"select", QT_TRANSLATE_NOOP("PhotoCraft", "Select by words"), QT_TRANSLATE_NOOP("PhotoCraft", "Select"), QT_TRANSLATE_NOOP("PhotoCraft", "Select"),
+    {"select", QT_TRANSLATE_NOOP("PhotoCraft", "Select by words"), QT_TRANSLATE_NOOP("PhotoCraft", "Select by words"), QT_TRANSLATE_NOOP("PhotoCraft", "Select by words"),
      ActionPlace::Select, "text-cursor-input", nullptr, QT_TRANSLATE_NOOP("PhotoCraft", "What to select, e.g. the left flower pot"),
      QT_TRANSLATE_NOOP("PhotoCraft", "Say what to select.")},
-    {"select-subject", QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"), QT_TRANSLATE_NOOP("PhotoCraft", "Subject"), QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"),
+    {"select-subject", QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"), QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"), QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"),
      ActionPlace::Select, "scan", QT_TRANSLATE_NOOP("PhotoCraft", "Finds the main subject and selects it.")},
-    {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"), QT_TRANSLATE_NOOP("PhotoCraft", "Cut out"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"),
+    {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"),
      ActionPlace::Picture, "scissors", QT_TRANSLATE_NOOP("PhotoCraft", "Keeps the subject on a new layer.")},
     {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"), QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"), QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"),
      ActionPlace::Picture, "scaling"},

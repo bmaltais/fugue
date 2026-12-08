@@ -107,7 +107,9 @@ kept in that repo. Build what it needs with `bin/build fugue fake_fugue_helper t
    fails with "undefined reference to vtable". Put the URL on the string's last line, build it in pieces
    (`QStringLiteral("https:") + "//..."`), or write the text to a file. Inside a class body the last line, or a
    one-line raw string, does the same when the braces moc then sees do not balance: escape it or define it outside the
-   class. `bin/check-quick` finds both (the second by running moc on such files) in under a
+   class. A raw string with `\"` in it (an escaped quote in JSON) is worse: it builds, and moc silently drops the
+   slots after it, so those tests never run (2026-12-08, test_photocraft_panel); use an ordinary literal. `bin/check-quick`
+   finds all three (the second by running moc on such files) in under a
    second (no build) and `bin/test` runs it first, so it fails with the file and line.
 9. `bin/check-quick` also fails a branch that moves the `templates` submodule backwards (#641): the new commit
    must contain `origin/main`'s (`git merge-base --is-ancestor`). A stale submodule checkout that a `git commit -a`

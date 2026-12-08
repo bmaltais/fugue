@@ -269,7 +269,9 @@ private slots:
         QTRY_VERIFY(panel.action() == QStringLiteral("upscale"));
         form(false, false, {"method", "scale"});
         QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Upscale"));
-        QCOMPARE(textOf(window, "photoCraftActionMore"), QStringLiteral("Upscale")); // the fourth segment names the rare action chosen
+        // The fourth segment shows the rare action chosen by its glyph, its one name the tooltip.
+        QCOMPARE(textOf(window, "photoCraftActionMore"), QStringLiteral("Upscale"));
+        QCOMPARE(find(window, "photoCraftActionMore")->property("glyph").toString(), QStringLiteral("scaling"));
         QVERIFY(find(window, "photoCraftInput-method-best") && find(window, "photoCraftInput-scale-4x") && !find(window, "photoCraftInput-scale-3x"));
         tap(window, find(window, "photoCraftInput-method-best")); // Best detail offers 2× and 3×
         QTRY_VERIFY(find(window, "photoCraftInput-scale-3x") && !find(window, "photoCraftInput-scale-4x"));
@@ -947,31 +949,103 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
-    // A finished run's caption is one line beside the primary at text size 12 (owner's screenshot, 2026-12-08: the "s" of "24.8 s" sat alone on
-    // a second line): a long layer name gives way in its middle, and the time, its number and unit together, ends it whole.
-    void aFinishedRunsCaptionIsOneLine() {
+    // A finished run's caption beside the primary at text size 12 is whole in two lines at most, a slow run's time and the dot before it on one
+    // line (owner's screenshot, 2026-12-08: the "s" of "24.8 s" sat alone on a second line), and no form names a layer, a file or a prompt,
+    // which gave way mid-word ("Opened “photo...oCraft · 6.0 s").
+    void aFinishedRunsCaptionIsWhole() {
         QTemporaryDir scene;
         QTemporaryDir kept;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
         qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
-        write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Remove the lamp post and the bench by the window\", \"document\": null, "
-                                             "\"seconds\": {\"out\": 1.2, \"fugue\": 22.4, \"back\": 1.2}}\n");
+        write(scene.filePath("actions.json"), R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": false, "result": "layer", "inputs": []},
+            {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "optional", "seed": false, "result": "grow",
+             "inputs": [{"name": "ratio", "choices": ["none", "original", "16:9"], "default": "none"},
+                        {"name": "orientation", "choices": ["landscape", "portrait"], "default": "landscape", "only_when": {"input": "ratio", "choices": ["16:9"]}},
+                        {"name": "side", "choices": ["left", "right"], "default": "right", "only_when": {"input": "ratio", "choices": ["none"]}},
+                        {"name": "amount", "choices": ["25%", "50%"], "default": "50%", "only_when": {"input": "ratio", "choices": ["none"]}}]},
+            {"name": "create", "fugue_action": "create", "selection": "optional", "prompt": "required", "seed": false, "result": "document", "count": {"max": 4}, "inputs": []},
+            {"name": "select", "fugue_action": "select-by-words", "selection": "optional", "prompt": "required", "seed": false, "inputs": [], "result": "selection"},
+            {"name": "select-subject", "fugue_action": "select-subject", "selection": "none", "prompt": "none", "seed": false, "inputs": [], "result": "selection"},
+            {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "result": "document", "inputs": []},
+            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}])");
         PhotoCraftPanel panel;
         panel.setPollInterval(40);
         panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setChoicePath(kept.filePath("photocraft.json"));
+        Look look;
+        look.textSize = 12;
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"), {}, look);
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        const QString seconds = QStringLiteral(R"("seconds": {"out": 1.2, "fugue": 122.4, "back": 1.2})"); // 124.8 s: a slow run's time is the widest
+        struct Case { const char *action; const char *ratio; const char *prompt; int count; const char *done; const char *says; };
+        const Case cases[] = {
+            {"fill", nullptr, "remove the lamp post and the bench by the window", 1, R"("layer": "Remove the lamp post and the bench by the window",)", "Added a layer"},
+            {"upscale", nullptr, nullptr, 1, R"j("document": "photo.png (upscaled 2x) - fp-upscale-ba5720-result.png",)j", "Opened in PhotoCraft"},
+            {"create", nullptr, "a red barn", 2, R"j("documents": ["a red barn (1 of 2)", "a red barn (2 of 2)"],)j", "Opened 2 pictures"},
+            {"select", nullptr, "the left flower pot on the window sill", 1, R"("selection": true,)", "Selected by words"},
+            {"select-subject", nullptr, nullptr, 1, R"("selection": true,)", "Selected the subject"},
+            {"cutout", nullptr, nullptr, 1, R"("layer": "Cutout",)", "Added a layer"},
+            {"expand", "none", nullptr, 1, "", "Expanded right by 50%"},
+            {"expand", "original", nullptr, 1, "", "Expanded to the original shape"},
+            {"expand", "16:9", nullptr, 1, "", "Expanded to 16:9, landscape"},
+        };
+        for (const Case &c : cases) {
+            const QString action = QLatin1String(c.action);
+            pickAction(window, action);
+            QTRY_COMPARE(panel.action(), action);
+            if (c.ratio)
+                panel.setInput(QStringLiteral("ratio"), QLatin1String(c.ratio));
+            if (c.prompt)
+                panel.setPrompt(QLatin1String(c.prompt));
+            panel.setVariationCount(c.count);
+            write(scene.filePath(action + ".script"), QStringLiteral(R"({"event": "done", %1 %2})").arg(QLatin1String(c.done), seconds) + "\n");
+            QTRY_VERIFY(find(window, "photoCraftGenerate") && find(window, "photoCraftGenerate")->isEnabled());
+            tap(window, find(window, "photoCraftGenerate"));
+            QTRY_COMPARE(panel.resultText(), QLatin1String(c.says) + QStringLiteral(" · 124.8\u00A0s"));
+            QTRY_VERIFY(find(window, "photoCraftResultTitle"));
+            QQuickItem *caption = find(window, "photoCraftResultTitle");
+            QVERIFY(caption->property("text").toString().endsWith(QStringLiteral("·\u00A0124.8\u00A0s")));
+            QTRY_VERIFY(caption->property("lineCount").toInt() <= 2);
+            QVERIFY2(!caption->property("truncated").toBool(), c.says);
+            panel.setPrompt(QString());
+            panel.setVariationCount(1);
+        }
+        app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    // A door in PhotoCraft (Fugue…, or an action that cannot run from there now, #847 slice 4) brings the window forward where it is the only
+    // window, as `fugue photocraft` makes it (driven 2026-12-08: Fugue… left PhotoCraft focused): activated, and shown again when minimized or hidden.
+    void aDoorBringsTheWindowForward() {
+        QTemporaryDir scene;
+        QTemporaryDir kept;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        PhotoCraftPanel panel;
         panel.setChoicePath(kept.filePath("photocraft.json"));
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
         app.photoCraft = &panel;
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
-        QTRY_VERIFY(find(window, "photoCraftGenerate") && find(window, "photoCraftGenerate")->isEnabled());
-        tap(window, find(window, "photoCraftGenerate"));
-        QTRY_VERIFY(find(window, "photoCraftResultTitle"));
-        QQuickItem *caption = find(window, "photoCraftResultTitle");
-        QVERIFY(caption->property("text").toString().endsWith(QStringLiteral(" · 24.8 s")));
-        QTRY_COMPARE(caption->property("lineCount").toInt(), 1);
-        QVERIFY(caption->property("truncated").toBool()); // the name gave way, not the time
+        QWindow photoCraft; // the window the person picked the door in
+        photoCraft.resize(100, 100);
+        photoCraft.show();
+        photoCraft.requestActivate();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), &photoCraft);
+        emit panel.raiseRequested();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), window);
+        window->showMinimized();
+        emit panel.raiseRequested();
+        QTRY_VERIFY(window->visibility() != QWindow::Minimized);
+        window->hide();
+        emit panel.raiseRequested();
+        QTRY_VERIFY(window->isVisible());
         app.closeWindow();
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }

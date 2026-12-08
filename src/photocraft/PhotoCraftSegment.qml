@@ -26,7 +26,7 @@ Item {
     Text {
         id: widest
         visible: false
-        text: segment.texts.concat([segment.text]).join("\n")
+        text: segment.texts.concat(segment.glyph === "" ? [segment.text] : []).join("\n") // a glyph's text is its tooltip, not on its face
         font: label.font
         textFormat: Text.PlainText
     }

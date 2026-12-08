@@ -14,6 +14,9 @@
 #   pick.json, keep.json, discard.json   what that command prints (default: {"event": "picked", "job": JOB, "visible": N}, {"event": "kept", "job": JOB,
 #                 "kept": [N] or [1, 2, 3] for all, "layer": "Fill 1" or "Generative Fill"} and {"event": "discarded", "job": JOB}); <command>.exit its
 #                 exit code (a refusal is {"event": "failed", "reason": "...", "code": "moved"} with exit 1); <command>.delay seconds before it answers
+#   doors.exit    `doors` ends at once with this code (2: a companion without `doors`)
+#   doors.script  what `doors` prints, as fill.script (`until FILE` and plain lines); meanwhile each line on its input is added to `notices`,
+#                 and it ends when both are done (Fugue closes its input when it quits)
 #   calls         one line per call: "<time> start|end <command> <arguments> FUGUE_BIN=<value>", and "interrupted" when SIGINT came
 #
 # On SIGINT a fill prints {"event":"cancelled"} and exits 130, as the real one does. Standard library of the shell only.
@@ -30,6 +33,7 @@ status)
     if [ -f "$dir/status.json" ]; then
         cat "$dir/status.json"
     elif [ -f "$dir/down" ]; then
+        # shellcheck disable=SC2016 # the backticks are the companion's own words, not a command
         printf '%s\n' '{"connected": false, "version": null, "document": null, "selection": null, "reason": "PhotoCraft was not started by `fugue-photocraft launch`. Run that first.", "code": "not_launched"}'
     else
         printf '%s\n' '{"connected": true, "version": "0.23.1", "document": {"name": "nook.jpg", "width": 1024, "height": 1024}, "selection": {"x": 520, "y": 240, "width": 200, "height": 330}, "reason": null, "code": null}'
@@ -61,6 +65,21 @@ pick|keep|discard)
         esac
     fi
     [ -f "$dir/$command.exit" ] && code=$(cat "$dir/$command.exit")
+    ;;
+doors)
+    [ -f "$dir/doors.exit" ] && exit "$(cat "$dir/doors.exit")" # an older companion: argparse's usage error, before anything
+    # Its input is read while the script plays, as the real one reads notices while it watches (an explicit <&0: a job in the background
+    # would read /dev/null otherwise).
+    cat <&0 >>"$dir/notices" &
+    if [ -f "$dir/doors.script" ]; then
+        while IFS= read -r line; do
+            case $line in
+            "until "*) while [ ! -f "${line#until }" ]; do sleep 0.01; done ;;
+            *) printf '%s\n' "$line" ;;
+            esac
+        done <"$dir/doors.script"
+    fi
+    wait
     ;;
 actions)
     [ -f "$dir/actions.delay" ] && sleep "$(cat "$dir/actions.delay")"

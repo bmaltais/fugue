@@ -636,13 +636,7 @@ ApplicationWindow {
             win.photoCraftWindow = photoCraftComponent.createObject(win.contentItem, {transientParent: win})
             return
         }
-        if (win.photoCraftWindow.visible) {
-            if (Qt.platform.pluginName === "xcb") // Wayland and the test platform have no raise: activating is what brings it forward there
-                win.photoCraftWindow.raise()
-            win.photoCraftWindow.requestActivate()
-        } else {
-            win.photoCraftWindow.show()
-        }
+        win.photoCraftWindow.comeForward()
     }
     Component {
         id: photoCraftComponent
