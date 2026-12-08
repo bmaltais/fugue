@@ -387,6 +387,20 @@ private slots:
             QCOMPARE(runPodInstall(pod.podId, again, shell, good, kPins).errors.value(0).code, QStringLiteral("host_busy"));
         }
         QCOMPARE(shell.seen.size(), before);
+
+        // A pod whose driver is too old for CUDA 13.0 is refused after the read (the start then ends it): never given the Vulkan helper.
+        const QString oldDriver = m_dir.path() + QStringLiteral("/old-driver");
+        QDir().mkpath(oldDriver);
+        QFile smi(oldDriver + QStringLiteral("/nvidia-smi"));
+        QVERIFY(smi.open(QIODevice::WriteOnly));
+        smi.write("#!/bin/sh\ncase \"$*\" in *driver_version*) echo 570.86.16 ;; *query-gpu*) echo 'Fake GPU 1' ;; esac\n");
+        smi.close();
+        smi.setPermissions(smi.permissions() | QFileDevice::ExeOwner);
+        ScratchShell old(podHome, oldDriver + QLatin1Char(':') + m_bin);
+        outcome = runPodInstall(pod.podId, again, old, good, kPins);
+        QVERIFY(!outcome.ok);
+        QVERIFY2(outcome.errors.value(0).message.contains(QStringLiteral("driver is 570")), qPrintable(outcome.errors.value(0).message));
+        QVERIFY(QDir(libDir).entryList({QStringLiteral("fugue-helper-*")}, QDir::Files).isEmpty()); // nothing installed
     }
 };
 

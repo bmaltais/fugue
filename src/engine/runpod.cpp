@@ -1264,7 +1264,7 @@ void RunPod::create(std::shared_ptr<Attempt> attempt) {
     // Only sshd listens: 22/tcp is what gives the pod a public ssh port (ssh.direct). The base image starts sshd with PUBLIC_KEY.
     QJsonObject body{{"name", attempt->name},
                      {"image", m_settings.image},
-                     {"gpu", QJsonObject{{"id", gpu}, {"count", 1}, {"minCudaVersion", "12.9"}}}, // the helper tarball is built on CUDA 12.9.1
+                     {"gpu", QJsonObject{{"id", gpu}, {"count", 1}, {"minCudaVersion", "13.0"}}}, // the helper tarball is built on CUDA 13.0
                      {"cloud", m_settings.cloud},
                      {"disk", m_settings.containerDiskGb},
                      {"ports", QJsonArray{QStringLiteral("22/tcp")}},

@@ -33,9 +33,9 @@ OnnxAddonDecision decideOnnxAddon(const OnnxAddonHost &host, const QString &rele
         decision.state = OnnxAddonState::NotNeeded;
         return decision;
     }
-    if (host.driverMajor > 0 && host.driverMajor < kOnnxAddonMinDriver) {
+    if (host.driverMajor > 0 && host.driverMajor < kCudaMinDriver) {
         decision.state = OnnxAddonState::DriverTooOld;
-        decision.note = QStringLiteral("driver %1 is too old for the ONNX CUDA add-on (needs %2)").arg(host.driverMajor).arg(kOnnxAddonMinDriver);
+        decision.note = QStringLiteral("driver %1 is too old for the ONNX CUDA add-on (needs %2)").arg(host.driverMajor).arg(kCudaMinDriver);
         decision.version = QString::number(host.driverMajor); // the status line names the driver
         return decision;
     }
@@ -68,7 +68,7 @@ QString onnxAddonStatusText(const OnnxAddonDecision &decision) {
     switch (decision.state) {
     case OnnxAddonState::NotNeeded: return head + QStringLiteral("not needed (no GPU)");
     case OnnxAddonState::DriverTooOld:
-        return head + QStringLiteral("driver too old (%1; needs %2)").arg(decision.version, QString::number(kOnnxAddonMinDriver));
+        return head + QStringLiteral("driver too old (%1; needs %2)").arg(decision.version, QString::number(kCudaMinDriver));
     case OnnxAddonState::NotInRelease: return head + QStringLiteral("not installed (this release has none)");
     case OnnxAddonState::NotInstalled: return head + QStringLiteral("not installed");
     case OnnxAddonState::Outdated:

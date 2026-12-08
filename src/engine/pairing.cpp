@@ -483,9 +483,25 @@ QString pairUnitText(const QString &binary, const QString &listen, int port, con
              kept.isEmpty() ? QString() : QLatin1Char(' ') + kept.join(QLatin1Char(' ')));
 }
 
+QString releaseBackendFor(const RemoteState &state) {
+    const int driver = driverMajorOf(state.driver);
+    const bool oldDriver = driver > 0 && driver < kCudaMinDriver; // unknown (0) is given the benefit of the doubt, as the add-on is
+    return oldDriver && state.arch == QLatin1String("x86_64") ? QStringLiteral("vulkan") : QStringLiteral("cuda");
+}
+
 QString releaseAssetFor(const RemoteState &state, QString *why) {
-    if (state.os == QLatin1String("Linux") && state.nvidia && (state.arch == QLatin1String("aarch64") || state.arch == QLatin1String("x86_64")))
-        return QStringLiteral("fugue-helper-cuda-%1-linux.tar.zst").arg(state.arch);
+    const bool linuxNvidia = state.os == QLatin1String("Linux") && state.nvidia;
+    const int driver = driverMajorOf(state.driver);
+    if (linuxNvidia && state.arch == QLatin1String("aarch64") && driver > 0 && driver < kCudaMinDriver) {
+        if (why)
+            *why = QStringLiteral("The NVIDIA driver on the host is %1; the CUDA helper (CUDA 13.0) needs %2 or newer, and a release has no other "
+                                  "helper for aarch64. Update the driver, or build there with --build.")
+                       .arg(driver)
+                       .arg(kCudaMinDriver);
+        return {};
+    }
+    if (linuxNvidia && (state.arch == QLatin1String("aarch64") || state.arch == QLatin1String("x86_64")))
+        return QStringLiteral("fugue-helper-%1-%2-linux.tar.zst").arg(releaseBackendFor(state), state.arch);
     if (why)
         *why = QStringLiteral("A release has the CUDA helper for aarch64 (a DGX Spark) and for x86_64, both for a host with an NVIDIA GPU; "
                               "this host is %1 %2, %3. Build there with --build instead.")
@@ -624,6 +640,10 @@ QString detectionScript(const QString &libDir) {
         "l=$(loginctl show-user \"$(id -un)\" -p Linger 2>/dev/null)\n"
         "if [ \"$l\" = Linger=yes ]; then echo linger=1; fi\n"
         "for t in curl zstd tar bash cmake; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
+        // A Vulkan loader, found as install.sh finds it: what the Vulkan helper needs on a host whose driver is too old for CUDA 13.0.
+        "vk=; for f in /usr/lib*/libvulkan.so.1 /usr/lib/*-linux-gnu/libvulkan.so.1; do if [ -e \"$f\" ]; then vk=1; fi; done\n"
+        "if [ -z \"$vk\" ] && \"$(command -v ldconfig || echo /sbin/ldconfig)\" -p 2>/dev/null | grep -q 'libvulkan\\.so\\.1'; then vk=1; fi\n"
+        "if [ -n \"$vk\" ]; then echo vulkan=1; fi\n"
         "if [ -f \"$HOME/.config/fugue/helper.key\" ]; then echo key=1; fi\n"
         "if systemctl --user is-active --quiet fugue-helper.service 2>/dev/null; then echo service=1; fi\n"
         "for b in cuda vulkan cpu; do\n"
@@ -735,6 +755,7 @@ RemoteState parseDetection(const QString &text) {
         else if (key == QLatin1String("service")) state.serviceActive = value == QLatin1String("1");
         else if (key == QLatin1String("candidate")) state.candidateFolders << value;
         else if (key == QLatin1String("installed")) state.installed << value;
+        else if (key == QLatin1String("vulkan")) state.vulkanLoader = value == QLatin1String("1");
     }
     if (state.addonInstalled)
         state.addonVersion = addonVersion + (addonOrt.isEmpty() ? QString() : QStringLiteral(", ONNX Runtime %1").arg(addonOrt));
@@ -858,7 +879,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host's home folder (%1) has characters the helper's unit cannot carry.").arg(show(state.home)));
         return plan;
     }
-    const QString backend = QStringLiteral("cuda"); // the only backend a release asset or --build gives a paired host
+    // CUDA, which --build always makes; a release gives Vulkan to an x86_64 card whose driver is too old for CUDA 13.0 (releaseBackendFor).
+    const QString backend = options.source == PairOptions::Source::Release ? releaseBackendFor(state) : QStringLiteral("cuda");
     if (!options.libDir.isEmpty() && (!options.libDir.startsWith(QLatin1Char('/')) || !safeRoot(options.libDir))) {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The install folder %1 is not a plain absolute path.").arg(show(options.libDir)));
         return plan;
@@ -961,6 +983,31 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
 
     plan.mode = (options.ssh ? !state.installed.isEmpty() : state.hasUnit) ? QStringLiteral("upgrade") : QStringLiteral("install");
     plan.backend = backend;
+    if (backend == QLatin1String("vulkan")) {
+        const int driver = driverMajorOf(state.driver);
+        if (state.installed.contains(QLatin1String("cuda")))
+            // Its CUDA helper works on this driver today; switching it to Vulkan would leave the entry and the unit on a CUDA program
+            // whose libraries are gone. Only a new pair picks Vulkan.
+            plan.problems << problem(QStringLiteral("usage"),
+                                     QStringLiteral("%1's NVIDIA driver is %2; this Fugue's CUDA helper needs %3 or newer. The helper there is left as it is.")
+                                         .arg(show(options.host))
+                                         .arg(driver)
+                                         .arg(kCudaMinDriver),
+                                     QStringLiteral("Update the driver, or remove and pair it again to use the Vulkan helper."));
+        else if (!state.vulkanLoader)
+            plan.problems << problem(QStringLiteral("usage"),
+                                     QStringLiteral("%1's NVIDIA driver is %2, older than the %3 the CUDA helper (CUDA 13.0) needs, and the host has no Vulkan loader "
+                                                    "(libvulkan.so.1) for the Vulkan helper.")
+                                         .arg(show(options.host))
+                                         .arg(driver)
+                                         .arg(kCudaMinDriver),
+                                     QStringLiteral("Update the driver to %1 or newer, or install the Vulkan loader there (vulkan-icd-loader or libvulkan1).").arg(kCudaMinDriver));
+        else
+            plan.problems << warning(QStringLiteral("The NVIDIA driver on the host is %1, older than the %2 the CUDA helper (CUDA 13.0) needs: the Vulkan helper is installed instead, which is slower.")
+                                         .arg(driver)
+                                         .arg(kCudaMinDriver),
+                                     QStringLiteral("Update the driver to %1 or newer and pair again for the CUDA helper.").arg(kCudaMinDriver));
+    }
     if (!state.os.isEmpty() && state.os != QLatin1String("Linux"))
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host runs %1; the helper needs Linux.").arg(show(state.os)));
     if (options.ssh && state.serviceActive)
@@ -1383,12 +1430,20 @@ Result<QList<ProviderInstance>> loadForWrite(const QString &path) {
 namespace {
 
 // The entry's settings with what this run gives over them. A `helper` path the person set by hand stays (the program was installed at the
-// default place; a note says so), so an upgrade never points the entry somewhere the person did not choose.
+// default place; a note says so), so an upgrade never points the entry somewhere the person did not choose. A path that is Fugue's own
+// install of another backend (a fugue-helper-<backend> in the folder this run installs to) is not the person's: it follows the new program,
+// or an install that switched backend (CUDA to Vulkan below the driver floor) would check a program that is gone.
+bool ownInstallOfAnotherBackend(const QString &kept, const QString &installed) {
+    const QFileInfo was(kept), now(installed);
+    return was.path() == now.path() && was.fileName().startsWith(QLatin1String("fugue-helper-")) && !was.fileName().endsWith(QLatin1String(".prev"));
+}
+
 QJsonObject mergedSettings(QJsonObject kept, const QJsonObject &given, QStringList *notes, bool keepCache = false) {
     for (auto it = given.constBegin(); it != given.constEnd(); ++it) {
         if (keepCache && it.key() == QLatin1String("cache"))
             continue; // the cache here was only the default for a new entry: an existing entry's own stays, an emptied one too
-        if (it.key() == QLatin1String("helper") && !kept.value(it.key()).toString().isEmpty() && kept.value(it.key()).toString() != it.value().toString()) {
+        if (it.key() == QLatin1String("helper") && !kept.value(it.key()).toString().isEmpty() && kept.value(it.key()).toString() != it.value().toString()
+            && !ownInstallOfAnotherBackend(kept.value(it.key()).toString(), it.value().toString())) {
             if (notes)
                 *notes << QStringLiteral("The entry's helper path %1 is kept; the program was installed at %2.").arg(kept.value(it.key()).toString(), it.value().toString());
             continue;

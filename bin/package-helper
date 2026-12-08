@@ -28,13 +28,15 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Pinned: the build images by digest, the tools by sha256. A change to any of them is a change to the release.
-cuda_image='docker.io/nvidia/cuda:12.9.1-devel-ubuntu22.04@sha256:bd4e2680a261c212f1e2fea241606f71497dc67a417f73175d794ec8212b5ba8'
+# CUDA 13.0, the one major of every CUDA build (the aarch64 helper, the ONNX add-on), and not newer: PTX from a newer toolkit
+# does not JIT on a 580 driver, the floor CUDA 13.0 sets (kCudaMinDriver in src/engine/onnx_addon.h).
+cuda_image='docker.io/nvidia/cuda:13.0.3-devel-ubuntu22.04@sha256:3869b846a8cc495ce11c172d87cfc0da8874b910d14a9810bec6b6182e9ee9f8'
 ubuntu_image='docker.io/library/ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb'
 cmake_version=3.31.12 # helper/CMakeLists.txt needs 3.25; Ubuntu 22.04 has 3.22 (the same pin as appimage.yml)
 cmake_sha256=0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c
 vulkan_sdk_version=1.4.363.1 # glslc and headers new enough for ggml-vulkan; Ubuntu 22.04's are from 2022
 vulkan_sdk_sha256=b7867d8ca658563813af666f34b93db87f1b1c7d9d69d97e924c210c7ba33eb8
-# Turing (75), Ampere (86), Ada (89) and Blackwell (120, CUDA 12.8 or newer), machine code; PTX of 75 for the rest.
+# Turing (75), Ampere (86), Ada (89) and Blackwell (120), machine code; PTX of 75 for the rest.
 cuda_archs='75-real;86-real;89-real;120-real;75-virtual'
 glibc_floor=2.35
 # ONNX Runtime for image.reconstruct (helper/CMakeLists.txt FUGUE_HELPER_ONNXRUNTIME): Microsoft's NuGet package Microsoft.ML.OnnxRuntime, which
@@ -284,7 +286,7 @@ if [[ $arch == x86_64 ]]; then
     cuda)
       bundle_libs "$bin" "$dir/lib" libgomp.so libcudart.so libcublas.so libcublasLt.so
       # The NVIDIA licence and its third-party list is the toolkit packages' copyright file.
-      install -m644 /usr/share/doc/cuda-cudart-12-9/copyright "$dir/licenses/NVIDIA-CUDA-EULA.txt"
+      install -m644 /usr/share/doc/cuda-cudart-13-0/copyright "$dir/licenses/NVIDIA-CUDA-EULA.txt"
       cat >"$dir/licenses/README" <<EOF
 lib/ holds libgomp (GCC's OpenMP runtime, libgomp-copyright.txt) and the CUDA runtime (libcudart) and cuBLAS (libcublas,
 libcublasLt) of the CUDA Toolkit, unmodified, as Attachment A of the NVIDIA CUDA Toolkit EULA (NVIDIA-CUDA-EULA.txt, 2.2

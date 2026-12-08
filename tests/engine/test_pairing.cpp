@@ -408,6 +408,56 @@ private slots:
         QVERIFY(!planPairing(releaseOptions(), host).ok());
     }
 
+    void aDriverTooOldForCuda13GetsVulkanOnX86AndIsRefusedOnArm() {
+        PairOptions options = releaseOptions();
+        options.assetSha256.insert(QStringLiteral("fugue-helper-vulkan-x86_64-linux.tar.zst"), QString(64, QLatin1Char('b')));
+        RemoteState host = freshHost();
+        host.arch = QStringLiteral("x86_64");
+        host.driver = QStringLiteral("570.86.16");
+        host.vulkanLoader = true;
+        PairPlan plan = planPairing(options, host);
+        QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
+        QCOMPARE(plan.backend, QStringLiteral("vulkan"));
+        QCOMPARE(plan.asset, QStringLiteral("fugue-helper-vulkan-x86_64-linux.tar.zst"));
+        QVERIFY(plan.unitText.contains(QStringLiteral("ExecStart=/home/bob/.local/lib/fugue/fugue-helper-vulkan ")));
+        QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("driver on the host is 570")));
+        // A new ssh entry points at the Vulkan program.
+        PairOptions ssh = options;
+        ssh.ssh = true;
+        plan = planPairing(ssh, host);
+        QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
+        QCOMPARE(plan.provider.settings.value(QStringLiteral("helper")).toString(), QStringLiteral("/home/bob/.local/lib/fugue/fugue-helper-vulkan"));
+        // A host that has the CUDA helper keeps it: an update never switches it to Vulkan (its entry and unit name the CUDA program).
+        host.installed = {QStringLiteral("cuda")};
+        for (const PairOptions &each : {options, ssh}) {
+            plan = planPairing(each, host);
+            QVERIFY(!plan.ok());
+            QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("gx10's NVIDIA driver is 570; this Fugue's CUDA helper needs 580 or newer")));
+            QVERIFY(plan.steps.isEmpty());
+        }
+        host.installed.clear();
+        // No Vulkan loader: refused before anything is changed.
+        host.vulkanLoader = false;
+        plan = planPairing(options, host);
+        QVERIFY(!plan.ok());
+        QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("no Vulkan loader")));
+        QVERIFY(parseDetection(QStringLiteral("home=/home/bob\nvulkan=1\n")).vulkanLoader);
+        QVERIFY(detectionScript().contains(QStringLiteral("echo vulkan=1")));
+        // 580 and newer, or a driver that did not say, keep the CUDA helper.
+        for (const QString &driver : {QStringLiteral("580.95.05"), QString()}) {
+            host.driver = driver;
+            plan = planPairing(options, host);
+            QCOMPARE(plan.backend, QStringLiteral("cuda"));
+            QCOMPARE(plan.asset, QStringLiteral("fugue-helper-cuda-x86_64-linux.tar.zst"));
+        }
+        // aarch64 has no Vulkan asset: refused, saying what to do.
+        host = freshHost();
+        host.driver = QStringLiteral("575.51");
+        plan = planPairing(options, host);
+        QVERIFY(!plan.ok());
+        QVERIFY(hasCode(plan.problems, QStringLiteral("usage"), QStringLiteral("580 or newer")));
+    }
+
     void buildNeedsTheToolkitAndTheSources() {
         PairOptions options = releaseOptions();
         options.source = PairOptions::Source::Build;

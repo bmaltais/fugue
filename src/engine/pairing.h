@@ -98,6 +98,7 @@ struct RemoteState {
     bool serviceActive = false;   // `systemctl --user is-active fugue-helper.service`: a helper of the host's own runs now
     QStringList candidateFolders; // model folders found at the usual places
     QStringList installed;        // backends whose binary is in ~/.local/lib/fugue
+    bool vulkanLoader = false;    // libvulkan.so.1 is there (the Vulkan helper needs it)
     // An existing fugue-helper.service, read from the host.
     bool hasUnit = false;
     QString unitText;
@@ -233,6 +234,8 @@ QString pairUnitText(const QString &binary, const QString &listen, int port, con
                      const QStringList &kept = {});
 // '...' quoting for POSIX sh.
 QString shellQuote(const QString &text);
+// The helper a release installs on a host: "cuda", or "vulkan" on an x86_64 host whose NVIDIA driver is known and older than kCudaMinDriver.
+QString releaseBackendFor(const RemoteState &state);
 // The release asset for a host, or empty (then `why` says what exists).
 QString releaseAssetFor(const RemoteState &state, QString *why = nullptr);
 

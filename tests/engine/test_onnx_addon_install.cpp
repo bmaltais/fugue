@@ -4,10 +4,13 @@
 // GitHub (a file:// release folder), no GPU (a fake nvidia-smi).
 
 #include <QCryptographicHash>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "engine/helper_update.h"
 #include "engine/pairing.h"
+#include "engine/providers_file.h"
 #include "pairing_fakes.h"
 
 using namespace fugue;
@@ -33,17 +36,19 @@ class TestOnnxAddonInstall : public QObject {
 
     static QString shaOf(const QString &path) { return QString::fromLatin1(QCryptographicHash::hash(readAll(path), QCryptographicHash::Sha256).toHex()); }
 
-    void makeHelper() {
-        const QString name = helperAssetName();
+    // The release's helper tarball of `backend` in m_release; its sha256.
+    QString makeHelper(const QString &backend = QStringLiteral("cuda")) {
+        const QString name = QStringLiteral("fugue-helper-%1-%2-linux").arg(backend, archOfThisMachine());
         const QString stage = m_dir.path() + QStringLiteral("/stage-helper");
         QDir(stage).removeRecursively();
-        writeExecutable(stage + QLatin1Char('/') + name + QStringLiteral("/fugue-helper-cuda"), "#!/bin/sh\necho helper\n");
+        writeExecutable(stage + QLatin1Char('/') + name + QStringLiteral("/fugue-helper-") + backend, "#!/bin/sh\necho helper\n");
         writeExecutable(stage + QLatin1Char('/') + name + QStringLiteral("/lib/libfake.so"), "lib");
         const QString out = m_release + QLatin1Char('/') + name + QStringLiteral(".tar.zst");
         QDir().mkpath(m_release);
         QFile::remove(out);
-        QCOMPARE(QProcess::execute(QStringLiteral("tar"), {QStringLiteral("--zstd"), QStringLiteral("-cf"), out, QStringLiteral("-C"), stage, name}), 0);
-        m_helperSha = shaOf(out);
+        if (QProcess::execute(QStringLiteral("tar"), {QStringLiteral("--zstd"), QStringLiteral("-cf"), out, QStringLiteral("-C"), stage, name}) != 0)
+            return {};
+        return shaOf(out);
     }
 
     // An add-on tarball as bin/package-onnx-cuda lays it out; `marker` makes a build differ from another. `valid` false leaves out the CUDA provider.
@@ -154,7 +159,8 @@ private slots:
         // The card's driver is whatever $HOME/driver says (the shared fake answers one GPU name to every query).
         writeExecutable(m_bin + QStringLiteral("/nvidia-smi"),
                         "#!/bin/sh\ncase \"$*\" in\n*driver_version*) cat \"$HOME/driver\" ;;\n*query-gpu*) echo 'Fake GPU 1' ;;\n*) echo '| NVIDIA-SMI 1 Driver 2 CUDA Version: 12.9 |' ;;\nesac\n");
-        makeHelper();
+        m_helperSha = makeHelper();
+        QVERIFY(!m_helperSha.isEmpty());
         setDriver(QStringLiteral("590.48.01"));
         // fugue_dl prints a progress line and sleeps a second while curl runs, so every download would cost at least a second: poll fast.
         qputenv("FUGUE_DL_POLL", "0.05");
@@ -247,17 +253,19 @@ private slots:
         QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"two\"")));
     }
 
-    void aDriverThatIsTooOldSkipsItWithAPlainWarning() {
+    void aDriverThatIsTooOldLeavesTheCudaHelperAndItsAddonAsTheyAre() {
         setDriver(QStringLiteral("570.86.16"));
+        const auto restore = qScopeGuard([this] { setDriver(QStringLiteral("590.48.01")); }); // a failure must not leave it for the next test
         ScratchShell shell(m_home, m_bin);
-        const PairPlan plan = planFor(shell, options(makeAddon(QStringLiteral("four"))));
-        QVERIFY(plan.ok());
+        PairOptions opts = options(makeAddon(QStringLiteral("four")));
+        opts.assetSha256.insert(QStringLiteral("fugue-helper-vulkan-x86_64-linux.tar.zst"), QString(64, QLatin1Char('b')));
+        const PairPlan plan = planFor(shell, opts);
+        // The helper itself is CUDA 13.0 too. The host has the CUDA helper (an earlier test installed it): an update below 580 is refused
+        // on x86_64 rather than switching it to Vulkan, and aarch64 has no Vulkan asset at all. The add-on's own driver check: test_onnx_addon.
+        QVERIFY(!plan.ok());
         QVERIFY(!hasAddonStep(plan));
-        QCOMPARE(plan.onnxAddon.state, OnnxAddonState::DriverTooOld);
-        QVERIFY(std::any_of(plan.problems.cbegin(), plan.problems.cend(), [](const Error &e) {
-            return e.severity == Error::Severity::Warning && e.message.contains(QStringLiteral("driver 570 is too old for the ONNX CUDA add-on (needs 580)"));
-        }));
-        setDriver(QStringLiteral("590.48.01"));
+        if (archOfThisMachine() == QLatin1String("x86_64"))
+            QVERIFY2(plan.problems.value(0).message.contains(QStringLiteral("NVIDIA driver is 570; this Fugue's CUDA helper needs 580 or newer")), qPrintable(plan.problems.value(0).message));
     }
 
     void aReleaseWithoutTheAddonInstallsNothing() {
@@ -516,6 +524,41 @@ private slots:
         QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
         QVERIFY(runPairing(plan, shell, providers()).ok);
         QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda")));
+    }
+
+    void anInstallBelow580AfterTheAppsUninstallPointsTheEntryAtTheVulkanHelper() {
+        if (archOfThisMachine() != QLatin1String("x86_64"))
+            QSKIP("a release has a Vulkan helper for x86_64 only");
+        // The app's uninstall keeps the ssh entry, whose helper is the CUDA program it took away.
+        writeExecutable(m_bin + QStringLiteral("/systemctl"), "#!/bin/sh\ncase \"$*\" in *is-active*) exit 3 ;; esac\ntrue\n");
+        ScratchShell shell(m_home, m_bin);
+        QVERIFY(runPairing(planFor(shell, options({})), shell, providers()).ok);
+        const auto entry = [this] {
+            const Result<QList<ProviderInstance>> saved = loadProviderInstances(providers());
+            for (const ProviderInstance &each : saved.value())
+                if (each.name == QLatin1String("scratch"))
+                    return each;
+            return ProviderInstance();
+        };
+        QCOMPARE(entry().settings.value(QStringLiteral("helper")).toString(), lib() + QStringLiteral("/fugue-helper-cuda"));
+        QVERIFY(uninstallHelper(entry(), ManagedHost{QStringLiteral("scratch"), true, {}}, shell).ok);
+        QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/fugue-helper-cuda")));
+        QCOMPARE(entry().settings.value(QStringLiteral("helper")).toString(), lib() + QStringLiteral("/fugue-helper-cuda"));
+
+        // Install below 580 plans Vulkan: the check runs the program it installed, and the entry is saved pointing at it.
+        setDriver(QStringLiteral("570.86.16"));
+        const auto restore = qScopeGuard([this] { setDriver(QStringLiteral("590.48.01")); });
+        PairOptions opts = options({});
+        opts.assetSha256.insert(QStringLiteral("fugue-helper-vulkan-x86_64-linux.tar.zst"), makeHelper(QStringLiteral("vulkan")));
+        PairCallbacks callbacks;
+        callbacks.verify = [](const ProviderInstance &candidate) {
+            const QString helper = candidate.settings.value(QStringLiteral("helper")).toString();
+            return QFileInfo::exists(helper) ? Errors() : Errors{makeError(QStringLiteral("provider_unreachable"), QStringLiteral("no helper at ") + helper)};
+        };
+        const PairOutcome outcome = runPairing(planFor(shell, opts), shell, providers(), callbacks);
+        QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
+        QVERIFY(outcome.notes.isEmpty());
+        QCOMPARE(entry().settings.value(QStringLiteral("helper")).toString(), lib() + QStringLiteral("/fugue-helper-vulkan"));
     }
 };
 

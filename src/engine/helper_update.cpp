@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 
+#include "engine/onnx_addon.h"
 #include "engine/sandbox.h"
 #include "engine/ssh_session.h"
 #include "fugue_version.h"
@@ -176,6 +177,14 @@ PairOutcome runPodInstall(const QString &podId, const PairOptions &options, Remo
     const Result<RemoteState> detected = detectRemote(shell, options.models, {}, options.libDir);
     if (!detected) {
         refused.errors = detected.errors();
+        return refused;
+    }
+    // A pod always runs the CUDA helper (runpod.cpp names fugue-helper-cuda; the pod is asked for minCudaVersion 13.0): a driver too old
+    // for it ends the start here, rather than planPairing giving the pod the Vulkan helper.
+    if (const int driver = driverMajorOf(detected.value().driver); driver > 0 && driver < kCudaMinDriver) {
+        refused.errors << makeError(QStringLiteral("setup_failed"),
+                                    QStringLiteral("The pod's NVIDIA driver is %1; this Fugue's CUDA helper (CUDA 13.0) needs %2 or newer.").arg(driver).arg(kCudaMinDriver),
+                                    QStringLiteral("Start a pod again: it asks RunPod for a host with CUDA 13.0, which has a newer driver."));
         return refused;
     }
     PairPlan plan = planPairing(options, detected.value());
