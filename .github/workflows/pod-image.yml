@@ -3,7 +3,8 @@ name: Pod image
 # Fugue's RunPod pod image (packaging/pod/, ghcr.io/bmaltais/fugue-pod): Ubuntu, sshd, curl, zstd; Fugue installs its helper on it over ssh.
 # It changes rarely. Tags:
 #   - a pull request that changes packaging/pod/ or this file, or a run by hand (workflow_dispatch) from any branch: builds and pushes :test,
-#     to try the image on a pod before the change is merged (the last such run wins the tag);
+#     to try the image on a pod before the change is merged (the last such run wins the tag; a :test already built from the same folder
+#     is kept, so its digest stays what a change pins);
 #   - on main, a push that changes packaging/pod/: publishes :<VERSION> (packaging/pod/VERSION). When :test was built from the same
 #     folder (same git tree, in the image's label), :<VERSION> is that very image (same digest), so the digest tried on a pod is the one
 #     Fugue pins (kRunPodDefaultImage). A :<VERSION> that exists from another folder fails: bump VERSION with every change.
@@ -62,7 +63,8 @@ jobs:
           }
           if [[ $EVENT != push || $REF != refs/heads/main ]]; then
             tag=test
-            build test
+            # The same folder again (another push to the pull request) keeps :test's digest, which a change may already pin.
+            if [[ $(tree_of test) == "$tree" ]]; then echo "::notice::$IMAGE:test is already this folder"; else build test; fi
           else
             tag=$version
             have=$(tree_of "$version")

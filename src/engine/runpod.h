@@ -51,7 +51,7 @@ namespace fugue {
 
 // The image a pod starts from: Fugue's small pod image (packaging/pod/: Ubuntu, sshd from PUBLIC_KEY, curl, tar, zstd; the helper tarball brings its
 // CUDA libraries, the host the driver), at a fixed tag pinned by its digest. Not under ghcr.io/bmaltais/fugue-helper, which reads as unset.
-inline const QString kRunPodDefaultImage = QStringLiteral("ghcr.io/bmaltais/fugue-pod:1@sha256:e9a25fe2174bfdd0564d89a5f948e680b1d314ce0d20a56cf64e6521e630800d");
+inline const QString kRunPodDefaultImage = QStringLiteral("ghcr.io/bmaltais/fugue-pod:1@sha256:7f656d939e88cae85b80db060dd601fb1d6a3bf769d31af0d11d404d151b2432");
 
 struct RunPodReply {
     int status = 0; // 0: nothing answered
