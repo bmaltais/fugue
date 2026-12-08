@@ -145,7 +145,11 @@ private slots:
         QVERIFY(pod.value("off_machine").toBool());
         QVERIFY(!pod.value("allowed").toBool());
         QVERIFY(!listed.place("local").contains("off_machine"));
-        QCOMPARE(listed.place("local").value("state").toString(), QString("ready"));
+        // This computer has no Fugue helper here (FUGUE_HELPER is set empty): not ready, and Automatic says where it goes instead (owner's test,
+        // 2026-12-08: a worktree with none was called ready while Automatic sent the run to a host).
+        QCOMPARE(listed.place("local").value("state").toString(), QString("no_helper"));
+        QCOMPARE(listed.place("local").value("reason").toString(), QString("This computer has no Fugue helper installed."));
+        QVERIFY(listed.place("").value("reason").toString().contains("Automatic runs AI work on a host or service"));
         // An action that is not there is named back with the ones that are.
         QCOMPARE(fugue({"canvas", "places", "nowhere", "--json"}).errorCode(), QString("file_not_found"));
     }

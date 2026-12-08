@@ -76,10 +76,12 @@ bool canRunAll(const Candidate &candidate, const QList<QStringList> &needs) {
     });
 }
 
-QList<RunTarget> workflowTargets(const QList<Candidate> &candidates) {
+bool localHelperInstalled() { return !helperProgram(hasNvidiaGpu()).isEmpty(); }
+
+QList<RunTarget> workflowTargets(const QList<Candidate> &candidates, bool localHelper) {
     QList<RunTarget> targets;
     targets.append({QString(), QStringLiteral("auto"), QStringLiteral("unknown"), QString()});
-    targets.append({QStringLiteral("local"), QStringLiteral("local"), QStringLiteral("ready"), QString()});
+    targets.append({QStringLiteral("local"), QStringLiteral("local"), localHelper ? QStringLiteral("ready") : QStringLiteral("no_helper"), QString()});
     for (const Candidate &candidate : candidates) {
         if (!candidate.instance.enabled)
             continue;

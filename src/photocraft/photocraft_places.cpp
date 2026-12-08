@@ -366,6 +366,8 @@ QStringList PhotoCraftPlaces::sentences() const {
     QStringList out;
     if (place.state == QLatin1String("not_running")) {
         out << tr("%1 has no pod up. Start it first (Settings > Providers, or `fugue runpod start`).").arg(name);
+    } else if (place.state == QLatin1String("no_helper") || (place.kind == QLatin1String("auto") && !place.reason.isEmpty())) {
+        out << (place.reason.isEmpty() ? tr("This computer has no Fugue helper installed.") : place.reason); // where Automatic goes, and why
     } else if (place.state == QLatin1String("not_answering")) {
         out << tr("%1 is not answering.").arg(name);
         if (!place.reason.isEmpty())
@@ -416,7 +418,7 @@ QString PhotoCraftPlaces::tone() const {
     const Place &place = runsOn();
     if (!shown())
         return {};
-    if (place.state == QLatin1String("not_running") || place.state == QLatin1String("not_answering"))
+    if (place.state == QLatin1String("not_running") || place.state == QLatin1String("not_answering") || place.state == QLatin1String("no_helper"))
         return QStringLiteral("error");
     if (place.models && (!place.models->problems.isEmpty() || place.models->missing > place.models->fetchable + place.models->hostFiles.size()))
         return QStringLiteral("error");
@@ -445,6 +447,8 @@ QString PhotoCraftPlaces::blocker() const {
         return tr("%1 has no pod up.").arg(placeText(place));
     if (place.state == QLatin1String("not_answering"))
         return tr("%1 is not answering.").arg(placeText(place));
+    if (place.state == QLatin1String("no_helper"))
+        return tr("This computer has no Fugue helper.");
     if (place.away() && place.models && place.models->missing > place.models->fetchable + place.models->hostFiles.size())
         return tr("%1 lacks models it cannot get.").arg(placeText(place));
     if (place.away() && place.models && !place.models->problems.isEmpty())

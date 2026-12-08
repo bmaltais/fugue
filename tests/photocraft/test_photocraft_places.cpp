@@ -344,6 +344,24 @@ private slots:
         QVERIFY(panel.places()->question().isEmpty());
     }
 
+    // This computer with no Fugue helper (owner's test, 2026-12-08): Run on says so and blocks Generate there, and Automatic says where it goes instead.
+    void thisComputerWithNoHelperSaysSo() {
+        write("places.json", answer({R"({"name": "", "kind": "auto", "state": "unknown", "billed": false, "reason": "This computer has no Fugue helper installed, so Automatic runs AI work on a host or service that can."})",
+                                     R"({"name": "local", "kind": "local", "state": "no_helper", "billed": false, "reason": "This computer has no Fugue helper installed."})",
+                                     host("ready", models(3, 0, 0))}));
+        PhotoCraftPanel panel;
+        readyPanel(panel);
+        panel.setPrompt(QStringLiteral("a fern"));
+        SOON_VERIFY(panel.places()->shown());
+        QVERIFY(panel.places()->line().startsWith(QStringLiteral("This computer has no Fugue helper installed, so Automatic runs AI work on a host")));
+        panel.places()->select(QStringLiteral("local"));
+        QCOMPARE(panel.places()->line(), QStringLiteral("This computer has no Fugue helper installed."));
+        QCOMPARE(panel.places()->tone(), QStringLiteral("error"));
+        QCOMPARE(panel.blocker(), QStringLiteral("This computer has no Fugue helper."));
+        QVERIFY(!panel.generate());
+        QVERIFY(runs().isEmpty());
+    }
+
     // Models a host cannot get itself block Generate, in words; so does a host that does not answer, and a RunPod pod that is not up, which bills.
     void aPlaceThatCannotRunItBlocksGenerateInWords() {
         write("places.json", answer({kAuto, kLocal, host("ready", models(3, 2, 1)),
