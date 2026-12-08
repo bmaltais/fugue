@@ -132,8 +132,8 @@ Seven ops run through ONNX Runtime, which the helper opens at run time: `image.r
 
 | Target | Build (headers) | Run time |
 |---|---|---|
-| Arch from source (`packaging/PKGBUILD`), x86_64 | `depends_x86_64=('onnxruntime>=1.26')` (any variant) | the user's `onnxruntime-cuda` (on the card) or `onnxruntime-cpu` |
-| Arch binary `fugue-helper-cuda`, x86_64 | 1.32.0 from NuGet (the CUDA tarball repackaged) | the tarball's GPU build in `/usr/lib/fugue/lib`, on the card |
+| Arch from source (`packaging/PKGBUILD`), x86_64 | `depends_x86_64=('onnxruntime>=1.26')` (any variant); the package then asks for the minor version it was built with | the user's `onnxruntime-cuda` (on the card) or `onnxruntime-cpu` |
+| Arch binary `fugue-helper-cuda`, x86_64 | 1.32.0 from NuGet (the CUDA tarball repackaged) | the tarball's GPU build in `/usr/lib/fugue/cuda/lib`, on the card (its own folder, so the Vulkan helper in `/usr/lib/fugue` keeps the Arch one) |
 | Arch, aarch64 | none: Arch Linux ARM has no onnxruntime | no ONNX ops |
 | x86_64 CUDA tarball (AppImage, other distributions, ssh hosts, pods) | 1.32.0 from NuGet | the GPU build in `lib/`, on the card |
 | aarch64 CUDA tarball (DGX Spark) | 1.32.0 from NuGet | the aarch64 GPU build in `lib/`, on the card |

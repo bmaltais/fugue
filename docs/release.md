@@ -94,9 +94,11 @@ container, and on a tag uploads it and its `.sha256` to the release. It is in `p
 waits for it and signs its line. `<ver>` is the tag without its `v` and with `-` as `_`, `pkgrel` is 1: the same version as the `fugue`
 package, so `pacman -Syu` upgrades both.
 
-It installs `/usr/lib/fugue/fugue-helper-cuda` (where the app looks, `<app>/../lib/fugue`) and the tarball's `lib/` (libcudart,
-libcublas, libcublasLt, libgomp, unmodified: the CUDA licence forbids stripping them) next to it in `/usr/lib/fugue/lib/`, where the
-binary's RUNPATH `$ORIGIN/lib` finds them; the CUDA EULA notes and libgomp's copyright are in `/usr/share/licenses/fugue-helper-cuda/`.
+It installs the binary as `/usr/lib/fugue/cuda/fugue-helper-cuda`, linked from `/usr/lib/fugue/fugue-helper-cuda` (where the app
+looks, `<app>/../lib/fugue`), and the tarball's `lib/` (libcudart, libcublas, libcublasLt, libgomp, ONNX Runtime's GPU build with
+cuDNN, unmodified: the CUDA licence forbids stripping them) next to it in `/usr/lib/fugue/cuda/lib/`, where the binary's RUNPATH
+`$ORIGIN/lib` finds them. Not `/usr/lib/fugue/lib/`: the `fugue` package's Vulkan helper looks for ONNX Runtime in its own `lib/` first
+and would take this GPU build in place of Arch's `onnxruntime`; the CUDA EULA notes and libgomp's copyright are in `/usr/share/licenses/fugue-helper-cuda/`.
 It depends on `fugue`, `nvidia-utils` (libcuda.so.1), `gcc-libs` and `ca-certificates`, not on Arch's `cuda` or OpenSSL (linked
 into the binary). Its binary is built on Ubuntu 22.04 and nothing of it links to the build mirror's libraries. The source `packaging/PKGBUILD`
 still builds a `fugue-helper-cuda` from source against Arch's `cuda` for people who build themselves.

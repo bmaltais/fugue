@@ -7,7 +7,8 @@
 #
 # The CUDA runtime, cuBLAS, libgomp, and ONNX Runtime's GPU build with cuRAND, NVRTC and cuDNN 9 come from the tarball's lib/ (found
 # through the binary's RUNPATH $ORIGIN/lib), so the package needs the NVIDIA driver (libcuda.so.1) and neither Arch's `cuda` nor its
-# `onnxruntime-cuda` (whose 1.29 is older than the ONNX Runtime headers the binary is built with). OpenSSL is linked into the binary, so neither
+# `onnxruntime-cuda` (whose 1.29 is older than the ONNX Runtime headers the binary is built with; an installed one is left alone: the
+# helper opens its own first, and no file is shared). OpenSSL is linked into the binary, so neither
 # Arch's OpenSSL 4 nor an `openssl-3` is needed. The packaging/PKGBUILD of the source tree
 # still builds the same package name from source, against Arch's `cuda`, for people who build it themselves.
 #
@@ -38,12 +39,17 @@ source=('fugue-helper-cuda-x86_64-linux.tar.zst')
 sha256sums=("${FUGUE_TARBALL_SHA256:?set FUGUE_TARBALL_SHA256 (see the top of this file)}")
 
 package() {
-  # The same place as the source package: the app looks in <app>/../lib/fugue (src/engine/helper_provider.cpp).
-  local dest="$pkgdir/usr/lib/fugue" licenses="$pkgdir/usr/share/licenses/$pkgname"
+  # The binary and its lib/ in a folder of their own, /usr/lib/fugue/cuda: the `fugue` package's Vulkan helper sits in /usr/lib/fugue and
+  # looks for ONNX Runtime in its lib/ before the system's (helper/src/onnx_libraries.h), so a shared /usr/lib/fugue/lib would hand it this
+  # package's GPU build in place of the Arch onnxruntime it was built against. The app finds the helper as /usr/lib/fugue/fugue-helper-cuda
+  # (<app>/../lib/fugue, src/engine/helper_provider.cpp), a link; the loader's $ORIGIN and the helper's own lookup (/proc/self/exe) see the
+  # folder the link points into.
+  local dest="$pkgdir/usr/lib/fugue/cuda" licenses="$pkgdir/usr/share/licenses/$pkgname"
   mkdir -p "$srcdir/t"
   bsdtar -xf "$srcdir/fugue-helper-cuda-x86_64-linux.tar.zst" -C "$srcdir/t" --strip-components=1
   cd "$srcdir/t"
   install -Dm755 fugue-helper-cuda "$dest/fugue-helper-cuda"
+  ln -s cuda/fugue-helper-cuda "$pkgdir/usr/lib/fugue/fugue-helper-cuda"
   # lib/ beside the binary: its RUNPATH is $ORIGIN/lib. Not /usr/lib: these files must not shadow or replace a system CUDA's.
   # cp -a: the soname links of the NVIDIA libraries stay links.
   mkdir -p "$dest/lib"

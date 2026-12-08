@@ -115,7 +115,8 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
   of the `.onnx` protobuf); `test/reconstruct_test.cpp` tests them (`cmake --build build-helper-<backend> --target
   fugue-helper-reconstruct-test && ctest --test-dir build-helper-<backend> -R reconstruct`; CI runs it).
 - **Packaging** ([docs/helper.md](../docs/helper.md#onnx-runtime-the-onnx-ops)): the Arch package built from source builds with `onnxruntime` in
-  `makedepends_x86_64` (any variant: headers only) and lists `onnxruntime-cuda` and `onnxruntime-cpu` as `optdepends`; Arch Linux ARM
+  `makedepends_x86_64` (any variant: headers only); `fugue` suggests `fugue-helper-cuda` for an NVIDIA card (the CUDA tarball in
+  `/usr/lib/fugue/cuda`, with its own ONNX Runtime CUDA), and the source-built CUDA helper package suggests `onnxruntime-cuda`; Arch Linux ARM
   has no onnxruntime, so the aarch64 package's helper has no reconstruct. `bin/package-helper` builds every tarball (x86_64 and aarch64)
   against ONNX Runtime 1.32.0's headers from Microsoft's NuGet package (pinned by sha256 in `helper/onnxruntime.pins`, the one list of
   these downloads). The CUDA tarballs carry its GPU build in `lib/` with cuRAND, NVRTC and cuDNN 9, so reconstruct runs on the card out
