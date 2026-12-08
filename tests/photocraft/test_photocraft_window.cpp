@@ -50,6 +50,15 @@ void reveal(QQuickWindow *window, QQuickItem *item) {
         body->setProperty("contentY", y + at.y() + item->height() - body->height());
 }
 
+// Whether the item lies whole within what the body shows now (not scrolled out above or below).
+bool inView(QQuickWindow *window, QQuickItem *item) {
+    QQuickItem *body = shown(window->contentItem(), QStringLiteral("photoCraftBody"));
+    if (!body || !item)
+        return false;
+    const QPointF at = item->mapToItem(body, QPointF());
+    return at.y() >= 0 && at.y() + item->height() <= body->height();
+}
+
 // A tap lands where the button is now: wait until a layout that is still moving (a row that appeared, a section that opened) has stopped.
 void tap(QQuickWindow *window, QQuickItem *button) {
     reveal(window, button);
@@ -849,6 +858,13 @@ private slots:
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
         qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
         write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Fill\", \"document\": null, \"seconds\": {\"out\": 1, \"fugue\": 2, \"back\": 1}}\n");
+        // Options taller than the room the fixed window leaves them: Run on, their last row, is below the fold when they open.
+        write(scene.filePath("actions.json"), R"([{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "result": "layer", "count": {"max": 4},
+            "inputs": [{"name": "strength", "choices": [], "default": "100", "range": {"min": 10, "max": 100}, "advanced": true},
+                       {"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                       {"name": "size", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                       {"name": "amount", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}]},
+            {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "none", "seed": true, "result": "layer", "inputs": []}])");
         write(scene.filePath("places.json"), R"({"ok": true, "data": {"action": "generative-fill", "places": [
             {"name": "", "kind": "auto", "state": "unknown", "billed": false},
             {"name": "local", "kind": "local", "state": "ready", "billed": false},
@@ -870,6 +886,11 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftOptions") && panel.places()->shown());
         tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(find(window, "photoCraftPlace"));
+        // Opening Options brings them into view, Run on (the last row) included, with no scrolling by the person (owner's test, 2026-12-08:
+        // it opened below the fold of the fixed window); and the bar shows that the body scrolls.
+        QTRY_VERIFY(inView(window, find(window, "photoCraftPlace")));
+        QVERIFY(inView(window, find(window, "photoCraftOptions")));
+        QTRY_VERIFY(find(window, "fugueScrollBar"));
         QCOMPARE(textOf(window, "photoCraftPlaces"), QStringLiteral("Automatic"));
         QVERIFY(!find(window, "photoCraftPlaceLine")); // Automatic says nothing
         QVERIFY(!find(window, "photoCraftPlaceChip"));

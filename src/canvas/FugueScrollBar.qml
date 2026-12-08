@@ -29,6 +29,10 @@ T.ScrollBar {
     // Breadth of the gutter (2.5u), the whole of which is the press target; the thumb is drawn
     // narrower inside it (1u, 1.5u while hovered or pressed).
     readonly property int breadth: Math.round(2.5 * u)
+    // The thumb's alpha at rest, and the track's opacity at rest (none: the track shows only while hovered). A window that must
+    // show plainly that it scrolls (the PhotoCraft panel) raises both.
+    property real restAlpha: look.light ? look.params.thumbAlphaLight : look.params.thumbAlpha
+    property real trackAtRest: 0
     // The host's padding on the bar's side (a ScrollView's `rightPadding`, or `leftPadding` mirrored;
     // `bottomPadding` for a horizontal bar), 0 for a host without one. A padding of at least the
     // gutter holds the bar: it lies in the padding and the content does not shrink.
@@ -118,16 +122,16 @@ T.ScrollBar {
             radius: thick / 2
             color: Qt.alpha(bar.look.label, bar.pressed ? bar.look.params.thumbPress
                                                          : bar.hovered ? bar.look.params.thumbHover
-                                                                       : bar.look.light ? bar.look.params.thumbAlphaLight : bar.look.params.thumbAlpha)
+                                                                       : bar.restAlpha)
             Behavior on thick { NumberAnimation { duration: bar.look.params.durColor } }
             Behavior on color { ColorAnimation { duration: bar.look.params.durColor } }
         }
     }
-    // No track at rest; the recessed `kitTrack`, rounded, while hovered or pressed.
+    // The recessed `kitTrack`, rounded, while hovered or pressed; at rest only at `trackAtRest`.
     background: Rectangle {
         radius: (bar.vertical ? width : height) / 2
         color: bar.look.kitTrack
-        opacity: bar.hovered || bar.pressed ? 1 : 0
+        opacity: bar.hovered || bar.pressed ? 1 : bar.trackAtRest
         Behavior on opacity { NumberAnimation { duration: bar.look.params.durColor } }
         MouseArea {
             // A press on the track pages toward it; one on the thumb is the bar's own drag.

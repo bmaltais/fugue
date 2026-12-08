@@ -384,10 +384,26 @@ ApplicationWindow {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: contentHeight > height
-                ScrollBar.vertical: FugueScrollBar { look: win.look }
+                // Present whenever the body can scroll (owner's test, 2026-12-08: Run on was under a bar too faint to see): PhotoCraft's
+                // thin bar, its thumb strong and its track shown at rest.
+                ScrollBar.vertical: FugueScrollBar { look: win.look; restAlpha: win.look.params.thumbHover; trackAtRest: 0.4 }
                 // A run and the variations strip are at the top of the body: bring them into view when they start.
                 readonly property bool live: win.panel !== null && (win.panel.running || win.panel.deciding)
                 onLiveChanged: if (live) contentY = 0
+                // Options the person opens come into view whole, Run on included: they are the body's last section, so the body scrolls to
+                // its end, never past the rule above Options. It follows the rows as they appear, until the person scrolls.
+                property bool revealing: false
+                property bool placing: false
+                function revealOptions() {
+                    if (!revealing)
+                        return
+                    const top = column.y + optionsRule.mapToItem(column, 0, 0).y
+                    placing = true
+                    contentY = Math.max(0, Math.min(top, contentHeight - height))
+                    placing = false
+                }
+                onContentHeightChanged: revealOptions()
+                onContentYChanged: if (!placing) revealing = false
 
                 ColumnLayout {
                     id: column
@@ -912,6 +928,7 @@ ApplicationWindow {
                         // chevron and its name at the content's left edge (PhotoCraft's section header); closed, what is not at its default at
                         // the end ("Seed 42 · gx10"). Open or closed is kept across opens.
                         Rectangle {
+                            id: optionsRule
                             Layout.fillWidth: true
                             Layout.topMargin: win.s.gapStack
                             Layout.preferredHeight: 1
@@ -924,7 +941,11 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: win.s.control
                             readonly property bool open: win.panel !== null && win.panel.optionsOpen
-                            function toggle() { win.panel.optionsOpen = !open }
+                            function toggle() {
+                                win.panel.optionsOpen = !open
+                                body.revealing = open
+                                body.revealOptions()
+                            }
                             visible: win.advancedRows.length > 0 || win.hasModel || (win.panel !== null && (win.panel.showsSeed || win.panel.places.shown))
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Button
