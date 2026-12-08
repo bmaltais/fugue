@@ -56,6 +56,8 @@ public:
 
     // The plan of what the shown workflow needs now, built without opening the sheet or changing it (the Needs panel, #469).
     ReadinessPlan currentPlan() const;
+    // Gives `env` what says where each node reads its models (the hosts' lists, Run on, Automatic): the plan's and the banner's (#848).
+    void placeRuns(ReadinessEnv &env) const;
     // Builds the list and opens the sheet; with nothing to do it says so.
     Q_INVOKABLE void show();
     // Use what you have (#605, UI design 2026-11-26): `source` says, for a missing model's hash, the file on disk of the same weights as

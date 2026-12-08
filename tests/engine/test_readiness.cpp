@@ -510,6 +510,9 @@ private slots:
             return handle.value("name").toString() == QLatin1String("flux.gguf") ? HostHas::Has : HostHas::Lacks;
         };
         e.automaticOn = [](const QStringList &) { return QStringLiteral("SSH host"); };
+        // The banner's rule, the same answer (onRunTargets): the host's file is not missing where it is read, the encoder it lacks is.
+        QVERIFY(onRunTargets(r, e, picked));
+        QVERIFY(!onRunTargets(r, e, encoder));
         ReadinessPlan plan = buildReadinessPlan(r, e);
         QCOMPARE(plan.models.size(), 1); // one model, one row
         QVERIFY(plan.models.first().hostOnly);
@@ -517,6 +520,7 @@ private slots:
         QVERIFY2(plan.problems.isEmpty(), qPrintable(plan.problems.isEmpty() ? QString() : plan.problems.first().message));
 
         e.automaticOn = [](const QStringList &) { return QString(); }; // Automatic keeps VAE Decode here: it reads both files here
+        QVERIFY(!onRunTargets(r, e, picked)); // read here too: this machine's folders decide
         plan = buildReadinessPlan(r, e);
         QCOMPARE(plan.models.size(), 2); // the encoder on the host and here
         QCOMPARE(plan.problems.size(), 1); // the host's file is needed here too, and has no source

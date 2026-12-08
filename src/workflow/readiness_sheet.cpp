@@ -113,6 +113,12 @@ ModelLibrary ReadinessSheet::library() const {
     return library;
 }
 
+void ReadinessSheet::placeRuns(ReadinessEnv &env) const {
+    env.hostHas = HostModelCache::shared().hasFunction(); // "Run on" a host counts that host's list (#405)
+    env.followsRunOn = followsRunOnFunction();            // and only the nodes it can run follow it
+    env.automaticOn = m_automaticOn;                      // a node with no pin reads its files where Automatic sends it (#848)
+}
+
 ReadinessPlan ReadinessSheet::buildPlan() const { return buildPlan(true); }
 
 // `withChoices`: the optional models the person turned on in the open sheet count as wanted. The Needs panel reads the plan with
@@ -129,9 +135,7 @@ ReadinessPlan ReadinessSheet::buildPlan(bool withChoices) const {
     env.catalog = &catalog;
     env.hostHaving = HostModelCache::shared().availabilityFunction(); // a paired host's models are not downloads (#735)
     env.hostFetch = hostFetchFunction(HostModelCache::shared());      // a host that can fetch one itself is offered (#735 step 2)
-    env.hostHas = HostModelCache::shared().hasFunction();             // "Run on" a host counts that host's list (#405)
-    env.followsRunOn = followsRunOnFunction();                      // and only the nodes it can run follow it
-    env.automaticOn = m_automaticOn;                                // a node with no pin reads its files where Automatic sends it (#848)
+    placeRuns(env);
     {
         // Lists older than a few minutes are asked again without waiting; the plan is read again when they answer.
         QList<ProviderInstance> helpers;

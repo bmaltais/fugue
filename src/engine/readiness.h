@@ -237,6 +237,19 @@ struct ReadinessEnv {
 
 ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const ReadinessEnv &env);
 
+// Where the nodes that take a model read it (#405, #848): the hosts they run on, and whether any reads this machine's file. `useKey` is
+// its key in `request.uses` (modelUseKey); `asked` the handle a host is asked for, with its size. The planner's one answer.
+struct ModelReadAt {
+    QStringList hosts;
+    bool here = false;
+};
+ModelReadAt modelReadAt(const ReadinessRequest &request, const ReadinessEnv &env, const QString &useKey, const QJsonObject &asked);
+// Whether the request's models are counted where their nodes run (modelReadAt) rather than all on this machine.
+bool readByTargets(const ReadinessRequest &request, const ReadinessEnv &env);
+// Whether every node that reads `asked` runs on a host whose list has it (onRunTarget): it is not missing where it is read, and the
+// banner does not name it (#848).
+bool onRunTargets(const ReadinessRequest &request, const ReadinessEnv &env, const QJsonObject &asked);
+
 enum class RowState { Waiting, Running, Done, Failed, Skipped };
 
 struct ReadinessRun {
