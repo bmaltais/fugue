@@ -312,7 +312,7 @@ RunPodPullStage runPodPullStage(const RunPodLogLine &line) {
     if (line.source != QLatin1String("system"))
         return RunPodPullStage::None;
     static const QRegularExpression container(QStringLiteral(R"(\b(create|start)\s+container\b)"), QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression pull(QStringLiteral(R"(\b(Pulling|Downloading|Extracting|Pull complete|Download complete|Verifying Checksum|Waiting|Already exists|Digest:|Status: Downloaded)\b)"),
+    static const QRegularExpression pull(QStringLiteral(R"(\b(Pulling|Downloading|Extracting|Pull complete|Download complete|Verifying Checksum|Waiting|Already exists|Digest:|Status: Downloaded)(?!\w))"),
                                          QRegularExpression::CaseInsensitiveOption);
     if (container.match(line.text).hasMatch())
         return RunPodPullStage::Container;
