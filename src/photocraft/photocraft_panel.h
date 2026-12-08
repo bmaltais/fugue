@@ -280,8 +280,9 @@ public:
     // Start PhotoCraft (`launch`). Only from NotRunning.
     Q_INVOKABLE void start();
     // Generate: `run` the chosen action with what its form shows (the prompt, the seed when it is fixed, a choice for each input). Only when
-    // canGenerate(); false (and nothing started) when not.
-    Q_INVOKABLE bool generate();
+    // canGenerate(); false (and nothing started) when not. `document` is the one a door was picked in (INDEX:NAME), which the companion refuses
+    // to run on once another is active.
+    Q_INVOKABLE bool generate(const QString &document = QString());
     // Cancel the run that is going (SIGINT). Nothing otherwise.
     Q_INVOKABLE void cancel();
     // Another action, by the companion's name (not while a run goes, and only one the list shows); kept for the next time the panel opens.
@@ -423,7 +424,7 @@ private:
     bool m_focused = false;
     void startDoors();
     void readDoors();
-    void openDoor(const QString &door);
+    void openDoor(const QString &door, const QString &document);
     void tellPhotoCraft(const QString &outcome);
     QByteArray m_settleOut, m_settleErr;
     QStringList m_thumbnails; // copies of the variations' pictures, taken when the run ends (the companion's own files go with a keep or a discard)

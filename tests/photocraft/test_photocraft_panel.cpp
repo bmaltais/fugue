@@ -2468,6 +2468,25 @@ wait
         SOON_COMPARE(m_scene->read("notices").trimmed(),
                      QStringLiteral(R"({"notice":{"title":"Fugue: Remove did not finish. The model is busy.","tone":"bad"}})"));
     }
+
+    // A door's run is for the document it was picked in: `--document` goes with it, and the companion's refusal once another picture is active
+    // (code document_changed) asks for the pick again, in the window and in PhotoCraft.
+    void aDoorsRunNamesItsDocumentAndARefusalAsksForThePickAgain() {
+        m_scene->write("remove.script", QStringLiteral(R"({"event": "failed", "reason": "The active document is now nook.jpg, not photo.png.", )"
+                                                       R"("code": "document_changed"})" "\n"));
+        m_scene->write("doors.script", QStringLiteral("{\"event\": \"ready\"}\nuntil %1\n{\"event\": \"door\", \"door\": \"remove\", \"document\": \"0:photo.png\"}\n")
+                                           .arg(m_scene->gate(1)));
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setActive(true);
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        m_scene->open(1);
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
+        QVERIFY(m_scene->started("run").value(0).contains(QStringLiteral(" --document 0:photo.png ")));
+        QCOMPARE(panel.failureLine(), QStringLiteral("You switched pictures before Remove started. Pick it again."));
+        SOON_COMPARE(m_scene->read("notices").trimmed(),
+                     QStringLiteral(R"({"notice":{"title":"Fugue: You switched pictures before Remove started. Pick it again.","tone":"bad"}})"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestPhotoCraftPanel)

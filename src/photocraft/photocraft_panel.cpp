@@ -573,6 +573,10 @@ QString PhotoCraftPanel::failureLine() const {
     if (last.code == QLatin1String("moved"))
         return said.isEmpty() ? tr("Fugue could not do that to the variations.") : said;
     const auto row = std::find_if(m_actions.cbegin(), m_actions.cend(), [&](const ShownAction &a) { return a.row.name == last.request.action; });
+    // A door's run, refused because another picture became the active one between the pick and the start: nothing was done to either.
+    if (last.code == QLatin1String("document_changed"))
+        return row != m_actions.cend() ? tr("You switched pictures before %1 started. Pick it again.").arg(row->label)
+                                       : tr("You switched pictures before Fugue started. Pick it again.");
     const QString what = row != m_actions.cend() ? tr("%1 did not finish.").arg(row->label) : tr("The action did not finish.");
     return said.isEmpty() ? what : what + QLatin1Char(' ') + said;
 }
@@ -802,17 +806,17 @@ void PhotoCraftPanel::readDoors() {
         const QJsonObject line = QJsonDocument::fromJson(m_doorsBuffer.left(end)).object();
         m_doorsBuffer.remove(0, end + 1);
         if (line.value(QStringLiteral("event")).toString() == QLatin1String("door"))
-            openDoor(line.value(QStringLiteral("door")).toString());
+            openDoor(line.value(QStringLiteral("door")).toString(), line.value(QStringLiteral("document")).toString());
     }
 }
 
 // An action's door runs it with what is chosen for it, no words; "panel" (Fugue…), or an action that cannot run now, brings the window, which
-// says why.
-void PhotoCraftPanel::openDoor(const QString &door) {
+// says why. The run is for the document it was picked in: one switched to meanwhile is not worked on.
+void PhotoCraftPanel::openDoor(const QString &door, const QString &document) {
     const bool known = std::any_of(m_actions.cbegin(), m_actions.cend(), [&](const ShownAction &a) { return a.row.name == door; });
     if (known && !running() && !deciding()) {
         selectAction(door);
-        if (action() == door && generate())
+        if (action() == door && generate(document))
             return;
     }
     emit raiseRequested();
@@ -956,7 +960,7 @@ void PhotoCraftPanel::endLaunch(int exitCode, QProcess::ExitStatus how) {
     requestStatus(); // and again with each poll, until PhotoCraft answers
 }
 
-bool PhotoCraftPanel::generate() {
+bool PhotoCraftPanel::generate(const QString &document) {
     if (!canGenerate())
         return false;
     abortStatus();
@@ -991,6 +995,8 @@ bool PhotoCraftPanel::generate() {
         arguments << QStringLiteral("--input") << input.name + QLatin1Char('=') + value;
         request.inputs.append({input.name, value});
     }
+    if (!document.isEmpty())
+        arguments << QStringLiteral("--document") << document;
     arguments << m_places->arguments(); // where it runs, and the yes to what that asked (Fugue's own flags)
     arguments << QStringLiteral("--json");
     m_fillBuffer.clear();
