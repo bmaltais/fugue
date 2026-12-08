@@ -2484,6 +2484,7 @@ wait
         SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
         QVERIFY(m_scene->started("run").value(0).contains(QStringLiteral(" --document 0:photo.png ")));
         QCOMPARE(panel.failureLine(), QStringLiteral("You switched pictures before Remove started. Pick it again."));
+        QCOMPARE(panel.failureDetails(), QStringLiteral("The active document is now nook.jpg, not photo.png.\nCode: document_changed")); // which pictures
         SOON_COMPARE(m_scene->read("notices").trimmed(),
                      QStringLiteral(R"({"notice":{"title":"Fugue: You switched pictures before Remove started. Pick it again.","tone":"bad"}})"));
     }

@@ -586,7 +586,10 @@ QString PhotoCraftPanel::failureDetails() const {
         return {};
     // The code Fugue or the companion gave goes with the words: the plain line is the same for several (model_missing and
     // capability_unavailable here both say "No model on this computer can run …"), and the code tells them apart.
-    const QString details = reasonWords(m_state.last.reason).value(QStringLiteral("details")).toString();
+    // A switched picture's line is the window's own, so the companion's words, which name both pictures, are all details.
+    const QString details = m_state.last.code == QLatin1String("document_changed")
+                                ? m_state.last.reason.trimmed()
+                                : reasonWords(m_state.last.reason).value(QStringLiteral("details")).toString();
     const QString code = m_state.last.code.isEmpty() ? QString() : tr("Code: %1").arg(m_state.last.code);
     return details.isEmpty() || code.isEmpty() ? details + code : details + QLatin1Char('\n') + code;
 }
