@@ -1,5 +1,6 @@
 #include "engine/run_targets.h"
 
+#include <QCoreApplication>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -77,6 +78,12 @@ bool canRunAll(const Candidate &candidate, const QList<QStringList> &needs) {
 }
 
 bool localHelperInstalled() { return !helperProgram(hasNvidiaGpu()).isEmpty(); }
+
+bool placeCannotRun(const QString &state) {
+    return state == QLatin1String("not_running") || state == QLatin1String("not_answering") || state == QLatin1String("no_helper");
+}
+
+QString noHelperText() { return QCoreApplication::translate("fugue::RunTargets", "This computer has no Fugue helper installed."); }
 
 QList<RunTarget> workflowTargets(const QList<Candidate> &candidates, bool localHelper) {
     QList<RunTarget> targets;

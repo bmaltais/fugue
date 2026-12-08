@@ -357,7 +357,7 @@ private slots:
         panel.places()->select(QStringLiteral("local"));
         QCOMPARE(panel.places()->line(), QStringLiteral("This computer has no Fugue helper installed."));
         QCOMPARE(panel.places()->tone(), QStringLiteral("error"));
-        QCOMPARE(panel.blocker(), QStringLiteral("This computer has no Fugue helper."));
+        QCOMPARE(panel.blocker(), QStringLiteral("This computer has no Fugue helper installed."));
         QVERIFY(!panel.generate());
         QVERIFY(runs().isEmpty());
     }

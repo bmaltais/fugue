@@ -333,7 +333,7 @@ QVariantList RunOnModel::workflowEntries() const {
             detail = stateText(state);
         }
         QVariantMap entry{{"text", text}, {"value", value}, {"detail", detail},
-                          {"checked", target.name == m_workflow}, {"dim", state == QLatin1String("not_running") || state == QLatin1String("not_answering") || state == QLatin1String("no_helper")}};
+                          {"checked", target.name == m_workflow}, {"dim", placeCannotRun(state)}};
         if (target.kind != QLatin1String("auto")) {
             entry.insert("place", placeOf(target.kind));
             entry.insert("placeHost", target.kind == QLatin1String("local") ? QString() : target.name);

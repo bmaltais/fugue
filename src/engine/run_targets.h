@@ -37,6 +37,12 @@ struct RunTarget {
     QString title;
 };
 
+// Whether a place in `state` cannot run a stage now: "not_running", "not_answering" or "no_helper". The one list the window's Run on, the
+// PhotoCraft panel's tone and its Generate blocker read.
+bool placeCannotRun(const QString &state);
+// The one sentence, translated, for This computer with no Fugue helper ("no_helper").
+QString noHelperText();
+
 QString targetKind(const ProviderInstance &instance);
 
 // The state of a candidate as the window says it: a RunPod instance with no pod up is not running; one whose describe answered is ready;

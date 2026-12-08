@@ -932,7 +932,8 @@ Reply canvasPlaces(const Command &command, Context &context) {
         if (!anyOf.isEmpty())
             needs << anyOf;
     }
-    QList<RunTarget> targets = workflowTargets(candidates, localHelperInstalled());
+    const bool localHelper = localHelperInstalled();
+    QList<RunTarget> targets = workflowTargets(candidates, localHelper);
     for (const Candidate &candidate : candidates)
         if (candidate.instance.enabled && targetKind(candidate.instance) == QLatin1String("cloud") && canRunAll(candidate, needs))
             targets.append({candidate.instance.name, QStringLiteral("cloud"), targetState(candidate), candidate.instance.name});
@@ -957,9 +958,9 @@ Reply canvasPlaces(const Command &command, Context &context) {
             if (each.instance.name == target.name)
                 candidate = &each;
         // This computer with no Fugue helper: nothing here runs a stage, so Automatic goes to a place that can (owner's test, 2026-12-08).
-        if (target.kind == QLatin1String("local") && target.state == QLatin1String("no_helper"))
-            place.insert("reason", QStringLiteral("This computer has no Fugue helper installed."));
-        if (target.kind == QLatin1String("auto") && !localHelperInstalled())
+        if (target.kind == QLatin1String("local") && !localHelper)
+            place.insert("reason", noHelperText());
+        if (target.kind == QLatin1String("auto") && !localHelper)
             place.insert("reason", QStringLiteral("This computer has no Fugue helper installed, so Automatic runs AI work on a host or service that can."));
         if (candidate && target.state != QLatin1String("ready")) {
             place.insert("reason", target.state == QLatin1String("not_running")
