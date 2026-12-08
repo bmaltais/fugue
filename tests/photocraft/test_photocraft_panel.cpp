@@ -1,6 +1,7 @@
 // The PhotoCraft panel's model (#847, src/photocraft): the state table, what the companion prints read into it, the companion found, and the
 // panel's processes against a fake companion (tests/photocraft/fake_companion.sh), with no window. The window is test_photocraft_window.
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
@@ -140,6 +141,26 @@ private slots:
         QVERIFY(is(PhotoCraftTheme::choose({}, suite, false), "craft.studio", true)); // the suite's, when PhotoCraft says nothing
         QVERIFY(is(PhotoCraftTheme::choose("[interface]\nappearanceMode = \"light\"\n", suite, false), "craft.studio", true));
         QVERIFY(is(PhotoCraftTheme::choose("[interface]\nappearanceMode = \"light\"\nlightTheme = \"my.own\"\n", {}, false), "craft.pro", true)); // a user's theme
+    }
+
+    // The panel follows PhotoCraft's choice while it is open, even when PhotoCraft makes its config folder for the first time meanwhile.
+    void thePanelFollowsAThemeChosenWhileItIsOpen() {
+        QTemporaryDir home;
+        const QByteArray saved = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
+        PhotoCraftTheme theme;
+        QCOMPARE(theme.themeId(), QStringLiteral("craft.artcraft"));
+        QVERIFY(QDir(home.path()).mkpath(QStringLiteral("photocraft")));
+        QFile config(home.filePath(QStringLiteral("photocraft/config.toml")));
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        config.write("[interface]\nappearanceMode = \"light\"\nlightTheme = \"craft.studio\"\n");
+        config.close();
+        QTRY_COMPARE(theme.themeId(), QStringLiteral("craft.studio"));
+        QVERIFY(theme.light());
+        if (saved.isNull())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", saved);
     }
 
     void init() {

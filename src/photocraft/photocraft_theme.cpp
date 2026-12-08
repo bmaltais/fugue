@@ -134,8 +134,11 @@ void PhotoCraftTheme::reload() {
     for (const QString &path : {m_config, m_selection}) {
         if (QFileInfo::exists(path) && !m_watcher.files().contains(path))
             m_watcher.addPath(path);
-        const QString folder = QFileInfo(path).absolutePath();
-        if (QDir(folder).exists() && !m_watcher.directories().contains(folder))
+        // The nearest folder that is there: a PhotoCraft run for the first time makes its folder while the panel is open.
+        QString folder = QFileInfo(path).absolutePath();
+        while (!QDir(folder).exists() && QFileInfo(folder).absolutePath() != folder)
+            folder = QFileInfo(folder).absolutePath();
+        if (!m_watcher.directories().contains(folder))
             m_watcher.addPath(folder);
     }
     const Choice choice = choose(readFile(m_config), readFile(m_selection), m_systemDark);
