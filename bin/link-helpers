@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+
+# bin/link-helpers [worktree]: links the main checkout's helper builds (build-helper-cuda, -vulkan, -cpu) into a worktree (default: this
+# one), where a build's fugue looks for them (helperFolders(): ../build-helper-<backend> beside build/). Without them a worktree has no
+# local helper, so Automatic sends AI work to a host. Symlinks, not copies (a helper build is gigabytes); one already there is left as it is.
+dir="$(cd "${1:-$(dirname "$0")/..}" && pwd)"
+main="$(dirname "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)")"
+[[ $main != "$dir" ]] || exit 0
+for helper in "$main"/build-helper-*/; do
+  [[ -d $helper ]] || continue
+  name="$(basename "$helper")"
+  [[ -e $dir/$name || -L $dir/$name ]] || ln -s "${helper%/}" "$dir/$name"
+done
