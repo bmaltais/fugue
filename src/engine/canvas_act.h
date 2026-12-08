@@ -66,6 +66,7 @@ struct ActionEntry {
     // The packs its nodes need that are not installed: {id, name, source, ref}. The action is not broken for that: the bar
     // offers to install them, and the inputs of the block that point into their nodes wait for them.
     QVariantList needPacks;
+    bool own = false; // one of the person's own templates (Template::own): the PhotoCraft panel lists these as "Your workflows"
 };
 
 struct ActionSource {
@@ -73,6 +74,7 @@ struct ActionSource {
     QString file;
     bool library = false;
     QList<CarriedPack> carried;
+    bool own = false;
 };
 
 // The actions of `sources`, in order, the first of an id winning (a plain workflow with no block is not an action and never

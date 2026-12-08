@@ -703,6 +703,8 @@ QString CanvasLook::serifFont() const { return icons().serif; }
 
 QString CanvasLook::glyph(const QString &name) const { return icons().glyphs.value(name); }
 
+bool fugue::look::hasGlyph(const QString &name) { return icons().glyphs.contains(name); }
+
 void CanvasLook::update(const QHash<QString, QColor> &colors, bool light, fugue::look::Corners corners, int textSize) {
     using namespace fugue::look;
     m_colors = colors;

@@ -194,11 +194,12 @@ void PhotoCraftPanel::readModels() {
         m_models.reason = tr("%1 is no longer in Fugue's model folders. Choose another Model.").arg(modelDisplayName(chosen));
     }
     m_places->setLabel(action ? action->label : QString());
-    // Where it can run follows what runs: the action and the Model chooser's file (the companion sends it as `--set model=`, so does this).
-    m_places->setAction(action ? fugueActionOf(*action) : QString(), chosen.isEmpty() ? QStringList() : QStringList{QStringLiteral("model=") + chosen});
+    // Where it can run follows what runs: the action and the Model chooser's file under its input's key (the companion sends it as `--set <key>=`, so does this).
+    m_places->setAction(action ? fugueActionOf(*action) : QString(), chosen.isEmpty() ? QStringList() : QStringList{modelInputOf(*action)->name + QLatin1Char('=') + chosen});
 }
 
 void PhotoCraftPanel::readinessChanged() {
+    rebuildRows();
     readModels();
     emit changed();
 }
@@ -715,6 +716,8 @@ void PhotoCraftPanel::dispatch(const Event &event) {
         emit finished(resultKind());
         QTimer::singleShot(0, this, &PhotoCraftPanel::requestStatus);
     }
+    if (next.phase == Phase::Finished && (before.phase == Phase::Running || before.phase == Phase::Settling))
+        QTimer::singleShot(0, this, &PhotoCraftPanel::rebuildRows); // an own workflow saved or deleted while it ran
     if (before.phase == Phase::Settling && next.phase == Phase::Choosing)
         QTimer::singleShot(0, this, &PhotoCraftPanel::requestStatus); // the polls waited while the companion worked
     if (!deciding())
@@ -1006,7 +1009,14 @@ bool PhotoCraftPanel::generate(const QString &document) {
     if (m_remember && action.row.prompt != Need::None && !prompt().trimmed().isEmpty())
         m_remember(fugueActionOf(action), prompt().trimmed());
     m_historyStep = -1;
-    QStringList arguments{QStringLiteral("run"), action.row.name};
+    // An own workflow goes by the companion's generic route (slice 5 D3): what it runs, makes and asks of the selection, and its name.
+    const bool own = action.place == ActionPlace::Own;
+    QStringList arguments{QStringLiteral("run"), own ? QString::fromLatin1(kWorkflowRoute) : action.row.name};
+    if (own) {
+        // `--title=` keeps a name that starts with "-" a value (argparse would read it as a flag).
+        arguments << QStringLiteral("--fugue-action") << action.row.fugueAction << QStringLiteral("--result") << wordOf(resultOf(action))
+                  << QStringLiteral("--selection") << wordOf(action.row.selection) << QStringLiteral("--title=") + action.label;
+    }
     Request request;
     request.action = action.row.name;
     request.prompt = action.row.prompt != Need::None ? prompt().trimmed() : QString();
@@ -1025,7 +1035,7 @@ bool PhotoCraftPanel::generate(const QString &document) {
         const QString value = choiceOf(action, input);
         if ((input.numeric && value == input.def) || (input.model && value.isEmpty()))
             continue; // the companion's own default: nothing is said, as when the row has no such input
-        arguments << QStringLiteral("--input") << input.name + QLatin1Char('=') + value;
+        arguments << (own ? QStringLiteral("--set") : QStringLiteral("--input")) << input.name + QLatin1Char('=') + value; // an own one's: Fugue's key
         request.inputs.append({input.name, value});
     }
     if (!document.isEmpty())
@@ -1315,7 +1325,8 @@ QVariantList PhotoCraftPanel::actionOptions() const {
     for (const ShownAction &action : m_actions)
         options.append(QVariantMap{{"value", action.row.name}, {"text", action.label}, {"short", action.shortLabel}, {"glyph", action.glyph},
                                    {"group", action.place == ActionPlace::Bar ? QStringLiteral("bar") : action.place == ActionPlace::Make ? QStringLiteral("make")
-                                             : action.place == ActionPlace::Select ? QStringLiteral("select") : QStringLiteral("picture")}});
+                                             : action.place == ActionPlace::Select ? QStringLiteral("select")
+                                             : action.place == ActionPlace::Picture ? QStringLiteral("picture") : QStringLiteral("own")}});
     return options;
 }
 
@@ -1665,7 +1676,8 @@ void PhotoCraftPanel::endActions(int exitCode, QProcess::ExitStatus how) {
         actionsFailed(why);
         return;
     }
-    m_actions = shownActions(*rows);
+    m_rows = *rows;
+    buildActions();
     m_listing = Listing::Ready;
     m_actionsWhy.clear();
     dispatch(Event::ofNeed(selected() ? selected()->row.selection : Need::Required));
@@ -1675,8 +1687,23 @@ void PhotoCraftPanel::endActions(int exitCode, QProcess::ExitStatus how) {
     requestStatus(); // the first status, now that the choice of action is known
 }
 
+void PhotoCraftPanel::rebuildRows() {
+    if (m_listing != Listing::Ready || running() || deciding())
+        return; // the list holds still while a run or its variations need their row
+    buildActions();
+    dispatch(Event::ofNeed(selected() ? selected()->row.selection : Need::Required));
+}
+
+void PhotoCraftPanel::buildActions() {
+    m_actions = shownActions(m_rows);
+    const bool route = std::any_of(m_rows.cbegin(), m_rows.cend(), [](const ActionRow &row) { return row.name == QLatin1String(kWorkflowRoute); });
+    if (route && m_listOwn)
+        m_actions += ownActions(m_listOwn(), m_rows);
+}
+
 void PhotoCraftPanel::actionsFailed(const QString &why) {
     abortActions();
+    m_rows.clear();
     m_actions.clear();
     m_listing = Listing::Failed;
     m_actionsWhy = tr("The companion's actions could not be read: %1").arg(why);

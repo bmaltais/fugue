@@ -153,7 +153,8 @@ ApplicationWindow {
         if (win.busy || win.asking || win.menuActions.length === 0)
             return
         const entries = []
-        for (const group of [{name: "make", text: qsTr("Make")}, {name: "select", text: qsTr("Select")}, {name: "picture", text: qsTr("Whole picture")}]) {
+        for (const group of [{name: "make", text: qsTr("Make")}, {name: "select", text: qsTr("Select")}, {name: "picture", text: qsTr("Whole picture")},
+                             {name: "own", text: qsTr("Your workflows")}]) { // the person's own templates (slice 5 D5)
             const rows = win.menuActions.filter(row => row.group === group.name)
             if (rows.length === 0)
                 continue

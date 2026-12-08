@@ -111,6 +111,58 @@ template <class Done> bool soon(Done done) {
 
 QString fake() { return fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_companion.sh"); }
 
+// One of Fugue's actions as CanvasActions finds it, made by hand: its block's roles and what the check found in its graph (slice 5).
+struct Own {
+    Own(const QString &id, const QStringList &roles = {}) : id(id), roles(roles) {}
+    Own &at(const QString &value) { selection = value; return *this; }
+    Own &writing(const QStringList &value) { writes = value; return *this; }
+    Own &making(const QStringList &value) { news = value; return *this; }
+    Own &selecting(const QStringList &value) { selects = value; return *this; }
+    Own &clicked() { points = QStringLiteral("points"); return *this; }
+    Own &glyphed(const QString &value) { glyph = value; return *this; }
+    Own &described(const QString &value) { description = value; return *this; }
+    Own &brokenBy(const QString &value) { broken = value; return *this; }
+    Own &bundled() { own = false; return *this; }
+    QString id;
+    QStringList roles;
+    QString selection = QStringLiteral("required");
+    QStringList writes{QStringLiteral("write")};
+    QStringList news, selects;
+    QString points;
+    QString glyph;
+    QString description;
+    QString broken;
+    bool own = true;
+    canvas::ActionEntry entry() const {
+        canvas::ActionEntry out;
+        out.id = id;
+        out.own = own;
+        out.broken = broken;
+        if (broken == QLatin1String("Needs a newer Fugue."))
+            return out; // a block of a later format: no action read
+        canvas::Action action;
+        action.name = id == QLatin1String("my-fill") ? QStringLiteral("My fill") : id == QLatin1String("two-layers") ? QStringLiteral("  ") : id;
+        action.glyph = glyph;
+        action.description = description;
+        action.selection = selection;
+        for (const QString &role : roles) {
+            canvas::ActionInput input;
+            input.role = role;
+            if (role == QLatin1String("prompt")) {
+                input.label = id == QLatin1String("pick-sky") ? QStringLiteral("prompt") : QStringLiteral("What to paint");
+                input.optional = true;
+            }
+            action.inputs << input;
+        }
+        out.action = action;
+        out.graph.writes = writes;
+        out.graph.news = news;
+        out.graph.selects = selects;
+        out.graph.points = points;
+        return out;
+    }
+};
+
 } // namespace
 
 class TestPhotoCraftPanel : public QObject {
@@ -2346,6 +2398,161 @@ wait
         QVERIFY(panel.stepHistory(true));
         QCOMPARE(asked.last(), QStringLiteral("create-layer"));
         QCOMPARE(panel.prompt(), QStringLiteral("a wide beach"));
+    }
+
+    // The person's own workflows (slice 5 D2, D4, D5): which qualify, what each makes, and the words of each row.
+    void ownWorkflowsQualifyByTheirGraphAndAreWordedByTheirBlock() {
+        const QList<ActionRow> companion = *parseActions(R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"},
+            {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "result": "document",
+             "inputs": [{"name": "method", "choices": ["fast", "best"], "default": "fast", "fugue_actions": {"fast": "upscale", "best": "upscale-best-detail"}}]},
+            {"name": "workflow", "fugue_action": "workflow", "selection": "optional", "prompt": "optional", "seed": true, "inputs": [], "result": "layer", "count": {"max": 4}}])",
+                                                             nullptr);
+        QList<canvas::ActionEntry> entries;
+        for (const Own &own : std::initializer_list<Own>{
+                 Own("my-fill", {"prompt", "seed", "model"}).glyphed("not-a-lucide-glyph"),          // a layer, with variations
+                 Own("poster", {"seed"}).at("none").writing({}).making({"new"}).glyphed("sparkles").described("Makes a poster."),                                                               // a document
+                 Own("pick-sky", {"prompt", "seed"}).at("optional").writing({}).selecting({"select"}), // a selection
+                 Own("two-layers", {"seed"}).writing({"a", "b"}),                                     // no variations: two Writes
+                 Own("newer").brokenBy("Needs a newer Fugue."),                                                // broken: listed
+                 Own("generative-fill", {"prompt"}),           // Fill runs it already
+                 Own("upscale-best-detail"),               // so does Upscale's Best detail
+                 Own("grow").at("bounds"),                    // Expand's own arguments
+                 Own("click").clicked(),                      // needs a click
+                 Own("onto-layer", {"layer"}),                 // writes onto the person's layer
+                 Own("both").making({"new"}),                          // New and Write together
+                 Own("nothing").writing({}),                          // makes nothing PhotoCraft can take
+                 Own("bundled").bundled()})                         // not the person's
+            entries << own.entry();
+        const QList<ShownAction> rows = ownActions(entries, companion);
+        QStringList names;
+        for (const ShownAction &row : rows)
+            names << row.row.name;
+        QCOMPARE(names, (QStringList{"workflow:my-fill", "workflow:poster", "workflow:pick-sky", "workflow:two-layers", "workflow:newer"}));
+        const ShownAction &fill = rows.at(0);
+        QCOMPARE(fill.row.fugueAction, QStringLiteral("my-fill"));
+        QCOMPARE(fill.place, ActionPlace::Own);
+        QCOMPARE(fill.label, QStringLiteral("My fill"));
+        QCOMPARE(fill.verb, QStringLiteral("Run"));
+        QCOMPARE(fill.glyph, QStringLiteral("workflow")); // not in Fugue's icon font
+        QCOMPARE(fill.row.result, ResultKind::Layer);
+        QCOMPARE(fill.row.selection, Need::Required);
+        QCOMPARE(fill.row.prompt, Need::Optional);
+        QCOMPARE(fill.promptLabel, QStringLiteral("What to paint"));
+        QVERIFY(fill.description.isEmpty()); // it has a prompt: no line under the bar
+        QVERIFY(fill.row.seed);
+        QCOMPARE(fill.row.countMax, 4);
+        QCOMPARE(fill.inputs.size(), 1);
+        QVERIFY(fill.inputs.at(0).model && fill.inputs.at(0).advanced);
+        QCOMPARE(fill.inputs.at(0).name, QStringLiteral("model"));
+        const ShownAction &poster = rows.at(1);
+        QCOMPARE(poster.row.result, ResultKind::Document);
+        QCOMPARE(poster.row.selection, Need::None);
+        QCOMPARE(poster.row.prompt, Need::None);
+        QCOMPARE(poster.glyph, QStringLiteral("sparkles"));
+        QCOMPARE(poster.description, QStringLiteral("Makes a poster."));
+        QCOMPARE(poster.row.countMax, 4);
+        QCOMPARE(rows.at(2).row.result, ResultKind::Selection);
+        QCOMPARE(rows.at(2).row.selection, Need::Optional);
+        QCOMPARE(rows.at(2).row.countMax, 1); // one selection at a time
+        QVERIFY(rows.at(2).promptLabel.isEmpty()); // a label that only names its role says nothing: the generic words show
+        QCOMPARE(rows.at(3).label, QStringLiteral("two-layers")); // a blank name: its id
+        QCOMPARE(rows.at(3).row.countMax, 1); // two Writes: no variations
+        const ShownAction &newer = rows.at(4);
+        QCOMPARE(newer.label, QStringLiteral("newer")); // no block read: its id
+        QCOMPARE(newer.row.selection, Need::None);
+        QCOMPARE(newer.row.prompt, Need::None);
+    }
+
+    // The panel lists own workflows only for a companion with the `workflow` route, under "Your workflows", and runs one by that route (D3);
+    // a broken one stays listed, says Fugue's reason and holds Run back (D4).
+    void anOwnWorkflowIsListedOnlyWithTheRouteAndRunsByIt() {
+        const QString fill = R"({"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"})";
+        m_scene->write("actions.json", "[" + fill + "]");
+        m_scene->write("workflow.script", R"({"event": "done", "layer": "My fill", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        const QList<canvas::ActionEntry> entries{Own("my-fill", {"prompt", "seed", "model"}).entry(),
+                                                 Own("newer").brokenBy("Needs a newer Fugue.").entry()};
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setOwnWorkflows([&] { return entries; });
+        panel.setReadiness(
+            [](const QString &action, const QString &) {
+                ModelsReadiness out;
+                out.kind = action == QLatin1String("newer") ? ModelsReadiness::Kind::Broken : ModelsReadiness::Kind::Ready;
+                out.reason = action == QLatin1String("newer") ? QStringLiteral("Needs a newer Fugue.") : QString();
+                return out;
+            },
+            [](const QString &, const QString &) {});
+        panel.setModelChoices([](const QString &) {
+            return QVariantList{QVariantMap{{"value", ""}, {"title", "Klein"}, {"here", true}, {"own", true}},
+                                QVariantMap{{"value", "klein-q8.gguf"}, {"title", "Klein Q8"}, {"here", true}, {"own", false}}};
+        });
+        const auto groups = [&] {
+            QStringList out;
+            for (const QVariant &row : panel.actionOptions())
+                out << row.toMap().value("value").toString() + "=" + row.toMap().value("group").toString();
+            return out;
+        };
+        panel.setActive(true);
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        QCOMPARE(groups(), QStringList{"fill=bar"}); // an older companion: no route, no own rows
+        m_scene->write("actions.json", "[" + fill + R"(, {"name": "workflow", "fugue_action": "workflow", "selection": "optional", "prompt": "optional", "seed": true, "inputs": [], "result": "layer", "count": {"max": 4}}])");
+        panel.refreshActions();
+        SOON_COMPARE(groups(), (QStringList{"fill=bar", "workflow:my-fill=own", "workflow:newer=own"}));
+        // A broken one: listed, Fugue's reason, Run held back.
+        panel.selectAction(QStringLiteral("workflow:newer"));
+        QCOMPARE(panel.modelsText(), QStringLiteral("Needs a newer Fugue."));
+        QVERIFY(!panel.canGenerate());
+        // My fill: its prompt, a fixed seed, three variations and another model, sent by the generic route with Fugue's own keys.
+        panel.selectAction(QStringLiteral("workflow:my-fill"));
+        QCOMPARE(panel.primaryText(), QStringLiteral("Run"));
+        QCOMPARE(panel.promptLabel(), QStringLiteral("What to paint"));
+        panel.setPrompt(QStringLiteral("a brass lamp"));
+        panel.setSeedText(QStringLiteral("7"));
+        panel.setVariationCount(3);
+        panel.setInput(QStringLiteral("model"), QStringLiteral("klein-q8.gguf"));
+        QCOMPARE(panel.primaryText(), QStringLiteral("Run 3"));
+        SOON_VERIFY(panel.canGenerate());
+        QVERIFY(panel.generate());
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        const QString line = m_scene->started("run").last();
+        QVERIFY2(line.startsWith(QStringLiteral("run workflow --fugue-action my-fill --result layer --selection required --title=My fill --prompt a brass lamp "
+                                                "--seed 7 --count 3 --set model=klein-q8.gguf --json ")),
+                 qPrintable(line));
+        QCOMPARE(panel.prompt(), QStringLiteral("a brass lamp")); // the draft is the row's own
+        panel.selectAction(QStringLiteral("fill"));
+        QVERIFY(panel.prompt().isEmpty());
+    }
+
+    // The own rows follow Fugue's actions when the panel is idle, hold still while a run goes, and follow again when it ends.
+    void ownRowsFollowFuguesActionsButNotDuringARun() {
+        m_scene->write("actions.json", R"([{"name": "workflow", "fugue_action": "workflow", "selection": "optional", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"}])");
+        m_scene->write("workflow.script", QStringLiteral("until %1\n{\"event\": \"done\", \"layer\": \"x\", \"seconds\": {\"out\": 1, \"fugue\": 1, \"back\": 1}}\n").arg(m_scene->gate(1)));
+        QList<canvas::ActionEntry> entries{Own("one").entry()};
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setOwnWorkflows([&] { return entries; });
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        const auto names = [&] {
+            QStringList out;
+            for (const QVariant &row : panel.actionOptions())
+                out << row.toMap().value("value").toString();
+            return out;
+        };
+        QCOMPARE(names(), QStringList{"workflow:one"});
+        entries << Own("two").entry();
+        panel.readinessChanged();
+        QCOMPARE(names(), (QStringList{"workflow:one", "workflow:two"}));
+        QVERIFY(panel.generate());
+        SOON_VERIFY(panel.running());
+        entries.removeFirst(); // deleted while it runs
+        panel.readinessChanged();
+        QCOMPARE(names(), (QStringList{"workflow:one", "workflow:two"}));
+        m_scene->open(1);
+        SOON_COMPARE(names(), QStringList{"workflow:two"});
     }
 
     // The words of slice 2 (spec 4.3): the action bar's order and groups, the primary says what pressing it does, a form with nothing to fill in

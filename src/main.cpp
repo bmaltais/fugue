@@ -311,6 +311,7 @@ int main(int argc, char *argv[]) {
     photoCraft.setReadiness([&canvasActions](const QString &action, const QString &model) { return fugue::readinessOfAction(canvasActions, action, model); },
                             [&canvasActions](const QString &action, const QString &model) { canvasActions.downloadWithModel(action, model); });
     photoCraft.setModelChoices([&canvasActions](const QString &action) { return canvasActions.modelChoices(action); });
+    photoCraft.setOwnWorkflows([&canvasActions] { return canvasActions.entries(); }); // "Your workflows": the person's own templates
     // Up and Down in its prompt walk the task bar's own prompt history, and what it runs is remembered there (one store, canvas-prompts.json).
     photoCraft.setHistory([&canvasActions](const QString &action) { return canvasActions.history(action); },
                           [&canvasActions](const QString &action, const QString &prompt) { canvasActions.remember(action, prompt); });

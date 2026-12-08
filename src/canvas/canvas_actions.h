@@ -209,6 +209,8 @@ public:
     // stand for the action's own (canvas/action_models.h: the files of its family on this computer, then the catalog's not yet here), each
     // {value, title, size, here, own, note, id}; empty when the action has no such input, or its model has no family. Read each time.
     Q_INVOKABLE QVariantList modelChoices(const QString &action) const;
+    // Every action found, with its block, graph and state: the PhotoCraft panel builds its "Your workflows" rows from the person's own (`own`).
+    const QList<canvas::ActionEntry> &entries() const { return m_entries; }
     // What the panel asks of an action as `canvas act` would run it: its own model, or the file `model` names in its place (what the task bar's
     // Advanced popover remembers is not what a command line runs, so it is not read here). missingWithModel() is {missing, total, download, size,
     // onDisk}, the keys of actions(): a file that is here needs nothing, a catalog model that is not is the one download.

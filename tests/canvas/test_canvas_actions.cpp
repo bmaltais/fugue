@@ -117,6 +117,15 @@ private slots:
         r.addTemplate("lib-fill", kTestFill);
         QCOMPARE(r.row("lib-fill").value("name").toString(), QStringLiteral("Test fill"));
         QCOMPARE(r.row("lib-fill").value("broken").toBool(), false);
+        // The person's own template is `own` (the PhotoCraft panel's Your workflows); a file compiled into Fugue is not.
+        const auto ownOf = [&](const QString &id) {
+            for (const canvas::ActionEntry &entry : r.actions->entries())
+                if (entry.id == id)
+                    return entry.own;
+            return false;
+        };
+        QVERIFY(ownOf("lib-fill"));
+        QVERIFY(!ownOf("test-fill"));
         r.addTemplate("lib-plain", R"({"fugue": 1, "graph": {"nodes": {}}})");
         QVERIFY(r.row("lib-plain").isEmpty()); // an ordinary workflow is not an action
         r.addTemplate("lib-broken", kBroken);

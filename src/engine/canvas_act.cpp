@@ -69,6 +69,7 @@ QList<ActionEntry> collectActions(const QList<ActionSource> &sources, const Regi
         entry.library = source.library;
         entry.document = loaded.value();
         entry.carried = source.carried;
+        entry.own = source.own;
         entry.needPacks = packNeeds(entry.document, source.carried, registry);
         const Result<std::optional<Action>> action = actionOf(entry.document);
         if (action && !action->has_value())
