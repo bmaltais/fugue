@@ -197,7 +197,7 @@
         "type": "fugue/text-template",
         "version": "1.0.0",
         "inputs": {
-          "template": "Add {a} in the middle of the area to be filled, smaller than that area and with space left around it, so that it fits entirely inside and is not cut off.",
+          "template": "Replace the blurred patch with {a}, whole inside the patch, with the same light, focus and background as the rest of the picture so that no edge of the patch shows, and leave the rest of the picture unchanged.",
           "a": "A potted fern on the floor, in the same light."
         }
       },
