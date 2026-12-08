@@ -764,34 +764,38 @@ private slots:
         QVERIFY(made.isEmpty());
     }
 
-    // The pack is a hard requirement of Remove background: without it the action is listed with the offer to install it (never
+    // A pack is a hard requirement of an action whose node it holds: without it the action is listed with the offer to install it (never
     // broken, never a crash), Generate says so before anything is queued, and installing asks the window (the person agrees there).
-    // The other actions are not touched.
+    // The other actions are not touched. The repository's Remove background uses the built-in node (fugue-workflows#104) and needs none.
     void aMissingPackIsAnOfferToInstallItAndTheOtherActionsStayUsable() {
         Rig r;
+        r.addPackTemplate();
         r.addRepositoryTemplate("remove-background-action");
-        const QVariantMap row = r.row("remove-background-action");
+        const QVariantMap row = r.row("pack-action");
         QVERIFY(!row.isEmpty());
         QCOMPARE(row.value("broken").toBool(), false);
         QCOMPARE(row.value("packMissing").toBool(), true);
         QCOMPARE(row.value("packText").toString(), QStringLiteral("Needs the Remove Background pack"));
         QCOMPARE(row.value("packInstallable").toBool(), true);
+        QCOMPARE(r.row("remove-background-action").value("broken").toBool(), false);
+        QCOMPARE(r.row("remove-background-action").value("packMissing").toBool(), false);
         QCOMPARE(r.row("generative-fill").value("packMissing").toBool(), false);
         QCOMPARE(r.row("test-fill").value("broken").toBool(), false);
-        const QVariantMap refused = r.actions->generate({{"action", "remove-background-action"}, {"canvas", m_canvas}, {"revision", head()}, {"currentLayer", "Base"}});
+        const QVariantMap refused = r.actions->generate({{"action", "pack-action"}, {"canvas", m_canvas}, {"revision", head()}, {"currentLayer", "Base"}});
         QVERIFY(!refused.value("ok").toBool());
         QVERIFY2(refused.value("reason").toString().contains("needs the Remove Background pack"), qPrintable(refused.value("reason").toString()));
         QCOMPARE(r.actions->errorCode(), QStringLiteral("pack_missing"));
-        QCOMPARE(r.actions->errorAction(), QStringLiteral("remove-background-action"));
+        QCOMPARE(r.actions->errorAction(), QStringLiteral("pack-action"));
         QVERIFY(!r.actions->busy());
         QCOMPARE(r.jobs().size(), 0);
         // Install asks the window with the pack the template carries; nothing is installed here.
         QSignalSpy asked(&r.app.workflows, &Workflows::packInstallRequested);
-        QVERIFY(r.actions->installPack("remove-background-action"));
+        QVERIFY(r.actions->installPack("pack-action"));
         QCOMPARE(asked.size(), 1);
-        QVERIFY(asked.first().at(0).toString().endsWith("/remove-background-action/packs/io.github.bmaltais.fugue-remove-background"));
+        QVERIFY(asked.first().at(0).toString().endsWith("/pack-action/packs/io.github.bmaltais.fugue-remove-background"));
         QVERIFY(!r.actions->installPack("test-fill")); // nothing to install
-        QVERIFY(!r.actions->batchAction("remove-background-action").ok());
+        QVERIFY(!r.actions->installPack("remove-background-action"));
+        QVERIFY(!r.actions->batchAction("pack-action").ok());
     }
 
     // Design decision 5: the same prompt, seed, selection and head after an undo is a cache hit to the end, Write

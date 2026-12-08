@@ -434,16 +434,16 @@ private slots:
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
-    // The real template, whose pack is not installed here, shows what it needs with Install… and keeps Generate off. Install… asks
+    // A template whose pack is not installed here shows what it needs with Install… and keeps Generate off. Install… asks
     // the window (Settings > Packs, which asks the person); nothing is installed by the test.
     void aMissingPackShowsWhatItNeedsAndInstallAsksTheWindow() {
         Rig r;
-        r.addRepositoryTemplate("remove-background-action");
+        r.addPackTemplate();
         QVERIFY(r.app.open());
         openDialog(r.app);
         drawRectangle(r.app);
         QTRY_VERIFY(taskBar(r.app));
-        chooseAction(r.app, indexOf(r, "remove-background-action"));
+        chooseAction(r.app, indexOf(r, "pack-action"));
         QTRY_COMPARE(textOf(r.app.window, "canvasTaskStatus"), QStringLiteral("Needs the Remove Background pack"));
         QQuickItem *generate = find(r.app.window, "canvasTaskGenerate");
         QVERIFY(!generate->isEnabled());

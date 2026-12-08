@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -221,6 +222,19 @@ class TestCliCanvasAct : public QObject {
         return {};
     }
 
+    // The test template `pack-action` (tests/canvas/pack-action) in the person's templates: an action whose node comes from the
+    // Remove Background pack it carries, not installed here. The repository's templates carry no pack since fugue-workflows#104.
+    void addPackTemplate() const {
+        const QString from = fugueSourceDir() + QStringLiteral("/tests/canvas/pack-action");
+        QDirIterator it(from, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString file = it.next();
+            const QString to = path("home/Documents/Fugue/templates/pack-action/" + QDir(from).relativeFilePath(file));
+            QVERIFY(QDir().mkpath(QFileInfo(to).path()));
+            QVERIFY(QFile::copy(file, to));
+        }
+    }
+
     QJsonArray layers(const QString &id) const { return fugue({"canvas", "show", id, "--json"}).data().value("layers").toArray(); }
 
 private slots:
@@ -349,6 +363,7 @@ private slots:
 
     // The actions of the task bar, with what each needs: a person with nothing downloaded sees what to fetch first.
     void theActionsAreListedWithWhatTheyNeed() {
+        addPackTemplate();
         const Outcome list = fugue({"canvas", "actions", "--json"});
         QVERIFY2(list.exitCode == 0, list.out + list.err);
         QMap<QString, QJsonObject> by;
@@ -363,7 +378,8 @@ private slots:
         QVERIFY(by["generative-fill"].value("needs").toObject().value("models_missing").toInt() > 0);
         QCOMPARE(by["upscale-no-model"].value("needs").toObject().value("models").toInt(), 0);
         QVERIFY(by["remove-background-action"].value("has_layer").toBool());
-        QVERIFY(!by["remove-background-action"].value("needs").toObject().value("pack").toString().isEmpty());
+        QVERIFY(by["remove-background-action"].value("needs").toObject().value("pack").toString().isEmpty()); // a built-in node (#104)
+        QVERIFY(!by["pack-action"].value("needs").toObject().value("pack").toString().isEmpty());
         QVERIFY(by["refine"].value("inputs").toArray().size() >= 3);
         // `act --list` is the same listing, and the plain text names each action.
         QCOMPARE(fugue({"canvas", "act", "--list", "--json"}).data(), list.data());
@@ -1047,7 +1063,8 @@ private slots:
         QCOMPARE(models.errorCode(), QString("model_missing"));
         QVERIFY(models.error().value("message").toString().contains(".gguf"));
         QVERIFY(models.error().value("hint").toString().contains("fugue model get generative-fill"));
-        const Outcome pack = fugue({"canvas", "act", id, "remove-background-action", "--layer", "0", "--json"});
+        addPackTemplate();
+        const Outcome pack = fugue({"canvas", "act", id, "pack-action", "--layer", "0", "--json"});
         QCOMPARE(pack.exitCode, 1);
         QCOMPARE(pack.errorCode(), QString("pack_missing"));
         QVERIFY(pack.error().value("message").toString().contains("Remove Background pack"));

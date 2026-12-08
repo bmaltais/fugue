@@ -1,0 +1,5 @@
+{
+  "title": "Cut out with a pack: a test template that carries a pack",
+  "description": "The Remove background action as it was before fugue-workflows#104: its node comes from the Remove Background pack the template carries, so with the pack not installed it is the offer to install it.",
+  "category": "canvas"
+}

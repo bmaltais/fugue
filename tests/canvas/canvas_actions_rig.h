@@ -279,6 +279,12 @@ struct Rig {
         copyTree((fugueSourceDir() + QStringLiteral("/templates/")) + id, templatesDir + "/" + id);
         actions->refresh();
     }
+    // The test template `pack-action` (tests/canvas/pack-action): an action whose node comes from the Remove Background pack it
+    // carries, which is not installed here. The repository's templates carry no pack since fugue-workflows#104.
+    void addPackTemplate() {
+        copyTree(fugueSourceDir() + QStringLiteral("/tests/canvas/pack-action"), templatesDir + "/pack-action");
+        actions->refresh();
+    }
     QVariantMap row(const QString &id) const {
         for (const QVariant &v : actions->actions())
             if (v.toMap().value("id") == id)

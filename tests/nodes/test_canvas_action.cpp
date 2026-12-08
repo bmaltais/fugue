@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QtTest>
@@ -13,7 +14,6 @@
 #include "engine/canvas_action.h"
 #include "engine/compiler.h"
 #include "engine/document.h"
-#include "engine/pack_loader.h"
 #include "engine/registry.h"
 #include "nodes/builtin.h"
 
@@ -1287,15 +1287,14 @@ private slots:
         QVERIFY2(graph.error().message.contains(words), qPrintable(graph.error().message));
     }
 
-    // Remove background (slice 6): the template carries the Remove Background pack; with it loaded the block fits its graph (the layer
-    // role goes to Region's Layer and Write's Onto, the model and the threshold to the pack's node), and the bound copy compiles with and
-    // without a selection. The pack's absence is the window's offer (tests/canvas/test_canvas_actions.cpp), not this check's.
-    void theRemoveBackgroundTemplateFitsItsGraphWithItsPackLoaded() {
+    // Remove background (slice 6): the template uses the built-in Remove Background node (fugue-workflows#104, no pack); the block fits its
+    // graph (the layer role goes to Region's Layer and Write's Onto, the model and the threshold to the node), and the bound copy compiles
+    // with and without a selection. A carried pack that is missing is the window's offer (tests/canvas/test_canvas_actions.cpp).
+    void theRemoveBackgroundTemplateFitsItsGraphWithTheBuiltinNodes() {
         const QString folder = (fugueSourceDir() + QStringLiteral("/templates/remove-background-action"));
         Registry registry;
         nodes::addBuiltinNodeTypes(registry);
-        const LoadedPack pack = loadPack(registry, folder + "/packs/io.github.bmaltais.fugue-remove-background");
-        QVERIFY2(pack.enabled && pack.disabled.isEmpty(), "the carried pack does not load");
+        QVERIFY(!QFileInfo::exists(folder + "/packs"));
         const Result<Document> document = Document::loadFile(folder + "/workflow.fugue");
         QVERIFY2(document, qPrintable(firstMessage(document.errors())));
         const Result<std::optional<Action>> action = actionOf(*document);
