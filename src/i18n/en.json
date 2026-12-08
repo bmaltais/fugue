@@ -3877,7 +3877,7 @@
   "One key for every RunPod entry. Type a new one to replace it": "One key for every RunPod entry. Type a new one to replace it",
   "Paste your RunPod key": "Paste your RunPod key",
   "Paste your RunPod key in the RunPod heading first": "Paste your RunPod key in the RunPod heading first",
-  "RunPod account": "RunPod account",
+  "Show the RunPod account": "Show the RunPod account",
   "RunPod key": "RunPod key",
   "Shared by every RunPod entry below. Each entry is its own pod, with its own GPU, data center, budget and idle stop, started, stopped and billed on its own.": "Shared by every RunPod entry below. Each entry is its own pod, with its own GPU, data center, budget and idle stop, started, stopped and billed on its own.",
   "Show the RunPod account: its key and network volumes": "Show the RunPod account: its key and network volumes",
