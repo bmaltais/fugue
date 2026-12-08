@@ -119,6 +119,14 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 
 ## Decisions
 
+### 2026-12-08 The PhotoCraft panel names its project (owner: keep the last-project rule and show the project when it is not the Default, like the full window's chip; details decided by the agent)
+
+- Control: `src/photocraft/PhotoCraftWindow.qml`, `photoCraftProject` in the header, after **Fugue**.
+- Old: `fugue photocraft` worked in the last-used project and nothing in the panel said which, so a workflow saved in the Default's library was missing from Your workflows with no hint why (owner's test, 2026-12-08: the panel was in "test3").
+- New: the project's name in caption type and the muted ink, between **Fugue** and the link's dot, from the same source as the full window's chip (`ProjectModel::indicator`, `indicatorShown`): nothing in the Default. It is elided at a quarter of the window's width, so it never widens the fixed window; the tooltip says it whole ("Project: %1. Your workflows come from it."). The title stays the fixed `Fugue PhotoCraft`.
+- Taken without the owner: **a quiet label, not a chip** (medium-high: the panel has no Projects dialog to open, so a button would press to nothing, and the header's caption type keeps it quiet); **in the header, not the footer** (medium-high: the footer's start is the place chip's and the result's caption; the header already says where the panel works, the document); **a quarter of the width** (medium: the document line keeps the larger share at text sizes 12 and 16).
+- Not checked by a person: a real PhotoCraft beside it, a screen reader.
+
 ### 2026-12-08 The PhotoCraft panel's run and review (#847, slice 3 of workbench fugue-photocraft/panel-ux-spec.md; details decided by the agent, confidence per point, the owner's to overturn)
 
 - Control: `src/photocraft/PhotoCraftWindow.qml`: the run view `photoCraftRun` (`photoCraftRunCaption`, `photoCraftPreview`, `photoCraftRunWords`, `photoCraftRunTime`, `photoCraftProgress`), the review `photoCraftVariationsStrip` (`photoCraftVariationsTitle`, `photoCraftVariationSeed`, `photoCraftVariationPreview`, tiles `photoCraftVariation-N`, `photoCraftVariationsCaption`), the question sheet `photoCraftPlaceAsk` with `photoCraftPlaceAskCancel` and `photoCraftPlaceAskYes` in the footer; new `PhotoCraftPreview`; `PhotoCraftPlaceQuestion` (a dialog) removed.

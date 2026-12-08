@@ -483,6 +483,29 @@ ApplicationWindow {
                         color: win.c.textNormal
                         textFormat: Text.PlainText
                     }
+                    // The project the panel works in, as the full window's project chip says it (spec 1.4.2): `fugue photocraft` opens in the
+                    // last-used project, whose workflows are the ones under Your workflows. Not shown in the Default, as the chip; a long name
+                    // is elided at a quarter of the window's width, whole in the tooltip, so it never widens the fixed window.
+                    Text {
+                        id: projectLabel
+                        objectName: "photoCraftProject"
+                        visible: App.projects !== null && App.projects.indicatorShown
+                        text: visible ? App.projects.indicator : ""
+                        Layout.maximumWidth: Math.round(win.width / 4)
+                        elide: Text.ElideRight
+                        font.family: win.craft.font
+                        font.pixelSize: Math.round(win.s.captionSize)
+                        color: win.c.textMuted
+                        textFormat: Text.PlainText
+                        readonly property string tip: qsTr("Project: %1. Your workflows come from it.").arg(text)
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: qsTr("Project: %1").arg(text)
+                        HoverHandler { id: projectHover }
+                        PhotoCraftTipRule { id: projectTipRule; text: projectLabel.tip; hovered: projectHover.hovered && projectLabel.visible }
+                        ToolTip.visible: projectTipRule.shown
+                        ToolTip.delay: win.craft.look.tooltipDelay
+                        ToolTip.text: projectLabel.tip
+                    }
                     Rectangle { // the link to PhotoCraft: green when it answers, amber while it is not running, red when it cannot be reached
                         objectName: "photoCraftLinkDot"
                         Layout.leftMargin: win.s.gapInline
