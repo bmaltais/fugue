@@ -1243,6 +1243,20 @@ private slots:
         QCOMPARE(NEED(rowName)->property("status").toString(), QString("Needs a key"));
         QVERIFY(NEED("runpodAccountKey")->isVisible()); // the one key is the RunPod heading's: its tray is open while there is none
         QCOMPARE(QAccessible::queryAccessibleInterface(NEED("runpodAccountToggle"))->text(QAccessible::Name), QString("Hide the RunPod account"));
+        // The eye (SettingsParts.KeyEye, as a service Key's) shows what is typed, and hides it again.
+        click(app, NEED("runpodAccountKeyShow"));
+        QTRY_VERIFY(NEED("runpodAccountKey")->property("reveal").toBool());
+        click(app, NEED("runpodAccountKeyShow"));
+        QTRY_VERIFY(!NEED("runpodAccountKey")->property("reveal").toBool());
+        // A click on the RunPod heading focuses it (for Alt+Up/Down) and leaves the tray as it is (#1025).
+        QQuickItem *heading = nullptr;
+        for (int i = 0; !heading && find(sw(app), QStringLiteral("providerMachine-%1").arg(i)); ++i)
+            if (QQuickItem *at = find(sw(app), QStringLiteral("providerMachine-%1").arg(i)); QAccessible::queryAccessibleInterface(at)->text(QAccessible::Name) == "RunPod")
+                heading = at;
+        QVERIFY(heading);
+        click(app, heading);
+        QTRY_VERIFY(heading->hasActiveFocus());
+        QVERIFY(NEED("runpodAccountKey")->isVisible());
         QVERIFY(!find(sw(app), QStringLiteral("providerKey-%1").arg(row))); // no Key on the line
         QCOMPARE(NEED("runpodBudget")->property("value").toString(), QString("2")); // the defaults are values, not hints
         QCOMPARE(NEED("runpodIdle")->property("value").toString(), QString("10"));
