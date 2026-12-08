@@ -1,0 +1,83 @@
+name: Pod image
+
+# Fugue's RunPod pod image (packaging/pod/, ghcr.io/bmaltais/fugue-pod): Ubuntu, sshd, curl, zstd; Fugue installs its helper on it over ssh.
+# It changes rarely. Tags:
+#   - a pull request that changes packaging/pod/ or this file, or a run by hand (workflow_dispatch) from any branch: builds and pushes :test,
+#     to try the image on a pod before the change is merged (the last such run wins the tag);
+#   - on main, a push that changes packaging/pod/: publishes :<VERSION> (packaging/pod/VERSION). When :test was built from the same
+#     folder (same git tree, in the image's label), :<VERSION> is that very image (same digest), so the digest tried on a pod is the one
+#     Fugue pins (kRunPodDefaultImage). A :<VERSION> that exists from another folder fails: bump VERSION with every change.
+on:
+  push:
+    branches: [main]
+    paths: ['packaging/pod/**']
+  pull_request:
+    paths: ['packaging/pod/**', .github/workflows/pod-image.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and push the pod image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/bmaltais/fugue-pod
+      LABEL: io.github.bmaltais.fugue-pod.tree
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Build or promote
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          version=$(cat packaging/pod/VERSION)
+          [[ $version =~ ^[0-9]+$ ]] || { echo "::error::packaging/pod/VERSION is not a number: $version"; exit 1; }
+          tree=$(git rev-parse HEAD:packaging/pod) # the folder that is built (a pull request builds its merge with main)
+          # The folder tree a published tag was built from ('' when the tag does not exist).
+          tree_of() { docker buildx imagetools inspect "$IMAGE:$1" --format '{{json .Image}}' 2>/dev/null | jq -r --arg l "$LABEL" '.config.Labels[$l] // ""' || true; }
+          digest_of() { docker buildx imagetools inspect "$IMAGE:$1" --format '{{json .Manifest}}' | jq -r .digest; }
+          build() { # tag
+            docker buildx build --push --provenance=false --sbom=false --pull -t "$IMAGE:$1" \
+              --label "$LABEL=$tree" --label "org.opencontainers.image.revision=$SHA" \
+              --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" packaging/pod
+          }
+          if [[ $EVENT != push || $REF != refs/heads/main ]]; then
+            tag=test
+            build test
+          else
+            tag=$version
+            have=$(tree_of "$version")
+            if [[ $have == "$tree" ]]; then
+              echo "::notice::$IMAGE:$version is already this folder; nothing to publish"
+            elif [[ -n $have ]]; then
+              echo "::error::$IMAGE:$version exists and was built from another packaging/pod/; bump packaging/pod/VERSION"; exit 1
+            elif [[ $(tree_of test) == "$tree" ]]; then
+              want=$(digest_of test)
+              docker buildx imagetools create -t "$IMAGE:$version" "$IMAGE@$want"
+              [[ $(digest_of "$version") == "$want" ]] || { echo "::error::the promoted :$version has another digest than :test"; exit 1; }
+            else
+              build "$version"
+            fi
+          fi
+          digest=$(digest_of "$tag")
+          echo "::notice::$IMAGE:$tag@$digest"
+          echo "$IMAGE:$tag@$digest" >> "$GITHUB_STEP_SUMMARY"
