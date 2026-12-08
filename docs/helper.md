@@ -199,6 +199,11 @@ First local build, 2026-11-26 (12 cores shared with other jobs, `-j8` under `nic
 | Vulkan | 23 MB | about 89 MB | about 10 minutes |
 | CPU | 16 MB | about 46 MB | under 1 minute after the Vulkan build (the engine's objects hit ccache) |
 
+With ONNX Runtime's GPU build and its CUDA libraries in `lib/` (2026-12-08), the x86_64 CUDA tarball is 1.23 GB (2.2 GB unpacked; cuDNN alone
+is 770 MB of it). On the 3090 (driver 620, beside a system CUDA 13.5, cuDNN 9.28 and ONNX Runtime 1.29) every ONNX op ran on the card from that
+tarball, each library mapped from its `lib/` (`LD_DEBUG=libs`), one cold run each on a 512 x 384 picture: removebg 0.85 s, segment 0.40 s,
+find 2.9 s, removeobject 0.62 s, depth 0.44 s, reconstruct 0.75 s, object3d 12 s (8 steps); each session took 0.2 to 7 s more.
+
 A rebuild with a warm ccache takes seconds. Changing a compile flag (an architecture, `GGML_CUDA_NCCL`) misses every CUDA object.
 Adding 80 and 90 to `cuda_archs` adds about a third to the CUDA build and about as much to the download, for data-centre cards that
 the PTX already runs; they were left out.
