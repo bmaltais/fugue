@@ -84,7 +84,12 @@ ApplicationWindow {
     readonly property real cardRadius: roundedCard ? s.radiusWindow : 0
 
     KitOverlayMirror { window: win }
-    ToolTipStyle { look: win.look; windowWidth: win.width }
+    // The engine has one tooltip for all of Fugue's windows, and the last ToolTipStyle made styles it: PhotoCraft's look only while it names
+    // a control of this window, so the full window's tooltips keep Fugue's look once the panel has opened beside it.
+    ToolTipStyle {
+        look: ToolTip.toolTip.parent && ToolTip.toolTip.parent.Window.window === win ? win.look : App.theme.look
+        windowWidth: win.width
+    }
     PhotoCraftPlaceQuestion { places: win.panel ? win.panel.places : null }
 
     // The poll runs only while the window is on screen.

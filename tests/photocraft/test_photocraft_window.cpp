@@ -4,9 +4,11 @@
 
 #include <QFile>
 #include <QImage>
+#include <QQmlComponent>
 #include <QQuickStyle>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <memory>
 
 #include "../canvas/canvas_actions_rig.h"
 #include "../canvas/canvas_app.h"
@@ -521,6 +523,24 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftResult"));
         QTRY_VERIFY(find(window, "photoCraftGenerate"));
         still("result");
+
+        // The engine's one tooltip is PhotoCraft's only over this window: another of Fugue's windows keeps Fugue's look.
+        QQmlComponent other(&app.engine);
+        other.setData("import QtQuick\nimport QtQuick.Controls\nWindow { property var tip: ToolTip.toolTip; Item { objectName: \"elsewhere\" } }", QUrl());
+        std::unique_ptr<QObject> elsewhere(other.create());
+        QVERIFY2(elsewhere, qPrintable(other.errorString()));
+        QObject *tip = elsewhere->property("tip").value<QObject *>();
+        QVERIFY(tip);
+        const QColor fugueInk = app.theme.look()->property("text").value<QColor>();
+        const QColor craftInk = window->property("look").value<CanvasLook *>()->property("text").value<QColor>();
+        QVERIFY(fugueInk != craftInk);
+        const auto ink = [tip] { return tip->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(); };
+        tip->setProperty("parent", QVariant::fromValue(find(window, "photoCraftMore")));
+        QTRY_COMPARE(ink(), craftInk);
+        tip->setProperty("parent", QVariant::fromValue(elsewhere->findChild<QQuickItem *>("elsewhere")));
+        QTRY_COMPARE(ink(), fugueInk);
+        tip->setProperty("parent", QVariant());
+        elsewhere.reset();
         app.closeWindow();
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
