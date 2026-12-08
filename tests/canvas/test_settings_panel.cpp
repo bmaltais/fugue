@@ -1263,6 +1263,25 @@ private slots:
         QVERIFY(runpod.requestsTo("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE").isEmpty()); // nothing asked without a key
         shot("1-empty");
         shot("1-empty-end", NEED(QStringLiteral("providerLifecycle-%1").arg(row))); // the end of the setup: Start, and what it waits for
+        // A click on the eye, or Tab to it, while typing shows the key as typed: nothing is saved, nothing is cleared (#1043). Enter saves.
+        QQuickItem *keyInput = qvariant_cast<QQuickItem *>(NEED("runpodAccountKey")->property("input"));
+        click(app, NEED("runpodAccountKey"));
+        for (const char c : QByteArray("rpa_TYPED"))
+            QTest::keyClick(sw(app), c);
+        click(app, NEED("runpodAccountKeyShow"));
+        QTRY_VERIFY(NEED("runpodAccountKey")->property("reveal").toBool());
+        QCOMPARE(keyInput->property("text").toString(), QString("rpa_TYPED"));
+        QCOMPARE(keyInput->property("echoMode").toInt(), 0); // TextInput.Normal: shown as typed
+        QVERIFY(fugue::RunPodSecrets().apiKey().isEmpty());
+        keyInput->forceActiveFocus();
+        QTest::keyClick(sw(app), Qt::Key_Tab); // Tab from the field to the eye
+        QVERIFY(NEED("runpodAccountKeyShow")->hasActiveFocus());
+        QVERIFY(fugue::RunPodSecrets().apiKey().isEmpty());
+        QCOMPARE(keyInput->property("text").toString(), QString("rpa_TYPED"));
+        keyInput->forceActiveFocus();
+        QTest::keyClick(sw(app), Qt::Key_Return);
+        QTRY_COMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_TYPED"));
+        QTRY_VERIFY(!NEED("runpodAccountKey")->property("reveal").toBool()); // a commit hides it again
 
         // The key is all a person types: the catalog comes by itself and the cheapest available GPU with 24 GB is chosen, first; the
         // GPU row is one line (no list of 33 chips).

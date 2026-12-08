@@ -118,7 +118,9 @@ QtObject {
 
     // A one-line text field in a recessed well. It commits on Enter or when focus leaves; the model decides, and a refused text
     // goes back to the value.
-    component Field: Item {
+    // A FocusScope: the focus moving between the text and its adornment (the eye) stays in the field, so it commits only when the focus
+    // leaves both (#1043).
+    component Field: FocusScope {
         id: field
         property string value
         property string placeholder
@@ -142,6 +144,7 @@ QtObject {
                     textInput.text = Qt.binding(() => field.secret ? "" : field.value)
             }
         }
+        onActiveFocusChanged: if (!activeFocus && textInput.text !== (field.secret ? "" : field.value)) field.commit()
         function commit() {
             // The text goes back to the stored value first: a change that builds the page again destroys this field, which loses the
             // focus, which commits (a second time, with the same text) from inside the first.
@@ -153,10 +156,6 @@ QtObject {
         KitWell {
             look: App.theme.look
             focused: textInput.activeFocus
-        }
-        Row {
-            id: adornmentSlot
-            anchors { right: parent.right; rightMargin: 1 * App.theme.look.unit; verticalCenter: parent.verticalCenter }
         }
         TextInput {
             id: textInput
@@ -173,7 +172,8 @@ QtObject {
             Accessible.role: Accessible.EditableText
             Accessible.name: field.label !== "" ? field.label : field.placeholder
             onAccepted: field.commit()
-            onActiveFocusChanged: if (!activeFocus && text !== (field.secret ? "" : field.value)) field.commit()
+            focus: true // the field's focus is its text's
+            activeFocusOnTab: true // a Tab stop, and Tab goes on from it (to its eye, then on): without it Tab started over at the window's first control
             Keys.onEscapePressed: event => {
                 if (textInput.text !== (field.secret ? "" : field.value)) {
                     textInput.text = Qt.binding(() => field.secret ? "" : field.value)
@@ -191,6 +191,10 @@ QtObject {
                 color: App.theme.look.label
                 font: textInput.font
             }
+        }
+        Row { // after the text, so Tab goes from the text to the eye
+            id: adornmentSlot
+            anchors { right: parent.right; rightMargin: 1 * App.theme.look.unit; verticalCenter: parent.verticalCenter }
         }
     }
 
