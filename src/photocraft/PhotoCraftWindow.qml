@@ -8,6 +8,7 @@ import "../canvas"
 import "../canvas/widgets"
 import "../kit"
 import "../apps"
+import "../menu"
 import "../kit/KitKeys.js" as KitKeys
 
 // Fugue beside PhotoCraft (#847, docs/photocraft-panel.md): a compact window that runs the companion (`fugue-photocraft`) and shows what it
@@ -134,7 +135,7 @@ ApplicationWindow {
     // The choosers are rebuilt only when what they list changes, not at each change of the panel (a keystroke in the prompt, a status).
     readonly property string actionRowsKey: win.panel ? JSON.stringify(win.panel.actionOptions) : "[]"
     readonly property var actionRows: JSON.parse(actionRowsKey)
-    readonly property string inputRowsKey: win.panel ? JSON.stringify(win.panel.inputs.map(row => ({name: row.name, label: row.label, options: row.options, numeric: row.numeric, low: row.low, high: row.high, advanced: row.advanced}))) : "[]"
+    readonly property string inputRowsKey: win.panel ? JSON.stringify(win.panel.inputs.map(row => ({name: row.name, label: row.label, options: row.options, numeric: row.numeric, percent: row.percent, low: row.low, high: row.high, advanced: row.advanced, file: row.file}))) : "[]"
     readonly property var allInputRows: JSON.parse(inputRowsKey)
     readonly property var inputRows: allInputRows.filter(row => !row.advanced) // the choosers
     readonly property var advancedRows: allInputRows.filter(row => row.advanced) // under Options
@@ -210,6 +211,115 @@ ApplicationWindow {
             entries.push({text: qsTr("PhotoCraft %1").arg(win.panel.version), heading: true, enabled: false})
         entries.push({text: qsTr("Model library…"), value: "library"})
         win.openList(button, "photoCraftMoreMenu", entries, value => { if (value === "library") win.openModelLibrary() })
+    }
+    // One input's row (the form's choosers and the rows under Options): a label, then by kind a slider (a whole number, in percent where it is
+    // one), a picture file (its name, Choose… and ×: an own workflow's reference, slice 5 D8), or the choices (segments, or a list when they do
+    // not fit side by side: Expand's seven shapes, Create's Square, Landscape, Portrait).
+    Component {
+        id: inputRow
+        RowLayout {
+            id: row
+            required property var modelData
+            objectName: "photoCraftInputRow-" + modelData.name
+            Layout.fillWidth: true
+            spacing: 0
+            readonly property var live: (win.panel ? win.panel.inputs : []).find(r => r.name === row.modelData.name) ?? ({})
+            readonly property string current: row.live.current ?? ""
+            readonly property bool choices: !row.modelData.numeric && !row.modelData.file
+            readonly property bool listed: row.choices && (row.modelData.options.length > 4 || segments.implicitWidth > column.width - win.labelWidth)
+            readonly property var picked: row.modelData.options.find(o => o.value === row.current)
+            PhotoCraftLabel { craft: win.craft; text: row.modelData.label; column: win.labelWidth }
+            KitSlider {
+                objectName: "photoCraftInput-" + row.modelData.name
+                visible: row.modelData.numeric
+                look: win.look
+                // The kit slider is as wide as its rail says: the rail takes what the label column and the value leave of the body's width. Not the
+                // form's: the slider sets the form's least width, so a form once wider (a compositor that sized the window wider for a moment)
+                // would hold itself open past the window's edge.
+                railWidth: Math.max(10 * win.look.unit, column.width - win.labelWidth - endWidth - win.look.unit)
+                from: row.modelData.low
+                to: row.modelData.high
+                stepSize: 1
+                showValue: true
+                suffix: row.modelData.percent ? "%" : ""
+                value: Number(row.current)
+                text: row.modelData.label
+                enabled: !win.busy
+                onMoved: v => win.panel.setInput(row.modelData.name, String(Math.round(v)))
+            }
+            Text {
+                objectName: "photoCraftInputFile-" + row.modelData.name
+                visible: row.modelData.file
+                Layout.fillWidth: true
+                text: row.live.fileName ? row.live.fileName : qsTr("None")
+                elide: Text.ElideMiddle
+                font.family: win.craft.font
+                font.pixelSize: Math.round(win.s.bodySize)
+                color: row.live.fileName ? win.c.textNormal : win.c.textFaint
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.StaticText
+                Accessible.name: row.modelData.label + ": " + text
+                HoverHandler { id: fileHover }
+                ToolTip.visible: fileHover.hovered && row.current !== ""
+                ToolTip.text: row.current
+                ToolTip.delay: 600
+            }
+            PhotoCraftButton {
+                objectName: "photoCraftInputChoose-" + row.modelData.name
+                visible: row.modelData.file
+                craft: win.craft
+                kind: "ghost"
+                text: qsTr("Choose…")
+                tip: qsTr("Choose a picture file")
+                enabled: !win.busy
+                onTapped: picker.open()
+            }
+            PhotoCraftButton {
+                objectName: "photoCraftInputClear-" + row.modelData.name
+                visible: row.modelData.file && row.current !== ""
+                craft: win.craft
+                kind: "icon"
+                glyph: "x"
+                tip: qsTr("No picture")
+                enabled: !win.busy
+                onTapped: win.panel.setInput(row.modelData.name, "")
+            }
+            FilePicker {
+                id: picker
+                objectName: "photoCraftInputPicker-" + row.modelData.name
+                title: row.modelData.label
+                fileMode: PortalFileDialog.OpenFile
+                nameFilters: [qsTr("Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"), qsTr("All files (*)")]
+                onAccepted: win.panel.setInput(row.modelData.name, String(selectedFile))
+            }
+            PhotoCraftSelect {
+                id: listButton
+                objectName: "photoCraftInputMenuButton-" + row.modelData.name
+                craft: win.craft
+                visible: row.listed
+                Layout.fillWidth: true
+                text: row.picked ? row.picked.text : ""
+                tip: row.modelData.label
+                enabled: !win.busy
+                onTapped: win.openList(listButton, "photoCraftInputMenu-" + row.modelData.name,
+                                       row.modelData.options.map(o => ({text: o.text, value: o.value, checked: o.value === row.current})),
+                                       value => win.panel.setInput(row.modelData.name, value))
+            }
+            PhotoCraftSegmented {
+                id: segments
+                objectName: "photoCraftInput-" + row.modelData.name
+                craft: win.craft
+                visible: row.choices && !row.listed
+                Layout.fillWidth: true
+                options: row.modelData.options.map(o => o.text)
+                glyphs: row.modelData.options.map(o => (win.choiceGlyphs[row.modelData.name] ?? {})[o.value] ?? "")
+                optionNames: row.modelData.options.map(o => "photoCraftInput-" + row.modelData.name + "-" + o.value)
+                currentIndex: Math.max(0, row.modelData.options.findIndex(o => o.value === row.current))
+                text: row.modelData.label
+                enabled: !win.busy
+                onMoved: index => win.panel.setInput(row.modelData.name, row.modelData.options[index].value)
+            }
+        }
     }
     // Fugue's own Model library, in a window of its own (made the first time, then raised).
     property Window modelLibraryWindow: null
@@ -884,51 +994,7 @@ ApplicationWindow {
                         }
                         Repeater {
                             model: win.inputRows
-                            delegate: RowLayout {
-                                id: chooser
-                                required property var modelData
-                                objectName: "photoCraftInputRow-" + modelData.name
-                                Layout.fillWidth: true
-                                spacing: 0
-                                readonly property string current: {
-                                    const rows = win.panel ? win.panel.inputs : []
-                                    const row = rows.find(r => r.name === chooser.modelData.name)
-                                    return row ? row.current : ""
-                                }
-                                PhotoCraftLabel { craft: win.craft; text: chooser.modelData.label; column: win.labelWidth }
-                                // More choices than fit side by side (Expand's seven shapes), or words too wide for the segments (Create's
-                                // Square, Landscape, Portrait), are a list: the segments would be too narrow and cut the words.
-                                readonly property bool listed: chooser.modelData.options.length > 4
-                                                               || segments.implicitWidth > column.width - win.labelWidth
-                                readonly property var picked: chooser.modelData.options.find(o => o.value === chooser.current)
-                                PhotoCraftSelect {
-                                    id: listButton
-                                    objectName: "photoCraftInputMenuButton-" + chooser.modelData.name
-                                    craft: win.craft
-                                    visible: chooser.listed
-                                    Layout.fillWidth: true
-                                    text: chooser.picked ? chooser.picked.text : ""
-                                    tip: chooser.modelData.label
-                                    enabled: !win.busy
-                                    onTapped: win.openList(listButton, "photoCraftInputMenu-" + chooser.modelData.name,
-                                                           chooser.modelData.options.map(o => ({text: o.text, value: o.value, checked: o.value === chooser.current})),
-                                                           value => win.panel.setInput(chooser.modelData.name, value))
-                                }
-                                PhotoCraftSegmented {
-                                    id: segments
-                                    objectName: "photoCraftInput-" + chooser.modelData.name
-                                    craft: win.craft
-                                    visible: !chooser.listed
-                                    Layout.fillWidth: true
-                                    options: chooser.modelData.options.map(o => o.text)
-                                    glyphs: chooser.modelData.options.map(o => (win.choiceGlyphs[chooser.modelData.name] ?? {})[o.value] ?? "")
-                                    optionNames: chooser.modelData.options.map(o => "photoCraftInput-" + chooser.modelData.name + "-" + o.value)
-                                    currentIndex: Math.max(0, chooser.modelData.options.findIndex(o => o.value === chooser.current))
-                                    text: chooser.modelData.label
-                                    enabled: !win.busy
-                                    onMoved: index => win.panel.setInput(chooser.modelData.name, chooser.modelData.options[index].value)
-                                }
-                            }
+                            delegate: inputRow
                         }
                         // How many variations one Generate makes: only for an action whose row takes a count (Fill, Create).
                         RowLayout {
@@ -1040,36 +1106,7 @@ ApplicationWindow {
                         }
                         Repeater {
                             model: optionsHeader.open ? win.advancedRows : []
-                            delegate: RowLayout {
-                                id: advanced
-                                required property var modelData
-                                objectName: "photoCraftInputRow-" + modelData.name
-                                Layout.fillWidth: true
-                                spacing: 0
-                                readonly property string current: {
-                                    const rows = win.panel ? win.panel.inputs : []
-                                    const row = rows.find(r => r.name === advanced.modelData.name)
-                                    return row ? row.current : ""
-                                }
-                                PhotoCraftLabel { craft: win.craft; text: advanced.modelData.label; column: win.labelWidth }
-                                KitSlider {
-                                    objectName: "photoCraftInput-" + advanced.modelData.name
-                                    look: win.look
-                                    // The kit slider is as wide as its rail says: the rail takes what the label column and the value leave of
-                                    // the body's width. Not the form's: the slider sets the form's least width, so a form once wider (a
-                                    // compositor that sized the window wider for a moment) would hold itself open past the window's edge.
-                                    railWidth: Math.max(10 * win.look.unit, column.width - win.labelWidth - endWidth - win.look.unit)
-                                    from: advanced.modelData.low
-                                    to: advanced.modelData.high
-                                    stepSize: 1
-                                    showValue: true
-                                    suffix: "%"
-                                    value: Number(advanced.current)
-                                    text: advanced.modelData.label
-                                    enabled: !win.busy
-                                    onMoved: v => win.panel.setInput(advanced.modelData.name, String(Math.round(v)))
-                                }
-                            }
+                            delegate: inputRow
                         }
                         PhotoCraftSeed {
                             objectName: "photoCraftSeedRow"

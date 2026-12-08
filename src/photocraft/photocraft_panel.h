@@ -203,7 +203,11 @@ public:
     void setModelChoices(std::function<QVariantList(const QString &)> list) { m_listModels = std::move(list); }
     // Fugue's actions (CanvasActions::entries): the person's own become rows of their own (photocraft::ownActions) when the companion lists the
     // `workflow` route, read with the companion's actions and again with the models (a template saved meanwhile). Without it none show.
-    void setOwnWorkflows(std::function<QList<canvas::ActionEntry>()> list) { m_listOwn = std::move(list); }
+    // `registry` reads what each of their inputs is (a choice, a toggle, a range, a picture file: photocraft::ownActions); without it they run at their defaults.
+    void setOwnWorkflows(std::function<QList<canvas::ActionEntry>()> list, const Registry *registry = nullptr) {
+        m_listOwn = std::move(list);
+        m_registry = registry;
+    }
     // The prompt history is the Canvas task bar's own (CanvasActions::history and remember: per Fugue action, newest first, 200 of them, in canvas-prompts.json), so
     // what is typed here is there too and the other way round. Without it Up and Down do nothing.
     void setHistory(std::function<QStringList(const QString &)> read, std::function<void(const QString &, const QString &)> remember);
@@ -295,7 +299,8 @@ public:
     // Another action, by the companion's name (not while a run goes, and only one the list shows); kept for the next time the panel opens.
     Q_INVOKABLE void selectAction(const QString &name);
     // A choice of one input of the chosen action (a value it lists, a whole number in range for a numeric input, or for the Model a file's name from
-    // `modelChoices()`, "" the action's own); kept while the panel is open.
+    // `modelChoices()`, "" the action's own); kept while the panel is open. A picture file's input takes an absolute path or a file URL, "" for none,
+    // and is kept in the choice file.
     Q_INVOKABLE void setInput(const QString &name, const QString &value);
     // How many variations the next Generate makes (kept while the panel is open; clamped to the chosen row's most).
     Q_INVOKABLE void setVariationCount(int count);
@@ -396,6 +401,7 @@ private:
     std::function<void(const QString &, const QString &)> m_fetchModels;
     std::function<QVariantList(const QString &)> m_listModels;
     std::function<QList<canvas::ActionEntry>()> m_listOwn;
+    const Registry *m_registry = nullptr;
     std::function<QStringList(const QString &)> m_readHistory;
     std::function<void(const QString &, const QString &)> m_remember;
     int m_historyStep = -1; // the earlier prompt the field shows (0: the newest); -1: none
@@ -417,6 +423,8 @@ private:
     QString m_wanted;
     QString m_choicePath;
     QMap<QString, QString> m_choices;
+    // An own workflow's picture files, by `<action>/<input>` as m_choices: kept in the choice file, so a reference stays chosen across opens (D8).
+    QMap<QString, QString> m_files;
     int m_variationCount = 1;
     bool m_optionsOpen = false;
 

@@ -1,0 +1,523 @@
+{
+  "fugue": 1,
+  "action": {
+    "name": "Fill with a reference",
+    "description": "Redraws the selection from the prompt, with a reference picture from disk as Picture 2.",
+    "glyph": "sparkles",
+    "selection": "required",
+    "format": 3,
+    "region": "region",
+    "inputs": [
+      {
+        "role": "prompt",
+        "targets": [
+          "wrap.a"
+        ],
+        "label": "Prompt",
+        "optional": false,
+        "fallback_text": "Remove the object and fill in what is behind it, matching the surroundings.",
+        "fallback_targets": [
+          "wrap.template"
+        ]
+      },
+      {
+        "role": "seed",
+        "targets": [
+          "sample.seed"
+        ]
+      },
+      {
+        "role": "strength",
+        "targets": [
+          "sample.denoise"
+        ],
+        "default": 1.0,
+        "min": 0.05,
+        "max": 1,
+        "section": "Advanced"
+      },
+      {
+        "role": "model",
+        "targets": [
+          "models.diffusion_model"
+        ],
+        "section": "Advanced"
+      },
+      {
+        "name": "repaint_margin",
+        "targets": [
+          "region.grow"
+        ],
+        "label": "Repaint margin",
+        "default": 0,
+        "min": 0,
+        "max": 50,
+        "section": "Advanced"
+      },
+      {
+        "name": "use_reference",
+        "label": "Reference",
+        "bypass": [
+          "ref"
+        ],
+        "default": false
+      },
+      {
+        "name": "reference",
+        "targets": [
+          "ref.file"
+        ],
+        "label": "Picture"
+      },
+      {
+        "name": "steps",
+        "targets": [
+          "sample.steps"
+        ],
+        "label": "Steps",
+        "section": "Advanced"
+      }
+    ]
+  },
+  "graph": {
+    "nodes": {
+      "models": {
+        "type": "fugue/load-models",
+        "version": "1.0.0",
+        "inputs": {
+          "diffusion_model": {
+            "resource": "fugue/diffusion-model",
+            "name": "flux-2-klein-4b-fp8.safetensors",
+            "hash": "sha256:97ed34fe0567e436200f2faee3939b88f2b5d99f8af2a4dc16532c4245c0ccb6"
+          },
+          "text_encoder": {
+            "resource": "fugue/text-encoder",
+            "name": "qwen3/Qwen3-4B-Q8_0.gguf",
+            "hash": "sha256:8c2f07f26af9747e41988551106f149b03eb9b5cb6df636027b6bf6278473300"
+          },
+          "vae": {
+            "resource": "fugue/vae",
+            "name": "flux2-vae.safetensors",
+            "hash": "sha256:d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5"
+          }
+        }
+      },
+      "region": {
+        "type": "fugue/canvas-region",
+        "version": "1.5.0",
+        "inputs": {
+          "canvas": "",
+          "revision": "head",
+          "x": 256,
+          "y": 256,
+          "width": 512,
+          "height": 512,
+          "padding": 64,
+          "scale": 1,
+          "max_megapixels": 1,
+          "feather": 0,
+          "grow": 0,
+          "multiple": 16
+        }
+      },
+      "encode": {
+        "type": "fugue/text-encode",
+        "version": "1.0.0",
+        "inputs": {
+          "model": {
+            "from": "models.model"
+          },
+          "prompt": {
+            "from": "wrap.text"
+          },
+          "references": [
+            {
+              "from": "prefill.image"
+            },
+            {
+              "from": "ref.image"
+            }
+          ]
+        }
+      },
+      "vae_encode": {
+        "type": "fugue/vae-encode",
+        "version": "1.1.0",
+        "inputs": {
+          "model": {
+            "from": "models.model"
+          },
+          "image": {
+            "from": "region.image"
+          },
+          "mask": {
+            "from": "region.mask"
+          }
+        }
+      },
+      "sample": {
+        "type": "fugue/sampler",
+        "version": "1.2.0",
+        "inputs": {
+          "model": {
+            "from": "models.model"
+          },
+          "conditioning": {
+            "from": "encode.conditioning"
+          },
+          "latent": {
+            "from": "vae_encode.latent"
+          },
+          "seed": {
+            "auto": "random"
+          },
+          "steps": 4,
+          "guidance": 1,
+          "denoise": 1.0
+        }
+      },
+      "decode": {
+        "type": "fugue/vae-decode",
+        "version": "1.0.0",
+        "inputs": {
+          "latent": {
+            "from": "sample.latent"
+          }
+        }
+      },
+      "write": {
+        "type": "fugue/canvas-write",
+        "version": "1.3.0",
+        "inputs": {
+          "canvas": {
+            "from": "region.canvas"
+          },
+          "image": {
+            "from": "decode.image"
+          },
+          "stitch": {
+            "from": "region.stitch"
+          },
+          "blend": 16,
+          "name": "Fill"
+        }
+      },
+      "preview": {
+        "type": "fugue/preview",
+        "version": "1.0.0",
+        "inputs": {
+          "value": {
+            "from": "decode.image"
+          }
+        }
+      },
+      "wrap": {
+        "type": "fugue/text-template",
+        "version": "1.0.0",
+        "inputs": {
+          "template": "Add {a} in the middle of the area to be filled, smaller than that area and with space left around it, so that it fits entirely inside and is not cut off.",
+          "a": "A potted fern on the floor, in the same light."
+        }
+      },
+      "prefill": {
+        "type": "fugue/fill-masked",
+        "version": "1.0.0",
+        "inputs": {
+          "image": {
+            "from": "region.image"
+          },
+          "mask": {
+            "from": "region.mask"
+          },
+          "mode": "blur"
+        }
+      },
+      "ref": {
+        "type": "fugue/load-image",
+        "version": "1.3.0",
+        "inputs": {
+          "file": "",
+          "resize": true,
+          "megapixels": 1
+        }
+      }
+    }
+  },
+  "layout": {
+    "nodes": {
+      "models": {
+        "pos": [
+          456,
+          304
+        ]
+      },
+      "region": {
+        "pos": [
+          32,
+          304
+        ]
+      },
+      "encode": {
+        "pos": [
+          1304,
+          304
+        ]
+      },
+      "vae_encode": {
+        "pos": [
+          1304,
+          608
+        ]
+      },
+      "sample": {
+        "pos": [
+          1584,
+          304
+        ]
+      },
+      "decode": {
+        "pos": [
+          1864,
+          304
+        ]
+      },
+      "write": {
+        "pos": [
+          2256,
+          304
+        ]
+      },
+      "preview": {
+        "pos": [
+          2256,
+          892
+        ]
+      },
+      "wrap": {
+        "pos": [
+          880,
+          304
+        ]
+      },
+      "prefill": {
+        "pos": [
+          880,
+          840
+        ]
+      }
+    },
+    "frames": [
+      {
+        "id": "inputs",
+        "title": "Inputs",
+        "rect": [
+          0,
+          240,
+          336,
+          824
+        ],
+        "color": "blue",
+        "nodes": [
+          "region"
+        ]
+      },
+      {
+        "id": "models",
+        "title": "Models",
+        "rect": [
+          424,
+          240,
+          336,
+          378
+        ],
+        "color": "muted",
+        "nodes": [
+          "models"
+        ]
+      },
+      {
+        "id": "prepare",
+        "title": "Prepare",
+        "rect": [
+          848,
+          240,
+          336,
+          1024
+        ],
+        "color": "muted",
+        "nodes": [
+          "wrap",
+          "prefill"
+        ]
+      },
+      {
+        "id": "generate",
+        "title": "Generate",
+        "rect": [
+          1272,
+          240,
+          864,
+          620
+        ],
+        "color": "green",
+        "nodes": [
+          "encode",
+          "sample",
+          "decode",
+          "vae_encode"
+        ]
+      },
+      {
+        "id": "output",
+        "title": "Output",
+        "rect": [
+          2224,
+          240,
+          336,
+          992
+        ],
+        "color": "blue",
+        "nodes": [
+          "write",
+          "preview"
+        ]
+      }
+    ],
+    "comments": [
+      {
+        "id": "how-to-use",
+        "text": "## Generative fill\n\nRedraws the selection from the prompt, in the light of what is around it. With no prompt it fills the selection from its surroundings.\n\n1. Set **Prompt** and **Seed** in the action's panel, or on the nodes in [Inputs](frame:inputs) and the stages after it.\n2. Run. [Generate](frame:generate) does the work and [Output](frame:output) shows the result.\n3. Fine settings sit under Advanced.",
+        "pos": [
+          0,
+          0
+        ],
+        "size": [
+          900,
+          0
+        ]
+      },
+      {
+        "id": "note-inputs",
+        "text": "Your selection",
+        "pos": [
+          32,
+          276
+        ],
+        "size": [
+          272,
+          0
+        ]
+      },
+      {
+        "id": "note-models",
+        "text": "The model it loads",
+        "pos": [
+          456,
+          276
+        ],
+        "size": [
+          272,
+          0
+        ]
+      },
+      {
+        "id": "note-prepare",
+        "text": "Write the prompt",
+        "pos": [
+          880,
+          276
+        ],
+        "size": [
+          272,
+          0
+        ]
+      },
+      {
+        "id": "note-generate",
+        "text": "Encode the prompt, draw, decode",
+        "pos": [
+          1304,
+          276
+        ],
+        "size": [
+          800,
+          0
+        ]
+      },
+      {
+        "id": "note-output",
+        "text": "Preview and write to the canvas",
+        "pos": [
+          2256,
+          276
+        ],
+        "size": [
+          272,
+          0
+        ]
+      }
+    ],
+    "gap": 40,
+    "links": {
+      "encode.model": {
+        "tag": true
+      },
+      "vae_encode.model": {
+        "tag": true
+      },
+      "vae_encode.image": {
+        "tag": true
+      },
+      "vae_encode.mask": {
+        "tag": true
+      },
+      "sample.model": {
+        "tag": true
+      },
+      "write.canvas": {
+        "tag": true
+      },
+      "write.image": {
+        "tag": true
+      },
+      "write.stitch": {
+        "tag": true
+      },
+      "preview.value": {
+        "tag": true
+      },
+      "prefill.image": {
+        "tag": true
+      },
+      "prefill.mask": {
+        "tag": true
+      }
+    }
+  },
+  "requires": {
+    "fugue": "0.1.0",
+    "models": [
+      {
+        "resource": "fugue/diffusion-model",
+        "hash": "sha256:97ed34fe0567e436200f2faee3939b88f2b5d99f8af2a4dc16532c4245c0ccb6",
+        "name": "flux-2-klein-4b-fp8.safetensors",
+        "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/resolve/5b4408e59397a4a37ccb46afe426d8ed86379441/flux-2-klein-4b-fp8.safetensors",
+        "size": 4070624520
+      },
+      {
+        "resource": "fugue/text-encoder",
+        "hash": "sha256:8c2f07f26af9747e41988551106f149b03eb9b5cb6df636027b6bf6278473300",
+        "name": "qwen3/Qwen3-4B-Q8_0.gguf",
+        "source": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q8_0.gguf",
+        "size": 4280404704
+      },
+      {
+        "resource": "fugue/vae",
+        "hash": "sha256:d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5",
+        "name": "flux2-vae.safetensors",
+        "source": "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+        "size": 336213556
+      }
+    ]
+  }
+}

@@ -212,6 +212,10 @@ void PhotoCraftPanel::setChoicePath(const QString &path) {
         m_wanted = read->value(QStringLiteral("action")).toString();
         m_variationCount = qMax(1, read->value(QStringLiteral("variations")).toInt(1));
         m_optionsOpen = read->value(QStringLiteral("options")).toBool(false);
+        const QJsonObject files = read->value(QStringLiteral("files")).toObject();
+        for (auto it = files.begin(); it != files.end(); ++it)
+            if (QDir::isAbsolutePath(it.value().toString()))
+                m_files.insert(it.key(), it.value().toString());
     }
 }
 
@@ -221,6 +225,12 @@ void PhotoCraftPanel::saveChoice() const {
     QJsonObject kept{{"variations", m_variationCount}, {"options", m_optionsOpen}};
     if (!m_wanted.isEmpty())
         kept.insert(QStringLiteral("action"), m_wanted);
+    if (!m_files.isEmpty()) {
+        QJsonObject files;
+        for (auto it = m_files.cbegin(); it != m_files.cend(); ++it)
+            files.insert(it.key(), it.value());
+        kept.insert(QStringLiteral("files"), files);
+    }
     writeJsonFile(m_choicePath, kept);
 }
 
@@ -1032,9 +1042,11 @@ bool PhotoCraftPanel::generate(const QString &document) {
     for (const ShownInput &input : action.inputs) {
         if (!appliesNow(action, input))
             continue; // the companion sends nothing for it either
-        const QString value = choiceOf(action, input);
-        if ((input.numeric && value == input.def) || (input.model && value.isEmpty()))
+        QString value = choiceOf(action, input);
+        if ((input.numeric && value == input.def) || ((input.model || input.file) && value.isEmpty()))
             continue; // the companion's own default: nothing is said, as when the row has no such input
+        if (own && input.percent)
+            value = QString::number(value.toInt() / 100.0); // Fugue's strength is 0 to 1
         arguments << (own ? QStringLiteral("--set") : QStringLiteral("--input")) << input.name + QLatin1Char('=') + value; // an own one's: Fugue's key
         request.inputs.append({input.name, value});
     }
@@ -1360,6 +1372,8 @@ QString PhotoCraftPanel::generateTip() const {
 }
 
 QString PhotoCraftPanel::choiceOf(const ShownAction &action, const ShownInput &input) const {
+    if (input.file)
+        return m_files.value(action.row.name + QLatin1Char('/') + input.name); // a path, "" for none
     const QString chosen = m_choices.value(action.row.name + QLatin1Char('/') + input.name);
     if (input.model)
         return chosen; // a file's name, or "": the action's own
@@ -1424,8 +1438,10 @@ QVariantList PhotoCraftPanel::inputs() const {
         QVariantList options;
         for (const ShownChoice &choice : choicesOf(*action, input))
             options.append(QVariantMap{{"value", choice.value}, {"text", choice.text}});
-        out.append(QVariantMap{{"name", input.name}, {"label", input.label}, {"options", options}, {"current", choiceOf(*action, input)},
-                               {"numeric", input.numeric}, {"low", input.low}, {"high", input.high}, {"advanced", input.advanced}});
+        const QString current = choiceOf(*action, input);
+        out.append(QVariantMap{{"name", input.name}, {"label", input.label}, {"options", options}, {"current", current},
+                               {"numeric", input.numeric}, {"percent", input.percent}, {"low", input.low}, {"high", input.high},
+                               {"advanced", input.advanced}, {"file", input.file}, {"fileName", input.file ? QFileInfo(current).fileName() : QString()}});
     }
     return out;
 }
@@ -1518,9 +1534,21 @@ QString PhotoCraftPanel::optionsSummary() const {
     if (!action)
         return {};
     QStringList parts;
-    for (const ShownInput &input : action->inputs)
-        if (input.advanced && input.numeric && appliesNow(*action, input) && choiceOf(*action, input) != input.def)
-            parts << tr("%1 %2%").arg(input.label, choiceOf(*action, input));
+    for (const ShownInput &input : action->inputs) {
+        if (!input.advanced || input.model || !appliesNow(*action, input))
+            continue;
+        const QString value = choiceOf(*action, input);
+        if (input.file) {
+            if (!value.isEmpty())
+                parts << QFileInfo(value).fileName();
+        } else if (value != input.def) {
+            QString shown = value;
+            for (const ShownChoice &choice : choicesOf(*action, input))
+                if (choice.value == value)
+                    shown = choice.text;
+            parts << (input.percent ? tr("%1 %2%").arg(input.label, shown) : tr("%1 %2", "an option and its value: Steps 8").arg(input.label, shown));
+        }
+    }
     if (action->row.seed && m_seedFixed)
         parts << tr("Seed %1").arg(m_seed);
     if (const QVariantMap model = modelInput(); !model.isEmpty() && !model.value(QStringLiteral("own")).toBool())
@@ -1611,6 +1639,20 @@ void PhotoCraftPanel::setInput(const QString &name, const QString &value) {
             emit changed();
             return;
         }
+        if (input.file) {
+            // A picture's file: an absolute path or a file URL (the file dialog's answer), "" to take it away. Kept across opens.
+            const QString path = value.startsWith(QLatin1String("file:")) ? QUrl(value).toLocalFile() : value;
+            if (!path.isEmpty() && !QDir::isAbsolutePath(path))
+                return;
+            const QString key = action->row.name + QLatin1Char('/') + name;
+            if (path.isEmpty())
+                m_files.remove(key);
+            else
+                m_files.insert(key, QDir::cleanPath(path));
+            saveChoice();
+            emit changed();
+            return;
+        }
         if (input.numeric) {
             bool ok = false;
             const int number = value.trimmed().toInt(&ok);
@@ -1698,7 +1740,7 @@ void PhotoCraftPanel::buildActions() {
     m_actions = shownActions(m_rows);
     const bool route = std::any_of(m_rows.cbegin(), m_rows.cend(), [](const ActionRow &row) { return row.name == QLatin1String(kWorkflowRoute); });
     if (route && m_listOwn)
-        m_actions += ownActions(m_listOwn(), m_rows);
+        m_actions += ownActions(m_listOwn(), m_rows, m_registry);
 }
 
 void PhotoCraftPanel::actionsFailed(const QString &why) {

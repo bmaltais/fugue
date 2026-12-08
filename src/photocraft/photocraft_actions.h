@@ -21,6 +21,9 @@
 
 #include "photocraft/photocraft_state.h"
 
+namespace fugue {
+class Registry;
+}
 namespace fugue::canvas {
 struct ActionEntry;
 }
@@ -88,6 +91,8 @@ struct ShownInput {
     QList<ShownChoice> choices; // only the choices Fugue has words for; never empty, except for a numeric input, which has none
     QString def;                // one of `choices`' values: the companion's default, else the first; for a numeric input a number in its range
     bool numeric = false;       // a whole number from `low` to `high`, not a choice
+    bool percent = false;       // a numeric input in percent (shown "80%"): the companion's are; an own workflow's strength is sent as the number over 100
+    bool file = false;          // an own workflow's picture file (a target whose widget is `file`): a path, "" for none, chosen in a file dialog
     int low = 0;
     int high = 0;
     bool advanced = false;      // shown under the Advanced fold
@@ -133,9 +138,13 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows);
 //    primary waits (the panel's readiness, as for a missing pack or missing models).
 //  - Words: the block's name, its description when it takes no prompt (Remove's line), its prompt input's label, the verb Run, the block's glyph
 //    when Fugue's icon font has it, else `workflow`. Its `model` role is the Model chooser (sent as `--set <key>=<file>`).
+//  - Under Options (slice C, D6 and D8), each sent as `--set <key>=<value>`, read with `registry` from the input's target (app::describeInput, the
+//    App form's reading): a choice (the block's words), a toggle or switch (On and Off, sent as true or false), a whole number with a range, the
+//    `strength` role as a percent (sent as the number over 100), and a plain input whose target's widget is `file` (a picture's path). A number
+//    that is not whole keeps its default, as does every input without a registry.
 inline constexpr char kWorkflowRoute[] = "workflow";
 inline constexpr char kWorkflowPrefix[] = "workflow:";
-QList<ShownAction> ownActions(const QList<canvas::ActionEntry> &entries, const QList<ActionRow> &companionRows);
+QList<ShownAction> ownActions(const QList<canvas::ActionEntry> &entries, const QList<ActionRow> &companionRows, const Registry *registry = nullptr);
 
 // The words, by the companion's names; empty when Fugue has none. `inSentence` is the choice as it reads inside a sentence (“right”).
 bool hasWordsForAction(const QString &name);

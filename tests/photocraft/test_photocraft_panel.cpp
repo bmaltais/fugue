@@ -15,6 +15,7 @@
 #include <tuple>
 
 #include "../test_paths.h"
+#include "own_knobs.h"
 #include "engine/json.h"
 #include "photocraft/photocraft_actions.h"
 #include "photocraft/photocraft_companion.h"
@@ -2524,6 +2525,107 @@ wait
         QCOMPARE(panel.prompt(), QStringLiteral("a brass lamp")); // the draft is the row's own
         panel.selectAction(QStringLiteral("fill"));
         QVERIFY(panel.prompt().isEmpty());
+    }
+
+    // An own workflow's inputs under Options (slice 5 C, D6 and D8), each read from its target as the App form reads it.
+    void anOwnWorkflowsInputsAreRowsOfTheirKind() {
+        Registry registry;
+        const QList<canvas::ActionEntry> entries{test_support::knobs(registry)};
+        QVERIFY(ownActions(entries, {}).at(0).inputs.isEmpty()); // without a registry: every input at its default
+        const QList<ShownInput> inputs = ownActions(entries, {}, &registry).at(0).inputs;
+        QStringList names;
+        for (const ShownInput &input : inputs) {
+            names << input.name;
+            QVERIFY(input.advanced); // all under Options
+        }
+        QCOMPARE(names, (QStringList{"look", "sharpen", "extra", "steps", "strength", "reference"})); // cfg is not whole: not asked
+        const auto words = [](const ShownInput &input) {
+            QStringList out;
+            for (const ShownChoice &choice : input.choices)
+                out << choice.value + "=" + choice.text;
+            return out;
+        };
+        // A choice: the block's words, the target's default in force.
+        QCOMPARE(inputs.at(0).label, QStringLiteral("Look"));
+        QCOMPARE(words(inputs.at(0)), (QStringList{"soft=soft", "hard=hard", "flat=flat"}));
+        QCOMPARE(inputs.at(0).def, QStringLiteral("hard"));
+        // A boolean and a switch: On and Off, sent as true and false; a label left out is the key.
+        QCOMPARE(inputs.at(1).label, QStringLiteral("sharpen"));
+        QCOMPARE(words(inputs.at(1)), (QStringList{"true=On", "false=Off"}));
+        QCOMPARE(inputs.at(1).def, QStringLiteral("true"));
+        QCOMPARE(words(inputs.at(2)), (QStringList{"true=On", "false=Off"}));
+        QCOMPARE(inputs.at(2).def, QStringLiteral("true")); // a stage the file has runs
+        // A whole number: its range, the workflow's value as the default.
+        QVERIFY(inputs.at(3).numeric && !inputs.at(3).percent);
+        QCOMPARE(inputs.at(3).low, 1);
+        QCOMPARE(inputs.at(3).high, 50);
+        QCOMPARE(inputs.at(3).def, QStringLiteral("12"));
+        // Strength: Fugue's word, in percent from the block's least.
+        QCOMPARE(inputs.at(4).label, QStringLiteral("Strength"));
+        QVERIFY(inputs.at(4).numeric && inputs.at(4).percent);
+        QCOMPARE(inputs.at(4).low, 5);
+        QCOMPARE(inputs.at(4).high, 100);
+        QCOMPARE(inputs.at(4).def, QStringLiteral("100"));
+        // A picture file: none at first.
+        QVERIFY(inputs.at(5).file && inputs.at(5).choices.isEmpty() && !inputs.at(5).numeric);
+        QCOMPARE(inputs.at(5).label, QStringLiteral("Reference"));
+    }
+
+    // The panel sends an own workflow's inputs as `--set key=value` (strength over 100, the file's absolute path), says the changed ones in the
+    // Options summary, and keeps the file across opens (D8).
+    void anOwnWorkflowsInputsAreSentAndTheFileIsKept() {
+        m_scene->write("actions.json", R"([{"name": "workflow", "fugue_action": "workflow", "selection": "optional", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"}])");
+        m_scene->write("workflow.script", R"({"event": "done", "layer": "x", "seconds": {"out": 1, "fugue": 1, "back": 1}}
+)");
+        Registry registry;
+        const QList<canvas::ActionEntry> entries{test_support::knobs(registry)};
+        QTemporaryDir dir;
+        const QString kept = dir.filePath(QStringLiteral("photocraft.json"));
+        const QString picture = dir.filePath(QStringLiteral("my ref.png"));
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            panel.setChoicePath(kept);
+            panel.setOwnWorkflows([&] { return entries; }, &registry);
+            panel.refresh();
+            SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            panel.selectAction(QStringLiteral("workflow:knobs"));
+            QVERIFY(panel.optionsSummary().isEmpty());
+            panel.setInput(QStringLiteral("look"), QStringLiteral("flat"));
+            panel.setInput(QStringLiteral("sharpen"), QStringLiteral("false"));
+            panel.setInput(QStringLiteral("steps"), QStringLiteral("20"));
+            panel.setInput(QStringLiteral("strength"), QStringLiteral("80"));
+            panel.setInput(QStringLiteral("reference"), QStringLiteral("relative.png")); // not a path Fugue can find: refused
+            QVERIFY(panel.optionsSummary().indexOf(QStringLiteral(".png")) < 0);
+            panel.setInput(QStringLiteral("reference"), QUrl::fromLocalFile(picture).toString()); // the file dialog's answer
+            QCOMPARE(panel.optionsSummary(), QStringLiteral("Look flat · sharpen Off · Steps 20 · Strength 80% · my ref.png"));
+            QVariantMap row;
+            for (const QVariant &each : panel.inputs())
+                if (each.toMap().value("name") == QLatin1String("reference"))
+                    row = each.toMap();
+            QVERIFY(row.value("file").toBool());
+            QCOMPARE(row.value("current").toString(), picture);
+            QCOMPARE(row.value("fileName").toString(), QStringLiteral("my ref.png"));
+            QVERIFY(panel.generate());
+            SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            const QString line = m_scene->started("run").last();
+            QVERIFY2(line.contains(QStringLiteral(" --set look=flat --set sharpen=false --set extra=true --set steps=20 --set strength=0.8 --set reference=%1 --json").arg(picture)),
+                     qPrintable(line));
+        }
+        // Opened again: the file is still chosen; × takes it away, and nothing is sent for it.
+        PhotoCraftPanel again;
+        tune(again);
+        again.setChoicePath(kept);
+        again.setOwnWorkflows([&] { return entries; }, &registry);
+        again.refresh();
+        SOON_COMPARE(again.phaseName(), QStringLiteral("ready"));
+        again.selectAction(QStringLiteral("workflow:knobs"));
+        QCOMPARE(again.optionsSummary(), QStringLiteral("my ref.png"));
+        again.setInput(QStringLiteral("reference"), QString());
+        QVERIFY(again.optionsSummary().isEmpty());
+        QVERIFY(again.generate());
+        SOON_COMPARE(again.phaseName(), QStringLiteral("ready"));
+        QVERIFY2(!m_scene->started("run").last().contains(QStringLiteral("reference=")), qPrintable(m_scene->started("run").last()));
     }
 
     // The own rows follow Fugue's actions when the panel is idle, hold still while a run goes, and follow again when it ends.
