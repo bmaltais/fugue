@@ -188,8 +188,10 @@ constexpr qint64 kFreeSpaceMarginBytes = 256LL * 1024 * 1024;
 // two change together); a full disk's 0 is refused too, and only a df that prints no number skips the check. A failing
 // part stops the others and fails the step with curl's status (curl's message is on stderr). `maxSeconds` caps the whole download, retries
 // included (curl's --max-time bounds one attempt, and --retry retries a timeout): past it every curl is stopped and the step fails (exit 28),
-// so an install never outlives the age its lock is trusted for (#1029). The script's traps (progressTraps) kill every
-// background curl when the connection or the script ends, so a cancel leaves no curl behind.
+// so an install never outlives the age its lock is trusted for (#1029). A broken connection (curl 16, 18, 35, 52, 55, 56 or 92: an HTTP/2
+// stream or TLS reset, a short read, as a CDN does now and then) is tried again from the start, three tries in all, inside that cap; any
+// other failure is final. The script's traps (progressTraps) kill every background curl when the connection or the script ends, so a
+// cancel leaves no curl behind. Every variable of these functions is `local` (dash, bash and busybox sh have it) but `c`, which the traps read.
 // $FUGUE_DL_MIN_PARALLEL overrides the size threshold and $FUGUE_DL_POLL the seconds between progress lines (tests). Plain POSIX sh. Usage: fugue_dl <label> <file> <url>
 QString downloadFunction(const QString &base, int maxSeconds) {
     const QString get = curlCommand(base, maxSeconds);
@@ -199,7 +201,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
     // whole body, which --max-filesize 1 refuses at once (curl exit 63, not retried).
     const QString probe = shortCurl + QStringLiteral(" -r 0-0 --max-filesize 1 -D - -o /dev/null -w '\\nfugue-code=%{http_code}\\n'");
     return QStringLiteral("fugue_dl_done() {\n"
-                          "  fd=0; fk=0\n"
+                          "  local fd=0 fk=0 fs\n"
                           "  while [ \"$fk\" -lt \"$2\" ]; do\n"
                           "    fs=$(stat -c %s \"$1.part$fk\" 2>/dev/null || { wc -c < \"$1.part$fk\"; } 2>/dev/null || echo 0)\n"
                           "    fd=$((fd + ${fs:-0})); fk=$((fk + 1))\n"
@@ -212,8 +214,8 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  c=\n"
                           "  rm -f \"$1\".part*\n"
                           "}\n"
-                          "fugue_dl() {\n"
-                          "  dl_end=$(($(date +%s) + %6)) # the cap counts from here: the probe and the HEAD are inside it\n"
+                          "fugue_dl_try() {\n"
+                          "  local pr code total dir free need np run i size a b got left p fst\n"
                           "  pr=$(%3 \"$3\" 2>/dev/null | tr -d '\\r') || pr=\n"
                           "  code=$(echo \"$pr\" | sed -n 's/^fugue-code=//p' | tail -n 1)\n"
                           "  total=$(echo \"$pr\" | awk 'tolower($1)==\"content-range:\" {v=$3} END {sub(/.*\\//, \"\", v); if (v ~ /^[0-9]+$/) printf \"%.0f\", v}')\n"
@@ -245,12 +247,12 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"$1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
                           "    done\n"
                           "    run=$left; c=$run\n"
-                          "    if [ -n \"$run\" ] && [ \"$(date +%s)\" -ge \"$dl_end\" ]; then fugue_dl_abort \"$2\"; echo \"$1 took longer than %6 s\" >&2; return 28; fi\n"
+                          "    if [ -n \"$run\" ] && [ \"$(date +%s)\" -ge \"$4\" ]; then fugue_dl_abort \"$2\"; echo \"$1 took longer than %6 s\" >&2; return 28; fi\n"
                           "    echo \"fugue-progress: ${total:-0} $(fugue_dl_done \"$2\" \"$np\") $1\"\n"
                           "    [ -z \"$run\" ] || sleep \"${FUGUE_DL_POLL:-1}\"\n"
                           "  done\n"
                           "  if [ \"$np\" -le 1 ]; then\n"
-                          "    mv \"$2.part0\" \"$2\"\n"
+                          "    mv \"$2.part0\" \"$2\" || return 23\n"
                           "  else\n"
                           "    i=0; a=0\n"
                           "    : > \"$2\"\n"
@@ -264,6 +266,17 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "    done\n"
                           "  fi\n"
                           "  echo \"fugue-progress: ${total:-0} $(stat -c %s \"$2\" 2>/dev/null || echo 0) $1\"\n"
+                          "}\n"
+                          "fugue_dl() {\n"
+                          "  local end try=1 st\n"
+                          "  end=$(($(date +%s) + %6)) # the cap counts from here: the probe, the HEAD and every try are inside it\n"
+                          "  while :; do\n"
+                          "    st=0; fugue_dl_try \"$1\" \"$2\" \"$3\" \"$end\" || st=$?\n"
+                          "    case $st in 16|18|35|52|55|56|92) ;; *) return $st ;; esac\n"
+                          "    if [ \"$try\" -ge 3 ] || [ \"$(date +%s)\" -ge \"$end\" ]; then return $st; fi\n"
+                          "    echo \"$1: the connection broke (curl status $st), trying again\" >&2\n"
+                          "    sleep \"$try\"; try=$((try + 1))\n"
+                          "  done\n"
                           "}\n")
         .arg(head, get, probe, QString::number(kDownloadParts), QString::number(kDownloadMinParallelBytes), QString::number(maxSeconds),
              QString::number(1 + kUnpackedPerDownloaded), QString::number(kFreeSpaceMarginBytes));
@@ -308,7 +321,6 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
 // check. Unlike the tarball, nothing is patched (no patchelf on the host): the CUDA provider has no RUNPATH, and finds cuRAND because the
 // helper loads cuRAND, NVRTC and cuDNN from lib/ by full path before it (helper/src/ops/onnx_support.h cudaLibrariesWhy). The CUDA runtime
 // and cuBLAS are the host's CUDA 13, which the helper links, as on aarch64 packaging.
-// Its own variables have names fugue_dl does not use (that function sets a, b, got and more as globals).
 QString onnxRuntimeFetchScript(const PairOptions &options, const Paths &paths) {
     QString script = QStringLiteral("set -e\n"
                                     "ob=%1; o=\"$ob/onnxruntime\"; d=\"$ob/onnxruntime-downloads\"; oa=$(uname -m)\n"
