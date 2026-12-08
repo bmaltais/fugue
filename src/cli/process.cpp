@@ -89,8 +89,6 @@ Process::Process(const Context &context, const QString &cacheRoot, const QString
     environment.cache = &cache;
     environment.hashes = &hashes;
     environment.times = &times;
-    environment.addons = HostAddons::shared().get(); // ssh hosts and pods whose ONNX CUDA add-on installs in the background (#997)
-    noteRecordedPodAddons(*environment.addons);       // a pod's add-on as the process that put it there left it: a step that needs a missing one fails early
     // 8.10. Read only when a GPU node needs it, so a command that runs none sets up no Vulkan.
     environment.freeGpuMemoryMb = [this] {
         return gpu.freeMb().value_or(std::numeric_limits<qint64>::max()); // not measured: room enough

@@ -2771,7 +2771,7 @@ FocusScope {
         readonly property Item bar: canvas.floatingBar
         readonly property bool besideBar: bar !== null && bar.visible && bar.y < 11 * u && bar.y + bar.height > 4 * u
         readonly property real room: besideBar ? canvas.width - 4 * u - (bar.x + bar.width + 2 * u) : canvas.width - 8 * u
-        // Under the bar also when its whole line does not fit beside it (the add-on's download line at 1280 px): cut there, it could not be read.
+        // Under the bar also when its whole line does not fit beside it (a long download line at 1280 px): cut there, it could not be read.
         // Judged by the widest line of this run, so the pill does not jump between the two places as its line changes.
         readonly property bool underBar: besideBar && (room < 40 * u || widest > room)
         readonly property real lineWidth: item !== null ? item.naturalWidth : 0

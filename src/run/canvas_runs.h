@@ -108,8 +108,6 @@ class CanvasRuns : public QObject {
     // `downloading` is set once the person said yes: the fields after it say how far the fetches are. downloadable false: some model has no
     // source, and only Cancel is offered. The window shows it as a Question; answerDownload answers it.
     Q_PROPERTY(QVariantMap downloadQuestion READ downloadQuestion NOTIFY downloadQuestionChanged)
-    // A running run needs a host's ONNX CUDA add-on that did not install (#997): {run, text}, empty when none. answerAddon answers.
-    Q_PROPERTY(QVariantMap addonQuestion READ addonQuestion NOTIFY addonQuestionChanged)
     // How many runs one start makes, 1 to maxBatch (#60).
     Q_PROPERTY(int batch READ batch WRITE setBatch NOTIFY batchChanged)
     // How many nodes of the shown workflow the last run ended at (Pause, Choose Images: waiting for you, 9.10); the run pill says so.
@@ -183,7 +181,6 @@ public:
         std::optional<qint64> measuredMb; // what the last run of the same work held
         QString place;            // where that memory is: "This computer (NVIDIA GeForce RTX 3090)", a host's name
         QString saved;            // the file a Save node wrote, its whole path
-        bool addonWait = false;   // running, but waiting for its host's ONNX CUDA add-on (#997): no percent and no time left
     };
     // {"parts": [words], "tip": the same in sentences, one a line}; {} when there is nothing to say. Parts are joined by " · ".
     static QVariantMap footerView(const FooterFacts &facts);
@@ -207,7 +204,6 @@ public:
     QString lastStatus() const;
     QVariantMap remoteQuestion() const;
     QVariantMap budgetQuestion() const;
-    QVariantMap addonQuestion() const;
     QVariantMap downloadQuestion() const;
     // The services off this machine the shown workflow's nodes are routed to, "<service> (<host>)" each, joined by ", " (#404); empty for none.
     QString runsOn() const;
@@ -215,7 +211,6 @@ public:
     Q_INVOKABLE void answerRemote(bool allow);
     // Yes lets the run go past the budgets the question named, for that run alone; no cancels it. The next waiting question, if any, shows.
     Q_INVOKABLE void answerBudget(bool allow);
-    Q_INVOKABLE void answerAddon(bool allow);
     // Yes has the hosts fetch the models and then starts the run; no, or a cancel while they download, stops them and ends the run.
     // `remember` (with a yes only): the host's own files the question offered are always used from now on (#997).
     Q_INVOKABLE void answerDownload(bool allow, bool remember = false);
@@ -303,7 +298,6 @@ signals:
     void remoteQuestionChanged();
     void askingChanged();
     void budgetQuestionChanged();
-    void addonQuestionChanged();
     void downloadQuestionChanged();
     void runsOnChanged();
     void finished(const QString &run, const QString &status);
@@ -328,7 +322,6 @@ private:
     };
     struct NodeView {
         QString state;
-        bool addonWait = false; // running, but its job waits for the host's ONNX CUDA add-on (node.progress of stage "addon")
         QString key;      // the cache key of the result the node last ended with (node.done, node.cached): what Freeze keeps (10.4)
         qreal progress = -1;
         qreal seconds = -1;
@@ -536,7 +529,6 @@ private:
         int item = -1;
         int items = 0;
         QString message;
-        bool addonWait = false; // its node waits for the host's ONNX CUDA add-on: the toolbar says so instead of a time left
     };
     QList<Going> m_going; // in the order they started
     Going *goingOf(const QString &run);

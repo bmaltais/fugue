@@ -272,7 +272,6 @@ ApplicationWindow {
         ArrangeGapDialog {}
         RemoteConsentQuestion {}
         BudgetQuestion {}
-        AddonQuestion {}
         HostDownloadQuestion {}
         AppBuilderDialog { anchors.fill: parent }
         LayoutColorPicker {}

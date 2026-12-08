@@ -83,7 +83,7 @@ Item {
                 width: Math.min(implicitWidth, Math.max(10 * pill.u, pill.maxWidth - 6 * pill.u - pillMark.width - row.spacing
                                                         - (pillCount.visible ? pillCount.implicitWidth + row.spacing : 0)))
                 elide: Text.ElideRight
-                // A question the run waits on comes first (the add-on's opens while its node runs). Then the provider's own words while it says
+                // A question the run waits on comes first. Then the provider's own words while it says
                 // what it does (an upload: "Sending 245 MB to RunPod… 40%").
                 text: pill.runs.busy && pill.runs.asking ? qsTr("Waiting for your answer")
                       : pill.runs.running ? (pill.runs.activeMessage !== "" ? pill.runs.activeMessage + pill.percent(pill.runs.progress)

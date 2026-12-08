@@ -14,13 +14,13 @@
 
 namespace fugue {
 
-// The questions a run waits on, of every kind, oldest first per kind: the off-machine consent (#404), the budget (#403 part 4), the
-// host downloads and the install of a host's ONNX CUDA add-on (#997, a payload of {text}, asked while the run goes on). Pure: no run thread, no CanvasRuns. It knows when a question is the one shown (the first of its kind), when a late
+// The questions a run waits on, of every kind, oldest first per kind: the off-machine consent (#404), the budget (#403 part 4) and the
+// host downloads. Pure: no run thread, no CanvasRuns. It knows when a question is the one shown (the first of its kind), when a late
 // copy of an answered one must be dropped, and when a run's questions end; what a question says is the owner's (the payload).
 class QuestionLedger : public QObject {
     Q_OBJECT
 public:
-    enum class Kind { Remote, Budget, Download, Addon };
+    enum class Kind { Remote, Budget, Download };
     struct Entry {
         Kind kind = Kind::Remote;
         QString run;
