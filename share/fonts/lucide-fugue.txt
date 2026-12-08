@@ -86,3 +86,12 @@ hard-drive e0f0
 square-dashed-mouse-pointer e50e
 rocket e286
 square e16b
+arrow-left e04c
+scissors e152
+image-plus e1f7
+scan e257
+scaling e2ec
+text-cursor-input e265
+unplug e462
+circle-check e226
+image-off e1c0
