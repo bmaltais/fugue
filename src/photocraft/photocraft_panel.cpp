@@ -37,6 +37,11 @@ constexpr int kThumbBox = 600;       // the largest side of a kept variation pic
 // A name or a file that is the person's or the companion's, kept in place inside a sentence of another direction (first strong isolate).
 QString isolated(const QString &text) { return QString(QChar(0x2068)) + text + QString(QChar(0x2069)); }
 
+// A run's time, "24.8 s", its number and unit never on two lines (owner's screenshot, 2026-12-08: the "s" sat alone under the caption).
+QString secondsText(double seconds) {
+    return PhotoCraftPanel::tr("%1 s").arg(QString::number(seconds, 'f', 1)).replace(QLatin1Char(' '), QChar(QChar::Nbsp));
+}
+
 QString oneLineOf(const QByteArray &text) {
     const QStringList lines = QString::fromUtf8(text).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     for (qsizetype i = lines.size() - 1; i >= 0; --i)
@@ -593,19 +598,19 @@ QString PhotoCraftPanel::resultWords() const {
     case Settled::Discarded: return tr("Discarded the variations. The picture is as it was.");
     case Settled::None: break;
     }
-    const QString seconds = QString::number(last.seconds.total(), 'f', 1);
+    const QString seconds = secondsText(last.seconds.total());
     switch (last.request.result) {
     case ResultKind::Layer:
-        return last.layer.isEmpty() ? tr("Added a layer · %1 s").arg(seconds) : tr("Added layer “%1” · %2 s").arg(isolated(last.layer), seconds);
+        return last.layer.isEmpty() ? tr("Added a layer · %1").arg(seconds) : tr("Added “%1” · %2").arg(isolated(last.layer), seconds);
     case ResultKind::Document:
         if (last.documents > 1)
-            return tr("Opened %n pictures in PhotoCraft · %1 s", "", last.documents).arg(seconds);
-        return last.document.isEmpty() ? tr("Opened a picture in PhotoCraft · %1 s").arg(seconds)
-                                       : tr("Opened “%1” in PhotoCraft · %2 s").arg(isolated(last.document), seconds);
+            return tr("Opened %n pictures in PhotoCraft · %1", "", last.documents).arg(seconds);
+        return last.document.isEmpty() ? tr("Opened a picture in PhotoCraft · %1").arg(seconds)
+                                       : tr("Opened “%1” in PhotoCraft · %2").arg(isolated(last.document), seconds);
     case ResultKind::Selection:
         // Select by words says what was asked for; Select subject has no words.
-        return last.request.prompt.isEmpty() ? tr("Selected the subject · %1 s").arg(seconds)
-                                             : tr("Selected “%1” · %2 s").arg(isolated(last.request.prompt), seconds);
+        return last.request.prompt.isEmpty() ? tr("Selected the subject · %1").arg(seconds)
+                                             : tr("Selected “%1” · %2").arg(isolated(last.request.prompt), seconds);
     case ResultKind::Grow: {
         QString side, amount, shape, way;
         for (const InputChoice &input : last.request.inputs) {
@@ -619,9 +624,9 @@ QString PhotoCraftPanel::resultWords() const {
                 way = wordsOfChoice(input.name, input.value, true);
         }
         if (!shape.isEmpty()) // only the inputs that were sent are here, so a way round is there only for a shape that has two
-            return way.isEmpty() ? tr("Expanded to %1 · %2 s").arg(shape, seconds) : tr("Expanded to %1, %2 · %3 s").arg(shape, way, seconds);
-        return side.isEmpty() || amount.isEmpty() ? tr("Expanded the canvas · %1 s").arg(seconds)
-                                                  : tr("Expanded %1 by %2 · %3 s").arg(side, amount, seconds);
+            return way.isEmpty() ? tr("Expanded to %1 · %2").arg(shape, seconds) : tr("Expanded to %1, %2 · %3").arg(shape, way, seconds);
+        return side.isEmpty() || amount.isEmpty() ? tr("Expanded the canvas · %1").arg(seconds)
+                                                  : tr("Expanded %1 by %2 · %3").arg(side, amount, seconds);
     }
     }
     return {};

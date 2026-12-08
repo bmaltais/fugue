@@ -848,6 +848,35 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A finished run's caption is one line beside the primary at text size 12 (owner's screenshot, 2026-12-08: the "s" of "24.8 s" sat alone on
+    // a second line): a long layer name gives way in its middle, and the time, its number and unit together, ends it whole.
+    void aFinishedRunsCaptionIsOneLine() {
+        QTemporaryDir scene;
+        QTemporaryDir kept;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Remove the lamp post and the bench by the window\", \"document\": null, "
+                                             "\"seconds\": {\"out\": 1.2, \"fugue\": 22.4, \"back\": 1.2}}\n");
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setChoicePath(kept.filePath("photocraft.json"));
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_VERIFY(find(window, "photoCraftGenerate") && find(window, "photoCraftGenerate")->isEnabled());
+        tap(window, find(window, "photoCraftGenerate"));
+        QTRY_VERIFY(find(window, "photoCraftResultTitle"));
+        QQuickItem *caption = find(window, "photoCraftResultTitle");
+        QVERIFY(caption->property("text").toString().endsWith(QStringLiteral(" · 24.8 s")));
+        QTRY_COMPARE(caption->property("lineCount").toInt(), 1);
+        QVERIFY(caption->property("truncated").toBool()); // the name gave way, not the time
+        app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // Run on (#847 slice 6): the places Fugue lists are a chooser under Options, what Fugue says of the chosen one is the message, Generate says Download and
     // run where a host gets the models first, and a run that would pass a budget, send the picture off this computer or use a host's own file of a model's name
     // asks first. The question is a sheet in place of the form (spec 4.4 Question): Cancel has the focus, Enter does nothing, Escape is Cancel, the yes is

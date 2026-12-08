@@ -1140,9 +1140,13 @@ ApplicationWindow {
                         objectName: "photoCraftResultTitle"
                         Layout.fillWidth: true
                         text: parent.text
-                        wrapMode: Text.Wrap // two caption lines fit the footer beside the primary
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
+                        // A run's what and time is one line beside the primary (owner's screenshot, 2026-12-08): a long name gives way in its
+                        // middle and the time at the end stays whole. A sentence (Cancelled, Kept, Discarded) wraps to two caption lines.
+                        // The whole caption is the tooltip.
+                        readonly property bool timed: win.panel !== null && win.panel.resultTimed
+                        wrapMode: timed ? Text.NoWrap : Text.Wrap
+                        maximumLineCount: timed ? 1 : 2
+                        elide: timed ? Text.ElideMiddle : Text.ElideRight
                         horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
                         font.family: win.craft.font
                         font.pixelSize: Math.round(win.s.captionSize)
