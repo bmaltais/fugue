@@ -96,6 +96,9 @@ struct Library {
     // The middle of a row's item in the window.
     QPoint rowPoint(const QString &key) {
         const int index = app.modelBrowser.indexOf(key);
+        // The polish of the panel first: a place chip that came in since the last frame makes the list shorter there, and a row
+        // positioned in the taller list would end below it, under the details, where no pointer reaches it (slow under load).
+        app.window->grabWindow();
         QMetaObject::invokeMethod(list(), "positionViewAtIndex", Q_ARG(int, index), Q_ARG(int, 4)); // ListView.Contain
         app.window->grabWindow(); // the polish that moves the rows
         QQuickItem *row = nullptr;
