@@ -84,7 +84,8 @@ jobs:
               echo "::error::$IMAGE:$version exists and was not built from this packaging/pod/; bump packaging/pod/VERSION"; exit 1
             elif [[ $test_tree == "$tree" ]]; then
               want=$(digest_of test)
-              docker buildx imagetools create -t "$IMAGE:$version" "$IMAGE@$want"
+              # --prefer-index=false: a carbon copy of the single-platform manifest (keeps its digest), not a new index around it.
+              docker buildx imagetools create --prefer-index=false -t "$IMAGE:$version" "$IMAGE@$want"
               [[ $(digest_of "$version") == "$want" ]] || { echo "::error::the promoted :$version has another digest than :test"; exit 1; }
             else
               build "$version"
