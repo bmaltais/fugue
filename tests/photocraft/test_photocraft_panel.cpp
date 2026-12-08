@@ -1114,7 +1114,7 @@ until %5
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
         QCOMPARE(ended.count(), 1);
         QCOMPARE(ended.first().first().toString(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 6.1\u00A0s").arg(isolated(QStringLiteral("Fill"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added a layer · 6.1\u00A0s"));
         QVERIFY(!panel.running());
         QVERIFY(panel.preview().isEmpty());
         // It is read again at once, and the result stays through it.
@@ -1198,7 +1198,7 @@ until %5
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready")); // no choice, no strip
         QVERIFY(!panel.deciding() && panel.variationRows().isEmpty());
         QVERIFY2(m_scene->started("run").first().startsWith(QStringLiteral("run fill --prompt a fern --json ")), qPrintable(m_scene->started("run").first())); // no --count
-        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.0\u00A0s").arg(isolated(QStringLiteral("Fill"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added a layer · 3.0\u00A0s"));
     }
 
     void theRepaintMarginIsSentOnlyWhenItIsNotTheDefaultAndOnlyAsANumberInRange() {
@@ -1727,7 +1727,6 @@ wait
                     "inputs": [{"name": "result_as", "choices": ["image"], "results": ["document"]}]}])"), &why));
         const FillLine line = parseFillLine(R"j({"event": "done", "layer": null, "document": "a barn (1 of 2)", "documents": ["a barn (1 of 2)", "a barn (2 of 2)"], "seconds": {}})j");
         QVERIFY(line.kind == FillLine::Kind::Event);
-        QCOMPARE(line.event.result.document, QStringLiteral("a barn (1 of 2)"));
         QCOMPARE(line.event.result.documents, 2);
         QCOMPARE(parseFillLine(R"({"event": "done", "layer": null, "document": "a barn", "seconds": {}})").event.result.documents, 0);
     }
@@ -1808,7 +1807,7 @@ wait
                                         "\n");
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 6.1\u00A0s").arg(isolated(QStringLiteral("a red barn"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened in PhotoCraft · 6.1\u00A0s"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run create --prompt a red barn --input size=landscape --input result_as=image --json ")),
                  qPrintable(m_scene->started("run").last()));
         // As a layer: the run answers with a layer, and the words are a layer's.
@@ -1817,7 +1816,7 @@ wait
         m_scene->write("create.script", R"({"event": "done", "layer": "Create", "document": null, "seconds": {"out": 0.1, "fugue": 5, "back": 1}})"
                                         "\n");
         QVERIFY(panel.generate());
-        SOON_COMPARE(panel.resultText(), QStringLiteral("Added “%1” · 6.1\u00A0s").arg(isolated(QStringLiteral("Create"))));
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Added a layer · 6.1\u00A0s"));
         QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--input result_as=layer")), qPrintable(m_scene->started("run").last()));
         // Variations of a new image are a picture each, with nothing to choose from.
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
@@ -1826,7 +1825,7 @@ wait
         m_scene->write("create.script", R"j({"event": "done", "layer": null, "document": "a red barn (1 of 2)", "documents": ["a red barn (1 of 2)", "a red barn (2 of 2)"], "seconds": {"out": 0.1, "fugue": 5, "back": 1}})j"
                                         "\n");
         QVERIFY(panel.generate());
-        SOON_COMPARE(panel.resultText(), QStringLiteral("Opened 2 pictures in PhotoCraft · 6.1\u00A0s"));
+        SOON_COMPARE(panel.resultText(), QStringLiteral("Opened 2 pictures · 6.1\u00A0s"));
         QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("--count 2")), qPrintable(m_scene->started("run").last()));
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
     }
@@ -1855,7 +1854,7 @@ wait
                     "inputs": [{"name": "x", "choices": ["a", "b"], "results": {"a": "selection", "b": "document"}}]}])"), &why)->size() == 1);
         QCOMPARE(parseActions(QByteArray(R"([{"name": "select", "fugue_action": "s", "selection": "optional", "prompt": "required", "seed": false, "result": "mask", "inputs": []}])"), &why)->size(), 0);
         const FillLine line = parseFillLine(R"({"event": "done", "layer": null, "document": null, "selection": true, "seconds": {"out": 0.5, "fugue": 6, "back": 0.5}})");
-        QVERIFY(line.kind == FillLine::Kind::Event && line.event.result.layer.isEmpty() && line.event.result.document.isEmpty());
+        QVERIFY(line.kind == FillLine::Kind::Event && line.event.result.layer.isEmpty());
     }
 
     void selectByWordsRunsWithAndWithoutASelectionAndSaysWhatItSelected() {
@@ -1880,7 +1879,7 @@ wait
                                         "\n");
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
-        QCOMPARE(panel.resultText(), QStringLiteral("Selected “%1” · 7.0\u00A0s").arg(isolated(QStringLiteral("the left flower pot"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Selected by words · 7.0\u00A0s"));
         QVERIFY2(m_scene->started("run").last().startsWith(QStringLiteral("run select --prompt the left flower pot --json ")), qPrintable(m_scene->started("run").last()));
         // With a selection it is the area to look in, and the form says so.
         m_scene->write("status.json", R"({"connected": true, "version": "0.24.0", "document": {"name": "pots.png", "width": 1152, "height": 896}, "selection": {"x": 45, "y": 565, "width": 137, "height": 207}, "reason": null, "code": null})"
@@ -2118,7 +2117,7 @@ wait
         // Remove: no prompt of its own, and a fixed seed.
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run remove --json ")), qPrintable(line)); // no prompt: none is sent
-        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.5\u00A0s").arg(isolated(QStringLiteral("Removed"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added a layer · 3.5\u00A0s"));
         panel.setPrompt(QStringLiteral("a clean wall"));
         panel.setSeedText(QStringLiteral("77"));
         runOnce(QStringLiteral("remove"), done(R"("layer": "Removed",)"));
@@ -2139,13 +2138,11 @@ wait
         panel.setInput(QStringLiteral("scale"), QStringLiteral("4x"));
         runOnce(QStringLiteral("upscale"), done(R"("layer": null, "document": "nook-4x.png",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run upscale --input method=fast --input scale=4x --json ")), qPrintable(line));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened “%1” in PhotoCraft · 3.5\u00A0s").arg(isolated(QStringLiteral("nook-4x.png"))));
-        runOnce(QStringLiteral("upscale"), done(QString()));
-        QCOMPARE(panel.resultText(), QStringLiteral("Opened a picture in PhotoCraft · 3.5\u00A0s"));
-        // Cut out: nothing but its name.
+        QCOMPARE(panel.resultText(), QStringLiteral("Opened in PhotoCraft · 3.5\u00A0s"));
+        // Remove background: nothing but its name.
         runOnce(QStringLiteral("cutout"), done(R"("layer": "Cutout",)"));
         QVERIFY2(line.startsWith(QStringLiteral("run cutout --json ")), qPrintable(line));
-        QCOMPARE(panel.resultText(), QStringLiteral("Added “%1” · 3.5\u00A0s").arg(isolated(QStringLiteral("Cutout"))));
+        QCOMPARE(panel.resultText(), QStringLiteral("Added a layer · 3.5\u00A0s"));
         // A refusal is the companion's plain words, as a failed line says it.
         runOnce(QStringLiteral("remove"), QStringLiteral(R"({"event": "failed", "reason": "Select an area in PhotoCraft first.", "saved_to": null})") + "\n");
         QCOMPARE(panel.resultKind(), QStringLiteral("failed"));
@@ -2366,7 +2363,7 @@ wait
             order << row.toMap().value(QStringLiteral("short")).toString();
             groups << row.toMap().value(QStringLiteral("group")).toString();
         }
-        QCOMPARE(order, (QStringList{"Fill", "Remove", "Expand", "Cut out", "Upscale"})); // Fugue's order, not the companion's
+        QCOMPARE(order, (QStringList{"Fill", "Remove", "Expand", "Remove background", "Upscale"})); // Fugue's order, not the companion's
         QCOMPARE(groups, (QStringList{"bar", "bar", "bar", "picture", "picture"}));
         QCOMPARE(panel.primaryText(), QStringLiteral("Generate"));
         QVERIFY(panel.description().isEmpty());

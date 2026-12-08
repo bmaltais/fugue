@@ -491,8 +491,8 @@ ApplicationWindow {
                     }
 
                     // The action bar (spec 4.3): Fill, Remove and Expand as segments, a radio group with one tab stop; More, a menu button, holds
-                    // the rest and shows the one chosen from it ("Upscale ▾"). Four equal segments, 4 apart, unless a name More can show needs
-                    // more room: then More is as wide as its widest name with the chevron, and the bar's segments share the rest.
+                    // the rest and shows the one chosen from it by its glyph ("✂ ▾"). Four equal segments, 4 apart, unless More's word needs
+                    // more room (a larger text size): then More is as wide as it with the chevron, and the bar's segments share the rest.
                     RowLayout {
                         id: picker
                         objectName: "photoCraftActions"
@@ -521,8 +521,12 @@ ApplicationWindow {
                             craft: win.craft
                             visible: win.menuActions.length > 0
                             Layout.preferredWidth: picker.moreWidth
-                            text: win.menuActionChosen ? win.chosenAction.short : qsTr("More")
-                            texts: [qsTr("More")].concat(win.menuActions.map(row => row.short))
+                            // A chosen action of More is its glyph: its name (Remove background, Select by words) does not fit beside
+                            // Fill, Remove and Expand whole at text size 12 (measured 2026-12-08: 145 px of 272), and a shorter name
+                            // would be a second name for it. The name is the tooltip, the menu's checked row and the primary.
+                            text: win.menuActionChosen ? win.chosenAction.text : qsTr("More")
+                            glyph: win.menuActionChosen ? win.chosenAction.glyph : ""
+                            texts: [qsTr("More")]
                             opensMenu: true
                             chosen: win.menuActionChosen
                             activeFocusOnTab: enabled
@@ -1176,14 +1180,14 @@ ApplicationWindow {
                     Text {
                         objectName: "photoCraftResultTitle"
                         Layout.fillWidth: true
-                        text: parent.text
-                        // A run's what and time is one line beside the primary (owner's screenshot, 2026-12-08): a long name gives way in its
-                        // middle and the time at the end stays whole. A sentence (Cancelled, Kept, Discarded) wraps to two caption lines.
-                        // The whole caption is the tooltip.
-                        readonly property bool timed: win.panel !== null && win.panel.resultTimed
-                        wrapMode: timed ? Text.NoWrap : Text.Wrap
-                        maximumLineCount: timed ? 1 : 2
-                        elide: timed ? Text.ElideMiddle : Text.ElideRight
+                        // Beside the primary, at most two caption lines, never cut mid-word (2026-12-08: "Opened “photo...oCraft · 6.0 s"): a
+                        // run's what, then its time with the dot before it, the three never on two lines (the "s" of "24.8 s" sat alone on a
+                        // second line). Beside a long primary (Remove background) or after a slow run it takes the second line. The whole
+                        // caption is the tooltip.
+                        text: parent.text.replace("· ", "·\u00a0")
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
                         horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
                         font.family: win.craft.font
                         font.pixelSize: Math.round(win.s.captionSize)

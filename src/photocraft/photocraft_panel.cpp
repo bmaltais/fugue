@@ -613,19 +613,16 @@ QString PhotoCraftPanel::resultWords() const {
     case Settled::Discarded: return tr("Discarded the variations. The picture is as it was.");
     case Settled::None: break;
     }
+    // No layer, file or prompt in it, which gave way mid-word beside the primary (2026-12-08: "Opened “photo...oCraft"). PhotoCraft shows the
+    // new layer, picture or selection itself.
     const QString seconds = secondsText(last.seconds.total());
     switch (last.request.result) {
     case ResultKind::Layer:
-        return last.layer.isEmpty() ? tr("Added a layer · %1").arg(seconds) : tr("Added “%1” · %2").arg(isolated(last.layer), seconds);
+        return tr("Added a layer · %1").arg(seconds);
     case ResultKind::Document:
-        if (last.documents > 1)
-            return tr("Opened %n pictures in PhotoCraft · %1", "", last.documents).arg(seconds);
-        return last.document.isEmpty() ? tr("Opened a picture in PhotoCraft · %1").arg(seconds)
-                                       : tr("Opened “%1” in PhotoCraft · %2").arg(isolated(last.document), seconds);
+        return last.documents > 1 ? tr("Opened %n pictures · %1", "", last.documents).arg(seconds) : tr("Opened in PhotoCraft · %1").arg(seconds);
     case ResultKind::Selection:
-        // Select by words says what was asked for; Select subject has no words.
-        return last.request.prompt.isEmpty() ? tr("Selected the subject · %1").arg(seconds)
-                                             : tr("Selected “%1” · %2").arg(isolated(last.request.prompt), seconds);
+        return last.request.prompt.isEmpty() ? tr("Selected the subject · %1").arg(seconds) : tr("Selected by words · %1").arg(seconds);
     case ResultKind::Grow: {
         QString side, amount, shape, way;
         for (const InputChoice &input : last.request.inputs) {

@@ -27,7 +27,7 @@
 //                 variations were kept, discarded or refused
 //
 // What a selection means to the chosen action (`need`, the companion's `selection`) is part of the state, and a change of action is an event
-// (ActionChanged): the same status is NoSelection for Fill and Ready for Cut out, decided in one place (phaseOfStatus).
+// (ActionChanged): the same status is NoSelection for Fill and Ready for Remove background, decided in one place (phaseOfStatus).
 //
 // Status is read once a second while no fill runs (the panel's timer, not this file's business); during a fill nothing but the fill's
 // own events counts, so a status that was already on its way when Generate was pressed is ignored.
@@ -143,13 +143,12 @@ struct Request {
 // What a result says when it is the end of variations and not of a run.
 enum class Settled { None, Kept, KeptAll, Discarded };
 
-// How the last fill ended. `layer`, `document` and `seconds` for Done (a null name is empty); `reason` and `savedTo` (where the result was kept
+// How the last fill ended. `layer` and `seconds` for Done (a null name is empty); `reason` and `savedTo` (where the result was kept
 // when it could not be pasted back) for Failed; `request` is what the run was.
 struct FillResult {
     Outcome outcome = Outcome::None;
     QString layer;
-    QString document;
-    int documents = 0; // Done with a count above 1 on an action that opens a picture for each: how many (the first is `document`); 0 otherwise
+    int documents = 0; // Done with a count above 1 on an action that opens a picture for each: how many; 0 otherwise
     Request request;
     FillSeconds seconds;
     QString reason;

@@ -414,7 +414,6 @@ FillLine parseFillLine(const QByteArray &line) {
         FillResult result;
         result.outcome = Outcome::Done;
         result.layer = object->value(QLatin1String("layer")).toString();
-        result.document = object->value(QLatin1String("document")).toString();
         // Variations that are a document each (Create): how many pictures were opened.
         if (const QJsonValue documents = object->value(QLatin1String("documents")); documents.isArray() && documents.toArray().size() > 1)
             result.documents = int(documents.toArray().size());

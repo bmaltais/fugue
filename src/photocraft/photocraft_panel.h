@@ -151,7 +151,6 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString resultText READ resultText NOTIFY changed)
     // The caption is a finished run's what and time ("Added “Fill” · 24.8 s"), one line beside the primary; not a sentence (Cancelled,
     // Kept, Discarded), which may take two.
-    Q_PROPERTY(bool resultTimed READ resultTimed NOTIFY changed)
     Q_PROPERTY(QString savedTo READ savedTo NOTIFY changed)
     // A failed run as the message says it: one line in plain words ("Generative fill did not finish. The graphics card ran out of memory.",
     // or for a run that finished but was not pasted the companion's own "Fugue's result is ready, but …"), and the machine's words for Details.
@@ -259,7 +258,6 @@ public:
     QString problem() const { return m_state.run.problem; }
     QString resultKind() const;
     QString resultText() const;
-    bool resultTimed() const { return m_state.last.outcome == photocraft::Outcome::Done && m_state.last.settled == photocraft::Settled::None; }
     QString savedTo() const { return m_state.last.savedTo; }
     QString failureLine() const;
     QString failureDetails() const;
