@@ -339,6 +339,7 @@ private:
     void endActions(int exitCode, QProcess::ExitStatus how);
     void actionsFailed(const QString &why);
     void buildActions(); // m_actions from the companion's rows, and the own workflows when it lists the route
+    void rebuildRows();  // buildActions() again with Fugue's current actions, unless a run or its variations hold the list
     void abortActions();
     const photocraft::ShownAction *selected() const;
     void actionChanged();

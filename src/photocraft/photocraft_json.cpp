@@ -147,13 +147,7 @@ std::optional<LaunchReply> parseLaunch(const QByteArray &out, int exitCode, cons
     return LaunchReply{*pid, *port};
 }
 
-namespace {
-
-// What a row's `selection` or `prompt` says, or nothing for a word this version does not know.
-std::optional<Need> needOf(const QJsonValue &value) {
-    if (!value.isString())
-        return std::nullopt;
-    const QString word = value.toString();
+std::optional<Need> needOf(const QString &word) {
     if (word == QLatin1String("required"))
         return Need::Required;
     if (word == QLatin1String("optional"))
@@ -163,7 +157,6 @@ std::optional<Need> needOf(const QJsonValue &value) {
     return std::nullopt;
 }
 
-// What a `result` word means, or nothing for one this version does not know.
 std::optional<ResultKind> resultKindOf(const QString &word) {
     if (word == QLatin1String("layer"))
         return ResultKind::Layer;
@@ -175,6 +168,30 @@ std::optional<ResultKind> resultKindOf(const QString &word) {
         return ResultKind::Selection;
     return std::nullopt;
 }
+
+QString wordOf(Need need) {
+    switch (need) {
+    case Need::Required: return QStringLiteral("required");
+    case Need::Optional: return QStringLiteral("optional");
+    case Need::None: return QStringLiteral("none");
+    }
+    return {};
+}
+
+QString wordOf(ResultKind kind) {
+    switch (kind) {
+    case ResultKind::Layer: return QStringLiteral("layer");
+    case ResultKind::Grow: return QStringLiteral("grow");
+    case ResultKind::Document: return QStringLiteral("document");
+    case ResultKind::Selection: return QStringLiteral("selection");
+    }
+    return {};
+}
+
+namespace {
+
+// What a row's `selection` or `prompt` says (a string), or nothing for a word this version does not know.
+std::optional<Need> needOfValue(const QJsonValue &value) { return value.isString() ? needOf(value.toString()) : std::nullopt; }
 
 } // namespace
 
@@ -327,8 +344,8 @@ std::optional<QList<ActionRow>> parseActions(const QByteArray &text, QString *wh
             row.inputs.append(made);
         }
         // A word this version has no meaning for leaves the row out, as an action it has no words for: a newer companion may say more.
-        const auto needSelection = needOf(selection);
-        const auto needPrompt = needOf(prompt);
+        const auto needSelection = needOfValue(selection);
+        const auto needPrompt = needOfValue(prompt);
         const auto resultKind = resultKindOf(result.toString());
         if (!needSelection || !needPrompt || !resultKind || unknownResult)
             continue;

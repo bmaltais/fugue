@@ -25,6 +25,13 @@
 
 namespace fugue::photocraft {
 
+// The companion's words for a selection or prompt need (`required`, `optional`, `none`) and a result (`layer`, `grow`, `document`, `selection`),
+// both ways: a word this version does not know is nothing.
+std::optional<Need> needOf(const QString &word);
+std::optional<ResultKind> resultKindOf(const QString &word);
+QString wordOf(Need need);
+QString wordOf(ResultKind kind);
+
 // The status object, or nothing with `*why` set.
 std::optional<StatusReply> parseStatus(const QByteArray &text, QString *why);
 

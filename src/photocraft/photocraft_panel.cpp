@@ -194,15 +194,12 @@ void PhotoCraftPanel::readModels() {
         m_models.reason = tr("%1 is no longer in Fugue's model folders. Choose another Model.").arg(modelDisplayName(chosen));
     }
     m_places->setLabel(action ? action->label : QString());
-    // Where it can run follows what runs: the action and the Model chooser's file (the companion sends it as `--set model=`, so does this).
-    m_places->setAction(action ? fugueActionOf(*action) : QString(), chosen.isEmpty() ? QStringList() : QStringList{QStringLiteral("model=") + chosen});
+    // Where it can run follows what runs: the action and the Model chooser's file under its input's key (the companion sends it as `--set <key>=`, so does this).
+    m_places->setAction(action ? fugueActionOf(*action) : QString(), chosen.isEmpty() ? QStringList() : QStringList{modelInputOf(*action)->name + QLatin1Char('=') + chosen});
 }
 
 void PhotoCraftPanel::readinessChanged() {
-    if (m_listing == Listing::Ready && !running() && !deciding()) { // an own workflow saved, renamed or deleted since
-        buildActions();
-        dispatch(Event::ofNeed(selected() ? selected()->row.selection : Need::Required));
-    }
+    rebuildRows();
     readModels();
     emit changed();
 }
@@ -719,6 +716,8 @@ void PhotoCraftPanel::dispatch(const Event &event) {
         emit finished(resultKind());
         QTimer::singleShot(0, this, &PhotoCraftPanel::requestStatus);
     }
+    if (next.phase == Phase::Finished && (before.phase == Phase::Running || before.phase == Phase::Settling))
+        QTimer::singleShot(0, this, &PhotoCraftPanel::rebuildRows); // an own workflow saved or deleted while it ran
     if (before.phase == Phase::Settling && next.phase == Phase::Choosing)
         QTimer::singleShot(0, this, &PhotoCraftPanel::requestStatus); // the polls waited while the companion worked
     if (!deciding())
@@ -1014,12 +1013,9 @@ bool PhotoCraftPanel::generate(const QString &document) {
     const bool own = action.place == ActionPlace::Own;
     QStringList arguments{QStringLiteral("run"), own ? QString::fromLatin1(kWorkflowRoute) : action.row.name};
     if (own) {
-        const ResultKind result = resultOf(action);
-        arguments << QStringLiteral("--fugue-action") << action.row.fugueAction << QStringLiteral("--result")
-                  << (result == ResultKind::Selection ? QStringLiteral("selection") : result == ResultKind::Document ? QStringLiteral("document") : QStringLiteral("layer"))
-                  << QStringLiteral("--selection")
-                  << (action.row.selection == Need::None ? QStringLiteral("none") : action.row.selection == Need::Optional ? QStringLiteral("optional") : QStringLiteral("required"))
-                  << QStringLiteral("--title") << action.label;
+        // `--title=` keeps a name that starts with "-" a value (argparse would read it as a flag).
+        arguments << QStringLiteral("--fugue-action") << action.row.fugueAction << QStringLiteral("--result") << wordOf(resultOf(action))
+                  << QStringLiteral("--selection") << wordOf(action.row.selection) << QStringLiteral("--title=") + action.label;
     }
     Request request;
     request.action = action.row.name;
@@ -1689,6 +1685,13 @@ void PhotoCraftPanel::endActions(int exitCode, QProcess::ExitStatus how) {
         readModels();
     emit changed();
     requestStatus(); // the first status, now that the choice of action is known
+}
+
+void PhotoCraftPanel::rebuildRows() {
+    if (m_listing != Listing::Ready || running() || deciding())
+        return; // the list holds still while a run or its variations need their row
+    buildActions();
+    dispatch(Event::ofNeed(selected() ? selected()->row.selection : Need::Required));
 }
 
 void PhotoCraftPanel::buildActions() {

@@ -141,7 +141,7 @@ struct Own {
         if (broken == QLatin1String("Needs a newer Fugue."))
             return out; // a block of a later format: no action read
         canvas::Action action;
-        action.name = id == QLatin1String("my-fill") ? QStringLiteral("My fill") : id;
+        action.name = id == QLatin1String("my-fill") ? QStringLiteral("My fill") : id == QLatin1String("two-layers") ? QStringLiteral("  ") : id;
         action.glyph = glyph;
         action.description = description;
         action.selection = selection;
@@ -149,7 +149,7 @@ struct Own {
             canvas::ActionInput input;
             input.role = role;
             if (role == QLatin1String("prompt")) {
-                input.label = QStringLiteral("What to paint");
+                input.label = id == QLatin1String("pick-sky") ? QStringLiteral("prompt") : QStringLiteral("What to paint");
                 input.optional = true;
             }
             action.inputs << input;
@@ -2455,6 +2455,8 @@ wait
         QCOMPARE(rows.at(2).row.result, ResultKind::Selection);
         QCOMPARE(rows.at(2).row.selection, Need::Optional);
         QCOMPARE(rows.at(2).row.countMax, 1); // one selection at a time
+        QVERIFY(rows.at(2).promptLabel.isEmpty()); // a label that only names its role says nothing: the generic words show
+        QCOMPARE(rows.at(3).label, QStringLiteral("two-layers")); // a blank name: its id
         QCOMPARE(rows.at(3).row.countMax, 1); // two Writes: no variations
         const ShownAction &newer = rows.at(4);
         QCOMPARE(newer.label, QStringLiteral("newer")); // no block read: its id
@@ -2516,12 +2518,41 @@ wait
         QVERIFY(panel.generate());
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         const QString line = m_scene->started("run").last();
-        QVERIFY2(line.startsWith(QStringLiteral("run workflow --fugue-action my-fill --result layer --selection required --title My fill --prompt a brass lamp "
+        QVERIFY2(line.startsWith(QStringLiteral("run workflow --fugue-action my-fill --result layer --selection required --title=My fill --prompt a brass lamp "
                                                 "--seed 7 --count 3 --set model=klein-q8.gguf --json ")),
                  qPrintable(line));
         QCOMPARE(panel.prompt(), QStringLiteral("a brass lamp")); // the draft is the row's own
         panel.selectAction(QStringLiteral("fill"));
         QVERIFY(panel.prompt().isEmpty());
+    }
+
+    // The own rows follow Fugue's actions when the panel is idle, hold still while a run goes, and follow again when it ends.
+    void ownRowsFollowFuguesActionsButNotDuringARun() {
+        m_scene->write("actions.json", R"([{"name": "workflow", "fugue_action": "workflow", "selection": "optional", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"}])");
+        m_scene->write("workflow.script", QStringLiteral("until %1\n{\"event\": \"done\", \"layer\": \"x\", \"seconds\": {\"out\": 1, \"fugue\": 1, \"back\": 1}}\n").arg(m_scene->gate(1)));
+        QList<canvas::ActionEntry> entries{Own("one").entry()};
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setOwnWorkflows([&] { return entries; });
+        panel.refresh();
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        const auto names = [&] {
+            QStringList out;
+            for (const QVariant &row : panel.actionOptions())
+                out << row.toMap().value("value").toString();
+            return out;
+        };
+        QCOMPARE(names(), QStringList{"workflow:one"});
+        entries << Own("two").entry();
+        panel.readinessChanged();
+        QCOMPARE(names(), (QStringList{"workflow:one", "workflow:two"}));
+        QVERIFY(panel.generate());
+        SOON_VERIFY(panel.running());
+        entries.removeFirst(); // deleted while it runs
+        panel.readinessChanged();
+        QCOMPARE(names(), (QStringList{"workflow:one", "workflow:two"}));
+        m_scene->open(1);
+        SOON_COMPARE(names(), QStringList{"workflow:two"});
     }
 
     // The words of slice 2 (spec 4.3): the action bar's order and groups, the primary says what pressing it does, a form with nothing to fill in

@@ -114,6 +114,9 @@ double omarchyCornerScale(bool followOmarchy, int omarchy);
 // past the box on every side; the 9-slice borders are margin + corner + 1.
 QImage shadowImage(int level, int corner, bool light, int *margin);
 
+// Whether Fugue's icon font has a Lucide glyph by this name (share/fonts/lucide-fugue.txt), as CanvasLook::glyph reads it.
+bool hasGlyph(const QString &name);
+
 } // namespace fugue::look
 
 // `theme.look` in QML. Its properties change together, on `changed`.
