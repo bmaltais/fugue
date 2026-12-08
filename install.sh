@@ -120,6 +120,11 @@ if ((want_helper)) && [[ $arch != x86_64 ]]; then
   say "the CUDA helper package exists for x86_64 only; on $arch see docs for the helper tarball. Installing Fugue alone."
   want_helper=0
 fi
+if ((want_helper)) && old_nvidia_driver; then
+  # fugue-helper-cuda depends on nvidia-utils>=580, so pacman would refuse the whole transaction; the fugue package carries the Vulkan helper.
+  say "the NVIDIA driver is $driver_major; the CUDA helper (CUDA 13.0) needs 580 or newer: installing Fugue without it (its Vulkan helper runs instead; update the driver for CUDA)"
+  want_helper=0
+fi
 # The helper tarball: the AppImage has none inside (docs/helper.md). Portable builds exist for x86_64.
 tarball=""
 if [[ $mode == appimage && $helper != none ]]; then

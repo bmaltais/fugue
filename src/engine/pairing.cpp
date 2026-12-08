@@ -640,6 +640,10 @@ QString detectionScript(const QString &libDir) {
         "l=$(loginctl show-user \"$(id -un)\" -p Linger 2>/dev/null)\n"
         "if [ \"$l\" = Linger=yes ]; then echo linger=1; fi\n"
         "for t in curl zstd tar bash cmake; do if command -v $t >/dev/null 2>&1; then echo \"$t=1\"; fi; done\n"
+        // A Vulkan loader, found as install.sh finds it: what the Vulkan helper needs on a host whose driver is too old for CUDA 13.0.
+        "vk=; for f in /usr/lib*/libvulkan.so.1 /usr/lib/*-linux-gnu/libvulkan.so.1; do if [ -e \"$f\" ]; then vk=1; fi; done\n"
+        "if [ -z \"$vk\" ] && \"$(command -v ldconfig || echo /sbin/ldconfig)\" -p 2>/dev/null | grep -q 'libvulkan\\.so\\.1'; then vk=1; fi\n"
+        "if [ -n \"$vk\" ]; then echo vulkan=1; fi\n"
         "if [ -f \"$HOME/.config/fugue/helper.key\" ]; then echo key=1; fi\n"
         "if systemctl --user is-active --quiet fugue-helper.service 2>/dev/null; then echo service=1; fi\n"
         "for b in cuda vulkan cpu; do\n"
@@ -751,6 +755,7 @@ RemoteState parseDetection(const QString &text) {
         else if (key == QLatin1String("service")) state.serviceActive = value == QLatin1String("1");
         else if (key == QLatin1String("candidate")) state.candidateFolders << value;
         else if (key == QLatin1String("installed")) state.installed << value;
+        else if (key == QLatin1String("vulkan")) state.vulkanLoader = value == QLatin1String("1");
     }
     if (state.addonInstalled)
         state.addonVersion = addonVersion + (addonOrt.isEmpty() ? QString() : QStringLiteral(", ONNX Runtime %1").arg(addonOrt));
@@ -978,11 +983,31 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
 
     plan.mode = (options.ssh ? !state.installed.isEmpty() : state.hasUnit) ? QStringLiteral("upgrade") : QStringLiteral("install");
     plan.backend = backend;
-    if (backend == QLatin1String("vulkan"))
-        plan.problems << warning(QStringLiteral("The NVIDIA driver on the host is %1, older than the %2 the CUDA helper (CUDA 13.0) needs: the Vulkan helper is installed instead, which is slower.")
-                                     .arg(driverMajorOf(state.driver))
-                                     .arg(kCudaMinDriver),
-                                 QStringLiteral("Update the driver to %1 or newer and pair again for the CUDA helper.").arg(kCudaMinDriver));
+    if (backend == QLatin1String("vulkan")) {
+        const int driver = driverMajorOf(state.driver);
+        if (state.installed.contains(QLatin1String("cuda")))
+            // Its CUDA helper works on this driver today; switching it to Vulkan would leave the entry and the unit on a CUDA program
+            // whose libraries are gone. Only a new pair picks Vulkan.
+            plan.problems << problem(QStringLiteral("usage"),
+                                     QStringLiteral("%1's NVIDIA driver is %2; this Fugue's CUDA helper needs %3 or newer. The helper there is left as it is.")
+                                         .arg(show(options.host))
+                                         .arg(driver)
+                                         .arg(kCudaMinDriver),
+                                     QStringLiteral("Update the driver, or remove and pair it again to use the Vulkan helper."));
+        else if (!state.vulkanLoader)
+            plan.problems << problem(QStringLiteral("usage"),
+                                     QStringLiteral("%1's NVIDIA driver is %2, older than the %3 the CUDA helper (CUDA 13.0) needs, and the host has no Vulkan loader "
+                                                    "(libvulkan.so.1) for the Vulkan helper.")
+                                         .arg(show(options.host))
+                                         .arg(driver)
+                                         .arg(kCudaMinDriver),
+                                     QStringLiteral("Update the driver to %1 or newer, or install the Vulkan loader there (vulkan-icd-loader or libvulkan1).").arg(kCudaMinDriver));
+        else
+            plan.problems << warning(QStringLiteral("The NVIDIA driver on the host is %1, older than the %2 the CUDA helper (CUDA 13.0) needs: the Vulkan helper is installed instead, which is slower.")
+                                         .arg(driver)
+                                         .arg(kCudaMinDriver),
+                                     QStringLiteral("Update the driver to %1 or newer and pair again for the CUDA helper.").arg(kCudaMinDriver));
+    }
     if (!state.os.isEmpty() && state.os != QLatin1String("Linux"))
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host runs %1; the helper needs Linux.").arg(show(state.os)));
     if (options.ssh && state.serviceActive)

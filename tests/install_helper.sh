@@ -154,6 +154,15 @@ for have in 9.9.9_test12-1:upgrading 9.9.9-1:'up to date' 9.9.10_test1-1:'up to 
   INSTALLED="${have%%:*}" PATH="$fakebin:$PATH" bash "$script" --no-cuda --dry-run >"$work/out" 2>&1 || fail "pacman: $(cat "$work/out")"
   grep -q "${have#*:}" "$work/out" || fail "${have%%:*} installed, 9.9.9 released: $(cat "$work/out")"
 done
+# pacman and a driver below 580: fugue-helper-cuda (nvidia-utils>=580) is left out, or pacman -U would refuse the whole transaction
+printf '#!/bin/sh\ncase "$*" in *driver_version*) echo 570.86.16 ;; esac\n' >"$fakebin/nvidia-smi"; chmod +x "$fakebin/nvidia-smi"
+INSTALLED=9.9.9_test12-1 PATH="$fakebin:$PATH" bash "$script" --dry-run >"$work/out" 2>&1 || fail "pacman, an old driver: $(cat "$work/out")"
+grep -q 'the NVIDIA driver is 570; the CUDA helper (CUDA 13.0) needs 580 or newer: installing Fugue without it' "$work/out" || fail "pacman, an old driver is not said: $(cat "$work/out")"
+grep -q 'CUDA helper: no' "$work/out" || fail "pacman, an old driver still gets fugue-helper-cuda: $(cat "$work/out")"
+printf '#!/bin/sh\ncase "$*" in *driver_version*) echo 580.95.05 ;; esac\n' >"$fakebin/nvidia-smi"
+INSTALLED=9.9.9_test12-1 PATH="$fakebin:$PATH" bash "$script" --dry-run >"$work/out" 2>&1 || fail "pacman, a 580 driver: $(cat "$work/out")"
+grep -q 'CUDA helper: yes' "$work/out" || fail "pacman, a 580 driver lost fugue-helper-cuda: $(cat "$work/out")"
+rm "$fakebin/nvidia-smi"
 # --- the package must start here (#931) ---
 symbol='fugue: symbol lookup error: fugue: undefined symbol: _ZN4vips6VErrorC1Ev'
 version="fugue: /usr/lib/libQt6Core.so.6: version \`Qt_6.13' not found (required by fugue)"

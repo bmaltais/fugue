@@ -98,6 +98,7 @@ struct RemoteState {
     bool serviceActive = false;   // `systemctl --user is-active fugue-helper.service`: a helper of the host's own runs now
     QStringList candidateFolders; // model folders found at the usual places
     QStringList installed;        // backends whose binary is in ~/.local/lib/fugue
+    bool vulkanLoader = false;    // libvulkan.so.1 is there (the Vulkan helper needs it)
     // An existing fugue-helper.service, read from the host.
     bool hasUnit = false;
     QString unitText;
