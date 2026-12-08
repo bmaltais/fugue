@@ -111,6 +111,13 @@ public:
     // The pin a node's card shows as its own: `pin` (the node's provider), unless it is one a model pick made on its own and the workflow runs
     // somewhere (Run on): that pin gives way, as the compiler resolves it, so the card names where the node really goes. `revision` as above.
     Q_INVOKABLE QString ownPin(const QString &node, const QString &pin, int revision) const;
+    // Where the first of `nodes` (this level's ids) that a provider serves runs: the instance's name, or empty for this computer. Its own
+    // pin, else its group's, else the workflow's Run on, else where Automatic sends its work now (the scheduler's choice over the last
+    // answers; this computer while none is known). No such node: where the workflow's helper work goes. The model picker's chip (#848).
+    QString runsOn(const QStringList &nodes) const;
+    // Where Automatic sends a node that asks for `needs` (any of them; none: the helper's work): a host's name, or empty for this computer.
+    // runsOn's last step, and Get ready's for the nodes with no pin under Automatic (ReadinessEnv::automaticOn, #848).
+    QString automaticTarget(const QStringList &needs) const;
     // How a node's target reads in words ("This computer", "RunPod gx10").
     Q_INVOKABLE QString targetText(const QString &target) const;
 
@@ -122,6 +129,9 @@ signals:
     void workflowChanged();
     // Anything the summary reads changed (the default, a pin, a group's, an undo).
     void summaryChanged();
+    // Where nodes run may have changed: Run on, this computer's default, a pin (a model pick's too) or the providers' answers (#848). Not
+    // emitted for an edit that changes none of them, so what it drives (the banner) is not re-read on every edit.
+    void targetsChanged();
     // What to tell the person (a pin that left nodes out).
     void message(const QString &text);
     // A "Start pod: X" row was picked (value "start:X"): the window opens X's Start in Settings > Providers. Nothing is placed or started here.
@@ -132,7 +142,11 @@ private:
     QVariantList podStartEntries(const QStringList &only = {}) const; // `only`: those instances (empty: every one)
     bool askedToStartPod(const QString &value); // value is "start:X": says so to the window and returns true
     QList<Candidate> candidates() const; // made once per change (instances, answers): the cards ask for them for every node
+    QString hostOf(const QString &target) const; // `target` as runsOn names it: empty for this computer's own instances and "local"
     void forgetCandidates() { m_candidatesValid = false; }
+    void summarize(); // summaryChanged, and targetsChanged when targetsKey() moved
+    QString targetsKey() const;
+    QString m_targetsKey;
     QString stateOf(const Candidate &candidate) const;
     QString effective(const QStringList &capabilities, const QString &pin) const;
     QString kindOfTarget(const QString &target) const; // "local", "host" or "cloud"

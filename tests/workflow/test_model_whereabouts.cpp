@@ -293,6 +293,28 @@ private slots:
                  QString("gx10:Here pod:Name zed:Name"));
     }
 
+    // #848: a row's handle always has its own copy's size, and a hash only from its own copy or a copy of that very size: gx10 has
+    // the file unhashed, a pod has it hashed; picked on gx10, the handle still finds gx10's file by name and size.
+    void aRowsHandleHasItsSizeAndOnlyAHashOfThatSize() {
+        const PlacedModels placed = placeModels({}, {host("gx10", {file("x.gguf", 100)}), host("pod", {file("x.gguf", 100, kH1)})});
+        QCOMPARE(placed.hostOnly.size(), 1);
+        QCOMPARE(placed.hostOnly.first().file.hash, QString()); // gx10's copy names the row
+        const ListedModel row = hostOnlyModel(placed.hostOnly.first());
+        QCOMPARE(row.host, QString("gx10"));
+        QCOMPARE(row.handle.value("hash").toString(), kH1);
+        QCOMPARE(row.handle.value("size").toDouble(), 100.0);
+        const ListedModel unhashed = hostOnlyModel(placeModels({}, {host("gx10", {file("x.gguf", 100)})}).hostOnly.first());
+        QVERIFY(!unhashed.handle.contains("hash"));
+        QCOMPARE(unhashed.handle.value("size").toDouble(), 100.0);
+        // An unsized pick takes no other copy's hash: nothing says it is that file.
+        const PlacedModels unsized = placeModels({}, {host("gx10", {file("x.gguf", -1)}), host("pod", {file("x.gguf", -1, kH1)})});
+        QCOMPARE(unsized.hostOnly.size(), 1);
+        const ListedModel bare = hostOnlyModel(unsized.hostOnly.first());
+        QCOMPARE(bare.host, QString("gx10"));
+        QVERIFY(!bare.handle.contains("hash"));
+        QVERIFY(!bare.handle.contains("size"));
+    }
+
     void aHostThatIsOffKeepsItsPlaceWithItsDate() {
         const PlacedModels placed = placeModels({file("x.gguf", 100)}, {host("gx10", {file("x.gguf", 100)}, true)});
         QCOMPARE(placed.local.at(0).size(), 2);

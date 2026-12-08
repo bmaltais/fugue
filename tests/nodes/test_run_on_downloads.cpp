@@ -92,8 +92,8 @@ Document loaded(const QJsonObject &json) {
 }
 
 // The FLUX.2 Klein 4B template as the owner opened it: Run on the pod, with their two files swapped in (withUses, the open flow's); with
-// `localEncode` its Text Encode is set to this computer.
-Document ownersKlein(bool localEncode = false) {
+// `localEncode` its Text Encode is set to this computer. `flux`: the diffusion model's handle instead of the owner's own.
+Document ownersKlein(bool localEncode = false, const QJsonObject &flux = {}) {
     QJsonObject json = templateJson(QStringLiteral("flux2-klein-4b"));
     QJsonObject graph = json.value("graph").toObject();
     graph.insert("run_on", pod);
@@ -113,7 +113,7 @@ Document ownersKlein(bool localEncode = false) {
         if (name == QLatin1String("qwen3/Qwen3-4B-Q8_0.gguf"))
             uses.insert(handle.value("hash").toString(), {{"resource", handle.value("resource")}, {"hash", ownQwen}, {"name", "Qwen3-4B-Q8_0.gguf"}});
         else if (name == QLatin1String("flux-2-klein-4b-fp8.safetensors"))
-            uses.insert(handle.value("hash").toString(), {{"resource", handle.value("resource")}, {"hash", ownFlux}, {"name", "flux-2-klein-4b.safetensors"}});
+            uses.insert(handle.value("hash").toString(), !flux.isEmpty() ? flux : QJsonObject{{"resource", handle.value("resource")}, {"hash", ownFlux}, {"name", "flux-2-klein-4b.safetensors"}});
     }
     return withUses(document, uses);
 }
@@ -440,6 +440,35 @@ private slots:
         const Planned made = plan(rig, kreaSamplerOnPod(), QString());
         QCOMPARE(made.check.states.value("style/sample"), NodeState::Skipped);
         QVERIFY(made.readers.isEmpty());
+    }
+
+    // #848: Load Models' warning that a file is not in the model folders is dropped when every node that reads it runs on a host that has it
+    // (withoutModelsOnRunTargets, onRunTarget), and kept when the host lacks it or a node here reads it too.
+    void aFileTheRunTargetHasIsNotMissing() {
+        Rig rig;
+        ProviderInstance instance;
+        instance.name = pod;
+        instance.type = QStringLiteral("runpod");
+        const auto missingFlux = [&](const Document &document, HostHas has) {
+            const CompiledGraph graph = compiled(document, rig.registry);
+            const GraphCheck check = checkGraph(graph, rig.environment(), {});
+            const HostHasFn hostHas = [&](const QString &host, const QJsonObject &handle) {
+                return host != pod ? HostHas::NotAHost : handle.value("name").toString().startsWith(QLatin1String("flux-2")) ? has : HostHas::Lacks;
+            };
+            int found = 0;
+            for (const Error &warning : withoutModelsOnRunTargets(check.warnings, graph, rig.registry, check, {instance}, hostHas))
+                found += warning.code == QLatin1String("model_missing") && warning.input == QLatin1String("diffusion_model");
+            return found;
+        };
+        QCOMPARE(missingFlux(ownersKlein(), HostHas::Lacks), 1);
+        QCOMPARE(missingFlux(ownersKlein(), HostHas::Has), 0);
+        QCOMPARE(missingFlux(ownersKlein(), HostHas::ByName), 0);
+        QCOMPARE(missingFlux(ownersKlein(true), HostHas::Has), 1); // Text Encode here reads it here too
+
+        // A file picked from the host's list and not hashed there: named by its type and name, found by name.
+        const QJsonObject byName{{"resource", "fugue/diffusion-model"}, {"name", "flux-2-klein-4b-Q8_0.gguf"}};
+        QCOMPARE(missingFlux(ownersKlein(false, byName), HostHas::Lacks), 1);
+        QCOMPARE(missingFlux(ownersKlein(false, byName), HostHas::Has), 0);
     }
 };
 

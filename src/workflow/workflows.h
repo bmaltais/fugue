@@ -414,6 +414,8 @@ public:
     bool readingNotice() const { return m_choice->readingLine(); }
     // What the App view keeps changed: the banner, the Get ready list and the Needs panel look again.
     void usesChanged();
+    // Where nodes run changed (Run on, a pin, a host's list): the banner looks again, naming only what is missing where it is read (#848).
+    void runTargetsChanged();
     // Makes `root` (one of downloadRoots) where downloads go from now on: the settings'
     // download_folder.
     Q_INVOKABLE void setDownloadRoot(const QString &root);

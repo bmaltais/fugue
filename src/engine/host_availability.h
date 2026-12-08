@@ -26,6 +26,16 @@ using HostAvailabilityFn = std::function<HostAvailability(const QList<QJsonObjec
 enum class HostHas { Has, Lacks, Unknown, NotAHost, ByName };
 using HostHasFn = std::function<HostHas(const QString &host, const QJsonObject &handle)>;
 
+// Whether a node placed on `target` (an instance's name) finds `handle` there with nothing to get: `target` is a host whose list has the file,
+// by hash or by name and size (#814). False for an empty target (this computer: its model folders decide) and for a name that is no host.
+// The one rule of Get ready's planner and of the check's missing-model warnings (#848).
+inline bool onRunTarget(const HostHasFn &hostHas, const QString &target, const QJsonObject &handle) {
+    if (target.isEmpty() || !hostHas)
+        return false;
+    const HostHas has = hostHas(target, handle);
+    return has == HostHas::Has || has == HostHas::ByName;
+}
+
 // `handle` with the size the workflow records for it (when `size` > 0): what a host's file it has not hashed yet is matched by (#814).
 inline QJsonObject withRecordedSize(QJsonObject handle, qint64 size) {
     if (size > 0)

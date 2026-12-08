@@ -416,8 +416,42 @@ private slots:
         e.hostHas = [](const QString &, const QJsonObject &) { return HostHas::Has; };
         const ReadinessPlan there = buildReadinessPlan(picked, e);
         QVERIFY(there.problems.isEmpty() && there.models.isEmpty());
-        picked.runOn.clear(); // not on a host: this machine's files, which are not looked for
-        QVERIFY(buildReadinessPlan(picked, e).problems.isEmpty());
+        picked.runOn.clear(); // not on a host: read here, where a file named by its name only cannot be used (#848)
+        QVERIFY(buildReadinessPlan(picked, e).problems.first().message.contains("this computer cannot use it"));
+    }
+
+    // #848: a host's file picked by name and size, its nodes pinned to gx10 by the pick. On gx10 (the pin) it is there. Run on another host
+    // that lacks that file (another of its name is not it) asks for it; Run on This computer says now that this computer cannot use it,
+    // instead of the run failing late.
+    void aHostsFilePickedByNameIsAskedWhereverTheRunOnSendsIt() {
+        const QJsonObject picked{{"resource", "fugue/lora"}, {"name", "flux.safetensors"}, {"size", 50.0}};
+        ReadinessRequest r;
+        r.unhashedFiles = QJsonArray{picked};
+        r.usesKnown = true;
+        r.uses.insert(modelUseKey(picked), {{}, false, {}, {QStringLiteral("gx10")}, {{QStringLiteral("latent.sample")}}});
+        ReadinessEnv e = env();
+        e.hostHas = [](const QString &host, const QJsonObject &handle) {
+            if (host != QLatin1String("gx10") && host != QLatin1String("spark"))
+                return HostHas::NotAHost;
+            return host == QLatin1String("gx10") && handle.value("size").toDouble() == 50.0 ? HostHas::Has : HostHas::Lacks;
+        };
+        r.runOn = QStringLiteral("auto");
+        ReadinessPlan plan = buildReadinessPlan(r, e);
+        QVERIFY2(plan.problems.isEmpty() && plan.models.isEmpty(), qPrintable(plan.problems.isEmpty() ? QString() : plan.problems.first().message));
+        r.runOn = QStringLiteral("spark");
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.problems.size(), 1);
+        QVERIFY(plan.problems.first().message.startsWith("spark does not have flux.safetensors"));
+        r.runOn = QStringLiteral("local");
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.problems.size(), 1);
+        QVERIFY(plan.problems.first().message.contains("this computer cannot use it"));
+        // Every host disabled after the pick: no host list to ask (no hostHas), so the file is read here and Get ready says so too.
+        r.runOn = QStringLiteral("auto");
+        e.hostHas = {};
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.problems.size(), 1);
+        QVERIFY(plan.problems.first().message.contains("this computer cannot use it"));
     }
 
     // Under a host, a node that follows it counts only the parts its stage reads there (run_targets.h helperStageReads): a Sampler does not
@@ -485,6 +519,45 @@ private slots:
         QVERIFY(plan.models.at(0).hostOnly);
         QCOMPARE(plan.models.at(0).fetchOn, QStringLiteral("gx10"));
         QVERIFY(!plan.models.at(1).hostOnly); // the download here
+    }
+
+    // #848: under Automatic, a node with no pin reads its files where Automatic sends it (env.automaticOn), not here by default. A model
+    // pick pinned Text Encode and the Sampler to the host; VAE Decode has no pin and Automatic sends it there too. The text encoder the host
+    // lacks is one row to get there (not a second one to download here), and the diffusion model only the host has is no problem line.
+    void aNodeOnAutomaticReadsItsFilesWhereAutomaticSendsIt() {
+        QJsonObject encoder = model("q.safetensors", m_bytes, "/a.safetensors", m_bytes.size());
+        encoder.insert("resource", "fugue/text-encoder");
+        QJsonObject picked{{"resource", "io.test.pack/lora"}, {"hash", sha256(m_other)}, {"name", "flux.gguf"}}; // the host's: no source
+        ReadinessRequest r;
+        r.models = QJsonArray{encoder, picked};
+        r.runOn = QStringLiteral("auto");
+        r.usesKnown = true;
+        const ReadinessRequest::ModelUse use{{}, true, {{QStringLiteral("latent.decode")}}, {QStringLiteral("SSH host"), QStringLiteral("SSH host")},
+                                             {{QStringLiteral("text.encode")}, {QStringLiteral("latent.sample")}}};
+        r.uses.insert(encoder.value("hash").toString(), use);
+        r.uses.insert(picked.value("hash").toString(), use);
+        ReadinessEnv e = env();
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{{QStringLiteral("SSH host"), qint64(50) << 30}}; };
+        e.hostHas = [&](const QString &host, const QJsonObject &handle) {
+            if (host != QLatin1String("SSH host"))
+                return HostHas::NotAHost;
+            return handle.value("name").toString() == QLatin1String("flux.gguf") ? HostHas::Has : HostHas::Lacks;
+        };
+        e.automaticOn = [](const QStringList &) { return QStringLiteral("SSH host"); };
+        // The banner's rule, the same answer (onRunTargets): the host's file is not missing where it is read, the encoder it lacks is.
+        QVERIFY(onRunTargets(r, e, picked));
+        QVERIFY(!onRunTargets(r, e, encoder));
+        ReadinessPlan plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 1); // one model, one row
+        QVERIFY(plan.models.first().hostOnly);
+        QCOMPARE(plan.models.first().fetchOn, QStringLiteral("SSH host"));
+        QVERIFY2(plan.problems.isEmpty(), qPrintable(plan.problems.isEmpty() ? QString() : plan.problems.first().message));
+
+        e.automaticOn = [](const QStringList &) { return QString(); }; // Automatic keeps VAE Decode here: it reads both files here
+        QVERIFY(!onRunTargets(r, e, picked)); // read here too: this machine's folders decide
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 2); // the encoder on the host and here
+        QCOMPARE(plan.problems.size(), 1); // the host's file is needed here too, and has no source
     }
 
     // #594: a model only another branch of a Switch holds is a non-blocking row apart: not in the models, the totals, the headline

@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import ".."
 import "../../menu/placement.js" as Placement
+import "../../kit"
 import "../../kit/KitKeys.js" as KitKeys
 
 // The list a choice, seed or model widget opens: entries of {text, value, detail, note, tip,
@@ -34,6 +35,10 @@ Popup {
     // The entries the query leaves (all of them with none), as the list shows them.
     readonly property var shown: filtered(entries, query)
     signal picked(var value)
+    // A row of chips under the search (the model menu's places, #848): [{id, text, tip, checked, off}]. A tap, or Space or Enter on the
+    // focused chip (Tab reaches them from the search), says chipPicked(id) and the menu stays open; the caller gives new entries.
+    property var chips: []
+    signal chipPicked(string id)
 
     // How wide it opens (one rule for every list, docs/ui-ergonomics.md 2026-11-27): at least the field that opened it
     // (`anchorWidth`, in the overlay's pixels), and as wide as its widest entry needs (text, place badge, detail, the
@@ -88,9 +93,10 @@ Popup {
         open()
     }
     margins: Placement.margin
-    height: Math.min(Math.min(list.contentHeight, rowHeight * maxRows) + searchHeight + 2 * padding,
+    height: Math.min(Math.min(list.contentHeight, rowHeight * maxRows) + searchHeight + chipsHeight + 2 * padding,
                      overlay ? Placement.maxExtent(overlay.height) : Infinity)
     readonly property real searchHeight: searchable ? rowHeight + 2 : 0
+    readonly property real chipsHeight: chipRow.visible ? chipRow.implicitHeight + 2 * look.unit : 0
     // Flipped above the widget, or shifted, so it stays inside the window (placement.js).
     onAboutToShow: {
         if (!overlay)
@@ -168,10 +174,59 @@ Popup {
             color: menu.look.menuRow
         }
     }
+    Flow {
+        id: chipRow
+        objectName: "widgetMenuChips"
+        visible: menu.chips.length > 0
+        y: menu.searchHeight + menu.look.unit
+        x: menu.look.unit
+        width: parent.width - 2 * menu.look.unit
+        spacing: menu.look.unit
+        Accessible.role: Accessible.Grouping
+        Accessible.name: qsTr("Places")
+        Repeater {
+            id: chipRepeater
+            model: menu.chips
+            delegate: KitChip {
+                id: chip
+                required property var modelData
+                required property int index
+                objectName: "widgetMenuChip-" + (chip.modelData.id === "" ? "all" : chip.modelData.id)
+                look: menu.look
+                pill: true
+                toned: true
+                text: chip.modelData.text
+                maxTextWidth: Math.max(20 * menu.look.unit, chipRow.width - 12 * menu.look.unit)
+                textElide: Text.ElideMiddle // a long name keeps its count
+                glyph: chip.modelData.checked ? "check" : chip.modelData.off ? "history" : ""
+                tip: chip.modelData.tip
+                current: chip.modelData.checked
+                activeFocusOnTab: true
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: chip.modelData.text + (chip.modelData.off ? ", " + qsTr("offline") : "")
+                Accessible.checked: chip.modelData.checked
+                onTapped: {
+                    const id = chip.modelData.id
+                    const keyed = chip.activeFocus // the new chips are new items: the keyboard's place goes to the same chip
+                    menu.chipPicked(id)
+                    if (keyed)
+                        Qt.callLater(() => menu.focusChip(id))
+                }
+                function step(by) {
+                    const to = chipRepeater.itemAt(Math.max(0, Math.min(chipRepeater.count - 1, chip.index + by)))
+                    if (to)
+                        to.forceActiveFocus(Qt.TabFocusReason)
+                }
+                Keys.onLeftPressed: step(Application.layoutDirection === Qt.RightToLeft ? 1 : -1)
+                Keys.onRightPressed: step(Application.layoutDirection === Qt.RightToLeft ? -1 : 1)
+                Keys.onDownPressed: list.forceActiveFocus()
+            }
+        }
+    }
     ListView {
         id: list
         objectName: "widgetMenuList"
-        y: menu.searchHeight
+        y: menu.searchHeight + menu.chipsHeight
         width: parent.width
         height: parent.height - y
         model: menu.shown
@@ -386,6 +441,13 @@ Popup {
         return c.toLowerCase() !== c.toUpperCase() || (c >= "0" && c <= "9") || c.charCodeAt(0) > 0x2e7f
     }
 
+    function focusChip(id: string): void {
+        for (let i = 0; i < chipRepeater.count; ++i) {
+            const chip = chipRepeater.itemAt(i) as KitChip
+            if (chip && menu.chips[i].id === id)
+                chip.forceActiveFocus(Qt.TabFocusReason)
+        }
+    }
     function firstIndex() {
         if (query === "")
             for (let i = 0; i < shown.length; ++i)

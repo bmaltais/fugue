@@ -12,6 +12,8 @@
 #include <QTemporaryDir>
 #include <QScopeGuard>
 #include <QtTest>
+#include <functional>
+#include <memory>
 #include <QUndoStack>
 
 #include "canvas/canvas_model.h"
@@ -27,6 +29,7 @@
 #include "engine/paths.h"
 #include "engine/prompt_styles.h"
 #include "engine/registry.h"
+#include "engine/run_targets.h"
 #include "nodes/builtin.h"
 #include "widget_fixture.h"
 #include "workflow/model_downloads.h"
@@ -679,7 +682,13 @@ private slots:
             if (!each.toMap().value("catalog").toBool())
                 listed << each;
         QCOMPARE(listed.size(), 2);
-        const QVariantMap row = listed.first().toMap();
+        const auto named = [&listed](const QString &name) {
+            for (const QVariant &each : listed)
+                if (each.toMap().value("name").toString() == name)
+                    return each.toMap();
+            return QVariantMap();
+        };
+        const QVariantMap row = named("z-image-turbo-Q8_0.gguf");
         QVERIFY(row.value("remote").toBool());
         QCOMPARE(row.value("host").toString(), QStringLiteral("gx10"));
         QCOMPARE(row.value("name").toString(), QStringLiteral("z-image-turbo-Q8_0.gguf"));
@@ -717,13 +726,28 @@ private slots:
         f.canvas.undoStack()->undo();
         f.canvas.undoStack()->undo(); // back before the person's pin
 
-        // A file the host has not hashed: it is asked to, and the picker says so; nothing is stored.
+        // A file the host has not hashed (#848): named by its name and size, and the nodes go to the host; the run finds it there by both
+        // and plans no download (hostModelLacks), and the host is asked to hash it. Another file of that name (another size, or a handle
+        // with no size, as another host's file would be matched) is not it: a download question, not a silent wrong file.
         const int asked = int(host.requestsTo("POST", "/fugue/v1/models").size());
-        const QString message = f.edits.setRemoteModel("load", "diffusion_model", listed.at(1).toMap().value("handle").toMap(), "gx10");
-        QVERIFY(message.contains("hash"));
-        QTRY_COMPARE_WITH_TIMEOUT(int(host.requestsTo("POST", "/fugue/v1/models").size()), asked + 1, 5000);
-        QVERIFY(QJsonDocument::fromJson(host.requestsTo("POST", "/fugue/v1/models").last().body).object().value("hash").toBool());
-        QVERIFY(f.stored("load", "diffusion_model").toObject().value("name").toString() != "unhashed.gguf"); // nothing was stored for it
+        QCOMPARE(f.edits.setRemoteModel("load", "diffusion_model", named("unhashed.gguf").value("handle").toMap(), "gx10"), QString());
+        const QJsonObject byName = f.stored("load", "diffusion_model").toObject();
+        QCOMPARE(byName.value("name").toString(), QStringLiteral("unhashed.gguf"));
+        QVERIFY(!byName.contains("hash"));
+        QCOMPARE(byName.value("size").toDouble(), 5.0);
+        QCOMPARE(f.canvas.document().graph.nodes.value("sample").provider, QStringLiteral("gx10"));
+        QTRY_VERIFY_WITH_TIMEOUT(int(host.requestsTo("POST", "/fugue/v1/models").size()) > asked, 5000);
+        QVERIFY(host.requestsTo("POST", "/fugue/v1/models").last().body.contains("diffusion_models/unhashed.gguf"));
+        const HostHasFn has = cache.hasFunction({gx10});
+        QCOMPARE(has("gx10", byName), HostHas::Has);
+        QVERIFY(hostModelLacks({{"sample", "gx10", "unhashed.gguf", byName, false}}, has).isEmpty());
+        QJsonObject otherSize = byName;
+        otherSize.insert("size", 6.0);
+        QCOMPARE(has("gx10", otherSize), HostHas::Lacks);
+        QJsonObject noSize = byName;
+        noSize.remove("size");
+        QCOMPARE(has("gx10", noSize), HostHas::Lacks);
+        f.canvas.undoStack()->undo();
         // Deleting the node that made a host pin takes the pin back with it: no stale pin sends the sampler to gx10.
         QCOMPARE(f.edits.setRemoteModel("load", "diffusion_model", row.value("handle").toMap(), "gx10"), QString());
         QCOMPARE(f.canvas.document().graph.nodes.value("sample").provider, QStringLiteral("gx10"));
@@ -732,6 +756,140 @@ private slots:
         f.canvas.commit(without, "Delete");
         QCOMPARE(f.canvas.document().graph.nodes.value("sample").provider, QString());
         QVERIFY(!f.canvas.document().layout.value("nodes").toObject().value("sample").toObject().contains("host_pin"));
+    }
+
+    // #848: after a pick of a file the host has not hashed, the host is asked again while it hashes, and no longer once an ask fails
+    // (the kept list still says hashing), the host is no longer paired here, or the widget editor is gone.
+    void hashPollingStopsAtAFailedAskAGoneHostOrAGoneEditor() {
+        ProviderInstance gx10;
+        gx10.name = QStringLiteral("gx10");
+        gx10.type = QStringLiteral("fugue-helper");
+        gx10.address = QStringLiteral("http://gx10.example:8787");
+        fugue::test::FakeHttpServer host;
+        QVERIFY(host.listen());
+        bool fail = false;
+        host.on("POST", "/fugue/v1/models", [&](const fugue::test::HttpRequest &) {
+            if (fail)
+                return fugue::test::HttpResponse{500, QByteArrayLiteral(R"({"error": {"code": "helper_failed", "message": "boom"}})")};
+            const QJsonObject reply{{"models", QJsonArray{QJsonObject{{"name", "diffusion_models/unhashed.gguf"}, {"size", 5.0}, {"sha256", QJsonValue()},
+                                                                      {"folder", "diffusion_models"}}}},
+                                    {"hashing", 1}};
+            return fugue::test::HttpResponse{200, QJsonDocument(reply).toJson(QJsonDocument::Compact)};
+        });
+        const auto reach = [&host](const ProviderInstance &paired) {
+            ProviderInstance atTheFake = paired;
+            atTheFake.address = QString::fromLatin1(host.origin());
+            return createProvider(atTheFake);
+        };
+        const auto asks = [&host] { return int(host.requestsTo("POST", "/fugue/v1/models").size()); };
+        const QVariantMap handle{{"resource", "fugue/diffusion-model"}, {"name", "unhashed.gguf"}, {"size", 5.0}};
+        const char *graph = R"({"fugue": 1,
+          "graph": {"nodes": {"load": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {}},
+                              "sample": {"type": "fugue/sampler", "version": "1.5.0", "inputs": {"model": {"from": "load.model"}}}}},
+          "layout": {"nodes": {"load": {"pos": [0, 0]}, "sample": {"pos": [400, 0]}}}})";
+        // Polls until `stop` is done, then asks no more over many intervals.
+        const auto stopsAfter = [&](const std::function<void(std::unique_ptr<Fixture> &, bool &paired)> &stop) {
+            QTemporaryDir kept;
+            HostModelCache cache(kept.filePath("lists"));
+            bool fetched = false;
+            fail = false;
+            cache.refresh(gx10, false, {}, [&fetched](const HostModelList &) { fetched = true; }, reach);
+            QTRY_VERIFY_WITH_TIMEOUT(fetched, 5000);
+            bool paired = true;
+            auto f = std::make_unique<Fixture>();
+            f->canvas.setDocument(document(graph));
+            f->edits.setHostModels([&paired, gx10] { return paired ? QList<ProviderInstance>{gx10} : QList<ProviderInstance>{}; }, &cache, reach, 10);
+            const int before = asks();
+            QCOMPARE(f->edits.setRemoteModel("load", "diffusion_model", handle, "gx10"), QString());
+            QTRY_VERIFY_WITH_TIMEOUT(asks() >= before + 3, 5000); // the hash ask, then polls
+            stop(f, paired);
+            QTest::qWait(40);
+            const int settled = asks();
+            QTest::qWait(150);
+            QCOMPARE(asks(), settled);
+        };
+        stopsAfter([&fail](std::unique_ptr<Fixture> &, bool &) { fail = true; });
+        stopsAfter([](std::unique_ptr<Fixture> &, bool &paired) { paired = false; });
+        stopsAfter([](std::unique_ptr<Fixture> &f, bool &) { f.reset(); });
+    }
+
+    // #848: with a host's list known, the picker's chips are All, This computer and the host, each with its count; the menu opens on where
+    // the node runs (the provider nodes the model reaches), a chip keeps the files at that place, and a file not where the node runs says so.
+    void thePickersPlacesFollowWhereTheNodeRunsAndMarkWhatIsNotThere() {
+        QTemporaryDir kept, models;
+        QVERIFY(test::writeFixtureFile(models.filePath("diffusion_models/here-only.gguf"), "x"));
+        QVERIFY(test::writeFixtureFile(models.filePath("diffusion_models/shared.gguf"), "y"));
+        ProviderInstance gx10;
+        gx10.name = QStringLiteral("gx10");
+        gx10.type = QStringLiteral("fugue-helper");
+        gx10.address = QStringLiteral("http://gx10.example:8787");
+        fugue::test::FakeHttpServer host;
+        QVERIFY(host.listen());
+        const QJsonObject reply{{"models", QJsonArray{QJsonObject{{"name", "diffusion_models/shared.gguf"}, {"size", 1.0}, {"sha256", QJsonValue()}, {"folder", "diffusion_models"}},
+                                                       QJsonObject{{"name", "diffusion_models/there-only.gguf"}, {"size", 9.0}, {"sha256", QJsonValue()}, {"folder", "diffusion_models"}}}},
+                                {"hashing", 0}};
+        host.on("POST", "/fugue/v1/models", [&](const fugue::test::HttpRequest &) {
+            return fugue::test::HttpResponse{200, QJsonDocument(reply).toJson(QJsonDocument::Compact)};
+        });
+        HostModelCache cache(kept.filePath("lists"));
+        const auto reach = [&host](const ProviderInstance &paired) {
+            ProviderInstance atTheFake = paired;
+            atTheFake.address = QString::fromLatin1(host.origin());
+            return createProvider(atTheFake);
+        };
+        bool fetched = false;
+        cache.refresh(gx10, false, {}, [&fetched](const HostModelList &) { fetched = true; }, reach);
+        QTRY_VERIFY_WITH_TIMEOUT(fetched, 5000);
+
+        Fixture f;
+        f.canvas.setDocument(document(R"({
+          "fugue": 1,
+          "graph": {"nodes": {
+            "load": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {}},
+            "sample": {"type": "fugue/sampler", "version": "1.5.0", "inputs": {"model": {"from": "load.model"}}}
+          }},
+          "layout": {"nodes": {"load": {"pos": [0, 0]}, "sample": {"pos": [400, 0]}}}
+        })"));
+        f.edits.setModelRoots({models.path()});
+        f.edits.setModelSource([](const QString &, const QStringList &, std::function<void(QList<WidgetEdit::Model>)> done) { done({}); });
+        f.edits.setHostModels([gx10] { return QList<ProviderInstance>{gx10}; }, &cache, reach);
+        QString runsOn; // where RunOnModel says the nodes go
+        QStringList askedAbout;
+        f.edits.setRunTarget([&](const QStringList &nodes) {
+            askedAbout = nodes;
+            return runsOn;
+        });
+        f.edits.requestModels("load", "diffusion_model");
+
+        QCOMPARE(f.edits.runPlace("load", "diffusion_model"), QStringLiteral("computer"));
+        QCOMPARE(askedAbout, QStringList{"sample"}); // a loader runs where the nodes its model reaches do
+        runsOn = QStringLiteral("gx10");
+        QCOMPARE(f.edits.runPlace("load", "diffusion_model"), QStringLiteral("host:gx10"));
+
+        QStringList chips;
+        for (const QVariant &chip : f.edits.modelPlaces("load", "diffusion_model"))
+            chips << chip.toMap().value("id").toString() + "=" + chip.toMap().value("count").toString();
+        QCOMPARE(chips, (QStringList{"=3", "computer=2", "host:gx10=2"}));
+
+        const auto rows = [&](const QString &place) {
+            QMap<QString, QVariantMap> byName;
+            for (const QVariant &each : f.edits.models("load", "diffusion_model", place))
+                if (!each.toMap().value("catalog").toBool())
+                    byName.insert(each.toMap().value("name").toString(), each.toMap());
+            return byName;
+        };
+        QCOMPARE(rows("host:gx10").keys(), (QStringList{"shared.gguf", "there-only.gguf"}));
+        QCOMPARE(rows("computer").keys(), (QStringList{"here-only.gguf", "shared.gguf"}));
+        const QMap<QString, QVariantMap> all = rows({});
+        QCOMPARE(all.size(), 3);
+        QCOMPARE(all.value("here-only.gguf").value("notAt").toString(), QStringLiteral("Not on gx10"));
+        QVERIFY(!all.value("shared.gguf").contains("notAt"));
+        QVERIFY(all.value("shared.gguf").value("where").toString().contains("gx10 (by name)"));
+        QVERIFY(!all.value("there-only.gguf").contains("notAt"));
+        QCOMPARE(all.value("there-only.gguf").value("host").toString(), QStringLiteral("gx10"));
+        runsOn.clear(); // this computer: what only the host has is marked
+        QCOMPARE(rows({}).value("there-only.gguf").value("notAt").toString(), QStringLiteral("Not on this computer"));
+        QVERIFY(!rows({}).value("here-only.gguf").contains("notAt"));
     }
 
     void theModelPickerListsModelsOfTheInputsType() {

@@ -280,13 +280,19 @@ private slots:
         QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + kHash}}), HostHas::Has);
         QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + QString(64, 'b')}}), HostHas::Lacks);
         QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 50)), HostHas::Has);         // "loras/" on the host, "lora" here
-        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors")), HostHas::Has);             // by name alone, as the helper does
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors")), HostHas::Lacks);           // a name alone is not this file (#848)
         QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 70)), HostHas::Lacks);       // another size: not this file
         QCOMPARE(has("gx10", file("fugue/diffusion-model", "z.gguf", 4000)), HostHas::Has);      // "diffusion_models/" on the host
         QCOMPARE(has("gx10", file("fugue/lora", "deep.safetensors", 60)), HostHas::Has);         // in a subfolder, by its file name
-        QCOMPARE(has("gx10", file("fugue/lora", "style/deep.safetensors")), HostHas::Has);       // by the end of its path
+        QCOMPARE(has("gx10", file("fugue/lora", "style/deep.safetensors", 60)), HostHas::Has);   // by the end of its path
         QCOMPARE(has("gx10", file("fugue/checkpoint", "plain.safetensors", 80)), HostHas::Has);  // straight in a root
         QCOMPARE(has("gx10", file("fugue/lora", "other.safetensors")), HostHas::Lacks);
+        // #848: a pick on gx10 carrying another host's hash of its file: gx10's unhashed copy is found by the size the pick carries.
+        QJsonObject podHashed = file("fugue/lora", "flux.safetensors", 50);
+        podHashed.insert("hash", "sha256:" + QString(64, 'b'));
+        QCOMPARE(has("gx10", podHashed), HostHas::ByName);
+        podHashed.remove("size");
+        QCOMPARE(has("gx10", podHashed), HostHas::Lacks); // without the size nothing says it is this file
         QCOMPARE(has("gx10", file("fugue/checkpoint", "fal-ai/flux/schnell")), HostHas::NotAHost); // a name a provider serves, no file
         QCOMPARE(has("elsewhere", file("fugue/lora", "flux.safetensors")), HostHas::NotAHost);
         m_host.on("POST", "/fugue/v1/models", [](const HttpRequest &) {

@@ -312,6 +312,7 @@ Workflows::Workflows(CanvasModel *canvas, const Registry *registry, CommandRegis
                                      this);
     // What was installed, trusted or downloaded changes what the banner lacks (the registry reload does the same for packs).
     connect(m_readiness, &ReadinessSheet::finished, this, [this] { refreshMissing(false); });
+    connect(m_readiness, &ReadinessSheet::hostListsRefreshed, this, &Workflows::runTargetsChanged);
     // Use what you have (#605): a row of the sheet offers the file on disk beside its download.
     m_readiness->setUseSource([this](const QString &hash) { return onDiskOffer(hash); });
     connect(m_readiness, &ReadinessSheet::useRequested, this, [this](const QStringList &hashes, int token) { useOnDisk(hashes, token); });
@@ -610,6 +611,8 @@ QVariantMap Workflows::onDiskOffer(const QString &hash) const {
 void Workflows::useOnDisk(const QStringList &hashes, int token) { m_choice->ask(hashes, token); }
 
 void Workflows::cancelUses(int token) { m_choice->cancel(token); }
+
+void Workflows::runTargetsChanged() { refreshMissing(false); }
 
 void Workflows::usesChanged() {
     m_onDiskKey.clear();
@@ -1769,7 +1772,14 @@ QString Workflows::missingNotice(const Document &document, const QString &title,
     for (const MissingModel &model : downloadable(wanted, library))
         if (const std::optional<PortType> type = PortType::parse(model.handle.value(QStringLiteral("resource")).toString()))
             types << *type;
-    const QList<MissingModel> absent = library.missing(wanted, hashes); // with the fitted folders
+    QList<MissingModel> absent = library.missing(wanted, hashes); // with the fitted folders
+    {
+        // Not missing where it is read: every node that takes it runs on a host that has it (#848), as Get ready counts it.
+        ReadinessEnv env{library};
+        m_readiness->placeRuns(env);
+        const ReadinessRequest request = requestFor(document, *m_registry);
+        absent.removeIf([&](const MissingModel &model) { return onRunTargets(request, env, withRecordedSize(model.handle, model.size)); });
+    }
     QStringList models;
     for (const MissingModel &model : absent) {
         const QString name = model.handle.value(QStringLiteral("name")).toString();

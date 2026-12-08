@@ -32,9 +32,12 @@
 #include <QStringList>
 
 #include "engine/host_models.h"
+#include "engine/model_offers.h"
 
 namespace fugue {
 
+class HostModelCache;
+class Registry;
 struct ProviderInstance;
 
 enum class PlaceKind { Helper, Ssh, RunPod };
@@ -85,6 +88,7 @@ struct HostOnlyFile {
     PlaceFile file; // the one that names the row: the first by name, then by host (never by hash, which a host gives later)
     QList<ModelAt> at;
     bool maybeHere = false; // a file here has its name and could be it, but the name does not tell which
+    QString hash;           // `file`'s hash, else that of the first copy of the same known size that has one (in `file`'s order)
 };
 
 struct PlacedModels {
@@ -100,7 +104,38 @@ PlacedModels placeModels(const QList<PlaceFile> &local, const QList<HostPlace> &
 // ComfyUI's layout or in a root) becomes a file of each such type. `notUp`: the instance has no address (a RunPod pod that is not up).
 HostPlace hostPlaceOf(const ProviderInstance &instance, const HostModelList &list, const QHash<QString, QStringList> &typesOfFolder, bool notUp = false);
 
+// A model only hosts have, as a list of models has it (`remote`, named by the first host that has that very file); its family is the
+// caller's to say. Its handle has the hash when it has one and the size when known: a host's file of that name and size is it (#848).
+ListedModel hostOnlyModel(const HostOnlyFile &only);
+
 // A place as the details say it: "this computer", "gx10 (same hash)", "pod (by name, offline, its list of 1 Dec)".
 QString placeText(const ModelAt &at);
+
+// The hosts whose kept lists are places: the enabled paired helpers (SSH hosts too) and RunPod instances, whose last report is still the
+// list of their place when no pod is up. The model library and a node's model picker read the same ones.
+QList<ProviderInstance> modelHosts(const QList<ProviderInstance> &all);
+// Their kept lists for the merge (hostPlaceOf, asking no host), each file one of a type takes (a type takes the files of its extensions).
+QList<HostPlace> keptHostPlaces(const QList<ProviderInstance> &hosts, const HostModelCache &cache, const QHash<QString, QStringList> &typesOfFolder,
+                                const Registry *registry);
+
+// The ids of the places, as a chip names one: "" is every model, "computer" the files here, "host:<name>" those a host has.
+QString computerPlace();
+QString hostPlace(const QString &host);
+// Whether a model is at the place: `local`, it is a file here; `at`, the places placeModels found it at.
+bool atPlace(bool local, const QList<ModelAt> &at, const QString &place);
+
+// A chip of the places (#848): the model library's and a node's model picker's.
+struct PlaceChip {
+    QString id;    // the place
+    QString label;
+    int count = 0; // the place's model files
+    bool off = false;
+    QString why;   // the tooltip
+    bool operator==(const PlaceChip &other) const {
+        return id == other.id && label == other.label && count == other.count && off == other.off && why == other.why;
+    }
+};
+// All, This computer, then each host with a file (`counts`, by place id), in the hosts' order; none while no host has one.
+QList<PlaceChip> placeChips(const QList<HostPlace> &hosts, const QHash<QString, int> &counts);
 
 } // namespace fugue

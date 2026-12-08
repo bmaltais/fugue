@@ -411,6 +411,80 @@ std::optional<QString> typeFromPack(const ReadinessPlan &plan, const QString &re
 
 } // namespace
 
+ModelReadAt modelReadAt(const ReadinessRequest &request, const ReadinessEnv &env, const QString &useKey, const QJsonObject &asked) {
+    ReadinessRequest::ModelUse use = request.uses.value(useKey, ReadinessRequest::ModelUse{{}, true, {}, {}, {}});
+    const QString resource = asked.value(QStringLiteral("resource")).toString();
+    if (request.usesKnown && !request.uses.contains(useKey))
+        use = ReadinessRequest::ModelUse{}; // read by Fugue's own kernels only: they run here, whatever Run on says
+    const bool runOnChosen = !request.runOn.isEmpty() && request.runOn != QLatin1String("auto");
+    for (qsizetype i = 0; i < use.autoPins.size(); ++i) { // a model pick's own pin gives way to the workflow's Run on
+        if (runOnChosen) {
+            use.unpinned = true;
+            use.unpinnedNeeds.append(use.autoNeeds.value(i));
+        } else if (!use.pins.contains(use.autoPins.at(i)) && readsOnHost(use.autoNeeds.value(i), resource))
+            use.pins << use.autoPins.at(i);
+    }
+    QStringList hosts;
+    bool here = false;
+    const auto toHost = [&](const QString &pin) {
+        if (!hosts.contains(pin))
+            hosts << pin;
+    };
+    if (use.unpinned) {
+        if (!request.runsOnHost()) {
+            // Automatic: each node reads the file where Automatic sends it (#848), a host only the parts its stage reads there.
+            const QList<QStringList> each = use.unpinnedNeeds.isEmpty() ? QList<QStringList>{{}} : use.unpinnedNeeds;
+            for (const QStringList &needs : each) {
+                const QString target = env.automaticOn && request.runOn != QLatin1String("local") ? env.automaticOn(needs) : QString();
+                if (target.isEmpty())
+                    here = true;
+                else if (readsOnHost(needs, resource))
+                    toHost(target);
+            }
+        } else if (use.unpinnedNeeds.isEmpty())
+            toHost(request.runOn);
+        else if (!env.followsRunOn) {
+            if (std::any_of(use.unpinnedNeeds.cbegin(), use.unpinnedNeeds.cend(),
+                            [&](const QStringList &needs) { return readsOnHost(needs, resource); }))
+                toHost(request.runOn);
+        }
+        else {
+            // Only the nodes the host can run follow it (the scheduler's test); the others stay on Automatic and read the file here.
+            for (const QStringList &needs : std::as_const(use.unpinnedNeeds)) {
+                const bool follows = std::any_of(needs.cbegin(), needs.cend(), [&](const QString &capability) {
+                    return helperCapabilities().contains(capability) && env.followsRunOn(request.runOn, capability);
+                });
+                if (!follows)
+                    here = true;
+                else if (readsOnHost(needs, resource)) // a node that follows Run on reads there only the parts its stage reads
+                    toHost(request.runOn);
+            }
+        }
+    }
+    for (const QString &pin : use.pins) {
+        if (request.runsOnHost() && pin == request.runOn)
+            toHost(pin);
+        else if (env.hostHas && env.hostHas(pin, asked) != HostHas::NotAHost)
+            toHost(pin);
+        else
+            here = true;
+    }
+    return {hosts, here};
+}
+
+bool readByTargets(const ReadinessRequest &request, const ReadinessEnv &env) {
+    return request.runsOnHost() || (!request.uses.isEmpty() && env.hostHas);
+}
+
+bool onRunTargets(const ReadinessRequest &request, const ReadinessEnv &env, const QJsonObject &asked) {
+    const QString key = modelUseKey(asked);
+    if (key.isEmpty() || !readByTargets(request, env))
+        return false;
+    const ModelReadAt at = modelReadAt(request, env, key, asked);
+    return !at.here && !at.hosts.isEmpty()
+           && std::all_of(at.hosts.cbegin(), at.hosts.cend(), [&](const QString &host) { return onRunTarget(env.hostHas, host, asked); });
+}
+
 ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const ReadinessEnv &env) {
     ReadinessPlan plan;
     PackPrompts prompts = env.prompts;
@@ -511,7 +585,17 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
         // and any other node reads this machine's file. A model on two targets is checked on both: the host's list for each host it goes to
         // (a row to get it there, even when the file is here) and this machine's files for the nodes that stay.
         QJsonArray entries = wanted;
-        if (!optional && (request.runsOnHost() || (!request.uses.isEmpty() && env.hostHas))) {
+        // A file with no hash (a host's, picked by name #848) is no file this computer can give a node: say so now, not at the run.
+        const auto nameOnlyHere = [&plan](const QJsonObject &handle) {
+            plan.problems << problem(QStringLiteral("model_missing"),
+                                     QStringLiteral("%1 is named by its name only (a host's file, not hashed), so this computer cannot use it.")
+                                         .arg(handle.value(QStringLiteral("name")).toString()),
+                                     QStringLiteral("Run the nodes that take it on the host that has it, or put the file in this computer's model folder and pick it again."));
+        };
+        if (!optional && !readByTargets(request, env)) // no host to read on (every host off): each such file is read here
+            for (const QJsonValue file : request.unhashedFiles)
+                nameOnlyHere(file.toObject());
+        if (!optional && readByTargets(request, env)) {
             entries = QJsonArray();
             bool unknown = false;
             QJsonArray toCheck = wanted;
@@ -556,65 +640,22 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                     asked.insert(QStringLiteral("size"), sizeValue);
                 if (hash.isEmpty()) // neither a hash nor a name: nothing to look for
                     continue;
-                const QString useKey = companionOf.value(hash, hash);
-                ReadinessRequest::ModelUse use = request.uses.value(useKey, ReadinessRequest::ModelUse{{}, true, {}, {}, {}});
-                const QString resource = handle.value(QStringLiteral("resource")).toString();
-                if (request.usesKnown && !request.uses.contains(useKey))
-                    use = ReadinessRequest::ModelUse{}; // read by Fugue's own kernels only: they run here, whatever Run on says
-                const bool runOnChosen = !request.runOn.isEmpty() && request.runOn != QLatin1String("auto");
-                for (qsizetype i = 0; i < use.autoPins.size(); ++i) { // a model pick's own pin gives way to the workflow's Run on
-                    if (runOnChosen) {
-                        use.unpinned = true;
-                        use.unpinnedNeeds.append(use.autoNeeds.value(i));
-                    } else if (!use.pins.contains(use.autoPins.at(i)) && readsOnHost(use.autoNeeds.value(i), resource))
-                        use.pins << use.autoPins.at(i);
-                }
-                QStringList hosts;
-                bool here = false;
-                const auto toHost = [&](const QString &pin) {
-                    if (!hosts.contains(pin))
-                        hosts << pin;
-                };
-                if (use.unpinned) {
-                    if (!request.runsOnHost())
-                        here = true;
-                    else if (use.unpinnedNeeds.isEmpty())
-                        toHost(request.runOn);
-                    else if (!env.followsRunOn) {
-                        if (std::any_of(use.unpinnedNeeds.cbegin(), use.unpinnedNeeds.cend(),
-                                        [&](const QStringList &needs) { return readsOnHost(needs, resource); }))
-                            toHost(request.runOn);
-                    }
-                    else {
-                        // Only the nodes the host can run follow it (the scheduler's test); the others stay on Automatic and read the file here.
-                        for (const QStringList &needs : std::as_const(use.unpinnedNeeds)) {
-                            const bool follows = std::any_of(needs.cbegin(), needs.cend(), [&](const QString &capability) {
-                                return helperCapabilities().contains(capability) && env.followsRunOn(request.runOn, capability);
-                            });
-                            if (!follows)
-                                here = true;
-                            else if (readsOnHost(needs, resource)) // a node that follows Run on reads there only the parts its stage reads
-                                toHost(request.runOn);
-                        }
-                    }
-                }
-                for (const QString &pin : use.pins) {
-                    if (request.runsOnHost() && pin == request.runOn)
-                        toHost(pin);
-                    else if (env.hostHas && env.hostHas(pin, asked) != HostHas::NotAHost)
-                        toHost(pin);
+                const ModelReadAt at = modelReadAt(request, env, companionOf.value(hash, hash), asked);
+                const QStringList &hosts = at.hosts;
+                const bool here = at.here;
+                if (here || hosts.isEmpty()) {
+                    if (!entry.value(QStringLiteral("hash")).toString().isEmpty())
+                        entries.append(entry);
                     else
-                        here = true;
+                        nameOnlyHere(handle);
                 }
-                if ((here || hosts.isEmpty()) && !entry.value(QStringLiteral("hash")).toString().isEmpty())
-                    entries.append(entry); // a file with no hash is not looked for here: it is not a download
                 for (const QString &host : std::as_const(hosts)) {
                     const HostHas has = env.hostHas ? env.hostHas(host, asked) : HostHas::Unknown;
                     if (has == HostHas::Unknown) {
                         unknown = true;
                         continue;
                     }
-                    if (has == HostHas::Has || has == HostHas::ByName) // by name and size: the run uses it at once and the host verifies it (#814)
+                    if (onRunTarget(env.hostHas, host, asked)) // by name and size too: the run uses it at once and the host verifies it (#814)
                         continue;
                     QString name = handle.value(QStringLiteral("name")).toString();
                     qint64 size = sizeValue.isDouble() && sizeValue.toDouble() >= 0 ? qint64(sizeValue.toDouble()) : -1;
