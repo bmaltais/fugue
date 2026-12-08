@@ -216,7 +216,10 @@ private slots:
             write(QStringLiteral("m%1.gguf").arg(i).toUtf8().constData(), "x");
         }
         ModelInspector inspector(path("helper.sh"), path("cache.json"));
-        const QHash<QString, EngineModel> answers = inspector.inspect(files, [this] { return !runs().isEmpty(); });
+        // Stops once the first batch is kept. Not "once the helper started": stop is also checked while a batch runs, and
+        // ends it at once, so a slow machine would cut the first batch short.
+        const QHash<QString, EngineModel> answers =
+            inspector.inspect(files, [&] { return inspector.cached(files[0]).has_value(); });
         QCOMPARE(runs(), QStringList{"41"}); // the first batch ran, the other two did not
         QCOMPARE(answers.size(), 40);
         QVERIFY(inspector.cached(files[39]));
