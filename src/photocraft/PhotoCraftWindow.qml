@@ -87,9 +87,15 @@ ApplicationWindow {
     KitOverlayMirror { window: win }
     // Every tooltip takes the look of its own window (ToolTipStyle.shownLook): PhotoCraft's here, Fugue's in the others.
     ToolTipStyle { id: tipStyle; look: App.theme.look; windowWidth: win.width }
-    // No tooltip over an open menu of the panel (spec 4.2): the engine's one tooltip is hidden while one is open.
+    // No tooltip over an open menu of the panel (spec 4.2): the engine's one tooltip is hidden while one is open, for this window's controls
+    // only. A menu stays open when the pointer goes to another window (it closes on a press in its own), and that window's tips still show.
     property int menusOpen: 0
-    Binding { target: tipStyle.tip; property: "opacity"; value: 0; when: win.menusOpen > 0 }
+    Binding {
+        target: tipStyle.tip
+        property: "opacity"
+        value: 0
+        when: win.menusOpen > 0 && tipStyle.tip.parent !== null && tipStyle.tip.parent.Window.window === win
+    }
     PhotoCraftPlaceQuestion { places: win.panel ? win.panel.places : null }
 
     // The poll runs only while the window is on screen.
