@@ -336,6 +336,26 @@ private slots:
         QCOMPARE(app.zoom(), zoom);
     }
 
+    // An open multiline field whose text overflows, resized (its node or panel narrows and widens): the scroll bar's room follows
+    // without a binding loop on the text's width (it warned at a width where the text came to overflow).
+    void anOverflowingMultilineFieldResizesWithoutABindingLoop() {
+        WidgetApp app;
+        QVERIFY(app.open());
+        app.click(app.in("all", "notes"));
+        QTRY_COMPARE(app.focused()->objectName(), QString("widgetArea"));
+        QQuickItem *edit = app.focused();
+        edit->setProperty("text", QString("word ").repeated(200));
+        QTRY_VERIFY(edit->property("gutter").toReal() > 0);
+        QQuickItem *host = app.widget("all", "notes");
+        for (int w = 300; w >= 10; --w) {
+            host->setWidth(w);
+            QCoreApplication::processEvents();
+        }
+        host->setWidth(300);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+        QTRY_VERIFY(edit->property("gutter").toReal() > 0); // still overflowing: the bar keeps its room
+    }
+
     void aMultilineFieldTakesNewLinesUntilFocusLeaves() {
         WidgetApp app;
         QVERIFY(app.open());
