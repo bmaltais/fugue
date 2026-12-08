@@ -97,9 +97,12 @@ scripts/devkit/bin/dev shot out.png; scripts/devkit/bin/dev errors; scripts/devk
 checkout drives its own app, sandbox home and probe, and every command acts on the session of the worktree it is run in
 (`DEV_SESSION=NAME` for a second one from the same worktree; every command of it needs the same name).
 
-`dev find` also lists the items of the Settings window (when it is popped out of its sheet into a window of its own, #942), after the main window's, in the Settings window's own coordinates:
-its place in the session is the compositor's (`swaymsg -t get_tree` in the session's socket, the node's `rect` plus `window_rect`), so `dev press`
-of one of its items is a `dev click` at that offset plus the item's middle. The main window's items are as before.
+`dev find` also lists the items of the program's other windows (the Settings window popped out of its sheet, #942; the PhotoCraft panel;
+the Model library), after the main window's, each in its own window's coordinates. `dev press`, `rpress` and `drag` add where that window
+sits in the session (the devkit's `app_window_origin`, from the compositor's tree), so a centred window that does not fill the screen is hit
+where it is. They take the first window of Fugue unless `FUGUE_DEV_WINDOW`, a regular expression on the title, names another:
+`FUGUE_DEV_WINDOW='^Fugue PhotoCraft$' scripts/devkit/bin/dev press photoCraftMore` (`^Fugue Settings$`, `^Fugue Model library$`).
+`fugue photocraft` opens the panel alone, so there it is the first window. A point `X,Y` given to `drag` is on the screen, as before.
 
 ### How a tour finds its targets
 
