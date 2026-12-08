@@ -1022,8 +1022,10 @@ ApplicationWindow {
                                 KitSlider {
                                     objectName: "photoCraftInput-" + advanced.modelData.name
                                     look: win.look
-                                    // The kit slider is as wide as its rail says: the rail takes what the label column and the value leave.
-                                    railWidth: Math.max(10 * win.look.unit, form.width - win.labelWidth - endWidth - win.look.unit)
+                                    // The kit slider is as wide as its rail says: the rail takes what the label column and the value leave of
+                                    // the body's width. Not the form's: the slider sets the form's least width, so a form once wider (a
+                                    // compositor that sized the window wider for a moment) would hold itself open past the window's edge.
+                                    railWidth: Math.max(10 * win.look.unit, column.width - win.labelWidth - endWidth - win.look.unit)
                                     from: advanced.modelData.low
                                     to: advanced.modelData.high
                                     stepSize: 1
