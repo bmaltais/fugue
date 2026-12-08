@@ -833,8 +833,8 @@ void PhotoCraftPanel::tellPhotoCraft(const QString &outcome) {
     if (outcome == QLatin1String("done")) {
         title = deciding() ? tr("Fugue: %1 done. Choose a variation in Fugue.").arg(label) : tr("Fugue: %1 done").arg(label);
     } else if (outcome == QLatin1String("failed")) {
-        const QString why = failureLine();
-        title = why.isEmpty() ? tr("Fugue: %1 failed").arg(label) : tr("Fugue: %1 failed. %2").arg(label, why);
+        const QString why = failureLine(); // the window's own line, which names the action ("Remove did not finish. …")
+        title = why.isEmpty() ? tr("Fugue: %1 failed").arg(label) : tr("Fugue: %1").arg(why);
         tone = QStringLiteral("bad");
     } else {
         return;

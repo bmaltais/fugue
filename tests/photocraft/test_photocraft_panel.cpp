@@ -2456,6 +2456,21 @@ wait
         QVERIFY(m_scene->saw(QStringLiteral("end doors"))); // the panel went: the end of its input ended it
         QCOMPARE(m_scene->read("notices").count('\n'), 1);
     }
+
+    // A run from a door that fails is told in PhotoCraft in the window's own line, which names the action once (driven 2026-12-08: the notice said
+    // "Remove background failed. Remove background did not finish. …").
+    void aDoorsFailedRunIsToldInTheWindowsOwnLine() {
+        m_scene->write("remove.script", QStringLiteral(R"({"event": "failed", "reason": "The model is busy."})" "\n"));
+        m_scene->write("doors.script", QStringLiteral("{\"event\": \"ready\"}\nuntil %1\n{\"event\": \"door\", \"door\": \"remove\"}\n").arg(m_scene->gate(1)));
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setActive(true);
+        SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+        m_scene->open(1);
+        SOON_COMPARE(panel.resultKind(), QStringLiteral("failed"));
+        SOON_COMPARE(m_scene->read("notices").trimmed(),
+                     QStringLiteral(R"({"notice":{"title":"Fugue: Remove did not finish. The model is busy.","tone":"bad"}})"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestPhotoCraftPanel)
