@@ -29,7 +29,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Pinned: the build images by digest, the tools by sha256. A change to any of them is a change to the release.
 # CUDA 13.0, the one major of every CUDA build (x86_64 and aarch64, and the CUDA libraries of ONNX Runtime below), and not newer: PTX from a
-# newer toolkit does not JIT on a 580 driver, the floor CUDA 13.0 sets (kCudaMinDriver in the app).
+# newer toolkit does not JIT on a 580 driver, the floor CUDA 13.0 sets (kCudaMinDriver in src/engine/pairing.h).
 cuda_image='docker.io/nvidia/cuda:13.0.3-devel-ubuntu22.04@sha256:3869b846a8cc495ce11c172d87cfc0da8874b910d14a9810bec6b6182e9ee9f8'
 ubuntu_image='docker.io/library/ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb'
 cmake_version=3.31.12 # helper/CMakeLists.txt needs 3.25; Ubuntu 22.04 has 3.22 (the same pin as appimage.yml)

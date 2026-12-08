@@ -104,7 +104,7 @@ fi
 have_nvidia=0
 if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then have_nvidia=1
 elif [[ -e /proc/driver/nvidia/version ]]; then have_nvidia=1; fi
-# The CUDA helper is CUDA 13.0, which needs driver 580 or newer (kCudaMinDriver in the app); an unknown version counts as new enough.
+# The CUDA helper is CUDA 13.0, which needs driver 580 or newer (kCudaMinDriver in src/engine/pairing.h); an unknown version counts as new enough.
 driver_major="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1 | cut -d. -f1 || true)"
 old_nvidia_driver() { [[ $driver_major =~ ^[0-9]+$ ]] && ((driver_major < 580)); }
 have_vulkan=0
