@@ -141,6 +141,11 @@ private slots:
         QVERIFY(is(PhotoCraftTheme::choose({}, suite, false), "craft.studio", true)); // the suite's, when PhotoCraft says nothing
         QVERIFY(is(PhotoCraftTheme::choose("[interface]\nappearanceMode = \"light\"\n", suite, false), "craft.studio", true));
         QVERIFY(is(PhotoCraftTheme::choose("[interface]\nappearanceMode = \"light\"\nlightTheme = \"my.own\"\n", {}, false), "craft.pro", true)); // a user's theme
+        QVERIFY(is(PhotoCraftTheme::choose("[interface] # PhotoCraft's look\nappearanceMode = \"light\"\n", {}, false), "craft.pro", true)); // a header's comment
+        QVERIFY(is(PhotoCraftTheme::choose("[ interface ]\nappearanceMode = \"light\"\n", {}, false), "craft.pro", true));
+        // A line of an array that spans lines is not a header, though it starts with [.
+        const QByteArray spanning = "[interface]\nrecent = [\n[\"a\", \"]\"],\n[\"b\"], # [x\n]\nappearanceMode = \"light\"\n[other]\ndarkTheme = \"craft.pro\"\n";
+        QVERIFY(is(PhotoCraftTheme::choose(spanning, {}, false), "craft.pro", true));
     }
 
     // The panel follows PhotoCraft's choice while it is open, even when PhotoCraft makes its config folder for the first time meanwhile.

@@ -47,19 +47,53 @@ QByteArray readFile(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+// How far a TOML line opens (+) or closes (-) arrays: its brackets outside strings, up to a comment.
+int bracketDepth(const QString &line) {
+    int depth = 0;
+    QChar quote;
+    for (qsizetype i = 0; i < line.size(); ++i) {
+        const QChar c = line.at(i);
+        if (!quote.isNull()) {
+            if (c == QLatin1Char('\\') && quote == QLatin1Char('"'))
+                ++i;
+            else if (c == quote)
+                quote = QChar();
+        } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
+            quote = c;
+        } else if (c == QLatin1Char('#')) {
+            break;
+        } else if (c == QLatin1Char('[')) {
+            ++depth;
+        } else if (c == QLatin1Char(']')) {
+            --depth;
+        }
+    }
+    return depth;
+}
+
 // The string keys of a TOML file's [interface] table (PhotoCraft writes `key = "value"` lines); nothing else is needed from it.
+// A header may carry a comment (`[interface] # x`), and a line of an array that spans lines is not a header even when it starts
+// with `[` (`recent = [` then `["a"],`).
 QHash<QString, QString> interfaceKeys(const QByteArray &toml) {
     static const QRegularExpression keyValue(QStringLiteral(R"(^\s*([A-Za-z0-9_]+)\s*=\s*"([^"]*)\")"));
+    static const QRegularExpression header(QStringLiteral(R"(^\[\s*([^\[\]]*?)\s*\]\s*(#.*)?$)"));
     QHash<QString, QString> keys;
     bool inside = false;
+    int depth = 0; // > 0 inside an array that spans lines
     for (const QByteArray &raw : toml.split('\n')) {
         const QString line = QString::fromUtf8(raw).trimmed();
+        if (depth > 0) {
+            depth += bracketDepth(line);
+            continue;
+        }
         if (line.startsWith(QLatin1Char('['))) {
-            inside = line == QLatin1String("[interface]");
+            const QRegularExpressionMatch match = header.match(line);
+            inside = match.hasMatch() && match.captured(1) == QLatin1String("interface");
             continue;
         }
         if (const QRegularExpressionMatch match = keyValue.match(line); inside && match.hasMatch())
             keys.insert(match.captured(1), match.captured(2));
+        depth = qMax(0, bracketDepth(line));
     }
     return keys;
 }
