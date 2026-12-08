@@ -1480,6 +1480,9 @@ wait
     void aFailuresFirstLineIsPlainWords() {
         const auto line = [](const QString &reason) { return PhotoCraftPanel().reasonWords(reason).value(QStringLiteral("line")).toString(); };
         QCOMPARE(line(QStringLiteral("The graphics card ran out of memory. CUDA error: out of memory")), QStringLiteral("The graphics card ran out of memory."));
+        // A camera's file name is the person's, not a machine's: a variations refusal that names it is said.
+        QCOMPARE(line(QStringLiteral("The active document is now IMG_2041.jpg, not DSC_0001.jpg. Switch back to it.")),
+                 QStringLiteral("The active document is now IMG_2041.jpg, not DSC_0001.jpg."));
         for (const char *raw : {"FUGUE_BIN is set to /opt/x/fugue, which is not an executable file.", "Traceback (most recent call last):",
                                 "fugue-photocraft: error: --prompt needs a value", "RuntimeError: CUDA out of memory.", "Could not read /tmp/a.png.",
                                 "Set connectAgents = true first."})

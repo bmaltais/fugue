@@ -119,11 +119,11 @@ ApplicationWindow {
     readonly property var chosenAction: actionRows.find(row => win.panel && row.value === win.panel.action) ?? null
     readonly property bool menuActionChosen: chosenAction !== null && chosenAction.group !== "bar"
     function chooseBarAction(index) {
-        if (index >= 0 && index < win.barActions.length && !win.busy)
+        if (index >= 0 && index < win.barActions.length && !win.busy && !win.asking) // Ctrl+1–3 too: a question is for the action asked about
             win.panel.selectAction(win.barActions[index].value)
     }
     function openActionMenu() {
-        if (win.busy || win.menuActions.length === 0)
+        if (win.busy || win.asking || win.menuActions.length === 0)
             return
         const entries = []
         for (const group of [{name: "make", text: qsTr("Make")}, {name: "select", text: qsTr("Select")}, {name: "picture", text: qsTr("Whole picture")}]) {

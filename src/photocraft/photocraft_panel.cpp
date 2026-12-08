@@ -530,14 +530,13 @@ QString PhotoCraftPanel::resultText() const {
     return {};
 }
 
-// What a finished run says, by how its action answers (a layer, a grown canvas, another picture) and by what was asked, with the time.
 QVariantMap PhotoCraftPanel::reasonWords(const QString &reason) const {
     const QString text = reason.trimmed();
     static const QRegularExpression end(QStringLiteral("[.!?…](\\s|$)"));
     const QRegularExpressionMatch stop = end.match(text);
     const QString first = stop.hasMatch() ? text.left(stop.capturedStart() + 1) : text;
-    // A path, a URL, a setting or an environment variable's name, code or a traceback: a machine's words.
-    static const QRegularExpression machine(QStringLiteral("[/\\\\=`<>{}]|--\\w|\\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\\b|Traceback|[A-Za-z]*[Ee]rror:|\\.py\\b"));
+    // A path, a URL, a setting or an environment variable's name (FUGUE_BIN, not a camera's IMG_2041), code or a traceback: a machine's words.
+    static const QRegularExpression machine(QStringLiteral("[/\\\\=`<>{}]|--\\w|\\b[A-Z][A-Z0-9]*_[A-Z][A-Z0-9_]*\\b|Traceback|[A-Za-z]*[Ee]rror:|\\.py\\b"));
     const bool plain = !first.isEmpty() && first.size() <= 160 && !machine.match(first).hasMatch();
     return QVariantMap{{QStringLiteral("line"), plain ? first : QString()}, {QStringLiteral("details"), (plain ? text.mid(first.size()) : text).trimmed()}};
 }
@@ -548,8 +547,11 @@ QString PhotoCraftPanel::failureLine() const {
         return {};
     const QString said = reasonWords(last.reason).value(QStringLiteral("line")).toString();
     // The run finished and only putting it in the picture was refused: the companion's own words, never "did not finish".
-    if (last.code == QLatin1String("not_pasted") || last.code == QLatin1String("moved"))
+    if (last.code == QLatin1String("not_pasted"))
         return said.isEmpty() ? tr("Fugue's result is ready, but it was not put in the picture.") : said;
+    // A keep or a discard the document no longer allows: the variations are in the picture, so never "not put in the picture".
+    if (last.code == QLatin1String("moved"))
+        return said.isEmpty() ? tr("Fugue could not do that to the variations.") : said;
     const auto row = std::find_if(m_actions.cbegin(), m_actions.cend(), [&](const ShownAction &a) { return a.row.name == last.request.action; });
     const QString what = row != m_actions.cend() ? tr("%1 did not finish.").arg(row->label) : tr("The action did not finish.");
     return said.isEmpty() ? what : what + QLatin1Char(' ') + said;
@@ -578,6 +580,7 @@ void PhotoCraftPanel::forgetCaption() {
         dispatch(Event::plain(Ev::ResultDismissed));
 }
 
+// What a finished run says, by how its action answers (a layer, a grown canvas, another picture) and by what was asked, with the time.
 QString PhotoCraftPanel::resultWords() const {
     const FillResult &last = m_state.last;
     switch (last.settled) {

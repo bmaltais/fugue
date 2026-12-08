@@ -904,7 +904,10 @@ private slots:
         shoot(window, QStringLiteral("question-sheet"));
         QTest::keyClick(window, Qt::Key_Return); // Enter does nothing here: never a yes, never a no
         QTest::keyClick(window, Qt::Key_Enter);
+        const QString asked = panel.action();
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier); // the question is for this action: the shortcut cannot swap it under the yes
         QVERIFY(find(window, "photoCraftPlaceAsk") && !panel.running());
+        QCOMPARE(panel.action(), asked);
         tap(window, find(window, "photoCraftPlaceAskCancel")); // Cancel: the sheet goes and nothing runs
         QTRY_VERIFY(!find(window, "photoCraftPlaceAsk"));
         QVERIFY(!panel.running() && find(window, "photoCraftForm"));

@@ -11,7 +11,6 @@ namespace fugue::photocraft {
 
 namespace {
 
-// A whole number from a JSON number, or nothing.
 // A seed: a whole number from 0 up to what a JSON number holds exactly (2^53 - 1). Fugue's seeds go past 32 bits.
 std::optional<qint64> seedNumber(const QJsonValue &value) {
     if (!value.isDouble())
@@ -22,6 +21,7 @@ std::optional<qint64> seedNumber(const QJsonValue &value) {
     return qint64(number);
 }
 
+// A whole number from a JSON number, or nothing.
 std::optional<int> wholeNumber(const QJsonValue &value) {
     if (!value.isDouble())
         return std::nullopt;
