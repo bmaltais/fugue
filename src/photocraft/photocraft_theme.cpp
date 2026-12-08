@@ -121,6 +121,7 @@ PhotoCraftTheme::PhotoCraftTheme(QObject *parent)
     sliders.depth = flat.sliders.value(QStringLiteral("depth"), sliders.depth).toDouble();
     m_look->setSliders(sliders); // corners and spacing at their defaults: the corners above are exact
     m_look->setFrost(0);
+    m_look->setProperty("tooltipDelay", 600); // PhotoCraft's tooltips show after 600 ms (panel spec 4.2); Fugue's own wait 700
 
     // PhotoCraft saves by replacing its file: the folders are watched too, and the files again after each change.
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &PhotoCraftTheme::reload);

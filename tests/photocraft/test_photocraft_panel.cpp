@@ -165,6 +165,7 @@ private slots:
         };
         PhotoCraftTheme theme;
         QCOMPARE(theme.themeId(), QStringLiteral("craft.artcraft"));
+        QCOMPARE(theme.look()->property("tooltipDelay").toInt(), 600); // PhotoCraft's tooltip wait (panel spec 4.2)
         QCOMPARE(sorted(theme.watched()), watched({{}, QStringLiteral("ArtCraft/themes")})); // the config folder itself, while photocraft/ is missing
         QVERIFY(QDir(home.path()).mkpath(QStringLiteral("photocraft")));
         QFile config(home.filePath(QStringLiteral("photocraft/config.toml")));
