@@ -641,7 +641,9 @@ private slots:
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
         QCOMPARE(window->title(), QStringLiteral("Fugue PhotoCraft")); // fixed, for a window rule
-        QCOMPARE(window->minimumWidth(), window->maximumWidth());      // a fixed width: a compositor floats it
+        QCOMPARE(window->minimumWidth(), window->maximumWidth());      // a fixed size: a tiling compositor floats it at that size
+        QCOMPARE(window->minimumHeight(), window->maximumHeight());
+        QCOMPARE(window->height(), window->minimumHeight());
         QVERIFY(window->width() < 400);
         QVERIFY(panel.active()); // shown: the poll runs
 

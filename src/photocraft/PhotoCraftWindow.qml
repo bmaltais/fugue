@@ -19,8 +19,8 @@ import "../kit/KitKeys.js" as KitKeys
 // The look is PhotoCraft's own, not Fugue's (owner, 2026-12-08; the spec is workbench fugue-photocraft/panel-ux-spec.md): PhotoCraftTheme's
 // colours, sizes and Inter, a tool palette that reads as part of PhotoCraft beside it. Every other window keeps the Omarchy theme.
 //
-// The frame never moves (spec 4.1): 290 px wide and fixed (PhotoCraft's dock column; a window of a fixed width floats in sway and Hyprland
-// with no rule), the height the person's (its default fits Fill with its fold closed and one message), and top to bottom a header (the
+// The frame never moves (spec 4.1): 290 px wide (PhotoCraft's dock column) and as tall as Fill with its fold closed and one message, both
+// fixed, so sway and Hyprland float it at that size with no window rule; top to bottom a header (the
 // mark, "Fugue", a dot for the link and the document's caption, ⋯), the body that scrolls (the only part whose content changes), at most
 // one message (`message`: error, then blocker, then download, then place), and the footer pinned at the bottom with the one primary at its
 // end in every state (Start PhotoCraft, Generate, Cancel, Keep). Its title is a fixed English one, "Fugue PhotoCraft", for a window rule.
@@ -58,13 +58,16 @@ ApplicationWindow {
     readonly property real defaultHeight: Math.ceil(s.panelHeader + 1 + 2 * pad + s.control + s.gapSection
                                                     + (3 * s.bodyLine + 2 * s.padControl + 2) + 2 * (s.gapStack + s.control) + s.gapStack + 1
                                                     + (s.bodyLine + 2 * s.padControl + 2) + pad + 1 + footerHeight)
+    // A fixed size in both directions: a tiling compositor floats only a window whose least and most sizes are the same (Hyprland and sway; with
+    // the height free, Hyprland tiled it 718-775 px tall, owner's test 2026-12-08). Options open scrolls the body instead.
+    readonly property int frameHeight: Math.round(Math.min(availableHeight, defaultHeight))
     width: Math.round(s.dockColumn)
     minimumWidth: width
     maximumWidth: width
-    minimumHeight: Math.round(s.panelHeader + footerHeight + 6 * s.control)
-    maximumHeight: Math.max(minimumHeight, availableHeight)
+    height: frameHeight
+    minimumHeight: frameHeight
+    maximumHeight: frameHeight
     Component.onCompleted: {
-        win.height = Math.min(win.availableHeight, win.defaultHeight)
         if (win.panel)
             win.panel.active = win.shown
         Qt.callLater(prompt.focusEdit)
