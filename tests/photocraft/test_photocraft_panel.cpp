@@ -1843,9 +1843,9 @@ wait
         panel.getReady();
         QCOMPARE(fetched, 1);
         models.kind = ModelsReadiness::Kind::Downloading;
-        models.progress = QStringLiteral("flux-2-klein-4b-Q8_0.gguf, 1 of 3 · 1.2 of 8.9 GB");
+        models.progress = QStringLiteral("1 of 3 · 1.2 of 8.9 GB"); // CanvasActions::downloadProgress: no file name
         panel.readinessChanged();
-        QCOMPARE(panel.modelsText(), QStringLiteral("Downloading flux-2-klein-4b-Q8_0.gguf, 1 of 3 · 1.2 of 8.9 GB"));
+        QCOMPARE(panel.modelsText(), QStringLiteral("Downloading 1 of 3 · 1.2 of 8.9 GB"));
         QVERIFY(!panel.canGetReady());
         QCOMPARE(panel.blocker(), QStringLiteral("The models are downloading."));
         models.kind = ModelsReadiness::Kind::Broken;

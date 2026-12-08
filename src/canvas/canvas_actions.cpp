@@ -110,6 +110,15 @@ QString CanvasActions::downloadText() const {
     return downloads->progressText().isEmpty() ? downloads->label() : tr("%1 · %2").arg(downloads->label(), downloads->progressText());
 }
 
+QString CanvasActions::downloadProgress() const {
+    if (!downloading())
+        return {};
+    const ModelDownloads *downloads = m_workflows->downloads();
+    QStringList parts{downloads->countText(), downloads->progressText()};
+    parts.removeAll(QString());
+    return parts.join(QStringLiteral(" · "));
+}
+
 void CanvasActions::refresh() {
     // Where an action may come from, in order, the first of an id winning: the templates of the library (the person's own
     // first, a template of the library being how a person's own and a project's actions arrive, design 8), then the files

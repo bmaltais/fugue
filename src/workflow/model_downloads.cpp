@@ -42,6 +42,12 @@ QString ModelDownloads::label() const {
                : shown;
 }
 
+QString ModelDownloads::countText() const {
+    if (!busy() || m_queue.targets().size() < 2)
+        return {};
+    return tr("%1 of %2").arg(m_queue.index() + 1).arg(m_queue.targets().size());
+}
+
 QString ModelDownloads::progressText() const {
     if (!busy() || m_queue.total() < 0)
         return {};

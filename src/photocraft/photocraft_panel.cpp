@@ -56,7 +56,7 @@ ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action,
             continue;
         if (actions.downloading()) {
             out.kind = ModelsReadiness::Kind::Downloading;
-            out.progress = actions.downloadText();
+            out.progress = actions.downloadProgress();
             return out;
         }
         if (map.value(QStringLiteral("broken")).toBool()) {
@@ -589,7 +589,7 @@ QString PhotoCraftPanel::modelsText() const {
         return text;
     }
     case ModelsReadiness::Kind::Downloading:
-        return tr("Downloading %1").arg(m_models.progress);
+        return tr("Downloading %1").arg(m_models.progress).trimmed(); // "Downloading 2 of 3 · 4.1 of 8.7 GB", no file name
     case ModelsReadiness::Kind::Broken:
         if (m_models.packMissing) // where the task bar's Install… leads; this window has no Settings of its own
             return tr("%1 needs its pack. Install it in Fugue › Settings › Packs.").arg(selected() ? selected()->label : QString());

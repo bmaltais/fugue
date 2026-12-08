@@ -1187,6 +1187,8 @@ private slots:
         const QString companion = QFileInfo(catalog.find(graph->companions.first())->file).fileName();
         r.app.workflows.downloadModels({handle}, "action:x");
         QVERIFY2(r.app.workflows.downloads()->label().contains(companion), qPrintable(r.app.workflows.downloads()->label() + r.app.workflows.notice()));
+        QVERIFY(r.actions->downloadText().contains(companion));
+        QVERIFY(!r.actions->downloadProgress().contains(companion)); // the PhotoCraft panel's line names no file
         r.app.workflows.downloads()->cancel();
         QTRY_VERIFY(!r.app.workflows.downloads()->busy());
         // A template's Download too.

@@ -173,6 +173,8 @@ public:
     bool liveFade() const { return m_liveFade; }
     bool downloading() const;
     QString downloadText() const;
+    // The same line without the file's name ("1 of 3 · 1.2 of 8.9 GB"), for the PhotoCraft panel: a file name is raw text it never shows.
+    QString downloadProgress() const;
     bool live() const { return m_link.enabled(); }
     bool liveBusy() const { return !m_liveRun.isEmpty(); }
     // The quietest the link waits (milliseconds; 600 by default). For tests.
