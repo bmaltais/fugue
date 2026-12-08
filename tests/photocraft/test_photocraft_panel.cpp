@@ -2324,6 +2324,10 @@ wait
         QVERIFY(!panel.stepSeed(-1)); // held at the end
         panel.setSeedText(QStringLiteral("not a number"));
         QCOMPARE(panel.seedText(), QStringLiteral("0"));
+        panel.setSeedText(QStringLiteral("-5"));
+        QCOMPARE(panel.seedText(), QStringLiteral("0"));
+        panel.setSeedText(QStringLiteral("9999999999999999")); // past the largest seed (2^53 - 1): the largest, so the field shows what is sent
+        QCOMPARE(panel.seedText(), QStringLiteral("9007199254740991"));
         panel.setSeedText(QString());
         QVERIFY(panel.seedText().isEmpty());
     }

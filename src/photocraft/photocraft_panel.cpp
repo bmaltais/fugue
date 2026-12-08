@@ -1492,10 +1492,12 @@ void PhotoCraftPanel::setSeedText(const QString &digits) {
         return;
     }
     bool ok = false;
-    const qint64 value = digits.trimmed().toLongLong(&ok);
-    if (!ok || value < 0 || value > kMaxSeed)
+    const qint64 typed = digits.trimmed().toLongLong(&ok);
+    if (!ok || typed < 0)
         return; // not a seed: the field keeps what it had
-    if (value == m_seed && m_seedFixed)
+    // Past the largest seed (the field takes 16 digits, 2^53 - 1 has 16): the largest, and the field shows it rather than a number never sent.
+    const qint64 value = std::min(typed, kMaxSeed);
+    if (value == m_seed && m_seedFixed && value == typed)
         return;
     m_seed = value;
     m_seedFixed = true;
