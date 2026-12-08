@@ -742,6 +742,42 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // The person's own workflows have a heading of their own in More, after Whole picture (slice 5 D5).
+    void ownWorkflowsHaveTheirOwnHeadingInMore() {
+        QTemporaryDir scene;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        write(scene.filePath("actions.json"), R"([
+            {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "result": "layer", "inputs": []},
+            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"},
+            {"name": "workflow", "fugue_action": "workflow", "selection": "optional", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"}])");
+        canvas::ActionEntry mine;
+        mine.id = QStringLiteral("my-fill");
+        mine.own = true;
+        mine.action = canvas::Action{};
+        mine.action->name = QStringLiteral("My fill");
+        mine.graph.writes = QStringList{QStringLiteral("write")};
+        PhotoCraftPanel panel;
+        panel.setPollInterval(40);
+        panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
+        panel.setBundledFolder({});
+        panel.setOwnWorkflows([&] { return QList<canvas::ActionEntry>{mine}; });
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QTRY_VERIFY(panel.phaseName() == QLatin1String("ready") && find(window, "photoCraftActionMore"));
+        tap(window, find(window, "photoCraftActionMore"));
+        QPointer<QObject> menu;
+        QTRY_VERIFY((menu = window->findChild<QObject *>("photoCraftActionMenu")) && menu->property("opened").toBool());
+        QStringList texts;
+        for (const QVariant &entry : menu->property("entries").toList())
+            texts << entry.toMap().value("text").toString();
+        QCOMPARE(texts, (QStringList{"Whole picture", "Remove background", "Your workflows", "My fill"}));
+        QTest::keyClick(window, Qt::Key_Escape);
+    }
+
     void eachStateShowsItsPieces() {
         QTemporaryDir scene;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());

@@ -21,6 +21,10 @@
 
 #include "photocraft/photocraft_state.h"
 
+namespace fugue::canvas {
+struct ActionEntry;
+}
+
 namespace fugue::photocraft {
 
 // One input of an action as the companion lists it: a choice among `choices`, `def` the one it takes when none is sent (empty: not said).
@@ -96,8 +100,9 @@ struct ShownInput {
     QStringList onlyWhenChoices;
 };
 
-// Where an action sits in the panel's action bar (spec 4.3): one of its own segments (Fill, Remove, Expand), or in its More menu under a heading.
-enum class ActionPlace { Bar, Make, Select, Picture };
+// Where an action sits in the panel's action bar (spec 4.3): one of its own segments (Fill, Remove, Expand), or in its More menu under a heading
+// (Own: "Your workflows", the person's own templates, after Whole picture).
+enum class ActionPlace { Bar, Make, Select, Picture, Own };
 
 // An action Fugue has words for: the row, the labels, and its inputs reduced to the ones Fugue can word.
 struct ShownAction {
@@ -116,6 +121,21 @@ struct ShownAction {
 // The rows Fugue has words for, in the order of Fugue's table (the action bar's, then the More menu's), each with its words. An action with no words, an input with no words and a choice
 // with no words are left out (an input with none left is left out whole: the companion then uses its own default).
 QList<ShownAction> shownActions(const QList<ActionRow> &rows);
+
+// The person's own workflows (slice 5, workbench fugue-photocraft/slice5-own-workflows.md D2, D4, D5), for a companion that lists the `workflow`
+// route (`kWorkflowRoute`): the entries of `entries` that are `own`, less those a row of `companionRows` already runs (an own generative-fill is
+// Fill), each as a row of its own named `workflow:<id>` (the panel's choice and drafts are kept under it) that runs Fugue action `<id>`.
+//  - What it makes comes from the graph: a Canvas Select is a selection, a Canvas New and no Write a new document, Writes and no New a layer.
+//  - Left out: `selection: bounds` (Expand's own), a click (`needs_points`), a `layer` role (it writes onto the person's layer, and PhotoCraft
+//    hands over a merged copy), New and Write together, and a graph with none of them.
+//  - Variations (up to 4) only with a seed role, a result that is not a selection and at most one Write.
+//  - A broken entry stays listed under its name (else its id), with no prompt, seed or selection: the models line says Fugue's reason and the
+//    primary waits (the panel's readiness, as for a missing pack or missing models).
+//  - Words: the block's name, its description when it takes no prompt (Remove's line), its prompt input's label, the verb Run, the block's glyph
+//    when Fugue's icon font has it, else `workflow`. Its `model` role is the Model chooser (sent as `--set <key>=<file>`).
+inline constexpr char kWorkflowRoute[] = "workflow";
+inline constexpr char kWorkflowPrefix[] = "workflow:";
+QList<ShownAction> ownActions(const QList<canvas::ActionEntry> &entries, const QList<ActionRow> &companionRows);
 
 // The words, by the companion's names; empty when Fugue has none. `inSentence` is the choice as it reads inside a sentence (“right”).
 bool hasWordsForAction(const QString &name);

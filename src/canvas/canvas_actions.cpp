@@ -126,7 +126,7 @@ void CanvasActions::refresh() {
     QList<canvas::ActionSource> sources;
     if (m_workflows)
         for (const Template &t : m_workflows->templateList())
-            sources.append({t.id, t.workflow, true, t.carriedPacks});
+            sources.append({t.id, t.workflow, true, t.carriedPacks, t.own});
     for (const QString &root : std::as_const(m_roots))
         for (const QString &name : QDir(root).entryList({QStringLiteral("*.fugue")}, QDir::Files, QDir::Name))
             sources.append({QFileInfo(name).completeBaseName(), QDir(root).filePath(name), false, {}});

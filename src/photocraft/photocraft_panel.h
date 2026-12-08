@@ -41,6 +41,7 @@
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include "engine/canvas_act.h"
 #include "photocraft/photocraft_actions.h"
 #include "photocraft/photocraft_companion.h"
 #include "photocraft/photocraft_places.h"
@@ -200,6 +201,9 @@ public:
     // The models the Model chooser offers for a Fugue action (CanvasActions::modelChoices): [{value, title, size, here, own, note, id}]. Without it no
     // chooser lists anything.
     void setModelChoices(std::function<QVariantList(const QString &)> list) { m_listModels = std::move(list); }
+    // Fugue's actions (CanvasActions::entries): the person's own become rows of their own (photocraft::ownActions) when the companion lists the
+    // `workflow` route, read with the companion's actions and again with the models (a template saved meanwhile). Without it none show.
+    void setOwnWorkflows(std::function<QList<canvas::ActionEntry>()> list) { m_listOwn = std::move(list); }
     // The prompt history is the Canvas task bar's own (CanvasActions::history and remember: per Fugue action, newest first, 200 of them, in canvas-prompts.json), so
     // what is typed here is there too and the other way round. Without it Up and Down do nothing.
     void setHistory(std::function<QStringList(const QString &)> read, std::function<void(const QString &, const QString &)> remember);
@@ -334,6 +338,7 @@ private:
     void requestActions();
     void endActions(int exitCode, QProcess::ExitStatus how);
     void actionsFailed(const QString &why);
+    void buildActions(); // m_actions from the companion's rows, and the own workflows when it lists the route
     void abortActions();
     const photocraft::ShownAction *selected() const;
     void actionChanged();
@@ -389,6 +394,7 @@ private:
     std::function<ModelsReadiness(const QString &, const QString &)> m_readModels;
     std::function<void(const QString &, const QString &)> m_fetchModels;
     std::function<QVariantList(const QString &)> m_listModels;
+    std::function<QList<canvas::ActionEntry>()> m_listOwn;
     std::function<QStringList(const QString &)> m_readHistory;
     std::function<void(const QString &, const QString &)> m_remember;
     int m_historyStep = -1; // the earlier prompt the field shows (0: the newest); -1: none
@@ -401,6 +407,7 @@ private:
     // "action/input", kept while the panel is open.
     enum class Listing { NotAsked, Loading, Ready, Failed };
     Listing m_listing = Listing::NotAsked;
+    QList<photocraft::ActionRow> m_rows; // as the companion listed them
     QList<photocraft::ShownAction> m_actions;
     QString m_actionsWhy;
     QStringList m_actionsFrom;

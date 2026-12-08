@@ -3284,6 +3284,16 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Pictures: `~/.cache/fugue-verify/2026-12-08-panel-fit/` (each action with Options open, contact sheet), not kept in the repository.
 - Not checked by a person: the panel under Hyprland on a real display (the moment the window was wider is inferred, not seen).
 
+### 2026-12-08 The PhotoCraft panel's More lists the person's own workflows (#847, slice 5 B; owner's pick of the slice, the words decided by the agent, confidence medium-high, the owner's to overturn; workbench `fugue-photocraft/slice5-own-workflows.md` D5)
+
+- Control: `src/photocraft/PhotoCraftWindow.qml` (`openActionMenu`: a last heading, **Your workflows**); the rows are `photocraft::ownActions` (`photocraft_actions.h`).
+- Old: More listed only the companion's actions under Make, Select and Whole picture.
+- New: a fourth heading after Whole picture lists the person's own canvas-action templates by their block's name, each with its glyph (or `workflow` when Fugue's icon font lacks it). Chosen, the More segment shows that glyph with the name as its tooltip, as for every More action, so a long own name never widens More. The primary says **Run**.
+- Why: the person's own work sits apart from Fugue's and comes last, as "Your templates" does in the library, and a verb true of any workflow avoids guessing what an unknown graph does.
+- Rules met: Learned place (the bar and the first three headings do not move), Floor (the menu row shows the whole name; the segment keeps its width).
+- Test: `test_photocraft_window` `ownWorkflowsHaveTheirOwnHeadingInMore` (the menu's rows in order).
+- Not checked by a person: the menu with a real own template on screen.
+
 ### 2026-12-08 The ONNX CUDA add-on's question and wait are gone (#1057; owner decision)
 
 - Control: removed `src/run/AddonQuestion.qml` (`addonAsk` and its buttons), `CanvasRuns.addonQuestion` and `answerAddon`, and the "Waiting for the add-on" footer and "waiting for the add-on" toolbar readout. Supersedes the add-on parts of the 2026-12-06 and 2026-12-07 entries (#997); the pill's place beside or under the run toolbar stays.

@@ -3,6 +3,10 @@
 #include <algorithm>
 
 #include <QCoreApplication>
+#include <QFile>
+#include <QSet>
+
+#include "engine/canvas_act.h"
 
 namespace fugue::photocraft {
 
@@ -104,7 +108,98 @@ const ActionWords *actionWords(const QString &name) {
     return nullptr;
 }
 
+// The glyphs of Fugue's icon font (share/fonts/lucide-fugue.txt, the resource CanvasLook reads): an own workflow's glyph is one of them or `workflow`.
+bool hasGlyph(const QString &name) {
+    static const QSet<QString> names = [] {
+        QSet<QString> out;
+        QFile map(QStringLiteral(":/fonts/lucide.txt"));
+        if (map.open(QIODevice::ReadOnly))
+            for (const QByteArray &line : map.readAll().split('\n'))
+                if (!line.startsWith('#') && line.contains(' '))
+                    out.insert(QString::fromLatin1(line.left(line.indexOf(' '))));
+        return out;
+    }();
+    return names.contains(name);
+}
+
+Need needOf(const QString &selection) {
+    return selection == QLatin1String("none") ? Need::None : selection == QLatin1String("optional") ? Need::Optional : Need::Required;
+}
+
 } // namespace
+
+QList<ShownAction> ownActions(const QList<canvas::ActionEntry> &entries, const QList<ActionRow> &companionRows) {
+    QSet<QString> runByCompanion; // every Fugue action a companion row runs, a method's too (Upscale's Best detail)
+    for (const ActionRow &row : companionRows) {
+        if (row.name == QLatin1String(kWorkflowRoute))
+            continue; // the route's marker names no action of Fugue's
+        runByCompanion.insert(row.fugueAction);
+        for (const ActionInput &input : row.inputs)
+            for (const QString &id : input.fugueActions)
+                runByCompanion.insert(id);
+    }
+    QList<ShownAction> out;
+    for (const canvas::ActionEntry &entry : entries) {
+        if (!entry.own || runByCompanion.contains(entry.id))
+            continue;
+        // By role, not by key: a role's input may carry a name of its own.
+        const auto byRole = [&](const char *role) -> const canvas::ActionInput * {
+            if (entry.action)
+                for (const canvas::ActionInput &input : entry.action->inputs)
+                    if (input.role == QLatin1String(role))
+                        return &input;
+            return nullptr;
+        };
+        const auto has = [&](const char *role) { return byRole(role) != nullptr; };
+        if (entry.action && (entry.action->selection == QLatin1String("bounds") || has("layer")))
+            continue;
+        const bool broken = !entry.broken.isEmpty() || !entry.action;
+        ShownAction shown;
+        shown.row.name = QLatin1String(kWorkflowPrefix) + entry.id;
+        shown.row.fugueAction = entry.id;
+        shown.place = ActionPlace::Own;
+        shown.label = entry.action && !entry.action->name.isEmpty() ? entry.action->name : entry.id;
+        shown.shortLabel = shown.label;
+        shown.verb = said(QT_TRANSLATE_NOOP("PhotoCraft", "Run"));
+        shown.glyph = entry.action && hasGlyph(entry.action->glyph) ? entry.action->glyph : QStringLiteral("workflow");
+        if (broken) {
+            shown.row.selection = Need::None; // nothing runs: the models line says why first
+            out.append(shown);
+            continue;
+        }
+        const canvas::ActionGraph &graph = entry.graph;
+        if (graph.takesClick())
+            continue;
+        if (graph.makesSelection())
+            shown.row.result = ResultKind::Selection;
+        else if (!graph.news.isEmpty() && graph.writes.isEmpty())
+            shown.row.result = ResultKind::Document;
+        else if (!graph.writes.isEmpty() && graph.news.isEmpty())
+            shown.row.result = ResultKind::Layer;
+        else
+            continue; // New and Write together, or neither
+        const canvas::Action &action = *entry.action;
+        shown.row.selection = needOf(action.selection);
+        if (const canvas::ActionInput *prompt = byRole("prompt")) {
+            shown.row.prompt = action.needsPrompt() ? Need::Required : Need::Optional;
+            shown.promptLabel = prompt->label;
+        } else {
+            shown.description = action.description;
+        }
+        shown.row.seed = has("seed");
+        shown.row.countMax = shown.row.seed && shown.row.result != ResultKind::Selection && graph.writes.size() <= 1 ? 4 : 1;
+        if (const canvas::ActionInput *model = byRole("model")) {
+            ShownInput made;
+            made.name = model->key();
+            made.label = said(QT_TRANSLATE_NOOP("PhotoCraft", "Model"));
+            made.model = true;
+            made.advanced = true;
+            shown.inputs.append(made);
+        }
+        out.append(shown);
+    }
+    return out;
+}
 
 bool hasWordsForAction(const QString &name) { return actionWords(name) != nullptr; }
 
