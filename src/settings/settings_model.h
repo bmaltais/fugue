@@ -258,8 +258,8 @@ public:
     Q_INVOKABLE QVariantList providerPresets() const;
     // `address` is what was typed on the preset's row: a helper's address, or an ssh host's destination (as the Destination field takes it).
     Q_INVOKABLE QString addPreset(const QString &id, const QString &address = QString());
-    // The name addPreset(id) gives the entry it adds now.
-    Q_INVOKABLE QString presetName(const QString &id) const;
+    // The name addPreset(id, address) gives the entry it adds now: an ssh host is named by the machine of its destination.
+    Q_INVOKABLE QString presetName(const QString &id, const QString &address = QString()) const;
     // Where the focus goes in the row Add just made: "providerAddress-#" (the address is missing), "providerKey-#" (the key is; RunPod's
     // only while no RunPod key is saved, since one serves every entry) or "header".
     Q_INVOKABLE QString presetFocus(const QString &id) const;

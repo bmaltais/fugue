@@ -1047,6 +1047,7 @@ private slots:
         QTest::keyClick(sw(app), Qt::Key_Return);
         QTRY_COMPARE(app.settings.providers().size(), before + 1);
         const QString name = app.settings.providers().last().toMap().value("name").toString();
+        QCOMPARE(name, QStringLiteral("lab")); // named by its machine, not "SSH host 2"
         QCOMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().last().address, QStringLiteral("ssh://lab"));
         QVERIFY(app.settings.providerTests().contains(name)); // its Test started
         QCOMPARE(reads, 1);

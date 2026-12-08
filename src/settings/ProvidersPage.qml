@@ -235,7 +235,7 @@ ColumnLayout {
             page.show(model.providers.find(x => x.preset === id).name, "providerKey-#")
             return ""
         }
-        const name = model.presetName(id)
+        const name = model.presetName(id, address ?? "")
         const wasOpen = expandedName
         const accountWasOpen = accountOpen
         search.text = ""

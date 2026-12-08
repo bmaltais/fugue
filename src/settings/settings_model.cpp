@@ -1204,7 +1204,7 @@ QString SettingsModel::addPreset(const QString &id, const QString &address) {
         if (const QString reason = setSshDestination(added, address); !reason.isEmpty())
             return reason;
     }
-    added.name = presetName(id);
+    added.name = presetName(id, address);
     QList<ProviderInstance> instances = m_instances;
     instances.append(added);
     return saveProviders(instances);
@@ -1220,13 +1220,33 @@ QJsonObject SettingsModel::presetSettings(const ProviderPreset &preset) const {
     return settings;
 }
 
-QString SettingsModel::presetName(const QString &id) const {
+namespace {
+
+// The machine an ssh destination names, as an ssh host's entry is called: "omarchy-grokbot" for "me@omarchy-grokbot:2222"; empty when
+// it names none, or a name Run on reads as This computer or Automatic.
+QString sshEntryName(const QString &destination) {
+    QString host = destination.trimmed();
+    if (host.startsWith(QLatin1String("ssh://"), Qt::CaseInsensitive))
+        host = host.mid(6);
+    host = host.section(QLatin1Char('@'), -1);
+    if (host.count(QLatin1Char(':')) == 1) // host:port (an IPv6 address has more)
+        host = host.section(QLatin1Char(':'), 0, 0);
+    return isReservedInstanceName(host) ? QString() : host;
+}
+
+} // namespace
+
+QString SettingsModel::presetName(const QString &id, const QString &address) const {
     const ProviderPreset preset = providerPresetById(id);
     QSet<QString> names;
     for (const ProviderInstance &instance : m_instances)
         names.insert(instance.name);
-    // A RunPod entry is named by what tells it apart from the others: its GPU and region.
-    const QString base = preset.type == QLatin1String("runpod") ? runPodEntryName(presetSettings(preset)) : preset.name;
+    // A RunPod entry is named by what tells it apart from the others: its GPU and region; an ssh host by its machine's name.
+    QString base = preset.name;
+    if (preset.type == QLatin1String("runpod"))
+        base = runPodEntryName(presetSettings(preset));
+    else if (const QString host = preset.type == QLatin1String("ssh") ? sshEntryName(address) : QString(); !host.isEmpty())
+        base = host;
     QString name = base;
     for (int n = 2; names.contains(name); ++n)
         name = QStringLiteral("%1 %2").arg(base).arg(n);

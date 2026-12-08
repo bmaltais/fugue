@@ -526,6 +526,15 @@ private slots:
         const int first = model.providers().size() - 2;
         QCOMPARE(model.providers().at(first).toMap().value("name").toString(), QStringLiteral("SSH host"));
         QCOMPARE(model.providers().at(first + 1).toMap().value("name").toString(), QStringLiteral("SSH host 2"));
+        // One with a destination (typed, or chosen from the Tailscale list) is named by its machine; a taken name gets " 2".
+        const struct {
+            const char *destination, *name;
+        } named[] = {{"me@omarchy-grokbot:2222", "omarchy-grokbot"}, {"omarchy-grokbot", "omarchy-grokbot 2"}, {"local", "SSH host 3"}};
+        for (const auto &[destination, name] : named) {
+            QCOMPARE(model.presetName("ssh-host", destination), QString::fromLatin1(name));
+            QCOMPARE(model.addPreset("ssh-host", destination), QString());
+            QCOMPARE(model.providers().constLast().toMap().value("name").toString(), QString::fromLatin1(name));
+        }
         QVariantMap row = model.providers().at(first).toMap();
         QVERIFY(row.value("ssh").toBool());
         QVERIFY(!row.value("keyRequired").toBool());
