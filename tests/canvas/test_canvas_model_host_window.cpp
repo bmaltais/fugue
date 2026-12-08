@@ -115,11 +115,20 @@ private slots:
                 QObject *found = pickers ? pickers->findChild<QObject *>("widgetMenu") : nullptr;
                 return found && found->property("opened").toBool() ? found : nullptr;
             }()), 5000);
-            QStringList headings;
-            for (const QVariant &each : menu->property("entries").toList())
-                if (each.toMap().value("heading").toBool())
-                    headings << each.toMap().value("text").toString();
+            const auto headingsOf = [menu] {
+                QStringList out;
+                for (const QVariant &each : menu->property("entries").toList())
+                    if (each.toMap().value("heading").toBool())
+                        out << each.toMap().value("text").toString();
+                return out;
+            };
+            QStringList headings = headingsOf();
             if (paired) {
+                // #848: the menu opens on where the node runs, this computer: the host's files are one chip away (All).
+                QVERIFY2(!headings.contains(QStringLiteral("On gx10")), qPrintable(headings.join('|')));
+                QCOMPARE(menu->property("chips").toList().size(), 3);
+                QVERIFY(QMetaObject::invokeMethod(menu, "chipPicked", Q_ARG(QString, QString())));
+                headings = headingsOf();
                 QVERIFY2(headings.contains(QStringLiteral("On gx10")), qPrintable(headings.join('|')));
                 headings.removeAll(QStringLiteral("Download")); // the catalog's downloads come last of all
                 QCOMPARE(headings.last(), QStringLiteral("On gx10")); // below every local group
