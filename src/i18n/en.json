@@ -3817,7 +3817,7 @@
   "Wait until it has finished": "Wait until it has finished",
   "Workflows set to %1 will not run until you choose another place for them.": "Workflows set to %1 will not run until you choose another place for them.",
   "Your RunPod key stays.": "Your RunPod key stays.",
-  "A Linux computer you can ssh into. Test it, and with no Fugue helper there Fugue offers to install one: about 0.6 GB, plus the ONNX add-on (about 1.1 GB) when its GPU suits it.": "A Linux computer you can ssh into. Test it, and with no Fugue helper there Fugue offers to install one: about 0.6 GB, plus the ONNX add-on (about 1.1 GB) when its GPU suits it.",
+  "A Linux computer you can ssh into. Test it, and with no Fugue helper there Fugue offers to install one: about 0.6 GB, plus the ONNX add-on (about 0.7 GB) when its GPU suits it.": "A Linux computer you can ssh into. Test it, and with no Fugue helper there Fugue offers to install one: about 0.6 GB, plus the ONNX add-on (about 0.7 GB) when its GPU suits it.",
   "A cloud service": "A cloud service",
   "A pod by the second, running Fugue's helper. Each Add is one more pod entry; nothing starts without your yes and the price.": "A pod by the second, running Fugue's helper. Each Add is one more pod entry; nothing starts without your yes and the price.",
   "Add a computer or service": "Add a computer or service",

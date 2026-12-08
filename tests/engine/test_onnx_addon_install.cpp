@@ -192,7 +192,7 @@ private slots:
         }
         QVERIFY(helperAt >= 0 && switchAt > helperAt);
         QCOMPARE(addonAt, int(plan.steps.size()) - 1); // the last step: after the helper is live and checked
-        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("1.1 GB")));
+        QVERIFY(plan.steps.at(addonAt).title.contains(QStringLiteral("0.7 GB")));
         const PairOutcome outcome = runPairing(plan, shell, providers());
         QVERIFY2(outcome.ok, qPrintable(outcome.errors.value(0).message));
         QVERIFY(outcome.notes.isEmpty());
@@ -302,7 +302,7 @@ private slots:
         QFile::remove(m_bin + QStringLiteral("/df"));
         QVERIFY(outcome.ok); // the helper is installed all the same
         QCOMPARE(outcome.notes.size(), 1);
-        QVERIFY2(outcome.notes.first().contains(QStringLiteral("not enough free space: needs about 6 GB")) && outcome.notes.first().contains(QStringLiteral("ONNX ops run on the processor")),
+        QVERIFY2(outcome.notes.first().contains(QStringLiteral("not enough free space: needs about 4 GB")) && outcome.notes.first().contains(QStringLiteral("ONNX ops run on the processor")),
                  qPrintable(outcome.notes.first()));
         QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda")));
         QVERIFY(QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
@@ -320,6 +320,25 @@ private slots:
         QVERIFY(outcome.notes.isEmpty());
         QCOMPARE(outcome.onnxAddon.state, OnnxAddonState::Installed);
         QVERIFY(QString::fromUtf8(readAll(lib() + QStringLiteral("/onnx-cuda/manifest.json"))).contains(QStringLiteral("\"late\"")));
+    }
+
+    void aHelperOfAnotherCudaIsNotGivenTheAddon() {
+        // The add-on uses the helper's cudart and cuBLAS: a helper lib/ with libcublas.so.12 (an x86_64 tarball before CUDA 13) gets no download.
+        QDir(lib() + QStringLiteral("/onnx-cuda")).removeRecursively();
+        ScratchShell shell(m_home, m_bin);
+        PairCallbacks callbacks;
+        callbacks.deferOptional = true;
+        PairOutcome outcome = runPairing(planFor(shell, options(makeAddon(QStringLiteral("cuda12")))), shell, providers(), callbacks);
+        QVERIFY(outcome.ok);
+        QCOMPARE(outcome.deferred.size(), 1);
+        writeExecutable(lib() + QStringLiteral("/lib/libcublas.so.12"), "old");
+        const auto restore = qScopeGuard([this] { QFile::remove(lib() + QStringLiteral("/lib/libcublas.so.12")); });
+        runOptionalSteps(outcome.deferred, shell, outcome, {});
+        QCOMPARE(outcome.notes.size(), 1);
+        QVERIFY2(outcome.notes.first().contains(QStringLiteral("older than the ONNX CUDA add-on")) && outcome.notes.first().contains(QStringLiteral("libcublas.so.13")),
+                 qPrintable(outcome.notes.first()));
+        QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/onnx-cuda")));
+        QVERIFY(QDir(lib()).entryList({QStringLiteral("onnx-cuda.tmp.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
     }
 
     void theDownloadSaysWhereItIsAsItGoesAndTheCheckStays() {

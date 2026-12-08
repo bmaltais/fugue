@@ -1030,7 +1030,7 @@ private slots:
         QCOMPARE(ids.value("gpu"), QStringList{"runpod"});
         QCOMPARE(ids.value("cloud"), (QStringList{"fal", "gemini", "replicate", "cloudflare", "openai", "together", "openrouter"}));
         QCOMPARE(ids.value("more"), (QStringList{"fugue-helper-host", "omarchy-host", "local-openai"}));
-        QVERIFY(providerPresetById("ssh-host").description.contains("0.6 GB") && providerPresetById("ssh-host").description.contains("1.1 GB"));
+        QVERIFY(providerPresetById("ssh-host").description.contains("0.6 GB") && providerPresetById("ssh-host").description.contains("0.7 GB"));
         QCOMPARE(providerGroupTitle("gpu"), QStringLiteral("Rent a GPU"));
     }
 

@@ -162,7 +162,14 @@ portable tarballs' CPU library runs Remove Background Mask on an ssh host or a p
 ## The ONNX CUDA add-on: where the helper finds it, and what it does without it
 
 The add-on (`fugue-helper-onnx-cuda-<arch>-linux.tar.zst`, built by `bin/package-onnx-cuda`) is a folder with `lib/` (ONNX Runtime's GPU
-build, its CUDA provider, the NVIDIA libraries and cuDNN 9), `licenses/` and `manifest.json`. The helper finds it, once, here
+build, its CUDA provider, cuRAND, NVRTC and cuDNN 9), `licenses/` and `manifest.json`. The CUDA runtime and cuBLAS (`libcudart.so.13`,
+`libcublas.so.13`, `libcublasLt.so.13`) are not in it since add-on 2 (2026-12-07; 0.7 GB instead of 1.1 GB on x86_64): they are the helper's
+own. Every CUDA helper links them, so they are loaded before ONNX Runtime opens: the x86_64 tarball's `lib/` (CUDA 13.0 since #1050), the
+aarch64 helper the host's CUDA 13. The provider's `RUNPATH` is `$ORIGIN:$ORIGIN/../../lib` (the add-on's own folder, then the helper's
+`lib/`). A helper without them (an x86_64 tarball from before CUDA 13, whose `lib/` has `libcublas.so.12`) cannot run the add-on: the
+install refuses it before the download ("the helper here is older than the ONNX CUDA add-on ...: update the helper first"), and such a helper
+with an add-on 2 placed by hand says "this helper has no libcublas.so.13 for the ONNX CUDA add-on (it needs a CUDA 13 helper); update the
+helper, or use the processor". The helper finds it, once, here
 (`helper/src/onnx_addon.h`):
 
 1. `FUGUE_ONNXRUNTIME` at the add-on's `lib/libonnxruntime.so.1` (the folder must hold `libonnxruntime_providers_cuda.so`; a CPU library there is no add-on), else
@@ -170,9 +177,9 @@ build, its CUDA provider, the NVIDIA libraries and cuDNN 9), `licenses/` and `ma
 
 Without an add-on the order is what it was (`FUGUE_ONNXRUNTIME`, beside the binary, its `lib/`, the system's) and cuDNN comes from the system
 (Arch's `onnxruntime-cuda`). With one, before the provider loads, the helper checks that the driver speaks the add-on's CUDA
-(`manifest.json` `cuda_major` against `cuDriverGetVersion` of `libcuda.so.1`: CUDA 13 needs driver 580 or newer), then opens the add-on's
-cudart, cuBLAS (cuBLASLt first), cuRAND and cuDNN **by full path**, so a CUDA or cuDNN of the system never takes their place; the provider's
-`RUNPATH` (`$ORIGIN`) finds the rest in the same folder.
+(`manifest.json` `cuda_major` against `cuDriverGetVersion` of `libcuda.so.1`: CUDA 13 needs driver 580 or newer), then opens the helper's
+cudart and cuBLAS (cuBLASLt first) by soname, which gives the copies already loaded, and the add-on's cuRAND and cuDNN **by full path**, so a
+cuDNN of the system never takes their place; the provider's `RUNPATH` finds the rest in the same folder.
 
 **Installing it on a host.** `fugue pair`, the host updates ("Update <host>") and a RunPod start put it beside the helper
 (`src/engine/onnx_addon.h`, `pairing.cpp`), on a release install only, **last**: after the helper is switched, running, checked and its marker
@@ -182,7 +189,7 @@ tarball the install unpacked). It is installed when the host has an NVIDIA card,
 release lists the add-on for the host's architecture, and that sha256 is not the one stamped there. An older driver skips it with the warning "driver
 N is too old for the ONNX CUDA add-on (needs 580)"; no card, nothing (a release helper install needs a card anyway). The host downloads it itself with
 the tools the helper install already needs (curl, tar, zstd; no Python), into a `mktemp -d` folder (`onnx-cuda.tmp.XXXXXX`) in the helper's folder (the
-target's disk, not a small `/tmp`; a stale one older than three hours is removed), after checking the free space there (about 6 GB, 9 GB when it
+target's disk, not a small `/tmp`; a stale one older than three hours is removed), after checking the free space there (about 4 GB, 6 GB when it
 replaces one; less is a note "not enough free space: needs about N GB"). The download has a hard cap (`curl --max-time`, 25 minutes; a RunPod start
 gives it what is left of its ready limit, and none when under 2 minutes). It checks the signed sha256, unpacks, checks the add-on's manifest and
 libraries, and only then swaps with **two renames**: the old `onnx-cuda/` moves into the temp folder, the new one takes its place, and the first is
