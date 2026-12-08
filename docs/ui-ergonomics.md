@@ -3208,7 +3208,7 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 
 - Control: new `src/run/AddonQuestion.qml` (`addonAsk`, `addonTitle`, `addonText`, `addonNotNow`, `addonInstall`), `CanvasRuns.addonQuestion` and `answerAddon`, bound in `src/Main.qml` beside `BudgetQuestion`; same `Question` shell, keys and focus as the budget question.
 - Old: a host whose add-on did not install let ONNX nodes fail, or run on the processor, with no way to mend it in the window.
-- New: a node of a run that needs the add-on of a host that lacks it asks "Install the ONNX CUDA add-on?" with the size (about 1.1 GB) and the time. It opens with "Not now" focused (a stray Enter never starts the download), Tab reaches Install, Escape is Not now. Yes installs it in the background and the node goes on when it is there; no fails that node plainly.
+- New: a node of a run that needs the add-on of a host that lacks it asks "Install the ONNX CUDA add-on?" with the size (about 0.7 GB) and the time. It opens with "Not now" focused (a stray Enter never starts the download), Tab reaches Install, Escape is Not now. Yes installs it in the background and the node goes on when it is there; no fails that node plainly.
 - Not checked by a person: the dialog on a real display.
 
 ### 2026-12-07 The run pill beside the run toolbar, and a wait for the ONNX CUDA add-on (#997; decided by the agent, confidence medium-high, the owner's to overturn)

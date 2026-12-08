@@ -56,9 +56,10 @@ struct OnnxAddonDecision {
     qint64 needKb = 0;    // when install: the free space the target filesystem must have (the tarball, the unpacked folder, and the old one kept until the swap)
 };
 
-// Free space an install needs, in KB: about 1.7 GB tarball + 3.5 GB unpacked, plus the old folder (3.5 GB) while it is replaced.
-inline constexpr qint64 kOnnxAddonFreshKb = 6LL * 1024 * 1024;
-inline constexpr qint64 kOnnxAddonReplaceKb = 9LL * 1024 * 1024;
+// Free space an install needs, in KB: at most about 1 GB tarball + 2 GB unpacked (add-on 2, the CUDA runtime and cuBLAS being the helper's;
+// x86_64 0.7 + 1.4 GB), plus the old folder (2 GB) while it is replaced, with room to spare.
+inline constexpr qint64 kOnnxAddonFreshKb = 4LL * 1024 * 1024;
+inline constexpr qint64 kOnnxAddonReplaceKb = 6LL * 1024 * 1024;
 
 // `releaseSha` is the signed line of the add-on's asset in the release (empty: the release has none for this architecture).
 OnnxAddonDecision decideOnnxAddon(const OnnxAddonHost &host, const QString &releaseSha);
@@ -72,8 +73,8 @@ QString onnxAddonStateName(OnnxAddonState state);
 // capabilities their nodes ask a helper for. A run waits for a host's add-on (#997) only before such a job; no other job ever waits.
 bool capabilityNeedsOnnxAddon(const QString &capability);
 
-// What the add-on weighs and takes, for the question that offers its install (#997): "about 1.1 GB, a few minutes on a fast line".
-inline constexpr int kOnnxAddonDownloadMb = 1200;
+// What the add-on weighs and takes, for the question that offers its install (#997): "about 0.7 GB, a few minutes on a fast line".
+inline constexpr int kOnnxAddonDownloadMb = 700;
 // Names every host the run waits on. `needed`: a step told to use CUDA "needs" it; a device-auto step would run on the processor without it, so
 // it "runs faster with" it.
 QString onnxAddonOfferText(const QStringList &hosts, bool needed = true);

@@ -63,14 +63,20 @@ int main() {
     const std::string old = driverTooOldText(12040, 13);
     expect(has(old, "too old") && has(old, "CUDA 12.4") && has(old, "needs CUDA 13") && has(old, "580 or newer"), "the driver sentence says what it has, what is needed and what to do: " + old);
 
-    // the load order: the add-on's own libraries by full path, the runtime and BLAS before cuDNN, only the soname names
+    // the load order: the add-on's own libraries by full path, cuRAND before cuDNN, only the soname names; an add-on 1's cudart and
+    // cuBLAS are not opened (the helper's are)
     const std::vector<std::string> lib{"libonnxruntime.so.1", "libcudnn.so.9", "libcudnn.so.9.29.0", "libcudnn_graph.so.9", "libcublas.so.13",
                                        "libcublas.so.13.1.0.3", "libcublasLt.so.13", "libcublasLt.so.13.1.0.3", "libcudart.so.13",
                                        "libcudart.so.13.0.96", "libcurand.so.10", "libcurand.so.10.4.0.35", "libnvrtc.so.13", "libcufft.so.12"};
     const std::vector<std::string> order = onnxAddonPreload("/h/onnx-cuda/lib", lib);
-    const std::vector<std::string> want{"/h/onnx-cuda/lib/libcudart.so.13", "/h/onnx-cuda/lib/libcublasLt.so.13", "/h/onnx-cuda/lib/libcublas.so.13",
-                                        "/h/onnx-cuda/lib/libcurand.so.10", "/h/onnx-cuda/lib/libcudnn.so.9"};
-    expect(order == want, "the add-on's libraries load by full path: runtime, cuBLAS, cuRAND, cuDNN last");
+    const std::vector<std::string> want{"/h/onnx-cuda/lib/libnvrtc.so.13", "/h/onnx-cuda/lib/libcurand.so.10", "/h/onnx-cuda/lib/libcudnn.so.9"};
+    expect(order == want, "the add-on's libraries load by full path: NVRTC, cuRAND, cuDNN last");
+    // the helper's own runtime and BLAS, by soname of the add-on's CUDA major
+    const std::vector<std::string> fromHelper{"libcudart.so.13", "libcublasLt.so.13", "libcublas.so.13"};
+    expect(onnxAddonHelperLibraries(13) == fromHelper, "cudart, cuBLASLt and cuBLAS of the add-on's CUDA major come from the helper");
+    expect(onnxAddonHelperLibraries(0).empty(), "an add-on that names no CUDA major asks the helper for nothing");
+    const std::string oldHelper = helperCudaMissingText("libcublas.so.13", 13);
+    expect(has(oldHelper, "libcublas.so.13") && has(oldHelper, "CUDA 13 helper") && has(oldHelper, "update the helper"), "an older helper is named plainly: " + oldHelper);
     expect(onnxAddonPreload("/l", {"libonnxruntime.so.1"}).empty(), "a lib/ without them gives nothing to open (the provider's own error follows)");
     expect(onnxAddonPreload("/l", {"libcudnn_graph.so.9"}).empty(), "cuDNN's parts are not opened by hand");
 
@@ -79,6 +85,8 @@ int main() {
     expect(has(noCudnn, "cuDNN is missing") && has(noCudnn, "reinstall the ONNX CUDA add-on") && has(noCudnn, "processor") && noCudnn.size() < 200, "a Conv failure for cuDNN is one short sentence: " + noCudnn);
     const std::string noBlas = plainCudaFailure("Failed to load library /x/libonnxruntime_providers_cuda.so with error: libcublasLt.so.13: cannot open shared object file: No such file or directory", false);
     expect(has(noBlas, "cuBLAS is missing") && has(noBlas, "or the ONNX CUDA add-on") && has(noBlas, "cudnn") && !has(noBlas, "reinstall"), "without the add-on, the advice fits a system CUDA: " + noBlas);
+    const std::string addonBlas = plainCudaFailure("Failed to load library /x/libonnxruntime_providers_cuda.so with error: libcublasLt.so.13: cannot open shared object file: No such file or directory", true);
+    expect(has(addonBlas, "cuBLAS is missing") && has(addonBlas, "update the helper") && !has(addonBlas, "reinstall"), "with the add-on, a missing cuBLAS is the helper's: " + addonBlas);
     expect(plainCudaFailure("cuDNN is unavailable or disabled for CUDA Execution Provider", true).empty(), "'cuDNN is unavailable' alone is not read as missing");
     expect(has(plainCudaFailure("CUDA failure 35: CUDA driver version is insufficient for CUDA runtime version", true), "driver is too old"), "the driver too old for the runtime is named");
     expect(plainCudaFailure("Non-zero status code returned while running Add node", true).empty(), "a failure of another kind is not rewritten");

@@ -1,8 +1,8 @@
 // The ONNX CUDA add-on as the helper finds and loads it, and the plain words for a CUDA that cannot start. Pure: no ONNX Runtime, no
 // dlopen, no driver (the caller reads the files and the driver and asks these). The load itself is in ops/onnx_support.h.
 //
-// The add-on (bin/package-onnx-cuda) is a folder with `lib/` (libonnxruntime.so.1, its CUDA provider, the NVIDIA libraries) and
-// `manifest.json`. The helper finds it at FUGUE_ONNXRUNTIME (the library inside it) or at <folder of the helper binary>/onnx-cuda/.
+// The add-on (bin/package-onnx-cuda) is a folder with `lib/` (libonnxruntime.so.1, its CUDA provider, cuRAND, NVRTC, cuDNN) and
+// `manifest.json`. The CUDA runtime and cuBLAS are not in it: the helper's own (onnxAddonHelperLibraries). The helper finds it at FUGUE_ONNXRUNTIME (the library inside it) or at <folder of the helper binary>/onnx-cuda/.
 #pragma once
 
 #include <algorithm>
@@ -117,12 +117,31 @@ inline std::string driverTooOldText(int driverApiVersion, int cudaMajor) {
            (need ? "; update the driver to " + std::to_string(need) + " or newer" : std::string("; update the driver"));
 }
 
-// The libraries of the add-on to open, in order, by full path in `lib`, out of `files` (the names in its lib/): the runtime and the BLAS
-// before cuDNN, which finds them loaded, and the provider last (ONNX Runtime opens it; its RUNPATH finds the rest here). Only the versioned
-// names ("libcudnn.so.9"), never "libcudnn_graph" and the other parts, which cuDNN opens itself from where it sits.
-// Names a CUDA does not need to be loaded by hand (nvrtc, nvJitLink, cuFFT) are left to the provider's own RUNPATH.
+// The CUDA runtime and cuBLAS the add-on's provider and cuDNN use, by soname, for the add-on's CUDA major (manifest.json; none for 0): the
+// helper's own, not the add-on's (add-on 2 on). Every CUDA helper links them, so they are in the process before ONNX Runtime opens (the
+// x86_64 tarball's lib/, the aarch64 helper the host's CUDA), and opening the soname gives that copy. A helper without them (an older one
+// built for CUDA 12, a Vulkan or CPU helper) cannot run the add-on: helperCudaMissingText.
+inline std::vector<std::string> onnxAddonHelperLibraries(int cudaMajor) {
+    if (cudaMajor <= 0)
+        return {};
+    const std::string major = std::to_string(cudaMajor);
+    return {"libcudart.so." + major, "libcublasLt.so." + major, "libcublas.so." + major};
+}
+
+// The sentence for a helper that lacks one of onnxAddonHelperLibraries.
+inline std::string helperCudaMissingText(const std::string &soname, int cudaMajor) {
+    return "this helper has no " + soname + " for the ONNX CUDA add-on (it needs a CUDA " + std::to_string(cudaMajor) +
+           " helper); update the helper, or use the processor";
+}
+
+// The libraries of the add-on to open, in order, by full path in `lib`, out of `files` (the names in its lib/): NVRTC, cuRAND and cuDNN, after
+// the helper's runtime and BLAS (onnxAddonHelperLibraries), and the provider last (ONNX Runtime opens it; its RUNPATH finds the rest here).
+// Only the versioned names ("libcudnn.so.9"), never "libcudnn_graph" and the other parts, which cuDNN opens itself from where it sits.
+// NVRTC is opened too: the helper's cuBLASLt (in the helper's lib/, where no NVRTC is) asks for it by name when a card needs kernels
+// compiled at run time, and only a library already loaded is found that way. nvJitLink and cuFFT are left to the provider's own RUNPATH. An add-on 1's copies of
+// cudart and cuBLAS are left alone: the helper's, loaded first under the same soname, are the ones its provider binds to.
 inline std::vector<std::string> onnxAddonPreload(const std::string &lib, const std::vector<std::string> &files) {
-    static const char *const stems[] = {"libcudart.so.", "libcublasLt.so.", "libcublas.so.", "libcurand.so.", "libcudnn.so."};
+    static const char *const stems[] = {"libnvrtc.so.", "libcurand.so.", "libcudnn.so."};
     std::vector<std::string> order;
     for (const char *stem : stems) {
         const std::string prefix = stem;
@@ -148,13 +167,16 @@ inline std::string plainCudaFailure(const std::string &raw, bool addon) {
     const struct {
         const char *needle;
         const char *name;
-    } libraries[] = {{"libcudnn", "cuDNN"}, {"libcublaslt", "cuBLAS"}, {"libcublas", "cuBLAS"},
-                     {"libcudart", "the CUDA runtime"}, {"libcurand", "cuRAND"}, {"libnvrtc", "NVRTC"}, {"libnvjitlink", "nvJitLink"},
-                     {"libcufft", "cuFFT"}};
+        bool helpers; // the helper's own with the add-on (onnxAddonHelperLibraries), not the add-on's
+    } libraries[] = {{"libcudnn", "cuDNN", false}, {"libcublaslt", "cuBLAS", true}, {"libcublas", "cuBLAS", true},
+                     {"libcudart", "the CUDA runtime", true}, {"libcurand", "cuRAND", false}, {"libnvrtc", "NVRTC", false},
+                     {"libnvjitlink", "nvJitLink", false}, {"libcufft", "cuFFT", false}};
     if (has("cannot open shared object file") || has("dlopen failed") || has("failed to load library"))
         for (const auto &library : libraries)
             if (has(library.needle))
-                return std::string(library.name) + " is missing for ONNX Runtime's CUDA provider; " + fix + ", or use the processor";
+                return std::string(library.name) + " is missing for ONNX Runtime's CUDA provider; " +
+                       (addon && library.helpers ? std::string("update the helper (the add-on uses its CUDA runtime and cuBLAS)") : fix) +
+                       ", or use the processor";
     return {};
 }
 

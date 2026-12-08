@@ -10,9 +10,11 @@
 #
 # Inside the one folder fugue-helper-onnx-cuda-<arch>-linux/:
 #   lib/        ONNX Runtime's GPU build (libonnxruntime.so.1, libonnxruntime_providers_cuda.so, libonnxruntime_providers_shared.so)
-#               and the CUDA 13 and cuDNN 9 libraries it loads (cudart, cublas, cublasLt, curand, nvrtc, cudnn), all
-#               unmodified except that the CUDA provider's RUNPATH is set to $ORIGIN (it has none, and the loader finds its
-#               NVIDIA libraries only beside it). The GPU driver (libcuda.so.1, libnvidia-ml) always comes from the host.
+#               and the CUDA 13 and cuDNN 9 libraries it loads that the helper lacks (curand, nvrtc, cudnn), all unmodified
+#               except that the CUDA provider's RUNPATH is set to $ORIGIN:$ORIGIN/../../lib (it has none). The CUDA runtime and
+#               cuBLAS (libcudart.so.13, libcublas.so.13, libcublasLt.so.13) are the helper's own: every CUDA helper links them and
+#               has them loaded before ONNX Runtime opens (the x86_64 tarball's <helper-dir>/lib, which ../../lib also names; the
+#               aarch64 helper the host's CUDA 13). The GPU driver (libcuda.so.1, libnvidia-ml) always comes from the host.
 #   licenses/   ONNX Runtime's MIT licence and notices, each NVIDIA component's licence, a README naming the terms.
 #   manifest.json  the versions, the sha256 of each source archive and of each file, the CUDA major, the architecture.
 # Unpack it with the folder name stripped into <helper-dir>/onnx-cuda/ (beside the helper program; the helper finds libonnxruntime.so.1
@@ -25,7 +27,7 @@
 # 9.29.0 redistributable archives (redistrib_*.json, sha256; linux-x86_64 and linux-sbsa).
 set -euo pipefail
 
-addon_version=1 # bumped when the layout changes; recorded in manifest.json
+addon_version=2 # bumped when the layout changes; recorded in manifest.json (2: cudart and cuBLAS come from the helper)
 ort_version=1.32.0
 cuda_major=13
 glibc_floor=2.35 # x86_64 only: the AppImage's floor, as bin/package-helper has it (the aarch64 wheel is manylinux_2_34 on Ubuntu 24.04 hosts)
@@ -43,8 +45,6 @@ case $arch in
     ort_member_dir=runtimes/linux-x64/native
     nvidia_arch=x86_64
     nvidia_pins=(
-      "cuda_cudart 13.0.96 25b8071951baba827be1580b841d363464f6ee6c39f48d33a81646f90cc95ed1"
-      "libcublas 13.1.0.3 88bc951efd906032a371153ca61975e0d9c4761e4012169169a6b3a47931606e"
       "libcurand 10.4.0.35 ee0dbf473998050bda876cb945634bec87d44b90b05a5550e9c2499ab7c1a5c3"
       "cuda_nvrtc 13.0.88 00038aac08e1dba6f1933237dbfb217ac6452ae24fab970edcac808f103ca64b"
     )
@@ -58,8 +58,6 @@ case $arch in
     ort_member_dir=onnxruntime/capi
     nvidia_arch=sbsa
     nvidia_pins=(
-      "cuda_cudart 13.0.96 e2c78564330a09d890f98a066a2082a32c78256ffcc6bccca1696bd2abbaf445"
-      "libcublas 13.1.0.3 18832d4798b0a4fc75fa90d58c1780203713ca2e35751a2492262e58f2620c50"
       "libcurand 10.4.0.35 12a0afe1ee73e806924fc6c9bdd33a47a970d31967a634ec9ab2f0662a502ed2"
       "cuda_nvrtc 13.0.88 decf9977ab114ff195c8cdfce6fbc94aea4a62efdae628092cbb9fd1c31cda1a"
     )
@@ -115,16 +113,19 @@ download() { # url sha256 file: kept in the tools folder
 }
 
 # Every library of the add-on must find what it needs in lib/ itself (RUNPATH $ORIGIN, or the loader's default dirs for glibc and
-# libstdc++): ldd runs without the caller's LD_LIBRARY_PATH, and only the GPU driver may be missing (this machine may have none).
+# libstdc++): ldd runs without the caller's LD_LIBRARY_PATH, and only the GPU driver and the helper's own CUDA runtime and cuBLAS may be
+# missing or found elsewhere (this machine may have no driver and no CUDA).
+from_helper="libcudart\\.so\\.$cuda_major|libcublas\\.so\\.$cuda_major|libcublasLt\\.so\\.$cuda_major"
 check_links() { # lib-folder
   local f line bad=""
   for f in "$1"/*.so*; do
     [[ -L $f ]] && continue
     while read -r line; do
       case $line in
-        *'not found'*) awk '{print $1}' <<<"$line" | grep -qxE 'libcuda\.so\.1|libnvidia-ml\.so\.1' || bad+="${f##*/} needs ${line%% *} (not found)"$'\n' ;;
+        *'not found'*) awk '{print $1}' <<<"$line" | grep -qxE "libcuda\\.so\\.1|libnvidia-ml\\.so\\.1|$from_helper" || bad+="${f##*/} needs ${line%% *} (not found)"$'\n' ;;
         *'=> /'*)
           path="$(awk '{print $3}' <<<"$line")"
+          awk '{print $1}' <<<"$line" | grep -qxE "$from_helper" && continue
           case $path in
             "$1"/*) ;;
             # glibc, the compiler runtime and zlib (cuDNN links libz.so.1; every distribution's base has it) are the host's; the driver
@@ -176,10 +177,12 @@ install -m644 "$unpack/libonnxruntime_providers_cuda.so" "$lib/"
 install -m644 "$unpack/libonnxruntime_providers_shared.so" "$lib/"
 install -m644 "$unpack/LICENSE" "$lic/onnxruntime-LICENSE.txt"
 install -m644 "$unpack/ThirdPartyNotices.txt" "$lic/onnxruntime-ThirdPartyNotices.txt"
-# The one change: the CUDA provider has no RUNPATH, so the loader would look for cudart, cublas and the rest in the system's folders.
+# The one change: the CUDA provider has no RUNPATH, so the loader would look for cuRAND, cuDNN and the rest in the system's folders.
+# $ORIGIN for the add-on's own, then ../../lib, the helper's lib/ (<helper-dir>/onnx-cuda/lib/../../lib) for cudart and cuBLAS. In the helper
+# they are loaded already (it links them), and a loaded soname is reused, so the second entry matters only to a process that has not.
 # (libonnxruntime.so already has $ORIGIN, and providers_shared needs only libc and libstdc++.)
 # shellcheck disable=SC2016 # $ORIGIN is for the loader, not the shell
-patchelf --set-rpath '$ORIGIN' "$lib/libonnxruntime_providers_cuda.so"
+patchelf --set-rpath '$ORIGIN:$ORIGIN/../../lib' "$lib/libonnxruntime_providers_cuda.so"
 components+="    {\"name\": \"onnxruntime-gpu\", \"version\": \"$ort_version\", \"source\": \"$ort_url\", \"sha256\": \"$ort_sha256\"},"$'\n'
 
 # --- the NVIDIA libraries --------------------------------------------------------------------------------
@@ -219,21 +222,23 @@ rm -f "$lib"/libcudnn_adv.so*
 
 # --- checks ----------------------------------------------------------------------------------------------
 find "$dir" \( -name 'libcuda.so*' -o -name 'libnvidia*' \) | grep -q . && die "a driver library is in the add-on: it must come from the host"
-for needed in libcudart.so.13 libcublas.so.13 libcublasLt.so.13 libcurand.so.10 libnvrtc.so.13 libcudnn.so.9; do
+for needed in libcurand.so.10 libnvrtc.so.13 libcudnn.so.9; do
   [[ -e $lib/$needed ]] || die "the add-on lacks $needed"
 done
+for f in "$lib"/libcudart.so* "$lib"/libcublas*.so*; do [[ -e $f ]] && die "${f##*/} is in the add-on: cudart and cuBLAS are the helper's"; done
 check_links "$lib"
 [[ $arch != x86_64 ]] || for f in "$lib"/libonnxruntime*.so*; do [[ -L $f ]] || check_glibc "$f"; done
 # shellcheck disable=SC2016 # $ORIGIN is for the loader, not the shell
-readelf -d "$lib/libonnxruntime_providers_cuda.so" | grep -q 'RUNPATH.*\[\$ORIGIN\]' || die "libonnxruntime_providers_cuda.so lost its RUNPATH"
+readelf -d "$lib/libonnxruntime_providers_cuda.so" | grep -q 'RUNPATH.*\[\$ORIGIN:\$ORIGIN/\.\./\.\./lib\]' || die "libonnxruntime_providers_cuda.so lost its RUNPATH"
 (cd "$lib" && env -u LD_LIBRARY_PATH ldd libonnxruntime_providers_cuda.so)
 
 # --- licences and manifest ---------------------------------------------------------------------------------
 cat >"$lic/README" <<EOF
 lib/ holds ONNX Runtime $ort_version's GPU build (MIT: onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt), unmodified except
-that the RUNPATH of libonnxruntime_providers_cuda.so is set to \$ORIGIN, and the NVIDIA libraries it loads, unmodified, as the
+that the RUNPATH of libonnxruntime_providers_cuda.so is set to \$ORIGIN:\$ORIGIN/../../lib, and the NVIDIA libraries it loads that the
+helper does not carry (the CUDA runtime and cuBLAS are the helper's), unmodified, as the
 Attachment A of the NVIDIA CUDA Toolkit EULA and the cuDNN licence (Attachment A of the NVIDIA cuDNN Software License Agreement) let
-applications distribute them: cuda_cudart, libcublas (with cublasLt), libcurand, cuda_nvrtc (CUDA $cuda_major,
+applications distribute them: libcurand, cuda_nvrtc (CUDA $cuda_major,
 each licence is <component>-LICENSE.txt) and cudnn $cudnn_version for CUDA $cuda_major (cudnn-LICENSE.txt).
 The GPU driver (libcuda.so.1, libnvidia-ml) is never included: it comes from the host.
 EOF

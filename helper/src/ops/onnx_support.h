@@ -174,9 +174,9 @@ inline std::vector<float> outputFloats(const Ort::Value &value, const char *name
 }
 
 // Why CUDA cannot start here, from the libraries and the driver, or empty. Once per process.
-//  - With the ONNX CUDA add-on (src/onnx_addon.h): the driver must speak the add-on's CUDA major (manifest.json; cuDriverGetVersion), and
-//    the add-on's own cudart, cuBLAS, cuRAND and cuDNN open first, by full path, so a system CUDA or cuDNN never takes their place; the
-//    provider then finds the rest through its RUNPATH ($ORIGIN).
+//  - With the ONNX CUDA add-on (src/onnx_addon.h): the driver must speak the add-on's CUDA major (manifest.json; cuDriverGetVersion), the
+//    helper's own cudart and cuBLAS of that major must be there (by soname: the ones it links), and the add-on's cuRAND and cuDNN open
+//    first, by full path, so a system cuDNN never takes their place; the provider then finds the rest through its RUNPATH ($ORIGIN).
 //  - Without it, as before: Arch's onnxruntime-cuda 1.29.0-3 builds libonnxruntime_providers_cuda.so without libcudnn.so.9 among its
 //    needed libraries, yet calls eight cuDNN functions directly (the backward convolutions), so loading it fails ("undefined symbol:
 //    cudnnGetConvolutionBackwardDataAlgorithm_v7") unless cuDNN is already in the process's global scope. A provider that links it
@@ -201,6 +201,11 @@ inline const std::string &cudaLibrariesWhy() {
             if (version && version(&api) == 0 && fugue_helper::driverTooOld(api, cudaMajor))
                 return fugue_helper::driverTooOldText(api, cudaMajor) + ", or use the processor";
         }
+        for (const std::string &soname : fugue_helper::onnxAddonHelperLibraries(cudaMajor))
+            if (!dlopen(soname.c_str(), RTLD_NOW | RTLD_GLOBAL)) {
+                const char *error = dlerror();
+                return fugue_helper::helperCudaMissingText(soname, cudaMajor) + " (" + fugue_helper::cappedReason(error ? error : soname) + ")";
+            }
         std::vector<std::string> files;
         std::error_code ec;
         for (const fs::directory_entry &entry : fs::directory_iterator(addon, ec))
@@ -220,10 +225,6 @@ inline const std::string &cudaLibrariesWhy() {
         }
         if (have.find("/libcudnn.so.") == std::string::npos)
             return fugue_helper::plainCudaFailure("libcudnn cannot open shared object file", true);
-        if (have.find("/libcudart.so.") == std::string::npos)
-            return fugue_helper::plainCudaFailure("libcudart cannot open shared object file", true);
-        if (have.find("/libcublas.so.") == std::string::npos)
-            return fugue_helper::plainCudaFailure("libcublas cannot open shared object file", true);
         return std::string();
     }();
     return why;

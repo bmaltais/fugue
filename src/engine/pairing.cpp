@@ -285,7 +285,7 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
     return script;
 }
 
-// Downloads the ONNX CUDA add-on (about 1.1 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
+// Downloads the ONNX CUDA add-on (about 0.7 GB), checks its sha256 against the signed line, unpacks it into a private folder and only then
 // replaces <lib>/onnx-cuda. All the work is in `onnx-cuda.tmp.XXXXXX` made by mktemp in the helper's own folder (the same disk as the target,
 // not a small /tmp; a name of its own, so an ssh left over from a cancelled run cannot clash with the next one). The swap is two renames:
 // the old onnx-cuda goes into the temp folder, the new one takes its place, and if the second fails the first is undone. Between the two
@@ -296,13 +296,19 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
 QString onnxAddonScript(const PairOptions &options, const OnnxAddonDecision &decision, const Paths &paths) {
     QString script;
     script += QStringLiteral("set -e\n"
-                             "cd %1\n"
-                             "find . -maxdepth 1 -name 'onnx-cuda.tmp.*' -mmin +180 -exec rm -rf {} + 2>/dev/null || true\n"
+                             "cd %1\n")
+                  .arg(shellQuote(paths.lib));
+    // The add-on uses the helper's CUDA runtime and cuBLAS (bin/package-onnx-cuda): a helper whose lib/ carries another major (an x86_64 tarball
+    // from before CUDA 13) cannot run it, so nothing is downloaded. The aarch64 helper has no lib/ (it links the host's CUDA 13).
+    script += QStringLiteral("if ls lib/libcublas.so.* >/dev/null 2>&1 && [ ! -e lib/libcublas.so.%1 ]; then echo 'the helper here is older than the ONNX CUDA "
+                             "add-on (its lib/ has no libcublas.so.%1, CUDA %1): update the helper first' >&2; exit 8; fi\n")
+                  .arg(kOnnxAddonCudaMajor);
+    script += QStringLiteral("find . -maxdepth 1 -name 'onnx-cuda.tmp.*' -mmin +180 -exec rm -rf {} + 2>/dev/null || true\n"
                              "free=$(df -Pk . | awk 'NR==2 {print $4}')\n"
-                             "if [ \"${free:-0}\" -lt %2 ]; then echo \"not enough free space: needs about %3 GB, %4 has $((${free:-0} / 1048576)) GB\" >&2; exit 7; fi\n"
+                             "if [ \"${free:-0}\" -lt %1 ]; then echo \"not enough free space: needs about %2 GB, %3 has $((${free:-0} / 1048576)) GB\" >&2; exit 7; fi\n"
                              "t=$(mktemp -d onnx-cuda.tmp.XXXXXX)\n"
-                             "echo 'downloading the ONNX CUDA add-on (about 1.1 GB), once per host and add-on build'\n")
-                  .arg(shellQuote(paths.lib), QString::number(decision.needKb), QString::number((decision.needKb + 1048575) / 1048576), shellQuote(paths.lib));
+                             "echo 'downloading the ONNX CUDA add-on (about 0.7 GB), once per host and add-on build'\n")
+                  .arg(QString::number(decision.needKb), QString::number((decision.needKb + 1048575) / 1048576), shellQuote(paths.lib));
     script += progressTraps(QStringLiteral("rm -rf \"$t\""));
     script += downloadFunction(options.releaseBase, options.addonMaxSeconds);
     script += QStringLiteral("fugue_dl 'Download ONNX CUDA add-on' \"$t/dl\" %1\n").arg(shellQuote(options.releaseBase + QStringLiteral("/") + decision.asset));
@@ -1277,7 +1283,7 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.problems << warning(plan.onnxAddon.note);
         if (plan.onnxAddon.install) {
             const bool replacing = plan.onnxAddon.state == OnnxAddonState::Outdated;
-            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 1.1 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
+            PairStep addon = remote(QStringLiteral("%1 the ONNX CUDA add-on from the %2 (about 0.7 GB, after the helper is running; checked against its signed SHA256SUMS; the helper works without it if this fails)")
                                         .arg(replacing ? QStringLiteral("Update") : QStringLiteral("Download"), releaseLabel(options)),
                                     onnxAddonScript(options, plan.onnxAddon, paths));
             addon.showOutput = true;

@@ -1406,7 +1406,7 @@ private slots:
         run.start();
         QTRY_COMPARE(w.host->jobs().size(), 1);
         QCOMPARE(retries, 1);
-        QVERIFY(asked.startsWith("gx10: ") && asked.contains("1.1 GB"));
+        QVERIFY(asked.startsWith("gx10: ") && asked.contains("0.7 GB"));
         w.host->finish(w.host->jobs().first(), picture);
         QTRY_VERIFY(run.isFinished());
         QCOMPARE(run.outcome().status, RunStatus::Ok);

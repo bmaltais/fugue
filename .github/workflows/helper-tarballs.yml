@@ -219,9 +219,9 @@ jobs:
 
   onnx-cuda-addon:
     name: Build the ONNX Runtime CUDA add-on for ${{ matrix.arch }}
-    # fugue-helper-onnx-cuda-<arch>-linux.tar.zst: ONNX Runtime's GPU build and the CUDA 13 and cuDNN 9 libraries it loads, a separate
-    # asset installed beside the helper (the base CUDA tarballs stay as they are). Pinned downloads, unzip and tar only, no compiler and
-    # no GPU; the script runs ldd on every library and fails unless each resolves inside the add-on (bin/package-onnx-cuda). It runs on a
+    # fugue-helper-onnx-cuda-<arch>-linux.tar.zst: ONNX Runtime's GPU build, cuRAND, NVRTC and cuDNN 9, a separate asset installed beside the
+    # helper, whose own CUDA runtime and cuBLAS it uses. Pinned downloads, unzip and tar only, no compiler and no GPU; the script runs ldd on
+    # every library and fails unless each resolves inside the add-on, the helper's cudart and cuBLAS excepted (bin/package-onnx-cuda). It runs on a
     # machine of its own architecture for that check. The downloads (about 2.5 GB) are not cached: a cache would crowd out the compiler caches.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60

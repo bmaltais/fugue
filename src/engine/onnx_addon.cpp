@@ -99,7 +99,7 @@ bool capabilityNeedsOnnxAddon(const QString &capability) {
 
 QString onnxAddonOfferText(const QStringList &hosts, bool needed) {
     const QString names = hosts.size() > 1 ? QStringLiteral("%1 and %2").arg(hosts.mid(0, hosts.size() - 1).join(QStringLiteral(", ")), hosts.last()) : hosts.value(0);
-    return QStringLiteral("%1 %2 no ONNX CUDA add-on, %3. Install it now? It is about 1.1 GB and takes a few minutes (2 to 10, by the host's connection).")
+    return QStringLiteral("%1 %2 no ONNX CUDA add-on, %3. Install it now? It is about 0.7 GB and takes a few minutes (2 to 10, by the host's connection).")
         .arg(names, hosts.size() > 1 ? QStringLiteral("have") : QStringLiteral("has"),
              needed ? QStringLiteral("which this step needs") : QStringLiteral("which this step runs faster with (without it, it runs on the processor)"));
 }
