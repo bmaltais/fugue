@@ -561,6 +561,7 @@ ApplicationWindow {
                         Repeater {
                             model: win.actionRows
                             delegate: PhotoCraftSegmented {
+                                id: actionChip
                                 required property var modelData
                                 craft: win.craft
                                 width: implicitWidth
@@ -568,9 +569,12 @@ ApplicationWindow {
                                 optionNames: ["photoCraftAction-" + modelData.value]
                                 currentIndex: win.panel && win.panel.action === modelData.value ? 0 : -1
                                 text: modelData.text
-                                activeFocusOnTab: false
                                 opacity: 1
-                                onMoved: win.panel.selectAction(modelData.value)
+                                // Each chip is a Tab stop that Enter and Space choose, as the kit's chips were: the keyboard reaches every action.
+                                Keys.onReturnPressed: event => KitKeys.press(event, () => actionChip.moved(0))
+                                Keys.onEnterPressed: event => KitKeys.press(event, () => actionChip.moved(0))
+                                Keys.onSpacePressed: event => KitKeys.press(event, () => actionChip.moved(0))
+                                onMoved: win.panel.selectAction(actionChip.modelData.value)
                             }
                         }
                     }

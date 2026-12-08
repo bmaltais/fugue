@@ -499,6 +499,13 @@ private slots:
         QTRY_COMPARE(panel.prompt(), QStringLiteral("a red barn"));
         tap(window, find(window, "photoCraftAction-fill"));
         QTRY_COMPARE(panel.prompt(), QStringLiteral("a brass lamp"));
+        // The keyboard reaches every action: Shift+Tab from the prompt is the last one, and Space chooses it.
+        tap(window, find(window, "photoCraftPrompt"));
+        QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(panel.action(), QStringLiteral("create"));
+        tap(window, find(window, "photoCraftAction-fill"));
+        QTRY_COMPARE(panel.action(), QStringLiteral("fill"));
 
         // The fold, open and closed.
         tap(window, find(window, "photoCraftAdvanced"));
