@@ -306,6 +306,19 @@ std::unique_ptr<RunPodHttp> makeRunPodHttp() { return std::make_unique<QtRunPodH
 
 QString moneyText(double usd) { return QStringLiteral("$") + QString::number(usd, 'f', usd < 0.1 ? 3 : 2); }
 
+// RunPod's system lines are Docker's pull output ("<layer> Downloading", "2.1.1-cuda1290-ubuntu2404 Pulling from runpod/base",
+// "Digest: sha256:...", "Status: Downloaded newer image for ...") and its own "create container <image>" / "start container".
+RunPodPullStage runPodPullStage(const RunPodLogLine &line) {
+    if (line.source != QLatin1String("system"))
+        return RunPodPullStage::None;
+    static const QRegularExpression container(QStringLiteral(R"(\b(create|start)\s+container\b)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression pull(QStringLiteral(R"(\b(Pulling|Downloading|Extracting|Pull complete|Download complete|Verifying Checksum|Waiting|Already exists|Digest:|Status: Downloaded)\b)"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    if (container.match(line.text).hasMatch())
+        return RunPodPullStage::Container;
+    return pull.match(line.text).hasMatch() ? RunPodPullStage::Pull : RunPodPullStage::None;
+}
+
 // --- settings and secrets ------------------------------------------------------------
 
 QString RunPodSettings::problem() const {
@@ -650,6 +663,7 @@ void RunPod::endStartingPod() {
     m_beat.stop();
     m_tick.stop();
     m_waitStep.reset();
+    m_pullLog.reset();
     const RunPodState s = state();
     if (!m_busy || s.state != QLatin1String("starting") || !validPodId(s.podId) || apiKey().isEmpty())
         return;
@@ -750,6 +764,7 @@ Result<QJsonObject> RunPod::keyMissing() const {
 void RunPod::finish(Done done, const Result<QJsonObject> &result) {
     m_busy = false;
     m_waitStep.reset();
+    m_pullLog.reset();
     m_beat.stop();
     if (m_closing)
         return;
@@ -1361,15 +1376,24 @@ void RunPod::created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod) {
     waitUntilReady(podId, attempt, attempt->done);
 }
 
+// The wait for a running pod's public ssh port. A fresh host first pulls the image (several GB), and the port only comes once the
+// container runs: each pull or container line of the pod's log starts the port timeout again, up to a ceiling for the whole wait.
+struct RunPod::PortWait {
+    QElapsedTimer total; // since the pod first ran without a public ssh port
+    QElapsedTimer since; // since then, or since the log's last pull or container line
+    RunPodPullStage last = RunPodPullStage::None;
+};
+
 // What a start waits for, in order: RUNNING with a public ssh port (ssh.direct), then the bootstrap and the helper install over ssh (provision).
 // readyTimeoutMs is the limit of all of it.
 void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attempt, Done done) {
     auto clock = std::make_shared<QElapsedTimer>();
     clock->start();
-    auto sshWait = std::make_shared<QElapsedTimer>(); // since the pod first ran without a public ssh port
+    auto portWait = std::make_shared<PortWait>();
+    m_pullLog.reset();
     auto step = std::make_shared<std::function<void()>>();
     std::weak_ptr<std::function<void()>> weak = step;
-    *step = [this, podId, attempt, done, clock, sshWait, weak] {
+    *step = [this, podId, attempt, done, clock, portWait, weak] {
         if (m_closing)
             return;
         const RunPodState s = state();
@@ -1391,7 +1415,7 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
                     (*next)();
             });
         };
-        api("GET", QStringLiteral("/pods/") + podId, {}, [this, podId, attempt, done, again, clock, sshWait](const RunPodReply &reply) {
+        api("GET", QStringLiteral("/pods/") + podId, {}, [this, podId, attempt, done, again, clock, portWait](const RunPodReply &reply) {
             if (m_closing)
                 return;
             if (reply.status == 404) {
@@ -1418,20 +1442,36 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
             const QString host = direct.value("host").toString().trimmed(), user = direct.value("username").toString().trimmed();
             const int port = int(numberOf(direct.value("port"), 0));
             if (host.isEmpty() || port <= 0 || user.isEmpty()) {
-                if (!sshWait->isValid())
-                    sshWait->start();
-                if (sshWait->elapsed() <= m_options.sshDirectTimeoutMs) {
-                    emit progress(QStringLiteral("The pod runs; waiting for its public ssh port."));
+                if (!portWait->total.isValid()) {
+                    portWait->total.start();
+                    portWait->since.start();
+                    watchImagePull(podId, portWait);
+                }
+                const bool ceiling = portWait->total.elapsed() > m_options.imagePullCeilingMs;
+                if (portWait->since.elapsed() <= m_options.sshDirectTimeoutMs && !ceiling) {
+                    emit progress(portWait->last == RunPodPullStage::Pull ? QStringLiteral("The pod is still downloading its image; waiting for its public ssh port.")
+                                                                         : QStringLiteral("The pod runs; waiting for its public ssh port."));
                     return again();
                 }
-                // It does not come (some data centers have none). The same data center would give the same: end this pod and ask elsewhere.
-                const qint64 seconds = sshWait->elapsed() / 1000;
+                m_pullLog.reset();
+                // It does not come (some data centers have none), or the image takes too long there. The same data center would give the
+                // same: end this pod and ask elsewhere.
+                const bool pulling = portWait->last == RunPodPullStage::Pull;
+                const qint64 seconds = portWait->total.elapsed() / 1000, quiet = portWait->since.elapsed() / 1000;
+                const QString why = pulling && ceiling ? QStringLiteral("The image was still downloading after %1 min").arg((seconds + 30) / 60)
+                                    : pulling          ? QStringLiteral("The image download made no progress for %1 s").arg(quiet)
+                                    : portWait->last == RunPodPullStage::Container ? QStringLiteral("No public ssh port %1 s after the container started").arg(quiet)
+                                                                                   : QStringLiteral("No public ssh port %1 s after the pod ran").arg(quiet);
                 const QString where = pod.value("dataCenterId").toString().trimmed();
-                const auto giveUpHere = [this, done, seconds] {
-                    emit progress(QStringLiteral("RunPod gave the pod no public ssh port; ending it."));
-                    stop([this, done, seconds](const Result<QJsonObject> &ended) {
+                const auto giveUpHere = [this, done, seconds, pulling, why] {
+                    emit progress(why + QStringLiteral("; ending the pod."));
+                    stop([this, done, seconds, pulling, why](const Result<QJsonObject> &ended) {
                         if (!ended)
                             return finish(done, ended);
+                        if (pulling)
+                            return finish(done, failure(QStringLiteral("provider_unreachable"),
+                                                        QStringLiteral("%1 on that machine, so the pod was ended after %2 s (about %3).").arg(why).arg(seconds).arg(moneyText(state().lastCostUsd)),
+                                                        QStringLiteral("Try again: another machine may download it faster, or have it already.")));
                         finish(done, failure(QStringLiteral("provider_unreachable"),
                                              QStringLiteral("RunPod gave this pod no public ssh port, which Fugue needs (Community hosts and some data centers have none). The pod was ended after %1 s (about %2).")
                                                  .arg(seconds).arg(moneyText(state().lastCostUsd)),
@@ -1441,7 +1481,7 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
                 // Only a start that chose no data center can move; an adopted pod (no candidates) is only ended.
                 if (!m_settings.dataCenter.isEmpty() || where.isEmpty() || attempt->candidates.isEmpty() || attempt->pods >= kMaxPodsPerStart)
                     return giveUpHere();
-                emit progress(QStringLiteral("No public ssh port in %1; ending that pod and trying another data center.").arg(where));
+                emit progress(QStringLiteral("%1 in %2; ending that pod and trying another data center.").arg(why, where));
                 stop([this, attempt, where](const Result<QJsonObject> &ended) {
                     if (!ended)
                         return finish(attempt->done, ended);
@@ -1464,6 +1504,7 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
                 }, QStringLiteral("lost"));
                 return;
             }
+            m_pullLog.reset();
             provision(podId, attempt, user, host, port, done, clock);
         });
     };
@@ -1472,6 +1513,23 @@ void RunPod::waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attem
     m_waitStep = step;
     beat(); // this process is the one starting the pod: if it goes, the next reap() ends the pod
     m_beat.start(m_options.heartbeatMs);
+}
+
+// Reads the starting pod's log while its port is waited for: each image pull or container line restarts the port timeout.
+void RunPod::watchImagePull(const QString &podId, std::shared_ptr<PortWait> wait) {
+    RunPodLog::Options options;
+    options.apiBase = apiBase();
+    options.apiKey = [this] { return apiKey(); };
+    options.tail = 20; // the pod has just run: its log is the pull so far
+    m_pullLog = std::make_unique<RunPodLog>(options, m_options.logTransport);
+    connect(m_pullLog.get(), &RunPodLog::line, this, [wait](const RunPodLogLine &line) {
+        const RunPodPullStage stage = runPodPullStage(line);
+        if (stage == RunPodPullStage::None)
+            return;
+        wait->last = stage;
+        wait->since.restart();
+    });
+    m_pullLog->start(podId);
 }
 
 void RunPod::startWorker(std::function<void()> work) {
