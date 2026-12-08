@@ -1266,6 +1266,8 @@ private slots:
         Registry registry; // an own workflow with an input of each kind under Options, its reference a long file name (slice 5 C)
         const QList<canvas::ActionEntry> own{test_support::knobs(registry)};
         panel.setOwnWorkflows([&] { return own; }, &registry);
+        const QString reference = kept.filePath(QStringLiteral("a reference picture with a very long name.png"));
+        QImage(8, 8, QImage::Format_RGB32).save(reference);
         panel.setModelChoices([](const QString &) {
             return QVariantList{QVariantMap{{"value", ""}, {"title", "flux-2-klein-4b-fp8-with-a-long-name"}, {"size", 4070624520LL}, {"here", true}, {"own", true}}};
         });
@@ -1295,9 +1297,9 @@ private slots:
         // Each action, Options closed and open.
         for (const char *action : {"fill", "remove", "expand", "create", "select", "select-subject", "upscale", "cutout", "workflow:knobs"}) {
             pickAction(window, QLatin1String(action));
-            if (QLatin1String(action) == QLatin1String("workflow:knobs"))
-                panel.setInput(QStringLiteral("reference"), QStringLiteral("/home/someone/Pictures/a reference picture with a very long name.png"));
             QTRY_COMPARE(panel.action(), QLatin1String(action));
+            if (QLatin1String(action) == QLatin1String("workflow:knobs"))
+                panel.setInput(QStringLiteral("reference"), reference);
             FITS(QLatin1String(action) + QStringLiteral(", Options closed"));
             if (!find(window, "photoCraftOptions"))
                 continue;

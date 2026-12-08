@@ -17,6 +17,7 @@
 #include "../test_paths.h"
 #include "own_knobs.h"
 #include "engine/json.h"
+#include "engine/paths.h"
 #include "photocraft/photocraft_actions.h"
 #include "photocraft/photocraft_companion.h"
 #include "photocraft/photocraft_json.h"
@@ -2569,6 +2570,19 @@ wait
         // A picture file: none at first.
         QVERIFY(inputs.at(5).file && inputs.at(5).choices.isEmpty() && !inputs.at(5).numeric);
         QCOMPARE(inputs.at(5).label, QStringLiteral("Reference"));
+        QVERIFY(inputs.at(5).fileNeeded && inputs.at(5).fileSwitch.isEmpty()); // the workflow holds none, and no switch takes it out
+        // Strength on a target with no most and a block that says none: up to 100%.
+        QList<canvas::ActionEntry> open = entries;
+        for (canvas::ActionInput &input : open.first().action->inputs)
+            if (input.role == QLatin1String("strength")) {
+                input.targets = {*PortRef::parse(QStringLiteral("k.amount"))};
+                input.min.reset();
+            }
+        const ShownInput strength = ownActions(open, {}, &registry).at(0).inputs.at(4);
+        QCOMPARE(strength.name, QStringLiteral("strength"));
+        QCOMPARE(strength.low, 1);
+        QCOMPARE(strength.high, 100);
+        QCOMPARE(strength.def, QStringLiteral("50"));
     }
 
     // The panel sends an own workflow's inputs as `--set key=value` (strength over 100, the file's absolute path), says the changed ones in the
@@ -2582,6 +2596,8 @@ wait
         QTemporaryDir dir;
         const QString kept = dir.filePath(QStringLiteral("photocraft.json"));
         const QString picture = dir.filePath(QStringLiteral("my ref.png"));
+        QVERIFY(QImage(8, 8, QImage::Format_RGB32).save(picture));
+        QString stored;
         {
             PhotoCraftPanel panel;
             tune(panel);
@@ -2597,22 +2613,27 @@ wait
             panel.setInput(QStringLiteral("strength"), QStringLiteral("80"));
             panel.setInput(QStringLiteral("reference"), QStringLiteral("relative.png")); // not a path Fugue can find: refused
             QVERIFY(panel.optionsSummary().indexOf(QStringLiteral(".png")) < 0);
+            QCOMPARE(panel.blocker(), QStringLiteral("Choose a picture for Reference.")); // the run needs one
             panel.setInput(QStringLiteral("reference"), QUrl::fromLocalFile(picture).toString()); // the file dialog's answer
-            QCOMPARE(panel.optionsSummary(), QStringLiteral("Look flat · sharpen Off · Steps 20 · Strength 80% · my ref.png"));
             QVariantMap row;
             for (const QVariant &each : panel.inputs())
                 if (each.toMap().value("name") == QLatin1String("reference"))
                     row = each.toMap();
-            QVERIFY(row.value("file").toBool());
-            QCOMPARE(row.value("current").toString(), picture);
-            QCOMPARE(row.value("fileName").toString(), QStringLiteral("my ref.png"));
+            QVERIFY(row.value("file").toBool() && !row.value("missing").toBool());
+            // Taken into Fugue's inputs folder, as the window's Load Image takes a picture: a run may read it wherever it was.
+            stored = row.value("current").toString();
+            QCOMPARE(QFileInfo(stored).absolutePath(), QDir::cleanPath(inputsDir()));
+            QVERIFY2(row.value("fileName").toString().startsWith(QStringLiteral("my_ref-")), qPrintable(stored));
+            QCOMPARE(panel.optionsSummary(), QStringLiteral("Look flat · sharpen Off · Steps 20 · Strength 80% · ") + QFileInfo(stored).fileName());
+            QVERIFY(panel.blocker().isEmpty());
             QVERIFY(panel.generate());
             SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
             const QString line = m_scene->started("run").last();
-            QVERIFY2(line.contains(QStringLiteral(" --set look=flat --set sharpen=false --set extra=true --set steps=20 --set strength=0.8 --set reference=%1 --json").arg(picture)),
+            QVERIFY2(line.contains(QStringLiteral(" --set look=flat --set sharpen=false --set extra=true --set steps=20 --set strength=0.8 --set reference=%1 --json").arg(stored)),
                      qPrintable(line));
         }
-        // Opened again: the file is still chosen; × takes it away, and nothing is sent for it.
+        // Opened again: the file is still chosen. Gone meanwhile, it is said, in its row and as what holds the run back; × takes it away.
+        QVERIFY(QFile::remove(stored));
         PhotoCraftPanel again;
         tune(again);
         again.setChoicePath(kept);
@@ -2620,12 +2641,21 @@ wait
         again.refresh();
         SOON_COMPARE(again.phaseName(), QStringLiteral("ready"));
         again.selectAction(QStringLiteral("workflow:knobs"));
-        QCOMPARE(again.optionsSummary(), QStringLiteral("my ref.png"));
+        QCOMPARE(again.optionsSummary(), QFileInfo(stored).fileName());
+        for (const QVariant &each : again.inputs())
+            if (each.toMap().value("name") == QLatin1String("reference"))
+                QVERIFY(each.toMap().value("missing").toBool());
+        QCOMPARE(again.blocker(), QStringLiteral("The picture %1 is no longer there.").arg(QFileInfo(stored).fileName()));
+        QVERIFY(!again.canGenerate());
         again.setInput(QStringLiteral("reference"), QString());
         QVERIFY(again.optionsSummary().isEmpty());
+        again.setInput(QStringLiteral("reference"), QStringLiteral("/no/such/picture.png")); // a file that cannot be taken: said, and nothing kept
+        QVERIFY(again.blocker().startsWith(QStringLiteral("Could not take the picture: ")));
+        again.setInput(QStringLiteral("reference"), picture);
+        QVERIFY(again.blocker().isEmpty());
         QVERIFY(again.generate());
         SOON_COMPARE(again.phaseName(), QStringLiteral("ready"));
-        QVERIFY2(!m_scene->started("run").last().contains(QStringLiteral("reference=")), qPrintable(m_scene->started("run").last()));
+        QVERIFY2(m_scene->started("run").last().contains(QStringLiteral("reference=") + QDir::cleanPath(inputsDir())), qPrintable(m_scene->started("run").last()));
     }
 
     // The own rows follow Fugue's actions when the panel is idle, hold still while a run goes, and follow again when it ends.

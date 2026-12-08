@@ -360,6 +360,7 @@ private:
     void readModels();
     // The model input of the action, if it has one, and the file chosen for it ("" the action's own).
     const photocraft::ShownInput *modelInputOf(const photocraft::ShownAction &action) const;
+    QString fileBlocker(const photocraft::ShownAction &action) const;
     QString chosenModel(const photocraft::ShownAction &action) const;
     ModelsReadiness::Kind localModels() const;
     void saveChoice() const;
@@ -425,6 +426,7 @@ private:
     QMap<QString, QString> m_choices;
     // An own workflow's picture files, by `<action>/<input>` as m_choices: kept in the choice file, so a reference stays chosen across opens (D8).
     QMap<QString, QString> m_files;
+    QString m_fileError; // why the last picture chosen could not be taken (until another is chosen or the action changes)
     int m_variationCount = 1;
     bool m_optionsOpen = false;
 

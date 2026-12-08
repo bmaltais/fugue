@@ -20,6 +20,7 @@ inline fugue::canvas::ActionEntry knobs(fugue::Registry &registry) {
         {"name": "steps", "type": "number", "integer": true, "min": 1, "max": 50, "default": 8},
         {"name": "cfg", "type": "number", "min": 0, "max": 10, "default": 1.5},
         {"name": "denoise", "type": "number", "min": 0, "max": 1, "default": 1},
+        {"name": "amount", "type": "number", "min": 0, "default": 0.5},
         {"name": "file", "type": "text", "widget": "file"}],
         "outputs": [{"name": "text", "type": "text"}]})").object());
     if (fugue::hasErrors(added))

@@ -255,7 +255,7 @@ ApplicationWindow {
                 elide: Text.ElideMiddle
                 font.family: win.craft.font
                 font.pixelSize: Math.round(win.s.bodySize)
-                color: row.live.fileName ? win.c.textNormal : win.c.textFaint
+                color: row.live.missing ? win.c.statusBadSolid : row.live.fileName ? win.c.textNormal : win.c.textFaint
                 textFormat: Text.PlainText
                 Accessible.role: Accessible.StaticText
                 Accessible.name: row.modelData.label + ": " + text
@@ -272,7 +272,7 @@ ApplicationWindow {
                 text: qsTr("Choose…")
                 tip: qsTr("Choose a picture file")
                 enabled: !win.busy
-                onTapped: picker.open()
+                onTapped: picker.active = true
             }
             PhotoCraftButton {
                 objectName: "photoCraftInputClear-" + row.modelData.name
@@ -284,13 +284,19 @@ ApplicationWindow {
                 enabled: !win.busy
                 onTapped: win.panel.setInput(row.modelData.name, "")
             }
-            FilePicker {
+            // Made when Choose… is pressed, and gone when it answers: only a file row has one.
+            Loader {
                 id: picker
-                objectName: "photoCraftInputPicker-" + row.modelData.name
-                title: row.modelData.label
-                fileMode: PortalFileDialog.OpenFile
-                nameFilters: [qsTr("Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"), qsTr("All files (*)")]
-                onAccepted: win.panel.setInput(row.modelData.name, String(selectedFile))
+                active: false
+                sourceComponent: FilePicker {
+                    objectName: "photoCraftInputPicker-" + row.modelData.name
+                    title: row.modelData.label
+                    fileMode: PortalFileDialog.OpenFile
+                    nameFilters: [qsTr("Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"), qsTr("All files (*)")]
+                    onAccepted: { win.panel.setInput(row.modelData.name, String(selectedFile)); Qt.callLater(() => { picker.active = false }) }
+                    onRejected: Qt.callLater(() => { picker.active = false })
+                    Component.onCompleted: open()
+                }
             }
             PhotoCraftSelect {
                 id: listButton

@@ -93,6 +93,8 @@ struct ShownInput {
     bool numeric = false;       // a whole number from `low` to `high`, not a choice
     bool percent = false;       // a numeric input in percent (shown "80%"): the companion's are; an own workflow's strength is sent as the number over 100
     bool file = false;          // an own workflow's picture file (a target whose widget is `file`): a path, "" for none, chosen in a file dialog
+    bool fileNeeded = false;    // and the workflow holds none of its own: a run needs one (unless `fileSwitch` is off)
+    QString fileSwitch;         // the switch whose `bypass` takes this file's node out of the run: off, no file is needed
     int low = 0;
     int high = 0;
     bool advanced = false;      // shown under the Advanced fold

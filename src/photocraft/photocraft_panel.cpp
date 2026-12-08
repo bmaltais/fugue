@@ -21,9 +21,11 @@
 #include "engine/json.h"
 #include "engine/list_map.h"
 #include "engine/model_name.h"
+#include "engine/paths.h"
 #include "open_outside.h"
 #include "photocraft/photocraft_json.h"
 #include "photocraft/photocraft_theme.h"
+#include "workflow/image_inputs.h"
 #include "workflow/model_downloads.h"
 
 namespace fugue {
@@ -470,6 +472,28 @@ QString PhotoCraftPanel::blocker() const {
     }
     if (action->row.prompt == Need::Required && prompt().trimmed().isEmpty())
         return action->promptBlocker.isEmpty() ? tr("Describe what to put in the selection.") : action->promptBlocker;
+    if (!m_fileError.isEmpty())
+        return m_fileError;
+    return fileBlocker(*action);
+}
+
+// An own workflow's picture that the run cannot have: a file kept from before that is gone, or none where the run needs one (its switch on).
+QString PhotoCraftPanel::fileBlocker(const ShownAction &action) const {
+    for (const ShownInput &input : action.inputs) {
+        if (!input.file || !appliesNow(action, input))
+            continue;
+        const QString path = choiceOf(action, input);
+        if (!path.isEmpty() && !QFileInfo(path).isFile())
+            return tr("The picture %1 is no longer there.").arg(QFileInfo(path).fileName());
+        if (!path.isEmpty() || !input.fileNeeded)
+            continue;
+        bool on = input.fileSwitch.isEmpty();
+        for (const ShownInput &other : action.inputs)
+            if (other.name == input.fileSwitch)
+                on = choiceOf(action, other) == QLatin1String("true");
+        if (on)
+            return tr("Choose a picture for %1.").arg(input.label);
+    }
     return {};
 }
 
@@ -1441,7 +1465,8 @@ QVariantList PhotoCraftPanel::inputs() const {
         const QString current = choiceOf(*action, input);
         out.append(QVariantMap{{"name", input.name}, {"label", input.label}, {"options", options}, {"current", current},
                                {"numeric", input.numeric}, {"percent", input.percent}, {"low", input.low}, {"high", input.high},
-                               {"advanced", input.advanced}, {"file", input.file}, {"fileName", input.file ? QFileInfo(current).fileName() : QString()}});
+                               {"advanced", input.advanced}, {"file", input.file}, {"fileName", input.file ? QFileInfo(current).fileName() : QString()},
+                               {"missing", input.file && !current.isEmpty() && !QFileInfo(current).isFile()}});
     }
     return out;
 }
@@ -1613,6 +1638,7 @@ void PhotoCraftPanel::selectAction(const QString &name) {
     for (const ShownAction &candidate : m_actions)
         if (candidate.row.name == name) {
             m_wanted = name;
+            m_fileError.clear();
             saveChoice();
             actionChanged();
             forgetCaption();
@@ -1640,15 +1666,22 @@ void PhotoCraftPanel::setInput(const QString &name, const QString &value) {
             return;
         }
         if (input.file) {
-            // A picture's file: an absolute path or a file URL (the file dialog's answer), "" to take it away. Kept across opens.
+            // A picture's file: an absolute path or a file URL (the file dialog's answer), "" to take it away. It is taken into Fugue's inputs
+            // folder as the window's Load Image takes a picture (storeImageFile), so a run may read it wherever it was. Kept across opens.
             const QString path = value.startsWith(QLatin1String("file:")) ? QUrl(value).toLocalFile() : value;
             if (!path.isEmpty() && !QDir::isAbsolutePath(path))
                 return;
             const QString key = action->row.name + QLatin1Char('/') + name;
-            if (path.isEmpty())
+            m_fileError.clear();
+            if (path.isEmpty()) {
                 m_files.remove(key);
-            else
-                m_files.insert(key, QDir::cleanPath(path));
+            } else if (const Result<QString> stored = storeImageFile(path, inputsDir(), FileRoots::forInputs())) {
+                m_files.insert(key, stored.value());
+            } else {
+                m_fileError = tr("Could not take the picture: %1").arg(stored.error().message);
+                emit changed();
+                return;
+            }
             saveChoice();
             emit changed();
             return;

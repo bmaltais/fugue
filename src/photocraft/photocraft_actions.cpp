@@ -125,7 +125,7 @@ std::optional<ShownInput> ownInput(const canvas::ActionInput &given, const Docum
     const auto range = [&](double scale) {
         made.numeric = true;
         made.low = int(std::ceil(input.binding.min.value_or(0) * scale - 1e-9));
-        made.high = int(std::floor(input.binding.max.value_or(scale) * scale + 1e-9));
+        made.high = int(std::floor(input.binding.max.value_or(1.0) * scale + 1e-9));
         const double def = input.defaultValue.isDouble() ? input.defaultValue.toDouble() : input.initial.toDouble(made.high / scale);
         made.def = QString::number(std::clamp(int(std::lround(def * scale)), made.low, made.high));
         return made.low < made.high ? std::optional<ShownInput>(made) : std::nullopt;
@@ -153,6 +153,7 @@ std::optional<ShownInput> ownInput(const canvas::ActionInput &given, const Docum
         return range(1);
     if (given.role.isEmpty() && input.spec && input.spec->widget() == QLatin1String("file")) {
         made.file = true;
+        made.fileNeeded = app::isBlank(input.defaultValue);
         return made;
     }
     return std::nullopt;
@@ -232,8 +233,12 @@ QList<ShownAction> ownActions(const QList<canvas::ActionEntry> &entries, const Q
         }
         if (registry)
             for (const canvas::ActionInput &input : action.inputs)
-                if (std::optional<ShownInput> made = ownInput(input, entry.document, *registry))
+                if (std::optional<ShownInput> made = ownInput(input, entry.document, *registry)) {
+                    for (const canvas::ActionInput &other : action.inputs)
+                        if (made->file && isSwitch(other) && !input.targets.isEmpty() && other.bypass.contains(input.targets.first().node))
+                            made->fileSwitch = other.key();
                     shown.inputs.append(*made);
+                }
         out.append(shown);
     }
     return out;
