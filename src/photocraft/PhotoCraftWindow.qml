@@ -19,8 +19,9 @@ import "../kit/KitKeys.js" as KitKeys
 // The look is PhotoCraft's own, not Fugue's (owner, 2026-12-08; the spec is workbench fugue-photocraft/panel-ux-spec.md): PhotoCraftTheme's
 // colours, sizes and Inter, a tool palette that reads as part of PhotoCraft beside it. Every other window keeps the Omarchy theme.
 //
-// The frame never moves (spec 4.1): 290 px wide (PhotoCraft's dock column) and as tall as the review of the variations needs, both
-// fixed, so sway and Hyprland float it at that size with no window rule; top to bottom a header (the
+// The frame (spec 4.1): 290 px wide (PhotoCraft's dock column) and at least as tall as the review of the variations needs, taller when the
+// form with its Options needs it (up to the screen), its least and most size always equal, so sway and Hyprland float it with no window
+// rule; top to bottom a header (the
 // mark, "Fugue", a dot for the link and the document's caption, ⋯), the body that scrolls (the only part whose content changes), at most
 // one message (`message`: error, then blocker, then download, then place), and the footer pinned at the bottom with the one primary at its
 // end in every state (Start PhotoCraft, Generate, Cancel, Keep). Its title is a fixed English one, "Fugue PhotoCraft", for a window rule.
@@ -51,19 +52,25 @@ ApplicationWindow {
     readonly property real pad: s.padRegular
     // One label column for every action, so the choosers never move sideways (spec 4.1: 88 px at text size 12).
     readonly property real labelWidth: Math.round(88 * App.theme.textSize / 12)
-    readonly property real availableHeight: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 900
+    property real availableHeight: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 900 // a test sets a small screen
     readonly property real footerHeight: s.button + 2 * pad
-    // The height fits the review whole (spec 4.4 Variations: the action bar, which is shown and its seed, the large picture, the tiles with
-    // their rings, what was asked), about 380 px at text size 12, the spec's least height: the picture is what a person judges, and a window
-    // of a fixed size cannot grow for it. Fill with Options closed leaves room below; Options open scrolls.
+    // The least height fits the review whole (spec 4.4 Variations: the action bar, which is shown and its seed, the large picture, the tiles
+    // with their rings, what was asked), about 380 px at text size 12: the run, the review, the question and the problems fit in it.
     readonly property real previewHeight: (s.dockColumn - 2 - 2 * pad) * 154 / 274
-    readonly property real defaultHeight: Math.ceil(2 + s.panelHeader + 1 + 2 * pad + s.control + s.gapSection
+    readonly property real chromeHeight: 2 + s.panelHeader + 1 + 1 + footerHeight // the border, the header and the footer with their rules
+    readonly property real defaultHeight: Math.ceil(chromeHeight + 2 * pad + s.control + s.gapSection
                                                     + s.bodyLine + s.gapStack + previewHeight + s.gapStack
-                                                    + Math.round(48 * App.theme.textSize / 12) + 8 + s.gapStack + s.captionLine + 1 + footerHeight)
-    readonly property int frameHeight: Math.round(Math.min(availableHeight, defaultHeight))
+                                                    + Math.round(48 * App.theme.textSize / 12) + 8 + s.gapStack + s.captionLine)
+    // The window grows down to the form rather than hide Options behind a scroll (owner, 2026-12-08): the action bar and the form as they are,
+    // Options open or closed. The form keeps its height while a run, the variations or a question have the body, so the window changes size
+    // only when Options open or close or the action has more rows. The message takes its room from the body. Past the screen, the body scrolls.
+    readonly property real formHeight: formShown ? Math.ceil(chromeHeight + 2 * pad + (picker.visible ? picker.height + s.gapSection : 0)
+                                                             + form.implicitHeight) : 0
+    readonly property int frameHeight: Math.round(Math.min(availableHeight - 48, Math.max(defaultHeight, formHeight)))
     width: Math.round(s.dockColumn)
     minimumWidth: width
     maximumWidth: width
+    // Min and max move with the height, together: a tiling compositor floats only a window whose least and most size are equal.
     height: frameHeight
     minimumHeight: frameHeight
     maximumHeight: frameHeight
@@ -390,8 +397,9 @@ ApplicationWindow {
                 // A run and the variations strip are at the top of the body: bring them into view when they start.
                 readonly property bool live: win.panel !== null && (win.panel.running || win.panel.deciding)
                 onLiveChanged: if (live) contentY = 0
-                // Options the person opens come into view whole, Run on included: they are the body's last section, so the body scrolls to
-                // its end, never past the rule above Options. It follows the rows as they appear, until the person scrolls.
+                // Options the person opens come into view whole, Run on included, when the window is at the screen's height and the body
+                // scrolls: they are the body's last section, so the body scrolls to its end, never past the rule above Options. It follows the
+                // rows as they appear and the window as it grows (back to the top when the window fits them), until the person scrolls.
                 property bool revealing: false
                 property bool placing: false
                 function revealOptions() {
@@ -403,6 +411,7 @@ ApplicationWindow {
                     placing = false
                 }
                 onContentHeightChanged: revealOptions()
+                onHeightChanged: revealOptions()
                 onContentYChanged: if (!placing) revealing = false
 
                 ColumnLayout {

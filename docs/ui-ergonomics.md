@@ -3263,3 +3263,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Rules met: Floor (rows the menu's 2 × text size), Keyboard (one Tab stop, arrows, Enter, Escape returns to the chip), Learned place (the chip is where it was; the rows are the node mark's and the App view's menu), Right to left (the menu mirrors from the overlay: `aDifferingRowSaysWhereItRunsAtTheEndEdge`, `theLinesMirrorRightToLeft`), Accessible (each row a menu item named by its text and detail, a line static text). Tests: `test_run_on_window`, `test_run_cost_window`.
 - Pictures: `~/.cache/fugue-verify/2026-12-07-run-on-one-menu/` (the common case, and every section shown), not kept in the repository.
 - Not checked by a person: the menu on a real display, a long service or node name at the menu's widest.
+
+### 2026-12-08 The PhotoCraft panel grows down to its Options (#847, slice 3; owner: "I would rather the window expand down to not hide options unless absolutely necessary"; the rule decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/photocraft/PhotoCraftWindow.qml` (`frameHeight`, `formHeight`). Supersedes the fixed 380 px height of the slice-1 entry above.
+- Old: about 380 px tall always; Options open scrolled the body, and Run on, their last row, sat below the fold.
+- New: the height is the most of 380 px and the action bar with the form as it is, Options open or closed, up to the screen less 48 px; least and most size move together, so a tiling compositor still floats it. A run, the variations and a question keep the height; a message takes its room from the body. Past the screen the body scrolls and opening Options scrolls them into view, as before.
+- Why: no scrolling to reach a control the person just opened (steering: a scroll to find a row is a second motion); the primary stays at the footer's end, so its place relative to the window never changes.
+- Rules met: Learned place (the footer and its primary end the window at every height), Keyboard (unchanged), Right to left (unchanged).
+- Not checked by a person: the resize under Hyprland and sway on a real display.

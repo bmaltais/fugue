@@ -2,6 +2,8 @@
 // Shift+Enter in the prompt, Escape, Get ready. The states themselves are test_photocraft_panel's; here a fake companion
 // (tests/photocraft/fake_companion.sh) puts the panel in each one and the window is looked at.
 
+#include <algorithm>
+
 #include <QFile>
 #include <QImage>
 #include <QPointer>
@@ -517,30 +519,41 @@ private slots:
         qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
         write(scene.filePath("actions.json"), R"([
             {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "result": "layer", "count": {"max": 4},
-             "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}]},
+             "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
+                        {"name": "strength", "choices": [], "default": "100", "range": {"min": 10, "max": 100}, "advanced": true},
+                        {"name": "size", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true}]},
             {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "none", "seed": true, "result": "layer", "inputs": []},
             {"name": "create", "fugue_action": "create", "selection": "optional", "prompt": "required", "seed": true, "result": "document", "inputs": []}])");
         write(scene.filePath("fill.script"), "{\"event\": \"state\", \"state\": \"generating\"}\nwait\n");
+        write(scene.filePath("places.json"), R"({"ok": true, "data": {"action": "generative-fill", "places": [
+            {"name": "", "kind": "auto", "state": "unknown", "billed": false},
+            {"name": "local", "kind": "local", "state": "ready", "billed": false},
+            {"name": "gx10", "kind": "host", "state": "ready", "billed": false}]}})");
         PhotoCraftPanel panel;
         panel.setPollInterval(40);
         panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
         panel.setBundledFolder({});
         panel.setChoicePath(kept.filePath("photocraft.json"));
+        panel.setPlacesProgram(fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_places_fugue.sh"));
         App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
         app.photoCraft = &panel;
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
-        QTRY_VERIFY(primary(window) && find(window, "photoCraftActionMore"));
+        QTRY_VERIFY(primary(window) && find(window, "photoCraftActionMore") && panel.places()->shown());
         QCOMPARE(window->width(), 290);
-        const int height = window->height();
-        QVERIFY2(height >= 370 && height <= 390, qPrintable(QString::number(height))); // the review whole: its picture is 274 × 154
+        const int base = window->height();
+        QVERIFY2(base >= 370 && base <= 390, qPrintable(QString::number(base))); // the review whole: its picture is 274 × 154
+        // The frame is as tall as `height`, its least and most size with it (a tiling compositor floats it), and the primary ends the footer.
+        int height = base;
         const auto still = [&](const char *when) {
             QTest::qWait(30); // a layout that would move has moved
             QQuickItem *button = primary(window);
             QVERIFY2(button, when);
             QCOMPARE(window->height(), height);
+            QCOMPARE(window->minimumHeight(), height);
+            QCOMPARE(window->maximumHeight(), height);
             const QPointF at = button->mapToScene(QPointF(button->width(), button->height()));
             QVERIFY2(qAbs(at.y() - (height - 1 - 8)) <= 1 && qAbs(at.x() - (window->width() - 1 - 8)) <= 1,
                      qPrintable(QStringLiteral("%1: the primary ends at %2,%3").arg(QLatin1String(when)).arg(at.x()).arg(at.y())));
@@ -596,10 +609,18 @@ private slots:
         QTRY_VERIFY(!menu || !menu->property("opened").toBool());
         QCOMPARE(panel.action(), QStringLiteral("fill"));
 
-        // The fold, open and closed.
+        // The fold, open and closed: the window grows down to Options, Run on (their last row) in view with no scrolling (owner,
+        // 2026-12-08: "expand down to not hide options"), and back when they close.
+        QQuickItem *body = find(window, "photoCraftBody");
         tap(window, find(window, "photoCraftOptions"));
-        QTRY_VERIFY(find(window, "photoCraftInput-repaint_margin"));
+        QTRY_VERIFY(find(window, "photoCraftInput-repaint_margin") && find(window, "photoCraftPlace"));
+        QTRY_VERIFY(window->height() > base);
+        const int grown = window->height();
+        height = grown;
         still("advanced open");
+        QCOMPARE(body->property("contentY").toReal(), 0.0);
+        QVERIFY(!body->property("interactive").toBool()); // nothing to scroll
+        QVERIFY(inView(window, find(window, "photoCraftPlace")));
         { // the slider fills its row to the panel's padding, its typed value inside it
             QQuickItem *value = find(window, "photoCraftInput-repaint_margin");
             QVERIFY(value);
@@ -608,9 +629,14 @@ private slots:
         }
         tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(!find(window, "photoCraftInput-repaint_margin"));
+        height = base;
         still("advanced closed");
 
-        // A run (Cancel takes the primary's place), then its result.
+        // A run (Cancel takes the primary's place), then its result: the window keeps the form's height, Options open.
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(find(window, "photoCraftPlace"));
+        height = grown;
+        still("advanced open again");
         tap(window, find(window, "photoCraftGenerate"));
         QTRY_VERIFY(find(window, "photoCraftCancel"));
         QVERIFY(!find(window, "photoCraftGenerate"));
@@ -619,6 +645,21 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftResult"));
         QTRY_VERIFY(find(window, "photoCraftGenerate"));
         still("result");
+
+        // A screen too short for the form: the window stops at it less a margin and the body scrolls; opening Options brings Run on into view.
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(!find(window, "photoCraftPlace"));
+        window->setProperty("availableHeight", grown + 48 - 40);
+        height = std::min(base, grown - 40);
+        still("short screen, advanced closed");
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(find(window, "photoCraftPlace"));
+        height = grown - 40;
+        still("short screen, advanced open");
+        QVERIFY(body->property("interactive").toBool());
+        QTRY_VERIFY(inView(window, find(window, "photoCraftPlace")));
+        QVERIFY(body->property("contentY").toReal() > 0);
+        QVERIFY(find(window, "fugueScrollBar"));
 
         // The engine's one tooltip is PhotoCraft's only over this window: another of Fugue's windows keeps Fugue's look.
         QQmlComponent other(&app.engine);
@@ -887,7 +928,7 @@ private slots:
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
         qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
         write(scene.filePath("fill.script"), "{\"event\": \"done\", \"layer\": \"Fill\", \"document\": null, \"seconds\": {\"out\": 1, \"fugue\": 2, \"back\": 1}}\n");
-        // Options taller than the room the fixed window leaves them: Run on, their last row, is below the fold when they open.
+        // Options taller than the least window: it grows down to them when they open.
         write(scene.filePath("actions.json"), R"([{"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "result": "layer", "count": {"max": 4},
             "inputs": [{"name": "strength", "choices": [], "default": "100", "range": {"min": 10, "max": 100}, "advanced": true},
                        {"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
@@ -916,10 +957,9 @@ private slots:
         tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(find(window, "photoCraftPlace"));
         // Opening Options brings them into view, Run on (the last row) included, with no scrolling by the person (owner's test, 2026-12-08:
-        // it opened below the fold of the fixed window); and the bar shows that the body scrolls.
+        // it opened below the fold of the fixed window).
         QTRY_VERIFY(inView(window, find(window, "photoCraftPlace")));
         QVERIFY(inView(window, find(window, "photoCraftOptions")));
-        QTRY_VERIFY(find(window, "fugueScrollBar"));
         QCOMPARE(textOf(window, "photoCraftPlaces"), QStringLiteral("Automatic"));
         QVERIFY(!find(window, "photoCraftPlaceLine")); // Automatic says nothing
         QVERIFY(!find(window, "photoCraftPlaceChip"));
