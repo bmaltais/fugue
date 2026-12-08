@@ -29,11 +29,11 @@ sign "$tag"
 script="$work/install.sh" installed="$work/installed-fugue"
 sed -e "s|^$(sed -n 2p "$root/packaging/release-signing-public.pem")\$|$(sed -n 2p "$work/public.pem")|" \
   -e "s|^installed_bin=.*|installed_bin=$installed|" "$root/install.sh" >"$script"
-# One release of the list: release <tag> <asset name>...
+# One release of the list: release <tag> <asset name>... Each asset has the size of the fixture of its name, as GitHub lists it.
 release() {
   local t=$1 sep="" f; shift
   printf '{"tag_name": "%s", "assets": [' "$t"
-  for f in "$@"; do printf '%s{"browser_download_url": "https://example.test/bmaltais/fugue/releases/download/%s/%s"}' "$sep" "$t" "$f"; sep=","; done
+  for f in "$@"; do printf '%s{"size": %s, "browser_download_url": "https://example.test/bmaltais/fugue/releases/download/%s/%s"}' "$sep" "$(stat -c %s "$fix/$f" 2>/dev/null || echo 0)" "$t" "$f"; sep=","; done
   printf ']}\n'
 }
 tarballs=(fugue-helper-{cuda,vulkan,cpu}-x86_64-linux.tar.zst)
@@ -249,6 +249,22 @@ grep -q 'tar.zst' "$work/curl.log" && fail "a current helper was downloaded agai
 rm "$hd/fugue-helper-cuda" # marker stays: a repair must still reinstall
 install cuda
 need fugue-helper-cuda
+compgen -G "$work/data/fugue/.install.*" >/dev/null && fail "the download folder beside the helper is left: $(ls -A "$work/data/fugue")"
+
+# Free space (#1059): the download and what it unpacks to (twice the tarball's listed size) and 256 MiB, beside the helper folder, checked before
+# any download. A df that says $FREE_KB free.
+# shellcheck disable=SC2016 # the fake's own variables
+printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "fake 1 1 $FREE_KB 99%% $2"\n' >"$fakebin/df"; chmod +x "$fakebin/df"
+rm -rf "$hd"
+export FREE_KB=1
+refused "no free space" "not enough free space in $work/data/fugue: this needs about 257 MB there"
+compgen -G "$work/data/fugue/.install.*" >/dev/null && fail "a refused install left its download folder"
+export FREE_KB=400000 # 390 MB: room for a small tarball, not for one listed at 100 MB (300 MB and the margin)
+install cpu
+rm -rf "$hd"
+sed -i -E "s|\"size\": [0-9]+, (\"browser_download_url\": \"[^\"]*/${tarballs[2]}\")|\"size\": 100000000, \\1|g" "$fix/release.json"
+refused "a tarball listed bigger than the room" "this needs about 543 MB there (the downloads and the unpacked helper), and 390 MB are free"
+cp "$work/release.json" "$fix/release.json"; rm "$fakebin/df"; unset FREE_KB
 
 # no zstd: refuse before any download (the release list is read to learn whether there is a tarball)
 rm -rf "$hd"; : >"$work/curl.log"

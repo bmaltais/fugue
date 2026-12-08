@@ -26,6 +26,10 @@
 # "faster generation" notice copies) and works with an AppImage already installed. A helper install replaces the helper before it (binary, libs,
 # licences, markers): AppRun prefers cuda, then vulkan, then cpu, so a leftover cuda binary would shadow a cpu install. Unpacking
 # needs zstd, checked before anything is downloaded. A release without the tarball is reported and the rest carries on.
+#
+# Everything is downloaded and unpacked in a folder beside the helper's (~/.local/share/fugue/.install.*), not in /tmp, which is often memory:
+# the CUDA tarball is 1.2 GB and unpacks to 2.2 GB, and the unpacked helper then moves in without a copy. The free space there is checked
+# before any download, and the folder goes when the script ends, done or not.
 set -euo pipefail
 
 repo="bmaltais/fugue"
@@ -50,6 +54,18 @@ say() { echo "==> $*"; }
 appimage_hint="add --appimage (curl -fsSL https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh | bash -s -- --appimage)"
 # starts <program>: it runs here. Every symbol is bound at start, so a missing one shows now; $start_out keeps what it said.
 starts() { start_out="$(LD_BIND_NOW=1 "$1" --version 2>&1)"; }
+# need_space <folder> <bytes>: stop before anything is downloaded unless <folder> has room for <bytes> and a margin, saying how much is needed there.
+# A helper tarball needs its download and what it unpacks to (under twice its size: the CUDA one is 1.2 GB and unpacks to 2.2 GB; the small ones
+# unpack to 3.5 times, which the margin covers). src/engine/pairing.cpp asks the same of a paired host (kUnpackedPerDownloaded, kFreeSpaceMarginBytes).
+unpacked_per_downloaded=2
+space_margin=$((256 * 1024 * 1024))
+need_space() {
+  local free_kb need_kb
+  free_kb="$(df -Pk "$1" 2>/dev/null | awk 'NR==2 {print $4}')"
+  [[ $free_kb =~ ^[0-9]+$ ]] || return 0 # df could not tell: a download that runs out of room still fails
+  need_kb=$((($2 + space_margin) / 1024))
+  ((free_kb >= need_kb)) || die "not enough free space in $1: this needs about $((need_kb / 1024 + 1)) MB there (the downloads and the unpacked helper), and $((free_kb / 1024)) MB are free. Nothing was installed or changed"
+}
 check_installed() {
   starts "$installed_bin" || die "fugue is installed but does not start. It said: $start_out
 Remove it with \`sudo pacman -R fugue\`, then install the AppImage, which carries its own libraries: $appimage_hint"
@@ -167,6 +183,9 @@ if [[ -n $want ]]; then url="$api/tags/$want"; else url="$api"; fi
 json="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$url")" || die "could not read the release list ($url)"
 urls="$(printf '%s' "$json" | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\(https[^"]*\)"/\1/' || true)"
 [[ -n $urls ]] || die "no release assets found"
+# "<url> <bytes>" of each asset: in the API's JSON an asset's "size" comes before its "browser_download_url" (0: not given).
+sizes="$(printf '%s' "$json" | grep -oE '"size": *[0-9]+|"browser_download_url": *"[^"]*"' | awk -F'"' '$2 == "size" {s = $3; gsub(/[^0-9]/, "", s); next} {print $4, s + 0; s = 0}' || true)"
+size_of() { awk -v u="$1" '$1 == u {print $2; found = 1; exit} END {if (!found) print 0}' <<<"$sizes"; }
 if [[ -n $want ]]; then
   tag="$want"
 else
@@ -205,7 +224,7 @@ if [[ -n $tarball ]]; then
     ((helper_only)) && exit 0
     tarball=""
   fi
-  # A tarball is unpacked with zstd: find out now, before anything is downloaded (the CUDA one is about 590 MiB).
+  # A tarball is unpacked with zstd: find out now, before anything is downloaded (the CUDA one is about 1.2 GB).
   if [[ -n $tarball_url ]]; then
     command -v zstd >/dev/null || die "missing tool: zstd (install the zstd package: the helper tarball needs it to unpack; or pass --no-helper). Nothing was downloaded or changed"
   fi
@@ -254,7 +273,9 @@ else
 fi
 
 # --- what to download ---------------------------------------------------------------------------------
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+stage_root="$(dirname "$helper_dir")"
+mkdir -p "$stage_root"
+work="$(mktemp -d "$stage_root/.install.XXXXXX")"; trap 'rm -rf "$work"; rmdir "$stage_root" 2>/dev/null || true' EXIT
 curl -fsSL -o "$work/SHA256SUMS" "$sums_url"
 sig_url="$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.sig$' | head -1 || true)"
 if [[ -n $sig_url ]] && ((can_verify)); then
@@ -297,6 +318,13 @@ if [[ -n $tarball_url ]]; then
   fi
 fi
 if ((${#todo[@]} == 0)); then say "nothing to do"; exit 0; fi
+bytes=0
+for u in "${todo[@]}"; do
+  size="$(size_of "$u")"
+  bytes=$((bytes + size))
+  if [[ $u == "$tarball_url" ]]; then bytes=$((bytes + unpacked_per_downloaded * size)); fi
+done
+need_space "$stage_root" "$bytes"
 
 if ((dry)); then
   say "dry run: would download and verify:"; printf '    %s\n' "${todo[@]}"
@@ -348,7 +376,12 @@ if [[ -n $tarball_url && -f $work/$tarball_file ]]; then
   # One backend at a time: AppRun prefers cuda, then vulkan, then cpu, so a leftover binary of another backend
   # would shadow the one just installed. Its libraries, licences and marker go with it.
   rm -rf "${helper_dir:?}/lib" "${helper_dir:?}/licenses" "${helper_dir:?}"/fugue-helper-{cuda,vulkan,cpu} "${helper_dir:?}"/.installed-{cuda,vulkan,cpu}
-  cp -a "$work/helper/." "$helper_dir/"
+  # Each unpacked entry replaces its namesake: a rename, as $work is beside the helper folder, so no second copy needs room.
+  for entry in "$work/helper"/* "$work/helper"/.[!.]*; do
+    [[ -e $entry ]] || continue
+    rm -rf "${helper_dir:?}/${entry##*/}"
+    mv "$entry" "$helper_dir/"
+  done
   printf '%s %s\n' "$tag" "$tarball_sum" >"$helper_marker"
 fi
 if ((helper_only)); then
