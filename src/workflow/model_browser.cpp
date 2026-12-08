@@ -289,16 +289,7 @@ QHash<QString, QStringList> standIns(const BrowserScan &scan, const RecommendCon
     return found;
 }
 
-QString computerPlace() { return QStringLiteral("computer"); }
-QString hostPlace(const QString &host) { return QStringLiteral("host:") + host; }
-
-bool atPlace(const BrowserFile &file, const QString &place) {
-    if (place.isEmpty())
-        return true;
-    if (place == computerPlace())
-        return file.local;
-    return std::any_of(file.at.begin(), file.at.end(), [&](const ModelAt &at) { return !at.host.isEmpty() && hostPlace(at.host) == place; });
-}
+bool atPlace(const BrowserFile &file, const QString &place) { return atPlace(file.local, file.at, place); }
 
 namespace {
 // "this computer, gx10 (same hash), RunPod (by name, offline, its list of 1 Dec)".
@@ -635,12 +626,7 @@ void ModelBrowser::readHosts() {
     } else if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok()) {
         all = loaded.value();
     }
-    m_instances.clear();
-    for (const ProviderInstance &instance : std::as_const(all)) {
-        // A RunPod instance with no pod up is no host, and its last report is still the list of its place.
-        if (instance.enabled && (isPairedHelper(instance) || instance.type == QLatin1String("runpod")))
-            m_instances.append(instance);
-    }
+    m_instances = modelHosts(all);
 }
 
 void ModelBrowser::askHosts() {
@@ -800,20 +786,7 @@ void ModelBrowser::setPlace(const QString &place) {
 // Merges the files of this computer with the hosts' kept lists (placeModels): no file is read and no host asked. Cheap enough to run for
 // each answer of a host (docs/ui-ergonomics.md has the measures).
 void ModelBrowser::applyPlaces() {
-    HostModelCache &cache = m_cache ? *m_cache : HostModelCache::shared();
-    QList<HostPlace> hosts;
-    for (const ProviderInstance &instance : std::as_const(m_instances))
-        hosts.append(hostPlaceOf(instance, cache.lastKept(instance), m_typesOfFolder, !isPairedHelper(instance)));
-    // A type takes the files of its extensions, as it does here (vggt holds files of two types).
-    const ModelLibrary types({}, m_registry);
-    QHash<QString, std::optional<PortType>> parsed;
-    for (HostPlace &host : hosts)
-        host.files.removeIf([&](const PlaceFile &file) {
-            auto type = parsed.constFind(file.type);
-            if (type == parsed.cend())
-                type = parsed.insert(file.type, PortType::parse(file.type));
-            return !*type || !types.takesFile(**type, file.name);
-        });
+    const QList<HostPlace> hosts = keptHostPlaces(m_instances, m_cache ? *m_cache : HostModelCache::shared(), m_typesOfFolder, m_registry);
     const bool any = std::any_of(hosts.begin(), hosts.end(), [](const HostPlace &host) { return !host.files.isEmpty(); });
     PlacedModels placed;
     if (any) {
@@ -839,15 +812,8 @@ void ModelBrowser::applyPlaces() {
         file.kind = kinds.value(file.type);
         file.at = only.at;
         file.maybeHere = only.maybeHere;
+        file.model = hostOnlyModel(only);
         ListedModel &model = file.model;
-        model.name = only.file.name;
-        model.size = std::max<qint64>(0, only.file.size);
-        model.handle = diskHandle(file.type, only.file.name, only.file.hash);
-        model.status = QStringLiteral("ready");
-        model.remote = true;
-        for (const ModelAt &at : only.at)
-            if (at.state == ModelAt::Here)
-                model.host = model.provider = at.host;
         file.remoteId = model.host;
         const int same = alike[file.key()]++;
         file.remoteId += QLatin1Char('\n') + QString::number(same);
@@ -933,22 +899,10 @@ void ModelBrowser::fillChips(const QList<HostPlace> &hosts) {
                 }
             }
         }
-    QList<PlaceChip> chips;
-    for (const HostPlace &host : hosts) {
-        const int count = m_tally.value(hostPlace(host.name)).count;
-        if (count == 0)
-            continue;
-        if (chips.isEmpty()) {
-            chips.append({QString(), tr("All"), m_tally.value(QString()).count, false, tr("Every model: here and on the hosts")});
-            chips.append({computerPlace(), tr("This computer"), m_tally.value(computerPlace()).count, false, tr("The model files in this computer's folders")});
-        }
-        const QString name = sandbox::printable(host.name);
-        const QString kind = host.kind == PlaceKind::Ssh ? tr("SSH host") : host.kind == PlaceKind::RunPod ? tr("RunPod") : tr("paired helper");
-        const QString date = host.fetchedAt.isValid() ? QLocale().toString(host.fetchedAt.toLocalTime(), QLocale::ShortFormat) : QString();
-        chips.append({hostPlace(host.name), name, count, host.off,
-                      host.off ? tr("%1 (%2) is offline. Its list of %3 is shown.").arg(name, kind, date)
-                               : tr("The model files on %1 (%2), as its list of %3 says").arg(name, kind, date)});
-    }
+    QHash<QString, int> counts;
+    for (auto it = m_tally.cbegin(); it != m_tally.cend(); ++it)
+        counts.insert(it.key(), it->count);
+    const QList<PlaceChip> chips = placeChips(hosts, counts);
     m_chips.set(chips);
     if (!m_place.isEmpty() && std::none_of(chips.begin(), chips.end(), [this](const PlaceChip &chip) { return chip.id == m_place; })) {
         m_place.clear();

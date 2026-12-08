@@ -73,6 +73,7 @@
 #include "engine/model_shape.h"
 #include "engine/prompt_styles.h"
 #include "workflow/model_picker.h"
+#include "workflow/model_whereabouts.h"
 
 #include <QThreadPool>
 
@@ -245,7 +246,20 @@ public:
     // The models last listed for the input, as maps {name, title, handle, status, provider,
     // note}, plus {path, folder, size} for a file on disk (provider empty); the providers'
     // first, then the files.
-    Q_INVOKABLE QVariantList models(const QString &node, const QString &input) const;
+    // Where each file is (#848, workflow/model_whereabouts.h), while a host's kept list has files of the type: a file's row has `where`
+    // ("this computer, gx10 (by name)"), and `notAt` ("Not on gx10") when it is not where the node runs (runPlace). `place` keeps the
+    // files at that place (a chip of modelPlaces; "" every one); the providers' served models are always listed. A host's file has `host`
+    // set to the host to pick it on: the one the node runs on when it has the file.
+    Q_INVOKABLE QVariantList models(const QString &node, const QString &input, const QString &place = {}) const;
+    // The picker's chips of the places (#848): [{id, label, count, off, why}] as the model library's (placeChips); empty while no host has
+    // a file of the input's type.
+    Q_INVOKABLE QVariantList modelPlaces(const QString &node, const QString &input) const;
+    // Where the node runs, as a chip's id: "computer", or "host:<name>". The node's own pin, else the tab's Run on, else where Automatic
+    // goes (setRunTarget), read for the provider nodes that take the input's model (a loader's: those its model reaches).
+    Q_INVOKABLE QString runPlace(const QString &node, const QString &input) const;
+    // How runPlace learns where provider nodes run (RunOnModel::runsOn): the host's instance name, or empty for this computer. None:
+    // this computer.
+    void setRunTarget(std::function<QString(const QStringList &nodes)> target) { m_runTarget = std::move(target); }
     Q_INVOKABLE bool modelsLoading(const QString &node, const QString &input) const;
     // The diffusion model a text encoder, VAE or LoRA list is judged against (#85, #86): its
     // name, for the "Fits …" heading; empty when the list is not judged against one.
@@ -262,9 +276,10 @@ public:
     // HostModelCache::shared(); `make` is how a refresh reaches a host (tests).
     void setHostModels(std::function<QList<fugue::ProviderInstance>()> instances, fugue::HostModelCache *cache,
                        fugue::HostModelCache::Make make = {});
-    // Picks a model that is on the paired host `host` (a row of models() with `remote`): its handle carries the content hash, and
-    // the provider nodes that take the model (the ones linked to this input's node through model ports) are pinned to `host`, as one
-    // undo step. A model the host has not hashed yet is asked to be: returns that, and the pick is made again once it is.
+    // Picks a model that is on the paired host `host` (a row of models() with `remote`): the provider nodes that take the model (the
+    // ones linked to this input's node through model ports) are pinned to `host`, as one undo step. Its handle carries the content hash
+    // when the host knows it; else it names the file by its name, as a file picked here and not hashed yet does (isHostFile), and the
+    // run finds it on the host by that name (and asks for no download).
     Q_INVOKABLE QString setRemoteModel(const QString &node, const QString &input, const QVariantMap &handle, const QString &host);
     // Picks the model file at `path`, which must be one of the input type's files in the model
     // folders: its handle now when its hash is remembered, else once hashed (see the top).
@@ -510,15 +525,24 @@ private:
     int m_modelsRevision = 0;
     std::optional<QStringList> m_modelRoots;
     QHash<QString, QList<Model>> m_diskModels; // by modelsKey()
-    QHash<QString, QList<Model>> m_hostModels; // the paired helpers' files, by modelsKey() (#735)
+    QHash<QString, QList<Model>> m_hostModels; // the files only hosts have, by modelsKey() (#735, #848)
+    // Where the files of a list are (#848): the hosts' kept lists, and the places of each file, in m_diskModels' and m_hostModels' order.
+    struct Places {
+        QList<fugue::HostPlace> hosts;
+        QList<QList<fugue::ModelAt>> disk, host;
+    };
+    QHash<QString, Places> m_places; // by modelsKey()
+    std::function<QString(const QStringList &nodes)> m_runTarget;
+    // Merges the files here with the hosts' kept lists (placeModels, asking no host): m_hostModels and m_places of the list.
+    void placeHostModels(const QString &key, const fugue::PortType &type);
     std::function<QList<fugue::ProviderInstance>()> m_hostInstances;
     fugue::HostModelCache *m_hostCache = nullptr; // null: the shared one
     fugue::HostModelCache::Make m_hostMake;
     QString m_pinNotice; // set by write() when a host pin was left as it was
     fugue::HostModelCache &hostCache() const;
+    QList<fugue::ProviderInstance> providerInstances() const;
     QList<fugue::ProviderInstance> pairedHelpers() const;
     void listHostModels(const QString &node, const QString &input);
-    void pollHashing(const fugue::ProviderInstance &instance, int tries);
     // The provider nodes of this scope that take the model `node` makes (links through Resource ports, any depth).
     QStringList providerNodesUsing(const QString &node) const;
     // A file picked for an input and being hashed.

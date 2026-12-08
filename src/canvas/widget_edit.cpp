@@ -12,6 +12,7 @@
 #include "engine/list_map.h"
 #include "engine/model_download.h"
 #include "engine/model_family.h"
+#include "engine/sandbox.h"
 #include "engine/model_inspect.h"
 #include "engine/model_library.h"
 #include "engine/model_name.h"
@@ -1559,16 +1560,44 @@ QString WidgetEdit::fitsModel(const QString &node, const QString &input) const {
     return modelDisplayName(m_fits.value(fitsKey(node, input)).model); // for the "Fits <model>" heading: a label (#840)
 }
 
-QVariantList WidgetEdit::models(const QString &node, const QString &input) const {
+namespace {
+// "this computer, gx10 (by name)".
+QString placesLine(const QList<ModelAt> &at) {
+    QStringList parts;
+    for (const ModelAt &each : at)
+        parts << sandbox::printable(placeText(each));
+    return parts.join(QStringLiteral(", "));
+}
+} // namespace
+
+QVariantList WidgetEdit::models(const QString &node, const QString &input, const QString &place) const {
     const QString key = modelsKey(node, input);
     if (key.isEmpty())
         return {};
     const QHash<QString, Judged> fits = m_fits.value(fitsKey(node, input)).byPath;
     const QHash<QString, ModelMark> marks = m_marks.value(fitsKey(node, input)).byPath;
     const QString type = target(node, input).spec->type.type.toString();
+    const Places places = m_places.value(key);
+    const bool placed = !places.disk.isEmpty() || !places.host.isEmpty(); // a host has files of the type: the rows say where
+    const QString runs = placed ? runPlace(node, input) : QString();
+    const QString runsHost = runs.startsWith(QLatin1String("host:")) ? runs.mid(5) : QString();
     QVariantList list;
-    for (const Model &model : m_models.value(key) + m_diskModels.value(key) + m_hostModels.value(key)) {
+    const QList<Model> served = m_models.value(key), disk = m_diskModels.value(key), host = m_hostModels.value(key);
+    for (qsizetype i = 0; i < served.size() + disk.size() + host.size(); ++i) {
+        const bool isDisk = i >= served.size() && i < served.size() + disk.size();
+        const bool isHost = i >= served.size() + disk.size();
+        const Model &model = isHost ? host.at(i - served.size() - disk.size()) : isDisk ? disk.at(i - served.size()) : served.at(i);
         QVariantMap entry = modelRow(model, type, marks);
+        if (placed && (isDisk || isHost)) {
+            const QList<ModelAt> at = isDisk ? places.disk.value(i - served.size()) : places.host.value(i - served.size() - disk.size());
+            if (!atPlace(isDisk, at, place))
+                continue;
+            entry.insert("where", placesLine(at));
+            if (!atPlace(isDisk, at, runs))
+                entry.insert("notAt", runsHost.isEmpty() ? tr("Not on this computer") : tr("Not on %1").arg(sandbox::printable(runsHost)));
+            if (isHost && !runsHost.isEmpty() && atPlace(false, at, runs))
+                entry.insert("host", runsHost); // picked on the host the node runs on
+        }
         if (model.onDisk())
             if (const auto fit = fits.constFind(model.path); fit != fits.constEnd()) {
                 entry.insert("fits", fit->fits); // absent when the file's header tells nothing
@@ -1581,6 +1610,36 @@ QVariantList WidgetEdit::models(const QString &node, const QString &input) const
     for (const CatalogModel &model : m_catalogMissing.value(key))
         list.append(catalogRow(model));
     return list;
+}
+
+QVariantList WidgetEdit::modelPlaces(const QString &node, const QString &input) const {
+    const Places places = m_places.value(modelsKey(node, input));
+    QHash<QString, int> counts;
+    const auto count = [&counts](bool local, const QList<ModelAt> &at) {
+        ++counts[QString()];
+        if (local)
+            ++counts[computerPlace()];
+        QSet<QString> hosts; // a host with two files of one model counts it once
+        for (const ModelAt &each : at)
+            if (!each.host.isEmpty())
+                hosts.insert(each.host);
+        for (const QString &each : std::as_const(hosts))
+            ++counts[hostPlace(each)];
+    };
+    for (const QList<ModelAt> &at : places.disk)
+        count(true, at);
+    for (const QList<ModelAt> &at : places.host)
+        count(false, at);
+    QVariantList chips;
+    for (const PlaceChip &chip : placeChips(places.hosts, counts))
+        chips.append(QVariantMap{{"id", chip.id}, {"label", chip.label}, {"count", chip.count}, {"off", chip.off}, {"why", chip.why}});
+    return chips;
+}
+
+QString WidgetEdit::runPlace(const QString &node, const QString &input) const {
+    Q_UNUSED(input) // the node's: every model input of a node runs where its readers do
+    const QString host = m_runTarget ? m_runTarget(providerNodesUsing(node)) : QString();
+    return host.isEmpty() ? computerPlace() : hostPlace(host);
 }
 
 bool WidgetEdit::modelsLoading(const QString &node, const QString &input) const {
@@ -1609,63 +1668,72 @@ void WidgetEdit::setHostModels(std::function<QList<ProviderInstance>()> instance
     m_hostMake = std::move(make);
 }
 
+QList<ProviderInstance> WidgetEdit::providerInstances() const {
+    if (m_hostInstances)
+        return m_hostInstances();
+    if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok())
+        return loaded.value();
+    return {};
+}
+
 QList<ProviderInstance> WidgetEdit::pairedHelpers() const {
-    QList<ProviderInstance> all;
-    if (m_hostInstances) {
-        all = m_hostInstances();
-    } else if (const Result<QList<ProviderInstance>> loaded = loadProviderInstances(providersPath()); loaded.ok()) {
-        all = loaded.value();
-    }
     QList<ProviderInstance> paired;
-    for (const ProviderInstance &instance : std::as_const(all))
+    for (const ProviderInstance &instance : providerInstances())
         if (instance.enabled && isPairedHelper(instance))
             paired.append(instance);
     return paired;
 }
 
+void WidgetEdit::placeHostModels(const QString &key, const PortType &type) {
+    const QString resource = type.toString();
+    const ModelLibrary lib = library();
+    QHash<QString, QStringList> typesOfFolder;
+    for (const QString &name : lib.hostFolderNames(type))
+        typesOfFolder[name] << resource;
+    Places places;
+    places.hosts = keptHostPlaces(modelHosts(providerInstances()), hostCache(), typesOfFolder, m_registry);
+    QList<Model> rows;
+    if (std::any_of(places.hosts.cbegin(), places.hosts.cend(), [](const HostPlace &host) { return !host.files.isEmpty(); })) {
+        const QList<Model> disk = m_diskModels.value(key);
+        QList<PlaceFile> local;
+        local.reserve(disk.size());
+        for (const Model &file : disk)
+            local.append({resource, file.name, file.size, file.handle.value(QStringLiteral("hash")).toString(), {}, 0, {}});
+        const PlacedModels placed = placeModels(local, places.hosts);
+        places.disk = placed.local;
+        for (const HostOnlyFile &only : placed.hostOnly) {
+            Model row = hostOnlyModel(only);
+            row.family = modelFamily(familyKindOf(resource), QFileInfo(row.name).fileName());
+            if (row.family.isEmpty() && !only.file.family.isEmpty())
+                row.family = engineFamilyName(only.file.family);
+            if (only.maybeHere)
+                row.note = tr("A file here has its name, and could be this one.");
+            rows.append(row);
+            places.host.append(only.at);
+        }
+    }
+    m_hostModels.insert(key, rows);
+    m_places.insert(key, places);
+}
+
 // The kept lists now (no network), then a refresh of the stale ones in the background: the rows are rebuilt when it answers.
 void WidgetEdit::listHostModels(const QString &node, const QString &input) {
     const QString key = modelsKey(node, input);
-    const PortType &portType = target(node, input).spec->type.type;
-    const QList<ProviderInstance> helpers = pairedHelpers();
-    m_hostModels.insert(key, fugue::listHostModels(helpers, hostCache(), library(), portType, m_diskModels.value(key)));
-    if (helpers.isEmpty())
+    const PortType portType = target(node, input).spec->type.type;
+    placeHostModels(key, portType);
+    const QList<ProviderInstance> hosts = modelHosts(providerInstances());
+    if (hosts.isEmpty())
         return;
     QPointer<WidgetEdit> self(this);
-    hostCache().refreshStale(helpers, HostModelCache::kTtlSeconds,
-                             [self, key, helpers, portType](const HostModelList &) {
+    hostCache().refreshStale(hosts, HostModelCache::kTtlSeconds,
+                             [self, key, portType](const HostModelList &) {
                                  if (!self)
                                      return;
-                                 self->m_hostModels.insert(key, fugue::listHostModels(helpers, self->hostCache(), self->library(), portType, self->m_diskModels.value(key)));
+                                 self->placeHostModels(key, portType);
                                  ++self->m_modelsRevision;
                                  emit self->modelsChanged();
                              },
                              m_hostMake);
-}
-
-// Asks a host that is hashing a file again in a couple of seconds, so the row learns the hash (up to a few minutes).
-void WidgetEdit::pollHashing(const ProviderInstance &instance, int tries) {
-    if (tries <= 0)
-        return;
-    QPointer<WidgetEdit> self(this);
-    QTimer::singleShot(2000, this, [self, instance, tries] {
-        if (!self)
-            return;
-        self->hostCache().refresh(instance, false, {}, [self, instance, tries](const HostModelList &list) {
-            if (!self)
-                return;
-            // The rows of every open list are rebuilt on the next requestModels; the open picker is told now.
-            for (auto it = self->m_hostModels.begin(); it != self->m_hostModels.end(); ++it) {
-                const QStringList parts = it.key().split(QLatin1Char('\n'));
-                if (const std::optional<PortType> type = PortType::parse(parts.value(0)))
-                    it.value() = fugue::listHostModels(self->pairedHelpers(), self->hostCache(), self->library(), *type, self->m_diskModels.value(it.key()));
-            }
-            ++self->m_modelsRevision;
-            emit self->modelsChanged();
-            if (list.hashing > 0)
-                self->pollHashing(instance, tries - 1);
-        }, self->m_hostMake);
-    });
 }
 
 QStringList WidgetEdit::providerNodesUsing(const QString &node) const {
@@ -1713,36 +1781,7 @@ QString WidgetEdit::setRemoteModel(const QString &node, const QString &input, co
     if (instance == helpers.cend())
         return tr("%1 is not a paired helper in providers.json.").arg(host);
     QJsonObject picked = QJsonObject::fromVariantMap(handle);
-    if (picked.value("hash").toString().isEmpty()) {
-        // The host has not hashed the file: ask it to (in the background, on its side), and learn the hash as it comes.
-        const QString name = picked.value("name").toString();
-        QStringList names;
-        const QSet<QString> typeFolders = library().allHostFolderNames();
-        for (const HostModel &model : hostCache().cached(*instance).models)
-            if (model.placing(typeFolders).name == name)
-                names << model.name;
-        const ProviderInstance asked = *instance;
-        QPointer<WidgetEdit> self(this);
-        if (hostCache().cached(asked).busy)
-            return tr("%1 is busy hashing, try again in a moment.").arg(host);
-        hostCache().refresh(asked, true, names, [self, asked, names](const HostModelList &list) {
-            if (!self)
-                return;
-            if (list.busy) { // its queue was full: once more after a short delay, and the next pick says it is busy if still so
-                QTimer::singleShot(3000, self, [self, asked, names] {
-                    if (self)
-                        self->hostCache().refresh(asked, true, names, [self, asked](const HostModelList &again) {
-                            if (self && again.hashing > 0)
-                                self->pollHashing(asked, 90);
-                        }, self->m_hostMake);
-                });
-                return;
-            }
-            if (list.hashing > 0)
-                self->pollHashing(asked, 90);
-        }, m_hostMake);
-        return tr("Asking %1 to hash %2 so that the model is named by its content. Pick it again in a moment.").arg(host, name);
-    }
+    // A file the host has not hashed is named by its name, as a file picked here and not hashed yet: the run finds it there by that name.
     picked.insert("resource", t.spec->type.type.toString());
     // The nodes that take this model run on the host: it is the only place that has it.
     m_pinNotice.clear();

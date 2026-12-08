@@ -146,6 +146,26 @@ private slots:
         QCOMPARE(textOf(unasked.workflowEntries(), "auto"), QStringLiteral("Automatic"));
     }
 
+    // Where a node's model picker opens (#848): the node's own pin, else the workflow's Run on, else where Automatic goes; this computer's
+    // helper is this computer (empty).
+    void runsOnFollowsThePinTheWorkflowAndAutomatic() {
+        build();
+        QCOMPARE(m_runOn->runsOn({"smp"}), QString()); // Automatic: the local helper comes first
+        m_runOn->setWorkflow("gx10");
+        QCOMPARE(m_runOn->runsOn({"smp"}), QStringLiteral("gx10"));
+        QCOMPARE(m_runOn->runsOn({}), QStringLiteral("gx10")); // no provider node yet: the workflow's
+        m_runOn->setWorkflow("local");
+        QCOMPARE(m_runOn->runsOn({"smp"}), QString());
+        m_runOn->pinNodes({"smp"}, "gx10");
+        QCOMPARE(m_runOn->runsOn({"smp"}), QStringLiteral("gx10"));
+        m_runOn->setWorkflow("auto");
+        m_runOn->pinNodes({"smp"}, "auto");
+        m_instances[1].enabled = false; // no helper here: Automatic sends the work to the host
+        m_runOn->refresh(true);
+        QTRY_VERIFY(!m_runOn->asking());
+        QCOMPARE(m_runOn->runsOn({"smp"}), QStringLiteral("gx10"));
+    }
+
     // A pod that is up says what it costs an hour, as runpod.json kept it at its start.
     void aRunningPodSaysItsHourlyPrice() {
         build();

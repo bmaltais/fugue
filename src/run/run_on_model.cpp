@@ -1,4 +1,5 @@
 #include "run/run_on_model.h"
+#include "workflow/model_whereabouts.h"
 
 #include <QDateTime>
 #include <QFileInfo>
@@ -455,6 +456,43 @@ QString RunOnModel::effective(const QStringList &capabilities, const QString &pi
         if (helper.contains(capability) && followsRunOn(all, where, capability))
             return where;
     return {};
+}
+
+QString RunOnModel::runsOn(const QStringList &nodes) const {
+    QStringList capabilities;
+    QString pin;
+    const Document scope = m_canvas->scopeDocument();
+    for (const QString &node : nodes) {
+        for (const QStringList &each : m_canvas->needsOf(node))
+            capabilities << each;
+        if (capabilities.isEmpty())
+            continue;
+        pin = ownPin(node, scope.graph.nodes.value(node).provider, 0);
+        if (pin.isEmpty())
+            pin = m_canvas->inheritedPin();
+        break;
+    }
+    if (capabilities.isEmpty())
+        capabilities = helperCapabilities();
+    QString target = effective(capabilities, pin);
+    if (target.isEmpty()) { // Automatic: the scheduler's own choice, as the Automatic row says it (automaticMachine)
+        const QList<Candidate> all = candidates();
+        const QStringList helper = helperCapabilities();
+        for (const QString &capability : std::as_const(capabilities)) {
+            if (!helper.contains(capability))
+                continue;
+            Requirement requirement;
+            requirement.capability = capability;
+            if (const Result<Selection> chosen = selectProvider(all, requirement); chosen.ok()) {
+                target = chosen->instance;
+                break;
+            }
+        }
+    }
+    for (const Candidate &candidate : candidates())
+        if (candidate.instance.name == target)
+            return modelHosts({candidate.instance}).isEmpty() ? QString() : target; // this computer's own helper, a service: no host
+    return target == QLatin1String("local") ? QString() : target;
 }
 
 QString RunOnModel::kindOfTarget(const QString &target) const {

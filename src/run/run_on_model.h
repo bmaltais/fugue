@@ -111,6 +111,10 @@ public:
     // The pin a node's card shows as its own: `pin` (the node's provider), unless it is one a model pick made on its own and the workflow runs
     // somewhere (Run on): that pin gives way, as the compiler resolves it, so the card names where the node really goes. `revision` as above.
     Q_INVOKABLE QString ownPin(const QString &node, const QString &pin, int revision) const;
+    // Where the first of `nodes` (this level's ids) that a provider serves runs: the instance's name, or empty for this computer. Its own
+    // pin, else its group's, else the workflow's Run on, else where Automatic sends its work now (the scheduler's choice over the last
+    // answers; this computer while none is known). No such node: where the workflow's helper work goes. The model picker's chip (#848).
+    QString runsOn(const QStringList &nodes) const;
     // How a node's target reads in words ("This computer", "RunPod gx10").
     Q_INVOKABLE QString targetText(const QString &target) const;
 

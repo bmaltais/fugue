@@ -8,6 +8,7 @@
 #include "canvas/input_links.h"
 
 #include "engine/freeze.h"
+#include "engine/host_availability.h"
 #include "engine/groups.h"
 #include "workflow/content_hash.h"
 
@@ -612,7 +613,7 @@ void CanvasModel::tellFrozen(const Document &before, const Document &after) {
 
 namespace {
 // A host pin (#735) is a node's `provider` with a marker {host, by: "<node>.<input>"} in the layout. It stands only while that input still
-// holds a hashed model handle and the pinned node is still fed from the input's node; otherwise (the node was deleted, the input unset or
+// holds a model file's handle (isHostFile: a hash, or the name of a file a host has not hashed, #848) and the pinned node is still fed from the input's node; otherwise (the node was deleted, the input unset or
 // linked, a copy pasted without its source) the pin and the marker go, so a pin the person did not set never outlives the pick that made it.
 void pruneHostPins(Document &document) {
     QJsonObject layoutNodes = document.layout.value("nodes").toObject();
@@ -627,7 +628,7 @@ void pruneHostPins(Document &document) {
         bool stands = false;
         if (document.graph.nodes.contains(it.key()) && document.graph.nodes.contains(source)) {
             const InputValue value = document.graph.nodes.value(source).inputs.value(input);
-            const bool hashed = value.kind() == InputValue::Kind::Resource && !value.handle().value("hash").toString().isEmpty();
+            const bool hashed = value.kind() == InputValue::Kind::Resource && isHostFile(value.handle());
             QSet<QString> reached{source};
             for (bool grew = hashed; grew;) { // forward over links: is the pinned node fed from the source?
                 grew = false;

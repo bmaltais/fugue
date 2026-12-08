@@ -125,10 +125,7 @@ void markFiles(QList<BrowserFile> &files, const QHash<QString, ModelMark> &marks
 QHash<QString, QStringList> standIns(const BrowserScan &scan, const RecommendContext &context, ModelShapes &shapes,
                                      const std::function<bool()> &stop = {});
 
-// The chip ids of the places (ModelBrowser::place): "" is every file, "computer" the files here, "host:<name>" those a host has.
-QString computerPlace();
-QString hostPlace(const QString &host);
-// Whether a file is at the place.
+// Whether a file is at the place (atPlace).
 bool atPlace(const BrowserFile &file, const QString &place);
 
 // The panel's rows: the families by name, then the files of no family by kind. `closed` are the keys of the closed groups; with a
@@ -166,18 +163,8 @@ private:
     QList<BrowserFile> m_files;
 };
 
-// The chips (#848): All, This computer and each host that has files; none (no chips row) while no host has any. A host's answer changes
-// the chips in place, so the one that has the focus keeps it.
-struct PlaceChip {
-    QString id;    // ModelBrowser::place
-    QString label;
-    int count = 0; // the place's model files, as the summary counts them
-    bool off = false;
-    QString why;   // the tooltip
-    bool operator==(const PlaceChip &other) const {
-        return id == other.id && label == other.label && count == other.count && off == other.off && why == other.why;
-    }
-};
+// The chips (#848): All, This computer and each host that has files (placeChips); none (no chips row) while no host has any. A host's
+// answer changes the chips in place, so the one that has the focus keeps it.
 class PlaceChips : public QAbstractListModel {
     Q_OBJECT
     QML_ELEMENT

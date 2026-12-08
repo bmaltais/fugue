@@ -24,6 +24,7 @@ Item {
             // A model's file name keeps its end (Q4_K_M, fp8, .gguf) when the window is too narrow for it.
             elide: entries === null ? Text.ElideMiddle : Text.ElideRight,
             entries: entries !== null ? entries : host.modelEntries(), followModels: entries === null,
+            chips: entries === null ? host.placeChips() : [],
             followCanvases: follow === "canvases",
             // A model list, or a long one, is searched (#84); the styles always.
             searchable: entries === null || entries.length > 12 || follow === "family" || follow === "style",
@@ -41,13 +42,22 @@ Item {
             look: picker.host.look
             parent: Overlay.overlay
             onPicked: value => picker.host.picked(value)
+            // A place chip (#848): the list narrows to it, the menu stays open.
+            onChipPicked: id => {
+                picker.host.placeFilter = id
+                m.chips = picker.host.placeChips()
+                m.entries = picker.host.modelEntries()
+            }
             onClosed: m.destroy()
             Component.onCompleted: picker.host.menusOpen += 1
             Component.onDestruction: picker.host.menusOpen -= 1
             Connections {
                 target: picker.host.edits
                 enabled: m.followModels
-                function onModelsChanged() { m.entries = picker.host.modelEntries() }
+                function onModelsChanged() {
+                    m.chips = picker.host.placeChips()
+                    m.entries = picker.host.modelEntries()
+                }
             }
             Connections {
                 target: picker.host.edits

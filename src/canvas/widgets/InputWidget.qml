@@ -466,6 +466,7 @@ Rectangle {
             return atEnd ? openMenu(seedEntries()) : openEditor()
         case "model":
             edits.requestModels(nodeId, name)
+            placeFilter = edits.runPlace(nodeId, name) // the menu opens on where the node runs (#848)
             return openMenu(null)
         case "file":
         case "folder":
@@ -569,7 +570,7 @@ Rectangle {
         // they do not fit (one whose header tells nothing is not); for a diffusion model, the
         // files the helper cannot load under "Other", dimmed, with why. Offered models keep
         // their place.
-        let listed = edits.models(nodeId, name)
+        let listed = edits.models(nodeId, name, shownPlace())
         // The catalog's models not on disk come last, under "Download" (#134).
         const downloadable = listed.filter(m => m.catalog === true)
         listed = listed.filter(m => m.catalog !== true)
@@ -641,8 +642,8 @@ Rectangle {
                                                                                                        : m.name === state.current)
             if (isRemoteCurrent)
                 state.currentMarked = true
-            entries.push({ text: m.title, detail: (m.family ? m.family + "  " : "") + formatText(m) + sizeText(m.size),
-                           tip: m.fullName, keywords: m.fullName,
+            entries.push({ text: m.title, detail: notAtText(m) + (m.family ? m.family + "  " : "") + formatText(m) + sizeText(m.size),
+                           tip: whereTip(m), keywords: m.fullName,
                            value: { remote: m.handle, host: m.host }, place: "host", placeHost: m.host, note: m.note,
                            checked: isRemoteCurrent })
             return
@@ -657,8 +658,8 @@ Rectangle {
                                                                                                  : m.name === state.current)
             if (isCurrent)
                 state.currentMarked = true
-            entries.push({ text: m.title, detail: (recommended ? qsTr("Recommended") + "  " : "") + formatText(m) + sizeText(m.size),
-                           tip: m.fullName, keywords: m.fullName,
+            entries.push({ text: m.title, detail: notAtText(m) + (recommended ? qsTr("Recommended") + "  " : "") + formatText(m) + sizeText(m.size),
+                           tip: whereTip(m), keywords: m.fullName,
                            value: { disk: m.path }, dim: m.fits === false,
                            place: "local", note: m.fitNote ? m.fitNote : (m.engineNote ? m.engineNote : (recommended ? m.recommendedWhy : "")),
                            checked: isCurrent })
@@ -671,6 +672,14 @@ Rectangle {
         entries.push({ text: m.title, detail: status, note: m.note, value: { handle: m.handle },
                        place: m.cloud ? "cloud" : m.host !== "" ? "host" : "local", placeHost: m.cloud ? m.cloud : m.host, dim: m.hostOffline,
                        checked: m.name === state.current && state.currentHash === undefined })
+    }
+    // A file that is not where the node runs says so first in its detail ("Not on gx10  "), as the model library marks one (#848).
+    function notAtText(m: var): string {
+        return m.notAt ? m.notAt + "  " : ""
+    }
+    // The tooltip: the file's name, and where it is when a host has files ("On: this computer, gx10 (by name)").
+    function whereTip(m: var): string {
+        return m.where ? m.fullName + "\n" + qsTr("On: %1").arg(m.where) : m.fullName
     }
     // The file format's tag before the size ("GGUF  "), so two files that differ only by extension read apart (#840).
     function formatText(m: var): string {
@@ -686,9 +695,21 @@ Rectangle {
     }
     // The family the model menu is narrowed to; "" shows every file. Kept while the widget lives.
     property string familyFilter: ""
+    // The place the model menu is narrowed to (#848): a chip's id ("" All, "computer", "host:<name>"), set to where the node runs as the
+    // menu opens. A place with no chip (no host has files, or not that one) shows every file.
+    property string placeFilter: ""
+    function shownPlace(): string {
+        return edits.modelPlaces(nodeId, name).some(c => c.id === placeFilter) ? placeFilter : ""
+    }
+    // The chips above the model menu: the places, the one shown checked; none while no host has a file of the type.
+    function placeChips(): var {
+        const shown = shownPlace()
+        return edits.modelPlaces(nodeId, name).map(c => ({ id: c.id, text: c.label + " · " + c.count, tip: c.why, off: c.off,
+                                                            checked: c.id === shown }))
+    }
     // The choices of the family menu: All, then each family of the files with its count.
     function familyEntries() {
-        const files = edits.models(nodeId, name).filter(m => m.path !== undefined || m.remote === true)
+        const files = edits.models(nodeId, name, shownPlace()).filter(m => m.path !== undefined || m.remote === true)
         const entries = [{ text: qsTr("All families"), detail: String(files.length), value: { family: "" }, checked: familyFilter === "" }]
         for (const family of familiesOf(files))
             entries.push({ text: family, detail: String(files.filter(m => m.family === family).length), value: { family: family },

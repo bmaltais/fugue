@@ -10,7 +10,11 @@
 #include <tuple>
 #include <vector>
 
+#include "engine/host_models.h"
+#include "engine/model_library.h"
+#include "engine/port_type.h"
 #include "engine/providers.h"
+#include "engine/sandbox.h"
 
 namespace fugue {
 
@@ -312,6 +316,78 @@ QString placeText(const ModelAt &at) {
                                          : QCoreApplication::translate("fugue::ModelWhereabouts", "offline"));
     const QString name = at.host.isEmpty() ? QCoreApplication::translate("fugue::ModelWhereabouts", "this computer") : at.host;
     return notes.isEmpty() ? name : name + QStringLiteral(" (") + notes.join(QStringLiteral(", ")) + QLatin1Char(')');
+}
+
+QList<ProviderInstance> modelHosts(const QList<ProviderInstance> &all) {
+    QList<ProviderInstance> hosts;
+    for (const ProviderInstance &instance : all)
+        if (instance.enabled && (isPairedHelper(instance) || instance.type == QLatin1String("runpod")))
+            hosts.append(instance);
+    return hosts;
+}
+
+QList<HostPlace> keptHostPlaces(const QList<ProviderInstance> &hosts, const HostModelCache &cache, const QHash<QString, QStringList> &typesOfFolder,
+                                const Registry *registry) {
+    QList<HostPlace> places;
+    for (const ProviderInstance &instance : hosts)
+        places.append(hostPlaceOf(instance, cache.lastKept(instance), typesOfFolder, !isPairedHelper(instance)));
+    // A type takes the files of its extensions, as it does here (vggt holds files of two types).
+    const ModelLibrary types({}, registry);
+    QHash<QString, std::optional<PortType>> parsed;
+    for (HostPlace &host : places)
+        host.files.removeIf([&](const PlaceFile &file) {
+            auto type = parsed.constFind(file.type);
+            if (type == parsed.cend())
+                type = parsed.insert(file.type, PortType::parse(file.type));
+            return !*type || !types.takesFile(**type, file.name);
+        });
+    return places;
+}
+
+ListedModel hostOnlyModel(const HostOnlyFile &only) {
+    ListedModel model;
+    model.name = only.file.name;
+    model.size = std::max<qint64>(0, only.file.size);
+    model.handle = diskHandle(only.file.type, only.file.name, only.file.hash);
+    model.status = QStringLiteral("ready");
+    model.remote = true;
+    for (const ModelAt &at : only.at)
+        if (at.state == ModelAt::Here && model.host.isEmpty())
+            model.host = model.provider = at.host;
+    return model;
+}
+
+QString computerPlace() { return QStringLiteral("computer"); }
+QString hostPlace(const QString &host) { return QStringLiteral("host:") + host; }
+
+bool atPlace(bool local, const QList<ModelAt> &at, const QString &place) {
+    if (place.isEmpty())
+        return true;
+    if (place == computerPlace())
+        return local;
+    return std::any_of(at.begin(), at.end(), [&](const ModelAt &each) { return !each.host.isEmpty() && hostPlace(each.host) == place; });
+}
+
+QList<PlaceChip> placeChips(const QList<HostPlace> &hosts, const QHash<QString, int> &counts) {
+    // The model library's words, in its translation context.
+    const auto tr = [](const char *text) { return QCoreApplication::translate("fugue::ModelBrowser", text); };
+    QList<PlaceChip> chips;
+    for (const HostPlace &host : hosts) {
+        const int count = counts.value(hostPlace(host.name));
+        if (count == 0)
+            continue;
+        if (chips.isEmpty()) {
+            chips.append({QString(), tr("All"), counts.value(QString()), false, tr("Every model: here and on the hosts")});
+            chips.append({computerPlace(), tr("This computer"), counts.value(computerPlace()), false, tr("The model files in this computer's folders")});
+        }
+        const QString name = sandbox::printable(host.name);
+        const QString kind = host.kind == PlaceKind::Ssh ? tr("SSH host") : host.kind == PlaceKind::RunPod ? tr("RunPod") : tr("paired helper");
+        const QString date = host.fetchedAt.isValid() ? QLocale().toString(host.fetchedAt.toLocalTime(), QLocale::ShortFormat) : QString();
+        chips.append({hostPlace(host.name), name, count, host.off,
+                      host.off ? tr("%1 (%2) is offline. Its list of %3 is shown.").arg(name, kind, date)
+                               : tr("The model files on %1 (%2), as its list of %3 says").arg(name, kind, date)});
+    }
+    return chips;
 }
 
 } // namespace fugue

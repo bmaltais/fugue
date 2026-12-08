@@ -10,6 +10,7 @@
 #include "engine/ssh_session.h"
 #include <QIcon>
 #include <QKeySequence>
+#include <QPointer>
 #include <QLoggingCategory>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
@@ -213,6 +214,10 @@ int main(int argc, char *argv[]) {
     fugue::RunOnModel runOn(&canvasModel);
     QObject::connect(&runOn, &fugue::RunOnModel::message, &workflows, &fugue::Workflows::notify);
     QObject::connect(&runOn, &fugue::RunOnModel::workflowChanged, workflows.readiness(), &fugue::ReadinessSheet::refresh);
+    // A node's model picker opens on the place the node runs (#848).
+    canvasModel.widgets()->setRunTarget([runOnAlive = QPointer<fugue::RunOnModel>(&runOn)](const QStringList &nodes) {
+        return runOnAlive ? runOnAlive->runsOn(nodes) : QString();
+    });
     // This computer's "Run AI nodes on" (#941): a change in Settings, or a provider added or removed, shows at once.
     QObject::connect(&appSettings, &fugue::SettingsModel::changed, &runOn, &fugue::RunOnModel::syncDefault);
     QObject::connect(&appSettings, &fugue::SettingsModel::providersChanged, &runOn, &fugue::RunOnModel::syncDefault);
