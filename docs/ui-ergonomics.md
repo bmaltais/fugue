@@ -3294,6 +3294,16 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Test: `test_photocraft_window` `ownWorkflowsHaveTheirOwnHeadingInMore` (the menu's rows in order).
 - Not checked by a person: the menu with a real own template on screen.
 
+### 2026-12-08 An own workflow's inputs and a reference picture under the PhotoCraft panel's Options (#847, slice 5 C; workbench `fugue-photocraft/slice5-own-workflows.md` D6 and D8; decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: `src/photocraft/PhotoCraftWindow.qml` (`inputRow`: one row for the form's choosers and the rows under Options, by kind a slider, the choices, or a picture file's name, **Choose…** and ×); the rows are `photocraft::ownActions`.
+- Old: an own workflow showed only its prompt, seed, Variations, Model and Run on; under Options only sliders could show.
+- New: under Options, each other input of the block: a choice as segments (a list past four or when they do not fit), a boolean or switch as On and Off segments, a whole number as a slider (no % unless it is Strength), and a picture file as its name (elided in the middle, the full path in the tooltip), a ghost **Choose…** that opens the window's file picker (the desktop portal, else Qt's), and × once one is chosen. A number that is not whole is not asked. The Options summary names what is not at its default, and the file's name.
+- Why: the person's workflow asks what its author exposed, in the panel's two existing looks (segments and lists, ergonomics entry of slice 2), and a reference comes from disk as in Photoshop.
+- Rules met: Learned place (one row look for every input, the label column fixed), Floor (every row fits 290 px at text size 12 and 16), Keyboard (each control is focusable as before).
+- Test: `test_photocraft_window` `everyControlFitsTheWindow` (an own workflow with one input of each kind and a long file name, Options open); `test_photocraft_panel` for the kinds and the `--set`s.
+- Not checked by a person: the portal's picker opened from the panel on a real display.
+
 ### 2026-12-08 The ONNX CUDA add-on's question and wait are gone (#1057; owner decision)
 
 - Control: removed `src/run/AddonQuestion.qml` (`addonAsk` and its buttons), `CanvasRuns.addonQuestion` and `answerAddon`, and the "Waiting for the add-on" footer and "waiting for the add-on" toolbar readout. Supersedes the add-on parts of the 2026-12-06 and 2026-12-07 entries (#997); the pill's place beside or under the run toolbar stays.

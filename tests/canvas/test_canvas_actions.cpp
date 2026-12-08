@@ -109,6 +109,41 @@ private slots:
         QVERIFY(broken.value("reason").toString().contains("has no node nowhere"));
     }
 
+    // The PhotoCraft panel's reference fixture (slice 5 C, D8): a person's template whose Load Image feeds Klein's references. It is an action, and
+    // the panel's own row asks for its switch and its picture file under Options, with the real node types.
+    void theReferenceFixtureIsAnOwnActionWithAFileRow() {
+        Rig r;
+        QFile file(fugueSourceDir() + QStringLiteral("/tests/photocraft/klein-reference/workflow.fugue"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        r.addTemplate("klein-reference", file.readAll());
+        QCOMPARE(r.row("klein-reference").value("broken").toBool(), false);
+        QList<canvas::ActionEntry> own;
+        for (const canvas::ActionEntry &entry : r.actions->entries())
+            if (entry.id == QLatin1String("klein-reference"))
+                own << entry;
+        QCOMPARE(own.size(), 1);
+        const QList<photocraft::ShownAction> rows = photocraft::ownActions(own, {}, &r.app.registry);
+        QCOMPARE(rows.size(), 1);
+        QStringList kinds;
+        for (const photocraft::ShownInput &input : rows.first().inputs)
+            kinds << input.name + (input.model ? "=model" : input.file ? "=file" : input.percent ? "=percent" : input.numeric ? "=number" : "=" + input.def);
+        QCOMPARE(kinds, (QStringList{"model=model", "strength=percent", "repaint_margin=number", "use_reference=false", "reference=file", "steps=number"}));
+        // What `canvas act --set use_reference=true --set reference=/abs/x.png` binds: the path in Load Image's file, the branch on; off, it is bypassed.
+        canvas::ActionBinding binding;
+        binding.canvas = QStringLiteral("c");
+        binding.revision = QStringLiteral("sha256:") + QString(64, QLatin1Char('0'));
+        binding.rect = canvas::RouteRect{0, 0, 64, 64};
+        binding.values = {{"use_reference", true}, {"reference", QStringLiteral("/abs/x.png")}};
+        const Result<Document> on = canvas::bindAction(own.first().document, *own.first().action, own.first().graph, binding);
+        QVERIFY(on);
+        QCOMPARE(on->graph.nodes.value("ref").inputs.value("file").literal().toString(), QStringLiteral("/abs/x.png"));
+        QCOMPARE(on->graph.nodes.value("ref").mode, NodeMode::Normal);
+        binding.values = {{"use_reference", false}};
+        const Result<Document> off = canvas::bindAction(own.first().document, *own.first().action, own.first().graph, binding);
+        QVERIFY(off);
+        QCOMPARE(off->graph.nodes.value("ref").mode, NodeMode::Bypass);
+    }
+
     // Actions from the template library (#231, design 8): a template whose workflow has a valid block is an action; a plain
     // one is not; one with a broken block is listed as broken; a template wins over the same id compiled into Fugue.
     void aTemplateWithAnActionBlockIsAnAction() {

@@ -54,6 +54,19 @@ const char *kSwitchFill = R"({"fugue": 1,
    "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "region.image"}}},
    "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Fill"}}}}})";
 
+// A picture from a file (the PhotoCraft panel's reference, slice 5 C), a switch, a strength role and a plain file input as the panel sends
+// them. The layer is the file's picture, inverted while the switch is on.
+const char *kReferenceFill = R"({"fugue": 1,
+ "action": {"format": 3, "name": "Stand-in fill with a reference", "selection": "required", "region": "region",
+            "inputs": [{"role": "strength", "targets": ["ref.megapixels"], "min": 0.05, "max": 1},
+                       {"name": "use_reference", "label": "Reference", "bypass": ["flip"], "default": false},
+                       {"name": "reference", "targets": ["ref.file"], "label": "Picture"}]},
+ "graph": {"nodes": {
+   "region": {"type": "fugue/canvas-region", "version": "1.4.0", "inputs": {"canvas": "", "revision": "head", "x": 0, "y": 0, "width": 16, "height": 16, "padding": 0, "scale": 1, "multiple": 1}},
+   "ref": {"type": "fugue/load-image", "version": "1.3.0", "inputs": {"file": ""}},
+   "flip": {"type": "fugue/invert", "version": "1.0.0", "inputs": {"image": {"from": "ref.image"}}},
+   "write": {"type": "fugue/canvas-write", "version": "1.6.0", "inputs": {"canvas": {"from": "region.canvas"}, "image": {"from": "flip.image"}, "stitch": {"from": "region.stitch"}, "blend": 0, "name": "Fill"}}}}})";
+
 // The same with a stage that holds a model this machine does not have: the upscale is a stage, and off nothing asks for its model.
 const char *kSwitchModel = R"({"fugue": 1,
  "action": {"format": 3, "name": "Stand-in upscale with a switch", "selection": "required", "region": "region",
@@ -398,6 +411,25 @@ private slots:
         QCOMPARE(run({"--set", "flip_it=true"}), 0);
         const Outcome wrong = fugue({"canvas", "act", canvas(32), file, "--rect", "0,0,16,16", "--set", "flip_it=maybe", "--json"});
         QCOMPARE(wrong.errorCode(), QString("usage"));
+    }
+
+    // The panel's strings (slice 5 C): `--set use_reference=true --set strength=0.8 --set reference=<path>`, the path with `=` and a space in it.
+    void aReferencePictureIsSetAsThePanelSendsIt() {
+        QDir().mkpath(path("home"));
+        const QString picture = path("home/a=b c.png");
+        QVERIFY(fugue({"canvas", "export", canvas(16), picture, "--json"}).exitCode == 0); // a white picture
+        const QString file = write("reference-fill.fugue", kReferenceFill);
+        const QString id = canvas(32);
+        const Outcome ran = fugue({"canvas", "act", id, file, "--rect", "0,0,16,16", "--set", "use_reference=true", "--set", "strength=0.8",
+                                   "--set", "reference=" + picture, "--wait", "--json"});
+        QVERIFY2(ran.exitCode == 0, ran.out + ran.err);
+        const QString shot = path("work/reference.png");
+        QVERIFY(fugue({"canvas", "export", id, shot, "--json"}).exitCode == 0);
+        QFile exported(shot);
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        const fugue::Result<fugue::mask::MaskPaint> image = fugue::mask::MaskPaint::fromPicture(exported.readAll());
+        QVERIFY(image);
+        QCOMPARE(int(image->rgbaAt(8, 8).r), 0); // the white file inverted, over the white canvas
     }
 
     // A stage that is off needs none of its models: `--set model_it=off` runs on a machine that lacks the stage's model, which on (the default) is refused

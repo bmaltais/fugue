@@ -1,10 +1,12 @@
 #include "photocraft/photocraft_actions.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <QCoreApplication>
 #include <QSet>
 
+#include "engine/app_input.h"
 #include "engine/canvas_act.h"
 #include "look.h"
 #include "photocraft/photocraft_json.h"
@@ -109,9 +111,57 @@ const ActionWords *actionWords(const QString &name) {
     return nullptr;
 }
 
+// An own workflow's input as a row under Options (slice C), or nothing for one that keeps its default: the prompt, seed and model have rows of
+// their own, and a number that is not whole, or has no range, is not asked. What it is comes from the App form's reading of its target.
+std::optional<ShownInput> ownInput(const canvas::ActionInput &given, const Document &document, const Registry &registry) {
+    const bool strength = given.role == QLatin1String("strength");
+    if (!given.role.isEmpty() && !strength)
+        return std::nullopt;
+    const app::AppInput input = app::describeInput(given, document, &registry);
+    ShownInput made;
+    made.name = given.key();
+    made.label = given.label.trimmed().isEmpty() ? made.name : given.label.trimmed(); // the person's words
+    made.advanced = true;
+    const auto range = [&](double scale) {
+        made.numeric = true;
+        made.low = int(std::ceil(input.binding.min.value_or(0) * scale - 1e-9));
+        made.high = int(std::floor(input.binding.max.value_or(1.0) * scale + 1e-9));
+        const double def = input.defaultValue.isDouble() ? input.defaultValue.toDouble() : input.initial.toDouble(made.high / scale);
+        made.def = QString::number(std::clamp(int(std::lround(def * scale)), made.low, made.high));
+        return made.low < made.high ? std::optional<ShownInput>(made) : std::nullopt;
+    };
+    if (strength) {
+        made.label = said(QT_TRANSLATE_NOOP("PhotoCraft", "Strength"));
+        made.percent = true;
+        std::optional<ShownInput> out = range(100);
+        if (out)
+            out->low = std::max(out->low, 1); // nothing redrawn is no run
+        return out;
+    }
+    if (input.kind == QLatin1String("toggle")) {
+        made.choices = {{QStringLiteral("true"), said(QT_TRANSLATE_NOOP("PhotoCraft", "On"))}, {QStringLiteral("false"), said(QT_TRANSLATE_NOOP("PhotoCraft", "Off"))}};
+        made.def = input.initial.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+        return made;
+    }
+    if (input.kind == QLatin1String("choice")) {
+        for (const QString &word : *input.binding.choices)
+            made.choices.append({word, word});
+        made.def = input.initial.toString();
+        return made;
+    }
+    if (input.kind == QLatin1String("number") && input.spec && input.spec->integer && input.binding.min && input.binding.max)
+        return range(1);
+    if (given.role.isEmpty() && input.spec && input.spec->widget() == QLatin1String("file")) {
+        made.file = true;
+        made.fileNeeded = app::isBlank(input.defaultValue);
+        return made;
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
-QList<ShownAction> ownActions(const QList<canvas::ActionEntry> &entries, const QList<ActionRow> &companionRows) {
+QList<ShownAction> ownActions(const QList<canvas::ActionEntry> &entries, const QList<ActionRow> &companionRows, const Registry *registry) {
     QSet<QString> runByCompanion; // every Fugue action a companion row runs, a method's too (Upscale's Best detail)
     for (const ActionRow &row : companionRows) {
         if (row.name == QLatin1String(kWorkflowRoute))
@@ -181,6 +231,14 @@ QList<ShownAction> ownActions(const QList<canvas::ActionEntry> &entries, const Q
             made.advanced = true;
             shown.inputs.append(made);
         }
+        if (registry)
+            for (const canvas::ActionInput &input : action.inputs)
+                if (std::optional<ShownInput> made = ownInput(input, entry.document, *registry)) {
+                    for (const canvas::ActionInput &other : action.inputs)
+                        if (made->file && isSwitch(other) && !input.targets.isEmpty() && other.bypass.contains(input.targets.first().node))
+                            made->fileSwitch = other.key();
+                    shown.inputs.append(*made);
+                }
         out.append(shown);
     }
     return out;
@@ -232,6 +290,7 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
             }
             if (input.numeric) {
                 made.numeric = true;
+                made.percent = true; // the companion's numbers are percents (Strength, Margin)
                 made.low = input.low;
                 made.high = input.high;
                 bool ok = false;

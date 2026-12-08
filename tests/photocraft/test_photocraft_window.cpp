@@ -17,6 +17,7 @@
 #include "../canvas/canvas_app.h"
 #include "../test_paths.h"
 #include "../window_grab.h"
+#include "own_knobs.h"
 #include "photocraft/photocraft_panel.h"
 
 using namespace canvas_test;
@@ -1248,7 +1249,8 @@ private slots:
             {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "result": "document",
              "inputs": [{"name": "method", "choices": ["fast", "best"], "default": "fast", "fugue_actions": {"fast": "upscale", "best": "upscale-best-detail"}},
                         {"name": "scale", "choices": ["2x", "4x"], "default": "2x", "depends_on": {"input": "method", "choices": {"fast": ["2x", "4x"], "best": ["2x", "3x"]}}}]},
-            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"}])");
+            {"name": "cutout", "fugue_action": "remove-background-action", "selection": "optional", "prompt": "none", "seed": false, "inputs": [], "result": "layer"},
+            {"name": "workflow", "fugue_action": "workflow", "selection": "optional", "prompt": "optional", "seed": true, "inputs": [], "result": "layer"}])");
         write(scene.filePath("places.json"), R"({"ok": true, "data": {"action": "generative-fill", "places": [
             {"name": "", "kind": "auto", "state": "unknown", "billed": false},
             {"name": "local", "kind": "local", "state": "ready", "billed": false},
@@ -1261,6 +1263,11 @@ private slots:
         panel.setFugueBinary(QStringLiteral("/opt/this/fugue"));
         panel.setChoicePath(kept.filePath("photocraft.json"));
         panel.setPlacesProgram(fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_places_fugue.sh"));
+        Registry registry; // an own workflow with an input of each kind under Options, its reference a long file name (slice 5 C)
+        const QList<canvas::ActionEntry> own{test_support::knobs(registry)};
+        panel.setOwnWorkflows([&] { return own; }, &registry);
+        const QString reference = kept.filePath(QStringLiteral("a reference picture with a very long name.png"));
+        QImage(8, 8, QImage::Format_RGB32).save(reference);
         panel.setModelChoices([](const QString &) {
             return QVariantList{QVariantMap{{"value", ""}, {"title", "flux-2-klein-4b-fp8-with-a-long-name"}, {"size", 4070624520LL}, {"here", true}, {"own", true}}};
         });
@@ -1288,9 +1295,11 @@ private slots:
         QTRY_VERIFY(panel.places()->shown());
 
         // Each action, Options closed and open.
-        for (const char *action : {"fill", "remove", "expand", "create", "select", "select-subject", "upscale", "cutout"}) {
+        for (const char *action : {"fill", "remove", "expand", "create", "select", "select-subject", "upscale", "cutout", "workflow:knobs"}) {
             pickAction(window, QLatin1String(action));
             QTRY_COMPARE(panel.action(), QLatin1String(action));
+            if (QLatin1String(action) == QLatin1String("workflow:knobs"))
+                panel.setInput(QStringLiteral("reference"), reference);
             FITS(QLatin1String(action) + QStringLiteral(", Options closed"));
             if (!find(window, "photoCraftOptions"))
                 continue;
@@ -1298,6 +1307,7 @@ private slots:
             QTRY_VERIFY(panel.optionsOpen());
             panel.setSeedText(QStringLiteral("1234567890123456")); // the widest seed, its × shown
             FITS(QLatin1String(action) + QStringLiteral(", Options open"));
+            shoot(window, QStringLiteral("options-") + QString::fromLatin1(action).replace(QLatin1Char(':'), QLatin1Char('-')));
             // A compositor that sizes the window wider for a moment (Hyprland tiles a new window before it floats it at its fixed size):
             // the form lays out again at 290 px once the window is back.
             const int width = window->width();
