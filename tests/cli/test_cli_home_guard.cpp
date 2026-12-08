@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QHash>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -189,10 +190,21 @@ private slots:
         static const QRegularExpression writing(R"(O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_TMPFILE)");
         static const QRegularExpression quoted("\"((?:[^\"\\\\]|\\\\.)*)\"");
         static const QRegularExpression fdPath("(?:\\d+|AT_FDCWD)<([^>]*)>,\\s*\"");
+        // Under -f, strace splits a call that another thread interrupts into "<pid> mkdir(... <unfinished ...>"
+        // and a later "<pid> <... mkdir resumed>) = -1 EEXIST"; join them so the result is read with the path.
+        static const QRegularExpression unfinished(R"(^(\d+)\s+(.*) <unfinished \.\.\.>$)");
+        static const QRegularExpression resumed(R"(^(\d+)\s+<\.\.\. \w+ resumed>(.*)$)");
+        QHash<QString, QString> pending;
         QStringList leaks;
         int checked = 0;
         for (const QByteArray &raw : in.readAll().split('\n')) {
-            const QString line = QString::fromLocal8Bit(raw);
+            QString line = QString::fromLocal8Bit(raw);
+            if (const QRegularExpressionMatch m = unfinished.match(line); m.hasMatch()) {
+                pending.insert(m.captured(1), m.captured(1) + ' ' + m.captured(2));
+                continue;
+            }
+            if (const QRegularExpressionMatch m = resumed.match(line); m.hasMatch())
+                line = pending.take(m.captured(1)) + m.captured(2);
             if (line.isEmpty() || line.contains(QLatin1String("= -1 ")))
                 continue; // a failed call changed nothing
             const bool open = line.contains(QRegularExpression(R"(^\d+\s+(open|openat|openat2|creat)\()"));
