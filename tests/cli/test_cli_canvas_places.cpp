@@ -224,8 +224,11 @@ private slots:
         QCOMPARE(away.errorCode(), QString("provider_unreachable"));
         QVERIFY2(away.error().value("message").toString().contains("gx10"), away.out.constData());
         QCOMPARE(fugue(act + QStringList{"--on", "auto"}).errorCode(), QString("model_missing"));
-        QCOMPARE(fugue({"canvas", "places", "generative-fill", "--json"}).place("").value("default").toString(), QString("gx10"));
-        QCOMPARE(fugue({"canvas", "places", "generative-fill", "--json"}).place("").value("default_by").toString(), QString("computer"));
+        const QJsonObject automatic = fugue({"canvas", "places", "generative-fill", "--json"}).place("");
+        QCOMPARE(automatic.value("default").toString(), QString("gx10"));
+        QCOMPARE(automatic.value("default_by").toString(), QString("computer"));
+        // With no Fugue helper here, Automatic's reason names the place the setting sends the work to.
+        QVERIFY2(automatic.value("reason").toString().endsWith("Automatic runs AI work on gx10."), qPrintable(automatic.value("reason").toString()));
         write(path("config/fugue/settings.json"), R"({"run_on": "gone"})");
         QCOMPARE(fugue(act).errorCode(), QString("model_missing"));
         QVERIFY(!fugue({"canvas", "places", "generative-fill", "--json"}).place("").contains("default"));
