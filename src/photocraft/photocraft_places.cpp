@@ -428,12 +428,10 @@ QString PhotoCraftPlaces::tone() const {
     return {};
 }
 
-QString PhotoCraftPlaces::generateText() const {
+bool PhotoCraftPlaces::fetchesOnRun() const {
     const Place &place = runsOn();
     return place.away() && place.state == QLatin1String("ready") && place.models && place.models->fetchable > 0 &&
-                   place.models->fetchable + place.models->hostFiles.size() >= place.models->missing
-               ? tr("Download and run")
-               : tr("Generate");
+           place.models->fetchable + place.models->hostFiles.size() >= place.models->missing;
 }
 
 QString PhotoCraftPlaces::blocker() const {

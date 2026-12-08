@@ -33,14 +33,7 @@ Item {
         border.width: 1
         border.color: select.activeFocus && FocusInput.keyboard ? select.c.lineFocus : !select.enabled ? select.c.lineDivider : select.c.lineControlEdge
     }
-    Rectangle { // keyboard focus: the edge turns the focus colour and thickens to the ring's width
-        anchors.fill: parent
-        radius: select.s.radiusControl
-        color: "transparent"
-        border.width: select.s.strokeFocus
-        border.color: select.c.lineFocus
-        visible: select.activeFocus && FocusInput.keyboard
-    }
+    PhotoCraftFocusRing { craft: select.craft; target: select; radius: select.s.radiusControl } // the edge turns the focus colour
     Text {
         anchors { left: parent.left; right: chevron.left; leftMargin: select.s.padControl; rightMargin: select.s.gapInline; verticalCenter: parent.verticalCenter }
         text: select.text
@@ -62,11 +55,13 @@ Item {
     }
     HoverHandler { id: over; enabled: select.enabled }
     MouseArea {
+        id: area
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
         onClicked: select.tapped()
     }
-    ToolTip.visible: select.tip !== "" && over.hovered && select.visible
+    PhotoCraftTipRule { id: tipRule; text: select.tip; hovered: over.hovered && select.visible; pressed: area.pressed }
+    ToolTip.visible: tipRule.shown
     ToolTip.delay: craft.look.tooltipDelay
     ToolTip.text: select.tip
 }

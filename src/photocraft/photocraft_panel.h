@@ -58,7 +58,8 @@ struct ModelsReadiness {
     QString size;     // "8.9 GB", for a Missing
     QString license;  // a sentence on what the models may be used for ("License: Apache-2.0." or "License not stated."); empty: none to say
     QString progress; // "flux-2-klein-4b-Q8_0.gguf, 1 of 3 · 1.2 of 8.9 GB", for a Downloading
-    QString reason;   // for a Broken: why the action cannot run (a pack missing and where to install it, a file that does not read)
+    QString reason;   // for a Broken: why the action cannot run (a file that does not read); empty for a pack missing (`packMissing`)
+    bool packMissing = false; // Broken because the action's pack is not installed: the panel says which and where to get it
     bool canFetch = false; // there is something Get ready can download
 };
 
@@ -74,7 +75,8 @@ class PhotoCraftPanel : public QObject {
     // The phase by its name: checking, unavailable, not-running, starting, no-document, no-selection, ready, running, choosing, settling, finished.
     Q_PROPERTY(QString phase READ phaseName NOTIFY changed)
     // The actions: "loading" (not read yet), "ready" (the form is built from them), "failed" (`actionsProblem` says why) or "none" (the companion
-    // lists none Fugue has words for). `actionOptions` is {value, text} for the picker, `action` the chosen one's name (empty: none).
+    // lists none Fugue has words for). `actionOptions` is {value, text, short, glyph, group} for the action bar ("bar": a segment of its own; "make" or
+    // "picture": a heading of the More menu), `action` the chosen one's name (empty: none).
     Q_PROPERTY(QString actionsKind READ actionsKind NOTIFY changed)
     Q_PROPERTY(QString actionsProblem READ actionsProblem NOTIFY changed)
     Q_PROPERTY(QVariantList actionOptions READ actionOptions NOTIFY changed)
@@ -86,6 +88,14 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString promptLabel READ promptLabel NOTIFY changed) // what the prompt is for: said by whether the action needs it
     Q_PROPERTY(bool showsSeed READ showsSeed NOTIFY changed)
     Q_PROPERTY(QString scopeHint READ scopeHint NOTIFY changed) // where an action that makes a selection looks; empty for any other
+    Q_PROPERTY(QString description READ description NOTIFY changed) // one line for an action with nothing to fill in (Remove: what it does)
+    // The primary's word: the chosen action's verb ("Generate", "Remove background"), "Generate 3" with variations, "Download and run" when the place
+    // fetches models first.
+    Q_PROPERTY(QString primaryText READ primaryText NOTIFY changed)
+    // The Options section (strength, margin, seed, model, run on): open or closed, kept across opens; closed, its header lists what is not at its
+    // default ("Seed 42 · gx10"), empty when all are.
+    Q_PROPERTY(bool optionsOpen READ optionsOpen WRITE setOptionsOpen NOTIFY changed)
+    Q_PROPERTY(QString optionsSummary READ optionsSummary NOTIFY changed)
     Q_PROPERTY(QVariantList inputs READ inputs NOTIFY changed)
     // The Model of the chosen action, when its row has a model input (Fill, Expand, Create): {name, label, value (the file's name, "" the action's own),
     // text (what the chooser says), own}. Empty for any other action. `modelChoices()` lists what it can be.
@@ -103,26 +113,29 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(QString variationsTitle READ variationsTitle NOTIFY changed)
     Q_PROPERTY(QString settleWords READ settleWords NOTIFY changed)
     Q_PROPERTY(QString variationsProblem READ variationsProblem NOTIFY changed)
-    // The first line of the window: "PhotoCraft 0.23.1 · nook.jpg · selection 200 × 330", or the reason there is none.
+    // While PhotoCraft cannot be used (Checking, Unavailable, NotRunning, Starting): the empty state's title ("PhotoCraft is not open"), its plain
+    // line (`statusHint`), and the machine's own words (a path, an environment variable, the companion's reason) for its Details, empty when none.
+    // Empty in the other phases.
     Q_PROPERTY(QString statusLine READ statusLine NOTIFY changed)
+    Q_PROPERTY(QString statusDetails READ statusDetails NOTIFY changed)
     // The window's header caption: "nook.jpg · 200 × 330", "nook.jpg · no selection", "no picture open", or "not connected" while
     // PhotoCraft cannot be used; and PhotoCraft's version ("0.23.1"), empty when it has not said.
     Q_PROPERTY(QString documentLine READ documentLine NOTIFY changed)
     Q_PROPERTY(QString version READ version NOTIFY changed)
     // The status line is a problem to fix (no companion, a status that cannot be read, PhotoCraft not running), not a fact.
     Q_PROPERTY(bool statusIsProblem READ statusIsProblem NOTIFY changed)
-    // What to install or do about it, a line under the status line for an Unavailable phase; empty otherwise.
     Q_PROPERTY(QString statusHint READ statusHint NOTIFY changed)
-    Q_PROPERTY(bool canStart READ canStart NOTIFY changed)   // Start PhotoCraft is offered
+    Q_PROPERTY(bool canStart READ canStart NOTIFY changed)   // Start PhotoCraft is offered: PhotoCraft is not running (never while it runs)
+    // The footer's way out of a dead end that Start PhotoCraft is not: "Check again" (PhotoCraft runs but cannot be used) or "Try again" (Fugue
+    // cannot reach it); empty otherwise.
+    Q_PROPERTY(QString recheckText READ recheckText NOTIFY changed)
     Q_PROPERTY(bool starting READ starting NOTIFY changed)   // `launch` is running
     // Generate: whether it may go, and when not, why in words (never empty then).
     Q_PROPERTY(bool canGenerate READ canGenerate NOTIFY changed)
     Q_PROPERTY(QString blocker READ blocker NOTIFY changed)
     Q_PROPERTY(QString prompt READ prompt WRITE setPrompt NOTIFY changed)
-    // The seed: "random" (a new one each time, none sent) or "fixed" (the number is sent). seedSteps: {shown, down, up}, as the App view's.
-    Q_PROPERTY(QString seedMode READ seedMode NOTIFY changed)
+    // The seed: "" is random (a new one each time, none sent), digits the number that is sent.
     Q_PROPERTY(QString seedText READ seedText NOTIFY changed)
-    Q_PROPERTY(QVariantMap seedSteps READ seedSteps NOTIFY changed)
     // A fill is going: its state in words, the sampler's step (progress 0 to 1, -1 when it has none), the newest preview picture, Cancel.
     Q_PROPERTY(bool running READ running NOTIFY changed)
     Q_PROPERTY(QString runWords READ runWords NOTIFY changed)
@@ -176,7 +189,8 @@ public:
     // The prompt history is the Canvas task bar's own (CanvasActions::history and remember: per Fugue action, newest first, 200 of them, in canvas-prompts.json), so
     // what is typed here is there too and the other way round. Without it Up and Down do nothing.
     void setHistory(std::function<QStringList(const QString &)> read, std::function<void(const QString &, const QString &)> remember);
-    // The file the chosen action is kept in across opens (a small JSON file in the state folder); empty keeps nothing. Read here.
+    // The file the chosen action, the Variations count and whether Options is open are kept in across opens (a small JSON file in the state
+    // folder); empty keeps nothing. Read here.
     void setChoicePath(const QString &path);
 
     QString phaseName() const;
@@ -187,7 +201,9 @@ public:
     QString version() const { return m_state.status.version; }
     bool statusIsProblem() const;
     QString statusHint() const;
-    bool canStart() const { return m_state.phase == photocraft::Phase::NotRunning || m_state.phase == photocraft::Phase::Starting; }
+    QString statusDetails() const;
+    bool canStart() const;
+    QString recheckText() const;
     bool starting() const { return m_state.phase == photocraft::Phase::Starting; }
     bool canGenerate() const { return blocker().isEmpty(); }
     QString blocker() const;
@@ -200,6 +216,11 @@ public:
     QString promptLabel() const;
     bool showsSeed() const;
     QString scopeHint() const;
+    QString description() const { return selected() ? selected()->description : QString(); }
+    QString primaryText() const;
+    bool optionsOpen() const { return m_optionsOpen; }
+    void setOptionsOpen(bool open);
+    QString optionsSummary() const;
     QVariantList inputs() const;
     QVariantMap modelInput() const;
     // What the Model chooser lists, from Fugue (`setModelChoices`): {value, title, detail (size, and that it is not here), note (the licence of one to
@@ -216,9 +237,7 @@ public:
     QString variationsProblem() const { return deciding() ? m_state.last.variations.problem : QString(); }
     QString prompt() const { return m_prompts.value(action()); }
     void setPrompt(const QString &text);
-    QString seedMode() const { return m_seedFixed ? QStringLiteral("fixed") : QStringLiteral("random"); }
     QString seedText() const;
-    QVariantMap seedSteps() const;
     bool running() const { return m_state.phase == photocraft::Phase::Running; }
     QString runWords() const;
     qreal progress() const;
@@ -266,8 +285,8 @@ public:
     Q_INVOKABLE void showSavedFile();
     // The last result's × (a failure the window shows until the next run): it goes now. Nothing while a run goes or variations wait.
     Q_INVOKABLE void dismissResult();
-    // The seed (not while a fill goes). Random: a new number each time. Fixed: the shown number is used; the − and + step it by one.
-    Q_INVOKABLE void setSeedMode(const QString &mode);
+    // The seed (not while a fill goes): digits fix it, "" makes it random again. The dice fixes a new random number; Up and Down step a fixed one by
+    // one (false when there is none, or at the end of the range).
     Q_INVOKABLE void setSeedText(const QString &digits);
     // Up (`older`) and Down in the prompt step through the chosen action's earlier prompts, as the task bar's field does: only while the field is empty
     // or shows one of them (anything else is the person's text: false, and the key moves the cursor). False too when there is no history.
@@ -362,6 +381,7 @@ private:
     QString m_choicePath;
     QMap<QString, QString> m_choices;
     int m_variationCount = 1;
+    bool m_optionsOpen = false;
 
     // One process per command: a status, a launch and a fill, made when they start and dropped when they end.
     QProcess *m_statusProcess = nullptr;

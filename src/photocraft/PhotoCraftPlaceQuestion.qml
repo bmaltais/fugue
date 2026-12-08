@@ -18,6 +18,8 @@ Question {
     readonly property var lines: ask.asked.lines ?? []
     visible: ask.lines.length > 0
     closePolicy: Popup.NoAutoClose
+    // Never taller than the panel (about 290 px by default): the words scroll, the answers stay in sight.
+    height: Math.min(implicitHeight, Overlay.overlay ? Overlay.overlay.height - 2 * App.theme.look.unit : implicitHeight)
     onOpened: cancelButton.forceActiveFocus() // a stray Enter must never be a yes
     onLinesChanged: if (ask.lines.length > 0) cancelButton.forceActiveFocus()
     function answer(yes) {
@@ -30,33 +32,46 @@ Question {
         spacing: 3 * App.theme.look.unit
         LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
-        Label {
-            textFormat: Text.PlainText
-            objectName: "photoCraftPlaceAskTitle"
+        Flickable {
             Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignLeft
-            font.bold: true
-            text: ask.asked.title ?? ""
-        }
-        Repeater {
-            model: ask.lines
-            delegate: Label {
-                required property var modelData
-                objectName: "photoCraftPlaceAskLine"
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                horizontalAlignment: Text.AlignLeft
-                textFormat: Text.PlainText
-                text: modelData
+            Layout.fillHeight: true
+            Layout.preferredHeight: words.implicitHeight
+            contentHeight: words.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ColumnLayout {
+                id: words
+                width: parent.width
+                spacing: 3 * App.theme.look.unit
+                Label {
+                    textFormat: Text.PlainText
+                    objectName: "photoCraftPlaceAskTitle"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignLeft
+                    font.bold: true
+                    text: ask.asked.title ?? ""
+                }
+                Repeater {
+                    model: ask.lines
+                    delegate: Label {
+                        required property var modelData
+                        objectName: "photoCraftPlaceAskLine"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignLeft
+                        textFormat: Text.PlainText
+                        text: modelData
+                    }
+                }
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignLeft
+                    text: ask.asked.advice ?? ""
+                }
             }
-        }
-        Label {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignLeft
-            text: ask.asked.advice ?? ""
         }
         KitDialogButtons {
             ThemedButton {

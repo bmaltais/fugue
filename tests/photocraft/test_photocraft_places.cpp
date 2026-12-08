@@ -232,7 +232,7 @@ private slots:
         QCOMPARE(panel.modelsKind(), QStringLiteral("unknown")); // ...and that is not the question for gx10
         QVERIFY(!panel.canGetReady());
         QVERIFY2(panel.blocker().contains(QStringLiteral("Describe")) || panel.canGenerate(), qPrintable(panel.blocker()));
-        QCOMPARE(panel.places()->generateText(), QStringLiteral("Generate"));
+        QCOMPARE(panel.primaryText(), QStringLiteral("Generate"));
         QVERIFY(panel.generate());
         SOON_VERIFY(!runs().isEmpty());
         QVERIFY2(runs().first().contains(QStringLiteral("--on gx10 --json")), qPrintable(runs().first()));
@@ -249,7 +249,7 @@ private slots:
         panel.places()->select(QStringLiteral("gx10"));
         QCOMPARE(panel.places()->line(), QStringLiteral("gx10 does not have 2 of the models for Generative fill: 8.4 GB. Generate gets them there first, from where they come from. License not stated."));
         QCOMPARE(panel.places()->tone(), QStringLiteral("warn"));
-        QCOMPARE(panel.places()->generateText(), QStringLiteral("Download and run"));
+        QCOMPARE(panel.primaryText(), QStringLiteral("Download and run"));
         QVERIFY(panel.canGenerate());
         QVERIFY(panel.generate());
         SOON_VERIFY(!runs().isEmpty());
@@ -267,7 +267,7 @@ private slots:
         panel.places()->select(QStringLiteral("gx10"));
         QVERIFY2(panel.blocker().isEmpty(), qPrintable(panel.blocker()));
         QCOMPARE(panel.places()->tone(), QStringLiteral("warn"));
-        QCOMPARE(panel.places()->generateText(), QStringLiteral("Generate")); // nothing downloads
+        QCOMPARE(panel.primaryText(), QStringLiteral("Generate")); // nothing downloads
         QCOMPARE(panel.places()->line(),
                  QStringLiteral("gx10 has a file named flux2-klein-4b-sdcpp-cuda/004c5cd45fc1b6f0/Qwen3-4B-Q8_0.gguf (4.3 GB), not known to be the workflow's. "
                                 "Generate asks whether to use it."));
@@ -321,7 +321,7 @@ private slots:
         SOON_VERIFY(panel.places()->shown());
         panel.places()->select(QStringLiteral("gx10"));
         QVERIFY2(panel.blocker().isEmpty(), qPrintable(panel.blocker()));
-        QCOMPARE(panel.places()->generateText(), QStringLiteral("Download and run"));
+        QCOMPARE(panel.primaryText(), QStringLiteral("Download and run"));
         QVERIFY(panel.places()->line().contains(QStringLiteral("gx10 does not have 1 of the models for Generative fill: 8.4 GB.")));
         QVERIFY(panel.places()->line().contains(QStringLiteral("Generate asks whether to use it.")));
         QVERIFY(!panel.generate());
@@ -458,7 +458,7 @@ private slots:
         panel.setInput(QStringLiteral("model"), QStringLiteral("flux-2-klein-4b-Q8_0.gguf"));
         QCOMPARE(panel.blocker(), QStringLiteral("Fugue is checking where this can run."));
         QVERIFY(!panel.generate());
-        SOON_COMPARE(panel.places()->generateText(), QStringLiteral("Download and run"));
+        SOON_COMPARE(panel.primaryText(), QStringLiteral("Download and run"));
         QCOMPARE(lines("places-calls").last(), QStringLiteral("canvas places generative-fill --set model=flux-2-klein-4b-Q8_0.gguf --json"));
         QVERIFY(panel.places()->line().startsWith(QStringLiteral("gx10 does not have 1 of the models for Generative fill")));
         QVERIFY(panel.generate());

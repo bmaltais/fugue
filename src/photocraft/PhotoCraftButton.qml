@@ -45,14 +45,7 @@ Item {
         border.width: button.kind === "secondary" ? 1 : 0
         border.color: !button.enabled ? button.c.lineDivider : button.over || button.down ? button.c.textNormal : button.c.lineOutline
     }
-    Rectangle { // keyboard focus
-        anchors.fill: parent
-        radius: height / 2
-        color: "transparent"
-        border.width: button.s.strokeFocus
-        border.color: button.c.lineFocus
-        visible: button.activeFocus && FocusInput.keyboard
-    }
+    PhotoCraftFocusRing { craft: button.craft; target: button; radius: height / 2 }
     Row {
         id: face
         anchors.centerIn: parent
@@ -85,7 +78,8 @@ Item {
         onClicked: button.tapped()
     }
     HoverHandler { id: hover }
-    ToolTip.visible: button.tip !== "" && hover.hovered && !area.pressed && button.visible
+    PhotoCraftTipRule { id: tipRule; text: button.tip; hovered: hover.hovered && button.visible; pressed: area.pressed }
+    ToolTip.visible: tipRule.shown
     ToolTip.delay: craft.look.tooltipDelay
     ToolTip.text: button.tip
 }

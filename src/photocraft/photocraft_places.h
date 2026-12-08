@@ -101,8 +101,8 @@ class PhotoCraftPlaces : public QObject {
     // What Fugue says of the chosen place, in words (empty when there is nothing to say), and how it should look: "", "warn" or "error".
     Q_PROPERTY(QString line READ line NOTIFY changed)
     Q_PROPERTY(QString tone READ tone NOTIFY changed)
-    // Generate's word: "Download and run" when the place gets models first.
-    Q_PROPERTY(QString generateText READ generateText NOTIFY changed)
+    // The place gets models first: the primary then says "Download and run" (PhotoCraftPanel::primaryText).
+    Q_PROPERTY(bool fetchesOnRun READ fetchesOnRun NOTIFY changed)
     // The question a run waits on (a monthly budget, sending the picture to a service, or using a host's own file of a model's name): {title, lines: [text], advice, yes}; empty when none is asked.
     Q_PROPERTY(QVariantMap question READ question NOTIFY changed)
 
@@ -135,7 +135,7 @@ public:
     QString kind() const { return chosen().kind; }
     QString line() const;
     QString tone() const;
-    QString generateText() const;
+    bool fetchesOnRun() const;
     QVariantMap question() const { return m_question; }
 
     // Why Generate cannot go from here, in words, or empty: the place does not answer, lacks models it cannot get, or is being asked again for

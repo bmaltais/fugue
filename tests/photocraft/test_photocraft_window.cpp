@@ -4,6 +4,7 @@
 
 #include <QFile>
 #include <QImage>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQuickStyle>
 #include <QTemporaryDir>
@@ -91,10 +92,19 @@ void choose(QQuickWindow *window, const QString &button, const QString &menuName
     QFAIL(qPrintable(QStringLiteral("no %1 in %2").arg(value, menuName)));
 }
 
-// Run on is a list under the Advanced fold: the fold is opened first when it is closed.
+// An action: its segment of the action bar when it has one (Fill, Remove, Expand), else its row of the More menu.
+void pickAction(QQuickWindow *window, const QString &name) {
+    if (QQuickItem *segment = find(window, QStringLiteral("photoCraftAction-") + name)) {
+        tap(window, segment);
+        return;
+    }
+    choose(window, QStringLiteral("photoCraftActionMore"), QStringLiteral("photoCraftActionMenu"), name);
+}
+
+// Run on is a list under Options: the fold is opened first when it is closed.
 void choosePlace(QQuickWindow *window, const QString &value) {
     if (!find(window, "photoCraftPlaces"))
-        tap(window, find(window, "photoCraftAdvanced"));
+        tap(window, find(window, "photoCraftOptions"));
     QTRY_VERIFY(find(window, "photoCraftPlaces"));
     choose(window, "photoCraftPlaces", "photoCraftPlaceMenu", value);
 }
@@ -142,10 +152,10 @@ private slots:
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
-        const auto pick = [&](const char *action) { QQuickItem *chip = find(window, QStringLiteral("photoCraftAction-") + QLatin1String(action)); QVERIFY(chip); tap(window, chip); };
+        const auto pick = [&](const char *action) { pickAction(window, QLatin1String(action)); };
         const auto form = [&](bool prompt, bool seed, const QStringList &inputs) {
             QCOMPARE(bool(find(window, "photoCraftPrompt")), prompt);
-            QCOMPARE(bool(find(window, "photoCraftSeedRow")), seed);
+            QCOMPARE(panel.showsSeed(), seed); // the seed is under Options
             for (const char *name : {"side", "amount", "method", "scale"})
                 QCOMPARE(bool(find(window, QStringLiteral("photoCraftInput-") + QLatin1String(name))), inputs.contains(QLatin1String(name)));
         };
@@ -153,17 +163,21 @@ private slots:
         // Fill: the prompt, the seed, no chooser; it needs a selection and says so.
         QTRY_VERIFY(find(window, "photoCraftActions"));
         QTRY_COMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
-        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate")); // the task bar's word, whichever the action
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate")); // the action's verb (spec 4.3)
         form(true, true, {});
+        QVERIFY(!find(window, "photoCraftDescription"));
         // Remove: no prompt and the seed; it needs a selection too.
         pick("remove");
         QTRY_VERIFY(find(window, "photoCraftAction-remove") && panel.action() == QStringLiteral("remove"));
         form(false, true, {});
         QCOMPARE(textOf(window, "photoCraftBlocker"), QStringLiteral("Select an area in PhotoCraft."));
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Remove"));
+        QCOMPARE(textOf(window, "photoCraftDescription"), QStringLiteral("Removes what is selected and fills in from around it.")); // not an empty gap
         // Expand: no prompt, the seed, a side and an amount; no selection needed, so Generate is ready with none.
         pick("expand");
         QTRY_VERIFY(panel.action() == QStringLiteral("expand"));
         form(false, true, {"side", "amount"});
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Expand"));
         QVERIFY(find(window, "photoCraftInput-side-left") && find(window, "photoCraftInput-amount-50%"));
         QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
         QVERIFY(!find(window, "photoCraftBlocker"));
@@ -174,6 +188,8 @@ private slots:
         pick("upscale");
         QTRY_VERIFY(panel.action() == QStringLiteral("upscale"));
         form(false, false, {"method", "scale"});
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Upscale"));
+        QCOMPARE(textOf(window, "photoCraftActionMore"), QStringLiteral("Upscale")); // the fourth segment names the rare action chosen
         QVERIFY(find(window, "photoCraftInput-method-best") && find(window, "photoCraftInput-scale-4x") && !find(window, "photoCraftInput-scale-3x"));
         tap(window, find(window, "photoCraftInput-method-best")); // Best detail offers 2× and 3×
         QTRY_VERIFY(find(window, "photoCraftInput-scale-3x") && !find(window, "photoCraftInput-scale-4x"));
@@ -182,6 +198,7 @@ private slots:
         QTRY_VERIFY(panel.action() == QStringLiteral("cutout"));
         form(false, false, {});
         QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
+        QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Remove background")); // the More menu's name too
         // The choice is kept for the next open.
         QCOMPARE(panel.action(), QStringLiteral("cutout"));
         pick("fill");
@@ -255,9 +272,9 @@ private slots:
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
-        QTRY_VERIFY(find(window, "photoCraftAdvanced")); // the Model alone is enough for the fold
+        QTRY_VERIFY(find(window, "photoCraftOptions")); // the Model alone is enough for the fold
         QVERIFY(!find(window, "photoCraftModelButton"));
-        tap(window, find(window, "photoCraftAdvanced"));
+        tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(find(window, "photoCraftModelButton"));
         QCOMPARE(textOf(window, "photoCraftModelButton"), QStringLiteral("flux-2-klein-4b-fp8 (default)"));
         // Its list: the own model, the file that is here, then what is not on this computer under its heading.
@@ -281,9 +298,9 @@ private slots:
         QCOMPARE(library->property("title").toString(), QStringLiteral("Fugue Model library"));
         QVERIFY(library->findChild<QObject *>("modelLibrarySearch"));
         // An action with no Model has neither the row nor the button (and no fold of its own).
-        tap(window, find(window, "photoCraftAction-cutout"));
+        pickAction(window, "cutout");
         QTRY_VERIFY(!find(window, "photoCraftModelButton"));
-        QVERIFY(!find(window, "photoCraftAdvanced"));
+        QVERIFY(!find(window, "photoCraftOptions"));
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
@@ -320,16 +337,16 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftVariations"));
         QVERIFY(find(window, "photoCraftVariations-1") && find(window, "photoCraftVariations-4") && !find(window, "photoCraftVariations-5"));
         QCOMPARE(panel.variationCount(), 1);
-        QVERIFY(find(window, "photoCraftAdvanced"));
+        QVERIFY(find(window, "photoCraftOptions"));
         QVERIFY(!find(window, "photoCraftInput-repaint_margin"));
-        tap(window, find(window, "photoCraftAdvanced"));
+        tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(find(window, "photoCraftInput-repaint_margin"));
         panel.setInput(QStringLiteral("repaint_margin"), QStringLiteral("20"));
         QTRY_COMPARE(find(window, "photoCraftInput-repaint_margin")->property("value").toDouble(), 20.0);
         QCOMPARE(find(window, "photoCraftInput-repaint_margin")->property("valueText").toString(), QStringLiteral("20%"));
         tap(window, find(window, "photoCraftAction-remove"));
         QTRY_VERIFY(!find(window, "photoCraftVariations"));
-        QVERIFY(find(window, "photoCraftAdvanced")); // Remove has the margin too
+        QVERIFY(find(window, "photoCraftOptions")); // Remove has the margin too
         tap(window, find(window, "photoCraftAction-fill"));
         QTRY_VERIFY(find(window, "photoCraftVariations-3"));
         tap(window, find(window, "photoCraftVariations-3"));
@@ -370,7 +387,7 @@ private slots:
         QTRY_VERIFY(find(window, "photoCraftVariationsStrip"));
         tap(window, find(window, "photoCraftKeepAll"));
         QTRY_VERIFY(!find(window, "photoCraftVariationsStrip"));
-        QTRY_COMPARE(noticeTitle(window, "photoCraftResult"), QStringLiteral("The picture was changed since the fill, so Fugue leaves it alone."));
+        QTRY_COMPARE(noticeTitle(window, "photoCraftFailure"), QStringLiteral("Generative fill did not finish. The picture was changed since the fill, so Fugue leaves it alone."));
         QTRY_VERIFY(find(window, "photoCraftGenerate")->isEnabled());
 
         // A refusal that leaves them as they were: the strip stays, with the words, and Discard still ends it.
@@ -464,10 +481,10 @@ private slots:
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
-        QTRY_VERIFY(primary(window) && find(window, "photoCraftAction-create"));
+        QTRY_VERIFY(primary(window) && find(window, "photoCraftActionMore"));
         QCOMPARE(window->width(), 290);
         const int height = window->height();
-        QVERIFY2(height >= 300 && height <= 420, qPrintable(QString::number(height)));
+        QVERIFY2(height >= 280 && height <= 320, qPrintable(QString::number(height))); // Fill with Options closed and one message, no void
         const auto still = [&](const char *when) {
             QTest::qWait(30); // a layout that would move has moved
             QQuickItem *button = primary(window);
@@ -483,7 +500,7 @@ private slots:
         tap(window, find(window, "photoCraftPrompt"));
         typeText(window, "a brass lamp");
         QCOMPARE(panel.prompt(), QStringLiteral("a brass lamp"));
-        tap(window, find(window, "photoCraftAction-create"));
+        pickAction(window, "create");
         QTRY_COMPARE(panel.action(), QStringLiteral("create"));
         still("create");
         QTRY_COMPARE(find(window, "photoCraftPrompt-edit")->property("text").toString(), QString());
@@ -495,20 +512,41 @@ private slots:
         tap(window, find(window, "photoCraftAction-fill"));
         QTRY_COMPARE(panel.action(), QStringLiteral("fill"));
         QTRY_COMPARE(find(window, "photoCraftPrompt-edit")->property("text").toString(), QStringLiteral("a brass lamp"));
-        tap(window, find(window, "photoCraftAction-create"));
+        pickAction(window, "create");
         QTRY_COMPARE(panel.prompt(), QStringLiteral("a red barn"));
         tap(window, find(window, "photoCraftAction-fill"));
         QTRY_COMPARE(panel.prompt(), QStringLiteral("a brass lamp"));
-        // The keyboard reaches every action: Shift+Tab from the prompt is the last one, and Space chooses it.
+        // The keyboard reaches every action (spec 4.5): Shift+Tab from the prompt is More, Space opens it; Ctrl+1, 2 and 3 choose the
+        // bar's actions and Ctrl+4 opens More, from the prompt too; the bar is one tab stop whose arrows choose.
         tap(window, find(window, "photoCraftPrompt"));
         QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY(find(window, "photoCraftActionMore")->hasActiveFocus());
         QTest::keyClick(window, Qt::Key_Space);
-        QTRY_COMPARE(panel.action(), QStringLiteral("create"));
+        QPointer<QObject> menu;
+        QTRY_VERIFY((menu = window->findChild<QObject *>("photoCraftActionMenu")) && menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu || !menu->property("opened").toBool()); // a closed menu is destroyed
+        QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier); // the bar, before More
+        QTRY_VERIFY(find(window, "photoCraftActionBar")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(panel.action(), QStringLiteral("remove"));
         tap(window, find(window, "photoCraftAction-fill"));
+        tap(window, find(window, "photoCraftPrompt"));
+        QTest::keyClick(window, Qt::Key_3, Qt::ControlModifier);
+        QTest::qWait(30);
+        QCOMPARE(panel.action(), QStringLiteral("fill")); // this companion's bar is Fill and Remove: Ctrl+3 is nothing
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+        QTRY_COMPARE(panel.action(), QStringLiteral("remove"));
+        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
         QTRY_COMPARE(panel.action(), QStringLiteral("fill"));
+        QTest::keyClick(window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_VERIFY((menu = window->findChild<QObject *>("photoCraftActionMenu")) && menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu || !menu->property("opened").toBool());
+        QCOMPARE(panel.action(), QStringLiteral("fill"));
 
         // The fold, open and closed.
-        tap(window, find(window, "photoCraftAdvanced"));
+        tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(find(window, "photoCraftInput-repaint_margin"));
         still("advanced open");
         { // the slider fills its row to the panel's padding, its typed value inside it
@@ -517,7 +555,7 @@ private slots:
             const qreal end = value->mapToScene(QPointF(value->width(), 0)).x();
             QVERIFY2(qAbs(end - (window->width() - 9)) <= 1, qPrintable(QStringLiteral("the value ends at %1, not at the padding").arg(end)));
         }
-        tap(window, find(window, "photoCraftAdvanced"));
+        tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(!find(window, "photoCraftInput-repaint_margin"));
         still("advanced closed");
 
@@ -579,11 +617,18 @@ private slots:
         // No companion: said in plain words, with what to install; nothing can go.
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("unavailable"));
         QTRY_VERIFY(find(window, "photoCraftProblem"));
-        QCOMPARE(noticeTitle(window, "photoCraftProblem"), QStringLiteral("The PhotoCraft companion is not installed."));
-        QVERIFY(textOf(window, "photoCraftProblemBody").contains(QStringLiteral("fugue-photocraft")));
+        QCOMPARE(noticeTitle(window, "photoCraftProblem"), QStringLiteral("Fugue cannot reach PhotoCraft"));
+        QCOMPARE(textOf(window, "photoCraftProblemBody"), QStringLiteral("The PhotoCraft companion is missing."));
+        // What a machine said (a settings key, an environment variable) is only under Details, closed at first, with its copy button inside.
+        QVERIFY(find(window, "photoCraftProblemDetailsToggle") && !find(window, "photoCraftProblemDetailsText"));
+        tap(window, find(window, "photoCraftProblemDetailsToggle"));
+        QTRY_VERIFY(find(window, "photoCraftProblemDetailsText"));
+        QVERIFY(textOf(window, "photoCraftProblemDetailsText").contains(QStringLiteral("FUGUE_PHOTOCRAFT")));
+        QVERIFY(find(window, "photoCraftProblemDetailsCopy"));
         QVERIFY(!find(window, "photoCraftStart"));
         QCOMPARE(textOf(window, "photoCraftStatus"), QStringLiteral("not connected"));
-        QVERIFY(!find(window, "photoCraftGenerate")->isEnabled()); // nothing to build the form from: the primary keeps its place, disabled
+        QCOMPARE(textOf(window, "photoCraftRecheck"), QStringLiteral("Try again")); // the dead end has a way out, at the primary's place
+        QVERIFY(!find(window, "photoCraftGenerate"));
         QVERIFY(!find(window, "photoCraftPrompt"));
         QVERIFY(!find(window, "photoCraftActions"));
 
@@ -592,7 +637,8 @@ private slots:
         qputenv("FUGUE_PHOTOCRAFT", fake.toUtf8());
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("not-running"));
         QTRY_VERIFY(find(window, "photoCraftStart"));
-        QCOMPARE(noticeTitle(window, "photoCraftProblem"), QStringLiteral("PhotoCraft is not running with Fugue."));
+        QCOMPARE(noticeTitle(window, "photoCraftProblem"), QStringLiteral("PhotoCraft is not open"));
+        QVERIFY(!find(window, "photoCraftRecheck"));
         QVERIFY(find(window, "photoCraftStart")->isEnabled());
         QVERIFY(!find(window, "photoCraftGenerate") && !find(window, "photoCraftPrompt") && !find(window, "photoCraftActions")); // one notice and Start PhotoCraft, no dead form
         tap(window, find(window, "photoCraftStart"));
@@ -610,14 +656,38 @@ private slots:
         QVERIFY(!find(window, "photoCraftBlocker"));
         QVERIFY(!find(window, "photoCraftModelsText")); // models that are here say nothing, as the task bar's status row
         QVERIFY(!find(window, "photoCraftGetReady"));
-        QVERIFY(find(window, "photoCraftSeedMode"));
-        QVERIFY(!find(window, "photoCraftSeed") && !find(window, "photoCraftSeedLess")); // random: no number
-        panel.setSeedMode(QStringLiteral("fixed")); // Fixed adds the number, − and + under the mode
-        QTRY_VERIFY(find(window, "photoCraftSeed") && find(window, "photoCraftSeedLess"));
-        panel.setSeedMode(QStringLiteral("random"));
+        // The seed is one field under Options: empty is Random, typed digits fix it, Up and Down step it, × empties it, the dice rolls one.
+        // Closed, Options lists it in its header.
+        QVERIFY(!find(window, "photoCraftSeed"));
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(find(window, "photoCraftSeed"));
+        QVERIFY(panel.optionsOpen());
+        QCOMPARE(textOf(window, "photoCraftSeed"), QString());
+        QVERIFY(!find(window, "photoCraftSeedClear"));
+        tap(window, find(window, "photoCraftSeed"));
+        typeText(window, "42");
+        QTRY_COMPARE(panel.seedText(), QStringLiteral("42"));
+        QTest::keyClick(window, Qt::Key_Up);
+        QTRY_COMPARE(textOf(window, "photoCraftSeed"), QStringLiteral("43"));
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_COMPARE(textOf(window, "photoCraftSeed"), QStringLiteral("41"));
+        tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(!find(window, "photoCraftSeed"));
+        QCOMPARE(textOf(window, "photoCraftOptionsSummary"), QStringLiteral("Seed 41"));
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(find(window, "photoCraftSeedClear"));
+        tap(window, find(window, "photoCraftSeedClear"));
+        QTRY_COMPARE(textOf(window, "photoCraftSeed"), QString());
+        QVERIFY(panel.seedText().isEmpty());
+        tap(window, find(window, "photoCraftSeedRoll"));
+        QTRY_VERIFY(!textOf(window, "photoCraftSeed").isEmpty());
+        panel.setSeedText(QString());
+        tap(window, find(window, "photoCraftOptions"));
+        QTRY_VERIFY(!find(window, "photoCraftOptionsSummary"));
         QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
         QVERIFY(find(window, "photoCraftActions"));
+        tap(window, find(window, "photoCraftPrompt"));
 
         // Shift+Enter is a new line; Enter runs.
         typeText(window, "a fern");
@@ -644,7 +714,6 @@ private slots:
         QVERIFY(find(window, "photoCraftCancel")->isEnabled());
         QVERIFY(!find(window, "photoCraftGenerate"));
         QVERIFY(!edit->isEnabled());
-        QVERIFY(!find(window, "photoCraftSeedLess"));
 
         // Escape cancels the fill and goes no further.
         QTest::keyClick(window, Qt::Key_Escape);
@@ -663,14 +732,15 @@ private slots:
         write(scene.filePath("fill.script"), QStringLiteral("{\"event\": \"failed\", \"reason\": \"The picture changed while Fugue worked.\", \"saved_to\": \"%1\"}\n")
                                                  .arg(scene.filePath("result.psd")));
         tap(window, find(window, "photoCraftGenerate"));
-        QTRY_COMPARE(noticeTitle(window, "photoCraftResult"), QStringLiteral("The picture changed while Fugue worked."));
+        QTRY_COMPARE(noticeTitle(window, "photoCraftFailure"), QStringLiteral("Generative fill did not finish. The picture changed while Fugue worked."));
+        QVERIFY(!find(window, "photoCraftResult")); // the footer's caption is not the message's words again
         QTRY_VERIFY(find(window, "photoCraftShowFile"));
         QTRY_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
 
         // Its × takes the failure away (one message at a time: the next one shows).
-        tap(window, find(window, "photoCraftResultDismiss"));
-        QTRY_VERIFY(!find(window, "photoCraftResult"));
+        tap(window, find(window, "photoCraftFailureDismiss"));
+        QTRY_VERIFY(!find(window, "photoCraftFailure"));
         // Models that are not here: what is missing, Get ready, and Generate waits.
         models.kind = ModelsReadiness::Kind::Missing;
         models.missing = 3;
@@ -678,7 +748,7 @@ private slots:
         models.canFetch = true;
         panel.readinessChanged();
         QTRY_VERIFY(find(window, "photoCraftGetReady"));
-        QCOMPARE(textOf(window, "photoCraftModelsText"), QStringLiteral("Generative fill needs 3 models, 8.9 GB."));
+        QCOMPARE(textOf(window, "photoCraftModelsText"), QStringLiteral("Generative fill needs 3 models (8.9 GB) the first time."));
         QVERIFY(!find(window, "photoCraftGenerate")->isEnabled());
         QVERIFY(!find(window, "photoCraftBlocker")); // one message: the models say why, and the blocker is not said twice
         tap(window, find(window, "photoCraftGetReady"));
@@ -698,7 +768,7 @@ private slots:
         write(scene.filePath("actions.json"), "not json");
         panel.refreshActions();
         QTRY_VERIFY(find(window, "photoCraftActionsProblem"));
-        QVERIFY(noticeTitle(window, "photoCraftActionsProblem").startsWith(QStringLiteral("The companion's actions could not be read")));
+        QCOMPARE(noticeTitle(window, "photoCraftActionsProblem"), QStringLiteral("Fugue could not read what the companion can do."));
         QVERIFY(!find(window, "photoCraftGenerate")->isEnabled() && !find(window, "photoCraftPrompt") && !find(window, "photoCraftActions"));
         QFile::remove(scene.filePath("actions.json"));
         QTRY_VERIFY(find(window, "photoCraftActionsAgain"));
@@ -737,8 +807,8 @@ private slots:
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
-        QTRY_VERIFY(find(window, "photoCraftAdvanced") && panel.places()->shown());
-        tap(window, find(window, "photoCraftAdvanced"));
+        QTRY_VERIFY(find(window, "photoCraftOptions") && panel.places()->shown());
+        tap(window, find(window, "photoCraftOptions"));
         QTRY_VERIFY(find(window, "photoCraftPlace"));
         QCOMPARE(textOf(window, "photoCraftPlaces"), QStringLiteral("Automatic"));
         QVERIFY(!find(window, "photoCraftPlaceLine")); // Automatic says nothing
@@ -802,7 +872,7 @@ private slots:
         app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
         QVERIFY(app.open());
         QQuickWindow *window = app.window;
-        QTRY_VERIFY(find(window, "photoCraftAdvanced") && panel.places()->shown());
+        QTRY_VERIFY(find(window, "photoCraftOptions") && panel.places()->shown());
         choosePlace(window, "gx10");
         QTRY_VERIFY(textOf(window, "photoCraftPlaceLine").contains(QStringLiteral("gx10 has a file named klein/Qwen3-4B-Q8_0.gguf (4.3 GB)")));
         QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));

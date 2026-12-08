@@ -96,16 +96,24 @@ struct ShownInput {
     QStringList onlyWhenChoices;
 };
 
+// Where an action sits in the panel's action bar (spec 4.3): one of its own segments (Fill, Remove, Expand), or in its More menu under a heading.
+enum class ActionPlace { Bar, Make, Picture };
+
 // An action Fugue has words for: the row, the labels, and its inputs reduced to the ones Fugue can word.
 struct ShownAction {
     ActionRow row;
-    QString label; // "Generative fill", "Remove background": the picker's text and the models' sentence
+    QString label; // "Generative fill", "Remove background": the More menu's text and the models' sentence
+    QString shortLabel;    // the action bar's segment ("Fill", "Cut out"): fits a quarter of the 290 px panel
+    QString verb;          // the primary button ("Generate", "Remove background"): what pressing it does
+    QString glyph;         // the More menu's icon (a Lucide name); empty for an action of the bar
+    QString description;   // one line under the bar for an action whose form is otherwise empty ("Removes what is selected…"); empty: none
+    ActionPlace place = ActionPlace::Bar;
     QString promptLabel;   // what the prompt field says it is for, when this action has words of its own; empty: the generic ones
     QString promptBlocker; // and the sentence that says the prompt is missing
     QList<ShownInput> inputs;
 };
 
-// The rows Fugue has words for, in the companion's order, each with its words. An action with no words, an input with no words and a choice
+// The rows Fugue has words for, in the order of Fugue's table (the action bar's, then the More menu's), each with its words. An action with no words, an input with no words and a choice
 // with no words are left out (an input with none left is left out whole: the companion then uses its own default).
 QList<ShownAction> shownActions(const QList<ActionRow> &rows);
 
