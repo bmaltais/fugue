@@ -41,11 +41,20 @@ EnginePins thisFugueEnginePins();
 // Whether to offer an update, and why (or why not), as a sentence for a person.
 struct HelperUpdateOffer {
     bool offered = false;
+    // Whether update_hosts may run it without the click: only for another engine build. A CUDA helper that only lacks ONNX Runtime's
+    // (helperLacksOnnxCuda) may be the person's own `--build` from before the field, which nothing else tells apart: it waits for the click.
+    bool automatic = false;
     QString reason;
 };
 // `described` is what the helper last said (null: unknown, nothing is offered). Offered only for a managed, enabled entry whose
-// helper reports another build than `pins` (or none: older than the handshake).
+// helper reports another build than `pins` (or none: older than the handshake), or lacks ONNX Runtime's CUDA (helperLacksOnnxCuda).
 HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Description *described, const EnginePins &pins);
+
+// A CUDA helper older than the tarball that carries ONNX Runtime's CUDA provider (#1060): it does not say `onnxruntime_cuda`, so its
+// ONNX nodes run on the processor (its separate add-on may never have installed), whatever its engine pins. A newer helper that says
+// false (built on the host with `--build`) is the person's own build: an update would replace it with a prebuilt one, so it is left. An
+// older `--build` helper says nothing either, so this offer is never automatic (HelperUpdateOffer::automatic).
+bool helperLacksOnnxCuda(const Description &described);
 
 // The hint for a helper of another build (the scheduler's linked_jobs_off, `fugue pair`'s check): the command that updates it when it
 // is managed, else what to do by hand.

@@ -134,7 +134,7 @@ void HostUpdates::refresh() {
         hosts.insert(instance.name, host);
         const QString tried = instance.name + QLatin1Char('|') + (known ? known->engineFork + QLatin1Char('/') + known->engineGgml : QString());
         // On its own only an ssh host: a paired systemd helper is restarted by its update, which would end the jobs other computers run on it.
-        if (offer.offered && instance.type == QLatin1String("ssh") && m_seams.automatic() && m_running.isEmpty() && automatic.isEmpty() && !m_seams.busy() && !m_autoTried.contains(tried)) {
+        if (offer.automatic && instance.type == QLatin1String("ssh") && m_seams.automatic() && m_running.isEmpty() && automatic.isEmpty() && !m_seams.busy() && !m_autoTried.contains(tried)) {
             m_autoTried.insert(tried);
             automatic.append({instance, *managed});
         }

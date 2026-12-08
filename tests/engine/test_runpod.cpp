@@ -1349,19 +1349,29 @@ private slots:
         QCOMPARE(RunPodSettings::fromInstance(instance({{"image", "ghcr.io/bmaltais/fugue-helper@sha256:abc"}})).image, RunPodSettings::defaultImage());
     }
 
-    // A ready pod whose helper is another build is upgraded, once, and only while no run is going; the new build is remembered.
+    // A ready pod whose helper is another build, or a CUDA one older than the ONNX Runtime it carries (#1059), is upgraded, once, and only
+    // while no run is going; the new build is remembered.
+    void aStaleHelperIsUpgradedOnceWhenNoRunIsGoing_data() {
+        QTest::addColumn<bool>("samePins");
+        QTest::newRow("another engine build") << false;
+        QTest::newRow("CUDA without ONNX Runtime's") << true;
+    }
     void aStaleHelperIsUpgradedOnceWhenNoRunIsGoing() {
+        QFETCH(bool, samePins);
         auto pod = make();
         QVERIFY(start(*pod).ok());
         QCOMPARE(m_install.calls, 1);
         bool current = false;
         auto fresh = [&] {
             RunPod::Options o = options();
-            o.describe = [&current](const SshHost &) {
+            o.describe = [&current, samePins](const SshHost &) {
                 Description described;
                 described.helperVersion = current ? "10.0.0" : "9.9.9";
-                described.engineFork = current ? thisFugueEnginePins().fork : QStringLiteral("old");
-                described.engineGgml = current ? thisFugueEnginePins().ggml : QStringLiteral("old");
+                described.engineFork = current || samePins ? thisFugueEnginePins().fork : QStringLiteral("old");
+                described.engineGgml = current || samePins ? thisFugueEnginePins().ggml : QStringLiteral("old");
+                described.engineBackend = QStringLiteral("cuda");
+                if (current || !samePins)
+                    described.onnxRuntimeCuda = true;
                 return Result<Description>(described);
             };
             o.install = [&current, this](const QString &, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &describe, PairCallbacks) {

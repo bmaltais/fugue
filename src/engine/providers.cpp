@@ -566,7 +566,10 @@ void rememberPairedHelper(const ProviderInstance &instance, const Description &d
     QJsonObject entry{{"address", instance.address}, {"engine", description.engine}, {"capabilities", capabilities}};
     // The helper's own build, for "Update <host>" in Settings (engine/helper_update.h): known from the last answer, so no ssh session
     // is opened only to ask.
-    entry.insert("build", QJsonObject{{"helper", description.helperVersion}, {"fork", description.engineFork}, {"ggml", description.engineGgml}});
+    QJsonObject build{{"helper", description.helperVersion}, {"fork", description.engineFork}, {"ggml", description.engineGgml}, {"backend", description.engineBackend}};
+    if (description.onnxRuntimeCuda)
+        build.insert("onnxruntime_cuda", *description.onnxRuntimeCuda); // absent stays absent: an older helper (helperUpdateOffer)
+    entry.insert("build", build);
     // Its card (#602), which does not change between answers: what a model it is to fetch has to fit (host_downloads.h). Its free
     // memory does change, and is not kept.
     if (!description.gpu.isEmpty())
@@ -612,10 +615,7 @@ std::optional<Description> rememberedPairedHelper(const ProviderInstance &instan
     // The describe reply's shape, with the engine id as it was made (no host is added to it again, and the build is set after the
     // parse, which would add its commits to the id once more).
     Description description = parseDescription(QJsonObject{{"engine", entry.value("engine")}, {"capabilities", entry.value("capabilities")}}, {}, {});
-    const QJsonObject build = entry.value("build").toObject();
-    description.helperVersion = build.value("helper").toString();
-    description.engineFork = build.value("fork").toString();
-    description.engineGgml = build.value("ggml").toString();
+    readHelperBuild(entry.value("build").toObject(), description);
     description.gpu = entry.value("gpu").toString();
     if (entry.value("gpu_total_bytes").toDouble() > 0)
         description.gpuTotalBytes = qint64(entry.value("gpu_total_bytes").toDouble());
