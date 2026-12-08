@@ -32,7 +32,7 @@ struct LifecycleFacts {
     bool podRecorded = false;     // RunPod: a pod, or a start that may have made one, is recorded
     bool podUp = false;           // RunPod: the pod is starting or ready
     bool keyMissing = false;      // it needs a key (an off-machine service, a helper by address) and has none: Start waits for it
-    QStringList otherPods;        // RunPod: the other RunPod entries, in list order (they share the account and its key)
+    QStringList otherEntries;     // RunPod: the other RunPod entries, in list order (they share the account and its key)
     QString helperHost;           // a helper `fugue pair` made, or an ssh host: the host its helper is on; empty: none
     bool uninstallable = false;   // Fugue installed that helper (a managed mark): the trash can uninstall it; a hand-made one is never touched
     bool hostBusy = false;        // an install, update or uninstall of its helper runs: the trash waits

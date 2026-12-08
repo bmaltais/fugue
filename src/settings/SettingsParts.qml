@@ -1,8 +1,11 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Window
 import QtQuick.Layouts
 import Fugue
 import "../kit"
+import "../canvas"
+import "../kit/KitKeys.js" as KitKeys
 
 // The settings panel's building blocks (#51, #464), as inline components, on the Drift kit (docs/canvas-look.md 20): a Setting is
 // a KitGroup card (the title, what it does, where its value comes from, then its control), a Toggle a KitToggle, a SmallButton a
@@ -189,6 +192,39 @@ QtObject {
                 font: textInput.font
             }
         }
+    }
+
+    // The eye at the end of a key's Field (its adornment, inside the well as KitSearch holds its clear button): `shown` is the field's
+    // reveal, what is being typed shown as typed. A click, Space or Return asks to turn it (toggled).
+    component KeyEye: Item {
+        id: eye
+        property bool shown: false
+        signal toggled()
+        readonly property CanvasLook look: App.theme.look
+        width: 6 * look.unit
+        height: 6 * look.unit
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: shown ? qsTr("Hide the key as you type it") : qsTr("Show the key as you type it")
+        Accessible.checkable: true
+        Accessible.checked: shown
+        Accessible.onPressAction: eye.toggled()
+        Keys.onSpacePressed: event => KitKeys.press(event, () => eye.toggled())
+        Keys.onReturnPressed: event => KitKeys.press(event, () => eye.toggled())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => eye.toggled())
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: "transparent"
+            border.width: eye.activeFocus && FocusInput.keyboard ? 2 : 0
+            border.color: eye.look.accent
+        }
+        Glyph { anchors.centerIn: parent; look: eye.look; name: "eye"; color: eye.shown || eyeHover.hovered ? eye.look.text : eye.look.label }
+        HoverHandler { id: eyeHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: eye.toggled() }
+        ToolTip.visible: eyeHover.hovered
+        ToolTip.delay: eye.look.tooltipDelay
+        ToolTip.text: eye.Accessible.name
     }
 
     // A folder setting: the folder in effect, Choose… (the portal), and Default when chosen.

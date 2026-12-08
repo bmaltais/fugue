@@ -56,7 +56,7 @@ class TestRunPodLog : public QObject {
     void make(int tail = 500) {
         RunPodLog::Options options;
         options.apiBase = QStringLiteral("https://api.example.test/v2");
-        options.secretsPath = m_dir.filePath("secrets.json");
+        options.apiKey = [path = m_dir.filePath("secrets.json")] { return RunPodSecrets(path).apiKey(); };
         options.tail = tail;
         options.timeScale = 0.001; // a 1 s backoff is 1 ms
         m_wires.clear();
@@ -190,7 +190,7 @@ private slots:
         QVERIFY(RunPodSecrets(m_dir.filePath("none.json")).apiKey().isEmpty());
         RunPodLog::Options options;
         options.apiBase = QStringLiteral("https://api.example.test/v2");
-        options.secretsPath = m_dir.filePath("none.json");
+        options.apiKey = [path = m_dir.filePath("none.json")] { return RunPodSecrets(path).apiKey(); };
         RunPodLog keyless(options, [] { return std::unique_ptr<RunPodSseTransport>(); });
         keyless.start("pod123");
         QCOMPARE(keyless.state(), QString("refused"));
@@ -231,7 +231,7 @@ private slots:
         });
         RunPodLog::Options options;
         options.apiBase = QStringLiteral("http://127.0.0.1:%1/v2").arg(server.serverPort());
-        options.secretsPath = m_dir.filePath("secrets.json");
+        options.apiKey = [path = m_dir.filePath("secrets.json")] { return RunPodSecrets(path).apiKey(); };
         RunPodLog log(options, [] { return makeRunPodSseTransport(); });
         log.start("pod123");
         QTRY_COMPARE(log.state(), QString("refused"));

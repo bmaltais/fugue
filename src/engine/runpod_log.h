@@ -73,8 +73,7 @@ class RunPodLog : public QObject {
 public:
     struct Options {
         QString apiBase;     // https://api.runpod.io/v2
-        QString secretsPath; // where the API key is, when there is no `apiKey`
-        std::function<QString()> apiKey; // the key of the pod's account (runPodKeyFor its entry), read at each connection
+        std::function<QString()> apiKey; // the key of the pod's account (runPodKeyFor its entry), read at each connection; none: refused
         int tail = 500;      // lines of history asked for on the first connection (RunPod allows 0 to 5000)
         int maxLines = 5000; // kept in memory; the oldest go first
         int backoffMs = 1000; // the first wait after a drop; doubles to maxBackoffMs

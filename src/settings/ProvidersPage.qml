@@ -49,7 +49,7 @@ ColumnLayout {
     property int removeRow: -1
     property string keepMachine // the machine whose heading has the focus again once the cards are made again (after a move by key)
     property bool accountOpen: false // the RunPod heading's tray: the account every RunPod entry shares (its key, its volumes)
-    // What the RunPod heading shows: the pods that run and what they cost, whether one holds the key, the volumes (RunPodModel::group).
+    // What the RunPod heading shows each second: the pods that run and what they cost, whether one holds the key (RunPodModel::group).
     readonly property var runpodGroup: { void page.model.runpod.tick; void page.model.providers; return page.model.runpod.group() }
 
     readonly property string query: search.text.trim()
@@ -627,33 +627,10 @@ ColumnLayout {
                             if (text !== "")
                                 page.edit(() => page.model.setProviderField(row.index, "key", text))
                         }
-                        adornment: Item { // the eye: shows what is being typed, inside the well (as KitSearch holds its clear button)
-                            id: eye
+                        adornment: SettingsParts.KeyEye {
                             objectName: "providerKeyShow-" + row.index
-                            width: 6 * page.u
-                            height: 6 * page.u
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.CheckBox
-                            Accessible.name: row.reveal ? qsTr("Hide the key as you type it") : qsTr("Show the key as you type it")
-                            Accessible.checkable: true
-                            Accessible.checked: row.reveal
-                            Accessible.onPressAction: row.reveal = !row.reveal
-                            Keys.onSpacePressed: event => KitKeys.press(event, () => row.reveal = !row.reveal)
-                            Keys.onReturnPressed: event => KitKeys.press(event, () => row.reveal = !row.reveal)
-                            Keys.onEnterPressed: event => KitKeys.press(event, () => row.reveal = !row.reveal)
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: width / 2
-                                color: "transparent"
-                                border.width: eye.activeFocus && FocusInput.keyboard ? 2 : 0
-                                border.color: page.look.accent
-                            }
-                            Glyph { anchors.centerIn: parent; look: page.look; name: "eye"; color: row.reveal || eyeHover.hovered ? page.look.text : page.look.label }
-                            HoverHandler { id: eyeHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: row.reveal = !row.reveal }
-                            ToolTip.visible: eyeHover.hovered
-                            ToolTip.delay: page.look.tooltipDelay
-                            ToolTip.text: eye.Accessible.name
+                            shown: row.reveal
+                            onToggled: row.reveal = !row.reveal
                         }
                     }
                     KitChip {
@@ -982,13 +959,9 @@ ColumnLayout {
                             event.accepted = true
                         }
                     }
-                    TapHandler {
+                    TapHandler { // focus only, for Alt+Up/Down: the RunPod tray opens from its chip, or Enter or Space on the heading
                         gesturePolicy: TapHandler.WithinBounds
-                        onTapped: {
-                            heading.forceActiveFocus(Qt.MouseFocusReason)
-                            if (card.runpod)
-                                page.accountOpen = !page.accountOpen
-                        }
+                        onTapped: heading.forceActiveFocus(Qt.MouseFocusReason)
                     }
                     Rectangle { // the focus ring, as a row's
                         anchors { fill: parent; margins: page.u }
@@ -1078,126 +1051,108 @@ ColumnLayout {
                 }
                 // The RunPod heading's tray: the account every RunPod entry shares (spec 8.12). The one key (a new one is checked against the
                 // pods that run first, and Clear waits for them to stop), the network volumes the entries name, and Add another pod.
-                Column {
-                    id: account
-                    objectName: "runpodAccount"
-                    readonly property var first: card.modelData.members[0]
-                    readonly property bool held: page.runpodGroup.held === true
-                    readonly property string keyUrl: WebLink.address(first.keyUrl ?? "")
-                    property bool reveal: false
+                Loader { // built for the RunPod card only, shown while it is open
+                    active: card.runpod
                     visible: card.runpod && page.accountOpen
                     width: parent.width
-                    Connections { // replaceKey's answer: empty when the key was saved, else why the old one stays
-                        target: card.runpod ? page.model.runpod : null
-                        function onKeyReplaced(problem) { page.host.apply(problem) }
-                    }
-                    KitRow {
-                        look: page.look
-                        label: qsTr("Your RunPod account")
-                        hint: qsTr("Shared by every RunPod entry below. Each entry is its own pod, with its own GPU, data center, budget and idle stop, started, stopped and billed on its own.")
-                        hintLines: 3
-                    }
-                    KitRow {
-                        look: page.look
-                        label: qsTr("Key")
-                        hintLines: 2
-                        hint: page.model.runpod.keyChecking ? qsTr("Checking the new key against the pods that run…")
-                              : account.held ? qsTr("One key for every RunPod entry. A new one is checked against the pods that run first")
-                              : account.first.keySet ? qsTr("One key for every RunPod entry. Type a new one to replace it")
-                              : qsTr("One key for every RunPod entry. Needed before any of them can start")
-                        SettingsParts.Field {
-                            objectName: "runpodAccountKey"
-                            enabled: !page.model.runpod.keyChecking && !page.locked
-                            secret: true
-                            reveal: account.reveal
-                            label: qsTr("RunPod key")
-                            placeholder: account.first.keySet ? "••••••••••••" : qsTr("Paste your RunPod key")
-                            onCommitted: text => {
-                                account.reveal = false
-                                if (text === "")
-                                    return
-                                if (account.held) // a pod is ended with this key: RunPod is asked first whether it sees every pod
-                                    page.model.runpod.replaceKey(text)
-                                else
-                                    page.edit(() => page.model.setProviderField(account.first.row, "key", text))
-                            }
-                            adornment: Item { // the eye: shows what is being typed (as a service's Key)
-                                id: accountEye
-                                objectName: "runpodAccountKeyShow"
-                                width: 6 * page.u
-                                height: 6 * page.u
-                                activeFocusOnTab: true
-                                Accessible.role: Accessible.CheckBox
-                                Accessible.name: account.reveal ? qsTr("Hide the key as you type it") : qsTr("Show the key as you type it")
-                                Accessible.checkable: true
-                                Accessible.checked: account.reveal
-                                Accessible.onPressAction: account.reveal = !account.reveal
-                                Keys.onSpacePressed: event => KitKeys.press(event, () => account.reveal = !account.reveal)
-                                Keys.onReturnPressed: event => KitKeys.press(event, () => account.reveal = !account.reveal)
-                                Keys.onEnterPressed: event => KitKeys.press(event, () => account.reveal = !account.reveal)
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: width / 2
-                                    color: "transparent"
-                                    border.width: accountEye.activeFocus && FocusInput.keyboard ? 2 : 0
-                                    border.color: page.look.accent
-                                }
-                                Glyph { anchors.centerIn: parent; look: page.look; name: "eye"; color: account.reveal || accountEyeHover.hovered ? page.look.text : page.look.label }
-                                HoverHandler { id: accountEyeHover; cursorShape: Qt.PointingHandCursor }
-                                TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: account.reveal = !account.reveal }
-                                ToolTip.visible: accountEyeHover.hovered
-                                ToolTip.delay: page.look.tooltipDelay
-                                ToolTip.text: accountEye.Accessible.name
-                            }
+                    sourceComponent: Column {
+                        id: account
+                        objectName: "runpodAccount"
+                        readonly property var first: card.modelData.members[0]
+                        readonly property bool held: page.runpodGroup.held === true
+                        readonly property string keyUrl: WebLink.address(first.keyUrl ?? "")
+                        // The network volumes the entries name: read again when the entries change, not each second, so their rows stay.
+                        readonly property var volumes: { void page.model.providers; return page.model.runpod.volumes() }
+                        property bool reveal: false
+                        Connections { // replaceKey's answer: empty when the key was saved, else why the old one stays
+                            target: page.model.runpod
+                            function onKeyReplaced(problem) { page.host.apply(problem) }
                         }
-                        KitChip {
-                            objectName: "runpodAccountKeyClear"
+                        KitRow {
                             look: page.look
-                            visible: account.first.keySet
-                            text: qsTr("Clear key")
-                            dimmed: account.held || page.locked
-                            tip: account.held ? qsTr("Stop every pod first: a pod is ended with this key") : page.locked ? qsTr("Fix providers.json first") : ""
-                            onTapped: if (!dimmed) page.edit(() => page.model.setProviderField(account.first.row, "key", ""))
+                            label: qsTr("Your RunPod account")
+                            hint: qsTr("Shared by every RunPod entry below. Each entry is its own pod, with its own GPU, data center, budget and idle stop, started, stopped and billed on its own.")
+                            hintLines: 3
                         }
-                        KitChip {
-                            objectName: "runpodAccountKeyGet"
+                        KitRow {
                             look: page.look
-                            visible: !account.first.keySet && account.keyUrl !== ""
-                            text: qsTr("Get a key")
-                            tip: account.keyUrl
-                            onTapped: WebLink.open(account.keyUrl)
-                        }
-                    }
-                    Repeater { // the network volumes the entries name: kept at RunPod with no pod, billed by the month
-                        model: card.runpod ? page.runpodGroup.volumes : []
-                        delegate: KitRow {
-                            id: volumeRow
-                            required property var modelData
-                            required property int index
-                            objectName: "runpodAccountVolume-" + index
-                            look: page.look
-                            label: qsTr("Network volume %1").arg(modelData.id)
+                            label: qsTr("Key")
                             hintLines: 2
-                            hint: qsTr("%1 · used by %2 · kept at RunPod with no pod and billed by the month: delete it in the RunPod console")
-                                      .arg(modelData.dataCenter !== "" ? modelData.dataCenter : qsTr("no data center"))
-                                      .arg(modelData.usedBy.join(", "))
+                            hint: page.model.runpod.keyChecking ? qsTr("Checking the new key against the pods that run…")
+                                  : account.held ? qsTr("One key for every RunPod entry. A new one is checked against the pods that run first")
+                                  : account.first.keySet ? qsTr("One key for every RunPod entry. Type a new one to replace it")
+                                  : qsTr("One key for every RunPod entry. Needed before any of them can start")
+                            SettingsParts.Field {
+                                objectName: "runpodAccountKey"
+                                enabled: !page.model.runpod.keyChecking && !page.locked
+                                secret: true
+                                reveal: account.reveal
+                                label: qsTr("RunPod key")
+                                placeholder: account.first.keySet ? "••••••••••••" : qsTr("Paste your RunPod key")
+                                onCommitted: text => {
+                                    account.reveal = false
+                                    if (text === "")
+                                        return
+                                    if (account.held) // a pod is ended with this key: RunPod is asked first whether it sees every pod
+                                        page.model.runpod.replaceKey(text)
+                                    else
+                                        page.edit(() => page.model.setProviderField(account.first.row, "key", text))
+                                }
+                                adornment: SettingsParts.KeyEye {
+                                    objectName: "runpodAccountKeyShow"
+                                    shown: account.reveal
+                                    onToggled: account.reveal = !account.reveal
+                                }
+                            }
+                            KitChip {
+                                objectName: "runpodAccountKeyClear"
+                                look: page.look
+                                visible: account.first.keySet
+                                text: qsTr("Clear key")
+                                dimmed: account.held || page.locked
+                                tip: account.held ? qsTr("Stop every pod first: a pod is ended with this key") : page.locked ? qsTr("Fix providers.json first") : ""
+                                onTapped: if (!dimmed) page.edit(() => page.model.setProviderField(account.first.row, "key", ""))
+                            }
+                            KitChip {
+                                objectName: "runpodAccountKeyGet"
+                                look: page.look
+                                visible: !account.first.keySet && account.keyUrl !== ""
+                                text: qsTr("Get a key")
+                                tip: account.keyUrl
+                                onTapped: WebLink.open(account.keyUrl)
+                            }
                         }
-                    }
-                    KitRow {
-                        look: page.look
-                        label: qsTr("Another pod")
-                        hint: qsTr("One entry per kind of pod you want (a GPU, a data center); the top one is tried first")
-                        hintLines: 2
-                        KitChip {
-                            objectName: "runpodAccountAdd"
+                        Repeater { // the network volumes the entries name: kept at RunPod with no pod, billed by the month
+                            model: account.volumes
+                            delegate: KitRow {
+                                id: volumeRow
+                                required property var modelData
+                                required property int index
+                                objectName: "runpodAccountVolume-" + index
+                                look: page.look
+                                label: qsTr("Network volume %1").arg(modelData.id)
+                                hintLines: 2
+                                hint: qsTr("%1 · used by %2 · kept at RunPod with no pod and billed by the month: delete it in the RunPod console")
+                                          .arg(modelData.dataCenter !== "" ? modelData.dataCenter : qsTr("no data center"))
+                                          .arg(modelData.usedBy.join(", "))
+                            }
+                        }
+                        KitRow {
                             look: page.look
-                            text: qsTr("Add another pod…")
-                            enabled: !page.locked
-                            tip: page.locked ? qsTr("Fix providers.json first") : qsTr("Adds a RunPod entry; adding starts nothing")
-                            onTapped: page.addPreset("runpod")
+                            label: qsTr("Another pod")
+                            hint: qsTr("One entry per kind of pod you want (a GPU, a data center); the top one is tried first")
+                            hintLines: 2
+                            KitChip {
+                                objectName: "runpodAccountAdd"
+                                look: page.look
+                                text: qsTr("Add another pod…")
+                                enabled: !page.locked
+                                tip: page.locked ? qsTr("Fix providers.json first") : qsTr("Adds a RunPod entry; adding starts nothing")
+                                onTapped: page.addPreset("runpod")
+                            }
                         }
+                        KitSeparator { look: page.look }
                     }
-                    KitSeparator { look: page.look }
                 }
                 Repeater {
                     id: serviceRows

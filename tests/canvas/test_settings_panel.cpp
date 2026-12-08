@@ -1215,6 +1215,7 @@ private slots:
         qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
         App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
         QVERIFY(app.open());
+        app.settings.runpod()->setTickMs(50); // what the test writes in runpod.json shows at once
         QCOMPARE(app.settings.addPreset("runpod"), QString());
         const int row = app.settings.providers().size() - 1;
         QCOMPARE(app.settings.providers().at(row).toMap().value("type").toString(), QString("runpod"));
@@ -1405,6 +1406,7 @@ private slots:
         qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
         App app(load(emptyDoc));
         QVERIFY(app.open());
+        app.settings.runpod()->setTickMs(50); // what the test writes in runpod.json shows at once
         QCOMPARE(app.settings.addPreset("runpod"), QString());
         QCOMPARE(app.settings.addPreset("runpod"), QString());
         const int a = app.settings.providers().size() - 2, b = a + 1;
@@ -1412,6 +1414,7 @@ private slots:
         QVERIFY(fugue::RunPodSecrets().setApiKey("rpa_NOTAREALKEY123").isEmpty());
         QCOMPARE(app.settings.setProviderField(a, "gpus", "NVIDIA RTX A5000"), QString());
         QCOMPARE(app.settings.setProviderField(b, "gpus", "NVIDIA RTX A5000"), QString());
+        QCOMPARE(app.settings.setProviderField(a, "volume_id", "vol1"), QString());
         const auto record = [&](const QString &instance, const QString &state, const QString &podId, const QString &nonce) {
             fugue::RunPodState pod;
             pod.state = state;
@@ -1447,6 +1450,15 @@ private slots:
         QCOMPARE(chip(a)->property("glyph").toString(), QString("square"));
         QVERIFY(trash(a)->property("dimmed").toBool()); // a held pod: the trash waits for Stop
         QTRY_VERIFY(NEED("runpodGroupBadge")->property("text").toString().startsWith("2 pods running · $0.58/h · $")); // the heading sums both
+        // The account tray's volume rows are made once, not again each second as the pods' costs tick (#1025).
+        click(app, NEED("runpodAccountToggle"));
+        const QPointer<QQuickItem> volume = NEED("runpodAccountVolume-0");
+        QVERIFY(volume->property("label").toString().contains("vol1"));
+        const int tick = app.settings.runpod()->tick();
+        QTRY_VERIFY(app.settings.runpod()->tick() >= tick + 2);
+        QVERIFY(volume); // not deleted
+        QCOMPARE(NEED("runpodAccountVolume-0"), volume.data());
+        click(app, NEED("runpodAccountToggle"));
         click(app, chip(a));
         QTRY_VERIFY(!runpod.requestsTo("POST", "/v2/pods/podaaa111/action").isEmpty());
         QVERIFY(runpod.requestsTo("POST", "/v2/pods/podbbb222/action").isEmpty()); // the other entry's pod is left alone
