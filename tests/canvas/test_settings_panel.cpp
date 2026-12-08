@@ -828,6 +828,60 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A key typed and then tabbed to its eye is still in the field (#1043), and a close saves it: Ctrl+W in the window, the pop-out chip in the
+    // sheet (#1044). A refused value keeps Settings open with the words.
+    void aKeyTabbedToItsEyeIsSavedByTheClose() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        const QString providers = app.settings.providersPath();
+        QCOMPARE(app.settings.addPreset("local-openai"), QString());
+        const int added = app.settings.providers().size() - 1;
+        const QString key = QStringLiteral("providerKey-%1").arg(added);
+        const QString eye = QStringLiteral("providerKeyShow-%1").arg(added);
+        const auto savedKey = [&] { return fugue::loadProviderInstances(providers).value().at(added).key; };
+        app.openSettingsWindow();
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        click(app, NEED(QStringLiteral("providerRow-%1").arg(added)));
+        QTRY_VERIFY(openAndGrown(sw(app), QStringLiteral("providerRow-%1").arg(added)));
+        click(app, NEED(key));
+        for (const char c : QByteArray("sk-window"))
+            QTest::keyClick(sw(app), c);
+        QTest::keyClick(sw(app), Qt::Key_Tab);
+        QVERIFY(NEED(eye)->hasActiveFocus());
+        QTest::keyClick(sw(app), Qt::Key_W, Qt::ControlModifier); // (Escape here shuts the open row first, one layer per press)
+        QTRY_VERIFY(!sw(app)->isVisible());
+        QCOMPARE(savedKey(), QStringLiteral("sk-window"));
+
+        // The sheet: the pop-out chip saves it before Settings moves to its window.
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettings", Q_ARG(QString, QString()))); // where the window was left: the row open
+        QObject *sheet = nullptr;
+        QTRY_VERIFY((sheet = app.window->findChild<QObject *>("settingsSheet")) && sheet->property("opened").toBool());
+        QQuickItem *input = qvariant_cast<QQuickItem *>(mainItem(app, key)->property("input"));
+        input->forceActiveFocus();
+        QTRY_VERIFY(input->hasActiveFocus());
+        for (const char c : QByteArray("sk-sheet"))
+            QTest::keyClick(app.window, c);
+        QTest::keyClick(app.window, Qt::Key_Tab);
+        QTRY_VERIFY(mainItem(app, eye)->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(mainItem(app, "settingsPopOut"), "tapped"));
+        QTRY_VERIFY(panelOpen(sw(app)));
+        QCOMPARE(savedKey(), QStringLiteral("sk-sheet"));
+
+        // A refused value: Ctrl+W leaves Settings open, the error under the page.
+        QTest::qWait(300); // the rows are made again from the new list
+        QTRY_VERIFY(openAndGrown(sw(app), QStringLiteral("providerRow-%1").arg(added)));
+        click(app, NEED(QStringLiteral("providerAddress-%1").arg(added)));
+        QTRY_VERIFY(qvariant_cast<QQuickItem *>(NEED(QStringLiteral("providerAddress-%1").arg(added))->property("input"))->hasActiveFocus());
+        QTest::keySequence(sw(app), QKeySequence::SelectAll);
+        for (const char c : QByteArray("nonsense address"))
+            QTest::keyClick(sw(app), c);
+        QTest::keyClick(sw(app), Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY(find(sw(app), "settingsError"));
+        QVERIFY(panelOpen(sw(app)));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // #403 part 4: a service that bills per job has a "Monthly budget" field in its card, with the month's spend as its hint; a model server of this
     // computer has none. What is typed is kept as a number in dollars, empty removes it, and a word is refused with the panel's error line.
     void theBudgetFieldIsInTheCardOfAPaidServiceOnly() {
@@ -1215,6 +1269,7 @@ private slots:
         qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
         App app(load(emptyDoc), {}, Look{qEnvironmentVariable("FUGUE_SHOT_THEME", QStringLiteral("tokyo-night")), 12});
         QVERIFY(app.open());
+        app.settings.runpod()->setTickMs(50); // what the test writes in runpod.json shows at once
         QCOMPARE(app.settings.addPreset("runpod"), QString());
         const int row = app.settings.providers().size() - 1;
         QCOMPARE(app.settings.providers().at(row).toMap().value("type").toString(), QString("runpod"));
@@ -1242,12 +1297,45 @@ private slots:
         QCOMPARE(NEED(rowName)->property("status").toString(), QString("Needs a key"));
         QVERIFY(NEED("runpodAccountKey")->isVisible()); // the one key is the RunPod heading's: its tray is open while there is none
         QCOMPARE(QAccessible::queryAccessibleInterface(NEED("runpodAccountToggle"))->text(QAccessible::Name), QString("Hide the RunPod account"));
+        // The eye (SettingsParts.KeyEye, as a service Key's) shows what is typed, and hides it again.
+        click(app, NEED("runpodAccountKeyShow"));
+        QTRY_VERIFY(NEED("runpodAccountKey")->property("reveal").toBool());
+        click(app, NEED("runpodAccountKeyShow"));
+        QTRY_VERIFY(!NEED("runpodAccountKey")->property("reveal").toBool());
+        // A click on the RunPod heading focuses it (for Alt+Up/Down) and leaves the tray as it is (#1025).
+        QQuickItem *heading = nullptr;
+        for (int i = 0; !heading && find(sw(app), QStringLiteral("providerMachine-%1").arg(i)); ++i)
+            if (QQuickItem *at = find(sw(app), QStringLiteral("providerMachine-%1").arg(i)); QAccessible::queryAccessibleInterface(at)->text(QAccessible::Name) == "RunPod")
+                heading = at;
+        QVERIFY(heading);
+        click(app, heading);
+        QTRY_VERIFY(heading->hasActiveFocus());
+        QVERIFY(NEED("runpodAccountKey")->isVisible());
         QVERIFY(!find(sw(app), QStringLiteral("providerKey-%1").arg(row))); // no Key on the line
         QCOMPARE(NEED("runpodBudget")->property("value").toString(), QString("2")); // the defaults are values, not hints
         QCOMPARE(NEED("runpodIdle")->property("value").toString(), QString("10"));
         QVERIFY(runpod.requestsTo("GET", "/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE").isEmpty()); // nothing asked without a key
         shot("1-empty");
         shot("1-empty-end", NEED(QStringLiteral("providerLifecycle-%1").arg(row))); // the end of the setup: Start, and what it waits for
+        // A click on the eye, or Tab to it, while typing shows the key as typed: nothing is saved, nothing is cleared (#1043). Enter saves.
+        QQuickItem *keyInput = qvariant_cast<QQuickItem *>(NEED("runpodAccountKey")->property("input"));
+        click(app, NEED("runpodAccountKey"));
+        for (const char c : QByteArray("rpa_TYPED"))
+            QTest::keyClick(sw(app), c);
+        click(app, NEED("runpodAccountKeyShow"));
+        QTRY_VERIFY(NEED("runpodAccountKey")->property("reveal").toBool());
+        QCOMPARE(keyInput->property("text").toString(), QString("rpa_TYPED"));
+        QCOMPARE(keyInput->property("echoMode").toInt(), 0); // TextInput.Normal: shown as typed
+        QVERIFY(fugue::RunPodSecrets().apiKey().isEmpty());
+        keyInput->forceActiveFocus();
+        QTest::keyClick(sw(app), Qt::Key_Tab); // Tab from the field to the eye
+        QVERIFY(NEED("runpodAccountKeyShow")->hasActiveFocus());
+        QVERIFY(fugue::RunPodSecrets().apiKey().isEmpty());
+        QCOMPARE(keyInput->property("text").toString(), QString("rpa_TYPED"));
+        keyInput->forceActiveFocus();
+        QTest::keyClick(sw(app), Qt::Key_Return);
+        QTRY_COMPARE(fugue::RunPodSecrets().apiKey(), QString("rpa_TYPED"));
+        QTRY_VERIFY(!NEED("runpodAccountKey")->property("reveal").toBool()); // a commit hides it again
 
         // The key is all a person types: the catalog comes by itself and the cheapest available GPU with 24 GB is chosen, first; the
         // GPU row is one line (no list of 33 chips).
@@ -1405,6 +1493,7 @@ private slots:
         qputenv("FUGUE_RUNPOD_API", runpod.origin() + "/v2");
         App app(load(emptyDoc));
         QVERIFY(app.open());
+        app.settings.runpod()->setTickMs(50); // what the test writes in runpod.json shows at once
         QCOMPARE(app.settings.addPreset("runpod"), QString());
         QCOMPARE(app.settings.addPreset("runpod"), QString());
         const int a = app.settings.providers().size() - 2, b = a + 1;
@@ -1412,6 +1501,7 @@ private slots:
         QVERIFY(fugue::RunPodSecrets().setApiKey("rpa_NOTAREALKEY123").isEmpty());
         QCOMPARE(app.settings.setProviderField(a, "gpus", "NVIDIA RTX A5000"), QString());
         QCOMPARE(app.settings.setProviderField(b, "gpus", "NVIDIA RTX A5000"), QString());
+        QCOMPARE(app.settings.setProviderField(a, "volume_id", "vol1"), QString());
         const auto record = [&](const QString &instance, const QString &state, const QString &podId, const QString &nonce) {
             fugue::RunPodState pod;
             pod.state = state;
@@ -1447,6 +1537,15 @@ private slots:
         QCOMPARE(chip(a)->property("glyph").toString(), QString("square"));
         QVERIFY(trash(a)->property("dimmed").toBool()); // a held pod: the trash waits for Stop
         QTRY_VERIFY(NEED("runpodGroupBadge")->property("text").toString().startsWith("2 pods running · $0.58/h · $")); // the heading sums both
+        // The account tray's volume rows are made once, not again each second as the pods' costs tick (#1025).
+        click(app, NEED("runpodAccountToggle"));
+        const QPointer<QQuickItem> volume = NEED("runpodAccountVolume-0");
+        QVERIFY(volume->property("label").toString().contains("vol1"));
+        const int tick = app.settings.runpod()->tick();
+        QTRY_VERIFY(app.settings.runpod()->tick() >= tick + 2);
+        QVERIFY(volume); // not deleted
+        QCOMPARE(NEED("runpodAccountVolume-0"), volume.data());
+        click(app, NEED("runpodAccountToggle"));
         click(app, chip(a));
         QTRY_VERIFY(!runpod.requestsTo("POST", "/v2/pods/podaaa111/action").isEmpty());
         QVERIFY(runpod.requestsTo("POST", "/v2/pods/podbbb222/action").isEmpty()); // the other entry's pod is left alone

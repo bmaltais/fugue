@@ -92,18 +92,17 @@ QJsonObject readAll(const QString &path) {
     return read ? read.value() : QJsonObject();
 }
 
-// Why runpod.json cannot be trusted: it is there and does not read. The first time, it is copied aside (never overwritten).
-QString fileProblem(const QString &path) {
-    if (!QFileInfo::exists(path))
-        return {};
-    const Result<QJsonObject> read = readJsonObject(path);
-    if (read)
+// Why runpod.json cannot be trusted: it is there and does not read (`read`: as it was read). The first time, it is copied aside (never overwritten).
+QString fileProblem(const QString &path, const Result<QJsonObject> &read) {
+    if (read || !QFileInfo::exists(path))
         return {};
     const QString backup = path + QStringLiteral(".corrupt");
     if (!QFileInfo::exists(backup))
         QFile::copy(path, backup);
     return QStringLiteral("%1 does not read (%2); a copy is in %3. Fix or remove it.").arg(path, read.errors().first().message, backup);
 }
+
+QString fileProblem(const QString &path) { return QFileInfo::exists(path) ? fileProblem(path, readJsonObject(path)) : QString(); }
 
 bool processAlive(qint64 pid) { return pid > 0 && (::kill(pid_t(pid), 0) == 0 || errno == EPERM); }
 
@@ -615,8 +614,7 @@ std::shared_ptr<HostAddon> RunPod::addonOf(const QString &podId) const {
 // A pod another process started (or this window before a restart), or one another process replaced this one's with: its add-on as that process
 // left it. One that did not install is offered to a run that needs it, and a yes runs this pod's own look and install (as `fugue runpod start`
 // on a ready pod does).
-void RunPod::followRecord() {
-    const RunPodState recorded = state();
+void RunPod::followRecord(const RunPodState &recorded) {
     const std::shared_ptr<HostAddon> podAddon = addon();
     noteRecordedAddon(*podAddon, recorded);
     if (!podAddon->offerable() || podAddon->hasRetry() || recorded.transport != QLatin1String("ssh"))
@@ -793,8 +791,10 @@ QString RunPod::costNotice(double pricePerHour) const {
         .arg(moneyText(pricePerHour));
 }
 
-QJsonObject RunPod::status() const {
-    const RunPodState s = state();
+QJsonObject RunPod::status() const { return status(readJsonObject(m_options.statePath)); }
+
+QJsonObject RunPod::status(const Result<QJsonObject> &file) const {
+    const RunPodState s = RunPodState::fromJson(file ? file.value().value(m_instance.name).toObject() : QJsonObject());
     const qint64 elapsed = s.active() && s.startedAt.isValid() ? std::max<qint64>(0, s.startedAt.secsTo(now())) : 0;
     const bool idleCounts = s.state == QLatin1String("ready") && s.lastActivity.isValid(); // the idle stop counts from the last activity
     const QString state = s.state.isEmpty() ? QStringLiteral("stopped") : s.state;
@@ -813,7 +813,7 @@ QJsonObject RunPod::status() const {
                        {"image", m_settings.image},
                        {"end_reason", s.endReason},
                        {"last_cost_usd", s.lastCostUsd},
-                       {"state_problem", stateProblem()},
+                       {"state_problem", fileProblem(m_options.statePath, file)},
                        {"helper_warning", s.state != QLatin1String("ready")      ? QString()
                                           : s.watch == QLatin1String("nokey") ? QStringLiteral("RunPod gave this pod no key, so it cannot end itself: it runs until Fugue's window or `fugue runpod stop` ends it")
                                           : s.watch == QLatin1String("moved") ? QStringLiteral("RunPod gave this pod another ssh address, so its container may have restarted and lost its watchdog: it runs until Fugue's window or `fugue runpod stop` ends it")

@@ -340,8 +340,9 @@ public:
 
     // What runpod.json says of the add-on now, put on addon() (noteRecordedAddon): another process may have replaced the pod, or installed or
     // failed the add-on, since this object last looked. A record that is offerable gets the retry a yes runs (lookForAddon). The window calls
-    // it each second; the constructor once.
-    void followRecord();
+    // it each second (with the record it read for every entry: `recorded`); the constructor once.
+    void followRecord() { followRecord(state()); }
+    void followRecord(const RunPodState &recorded);
 
     // A job started or is going: the idle time counts from now (at most one write in 5 s).
     void touch();
@@ -349,6 +350,9 @@ public:
     // {instance, state, pod_id, gpu, gpu_id, price_per_hour, elapsed_s, cost_usd, budget_usd, idle_minutes, idle_in_s (a ready pod whose idle
     // stop counts down only), address, volume_id, image, end_reason, last_cost_usd}. Read from the state file at the clock's now.
     QJsonObject status() const;
+    // The same from the state file as the caller read it (`file`: readJsonObject of options' statePath), so a caller that shows every
+    // entry each second reads it once.
+    QJsonObject status(const Result<QJsonObject> &file) const;
     // The words before a start: the GPU, its price, "billed per second", and that RunPod needs an hour of credit.
     QString costNotice(double pricePerHour) const;
 

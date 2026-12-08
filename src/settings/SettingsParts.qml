@@ -1,8 +1,11 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Window
 import QtQuick.Layouts
 import Fugue
 import "../kit"
+import "../canvas"
+import "../kit/KitKeys.js" as KitKeys
 
 // The settings panel's building blocks (#51, #464), as inline components, on the Drift kit (docs/canvas-look.md 20): a Setting is
 // a KitGroup card (the title, what it does, where its value comes from, then its control), a Toggle a KitToggle, a SmallButton a
@@ -115,7 +118,9 @@ QtObject {
 
     // A one-line text field in a recessed well. It commits on Enter or when focus leaves; the model decides, and a refused text
     // goes back to the value.
-    component Field: Item {
+    // A FocusScope: the focus moving between the text and its adornment (the eye) stays in the field, so it commits only when the focus
+    // leaves both (#1043).
+    component Field: FocusScope {
         id: field
         property string value
         property string placeholder
@@ -139,6 +144,7 @@ QtObject {
                     textInput.text = Qt.binding(() => field.secret ? "" : field.value)
             }
         }
+        onActiveFocusChanged: if (!activeFocus && textInput.text !== (field.secret ? "" : field.value)) field.commit()
         function commit() {
             // The text goes back to the stored value first: a change that builds the page again destroys this field, which loses the
             // focus, which commits (a second time, with the same text) from inside the first.
@@ -150,10 +156,6 @@ QtObject {
         KitWell {
             look: App.theme.look
             focused: textInput.activeFocus
-        }
-        Row {
-            id: adornmentSlot
-            anchors { right: parent.right; rightMargin: 1 * App.theme.look.unit; verticalCenter: parent.verticalCenter }
         }
         TextInput {
             id: textInput
@@ -170,7 +172,8 @@ QtObject {
             Accessible.role: Accessible.EditableText
             Accessible.name: field.label !== "" ? field.label : field.placeholder
             onAccepted: field.commit()
-            onActiveFocusChanged: if (!activeFocus && text !== (field.secret ? "" : field.value)) field.commit()
+            focus: true // the field's focus is its text's
+            activeFocusOnTab: true // a Tab stop, and Tab goes on from it (to its eye, then on): without it Tab started over at the window's first control
             Keys.onEscapePressed: event => {
                 if (textInput.text !== (field.secret ? "" : field.value)) {
                     textInput.text = Qt.binding(() => field.secret ? "" : field.value)
@@ -189,6 +192,43 @@ QtObject {
                 font: textInput.font
             }
         }
+        Row { // after the text, so Tab goes from the text to the eye
+            id: adornmentSlot
+            anchors { right: parent.right; rightMargin: 1 * App.theme.look.unit; verticalCenter: parent.verticalCenter }
+        }
+    }
+
+    // The eye at the end of a key's Field (its adornment, inside the well as KitSearch holds its clear button): `shown` is the field's
+    // reveal, what is being typed shown as typed. A click, Space or Return asks to turn it (toggled).
+    component KeyEye: Item {
+        id: eye
+        property bool shown: false
+        signal toggled()
+        readonly property CanvasLook look: App.theme.look
+        width: 6 * look.unit
+        height: 6 * look.unit
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: shown ? qsTr("Hide the key as you type it") : qsTr("Show the key as you type it")
+        Accessible.checkable: true
+        Accessible.checked: shown
+        Accessible.onPressAction: eye.toggled()
+        Keys.onSpacePressed: event => KitKeys.press(event, () => eye.toggled())
+        Keys.onReturnPressed: event => KitKeys.press(event, () => eye.toggled())
+        Keys.onEnterPressed: event => KitKeys.press(event, () => eye.toggled())
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: "transparent"
+            border.width: eye.activeFocus && FocusInput.keyboard ? 2 : 0
+            border.color: eye.look.accent
+        }
+        Glyph { anchors.centerIn: parent; look: eye.look; name: "eye"; color: eye.shown || eyeHover.hovered ? eye.look.text : eye.look.label }
+        HoverHandler { id: eyeHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { gesturePolicy: TapHandler.WithinBounds; onTapped: eye.toggled() }
+        ToolTip.visible: eyeHover.hovered
+        ToolTip.delay: eye.look.tooltipDelay
+        ToolTip.text: eye.Accessible.name
     }
 
     // A folder setting: the folder in effect, Choose… (the portal), and Default when chosen.

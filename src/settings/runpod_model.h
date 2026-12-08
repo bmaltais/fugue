@@ -88,6 +88,8 @@ public:
     bool logOpen() const { return !m_logName.isEmpty(); }
     QString logState() const;
     QString logProblem() const;
+    // A test ticks faster, so what it writes in runpod.json shows without waiting a second.
+    void setTickMs(int ms) { m_timer.setInterval(ms); }
     // A test gives the stream its own transport (and short waits).
     void setLogTransport(RunPodLog::TransportFactory factory, double timeScale = 1) { m_logFactory = std::move(factory); m_logScale = timeScale; }
     // The pod's stream, for a test to read its connections.
@@ -106,10 +108,12 @@ public:
     // up 1 h 03 min · $1.58 of $2 left (about 3 h 57 min) · idle stop in 26 min" (each part where it is known).
     Q_INVOKABLE QString podLine(const QString &name) const;
     QString podLine(const ProviderInstance &instance) const;
-    // What the RunPod heading shows, for the one account every entry shares: {running (pods up), badge ("2 pods running · $0.62/h · $0.47
-    // so far", empty when none runs), held (a pod is recorded: the key waits), volumes [{id, dataCenter, usedBy}] (the network volumes the
-    // entries name, from their settings: nothing is asked of RunPod)}.
+    // What the RunPod heading shows each second, for the one account every entry shares: {running (pods up), badge ("2 pods running ·
+    // $0.62/h · $0.47 so far", empty when none runs), held (a pod is recorded: the key waits)}.
     Q_INVOKABLE QVariantMap group() const;
+    // The network volumes the entries name, from their settings (nothing is asked of RunPod): [{id, dataCenter, usedBy}]. Apart from
+    // group() so the heading's tray re-reads it only when the entries change, not each second.
+    Q_INVOKABLE QVariantList volumes() const;
     // Asks the catalog for the prices and makes the question (every GPU in order with its price, the credit rule, the budget): startQuestion.
     Q_INVOKABLE void prepareStart(const QString &name);
     Q_INVOKABLE void cancelStart();
@@ -187,6 +191,9 @@ private:
     const RunPodDataCenter *dataCenterOf(const QString &name) const;
 
     RunPod *manager(const QString &name) const;
+    // RunPod::status of entry `name` ({} with no pod manager): the one-second tick reads runpod.json once for every entry and keeps what
+    // each status said; a change of the entry's record drops it, so the next look reads the file again.
+    QJsonObject podStatus(const QString &name) const;
     // The sentence the start question of `name` adds when other entries' pods run (empty when none does).
     QString othersRunning(const QString &name) const;
     void say(const QString &text);
@@ -203,6 +210,7 @@ private:
     std::map<QString, std::unique_ptr<RunPod>> m_pods;
     QTimer m_timer;
     int m_tick = 0;
+    mutable std::map<QString, QJsonObject> m_seen; // name -> its status this second (podStatus)
     QSet<QString> m_up;
     QVariantList m_gpus;
     QList<RunPodGpu> m_catalog; // the same, as the engine gives it

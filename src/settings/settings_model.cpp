@@ -711,7 +711,7 @@ ServiceFacts serviceFacts(const ProviderInstance &instance, Origin origin, const
     } else if (instance.type == QLatin1String("ssh")) {
         facts = {tr("Images and model tools"), serviceProduct(instance), {}, helperChips};
     } else if (instance.type == QLatin1String("runpod")) {
-        facts = {instance.name, serviceProduct(instance), {}, helperChips}; // its dim line is RunPodModel::podLine (providers())
+        facts = {instance.name, serviceProduct(instance), {}, helperChips}; // its dim line is RunPodModel::podLine, which the page reads live
     } else {
         facts = {instance.name, {}, {}, {}};
         base = !presetDescription.isEmpty() ? presetDescription : instance.address;
@@ -800,7 +800,8 @@ QVariantList SettingsModel::providers() const {
         // A key is needed by every off-machine service and by a Fugue helper on another machine (the built-in one has no address); else optional.
         const bool isRunPod = instance.type == QLatin1String("runpod");
         const bool keySet = isRunPod ? !runPodKeyFor(instance).isEmpty() : !instance.key.isEmpty(); // RunPod's key is in runpod-secrets.json
-        const bool podUp = isRunPod && loadRunPodState(instance.name).active();
+        const RunPodState record = isRunPod ? loadRunPodState(instance.name) : RunPodState(); // runpod.json, read once for this entry
+        const bool podUp = record.active();
         const bool isSsh = instance.type == QLatin1String("ssh");
         const QString sshTest = m_tests.value(instance.name).toMap().value("state").toString();
         const bool keyRequired = !isSsh && (placement == QLatin1String("cloud") || (instance.type == QLatin1String("fugue-helper") && !instance.address.isEmpty()));
@@ -860,7 +861,7 @@ QVariantList SettingsModel::providers() const {
         lifeFacts.keySet = keySet;
         lifeFacts.keyMissing = keyRequired && !keySet;
         lifeFacts.gpusChosen = isRunPod && !RunPodSettings::fromInstance(instance).gpus.isEmpty();
-        lifeFacts.podRecorded = isRunPod && loadRunPodState(instance.name).recorded();
+        lifeFacts.podRecorded = record.recorded();
         lifeFacts.podUp = podUp;
         const std::optional<ManagedHost> managed = managedHost(instance);
         const std::optional<ManagedHost> reached = managed ? managed : installTarget(instance);
@@ -870,7 +871,7 @@ QVariantList SettingsModel::providers() const {
         if (isRunPod)
             for (const ProviderInstance &other : m_instances)
                 if (other.type == QLatin1String("runpod") && other.name != instance.name)
-                    lifeFacts.otherPods << other.name;
+                    lifeFacts.otherEntries << other.name;
         const QVariantMap lifecycle = lifecycleOf(lifeFacts);
         const bool routing = lifecycle.value("kind").toString() == QLatin1String("routing");
         QString healthLine;
@@ -899,8 +900,6 @@ QVariantList SettingsModel::providers() const {
         const ToDo todo = whatToDo(test.value("state").toString(), test.value("hint").toString(), test.value("command").toString(), test.value("at").toLongLong(),
                                    update.value("state").toString(), update.value("hint").toString(), m_installFailedAt.value(instance.name));
         ServiceFacts facts = serviceFacts(instance, originOf(instance), description, presetId);
-        if (isRunPod) // what tells two pods apart: GPU, data center, cloud, price, volume, budget (the page reads it live while one runs)
-            facts.line = m_runpod.podLine(instance);
         if (!healthLine.isEmpty())
             facts.line = facts.line.isEmpty() ? healthLine : facts.line + QStringLiteral(" · ") + healthLine;
         const bool machineFirst = at == 0 || machineOf(m_instances.at(at - 1)) != machine;
@@ -948,7 +947,7 @@ QVariantList SettingsModel::providers() const {
                                 {"lifecycle", lifecycle}, // what the line's Start/Stop and trash say and do (provider_lifecycle.h)
                                 {"keySet", keySet},
                                 {"runpod", isRunPod},
-                                {"podHeld", isRunPod && loadRunPodState(instance.name).recorded()}, // the key, name and removal wait until it is stopped
+                                {"podHeld", record.recorded()}, // the key, name and removal wait until it is stopped
                                 {"saved", m_providersSaved},
                                 {"paid", mayBillPerJob(instance)}, // bills per job: it can have a monthly budget (#403)
                                 {"budget", monthlyBudget(instance) ? budgetText(*monthlyBudget(instance)) : QString()},

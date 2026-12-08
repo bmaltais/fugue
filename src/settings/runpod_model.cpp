@@ -5,6 +5,8 @@
 
 #include <algorithm>
 
+#include "engine/json.h"
+
 namespace fugue {
 
 namespace {
@@ -21,20 +23,29 @@ bool podIsUp(const QJsonObject &status) {
     const QString state = status.value("state").toString();
     return state == QLatin1String("ready") || state == QLatin1String("starting");
 }
+
+// RunPodState::recorded, from RunPod::status: a pod, or a start that may have made one.
+bool podRecorded(const QJsonObject &status) {
+    return podIsUp(status) || status.value("state").toString() == QLatin1String("creating") || status.value("pending_cleanup").toBool();
+}
 } // namespace
 
 RunPodModel::RunPodModel(std::function<QList<ProviderInstance>()> instances, QObject *parent) : QObject(parent), m_instances(std::move(instances)) {
     m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, [this] {
         ++m_tick;
-        logSync();
+        // runpod.json is read once this second, for every entry: the rows' bindings read the status kept here (podStatus).
+        const Result<QJsonObject> file = readJsonObject(m_options.statePath);
+        m_seen.clear();
         QSet<QString> up;
-        for (const auto &entry : m_pods) {
-            if (loadRunPodState(entry.first).active())
-                up.insert(entry.first);
+        for (const auto &[name, pod] : m_pods) {
+            const QJsonObject &status = m_seen[name] = pod->status(file);
+            if (podIsUp(status))
+                up.insert(name);
             // Another process may have stopped the pod and started another, or installed its add-on: the add-on runs wait on is the record's.
-            entry.second->followRecord();
+            pod->followRecord(RunPodState::fromJson(file ? file.value().value(name).toObject() : QJsonObject()));
         }
+        logSync();
         if (up != m_up) {
             m_up = up;
             emit upChanged();
@@ -77,7 +88,10 @@ void RunPodModel::refresh() {
                 say(line);
                 progressedInPlace(name, line);
             });
-            connect(pod.get(), &RunPod::changed, this, &RunPodModel::stateChanged);
+            connect(pod.get(), &RunPod::changed, this, [this, name = instance.name] {
+                m_seen.erase(name); // read again at the next look
+                emit stateChanged();
+            });
             pod->startReaping(); // a pod a restart found is looked after too: idle and budget end it
         }
         kept.emplace(instance.name, std::move(pod));
@@ -86,6 +100,7 @@ void RunPodModel::refresh() {
         if (kept.find(name) == kept.end())
             HostAddons::shared()->forget(name);
     m_pods = std::move(kept);
+    m_seen.clear(); // an entry's settings are in its status (its budget, its volume)
     setBusy(m_runsBusy);
     if (any)
         m_timer.start();
@@ -98,6 +113,13 @@ RunPod *RunPodModel::manager(const QString &name) const {
     return found == m_pods.end() ? nullptr : found->second.get();
 }
 
+QJsonObject RunPodModel::podStatus(const QString &name) const {
+    if (const auto seen = m_seen.find(name); seen != m_seen.end())
+        return seen->second;
+    RunPod *pod = manager(name);
+    return pod ? m_seen[name] = pod->status() : QJsonObject();
+}
+
 void RunPodModel::say(const QString &text) {
     m_message = text;
     emit messageChanged();
@@ -107,7 +129,7 @@ QVariantMap RunPodModel::status(const QString &name) const {
     RunPod *pod = manager(name);
     if (!pod)
         return {};
-    const QJsonObject s = pod->status();
+    const QJsonObject s = podStatus(name);
     const QString state = s.value("state").toString();
     const bool up = state == QLatin1String("ready") || state == QLatin1String("starting");
     QString line;
@@ -148,8 +170,7 @@ QString RunPodModel::podLine(const ProviderInstance &instance) const {
     // The catalog's prices hold for the cloud it was asked for.
     const bool catalogFits = !m_catalog.isEmpty() && m_gpusAsked.section(QLatin1Char('\n'), 1) == settings.cloud;
     QStringList parts;
-    RunPod *pod = manager(instance.name);
-    const QJsonObject s = pod ? pod->status() : QJsonObject();
+    const QJsonObject s = podStatus(instance.name);
     if (podIsUp(s)) {
         const RunPodGpu *gpu = gpuIn(m_catalog, s.value("gpu_id").toString());
         const QString name = s.value("gpu").toString();
@@ -190,21 +211,35 @@ QVariantMap RunPodModel::group() const {
     int running = 0;
     double rate = 0, cost = 0;
     bool held = false;
-    QVariantList volumes;
-    QMap<QString, int> volumeAt; // volume id -> its place in `volumes`
     for (const ProviderInstance &instance : m_instances()) {
         if (instance.type != QLatin1String("runpod"))
             continue;
         if (RunPod *pod = manager(instance.name)) {
-            const QJsonObject s = pod->status();
+            const QJsonObject s = podStatus(instance.name);
             if (podIsUp(s)) {
                 ++running;
                 rate += s.value("price_per_hour").toDouble();
                 cost += s.value("cost_usd").toDouble();
             }
-            held = held || pod->busy();
+            held = held || pod->busy() || podRecorded(s);
+        } else {
+            held = held || loadRunPodState(instance.name, m_options.statePath).recorded();
         }
-        held = held || loadRunPodState(instance.name, m_options.statePath).recorded();
+    }
+    QString badge;
+    if (running == 1)
+        badge = tr("1 pod running · %1 so far").arg(moneyText(cost));
+    else if (running > 1)
+        badge = tr("%1 pods running · %2/h · %3 so far").arg(running).arg(moneyText(rate), moneyText(cost));
+    return QVariantMap{{"running", running}, {"badge", badge}, {"held", held}};
+}
+
+QVariantList RunPodModel::volumes() const {
+    QVariantList volumes;
+    QMap<QString, int> volumeAt; // volume id -> its place in `volumes`
+    for (const ProviderInstance &instance : m_instances()) {
+        if (instance.type != QLatin1String("runpod"))
+            continue;
         const RunPodSettings settings = RunPodSettings::fromInstance(instance);
         if (settings.volumeId.isEmpty())
             continue;
@@ -217,12 +252,7 @@ QVariantMap RunPodModel::group() const {
         volumeAt.insert(settings.volumeId, int(volumes.size()));
         volumes.append(QVariantMap{{"id", settings.volumeId}, {"dataCenter", settings.dataCenter}, {"usedBy", QStringList{instance.name}}});
     }
-    QString badge;
-    if (running == 1)
-        badge = tr("1 pod running · %1 so far").arg(moneyText(cost));
-    else if (running > 1)
-        badge = tr("%1 pods running · %2/h · %3 so far").arg(running).arg(moneyText(rate), moneyText(cost));
-    return QVariantMap{{"running", running}, {"badge", badge}, {"held", held}, {"volumes", volumes}};
+    return volumes;
 }
 
 void RunPodModel::prepareStart(const QString &name) {
@@ -256,11 +286,11 @@ QString RunPodModel::othersRunning(const QString &name) const {
                 first = name;
             continue;
         }
-        RunPod *pod = manager(instance.name);
-        if (!pod || !podIsUp(pod->status()))
+        const QJsonObject s = podStatus(instance.name);
+        if (!podIsUp(s))
             continue;
         running << instance.name;
-        rate += pod->status().value("price_per_hour").toDouble();
+        rate += s.value("price_per_hour").toDouble();
         if (first.isEmpty())
             first = instance.name;
     }
@@ -681,10 +711,10 @@ void RunPodModel::progressed(const QString &name, const QString &line) {
 QString RunPodModel::logState() const {
     if (m_logName.isEmpty())
         return {};
-    const RunPodState state = loadRunPodState(m_logName, m_options.statePath);
-    if (!state.active())
+    const QJsonObject s = podStatus(m_logName);
+    if (!podIsUp(s))
         return QStringLiteral("ended");
-    if (state.podId.isEmpty())
+    if (s.value("pod_id").toString().isEmpty())
         return QStringLiteral("pending");
     return m_log && m_log->state() != QString() ? m_log->state() : QStringLiteral("connecting");
 }
@@ -702,7 +732,6 @@ void RunPodModel::openLog(const QString &name) {
         m_logLines.add(line.first, QStringLiteral("fugue"), line.second);
     RunPodLog::Options options;
     options.apiBase = RunPod::apiBase();
-    options.secretsPath = m_options.secretsPath;
     options.apiKey = [owner = QPointer<RunPod>(pod), instance = pod->instance(), path = m_options.secretsPath] {
         return owner ? owner->apiKey() : runPodKeyFor(instance, path); // the key of the account the pod was made with
     };
@@ -728,15 +757,15 @@ void RunPodModel::logSync() {
     if (m_logName.isEmpty() || !m_log)
         return;
     const QString before = logState();
-    const RunPodState state = loadRunPodState(m_logName, m_options.statePath);
-    const bool wanted = state.active() && !state.podId.isEmpty();
-    if (!wanted) {
+    const QJsonObject s = podStatus(m_logName);
+    const QString podId = s.value("pod_id").toString();
+    if (!podIsUp(s) || podId.isEmpty()) {
         if (m_log->running())
             m_log->stop();
         m_logPod.clear();
-    } else if (state.podId != m_logPod) {
-        m_logPod = state.podId;
-        m_log->start(state.podId);
+    } else if (podId != m_logPod) {
+        m_logPod = podId;
+        m_log->start(podId);
     }
     if (logState() != before)
         emit logChanged();

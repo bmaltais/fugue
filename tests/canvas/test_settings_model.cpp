@@ -1342,6 +1342,11 @@ private slots:
         QVERIFY(writeJsonFile(runPodStatePath(), QJsonObject{{"RunPod A40 EU", pod("poda40", "NVIDIA A40", "A40", 0.40)}}).isEmpty());
         SettingsModel model;
         RunPodModel *runpods = model.runpod();
+        runpods->setTickMs(20);
+        const auto nextTick = [&] { // runpod.json is read once a tick: what the test writes shows at the next
+            const int was = runpods->tick();
+            QTRY_VERIFY(runpods->tick() > was);
+        };
         runpods->ensureGpus("RunPod 3090");
         QTRY_VERIFY(runpods->gpusState().isEmpty() && !runpods->gpus().isEmpty());
 
@@ -1349,7 +1354,7 @@ private slots:
         QCOMPARE(group.value("running").toInt(), 1);
         QCOMPARE(group.value("badge").toString(), QStringLiteral("1 pod running · $0.42 so far"));
         QVERIFY(group.value("held").toBool());
-        const QVariantList volumes = group.value("volumes").toList();
+        const QVariantList volumes = runpods->volumes();
         QCOMPARE(volumes.size(), 1);
         QCOMPARE(volumes.first().toMap().value("id").toString(), QStringLiteral("vol1"));
         QCOMPARE(volumes.first().toMap().value("dataCenter").toString(), QStringLiteral("EU-RO-1"));
@@ -1384,6 +1389,7 @@ private slots:
         // Both run: the heading sums the rate too.
         QVERIFY(writeJsonFile(runPodStatePath(), QJsonObject{{"RunPod A40 EU", pod("poda40", "NVIDIA A40", "A40", 0.40)},
                                                              {"RunPod 3090", pod("pod3090", "NVIDIA GeForce RTX 3090", "RTX 3090", 0.22)}}).isEmpty());
+        nextTick();
         group = runpods->group();
         QCOMPARE(group.value("running").toInt(), 2);
         QVERIFY2(group.value("badge").toString().startsWith("2 pods running · $0.62/h · $0.6"), qPrintable(group.value("badge").toString()));
@@ -1393,11 +1399,13 @@ private slots:
         QJsonObject booting = pod("poda40", "", "", 0);
         booting["state"] = "starting";
         QVERIFY(writeJsonFile(runPodStatePath(), QJsonObject{{"RunPod A40 EU", booting}, {"RunPod 3090", quiet}}).isEmpty());
+        nextTick();
         QVERIFY2(!runpods->podLine("RunPod 3090").contains("idle stop"), qPrintable(runpods->podLine("RunPod 3090")));
         const QString starting = runpods->podLine("RunPod A40 EU");
         QVERIFY2(starting.startsWith("EU-RO-1 · up ") && !starting.contains("/h"), qPrintable(starting));
         // None runs: nothing to say.
         QFile::remove(runPodStatePath());
+        nextTick();
         QCOMPARE(runpods->group().value("badge").toString(), QString());
         QVERIFY(!runpods->group().value("held").toBool());
     }
