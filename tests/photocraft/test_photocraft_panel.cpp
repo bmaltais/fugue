@@ -1475,8 +1475,8 @@ wait
         QCOMPARE(panel.failureDetails(), QStringLiteral("Fugue's result is kept in %1.\nCode: not_pasted").arg(kept));
     }
 
-    // A Fill sent to a host that lacked a file (owner's test, 2026-12-08): the line says "No model on this computer", as it does when nothing
-    // here can run it, so Details carries Fugue's code with its words, and the two can be told apart.
+    // A Fill that no model here can run (Fugue names a host that lacked the file instead, canvas_act_outcome): the line is the same for several
+    // codes, so Details carries Fugue's code with its words, and they can be told apart.
     void aFailuresDetailsCarryFuguesCode() {
         m_scene->write("fill.script", R"json({"event": "failed", "reason": "No model on this computer can run Generative fill. (0 of 2 run(s) finished.) (the model file \"qwen3/Qwen3-4B-Q8_0.gguf\" of 4280404704 bytes is not under /home/x/fugue-models)", "saved_to": null, "code": "model_missing"}
 )json");

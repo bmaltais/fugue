@@ -1742,6 +1742,8 @@
   "Needs a newer Fugue.": "Needs a newer Fugue.",
   "No earlier prompts yet": "No earlier prompts yet",
   "No model on this computer can run %1.": "No model on this computer can run %1.",
+  "%1 does not have a model %2 needs.": "%1 does not have a model %2 needs.",
+  "%1 cannot run %2 now.": "%1 cannot run %2 now.",
   "Not enough GPU memory. Try a smaller selection.": "Not enough GPU memory. Try a smaller selection.",
   "Open a canvas first.": "Open a canvas first.",
   "Picks the action from the selection and the prompt": "Picks the action from the selection and the prompt",

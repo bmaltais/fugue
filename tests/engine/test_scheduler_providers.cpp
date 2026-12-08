@@ -563,6 +563,27 @@ private slots:
                  (QStringList{"node.running g", "node.error g provider_unreachable", "node.skipped s upstream_failed"}));
     }
 
+    // node.error names the place off this computer the job went to (`host`), so the failure is said of it and not of this computer (owner's test,
+    // 2026-12-08); a job that went to this computer has none.
+    void aFailedJobOffThisComputerNamesWhereItWent() {
+        for (const QString &address : {QString(), QStringLiteral("https://studio.example.ts.net")}) {
+            World world;
+            const auto provider = world.provider("Studio box", {"flux"}, address);
+            const RunFolder folder = world.folder();
+            Run run(world.graph(generateGraph("a cat")), folder, world.environment());
+            run.start();
+            QTRY_COMPARE(provider->jobs().size(), 1);
+            provider->fail(provider->jobs().first(), makeError("model_missing", "No such file."));
+            QTRY_VERIFY(run.isFinished());
+            QJsonObject failed;
+            for (const QJsonObject &event : folder.events())
+                if (event.value("event").toString() == QLatin1String("node.error"))
+                    failed = event;
+            QCOMPARE(failed.value("node").toString(), QStringLiteral("g"));
+            QCOMPARE(failed.value("host").toString(), address.isEmpty() ? QString() : QStringLiteral("Studio box"));
+        }
+    }
+
     // --- lanes (9.2) ---
 
     void aProviderInstanceRunsOneJobAtATime() {

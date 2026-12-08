@@ -101,8 +101,9 @@ Document withValues(const ActionEntry &entry, const QJsonObject &values);
 
 // The errors of 8.5: nothing can serve the node now (no model that can run it, not here, not running).
 bool cannotRunNow(const QString &code);
-// A run's error in plain words, for the action named `actionName` (design 4).
-QString plainWords(const Error &error, const QString &actionName);
+// A run's error in plain words, for the action named `actionName` (design 4). `host`: the place off this computer the failing node ran on
+// (a paired or SSH host, a pod, a service), named instead of "this computer"; empty when it ran here.
+QString plainWords(const Error &error, const QString &actionName, const QString &host = {});
 
 // A fully cached Canvas Write lands nothing (design decision 5): its revision placed on the head again. `moved`: it was placed;
 // else it is still on the head (`layer` is its newest layer's name: same prompt, seed and selection, nothing new can come).

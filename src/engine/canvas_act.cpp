@@ -160,9 +160,12 @@ bool cannotRunNow(const QString &code) {
     return codes.contains(code);
 }
 
-QString plainWords(const Error &error, const QString &actionName) {
+QString plainWords(const Error &error, const QString &actionName, const QString &host) {
     if (error.code == QLatin1String("mask_empty"))
         return QCoreApplication::translate("CanvasActions", "The selection is empty. Draw one, then Generate.");
+    if (cannotRunNow(error.code) && !host.isEmpty()) // where it ran, never "this computer" (owner's test, 2026-12-08)
+        return error.code == QLatin1String("model_missing") ? QCoreApplication::translate("CanvasActions", "%1 does not have a model %2 needs.").arg(host, actionName)
+                                                            : QCoreApplication::translate("CanvasActions", "%1 cannot run %2 now.").arg(host, actionName);
     if (cannotRunNow(error.code))
         return QCoreApplication::translate("CanvasActions", "No model on this computer can run %1.").arg(actionName);
     if (error.code == QLatin1String("pack_untrusted"))

@@ -47,6 +47,7 @@
 #include "engine/run_times.h"
 #include "engine/model_library.h"
 #include "engine/paths.h"
+#include "engine/remote_consent.h"
 #include "engine/remote_data.h"
 
 namespace fugue {
@@ -4143,7 +4144,21 @@ private:
         n.state = NodeState::Error;
         n.error = error;
         m_outcome.errors.append(error);
-        emitEvent(withCost({{"event", "node.error"}, {"node", n.path}, {"error", error.toJson()}}, n.cost));
+        QJsonObject event{{"event", "node.error"}, {"node", n.path}, {"error", error.toJson()}};
+        if (const QString host = offMachinePlace(n); !host.isEmpty())
+            event.insert("host", host);
+        emitEvent(withCost(event, n.cost));
+    }
+
+    // The instance off this computer the node's job went to (a paired or SSH host, a pod, a service), so a failure says where it was; empty
+    // when it went to this computer or nowhere.
+    QString offMachinePlace(const NodeRun &n) const {
+        if (!n.selection)
+            return {};
+        for (const ProviderEntry &entry : m_providers)
+            if (entry.instance.name == n.selection->instance)
+                return placementOf(entry.instance) == Placement::ThisMachine ? QString() : entry.instance.name;
+        return {};
     }
 
     void skip(NodeRun &n, const QString &reason) {

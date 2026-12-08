@@ -349,6 +349,23 @@ private slots:
         QCOMPARE(outcome.endRun("r", "failed").error->message, error.message);
     }
 
+    // A model a host lacked is said of that host, never of this computer (owner's test, 2026-12-08: Automatic sent Fill to gx10, which lacked a
+    // file, and the panel said "No model on this computer"). node.error's `host` names where the node ran; with none it ran here.
+    void aHostsMissingModelNamesTheHost() {
+        Error missing = makeError("model_missing", "the model file \"qwen3/Qwen3-4B-Q8_0.gguf\" is not under /home/x/fugue-models");
+        missing.node = "sampler";
+        ActOutcome there = outcomeFor(makeCanvas());
+        there.note("r", {{"event", "node.error"}, {"node", "sampler"}, {"host", "gx10"}, {"error", missing.toJson()}});
+        const Error said = *there.endRun("r", "failed").error;
+        QCOMPARE(said.message, QString("gx10 does not have a model Fill needs."));
+        QCOMPARE(said.code, QString("model_missing"));
+        QCOMPARE(said.hint, missing.message);
+        ActOutcome here = outcomeFor(makeCanvas());
+        here.note("r", {{"event", "node.error"}, {"node", "sampler"}, {"error", missing.toJson()}});
+        QCOMPARE(here.endRun("r", "failed").error->message, QString("No model on this computer can run Fill."));
+        QCOMPARE(plainWords(makeError("provider_unreachable", "x"), "Fill", "gx10"), QString("gx10 cannot run Fill now."));
+    }
+
     // The second guard of "the shown canvas is the run's": what the run answered is of another canvas, revision or size, so nothing of it
     // counts, whatever got the workflow that far.
     void aRunThatWorkedElsewhereIsNotAResult_data() {
