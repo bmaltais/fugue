@@ -40,6 +40,7 @@
 #include "engine/providers.h"
 #include "engine/release_signing.h"
 #include "engine/result.h"
+#include "engine/runpod_log.h"
 #include "engine/ssh_session.h"
 
 class QElapsedTimer;
@@ -251,6 +252,10 @@ bool runPodIsLegacy(const QString &instanceName, const QString &statePath = runP
 
 // Dollars as people read them: "$0.69".
 QString moneyText(double usd);
+// What a line of a starting pod's log says of its image: a step of the pull (Pulling, Downloading, Extracting, Pull complete...), the
+// container made or started, or nothing of either. Only RunPod's own ("system") lines count.
+enum class RunPodPullStage { None, Pull, Container };
+RunPodPullStage runPodPullStage(const RunPodLogLine &line);
 // The part of a pod's name that belongs to an instance: letters of its name and a short hash of it. Names are fugue-helper-<slug>-<nonce>.
 QString runPodSlug(const QString &instanceName);
 
@@ -261,7 +266,10 @@ public:
     struct Options {
         int pollMs = 3000;                 // between looks at a starting pod
         int readyTimeoutMs = 20 * 60000;   // a pod that is not ready by then (ssh port, bootstrap and install included) is ended (it would bill for nothing)
-        int sshDirectTimeoutMs = 120000;   // a RUNNING pod that has no public ssh port by then is ended (and another made in another data center)
+        int sshDirectTimeoutMs = 120000;   // a RUNNING pod that has no public ssh port this long after the pod's last image pull line is ended (and another made elsewhere)
+        int imagePullCeilingMs = 12 * 60000; // ... and one still pulling its image this long after it first ran without a port (inside readyTimeoutMs,
+                                             // leaving its last minutes to the bootstrap and the install)
+        RunPodLog::TransportFactory logTransport; // the pod's log, read while the port is waited for (null: the Qt one)
         int bootstrapTimeoutMs = 90000;    // sshd may lag behind ssh.direct: a refused connection is tried again every bootstrapRetryMs for this long
         int bootstrapRetryMs = 3000;
         int tickMs = 30000;                // between the idle and budget checks of startReaping()
@@ -401,6 +409,8 @@ private:
     void created(std::shared_ptr<Attempt> attempt, const QJsonObject &pod);
     void adopt(const RunPodState &state, Done done);
     void waitUntilReady(const QString &podId, std::shared_ptr<Attempt> attempt, Done done);
+    struct PortWait;
+    void watchImagePull(const QString &podId, std::shared_ptr<PortWait> wait);
     void provision(const QString &podId, std::shared_ptr<Attempt> attempt, const QString &user, const QString &host, int port, Done done, std::shared_ptr<QElapsedTimer> clock);
     void preflight(std::shared_ptr<Attempt> attempt, std::function<void(const Result<QJsonObject> &)> next);
     void startWorker(std::function<void()> work);
@@ -437,6 +447,7 @@ private:
     bool m_closing = false;    // ~RunPod is ending a pod that is still starting: nothing else begins
     QTimer m_beat;             // the heartbeat of a start in progress
     std::shared_ptr<std::function<void()>> m_waitStep; // the wait for a starting pod
+    std::unique_ptr<RunPodLog> m_pullLog;              // the starting pod's log while its port is waited for: image pull lines keep the wait going
 };
 
 } // namespace fugue

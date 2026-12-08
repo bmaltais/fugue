@@ -216,6 +216,31 @@ struct FakeInstall {
     PairOutcome planned;      // what that look finds
 };
 
+// The starting pod's log: every 20 ms it asks `script` for RunPod's system line at that many ms since the stream opened (empty: none).
+class ScriptedPodLog : public RunPodSseTransport {
+public:
+    explicit ScriptedPodLog(std::function<QByteArray(qint64)> script) : m_script(std::move(script)) {}
+    void open(const QUrl &, const QByteArray &, const QByteArray &, Callbacks callbacks) override {
+        m_calls = std::move(callbacks);
+        m_calls.head(200, {}); // event ids sort as text (RunPodLog drops a repeat): the counter is zero-padded
+        m_clock.start();
+        QObject::connect(&m_timer, &QTimer::timeout, [this] {
+            const QByteArray line = m_script ? m_script(m_clock.elapsed()) : QByteArray();
+            if (!line.isEmpty())
+                m_calls.data("id: 1/" + QByteArray::number(++m_count).rightJustified(6, '0') + "\ndata: {\"ts\":\"2026-12-07T20:40:00Z\",\"source\":\"system\",\"line\":\"" + line + "\"}\n\n");
+        });
+        m_timer.start(20);
+    }
+    void cancel() override { m_timer.stop(); }
+
+private:
+    std::function<QByteArray(qint64)> m_script;
+    Callbacks m_calls;
+    QTimer m_timer;
+    QElapsedTimer m_clock;
+    int m_count = 0;
+};
+
 } // namespace
 
 class TestRunPod : public QObject {
@@ -227,6 +252,7 @@ class TestRunPod : public QObject {
     FakeInstall m_install;
     bool m_helperExists = true;
     QDateTime m_time;
+    std::function<QByteArray(qint64)> m_podLog; // what the starting pod's log says (ScriptedPodLog); none: nothing
     QString keysRoot() const { return runPodKeysRoot(); }
     QString statePath() const { return runPodStatePath(); }               // in the test's own state and config folders (initTestCase)
     QString secretsPath() const { return RunPodSecrets::defaultPath(); }
@@ -242,6 +268,7 @@ class TestRunPod : public QObject {
         options.statePath = statePath();
         options.secretsPath = secretsPath();
         options.addonLockWaitMs = 0; // a held lock is the test's own: no waiting for it
+        options.logTransport = [this] { return std::make_unique<ScriptedPodLog>(m_podLog); };
         options.clock = [this] { return m_time; };
         options.helperSource = [this]() -> Result<SignedRelease> {
             if (!m_helperExists)
@@ -400,6 +427,7 @@ private slots:
         m_boot = FakeBootstrap();
         m_install = FakeInstall();
         m_helperExists = true;
+        m_podLog = nullptr;
         m_fake.server.clearRequests();
         m_fake.inStock = {"NVIDIA GeForce RTX 4090"};
         m_fake.startingPolls = m_fake.noDirectPolls = 1;
@@ -543,7 +571,7 @@ private slots:
         QCOMPARE(second.value("gpu").toObject().value("id").toString(), QString("NVIDIA GeForce RTX 4090"));
         QCOMPARE(second.value("dataCenterIds").toArray(), (QJsonArray{"AP-JP-1", "EU-RO-1"})); // listed for the GPU, without US-KS-2
         QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1); // the first pod was ended; the second is the ready one
-        QVERIFY(!progress.filter("No public ssh port in US-KS-2; ending that pod and trying another data center.").isEmpty());
+        QVERIFY(!progress.filter("after the pod ran in US-KS-2; ending that pod and trying another data center.").isEmpty());
     }
 
     // A data center the person (or the volume) chose is the only one allowed: no retry elsewhere.
@@ -558,6 +586,67 @@ private slots:
         QVERIFY(started.errors().first().message.contains("no public ssh port"));
         QCOMPARE(m_fake.posts("/v2/pods"), 1);
         QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1);
+    }
+
+    // Only RunPod's own lines about the image count: Docker's pull steps and the container being made.
+    void pullStagesAreReadFromSystemLines() {
+        const auto stage = [](const QString &source, const QString &text) { return runPodPullStage(RunPodLogLine{QDateTime(), source, text}); };
+        QCOMPARE(stage("system", "2.1.1-cuda1290-ubuntu2404 Pulling from runpod/base"), RunPodPullStage::Pull);
+        QCOMPARE(stage("system", "50056620a99c Extracting"), RunPodPullStage::Pull);
+        QCOMPARE(stage("system", "50056620a99c Pull complete"), RunPodPullStage::Pull);
+        QCOMPARE(stage("system", "create container runpod/base:2.1.1-cuda1290-ubuntu2404"), RunPodPullStage::Container);
+        QCOMPARE(stage("container", "Downloading model.gguf"), RunPodPullStage::None); // the pod's own program, not the image
+        QCOMPARE(stage("system", "pod migrated"), RunPodPullStage::None);
+    }
+
+    // A fresh host pulls the image before the port can come: its pull lines keep the wait going well past sshDirectTimeoutMs.
+    void anImageStillDownloadingKeepsThePortWaitGoing() {
+        m_fake.neverDirect = true;
+        m_podLog = [](qint64 ms) { return ms < 500 ? QByteArray("50056620a99c Downloading") : ms < 540 ? QByteArray("create container runpod/base") : QByteArray(); };
+        QTimer::singleShot(600, this, [this] { m_fake.neverDirect = false; }); // the container runs and the port comes
+        RunPod::Options o = options();
+        o.sshDirectTimeoutMs = 150;
+        RunPod pod(instance(), nullptr, o);
+        QStringList progress;
+        connect(&pod, &RunPod::progress, this, [&](const QString &line) { progress << line; });
+        const Result<QJsonObject> started = start(pod);
+        QVERIFY2(started.ok(), qPrintable(started.errors().value(0).message));
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 0); // never ended
+        QVERIFY(!progress.filter("still downloading its image").isEmpty());
+    }
+
+    // Silence after the container started counts as before: no port by sshDirectTimeoutMs after it, and the pod is ended.
+    void noPortAfterTheContainerStartedEndsThePod() {
+        m_fake.neverDirect = true;
+        m_podLog = [](qint64 ms) { return ms < 200 ? QByteArray("50056620a99c Extracting") : ms < 240 ? QByteArray("create container runpod/base") : QByteArray(); };
+        RunPod::Options o = options();
+        o.sshDirectTimeoutMs = 150;
+        RunPod pod(instance(), nullptr, o);
+        QStringList progress;
+        connect(&pod, &RunPod::progress, this, [&](const QString &line) { progress << line; });
+        const Result<QJsonObject> started = start(pod);
+        QVERIFY(!started.ok());
+        QVERIFY(started.errors().first().message.contains("no public ssh port"));
+        QVERIFY(!progress.filter("after the container started; ending the pod.").isEmpty());
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1);
+    }
+
+    // A pull that never ends still gives up at the ceiling, ends the pod and says the image was downloading.
+    void anEndlessImagePullEndsAtTheCeiling() {
+        m_fake.neverDirect = true;
+        m_podLog = [](qint64) { return QByteArray("50056620a99c Downloading"); };
+        RunPod::Options o = options();
+        o.sshDirectTimeoutMs = 100;
+        o.imagePullCeilingMs = 400;
+        RunPod pod(instance(), nullptr, o);
+        QElapsedTimer took;
+        took.start();
+        const Result<QJsonObject> started = start(pod);
+        QVERIFY(!started.ok());
+        QVERIFY2(started.errors().first().message.contains("The image was still downloading"), qPrintable(started.errors().first().message));
+        QVERIFY(took.elapsed() >= 400);
+        QCOMPARE(m_fake.posts("/v2/pods/pod123/action"), 1);
+        QCOMPARE(pod.status().value("state").toString(), QString("stopped"));
     }
 
     // At most three pods per start, and every one of them ended.
