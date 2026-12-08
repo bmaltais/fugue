@@ -2488,6 +2488,42 @@ wait
         SOON_COMPARE(m_scene->read("notices").trimmed(),
                      QStringLiteral(R"({"notice":{"title":"Fugue: You switched pictures before Remove started. Pick it again.","tone":"bad"}})"));
     }
+
+    // A companion the person chose that is older than `doors` (argparse's usage error, exit 2) is said by where it was chosen, with the path
+    // on PATH; it is not asked again, and the line goes when dismissed. Another end of `doors` is not this.
+    void aChosenCompanionWithoutDoorsIsSaidNamingWhereItIs() {
+        m_scene->write("doors.exit", "2");
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            panel.setActive(true);
+            SOON_VERIFY(panel.doorsProblem().startsWith(QStringLiteral("The companion that FUGUE_PHOTOCRAFT names, %1, is older than this Fugue").arg(fake())));
+            panel.dismissDoorsProblem();
+            QVERIFY(panel.doorsProblem().isEmpty());
+        }
+        QTemporaryDir bin;
+        const QString onPath = bin.filePath("fugue-photocraft");
+        QVERIFY(QFile::copy(fake(), onPath));
+        QVERIFY(QFile::setPermissions(onPath, QFile::permissions(onPath) | QFile::ExeUser));
+        qunsetenv("FUGUE_PHOTOCRAFT");
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            panel.setSearchPaths({bin.path()});
+            panel.setActive(true);
+            SOON_COMPARE(panel.doorsProblem(), QStringLiteral("The fugue-photocraft at %1 is older than this Fugue, so PhotoCraft's Filter menu has no "
+                                                              "Fugue rows. Update or remove it.").arg(onPath));
+            QCOMPARE(m_scene->started("doors").size(), 2); // once per panel: never again
+        }
+        m_scene->write("doors.exit", "1"); // a `doors` that fails another way says nothing
+        PhotoCraftPanel panel;
+        tune(panel);
+        panel.setSearchPaths({bin.path()});
+        panel.setActive(true);
+        SOON_COMPARE(m_scene->started("doors").size(), 3);
+        QTest::qWait(200);
+        QVERIFY(panel.doorsProblem().isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestPhotoCraftPanel)

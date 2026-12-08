@@ -168,6 +168,8 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(bool focused READ focused WRITE setFocused NOTIFY changed)
     // The companion in use, as one line, or "" when none was found (the tip of the status line).
     Q_PROPERTY(QString companion READ companion NOTIFY changed)
+    // A companion the person chose (PATH, the setting or the variable) that has no `doors`: one line that names it, else "" (doors, below).
+    Q_PROPERTY(QString doorsProblem READ doorsProblem NOTIFY changed)
 
 public:
     explicit PhotoCraftPanel(QObject *parent = nullptr);
@@ -273,6 +275,7 @@ public:
     bool focused() const { return m_focused; }
     void setFocused(bool focused);
     QString companion() const;
+    QString doorsProblem() const { return m_doorsProblem; }
     PhotoCraftPlaces *places() const { return m_places; }
 
     // Reads the status now, unless one is being read or a fill or a launch is going. The timer calls it.
@@ -306,6 +309,7 @@ public:
     Q_INVOKABLE void showSavedFile();
     // The last result's × (a failure the window shows until the next run): it goes now. Nothing while a run goes or variations wait.
     Q_INVOKABLE void dismissResult();
+    Q_INVOKABLE void dismissDoorsProblem();
     // The seed (not while a fill goes): digits fix it, "" makes it random again. The dice fixes a new random number; Up and Down step a fixed one by
     // one (false when there is none, or at the end of the range).
     Q_INVOKABLE void setSeedText(const QString &digits);
@@ -421,9 +425,11 @@ private:
     QProcess *m_doorsProcess = nullptr;
     QByteArray m_doorsBuffer;
     QTimer m_doorsRestart;
+    QString m_doorsProblem;
     bool m_focused = false;
     void startDoors();
     void readDoors();
+    void olderCompanion();
     void openDoor(const QString &door, const QString &document);
     void tellPhotoCraft(const QString &outcome);
     QByteArray m_settleOut, m_settleErr;

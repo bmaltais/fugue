@@ -14,6 +14,7 @@
 #   pick.json, keep.json, discard.json   what that command prints (default: {"event": "picked", "job": JOB, "visible": N}, {"event": "kept", "job": JOB,
 #                 "kept": [N] or [1, 2, 3] for all, "layer": "Fill 1" or "Generative Fill"} and {"event": "discarded", "job": JOB}); <command>.exit its
 #                 exit code (a refusal is {"event": "failed", "reason": "...", "code": "moved"} with exit 1); <command>.delay seconds before it answers
+#   doors.exit    `doors` ends at once with this code (2: a companion without `doors`)
 #   doors.script  what `doors` prints, as fill.script (`until FILE` and plain lines); meanwhile each line on its input is added to `notices`,
 #                 and it ends when both are done (Fugue closes its input when it quits)
 #   calls         one line per call: "<time> start|end <command> <arguments> FUGUE_BIN=<value>", and "interrupted" when SIGINT came
@@ -66,6 +67,7 @@ pick|keep|discard)
     [ -f "$dir/$command.exit" ] && code=$(cat "$dir/$command.exit")
     ;;
 doors)
+    [ -f "$dir/doors.exit" ] && exit "$(cat "$dir/doors.exit")" # an older companion: argparse's usage error, before anything
     # Its input is read while the script plays, as the real one reads notices while it watches (an explicit <&0: a job in the background
     # would read /dev/null otherwise).
     cat <&0 >>"$dir/notices" &

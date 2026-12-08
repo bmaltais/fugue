@@ -788,8 +788,10 @@ void PhotoCraftPanel::startDoors() {
         if (process != m_doorsProcess)
             return;
         dropProcess(m_doorsProcess);
-        if (how == QProcess::NormalExit && code == 2)
-            return; // a companion without `doors` (a usage error): no rows in PhotoCraft, and it is not asked again
+        if (how == QProcess::NormalExit && code == 2) { // argparse's usage error: a companion without `doors`, not asked again
+            olderCompanion();
+            return;
+        }
         m_doorsRestart.start();
     });
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
@@ -799,6 +801,34 @@ void PhotoCraftPanel::startDoors() {
         m_doorsRestart.start();
     });
     process->start(m_lookup.argv.first(), m_lookup.argv.mid(1) + QStringList{QStringLiteral("doors"), QStringLiteral("--json")});
+}
+
+// No rows in PhotoCraft is said when the person's own companion is older than this Fugue; the bundled one always has `doors`.
+void PhotoCraftPanel::olderCompanion() {
+    switch (m_lookup.source) {
+    case photocraft::Source::Path:
+        m_doorsProblem = tr("The fugue-photocraft at %1 is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. Update or remove it.")
+                             .arg(m_lookup.argv.first());
+        break;
+    case photocraft::Source::Setting:
+        m_doorsProblem = tr("The companion that %1 (settings.json) names, %2, is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. "
+                            "Update it, or change %1.")
+                             .arg(QLatin1String(photocraft::kSettingKey), companion());
+        break;
+    case photocraft::Source::Environment:
+        m_doorsProblem = tr("The companion that %1 names, %2, is older than this Fugue, so PhotoCraft's Filter menu has no Fugue rows. "
+                            "Update it, or change %1.")
+                             .arg(QLatin1String(photocraft::kEnvironmentVariable), companion());
+        break;
+    case photocraft::Source::Bundled:
+        return;
+    }
+    emit changed();
+}
+
+void PhotoCraftPanel::dismissDoorsProblem() {
+    m_doorsProblem.clear();
+    emit changed();
 }
 
 void PhotoCraftPanel::readDoors() {

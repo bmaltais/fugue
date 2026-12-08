@@ -267,6 +267,8 @@ ApplicationWindow {
                     action: p.actionsKind === "failed" ? "actionsAgain" : ""}
         if (App.workflows.notice.length > 0)
             return {name: "photoCraftNotice", tone: "info", text: App.workflows.notice, dismiss: () => App.workflows.dismissNotice()}
+        if (p.doorsProblem !== "") // a companion without `doors`: no Fugue rows in PhotoCraft's Filter menu
+            return {name: "photoCraftDoorsProblem", tone: "warn", text: p.doorsProblem, dismiss: () => p.dismissDoorsProblem()}
         if (!win.formShown || p.running || p.deciding || win.phase === "finished")
             return null
         if (p.places.shown && p.places.tone === "error") // "gx10 is not answering." and the reason Fugue gives (a URL, an error) under Details
