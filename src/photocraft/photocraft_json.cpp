@@ -12,6 +12,16 @@ namespace fugue::photocraft {
 namespace {
 
 // A whole number from a JSON number, or nothing.
+// A seed: a whole number from 0 up to what a JSON number holds exactly (2^53 - 1). Fugue's seeds go past 32 bits.
+std::optional<qint64> seedNumber(const QJsonValue &value) {
+    if (!value.isDouble())
+        return std::nullopt;
+    const double number = value.toDouble();
+    if (!std::isfinite(number) || number != std::floor(number) || number < 0 || number > 9007199254740991.0)
+        return std::nullopt;
+    return qint64(number);
+}
+
 std::optional<int> wholeNumber(const QJsonValue &value) {
     if (!value.isDouble())
         return std::nullopt;
@@ -348,9 +358,9 @@ Variations variationsOf(const QJsonObject &done) {
         const QJsonValue preview = item.value(QLatin1String("preview"));
         const QJsonValue seed = item.value(QLatin1String("seed"));
         if (!value.isObject() || !index || *index != out.items.size() + 1 || !layer.isString() || (!preview.isNull() && !preview.isUndefined() && !preview.isString())
-            || (!seed.isNull() && !seed.isUndefined() && !wholeNumber(seed)))
+            || (!seed.isNull() && !seed.isUndefined() && !seedNumber(seed)))
             return {};
-        out.items.append({*index, layer.toString(), preview.toString(), wholeNumber(seed).value_or(-1)});
+        out.items.append({*index, layer.toString(), preview.toString(), seedNumber(seed).value_or(-1)});
     }
     const auto visible = wholeNumber(done.value(QLatin1String("visible")));
     out.visible = visible && *visible >= 1 && *visible <= out.items.size() ? *visible : 1;

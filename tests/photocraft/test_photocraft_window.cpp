@@ -515,7 +515,7 @@ private slots:
         QTRY_VERIFY(primary(window) && find(window, "photoCraftActionMore"));
         QCOMPARE(window->width(), 290);
         const int height = window->height();
-        QVERIFY2(height >= 280 && height <= 320, qPrintable(QString::number(height))); // Fill with Options closed and one message, no void
+        QVERIFY2(height >= 370 && height <= 390, qPrintable(QString::number(height))); // the review whole: its picture is 274 × 154
         const auto still = [&](const char *when) {
             QTest::qWait(30); // a layout that would move has moved
             QQuickItem *button = primary(window);

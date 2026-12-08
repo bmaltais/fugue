@@ -19,7 +19,7 @@ import "../kit/KitKeys.js" as KitKeys
 // The look is PhotoCraft's own, not Fugue's (owner, 2026-12-08; the spec is workbench fugue-photocraft/panel-ux-spec.md): PhotoCraftTheme's
 // colours, sizes and Inter, a tool palette that reads as part of PhotoCraft beside it. Every other window keeps the Omarchy theme.
 //
-// The frame never moves (spec 4.1): 290 px wide (PhotoCraft's dock column) and as tall as Fill with its fold closed and one message, both
+// The frame never moves (spec 4.1): 290 px wide (PhotoCraft's dock column) and as tall as the review of the variations needs, both
 // fixed, so sway and Hyprland float it at that size with no window rule; top to bottom a header (the
 // mark, "Fugue", a dot for the link and the document's caption, ⋯), the body that scrolls (the only part whose content changes), at most
 // one message (`message`: error, then blocker, then download, then place), and the footer pinned at the bottom with the one primary at its
@@ -53,13 +53,13 @@ ApplicationWindow {
     readonly property real labelWidth: Math.round(88 * App.theme.textSize / 12)
     readonly property real availableHeight: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 900
     readonly property real footerHeight: s.button + 2 * pad
-    // The default height fits Fill with Options closed and one message (spec, coordinator review 2): the header, the action bar, the prompt's
-    // three lines, Variations, the Options header, the gaps and the body's padding, one message, the footer. More room is the person's to give.
-    readonly property real defaultHeight: Math.ceil(s.panelHeader + 1 + 2 * pad + s.control + s.gapSection
-                                                    + (3 * s.bodyLine + 2 * s.padControl + 2) + 2 * (s.gapStack + s.control) + s.gapStack + 1
-                                                    + (s.bodyLine + 2 * s.padControl + 2) + pad + 1 + footerHeight)
-    // A fixed size in both directions: a tiling compositor floats only a window whose least and most sizes are the same (Hyprland and sway; with
-    // the height free, Hyprland tiled it 718-775 px tall, owner's test 2026-12-08). Options open scrolls the body instead.
+    // The height fits the review whole (spec 4.4 Variations: the action bar, which is shown and its seed, the large picture, the tiles with
+    // their rings, what was asked), about 380 px at text size 12, the spec's least height: the picture is what a person judges, and a window
+    // of a fixed size cannot grow for it. Fill with Options closed leaves room below; Options open scrolls.
+    readonly property real previewHeight: (s.dockColumn - 2 - 2 * pad) * 154 / 274
+    readonly property real defaultHeight: Math.ceil(2 + s.panelHeader + 1 + 2 * pad + s.control + s.gapSection
+                                                    + s.bodyLine + s.gapStack + previewHeight + s.gapStack
+                                                    + Math.round(48 * App.theme.textSize / 12) + 8 + s.gapStack + s.captionLine + 1 + footerHeight)
     readonly property int frameHeight: Math.round(Math.min(availableHeight, defaultHeight))
     width: Math.round(s.dockColumn)
     minimumWidth: width

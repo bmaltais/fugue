@@ -561,7 +561,7 @@ private slots:
         QCOMPARE(line.event.variations, 0);
         line = read(R"j({"event": "done", "layer": "Generative Fill", "document": null, "seconds": {"out": 0.7, "fugue": 31.2, "back": 0.9}, "job": "3fa9c1", "visible": 1,
             "variations": [{"index": 1, "layer": "Fill 1 (1 of 3)", "preview": "/c/preview-1.png", "seed": 7},
-                           {"index": 2, "layer": "Fill 1 (2 of 3)", "preview": null, "seed": 8},
+                           {"index": 2, "layer": "Fill 1 (2 of 3)", "preview": null, "seed": 4294967295},
                            {"index": 3, "layer": "Fill 1 (3 of 3)", "preview": "/c/preview-3.png", "seed": null}]})j");
         QCOMPARE(line.kind, FillLine::Kind::Event);
         const Variations &variations = line.event.result.variations;
@@ -570,6 +570,7 @@ private slots:
         QCOMPARE(variations.items.size(), 3);
         QCOMPARE(variations.items.at(0).preview, QStringLiteral("/c/preview-1.png"));
         QCOMPARE(variations.items.at(0).seed, qint64(7));
+        QCOMPARE(variations.items.at(1).seed, qint64(4294967295)); // a seed past 32 bits, as Fugue's random ones are, keeps the variations
         QVERIFY(variations.items.at(1).preview.isEmpty()); // a picture Fugue could not make
         QCOMPARE(variations.items.at(2).seed, qint64(-1));
         QCOMPARE(line.event.result.layer, QStringLiteral("Generative Fill"));
