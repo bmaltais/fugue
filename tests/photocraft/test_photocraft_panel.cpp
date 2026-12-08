@@ -153,8 +153,19 @@ private slots:
         QTemporaryDir home;
         const QByteArray saved = qgetenv("XDG_CONFIG_HOME");
         qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
+        QVERIFY(QDir(home.path()).mkpath(QStringLiteral("ArtCraft/themes"))); // the suite's folder is there: only PhotoCraft's is missing
+        const auto sorted = [](QStringList paths) {
+            paths.sort();
+            return paths;
+        };
+        const auto watched = [&](QStringList names) {
+            for (QString &name : names)
+                name = QDir::cleanPath(home.filePath(name));
+            return sorted(names);
+        };
         PhotoCraftTheme theme;
         QCOMPARE(theme.themeId(), QStringLiteral("craft.artcraft"));
+        QCOMPARE(sorted(theme.watched()), watched({{}, QStringLiteral("ArtCraft/themes")})); // the config folder itself, while photocraft/ is missing
         QVERIFY(QDir(home.path()).mkpath(QStringLiteral("photocraft")));
         QFile config(home.filePath(QStringLiteral("photocraft/config.toml")));
         QVERIFY(config.open(QIODevice::WriteOnly));
@@ -162,6 +173,9 @@ private slots:
         config.close();
         QTRY_COMPARE(theme.themeId(), QStringLiteral("craft.studio"));
         QVERIFY(theme.light());
+        // Once photocraft/ is there, the config folder itself is let go.
+        QCOMPARE(sorted(theme.watched()),
+                 watched({QStringLiteral("photocraft/config.toml"), QStringLiteral("photocraft"), QStringLiteral("ArtCraft/themes")}));
         if (saved.isNull())
             qunsetenv("XDG_CONFIG_HOME");
         else

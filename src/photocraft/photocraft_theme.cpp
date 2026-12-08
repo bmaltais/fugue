@@ -165,16 +165,23 @@ void PhotoCraftTheme::setSystemDark(bool dark) {
 QString PhotoCraftTheme::font() const { return interFamily(); }
 
 void PhotoCraftTheme::reload() {
+    // Each file that is there, and the nearest folder of each that is there: a PhotoCraft run for the first time makes its folder
+    // while the panel is open. A folder watched only while a nearer one was missing is let go once that one appears.
+    QStringList files, folders;
     for (const QString &path : {m_config, m_selection}) {
-        if (QFileInfo::exists(path) && !m_watcher.files().contains(path))
-            m_watcher.addPath(path);
-        // The nearest folder that is there: a PhotoCraft run for the first time makes its folder while the panel is open.
+        if (QFileInfo::exists(path))
+            files.append(path);
         QString folder = QFileInfo(path).absolutePath();
         while (!QDir(folder).exists() && QFileInfo(folder).absolutePath() != folder)
             folder = QFileInfo(folder).absolutePath();
-        if (!m_watcher.directories().contains(folder))
-            m_watcher.addPath(folder);
+        folders.append(folder);
     }
+    for (const QString &path : m_watcher.files() + m_watcher.directories())
+        if (!files.contains(path) && !folders.contains(path))
+            m_watcher.removePath(path);
+    for (const QString &path : files + folders)
+        if (!m_watcher.files().contains(path) && !m_watcher.directories().contains(path))
+            m_watcher.addPath(path);
     const Choice choice = choose(readFile(m_config), readFile(m_selection), m_systemDark);
     if (choice == m_choice && !m_colors.isEmpty())
         return;
