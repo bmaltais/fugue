@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Fugue
 import ".."
 import "../../menu/placement.js" as Placement
+import "../../kit"
 import "../../kit/KitKeys.js" as KitKeys
 
 // The list a choice, seed or model widget opens: entries of {text, value, detail, note, tip,
@@ -190,34 +191,34 @@ Popup {
                 id: chip
                 required property var modelData
                 required property int index
-                objectName: "widgetMenuChip-" + (modelData.id === "" ? "all" : modelData.id)
+                objectName: "widgetMenuChip-" + (chip.modelData.id === "" ? "all" : chip.modelData.id)
                 look: menu.look
                 pill: true
                 toned: true
-                text: modelData.text
+                text: chip.modelData.text
                 maxTextWidth: Math.max(20 * menu.look.unit, chipRow.width - 12 * menu.look.unit)
                 textElide: Text.ElideMiddle // a long name keeps its count
-                glyph: modelData.checked ? "check" : modelData.off ? "history" : ""
-                tip: modelData.tip
-                current: modelData.checked
+                glyph: chip.modelData.checked ? "check" : chip.modelData.off ? "history" : ""
+                tip: chip.modelData.tip
+                current: chip.modelData.checked
                 activeFocusOnTab: true
                 Accessible.role: Accessible.RadioButton
-                Accessible.name: modelData.text + (modelData.off ? ", " + qsTr("offline") : "")
-                Accessible.checked: modelData.checked
+                Accessible.name: chip.modelData.text + (chip.modelData.off ? ", " + qsTr("offline") : "")
+                Accessible.checked: chip.modelData.checked
                 onTapped: {
-                    const id = modelData.id
-                    const keyed = activeFocus // the new chips are new items: the keyboard's place goes to the same chip
+                    const id = chip.modelData.id
+                    const keyed = chip.activeFocus // the new chips are new items: the keyboard's place goes to the same chip
                     menu.chipPicked(id)
                     if (keyed)
                         Qt.callLater(() => menu.focusChip(id))
                 }
                 function step(by) {
-                    const to = chipRepeater.itemAt(Math.max(0, Math.min(chipRepeater.count - 1, index + by)))
+                    const to = chipRepeater.itemAt(Math.max(0, Math.min(chipRepeater.count - 1, chip.index + by)))
                     if (to)
                         to.forceActiveFocus(Qt.TabFocusReason)
                 }
-                Keys.onLeftPressed: step(menu.LayoutMirroring.enabled ? 1 : -1)
-                Keys.onRightPressed: step(menu.LayoutMirroring.enabled ? -1 : 1)
+                Keys.onLeftPressed: step(Application.layoutDirection === Qt.RightToLeft ? 1 : -1)
+                Keys.onRightPressed: step(Application.layoutDirection === Qt.RightToLeft ? -1 : 1)
                 Keys.onDownPressed: list.forceActiveFocus()
             }
         }

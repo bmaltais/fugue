@@ -288,6 +288,13 @@ Rules:
   handle is stored as the input's literal. A file on
   disk is hashed when it is picked, on a worker thread, with the input showing how far; the hash
   is remembered, so each file is read once.
+- **Places (#848).** While a host's kept list (paired helpers, SSH hosts, RunPod; 12.14) has files of the input's type, the picker shows
+  the model library's chips above its list: All, This computer and each such host, with counts. It opens on where the node runs: its own
+  pin, else the workflow's Run on, else where Automatic sends its work now (for a loader, the provider nodes its model reaches). A chip
+  keeps the files at that place; a file that is not where the node runs says "Not on <place>" in its detail, and its tooltip names
+  where it is. Sameness is the library's (name and size, or the hash). A file only a host has is picked on the host the node runs on when
+  it has it, else on the first that does: the nodes that take it are pinned there (#735), and its handle names it by its hash, or by its
+  name while the host has not hashed it (as a file here not hashed yet), which the run finds there by name and size with no download.
 - **Family and Recommended (#370).** A model file has a family, the model as people name it ("FLUX.2 Klein 9B",
   "Qwen3 8B"), from one table (`engine/model_family.*`, shared with the Templates window's Model family filter, #369): the
   resource type and file name. The pickers of resource types that have families group their files under the family's name (a file of
