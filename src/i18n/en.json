@@ -1173,7 +1173,6 @@
   "Update group…": "Update group…",
   "Update the selected group from the library": "Update the selected group from the library",
   "Update to %1": "Update to %1",
-  "Use %1": "Use %1",
   "VAEs": "VAEs",
   "Vertical ruler": "Vertical ruler",
   "Video": "Video",
@@ -2386,7 +2385,6 @@
   "Already last": "Already last",
   "No service yet": "No service yet",
   "Keep it": "Keep it",
-  "Remove %1? Its saved key is deleted from providers.json.": "Remove %1? Its saved key is deleted from providers.json.",
   "Search services": "Search services",
   "Add one below": "Add one below",
   "Nothing matches \"%1\"": "Nothing matches \"%1\"",
@@ -2767,7 +2765,6 @@
   "This key can't see the running pod %1, so Fugue couldn't stop it with it. Stop the pod first, or use a key from the same account.": "This key can't see the running pod %1, so Fugue couldn't stop it with it. Stop the pod first, or use a key from the same account.",
   "RunPod did not answer (%1), so the key was not checked. The old key is kept.": "RunPod did not answer (%1), so the key was not checked. The old key is kept.",
   "RunPod answered HTTP %1 when the key was checked. The old key is kept.": "RunPod answered HTTP %1 when the key was checked. The old key is kept.",
-  "Stop the pod to remove this service": "Stop the pod to remove this service",
   "Its id, from RunPod or Make a volume below; empty for none": "Its id, from RunPod or Make a volume below; empty for none",
   "Data center": "Data center",
   "Stop when idle (minutes)": "Stop when idle (minutes)",
@@ -3889,5 +3886,13 @@
   "idle stop in %1": "idle stop in %1",
   "no GPU chosen": "no GPU chosen",
   "up %1": "up %1",
-  "volume %1": "volume %1"
+  "volume %1": "volume %1",
+  "Fugue did not install the helper of %1, so it leaves it on its host.": "Fugue did not install the helper of %1, so it leaves it on its host.",
+  "Fugue's helper stays installed on %1 unless you uninstall it from there too.": "Fugue's helper stays installed on %1 unless you uninstall it from there too.",
+  "Fugue's helper stays installed on %1.": "Fugue's helper stays installed on %1.",
+  "The uninstall from %1 failed.": "The uninstall from %1 failed.",
+  "Uninstall from %1 too": "Uninstall from %1 too",
+  "Uninstalled: the helper is off %1.": "Uninstalled: the helper is off %1.",
+  "Uninstalling the helper from %1…": "Uninstalling the helper from %1…",
+  "Wait for the helper's install, update or uninstall to end": "Wait for the helper's install, update or uninstall to end"
 }
