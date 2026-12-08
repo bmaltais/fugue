@@ -49,8 +49,9 @@ class QThread;
 
 namespace fugue {
 
-// The image a pod starts from: RunPod's own, measured to run sshd from PUBLIC_KEY, with curl, tar, zstd and CUDA 12.9. A release tag, never `latest`.
-inline const QString kRunPodDefaultImage = QStringLiteral("runpod/base:2.1.1-cuda1290-ubuntu2404");
+// The image a pod starts from: Fugue's small pod image (packaging/pod/: Ubuntu, sshd from PUBLIC_KEY, curl, tar, zstd; the helper tarball brings its
+// CUDA libraries, the host the driver), at a fixed tag pinned by its digest. Not under ghcr.io/bmaltais/fugue-helper, which reads as unset.
+inline const QString kRunPodDefaultImage = QStringLiteral("ghcr.io/bmaltais/fugue-pod:1@sha256:e9a25fe2174bfdd0564d89a5f948e680b1d314ce0d20a56cf64e6521e630800d");
 
 struct RunPodReply {
     int status = 0; // 0: nothing answered

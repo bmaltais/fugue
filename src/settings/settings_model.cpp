@@ -142,7 +142,7 @@ QList<ModuleField> moduleFields(const ProviderInstance &instance, bool found) {
         fields.append({QStringLiteral("gpus"), false, tr("GPU types"), tr("Ids in order of preference, separated by commas"), true, false});
         fields.append({QStringLiteral("cloud"), false, tr("Cloud"), tr("Secure: RunPod's data centers; network volumes need it. Community: third-party hosts, cheaper, no uptime guarantee"),
                        true, false, false, defaults.cloud});
-        fields.append({QStringLiteral("image"), false, tr("Image"), tr("The base image the pod starts from; Fugue installs its helper on it over ssh. A @sha256 digest pins it"), true, false, false, RunPodSettings::defaultImage()});
+        fields.append({QStringLiteral("image"), false, tr("Image"), tr("The image the pod starts from (Fugue's small pod image by default); Fugue installs its helper on it over ssh. A @sha256 digest pins it"), true, false, false, RunPodSettings::defaultImage()});
         fields.append({QStringLiteral("container_disk_gb"), false, tr("Container disk (GB)"), tr("Lost when the pod ends; models on a volume are kept"), true, false, false,
                        QString::number(defaults.containerDiskGb)});
     }
