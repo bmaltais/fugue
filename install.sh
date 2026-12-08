@@ -29,7 +29,7 @@
 #
 # Everything is downloaded and unpacked in a folder beside the helper's (~/.local/share/fugue/.install.*), not in /tmp, which is often memory:
 # the CUDA tarball is 1.2 GB and unpacks to 2.2 GB, and the unpacked helper then moves in without a copy. The free space there is checked
-# before any download, and the folder goes when the script ends, done or not.
+# before anything is written, and the folder goes when the script ends, done or not.
 set -euo pipefail
 
 repo="bmaltais/fugue"
@@ -54,14 +54,16 @@ say() { echo "==> $*"; }
 appimage_hint="add --appimage (curl -fsSL https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh | bash -s -- --appimage)"
 # starts <program>: it runs here. Every symbol is bound at start, so a missing one shows now; $start_out keeps what it said.
 starts() { start_out="$(LD_BIND_NOW=1 "$1" --version 2>&1)"; }
-# need_space <folder> <bytes>: stop before anything is downloaded unless <folder> has room for <bytes> and a margin, saying how much is needed there.
+# need_space <folder> <bytes>: stop before anything is written unless <folder> (or, while it does not exist, the folder it would be made in) has
+# room for <bytes> and a margin, saying how much is needed there.
 # A helper tarball needs its download and what it unpacks to (under twice its size: the CUDA one is 1.2 GB and unpacks to 2.2 GB; the small ones
 # unpack to 3.5 times, which the margin covers). src/engine/pairing.cpp asks the same of a paired host (kUnpackedPerDownloaded, kFreeSpaceMarginBytes).
 unpacked_per_downloaded=2
 space_margin=$((256 * 1024 * 1024))
 need_space() {
-  local free_kb need_kb
-  free_kb="$(df -Pk "$1" 2>/dev/null | awk 'NR==2 {print $4}')"
+  local free_kb need_kb at=$1
+  while [[ ! -e $at && $at == */* ]]; do at="${at%/*}"; done
+  free_kb="$(df -Pk "${at:-/}" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
   [[ $free_kb =~ ^[0-9]+$ ]] || return 0 # df could not tell: a download that runs out of room still fails
   need_kb=$((($2 + space_margin) / 1024))
   ((free_kb >= need_kb)) || die "not enough free space in $1: this needs about $((need_kb / 1024 + 1)) MB there (the downloads and the unpacked helper), and $((free_kb / 1024)) MB are free. Nothing was installed or changed"
@@ -185,7 +187,7 @@ urls="$(printf '%s' "$json" | grep -o '"browser_download_url": *"[^"]*"' | sed '
 [[ -n $urls ]] || die "no release assets found"
 # "<url> <bytes>" of each asset: in the API's JSON an asset's "size" comes before its "browser_download_url" (0: not given).
 sizes="$(printf '%s' "$json" | grep -oE '"size": *[0-9]+|"browser_download_url": *"[^"]*"' | awk -F'"' '$2 == "size" {s = $3; gsub(/[^0-9]/, "", s); next} {print $4, s + 0; s = 0}' || true)"
-size_of() { awk -v u="$1" '$1 == u {print $2; found = 1; exit} END {if (!found) print 0}' <<<"$sizes"; }
+size_of() { printf '%s\n' "$sizes" | awk -v u="$1" '$1 == u {print $2; found = 1; exit} END {if (!found) print 0}'; }
 if [[ -n $want ]]; then
   tag="$want"
 else
@@ -273,10 +275,43 @@ else
 fi
 
 # --- what to download ---------------------------------------------------------------------------------
+# SHA256SUMS is read into memory, its exact bytes kept (the "." guards its last newline): it says whether the helper is already current, so
+# what to download and the room that needs, which is checked before anything is written. Its signature is checked after, before any download.
+# Up to that check nothing touches the disk, not even a here-string's temp file: on a full disk the plain message comes first.
+sums="$(curl -fsSL "$sums_url" && echo .)" || die "could not download $tag's SHA256SUMS ($sums_url)"
+sums="${sums%.}"
+sum_of() { printf '%s' "$sums" | awk -v name="$1" '$2 == name || $2 == "*" name { print $1; exit }'; }
+todo=()
+((helper_only || app_current)) || todo+=("$fugue_url")
+[[ -n $helper_url ]] && todo+=("$helper_url")
+helper_marker=""
+if [[ -n $tarball_url ]]; then
+  tarball_file="${tarball_url##*/}"
+  tarball_sum="$(sum_of "$tarball_file")"
+  [[ -n $tarball_sum ]] || die "$tarball_file is not in SHA256SUMS"
+  helper_marker="$helper_dir/.installed-$tarball"
+  if [[ -z $want && -f $helper_marker && -x $helper_dir/fugue-helper-$tarball ]] && older "$tag" "$(cut -d' ' -f1 "$helper_marker")"; then
+    die "the $tarball helper in $helper_dir is $(cut -d' ' -f1 "$helper_marker")'s, newer than $tag, the newest release to be had: not going back (--version $tag does)"
+  fi
+  if [[ -f $helper_marker && -x $helper_dir/fugue-helper-$tarball && $(cat "$helper_marker") == "$tag $tarball_sum" ]]; then
+    say "the $tarball helper in $helper_dir is $tag's: nothing to do for it"
+  else
+    todo+=("$tarball_url")
+  fi
+fi
+if ((${#todo[@]} == 0)); then say "nothing to do"; exit 0; fi
 stage_root="$(dirname "$helper_dir")"
+bytes=0
+for u in "${todo[@]}"; do
+  size="$(size_of "$u")"
+  bytes=$((bytes + size))
+  if [[ $u == "$tarball_url" ]]; then bytes=$((bytes + unpacked_per_downloaded * size)); fi
+done
+need_space "$stage_root" "$bytes"
+
 mkdir -p "$stage_root"
 work="$(mktemp -d "$stage_root/.install.XXXXXX")"; trap 'rm -rf "$work"; rmdir "$stage_root" 2>/dev/null || true' EXIT
-curl -fsSL -o "$work/SHA256SUMS" "$sums_url"
+printf '%s' "$sums" >"$work/SHA256SUMS"
 sig_url="$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.sig$' | head -1 || true)"
 if [[ -n $sig_url ]] && ((can_verify)); then
   curl -fsSL -o "$work/SHA256SUMS.sig" "$sig_url"
@@ -298,34 +333,6 @@ elif ((! allow_unsigned)); then
 else
   say "signature of $tag NOT checked (--allow-unsigned): the checksums catch a damaged download, not a replaced one"
 fi
-sum_of() { awk -v name="$1" '$2 == name || $2 == "*" name { print $1; exit }' "$work/SHA256SUMS"; }
-todo=()
-((helper_only || app_current)) || todo+=("$fugue_url")
-[[ -n $helper_url ]] && todo+=("$helper_url")
-helper_marker=""
-if [[ -n $tarball_url ]]; then
-  tarball_file="${tarball_url##*/}"
-  tarball_sum="$(sum_of "$tarball_file")"
-  [[ -n $tarball_sum ]] || die "$tarball_file is not in SHA256SUMS"
-  helper_marker="$helper_dir/.installed-$tarball"
-  if [[ -z $want && -f $helper_marker && -x $helper_dir/fugue-helper-$tarball ]] && older "$tag" "$(cut -d' ' -f1 "$helper_marker")"; then
-    die "the $tarball helper in $helper_dir is $(cut -d' ' -f1 "$helper_marker")'s, newer than $tag, the newest release to be had: not going back (--version $tag does)"
-  fi
-  if [[ -f $helper_marker && -x $helper_dir/fugue-helper-$tarball && $(cat "$helper_marker") == "$tag $tarball_sum" ]]; then
-    say "the $tarball helper in $helper_dir is $tag's: nothing to do for it"
-  else
-    todo+=("$tarball_url")
-  fi
-fi
-if ((${#todo[@]} == 0)); then say "nothing to do"; exit 0; fi
-bytes=0
-for u in "${todo[@]}"; do
-  size="$(size_of "$u")"
-  bytes=$((bytes + size))
-  if [[ $u == "$tarball_url" ]]; then bytes=$((bytes + unpacked_per_downloaded * size)); fi
-done
-need_space "$stage_root" "$bytes"
-
 if ((dry)); then
   say "dry run: would download and verify:"; printf '    %s\n' "${todo[@]}"
   if [[ $mode == appimage ]]; then

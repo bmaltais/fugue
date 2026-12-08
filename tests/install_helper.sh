@@ -4,7 +4,7 @@
 # before any download.
 set -euo pipefail
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+work="$(mktemp -d)"; trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT # u+w: a failed full-disk case leaves a folder read-only
 fail() { echo "FAIL: $*" >&2; exit 1; }
 command -v zstd >/dev/null || { echo "install_helper: zstd missing, skipped"; exit 0; }
 
@@ -49,13 +49,13 @@ tarballs=(fugue-helper-{cuda,vulkan,cpu}-x86_64-linux.tar.zst)
 
 cat >"$fakebin/curl" <<'FAKE'
 #!/usr/bin/env bash
-# Serves $FIXTURES: the release list for the API url, the file of that name for a download.
+# Serves $FIXTURES: the release list for the API url, the file of that name for a download (to stdout without -o).
 out="" url=""
 while (($#)); do case $1 in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done
 echo "$url" >>"$CURL_LOG"
 case $url in
   https://api.github.com/*) cat "$FIXTURES/release.json" ;;
-  *) cp "$FIXTURES/${url##*/}" "$out" ;;
+  *) if [[ -n $out ]]; then cp "$FIXTURES/${url##*/}" "$out"; else cat "$FIXTURES/${url##*/}"; fi ;;
 esac
 FAKE
 printf '#!/bin/sh\necho x86_64\n' >"$fakebin/uname"
@@ -256,8 +256,12 @@ compgen -G "$work/data/fugue/.install.*" >/dev/null && fail "the download folder
 # shellcheck disable=SC2016 # the fake's own variables
 printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "fake 1 1 $FREE_KB 99%% $2"\n' >"$fakebin/df"; chmod +x "$fakebin/df"
 rm -rf "$hd"
-export FREE_KB=0 # a full disk
+# A full disk: 0 free, and the folder the downloads go in cannot be written, so anything written before the check fails with its own error.
+export FREE_KB=0
+chmod a-w "$work/data/fugue"
 refused "no free space" "not enough free space in $work/data/fugue: this needs about 257 MB there"
+chmod u+w "$work/data/fugue"
+[[ $(grep -vc '^==> ' "$work/out") == 1 ]] || fail "a full disk said more than the plain message: $(cat "$work/out")"
 compgen -G "$work/data/fugue/.install.*" >/dev/null && fail "a refused install left its download folder"
 export FREE_KB=400000 # 390 MB: room for a small tarball, not for one listed at 100 MB (300 MB and the margin)
 install cpu
