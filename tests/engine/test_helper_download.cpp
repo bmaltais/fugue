@@ -117,8 +117,8 @@ class TestHelperDownload : public QObject {
             pids << each.toLongLong();
         return pids;
     }
-    // The download's folder (mktemp in $TMPDIR, the scratch home) is gone.
-    bool noTempLeft() const { return QDir(m_home).entryList({QStringLiteral("fugue-pair.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty(); }
+    // The download's folder (beside the helper, not in $TMPDIR) is gone.
+    bool noTempLeft() const { return !QFileInfo::exists(lib() + QStringLiteral("/.download")) && QDir(m_home).entryList({QStringLiteral("fugue-pair.*")}, QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty(); }
     bool allGone(const QList<qint64> &pids) const {
         for (int tries = 0; tries < 250; ++tries) {
             if (std::none_of(pids.cbegin(), pids.cend(), alive))
@@ -316,6 +316,25 @@ private slots:
         QVERIFY(took.elapsed() < 10000);
         QVERIFY(allGone(curlPids()));
         QVERIFY(noTempLeft());
+    }
+
+    // #1059: the CUDA tarball is 1.2 GB and unpacks to 2.2 GB. Both go beside the helper (never a tmpfs /tmp), and a host without room for
+    // the two is refused before anything is downloaded, saying where and how much; nothing is left behind.
+    void aHostWithoutRoomForTheDownloadAndItsUnpackingIsRefusedFirst() {
+        installFakeCurl(QStringLiteral("ok"));
+        writeExecutable(m_bin + QStringLiteral("/df"), "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho \"fake 1000 999 1 99% $2\"\n");
+        const auto restore = qScopeGuard([this] { QFile::remove(m_bin + QStringLiteral("/df")); QFile::remove(m_bin + QStringLiteral("/curl")); });
+        ScratchShell shell(m_home, m_bin);
+        const QString command = downloadCommand(planFor(shell, options()));
+        QVERIFY(!command.isEmpty());
+        const RemoteResult result = shell.run(command, {}, {});
+        QCOMPARE(result.exitCode, 7);
+        QVERIFY2(result.err.contains(QStringLiteral("not enough free space in %1/.download").arg(lib())), qPrintable(result.err));
+        QVERIFY2(result.err.contains(QStringLiteral("needs about 257 MB there (the download and what it unpacks to), and 0 MB are free")), qPrintable(result.err));
+        const QStringList log = curlLog();
+        QVERIFY(std::none_of(log.cbegin(), log.cend(), [](const QString &l) { return l.contains(QStringLiteral(".part")); })); // nothing downloaded
+        QVERIFY(noTempLeft());
+        QVERIFY(!QFileInfo::exists(lib() + QStringLiteral("/.stage")));
     }
 
     void theDownloadScriptIsPlainPosixShell() {

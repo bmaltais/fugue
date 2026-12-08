@@ -130,7 +130,9 @@ bool offerableRoot(const QString &path, const QString &home) {
 }
 
 struct Paths {
-    QString lib, bin, unit, key, build, stage, marker; // marker: what this run's switch did, for its rollback alone
+    // download and stage: where a release's tarball is downloaded and unpacked, beside the helper (one filesystem, never a tmpfs /tmp).
+    // marker: what this run's switch did, for its rollback alone.
+    QString lib, bin, unit, key, build, download, stage, marker;
 };
 
 Paths pathsFor(const RemoteState &state, const QString &backend, const QString &libDir = {}) {
@@ -139,6 +141,7 @@ Paths pathsFor(const RemoteState &state, const QString &backend, const QString &
     paths.bin = paths.lib + QStringLiteral("/fugue-helper-") + backend;
     paths.unit = state.home + QStringLiteral("/.config/systemd/user/fugue-helper.service");
     paths.key = state.home + QStringLiteral("/.config/fugue/helper.key");
+    paths.download = paths.lib + QStringLiteral("/.download");
     paths.stage = paths.lib + QStringLiteral("/.stage");
     paths.marker = paths.lib + QStringLiteral("/.switch-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     paths.build = state.home + QStringLiteral("/.cache/fugue-pair/build");
@@ -169,6 +172,10 @@ QString curlCommand(const QString &base, int maxSeconds = 1800) {
 // kDownloadParts ranged parts at once (a single stream reaches ~13 MB/s on a pod, four ranges about seven times that).
 constexpr int kDownloadParts = 4;
 constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
+// The free space a helper tarball needs where it is downloaded and unpacked: the download, what it unpacks to (under twice its size: the
+// CUDA one is 1.2 GB and unpacks to 2.2 GB; the small ones unpack to 3.5 times, which the margin covers) and a margin. install.sh asks the same.
+constexpr int kUnpackedPerDownloaded = 2;
+constexpr qint64 kFreeSpaceMarginBytes = 256LL * 1024 * 1024;
 
 // The shell function every download uses: it runs curl in the background and prints `fugue-progress: <total> <done> <label>` once a second
 // (stat of the growing part files and sleep: no new dependency). The total comes from the Content-Range of a one-byte range request (the probe,
@@ -176,7 +183,8 @@ constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
 // redirect's own is 0); 0 when the server says neither. A big file is fetched in kDownloadParts parts (`curl -r a-b` into <file>.part<i>). Each
 // part starts from the original URL, and `curl -L` follows the redirect itself, so a part that retries late gets a fresh signature (a signed URL
 // lasts a limited time); each has curl's own --retry. Then the parts are appended in order to <file>. An unknown total, a server that does not
-// answer 206, or a small file uses one stream (the same code with one part). A host with too little free space fails first (exit 7). A failing
+// answer 206, or a small file uses one stream (the same code with one part). A host with too little free space in <file>'s folder for the download
+// and what it unpacks to (kUnpackedPerDownloaded) fails first, saying how much is needed there (exit 7). A failing
 // part stops the others and fails the step with curl's status (curl's message is on stderr). `maxSeconds` caps the whole download, retries
 // included (curl's --max-time bounds one attempt, and --retry retries a timeout): past it every curl is stopped and the step fails (exit 28),
 // so an install never outlives the age its lock is trusted for (#1029). The script's traps (progressTraps) kill every
@@ -209,8 +217,10 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  code=$(echo \"$pr\" | sed -n 's/^fugue-code=//p' | tail -n 1)\n"
                           "  total=$(echo \"$pr\" | awk 'tolower($1)==\"content-range:\" {v=$3} END {sub(/.*\\//, \"\", v); if (v ~ /^[0-9]+$/) printf \"%.0f\", v}')\n"
                           "  [ -n \"$total\" ] || total=$(%1 \"$3\" 2>/dev/null | tr -d '\\r' | awk 'tolower($1)==\"content-length:\" {v=$2} END {if (v != \"\") printf \"%.0f\", v}')\n"
-                          "  free=$(df -Pk \"$(dirname \"$2\")\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
-                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null && [ \"${free:-0}\" -gt 0 ] && [ \"${free:-0}\" -lt $(((total + total / 8) / 1024)) ]; then echo \"not enough free space for $1: needs about $((total / 1048576 + 1)) MB, $((free / 1024)) MB free\" >&2; return 7; fi\n"
+                          "  dir=$(cd \"$(dirname \"$2\")\" && pwd)\n"
+                          "  free=$(df -Pk \"$dir\" 2>/dev/null | awk 'NR==2 {print $4}')\n"
+                          "  need=$(((${total:-0} * %7 + %8) / 1024))\n"
+                          "  if [ \"${total:-0}\" -gt 0 ] 2>/dev/null && [ \"${free:-0}\" -gt 0 ] && [ \"${free:-0}\" -lt \"$need\" ]; then echo \"$1: not enough free space in $dir: it needs about $((need / 1024 + 1)) MB there (the download and what it unpacks to), and $((free / 1024)) MB are free\" >&2; return 7; fi\n"
                           "  np=1\n"
                           "  if [ \"${total:-0}\" -ge \"${FUGUE_DL_MIN_PARALLEL:-%5}\" ] 2>/dev/null && [ \"$code\" = 206 ]; then np=%4; fi\n"
                           "  rm -f \"$2\" \"$2\".part*\n"
@@ -254,7 +264,8 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  fi\n"
                           "  echo \"fugue-progress: ${total:-0} $(stat -c %s \"$2\" 2>/dev/null || echo 0) $1\"\n"
                           "}\n")
-        .arg(head, get, probe, QString::number(kDownloadParts), QString::number(kDownloadMinParallelBytes), QString::number(maxSeconds));
+        .arg(head, get, probe, QString::number(kDownloadParts), QString::number(kDownloadMinParallelBytes), QString::number(maxSeconds),
+             QString::number(1 + kUnpackedPerDownloaded), QString::number(kFreeSpaceMarginBytes));
 }
 
 // The traps of a script that downloads with fugue_dl: whatever ends it (also a closed ssh: a hangup or a broken pipe) ends every curl too
@@ -267,21 +278,25 @@ QString progressTraps(const QString &cleanup) {
 }
 
 // Downloads the asset, checks its sha256 against the literal from the release's signed SHA256SUMS (verified here before the plan) and
-// unpacks it into the stage folder. Nothing live is touched.
+// unpacks it into the stage folder. Both folders sit beside the helper, so the free-space check of fugue_dl covers the two, and a tmpfs /tmp
+// holds none of it. Nothing live is touched. The download goes in any case, the stage folder unless it was made whole.
 QString releaseStageScript(const PairOptions &options, const QString &asset, const QString &sha256, const Paths &paths, const QString &backend) {
     const QString quotedAsset = shellQuote(asset);
     QString script;
     script += QStringLiteral("set -e\n"
-                             "d=$(mktemp -d \"${TMPDIR:-/tmp}/fugue-pair.XXXXXX\")\n"
-                             "cd \"$d\"\n");
-    script += progressTraps(QStringLiteral("rm -rf \"$d\""));
+                             "d=%1; s=%2; staged=\n"
+                             "rm -rf \"$d\" && mkdir -p \"$d\"\n"
+                             "cd \"$d\"\n")
+                  .arg(shellQuote(paths.download), shellQuote(paths.stage));
+    script += progressTraps(QStringLiteral("rm -rf \"$d\"; [ -n \"$staged\" ] || rm -rf \"$s\""));
     script += downloadFunction(options.releaseBase, options.downloadMaxSeconds);
     script += QStringLiteral("fugue_dl 'Download Fugue helper' %1 %2\n").arg(quotedAsset, shellQuote(options.releaseBase + QStringLiteral("/") + asset));
     script += QStringLiteral("got=$(sha256sum %1 | cut -d' ' -f1)\n").arg(quotedAsset);
     script += QStringLiteral("[ \"$got\" = %1 ] || { echo \"sha256 of %2 is $got, expected %3\" >&2; exit 4; }\n").arg(shellQuote(sha256), asset, sha256);
     script += QStringLiteral("rm -rf %1 && mkdir -p %1\n").arg(shellQuote(paths.stage));
     script += QStringLiteral("tar --zstd -xf %1 -C %2 --strip-components=1\n").arg(quotedAsset, shellQuote(paths.stage));
-    script += QStringLiteral("[ -f %1/fugue-helper-%2 ] || { echo \"%3 holds no fugue-helper-%2\" >&2; exit 5; }").arg(shellQuote(paths.stage), backend, asset);
+    script += QStringLiteral("[ -f %1/fugue-helper-%2 ] || { echo \"%3 holds no fugue-helper-%2\" >&2; exit 5; }\n").arg(shellQuote(paths.stage), backend, asset);
+    script += QStringLiteral("staged=1");
     return script;
 }
 
@@ -289,6 +304,18 @@ QString releaseStageScript(const PairOptions &options, const QString &asset, con
 // list for an rm. The helper carries those libraries itself now: an install or update reclaims the space, a removal takes them too.
 QString leftoverOnnxFolders(const Paths &paths) {
     return shellQuote(paths.lib + QStringLiteral("/onnx-cuda")) + QLatin1Char(' ') + shellQuote(paths.lib + QStringLiteral("/onnx-cuda.tmp.")) + QLatin1Char('*');
+}
+
+// Removes the helper programs of the `installed` backends, their `.prev`, the libraries, what an interrupted install or switch left beside them
+// (the download, the stage, a switch marker, the old add-on folders), and the folder when that empties it.
+PairStep removeProgramStep(const Paths &paths, const QStringList &installed) {
+    QStringList files;
+    for (const QString &each : installed)
+        files << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each) << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each + QStringLiteral(".prev"));
+    return remote(QStringLiteral("Remove the helper program"),
+                  QStringLiteral("set -e\nrm -f %1 %2/.switch-*\nrm -rf %3 %4 %5 %6 %7\nrmdir %2 2>/dev/null || true")
+                      .arg(files.join(QLatin1Char(' ')), shellQuote(paths.lib), shellQuote(paths.lib + QStringLiteral("/lib")), shellQuote(paths.lib + QStringLiteral("/lib.prev")),
+                           shellQuote(paths.download), shellQuote(paths.stage), leftoverOnnxFolders(paths)));
 }
 
 // Puts the staged program and libraries live. What this run is about to replace is saved first, as `.prev`, after any `.prev` of an
@@ -887,14 +914,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
                                      QStringLiteral("Stop and disable that service on the host first (`systemctl --user disable --now fugue-helper.service`), or drop --uninstall to remove only the entry here."));
             return plan;
         }
-        QStringList files;
-        for (const QString &each : state.installed)
-            files << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each) << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each + QStringLiteral(".prev"));
-        if (!files.isEmpty())
-            plan.steps << remote(QStringLiteral("Remove the helper program"),
-                                 QStringLiteral("set -e\nrm -f %1 %6/.switch-*\nrm -rf %2 %3 %4 %7\nrmdir %5 2>/dev/null || true")
-                                     .arg(files.join(QLatin1Char(' ')), shellQuote(paths.lib + QStringLiteral("/lib")), shellQuote(paths.lib + QStringLiteral("/lib.prev")),
-                                          shellQuote(paths.stage), shellQuote(paths.lib), shellQuote(paths.lib), leftoverOnnxFolders(paths)));
+        if (!state.installed.isEmpty())
+            plan.steps << removeProgramStep(paths, state.installed);
         plan.steps << remote(QStringLiteral("Remove the build folder (if there is one)"),
                              QStringLiteral("set -e\nrm -rf %1\nrmdir %2 2>/dev/null || true").arg(shellQuote(paths.build), shellQuote(dirOf(paths.build))));
         PairStep local;
@@ -918,15 +939,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
             plan.steps << remote(QStringLiteral("Stop and disable the helper"), QStringLiteral("systemctl --user disable --now fugue-helper.service"));
             plan.steps << remote(QStringLiteral("Remove the unit"), QStringLiteral("set -e\nrm -f %1 %1.prev\nsystemctl --user daemon-reload").arg(shellQuote(paths.unit)));
         }
-        if (!state.installed.isEmpty()) {
-            QStringList files;
-            for (const QString &each : state.installed)
-                files << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each) << shellQuote(paths.lib + QStringLiteral("/fugue-helper-") + each + QStringLiteral(".prev"));
-            plan.steps << remote(QStringLiteral("Remove the helper program"),
-                                 QStringLiteral("set -e\nrm -f %1 %6/.switch-*\nrm -rf %2 %3 %4 %7\nrmdir %5 2>/dev/null || true")
-                                     .arg(files.join(QLatin1Char(' ')), shellQuote(paths.lib + QStringLiteral("/lib")), shellQuote(paths.lib + QStringLiteral("/lib.prev")),
-                                          shellQuote(paths.lib + QStringLiteral("/.stage")), shellQuote(paths.lib), shellQuote(paths.lib), leftoverOnnxFolders(paths)));
-        }
+        if (!state.installed.isEmpty())
+            plan.steps << removeProgramStep(paths, state.installed);
         plan.steps << remote(QStringLiteral("Remove the build folder (if there is one)"),
                              QStringLiteral("set -e\nrm -rf %1\nrmdir %2 2>/dev/null || true").arg(shellQuote(paths.build), shellQuote(dirOf(paths.build))));
         if (options.forgetKey) {
