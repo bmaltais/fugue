@@ -1010,6 +1010,49 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // The computer field of "Run AI models on another computer" lists the Tailscale network, read once as it opens (a fake tailscale):
+    // a machine already added is marked, a phone is not listed, typing filters, and choosing adds the ssh host and starts its Test.
+    void theComputerFieldPicksFromTheTailnet() {
+        App app(load(emptyDoc));
+        QVERIFY(app.open());
+        qputenv("FUGUE_SSH", "/bin/false"); // the Test fails at once, on no real host
+        const auto restore = qScopeGuard([] { qunsetenv("FUGUE_SSH"); });
+        QFile status(QFINDTESTDATA("../engine/data/tailnet/running.json"));
+        QVERIFY(status.open(QIODevice::ReadOnly));
+        const QByteArray json = status.readAll();
+        int reads = 0;
+        app.settings.setTailnetRunner([&](const QStringList &, int) { ++reads; return fugue::TailnetRun{true, true, 0, json, {}}; });
+        QCOMPARE(app.settings.addPreset("ssh-host", "studio"), QString());
+        const int before = app.settings.providers().size();
+        app.openSettingsWindow();
+        QTRY_VERIFY(panelOpen(sw(app)));
+        click(app, NEED("settingsPage-providers"));
+        click(app, NEED("providerCatalogue")->property("header").value<QQuickItem *>());
+        QCOMPARE(reads, 0); // nothing is read before the field opens
+        click(app, NEED("providerPresetComputer-ssh-host"));
+        QVERIFY(NEED("providerPresetComputer-ssh-hostRow-lab"));
+        QCOMPARE(reads, 1);
+        const auto marked = [](QQuickItem *row) {
+            const QList<QQuickItem *> parts = row->findChildren<QQuickItem *>();
+            return std::any_of(parts.cbegin(), parts.cend(), [](QQuickItem *part) { return part->isVisible() && part->property("text").toString() == "Added: show it"; });
+        };
+        QVERIFY(marked(NEED("providerPresetComputer-ssh-hostRow-studio")));
+        QVERIFY(!marked(NEED("providerPresetComputer-ssh-hostRow-lab")));
+        QVERIFY(!find(sw(app), "providerPresetComputer-ssh-hostRow-iphone-15"));
+        for (const QChar c : QStringLiteral("la"))
+            QTest::keyClick(sw(app), c.toLatin1());
+        QTRY_VERIFY(!find(sw(app), "providerPresetComputer-ssh-hostRow-studio"));
+        QVERIFY(find(sw(app), "providerPresetComputer-ssh-hostRow-lab"));
+        QTest::keyClick(sw(app), Qt::Key_Down);
+        QTest::keyClick(sw(app), Qt::Key_Return);
+        QTRY_COMPARE(app.settings.providers().size(), before + 1);
+        const QString name = app.settings.providers().last().toMap().value("name").toString();
+        QCOMPARE(fugue::loadProviderInstances(app.settings.providersPath()).value().last().address, QStringLiteral("ssh://lab"));
+        QVERIFY(app.settings.providerTests().contains(name)); // its Test started
+        QCOMPARE(reads, 1);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // "Add a computer or service" goes by goal: another computer, a rented GPU, a cloud service, and "More ways to connect" folded until
     // asked, though a search finds what is in it. Rent a GPU adds one more RunPod entry each time (no "Added"); the helper by address
     // takes its address on its own row before anything is added.

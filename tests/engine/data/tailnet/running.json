@@ -1,0 +1,173 @@
+{
+  "Version": "1.90.6-t",
+  "TUN": true,
+  "HaveNodeKey": true,
+  "AuthURL": "",
+  "TailscaleIPs": [
+    "100.64.0.10"
+  ],
+  "MagicDNSSuffix": "tail1234.ts.net",
+  "CurrentTailnet": {
+    "Name": "someone@example.com",
+    "MagicDNSSuffix": "tail1234.ts.net",
+    "MagicDNSEnabled": true
+  },
+  "Health": [],
+  "User": {},
+  "BackendState": "Running",
+  "Self": {
+    "ID": "nlaptop",
+    "PublicKey": "nodekey:laptop",
+    "HostName": "laptop",
+    "DNSName": "laptop.tail1234.ts.net.",
+    "OS": "linux",
+    "UserID": 1,
+    "TailscaleIPs": [
+      "100.64.0.10",
+      "fd7a:115c:a1e0::1"
+    ],
+    "Online": true,
+    "LastSeen": "0001-01-01T00:00:00Z",
+    "Active": true,
+    "ExitNode": false,
+    "ExitNodeOption": false
+  },
+  "Peer": {
+    "nodekey:1": {
+      "ID": "nstudio",
+      "PublicKey": "nodekey:studio",
+      "HostName": "studio",
+      "DNSName": "studio.tail1234.ts.net.",
+      "OS": "linux",
+      "UserID": 1,
+      "TailscaleIPs": [
+        "100.64.0.2",
+        "fd7a:115c:a1e0::1"
+      ],
+      "Online": true,
+      "LastSeen": "0001-01-01T00:00:00Z",
+      "Active": true,
+      "ExitNode": false,
+      "ExitNodeOption": false
+    },
+    "nodekey:2": {
+      "ID": "nlab",
+      "PublicKey": "nodekey:lab",
+      "HostName": "lab",
+      "DNSName": "lab.tail1234.ts.net.",
+      "OS": "linux",
+      "UserID": 1,
+      "TailscaleIPs": [
+        "100.64.0.3",
+        "fd7a:115c:a1e0::1"
+      ],
+      "Online": false,
+      "LastSeen": "2026-12-04T10:00:00.1Z",
+      "Active": false,
+      "ExitNode": false,
+      "ExitNodeOption": false
+    },
+    "nodekey:3": {
+      "ID": "nBernard's MacBook Pro",
+      "PublicKey": "nodekey:Bernard's MacBook Pro",
+      "HostName": "Bernard's MacBook Pro",
+      "DNSName": "macbook.tail1234.ts.net.",
+      "OS": "macOS",
+      "UserID": 1,
+      "TailscaleIPs": [
+        "100.64.0.4",
+        "fd7a:115c:a1e0::1"
+      ],
+      "Online": true,
+      "LastSeen": "0001-01-01T00:00:00Z",
+      "Active": true,
+      "ExitNode": false,
+      "ExitNodeOption": false
+    },
+    "nodekey:4": {
+      "ID": "nDESKTOP-7Q2",
+      "PublicKey": "nodekey:DESKTOP-7Q2",
+      "HostName": "DESKTOP-7Q2",
+      "DNSName": "gamer.tail1234.ts.net.",
+      "OS": "windows",
+      "UserID": 1,
+      "TailscaleIPs": [
+        "100.64.0.5",
+        "fd7a:115c:a1e0::1"
+      ],
+      "Online": false,
+      "LastSeen": "2026-11-30T08:00:00Z",
+      "Active": false,
+      "ExitNode": false,
+      "ExitNodeOption": false
+    },
+    "nodekey:5": {
+      "ID": "nlocalhost",
+      "PublicKey": "nodekey:localhost",
+      "HostName": "localhost",
+      "DNSName": "iphone-15.tail1234.ts.net.",
+      "OS": "iOS",
+      "UserID": 1,
+      "TailscaleIPs": [
+        "100.64.0.6",
+        "fd7a:115c:a1e0::1"
+      ],
+      "Online": true,
+      "LastSeen": "0001-01-01T00:00:00Z",
+      "Active": true,
+      "ExitNode": false,
+      "ExitNodeOption": false
+    },
+    "nodekey:6": {
+      "ID": "npixel-8",
+      "PublicKey": "nodekey:pixel-8",
+      "HostName": "pixel-8",
+      "DNSName": "pixel-8.tail1234.ts.net.",
+      "OS": "android",
+      "UserID": 1,
+      "TailscaleIPs": [
+        "100.64.0.7",
+        "fd7a:115c:a1e0::1"
+      ],
+      "Online": false,
+      "LastSeen": "2026-12-01T00:00:00Z",
+      "Active": false,
+      "ExitNode": false,
+      "ExitNodeOption": false
+    },
+    "nodekey:7": {
+      "ID": "ngx10-f5f4",
+      "PublicKey": "nodekey:gx10-f5f4",
+      "HostName": "gx10-f5f4",
+      "DNSName": "gx10-f5f4.tail1234.ts.net.",
+      "OS": "linux",
+      "UserID": 1,
+      "TailscaleIPs": [
+        "100.64.0.8",
+        "fd7a:115c:a1e0::1"
+      ],
+      "Online": true,
+      "LastSeen": "0001-01-01T00:00:00Z",
+      "Active": true,
+      "ExitNode": false,
+      "ExitNodeOption": false
+    },
+    "nodekey:8": {
+      "ID": "nlaptop",
+      "PublicKey": "nodekey:laptop",
+      "HostName": "laptop",
+      "DNSName": "laptop.tail1234.ts.net.",
+      "OS": "linux",
+      "UserID": 1,
+      "TailscaleIPs": [
+        "100.64.0.10",
+        "fd7a:115c:a1e0::1"
+      ],
+      "Online": true,
+      "LastSeen": "0001-01-01T00:00:00Z",
+      "Active": true,
+      "ExitNode": false,
+      "ExitNodeOption": false
+    }
+  }
+}

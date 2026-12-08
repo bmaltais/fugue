@@ -22,6 +22,7 @@
 
 #include "engine/place_policy.h"
 #include "engine/providers.h"
+#include "engine/tailnet.h"
 #include "settings/cache_model.h"
 #include "settings/host_updates.h"
 #include "settings/model_setup.h"
@@ -133,6 +134,9 @@ class SettingsModel : public QObject {
     Q_PROPERTY(QString runOnMissing READ runOnMissing NOTIFY placesChanged)
     // The first-run model folder setup, and Settings > Folders > Find model folders… (spec 8.9, #619).
     Q_PROPERTY(fugue::ModelSetup *modelSetup READ modelSetup CONSTANT)
+    // Whether the computer field of "Run AI models on another computer" lists the Tailscale network (readTailnet): only when tailscale
+    // is there; without it the field is a plain text box.
+    Q_PROPERTY(bool tailnetOffered READ tailnetOffered NOTIFY tailnetChanged)
 
 public:
     // `settingsFile` and `providersFile` are settings.json and providers.json (the standard
@@ -252,6 +256,7 @@ public:
     // settings; the key is the person's to type. `address` is the preset's own when it has `addressFirst` (a helper by address: an empty
     // one is refused), else unused. Returns "" or why not.
     Q_INVOKABLE QVariantList providerPresets() const;
+    // `address` is what was typed on the preset's row: a helper's address, or an ssh host's destination (as the Destination field takes it).
     Q_INVOKABLE QString addPreset(const QString &id, const QString &address = QString());
     // The name addPreset(id) gives the entry it adds now.
     Q_INVOKABLE QString presetName(const QString &id) const;
@@ -273,6 +278,12 @@ public:
     // The page opens: asks each service on this computer or the person's network that has no fresh answer (provider_checker.h). Quiet,
     // bounded, and never waited for: the lines say "Checking…" and change when the answers come.
     Q_INVOKABLE void checkProviders();
+    // The computers of the Tailscale network for the computer field (engine/tailnet.h), read now, once, when the field opens: {state:
+    // "running" | "loggedOut" | "failed" | "notInstalled", detail (the raw error), devices (phones and tablets, not listed), rows: [{name,
+    // line, online, choosable, added (the entry already on it)}]}. Nothing is kept.
+    Q_INVOKABLE QVariantMap readTailnet() const;
+    bool tailnetOffered() const { return m_tailnetOffered; }
+    void setTailnetRunner(TailnetRunner runner, bool offered = true); // a test gives a fake tailscale
     ProviderChecker *providerChecker() { return &m_checker; } // a test gives it a fake service
     QVariantMap providerTests() const { return m_tests; }
     HostUpdates *hostUpdates() { return &m_hostUpdates; }
@@ -298,10 +309,14 @@ signals:
     void providersChanged();
     void placesChanged(); // the setting or the providers
     void providerTestsChanged();
+    void tailnetChanged();
 
 private:
     QJsonObject presetSettings(const ProviderPreset &preset) const; // what a new entry of `preset` starts with
+    QString setSshDestination(ProviderInstance &instance, const QString &typed) const;
     QVariantMap m_tests;
+    TailnetRunner m_tailnetRunner = tailscaleRunner();
+    bool m_tailnetOffered = tailscaleInstalled();
     QSet<QString> m_enableAfterFailedUninstall; // entries the uninstall turned off: back on if it fails
     QHash<QString, qint64> m_installFailedAt; // when each host's last install failed, to tell it from a newer Test (engine/provider_todo.h)
     QVariantMap m_testBeforeInstall; // the Test line an install replaced, put back if the install fails

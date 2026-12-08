@@ -25,6 +25,7 @@
 #include "engine/host_folders.h"
 #include "engine/host_models.h"
 #include "engine/node_picture.h"
+#include "engine/omarchy_provider.h"
 #include "engine/json.h"
 #include "engine/model_library.h"
 #include "engine/pack_loader.h"
@@ -1048,13 +1049,8 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
                 return blocked;
         instance.name = name;
     } else if (field == QLatin1String("address") && instance.type == QLatin1String("ssh")) {
-        // Typed as the person's ssh config names the host; written as ssh://<destination> (so the URL code reads its host).
-        QString destination = value.toString().trimmed();
-        if (destination.startsWith(QLatin1String("ssh://"), Qt::CaseInsensitive))
-            destination = destination.mid(6);
-        if (!destination.isEmpty() && !validSshDestination(destination))
-            return tr("A destination is a host name or alias, or user@host, as your ssh config knows it.");
-        instance.address = destination.isEmpty() ? QString() : QStringLiteral("ssh://") + destination;
+        if (const QString reason = setSshDestination(instance, value.toString()); !reason.isEmpty())
+            return reason;
     } else if (field == QLatin1String("address")) {
         const QString address = value.toString().trimmed();
         if (const QString reason = checkAddress(address); !reason.isEmpty())
@@ -1159,6 +1155,34 @@ bool SettingsModel::providerMatches(const QString &query, const QVariantMap &ite
     return true;
 }
 
+// An ssh host's destination, typed as the person's ssh config names the host; written as ssh://<destination> (so the URL code reads its
+// host). Empty, or why it is refused.
+QString SettingsModel::setSshDestination(ProviderInstance &instance, const QString &typed) const {
+    QString destination = typed.trimmed();
+    if (destination.startsWith(QLatin1String("ssh://"), Qt::CaseInsensitive))
+        destination = destination.mid(6);
+    if (!destination.isEmpty() && !validSshDestination(destination))
+        return tr("A destination is a host name or alias, or user@host, as your ssh config knows it.");
+    instance.address = destination.isEmpty() ? QString() : QStringLiteral("ssh://") + destination;
+    return {};
+}
+
+void SettingsModel::setTailnetRunner(TailnetRunner runner, bool offered) {
+    m_tailnetRunner = std::move(runner);
+    m_tailnetOffered = offered;
+    emit tailnetChanged();
+}
+
+QVariantMap SettingsModel::readTailnet() const {
+    static const char *const states[] = {"running", "notInstalled", "loggedOut", "failed"};
+    const Tailnet tailnet = tailnetPeers(m_tailnetRunner);
+    const TailnetChoices choices = tailnetChoices(tailnet.peers, m_instances, omarchyNetworkHosts(OmarchyPaths::standard()), QDateTime::currentDateTimeUtc());
+    QVariantList rows;
+    for (const TailnetChoice &choice : choices.rows)
+        rows << QVariantMap{{"name", choice.peer.name}, {"line", choice.line}, {"online", choice.peer.online}, {"choosable", choice.choosable}, {"added", choice.added}};
+    return {{"state", QString::fromLatin1(states[int(tailnet.state)])}, {"detail", tailnet.detail}, {"devices", choices.devices}, {"rows", rows}};
+}
+
 QString SettingsModel::addPreset(const QString &id, const QString &address) {
     if (!m_providersProblem.isEmpty())
         return saveProviders({});
@@ -1176,6 +1200,9 @@ QString SettingsModel::addPreset(const QString &id, const QString &address) {
         if (const QString reason = checkAddress(typed); !reason.isEmpty())
             return reason;
         added.address = typed;
+    } else if (preset.type == QLatin1String("ssh")) { // the computer field: the destination as typed, or the Tailscale name chosen
+        if (const QString reason = setSshDestination(added, address); !reason.isEmpty())
+            return reason;
     }
     added.name = presetName(id);
     QList<ProviderInstance> instances = m_instances;

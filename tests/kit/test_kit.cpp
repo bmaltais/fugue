@@ -721,6 +721,8 @@ Window { width: 200; height: 100; visible: true
         row("KitHero close", R"(KitHero { width: 300; showClose: true; title: "T"; onClosed: ++window.taps })", all, "heroClose");
         row("KitSearch", R"(KitSearch { objectName: "control"; width: 200; look: window.look; onAccepted: ++window.taps })",
             {Qt::Key_Return, Qt::Key_Enter}, "input");
+        row("KitComboBox", R"(KitComboBox { objectName: "control"; width: 200; look: window.look; offered: false; onAccepted: ++window.taps })",
+            {Qt::Key_Return, Qt::Key_Enter}, "input");
         row("RowTrashButton", R"(RowTrashButton { objectName: "control"; look: window.look; onClicked: ++window.taps })", all);
     }
     void aControlLeavesChordsAlone() {

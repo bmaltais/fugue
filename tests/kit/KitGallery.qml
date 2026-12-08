@@ -87,6 +87,18 @@ Item {
                         KitSearch { placeholder: "Search apps"; width: 30 * App.theme.look.unit }
                     }
                     KitRow {
+                        label: "Computer"
+                        hint: "Type a name, or pick one from the list"
+                        KitComboBox {
+                            objectName: "combo"
+                            width: 30 * App.theme.look.unit
+                            label: "Computer"
+                            placeholder: "gx10 or user@host"
+                            rows: [{text: "studio", detail: "Linux · online", dot: "on"}, {text: "lab", detail: "Linux · offline", dot: "off", dim: true}]
+                            footer: "Not listed? Type its name"
+                        }
+                    }
+                    KitRow {
                         label: "A card, a pinned chip"
                         KitCard {
                             width: 16 * App.theme.look.unit; height: 9 * App.theme.look.unit
