@@ -160,7 +160,8 @@ Seven ops run through ONNX Runtime, which the helper opens at run time: `image.r
   the provider compile kernels at run time on a card the precompiled ones miss.
 - **Licences.** ONNX Runtime is MIT. NVIDIA's cuDNN licence (Supplement) and the CUDA Toolkit EULA's Attachment A let an application
   redistribute the runtime `.so` files unmodified and incorporated in it (`licenses/cudnn-LICENSE.txt`, `libcurand-LICENSE.txt`,
-  `cuda_nvrtc-LICENSE.txt`; in the x86_64 tarball also the README there, which the aarch64 one lacks).
+  `cuda_nvrtc-LICENSE.txt`). `licenses/README` in both CUDA tarballs names each file of `lib/`, where it comes from and its licence; it is
+  written from `lib/` itself (`write_cuda_readme` in `bin/package-helper`), so the aarch64 one says the CUDA runtime and cuBLAS are the host's.
 
 A CUDA that cannot start (a library missing from `lib/`, the driver too old) is one plain sentence, not a Conv node's error: `device cuda`
 fails with `input_invalid` ("cuDNN is missing for ONNX Runtime's CUDA provider; reinstall the CUDA helper, which carries it, or use the
