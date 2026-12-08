@@ -112,7 +112,7 @@ refuses the run, and the message names the flag.
 
 ## RunPod
 
-RunPod needs no terminal: the key, the GPU, Start and Stop are all in Settings > Providers. RunPod rents GPUs by the second. Fugue starts one pod from RunPod's base image, installs its own helper on it over ssh (OpenSSH must be on this computer), uses it as long as you want, and
+RunPod needs no terminal: the key, the GPU, Start and Stop are all in Settings > Providers. RunPod rents GPUs by the second. Fugue starts one pod from its own small pod image, installs its own helper on it over ssh (OpenSSH must be on this computer), uses it as long as you want, and
 ends it. Fugue uses RunPod's v2 API only. You can add **RunPod** more than once (for example a cheap
 GPU and a big one); each entry has its own name, pod and settings, and all share the one API key. Two entries
 cannot use the same network volume.
@@ -137,12 +137,12 @@ cannot use the same network volume.
 6. **Budget per session (USD)** (default 2; 0 is no limit) ends the pod when it has cost that much. **Stop when
    idle (minutes)** (default 10) ends it after that long with no job. With Fugue closed, the pod ends itself that long after the last connection.
 7. **Advanced** holds the cloud (**Secure**, the default and needed for volumes, or **Community**: third-party
-   hosts, cheaper, no uptime guarantee), the base image (any image that starts sshd from `PUBLIC_KEY`, with CUDA 12.9 or newer), the container disk (default 40 GB, lost when the pod ends) and
+   hosts, cheaper, no uptime guarantee), the image (Fugue's small pod image by default; any image that starts sshd from `PUBLIC_KEY`, with curl, tar and zstd, works), the container disk (default 40 GB, lost when the pod ends) and
    the name.
 8. Press **Start**. The question lists each GPU it may rent, in order, with its price per hour, and the budget. It
    opens on **Cancel**; press **Start** to go on. Without a network volume it also says that the pod downloads Fugue's helper (about 630 MB) at every start.
-9. **Log** shows what Fugue and RunPod say while the pod boots. RunPod says nothing while it pulls the image, which
-   can take minutes; then Fugue installs its helper on the pod. When the pod is ready the row shows its GPU, its price per hour and its cost so far.
+9. **Log** shows what Fugue and RunPod say while the pod boots. RunPod says nothing while it pulls the image (seconds for
+   Fugue's own, minutes for a large one); then Fugue installs its helper on the pod. When the pod is ready the row shows its GPU, its price per hour and its cost so far.
 10. In your workflow, choose **RunPod** as the **Default for AI nodes** (or for one node) and press **Run**. Say yes
     to the privacy question, then **Download and run** for the models the pod lacks.
 

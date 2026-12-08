@@ -379,10 +379,11 @@ class TestRunPod : public QObject {
     }
 
 private slots:
-    // RunPod's own base image at a fixed release tag, never latest; a person's image wins.
-    void theDefaultImageIsRunPodsBaseImageAtAFixedTag() {
-        QCOMPARE(RunPodSettings::defaultImage(), QString("runpod/base:2.1.1-cuda1290-ubuntu2404"));
-        QVERIFY(!RunPodSettings::defaultImage().endsWith(":latest"));
+    // Fugue's pod image at a fixed tag pinned by its digest, never latest, and not read as the old helper image; a person's image wins.
+    void theDefaultImageIsFuguesPodImageAtAFixedTagAndDigest() {
+        QVERIFY(RunPodSettings::defaultImage().startsWith("ghcr.io/bmaltais/fugue-pod:1@sha256:"));
+        QCOMPARE(RunPodSettings::defaultImage().section("@sha256:", 1).size(), 64);
+        QCOMPARE(RunPodSettings::fromInstance(instance({{"image", RunPodSettings::defaultImage()}})).image, RunPodSettings::defaultImage());
         QCOMPARE(RunPodSettings::fromInstance(instance()).image, RunPodSettings::defaultImage());
         QCOMPARE(RunPodSettings::fromInstance(instance({{"image", "me/mine:1"}})).image, QString("me/mine:1"));
     }
@@ -477,7 +478,7 @@ private slots:
         QCOMPARE(mount.value("path").toString(), QString("/workspace"));
         QCOMPARE(body.value("env").toObject(), (QJsonObject{{"PUBLIC_KEY", "ssh-ed25519 AAAAFAKEPUBLICKEY fugue-pod"}})); // no helper key, no port
         QCOMPARE(body.value("gpu").toObject().value("minCudaVersion").toString(), QString("12.9"));
-        QCOMPARE(body.value("image").toString(), QString("runpod/base:2.1.1-cuda1290-ubuntu2404")); // never :latest
+        QCOMPARE(body.value("image").toString(), RunPodSettings::defaultImage());
         QVERIFY(body.value("name").toString().startsWith("fugue-helper-" + runPodSlug("RunPod") + "-")); // named after the instance and the nonce
         QCOMPARE(body.value("name").toString().size(), QString("fugue-helper-" + runPodSlug("RunPod") + "-").size() + 12);
         QVERIFY(loadRunPodState("RunPod", statePath()).nonce.isEmpty()); // settled: the sweep at ready time found no extra pod
