@@ -1119,6 +1119,8 @@ ApplicationWindow {
                         objectName: "photoCraftResultTitle"
                         Layout.fillWidth: true
                         text: parent.text
+                        wrapMode: Text.Wrap // two caption lines fit the footer beside the primary
+                        maximumLineCount: 2
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignLeft // mirrored right to left with the window
                         font.family: win.craft.font

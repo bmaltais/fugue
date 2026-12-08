@@ -14,6 +14,7 @@
 #include "../canvas/canvas_actions_rig.h"
 #include "../canvas/canvas_app.h"
 #include "../test_paths.h"
+#include "../window_grab.h"
 #include "photocraft/photocraft_panel.h"
 
 using namespace canvas_test;
@@ -115,6 +116,16 @@ QQuickItem *primary(QQuickWindow *window) {
         if (QQuickItem *button = find(window, QLatin1String(name)))
             return button;
     return nullptr;
+}
+
+// A picture of the window for a person to compare with the spec's mockup, only when FUGUE_SHOT_DIR names a folder: the states the hidden
+// session cannot reach with a real Fugue (a stand-in place's question, models that are not here).
+void shoot(QQuickWindow *window, const QString &name) {
+    const QString folder = qEnvironmentVariable("FUGUE_SHOT_DIR");
+    if (folder.isEmpty())
+        return;
+    QTest::qWait(50); // the layout and the images settle
+    QVERIFY(test_support::grab(window).save(folder + QLatin1Char('/') + name + QStringLiteral(".png")));
 }
 
 void write(const QString &path, const QString &text) {
@@ -794,6 +805,7 @@ private slots:
         QCOMPARE(textOf(window, "photoCraftModelsText"), QStringLiteral("Generative fill needs 3 models (8.9 GB) the first time."));
         QVERIFY(find(window, "photoCraftGenerate")->isEnabled());
         QVERIFY(!find(window, "photoCraftBlocker")); // one message: the models say why, and the blocker is not said twice
+        shoot(window, QStringLiteral("models-missing"));
         tap(window, find(window, "photoCraftGenerate"));
         QCOMPARE(fetched, 1);
 
@@ -889,6 +901,7 @@ private slots:
         QCOMPARE(window->height(), height);
         QTRY_COMPARE(find(window, "photoCraftPlaceAskYes")->mapToScene(QPointF(find(window, "photoCraftPlaceAskYes")->width(), find(window, "photoCraftPlaceAskYes")->height())), primaryEnd);
         QTRY_VERIFY(find(window, "photoCraftPlaceAskCancel")->hasActiveFocus());
+        shoot(window, QStringLiteral("question-sheet"));
         QTest::keyClick(window, Qt::Key_Return); // Enter does nothing here: never a yes, never a no
         QTest::keyClick(window, Qt::Key_Enter);
         QVERIFY(find(window, "photoCraftPlaceAsk") && !panel.running());

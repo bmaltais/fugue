@@ -125,6 +125,17 @@ class TestPhotoCraftPanel : public QObject {
 private slots:
     // The panel shows the theme PhotoCraft shows (docs/photocraft-panel.md "Look"): PhotoCraft's own config first, then the suite's choice, then
     // PhotoCraft's defaults; "system" follows the desktop, and a theme the panel has no colours for is its mode's default.
+    // PhotoCraft's own override of its settings folder, which the companion follows too, is where the panel reads PhotoCraft's choice.
+    void photoCraftsConfigFolderMayBeMovedByItsOwnVariable() {
+        QTemporaryDir own;
+        qputenv("PHOTOCRAFT_CONFIG_DIR", own.path().toUtf8());
+        QCOMPARE(photoCraftConfigFolder(), own.path());
+        PhotoCraftTheme theme;
+        QVERIFY2(theme.watched().contains(own.path()), qPrintable(theme.watched().join(' ')));
+        qunsetenv("PHOTOCRAFT_CONFIG_DIR");
+        QVERIFY(photoCraftConfigFolder().endsWith(QStringLiteral("/photocraft")));
+    }
+
     void thePanelFollowsPhotoCraftsOwnTheme() {
         using Choice = PhotoCraftTheme::Choice;
         const auto is = [](const Choice &choice, const char *theme, bool light) { return choice.theme == QLatin1String(theme) && choice.light == light; };
