@@ -265,9 +265,9 @@ ColumnLayout {
     // An uninstall the trash started went well: the entry goes as a plain removal takes it.
     Connections {
         target: page.model.hostUpdates
-        function onUninstalled(name) {
+        function onUninstalled(name, ok) {
             const at = page.model.providers.findIndex(each => each.name === name)
-            if (at >= 0)
+            if (ok && at >= 0)
                 page.removeNow(at, page.nextAfter(name))
         }
     }
@@ -1433,7 +1433,7 @@ ColumnLayout {
                         const name = removeAsk.instance.name
                         removeAsk.close()
                         page.expandedName = name
-                        page.model.hostUpdates.uninstall(name)
+                        page.edit(() => page.model.uninstallHelper(page.removeRow))
                     }
                 }
             }

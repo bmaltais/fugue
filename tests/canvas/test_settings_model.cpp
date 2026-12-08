@@ -1227,6 +1227,7 @@ private slots:
         LifecycleFacts paired = facts("gx10-helper", "fugue-helper");
         paired.origin = Origin::Paired;
         paired.helperHost = QStringLiteral("gx10");
+        paired.uninstallable = true;
         const QVariantMap pairedLife = lifecycleOf(paired);
         QCOMPARE(pairedLife.value("kind").toString(), QStringLiteral("routing"));
         QCOMPARE(pairedLife.value("stopLabel").toString(), QStringLiteral("Stop using gx10-helper for AI nodes"));
@@ -1239,13 +1240,15 @@ private slots:
         QVERIFY(pairedLife.value("trashLocked").toString().isEmpty());
         paired.hostBusy = true;
         QVERIFY(!lifecycleOf(paired).value("trashLocked").toString().isEmpty());
+        // An ssh host added by hand: Fugue never touches its host, so no Uninstall; the question still says the helper stays there.
         LifecycleFacts sshHost = facts("testhost", "ssh", false);
         sshHost.helperHost = QStringLiteral("testhost");
         QCOMPARE(lifecycleOf(sshHost).value("kind").toString(), QStringLiteral("routing"));
         QCOMPARE(lifecycleOf(sshHost).value("stateWord").toString(), QStringLiteral("Not used for AI nodes"));
-        QCOMPARE(lifecycleOf(sshHost).value("trashChoices").toList().size(), 2);
-        sshHost.helperHost.clear(); // no destination ssh would take: nothing to uninstall from
         QCOMPARE(lifecycleOf(sshHost).value("trashChoices").toList().size(), 1);
+        QVERIFY(lifecycleOf(sshHost).value("question").toString().endsWith("Fugue's helper stays installed on testhost."));
+        sshHost.uninstallable = true; // Fugue installed it (a managed mark)
+        QCOMPARE(lifecycleOf(sshHost).value("trashChoices").toList().size(), 2);
         // Routing only: a cloud service. Stop = stop using it; the words say so; the trash names key, settings, consent and workflows.
         LifecycleFacts fal = facts("fal.ai", "fal");
         fal.keySet = true;
@@ -1404,7 +1407,7 @@ private slots:
         QJsonArray providers;
         providers.append(QJsonObject{{"name", "fal.ai"}, {"type", "fal"}, {"address", "https://fal.run"}, {"key", "k"}});
         providers.append(QJsonObject{{"name", "studio"}, {"type", "omarchy"}, {"address", "https://studio.taild10b64.ts.net"}});
-        providers.append(QJsonObject{{"name", "gx10-helper"}, {"type", "fugue-helper"}, {"address", "http://100.84.169.13:8787"}, {"key", "k"}, {"managed", QJsonObject{{"host", "gx10-f5f4"}}}});
+        providers.append(QJsonObject{{"name", "gx10-helper"}, {"type", "fugue-helper"}, {"address", "http://100.84.169.13:8787"}, {"key", "k"}, {"managed", QJsonObject{{"by", "fugue pair"}, {"host", "gx10-f5f4"}}}});
         providers.append(QJsonObject{{"name", "RunPod A40 EU"}, {"type", "runpod"}, {"gpus", "NVIDIA A40"}});
         writeFile(providersFile(), QJsonDocument(QJsonObject{{"providers", providers}}).toJson());
         SettingsModel model;
@@ -1433,6 +1436,17 @@ private slots:
         // A managed helper says the same words (#1034).
         QCOMPARE(model.setProviderField(2, "enabled", false), QString());
         QCOMPARE(row("gx10-helper").value("statusText").toString(), QStringLiteral("Not used for AI nodes"));
+        QCOMPARE(model.setProviderField(2, "enabled", true), QString());
+        // Its Uninstall keeps runs off it while it goes (not used for AI nodes), and a failure (here: ssh fails at once) puts it back on.
+        QVERIFY(!model.uninstallHelper(0).isEmpty()); // fal.ai: Fugue installed nothing there
+        qputenv("FUGUE_SSH", "/bin/false");
+        const auto restore = qScopeGuard([] { qunsetenv("FUGUE_SSH"); });
+        QSignalSpy uninstalled(model.hostUpdates(), &HostUpdates::uninstalled);
+        QCOMPARE(model.uninstallHelper(2), QString());
+        QVERIFY(!loadProviderInstances(providersFile()).value().at(2).enabled);
+        QVERIFY(uninstalled.wait(20000));
+        QCOMPARE(uninstalled.last().value(1).toBool(), false);
+        QVERIFY(loadProviderInstances(providersFile()).value().at(2).enabled);
     }
 
     // A line says what is known: nothing is "Ready" until the service answered; the page's check says Online, or why not.

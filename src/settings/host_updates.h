@@ -51,6 +51,9 @@ public:
         // The ONNX CUDA add-on of each host (engine/host_addon.h): installed in the background once the helper answers. Default: the process's.
         std::shared_ptr<HostAddons> addons;
         std::optional<EnginePins> pins;
+        // Ends this Fugue's own session to the host of an entry, calling `done` on the window's thread once it is gone (or after a limit);
+        // default: an ssh host's SshSession::stopAndWait, up to 15 s; at once for any other entry.
+        std::function<void(const ProviderInstance &, std::function<void()> done)> endSession;
     };
 
     explicit HostUpdates(Seams seams, QObject *parent = nullptr);
@@ -66,10 +69,11 @@ public:
     // The first Test of a host found no helper: installs it on its own, once per host in a process (a failure shows its error and the
     // chip stays for a retry; it is not tried again). Returns whether an install was started.
     bool installAutomatically(const QString &name);
-    // Takes the helper off the host of this entry (Settings' trash, "Uninstall"; engine/helper_update.h uninstallHelper), after ending
-    // this Fugue's own ssh session to it (a helper the session runs would refuse it). The row's line says each step and how it ended;
-    // `uninstalled` follows a success, and the entry is then the caller's to remove. Nothing for an entry with no host to reach, or busy.
-    Q_INVOKABLE void uninstall(const QString &name);
+    // Takes the helper off the host of this managed entry (Settings' trash, "Uninstall"; engine/helper_update.h uninstallHelper), once
+    // this Fugue's own ssh session to it has ended (a program in use is not removed). The row's line says each step and how it ended;
+    // `uninstalled` says how it ended, and the entry is then the caller's to remove. False, and nothing done, for an entry Fugue did not
+    // install, or one already busy.
+    bool uninstall(const QString &name);
     bool running() const;
 public slots:
     // Reads the entries and what each host last said again; starts the automatic updates when update_hosts is on.
@@ -87,8 +91,8 @@ signals:
     // An update or install that Fugue started on its own (update_hosts, or the first Test of a host with no helper) ended: one line for
     // the window's notice ("Updated gx10's helper to this Fugue's build." or why it did not).
     void automaticNotice(const QString &line);
-    // An uninstall ended well: the helper is off the host, and the entry is still in the list.
-    void uninstalled(const QString &name);
+    // An uninstall ended (`ok`: the helper is off the host); the entry is still in the list.
+    void uninstalled(const QString &name, bool ok);
 
 private:
     void setHost(const QString &name, const QVariantMap &fields);

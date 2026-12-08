@@ -191,9 +191,17 @@ private slots:
             return fetchHelperMain(kPins, true, m_signer->publicPem(), cancelled, m_github->base(QStringLiteral("helper-main")));
         };
         QString bin = m_bin;
+        int sessionsEnded = 0;
+        bool sessionOpen = false; // this Fugue's own session to the host: the uninstall must not read the host before it is gone
         seams.shell = [&](const ManagedHost &managed, const std::function<bool()> &) -> std::unique_ptr<RemoteShell> {
             hosts << managed.host;
+            if (sessionOpen)
+                return nullptr; // a crash here: the host read while our helper still ran
             return std::make_unique<ScratchShell>(home, bin);
+        };
+        seams.endSession = [&](const ProviderInstance &, std::function<void()> done) {
+            ++sessionsEnded;
+            QTimer::singleShot(300, [&sessionOpen, done] { sessionOpen = false; done(); }); // the helper takes a while to exit
         };
         seams.verify = [](const ProviderInstance &, std::function<void(const Result<Description> &)> done) {
             QTimer::singleShot(0, [done] {
@@ -238,13 +246,17 @@ private slots:
         fugue_test::writeFakeHostTools(bin);
         fugue_test::writeExecutable(bin + QStringLiteral("/systemctl"), "#!/bin/sh\n[ \"$2\" != is-active ]\n");
         QSignalSpy uninstalled(&updates, &HostUpdates::uninstalled);
-        updates.uninstall(QStringLiteral("box"));
+        QVERIFY(!updates.uninstall(QStringLiteral("box")));
         QVERIFY(!updates.running());
-        updates.uninstall(QStringLiteral("spark"));
+        sessionOpen = true;
+        QVERIFY(updates.uninstall(QStringLiteral("spark")));
         QVERIFY(updates.running());
+        QVERIFY(!updates.uninstall(QStringLiteral("spark"))); // one at a time
         QTRY_VERIFY_WITH_TIMEOUT(!updates.running(), 30000);
         QVERIFY2(uninstalled.size() == 1, qPrintable(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString()));
         QCOMPARE(uninstalled.last().value(0).toString(), QStringLiteral("spark"));
+        QCOMPARE(uninstalled.last().value(1).toBool(), true);
+        QCOMPARE(sessionsEnded, 1);
         QCOMPARE(updates.hosts().value(QStringLiteral("spark")).toMap().value("state").toString(), QStringLiteral("done"));
         QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")));
         QCOMPARE(loadProviderInstances(providers).value().size(), 2);

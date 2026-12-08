@@ -281,6 +281,9 @@ public:
     QVariantList runOnPlaces() const;
     QString runOnMissing() const;
     Q_INVOKABLE QString removeProvider(int row);
+    // The trash's "Uninstall": the entry stops being used for AI nodes (no run opens a session to it meanwhile), then HostUpdates takes the
+    // helper off its host; a failure puts `enabled` back as it was. The page removes the entry once it went well (HostUpdates::uninstalled).
+    Q_INVOKABLE QString uninstallHelper(int row);
     Q_INVOKABLE QString moveProvider(int row, int to);
     // The machine of the entry at `row`, as a block, one machine up (-1) or down (1).
     Q_INVOKABLE QString moveMachine(int row, int delta);
@@ -299,6 +302,7 @@ signals:
 private:
     QJsonObject presetSettings(const ProviderPreset &preset) const; // what a new entry of `preset` starts with
     QVariantMap m_tests;
+    QSet<QString> m_enableAfterFailedUninstall; // entries the uninstall turned off: back on if it fails
     QHash<QString, qint64> m_installFailedAt; // when each host's last install failed, to tell it from a newer Test (engine/provider_todo.h)
     QVariantMap m_testBeforeInstall; // the Test line an install replaced, put back if the install fails
     void loadSettings();

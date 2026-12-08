@@ -7,8 +7,9 @@
 // Kinds (the `kind` of the result):
 //   "none"    found by the system: status only, nothing to start, stop or remove;
 //   "routing" a cloud service, an http server, a host by address, a helper added by hand or by `fugue pair`, an ssh host: Start/Stop is
-//             whether Fugue sends AI nodes there (`enabled`), and Stop deletes and uninstalls nothing (an ssh host's session of this Fugue
-//             ends). A helper on a host Fugue can reach (`helperHost`) has a second trash choice: uninstall it from there too;
+//             whether Fugue sends AI nodes there (`enabled`) for new nodes (running jobs finish), and Stop deletes and uninstalls nothing
+//             on the host. A line whose helper is on a host (`helperHost`) says the helper stays there when the entry goes.
+//             ends). A helper Fugue installed (`uninstallable`) has a second trash choice: uninstall it from its host too;
 //   "pod"     a RunPod entry: Start asks with the prices, Stop ends this entry's pod, the trash waits while a pod is held.
 
 #include <QList>
@@ -32,7 +33,8 @@ struct LifecycleFacts {
     bool podUp = false;           // RunPod: the pod is starting or ready
     bool keyMissing = false;      // it needs a key (an off-machine service, a helper by address) and has none: Start waits for it
     QStringList otherPods;        // RunPod: the other RunPod entries, in list order (they share the account and its key)
-    QString helperHost;           // a helper `fugue pair` made, or an ssh host: the host it is installed on (uninstallTarget); empty: none
+    QString helperHost;           // a helper `fugue pair` made, or an ssh host: the host its helper is on; empty: none
+    bool uninstallable = false;   // Fugue installed that helper (a managed mark): the trash can uninstall it; a hand-made one is never touched
     bool hostBusy = false;        // an install, update or uninstall of its helper runs: the trash waits
 };
 

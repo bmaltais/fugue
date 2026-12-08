@@ -48,10 +48,12 @@ QVariantMap lifecycleOf(const LifecycleFacts &facts) {
     out["trashLabel"] = tr("Remove %1 from the list").arg(name);
     QVariantList choices{QVariantMap{{"id", "forget"}, {"label", tr("Remove from the list")}}};
     QString question = forgetQuestion(facts);
-    if (!facts.helperHost.isEmpty()) {
-        // The helper on the host stays unless asked: other computers may use it, and a Stop or a removal never touches a host.
+    // The helper on the host stays unless asked: other computers may use it, and a Stop or a removal never touches a host.
+    if (!facts.helperHost.isEmpty() && facts.uninstallable) {
         choices.append(QVariantMap{{"id", "uninstall"}, {"label", tr("Uninstall from %1 too").arg(facts.helperHost)}});
         question += QLatin1Char(' ') + tr("Fugue's helper stays installed on %1 unless you uninstall it from there too.").arg(facts.helperHost);
+    } else if (!facts.helperHost.isEmpty()) {
+        question += QLatin1Char(' ') + tr("Fugue's helper stays installed on %1.").arg(facts.helperHost);
     }
     out["trashChoices"] = choices;
     out["question"] = question;

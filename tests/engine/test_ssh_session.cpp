@@ -882,6 +882,26 @@ private slots:
         QVERIFY(second->key != first->key);
     }
 
+    // Settings' uninstall waits for its own session to be gone: the answer comes once ssh exited (the helper with it), at once with none.
+    void stopAndWaitAnswersOnceTheHelperHasEnded() {
+        addHost(QStringLiteral("gx10"));
+        const auto session = SshSession::forHost(sshHostOf(instanceFor(QStringLiteral("gx10"))));
+        QObject listener;
+        bool idle = false;
+        session->stopAndWait(&listener, [&] { idle = true; });
+        FUGUE_WAIT_VERIFY(idle, 2000);
+        bool up = false;
+        session->acquire(&listener, [&](const SshTunnel &, const Error &) { up = true; });
+        FUGUE_WAIT_VERIFY(up, 5000);
+        QCOMPARE(helperPids(), 1);
+        bool stopped = false;
+        session->stopAndWait(&listener, [&] {
+            stopped = true;
+            QCOMPARE(helperPids(), 0);
+        });
+        FUGUE_WAIT_VERIFY(stopped, 8000);
+    }
+
     void activityKeepsASessionAliveAndStopsItAfterTheIdleTime() {
         addHost(QStringLiteral("gx10"));
         SshHost host = sshHostOf(instanceFor(QStringLiteral("gx10")));

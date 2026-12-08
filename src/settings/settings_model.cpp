@@ -224,6 +224,13 @@ SettingsModel::SettingsModel(const QString &settingsFile, const QString &provide
         if (ok && install) // once: the folders and the fetch cache the host holds, as a Test shows them (that Test's own install is not repeated)
             testProvider(name);
     });
+    connect(&m_hostUpdates, &HostUpdates::uninstalled, this, [this](const QString &name, bool ok) {
+        if (!m_enableAfterFailedUninstall.remove(name) || ok)
+            return;
+        for (int at = 0; at < m_instances.size(); ++at)
+            if (m_instances.at(at).name == name)
+                setProviderField(at, QStringLiteral("enabled"), true); // the helper is still there: used as before
+    });
     connect(this, &SettingsModel::providersChanged, &m_hostUpdates, &HostUpdates::refresh);
     connect(&m_checker, &ProviderChecker::changed, this, &SettingsModel::providersChanged); // a service answered, or did not: its line changes
     connect(this, &SettingsModel::providerTestsChanged, this, &SettingsModel::providersChanged); // a Test says whether a row is Ready, and what the host holds
@@ -855,8 +862,10 @@ QVariantList SettingsModel::providers() const {
         lifeFacts.gpusChosen = isRunPod && !RunPodSettings::fromInstance(instance).gpus.isEmpty();
         lifeFacts.podRecorded = isRunPod && loadRunPodState(instance.name).recorded();
         lifeFacts.podUp = podUp;
-        if (const std::optional<ManagedHost> target = uninstallTarget(instance))
-            lifeFacts.helperHost = target->host;
+        const std::optional<ManagedHost> managed = managedHost(instance);
+        const std::optional<ManagedHost> reached = managed ? managed : installTarget(instance);
+        lifeFacts.helperHost = reached ? reached->host : QString();
+        lifeFacts.uninstallable = managed.has_value();
         lifeFacts.hostBusy = m_hostUpdates.hosts().value(instance.name).toMap().value("state").toString() == QLatin1String("running");
         if (isRunPod)
             for (const ProviderInstance &other : m_instances)
@@ -1131,12 +1140,7 @@ QString SettingsModel::setProviderField(int row, const QString &field, const QVa
         else
             instance.settings.insert(field, text);
     }
-    const bool sshStopped = field == QLatin1String("enabled") && !instance.enabled && instance.type == QLatin1String("ssh");
-    const SshHost host = sshStopped ? sshHostOf(instance) : SshHost();
-    const QString saved = saveProviders(instances);
-    if (sshStopped && saved.isEmpty())
-        SshSession::forHost(host)->restart(); // Stop: this Fugue's session to it ends (its helper with it); nothing on the host is stopped or removed
-    return saved;
+    return saveProviders(instances);
 }
 
 QVariantList SettingsModel::providerPresets() const { return providerPresetsVariant(); }
@@ -1250,6 +1254,22 @@ QString SettingsModel::removeHostFolder(int row, int index) {
         return tr("There is no folder %1.").arg(index + 1);
     folders.removeAt(index);
     return setProviderField(row, QStringLiteral("models"), folders.join(QLatin1Char(':')));
+}
+
+QString SettingsModel::uninstallHelper(int row) {
+    if (row < 0 || row >= m_instances.size())
+        return tr("There is no provider %1.").arg(row + 1);
+    const ProviderInstance instance = m_instances.at(row);
+    if (!managedHost(instance))
+        return tr("Fugue did not install the helper of %1, so it leaves it on its host.").arg(instance.name);
+    if (instance.enabled) {
+        if (const QString problem = setProviderField(row, QStringLiteral("enabled"), false); !problem.isEmpty())
+            return problem;
+        m_enableAfterFailedUninstall.insert(instance.name);
+    }
+    if (!m_hostUpdates.uninstall(instance.name) && m_enableAfterFailedUninstall.remove(instance.name))
+        return setProviderField(row, QStringLiteral("enabled"), true); // busy: nothing ran
+    return {};
 }
 
 QString SettingsModel::removeProvider(int row) {

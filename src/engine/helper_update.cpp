@@ -234,12 +234,6 @@ PairOutcome planPodAddon(const PairOptions &options, RemoteShell &shell) {
     return outcome;
 }
 
-std::optional<ManagedHost> uninstallTarget(const ProviderInstance &instance) {
-    if (const std::optional<ManagedHost> managed = managedHost(instance))
-        return managed;
-    return installTarget(instance);
-}
-
 PairOutcome uninstallHelper(const ProviderInstance &instance, const ManagedHost &target, RemoteShell &shell, const PairCallbacks &callbacks) {
     PairOutcome refused;
     const PairHostLock lock(target.host);

@@ -682,8 +682,8 @@ private slots:
     }
 
     // #1034: an ssh host's line has Start/Stop and the trash like every other line (no switch, no Remove in its tray). Stop is `enabled`; the
-    // trash asks, with Keep focused and Uninstall from the host as a second choice.
-    void anSshHostStopsAndItsTrashOffersUninstall() {
+    // trash asks, with Keep focused; the helper of a host added by hand stays there (Uninstall is only for one Fugue installed).
+    void anSshHostStopsAndItsTrashAsks() {
         App app(load(emptyDoc));
         QVERIFY(app.open());
         QCOMPARE(app.settings.addPreset("ssh-host"), QString());
@@ -706,8 +706,7 @@ private slots:
         click(app, NEED(QStringLiteral("providerTrash-%1").arg(host)));
         QTRY_VERIFY(NEED("providerRemoveKeep")->hasActiveFocus());
         QVERIFY(NEED("providerRemoveText")->property("text").toString().contains("stays installed on spark"));
-        QCOMPARE(NEED("providerRemoveUninstall")->property("text").toString(), QStringLiteral("Uninstall from spark too"));
-        QVERIFY(NEED("providerRemoveUninstall")->property("visible").toBool());
+        QVERIFY(!find(sw(app), "providerRemoveUninstall"));
         click(app, NEED("providerRemoveKeep"));
         QTRY_VERIFY(!find(sw(app), "providerRemoveKeep"));
         QCOMPARE(app.settings.providers().size(), host + 1);
