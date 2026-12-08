@@ -75,6 +75,10 @@ struct Scene {
         }
         return out;
     }
+    QString read(const QString &name) const {
+        QFile file(dir.filePath(name));
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    }
     bool saw(const QString &what) const {
         for (const QString &line : calls())
             if (line.contains(what))
@@ -912,9 +916,11 @@ private slots:
         panel.setActive(true);
         SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
         SOON_VERIFY(m_scene->started("status").size() >= 3); // polls that would overlap a slow status have had the time to
-        // Every start has its end before the next start.
+        // Every start of a status has its end before the next start (`doors`, which runs as long as the window, is not a status).
         int open = 0, most = 0, starts = 0;
         for (const QString &line : m_scene->calls()) {
+            if (line.section(' ', 2, 2) != QLatin1String("status"))
+                continue;
             const QString kind = line.section(' ', 1, 1);
             if (kind == QLatin1String("start")) {
                 most = qMax(most, ++open);
@@ -2416,6 +2422,37 @@ wait
         QCOMPARE(panel.seedText(), QStringLiteral("9007199254740991"));
         panel.setSeedText(QString());
         QVERIFY(panel.seedText().isEmpty());
+    }
+
+    // Doors from PhotoCraft (#847 slice 4): from the first time the window is shown, `doors` runs. Fugue… brings the window; an action's door runs
+    // it with no words; a run that ends while the window has not the keyboard is a notice in PhotoCraft; quitting ends the companion's input.
+    void aDoorBringsTheWindowOrRunsItsActionAndTheEndIsToldInPhotoCraft() {
+        m_scene->write("remove.script", QStringLiteral(R"({"event": "done", "layer": "Remove", "seconds": {"out": 0.1, "fugue": 1.0, "back": 0.1}})"
+                                                       "\n"));
+        m_scene->write("doors.script", QStringLiteral("{\"event\": \"ready\"}\n{\"event\": \"door\", \"door\": \"panel\"}\nuntil %1\n"
+                                                      "{\"event\": \"door\", \"door\": \"remove\"}\nuntil %2\n{\"event\": \"door\", \"door\": \"select-subject\"}\n")
+                                           .arg(m_scene->gate(1), m_scene->gate(2)));
+        {
+            PhotoCraftPanel panel;
+            tune(panel);
+            QSignalSpy raised(&panel, &PhotoCraftPanel::raiseRequested);
+            panel.setActive(true);
+            SOON_COMPARE(panel.phaseName(), QStringLiteral("ready"));
+            SOON_COMPARE(raised.size(), 1); // Fugue…
+            QCOMPARE(m_scene->started("doors"), QStringList{QStringLiteral("doors --json FUGUE_BIN=/opt/this/fugue")});
+            m_scene->open(1);
+            SOON_COMPARE(panel.resultKind(), QStringLiteral("done"));
+            QVERIFY(m_scene->started("run").value(0).startsWith(QStringLiteral("run remove ")));
+            QCOMPARE(panel.action(), QStringLiteral("remove"));
+            QCOMPARE(raised.size(), 1); // it ran: the window stays where it is
+            SOON_VERIFY(m_scene->read("notices").contains(QStringLiteral(R"({"notice":{"title":"Fugue: Remove done","tone":"good"}})")));
+            // An action this companion does not list brings the window; with the window focused no notice is sent.
+            panel.setFocused(true);
+            m_scene->open(2);
+            SOON_COMPARE(raised.size(), 2);
+        }
+        QVERIFY(m_scene->saw(QStringLiteral("end doors"))); // the panel went: the end of its input ended it
+        QCOMPARE(m_scene->read("notices").count('\n'), 1);
     }
 };
 

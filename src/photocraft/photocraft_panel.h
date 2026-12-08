@@ -165,6 +165,8 @@ class PhotoCraftPanel : public QObject {
     Q_PROPERTY(fugue::PhotoCraftPlaces *places READ places CONSTANT)
     // The window is shown: the poll runs only then.
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY changed)
+    // The window has the keyboard: a run that ends while it has not is also told in PhotoCraft, as a notice (doors, below).
+    Q_PROPERTY(bool focused READ focused WRITE setFocused NOTIFY changed)
     // The companion in use, as one line, or "" when none was found (the tip of the status line).
     Q_PROPERTY(QString companion READ companion NOTIFY changed)
 
@@ -176,6 +178,7 @@ public:
     static constexpr int kLaunchLimitMs = 60000;
     static constexpr int kCancelLimitMs = 10000;
     static constexpr int kActionsLimitMs = 10000;
+    static constexpr int kDoorsRestartMs = 5000;
 
     // Where things come from, for a test or main(): the settings value of `photocraft_companion` (the environment variable is read at each run),
     // the PATH the companion is looked up on (empty: this process's), and what is set as FUGUE_BIN (empty: this program).
@@ -269,6 +272,8 @@ public:
     bool canGetReady() const;
     bool active() const { return m_active; }
     void setActive(bool active);
+    bool focused() const { return m_focused; }
+    void setFocused(bool focused);
     QString companion() const;
     PhotoCraftPlaces *places() const { return m_places; }
 
@@ -317,6 +322,8 @@ signals:
     void changed();
     // A run ended: "done", "failed" or "cancelled".
     void finished(const QString &outcome);
+    // A door in PhotoCraft asked for the window: Fugue… was picked, or an action that cannot run from there now.
+    void raiseRequested();
 
 private:
     void dispatch(const photocraft::Event &event);
@@ -409,6 +416,17 @@ private:
     QTimer m_launchLimit;
     QProcess *m_fillProcess = nullptr;
     QProcess *m_settleProcess = nullptr; // a pick, a keep or a discard
+    // Doors from PhotoCraft (#847 slice 4, docs/photocraft-panel.md "Doors"): `doors --json` keeps Fugue's rows in PhotoCraft's Filter > Plug-ins
+    // from the first time the window is shown until Fugue quits, and says which one is picked. A line on its input is a notice in PhotoCraft;
+    // the end of its input tells it Fugue is gone, and it takes the rows away. It is started again when it ends.
+    QProcess *m_doorsProcess = nullptr;
+    QByteArray m_doorsBuffer;
+    QTimer m_doorsRestart;
+    bool m_focused = false;
+    void startDoors();
+    void readDoors();
+    void openDoor(const QString &door);
+    void tellPhotoCraft(const QString &outcome);
     QByteArray m_settleOut, m_settleErr;
     QStringList m_thumbnails; // copies of the variations' pictures, taken when the run ends (the companion's own files go with a keep or a discard)
     QByteArray m_launchOut, m_launchErr;

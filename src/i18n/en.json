@@ -3949,5 +3949,10 @@
   "%1 · %n variations": {
     "one": "%1 · %n variation",
     "other": "%1 · %n variations"
-  }
+  },
+  "The action": "The action",
+  "Fugue: %1 done. Choose a variation in Fugue.": "Fugue: %1 done. Choose a variation in Fugue.",
+  "Fugue: %1 done": "Fugue: %1 done",
+  "Fugue: %1 failed": "Fugue: %1 failed",
+  "Fugue: %1 failed. %2": "Fugue: %1 failed. %2"
 }

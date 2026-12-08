@@ -14,6 +14,8 @@
 #   pick.json, keep.json, discard.json   what that command prints (default: {"event": "picked", "job": JOB, "visible": N}, {"event": "kept", "job": JOB,
 #                 "kept": [N] or [1, 2, 3] for all, "layer": "Fill 1" or "Generative Fill"} and {"event": "discarded", "job": JOB}); <command>.exit its
 #                 exit code (a refusal is {"event": "failed", "reason": "...", "code": "moved"} with exit 1); <command>.delay seconds before it answers
+#   doors.script  what `doors` prints, as fill.script (`until FILE` and plain lines); then each line on its input is added to `notices`
+#                 until the input ends (Fugue closes it when it quits)
 #   calls         one line per call: "<time> start|end <command> <arguments> FUGUE_BIN=<value>", and "interrupted" when SIGINT came
 #
 # On SIGINT a fill prints {"event":"cancelled"} and exits 130, as the real one does. Standard library of the shell only.
@@ -61,6 +63,17 @@ pick|keep|discard)
         esac
     fi
     [ -f "$dir/$command.exit" ] && code=$(cat "$dir/$command.exit")
+    ;;
+doors)
+    if [ -f "$dir/doors.script" ]; then
+        while IFS= read -r line; do
+            case $line in
+            "until "*) while [ ! -f "${line#until }" ]; do sleep 0.01; done ;;
+            *) printf '%s\n' "$line" ;;
+            esac
+        done <"$dir/doors.script"
+    fi
+    cat >>"$dir/notices"
     ;;
 actions)
     [ -f "$dir/actions.delay" ] && sleep "$(cat "$dir/actions.delay")"

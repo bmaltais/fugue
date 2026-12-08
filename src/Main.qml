@@ -648,6 +648,11 @@ ApplicationWindow {
         id: photoCraftComponent
         PhotoCraftWindow {}
     }
+    // Fugue… in PhotoCraft's Filter > Plug-ins, or an action picked there that cannot run now (#847 slice 4): the window comes forward.
+    Connections {
+        target: App.photoCraft
+        function onRaiseRequested() { win.openPhotoCraft() }
+    }
     // The banner's Install for a workflow's missing pack (#91): Settings > Packs, which shows
     // what it is and asks before it installs and before it is trusted.
     Connections {

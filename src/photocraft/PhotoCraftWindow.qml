@@ -110,6 +110,13 @@ ApplicationWindow {
     // The poll runs only while the window is on screen.
     readonly property bool shown: visible && visibility !== Window.Minimized
     onShownChanged: if (win.panel) win.panel.active = win.shown
+    // A run that ends while this window has not the keyboard is also told in PhotoCraft (a notice there).
+    Binding {
+        target: win.panel
+        property: "focused"
+        value: win.active
+        when: win.panel !== null
+    }
 
     // The choosers are rebuilt only when what they list changes, not at each change of the panel (a keystroke in the prompt, a status).
     readonly property string actionRowsKey: win.panel ? JSON.stringify(win.panel.actionOptions) : "[]"

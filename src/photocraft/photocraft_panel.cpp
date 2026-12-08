@@ -4,11 +4,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <utility>
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QImage>
 #include <QProcessEnvironment>
@@ -95,6 +97,10 @@ PhotoCraftPanel::PhotoCraftPanel(QObject *parent) : QObject(parent), m_places(ne
             generate(); // the yes is in the run's flags
     });
     connect(this, &PhotoCraftPanel::finished, m_places, &PhotoCraftPlaces::refresh);
+    connect(this, &PhotoCraftPanel::finished, this, &PhotoCraftPanel::tellPhotoCraft);
+    m_doorsRestart.setSingleShot(true);
+    m_doorsRestart.setInterval(kDoorsRestartMs);
+    connect(&m_doorsRestart, &QTimer::timeout, this, &PhotoCraftPanel::startDoors);
     m_poll.setInterval(1000);
     connect(&m_poll, &QTimer::timeout, this, &PhotoCraftPanel::refresh);
     m_statusLimit.setSingleShot(true);
@@ -126,6 +132,15 @@ PhotoCraftPanel::PhotoCraftPanel(QObject *parent) : QObject(parent), m_places(ne
 
 PhotoCraftPanel::~PhotoCraftPanel() {
     m_poll.stop();
+    m_doorsRestart.stop();
+    if (QProcess *doors = std::exchange(m_doorsProcess, nullptr)) {
+        doors->disconnect(this);
+        doors->closeWriteChannel(); // the end of its input: it takes Fugue's rows out of PhotoCraft and ends
+        if (!doors->waitForFinished(3000)) {
+            doors->kill();
+            doors->waitForFinished(1000);
+        }
+    }
     if (m_fillProcess) {
         QProcess *fill = m_fillProcess;
         m_fillProcess = nullptr;
@@ -708,6 +723,7 @@ void PhotoCraftPanel::setActive(bool active) {
     m_active = active;
     m_places->setActive(active);
     if (active) {
+        startDoors(); // from the first time the window is shown on, for as long as Fugue runs
         m_poll.start();
         QTimer::singleShot(0, this, &PhotoCraftPanel::refresh);
         readModels(); // the first time somebody looks
@@ -744,6 +760,87 @@ void PhotoCraftPanel::dropProcess(QProcess *&process) {
         gone->waitForFinished(1000); // SIGKILL ends it at once: reaped here, so the QProcess never goes while its child runs
     }
     gone->deleteLater();
+}
+
+// --- doors from PhotoCraft (#847 slice 4) -------------------------------------------------------------------------
+
+void PhotoCraftPanel::setFocused(bool focused) {
+    if (focused == m_focused)
+        return;
+    m_focused = focused;
+    emit changed();
+}
+
+void PhotoCraftPanel::startDoors() {
+    if (m_doorsProcess || !askFor())
+        return;
+    QProcess *process = makeProcess(false);
+    process->setStandardInputFile(QString()); // a pipe: notices go in, and its end tells the companion that Fugue is gone
+    process->setStandardErrorFile(QProcess::nullDevice());
+    m_doorsProcess = process;
+    m_doorsBuffer.clear();
+    connect(process, &QProcess::readyReadStandardOutput, this, &PhotoCraftPanel::readDoors);
+    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus how) {
+        if (process != m_doorsProcess)
+            return;
+        dropProcess(m_doorsProcess);
+        if (how == QProcess::NormalExit && code == 2)
+            return; // a companion without `doors` (a usage error): no rows in PhotoCraft, and it is not asked again
+        m_doorsRestart.start();
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || process != m_doorsProcess)
+            return;
+        dropProcess(m_doorsProcess);
+        m_doorsRestart.start();
+    });
+    process->start(m_lookup.argv.first(), m_lookup.argv.mid(1) + QStringList{QStringLiteral("doors"), QStringLiteral("--json")});
+}
+
+void PhotoCraftPanel::readDoors() {
+    if (!m_doorsProcess)
+        return;
+    m_doorsBuffer += m_doorsProcess->readAllStandardOutput();
+    for (qsizetype end = m_doorsBuffer.indexOf('\n'); end >= 0; end = m_doorsBuffer.indexOf('\n')) {
+        const QJsonObject line = QJsonDocument::fromJson(m_doorsBuffer.left(end)).object();
+        m_doorsBuffer.remove(0, end + 1);
+        if (line.value(QStringLiteral("event")).toString() == QLatin1String("door"))
+            openDoor(line.value(QStringLiteral("door")).toString());
+    }
+}
+
+// An action's door runs it with what is chosen for it, no words; "panel" (Fugue…), or an action that cannot run now, brings the window, which
+// says why.
+void PhotoCraftPanel::openDoor(const QString &door) {
+    const bool known = std::any_of(m_actions.cbegin(), m_actions.cend(), [&](const ShownAction &a) { return a.row.name == door; });
+    if (known && !running() && !deciding()) {
+        selectAction(door);
+        if (action() == door && generate())
+            return;
+    }
+    emit raiseRequested();
+}
+
+// A run that ended while the window did not have the keyboard is told where the person is: one notice in PhotoCraft. Its title only: 0.24.3
+// draws a notice's other lines pale on white. A cancel was asked in this window, so it is not told.
+void PhotoCraftPanel::tellPhotoCraft(const QString &outcome) {
+    if (m_focused || !m_doorsProcess || m_doorsProcess->state() != QProcess::Running)
+        return;
+    const ShownAction *shown = selected();
+    const QString label = shown ? shown->label : tr("The action");
+    QString title;
+    QString tone = QStringLiteral("good");
+    if (outcome == QLatin1String("done")) {
+        title = deciding() ? tr("Fugue: %1 done. Choose a variation in Fugue.").arg(label) : tr("Fugue: %1 done").arg(label);
+    } else if (outcome == QLatin1String("failed")) {
+        const QString why = failureLine();
+        title = why.isEmpty() ? tr("Fugue: %1 failed").arg(label) : tr("Fugue: %1 failed. %2").arg(label, why);
+        tone = QStringLiteral("bad");
+    } else {
+        return;
+    }
+    const QJsonObject note{{QStringLiteral("notice"), QJsonObject{{QStringLiteral("title"), title}, {QStringLiteral("tone"), tone}}}};
+    m_doorsProcess->write(QJsonDocument(note).toJson(QJsonDocument::Compact) + '\n');
 }
 
 bool PhotoCraftPanel::askFor() {
