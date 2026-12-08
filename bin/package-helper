@@ -236,7 +236,7 @@ bundle_onnx_cuda() { # lib-folder licences-folder
     extract="$stage/x-$pkg"
     mkdir -p "$extract"
     # Only the versioned shared libraries (soname links included) and the licence: no headers, static libraries or development links.
-    tar -xJf "$archive" -C "$extract" --strip-components=1 --wildcards '*/lib/lib*.so.*' '*/LICENSE*'
+    tar --no-same-owner -xJf "$archive" -C "$extract" --strip-components=1 --wildcards '*/lib/lib*.so.*' '*/LICENSE*'
     [[ -n $(ls "$extract/lib"/lib*.so.* 2>/dev/null) ]] || die "$pkg $version: the archive holds no shared library"
     cp -a "$extract/lib"/lib*.so.* "$lib/"
     license="$(find "$extract" -maxdepth 1 -name 'LICENSE*' | sort | head -1)"
