@@ -117,6 +117,19 @@ ApplicationWindow {
         value: win.active
         when: win.panel !== null
     }
+    // Asked again (File > PhotoCraft panel…), or by a door in PhotoCraft (Fugue…, or an action that cannot run from there now: #847 slice 4),
+    // the window comes forward, in both ways it is made. Wayland has no raise: activating is what brings it forward there.
+    function comeForward() {
+        if (!win.visible || win.visibility === Window.Minimized)
+            win.showNormal()
+        if (Qt.platform.pluginName === "xcb")
+            win.raise()
+        win.requestActivate()
+    }
+    Connections {
+        target: win.panel
+        function onRaiseRequested() { win.comeForward() }
+    }
 
     // The choosers are rebuilt only when what they list changes, not at each change of the panel (a keystroke in the prompt, a status).
     readonly property string actionRowsKey: win.panel ? JSON.stringify(win.panel.actionOptions) : "[]"

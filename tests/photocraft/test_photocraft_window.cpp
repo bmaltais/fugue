@@ -976,6 +976,37 @@ private slots:
         QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 
+    // A door in PhotoCraft (Fugue…, or an action that cannot run from there now, #847 slice 4) brings the window forward where it is the only
+    // window, as `fugue photocraft` makes it (driven 2026-12-08: Fugue… left PhotoCraft focused): activated, and shown again when minimized or hidden.
+    void aDoorBringsTheWindowForward() {
+        QTemporaryDir scene;
+        QTemporaryDir kept;
+        qputenv("FAKE_PC_DIR", scene.path().toUtf8());
+        qputenv("FUGUE_PHOTOCRAFT", fugueSourceDir().toUtf8() + "/tests/photocraft/fake_companion.sh");
+        PhotoCraftPanel panel;
+        panel.setChoicePath(kept.filePath("photocraft.json"));
+        App app(load("{\"fugue\": 1, \"graph\": {\"nodes\": {}}}"));
+        app.photoCraft = &panel;
+        app.windowUrl = QUrl("qrc:/photocraft/PhotoCraftWindow.qml");
+        QVERIFY(app.open());
+        QQuickWindow *window = app.window;
+        QWindow photoCraft; // the window the person picked the door in
+        photoCraft.resize(100, 100);
+        photoCraft.show();
+        photoCraft.requestActivate();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), &photoCraft);
+        emit panel.raiseRequested();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), window);
+        window->showMinimized();
+        emit panel.raiseRequested();
+        QTRY_VERIFY(window->visibility() != QWindow::Minimized);
+        window->hide();
+        emit panel.raiseRequested();
+        QTRY_VERIFY(window->isVisible());
+        app.closeWindow();
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
     // Run on (#847 slice 6): the places Fugue lists are a chooser under Options, what Fugue says of the chosen one is the message, Generate says Download and
     // run where a host gets the models first, and a run that would pass a budget, send the picture off this computer or use a host's own file of a model's name
     // asks first. The question is a sheet in place of the form (spec 4.4 Question): Cancel has the focus, Enter does nothing, Escape is Cancel, the yes is
