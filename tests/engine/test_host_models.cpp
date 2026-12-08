@@ -287,6 +287,12 @@ private slots:
         QCOMPARE(has("gx10", file("fugue/lora", "style/deep.safetensors", 60)), HostHas::Has);   // by the end of its path
         QCOMPARE(has("gx10", file("fugue/checkpoint", "plain.safetensors", 80)), HostHas::Has);  // straight in a root
         QCOMPARE(has("gx10", file("fugue/lora", "other.safetensors")), HostHas::Lacks);
+        // #848: a pick on gx10 carrying another host's hash of its file: gx10's unhashed copy is found by the size the pick carries.
+        QJsonObject podHashed = file("fugue/lora", "flux.safetensors", 50);
+        podHashed.insert("hash", "sha256:" + QString(64, 'b'));
+        QCOMPARE(has("gx10", podHashed), HostHas::ByName);
+        podHashed.remove("size");
+        QCOMPARE(has("gx10", podHashed), HostHas::Lacks); // without the size nothing says it is this file
         QCOMPARE(has("gx10", file("fugue/checkpoint", "fal-ai/flux/schnell")), HostHas::NotAHost); // a name a provider serves, no file
         QCOMPARE(has("elsewhere", file("fugue/lora", "flux.safetensors")), HostHas::NotAHost);
         m_host.on("POST", "/fugue/v1/models", [](const HttpRequest &) {

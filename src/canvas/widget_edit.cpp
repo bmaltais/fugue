@@ -1662,7 +1662,9 @@ QString WidgetEdit::setModel(const QString &node, const QString &input, const QV
 
 HostModelCache &WidgetEdit::hostCache() const { return m_hostCache ? *m_hostCache : HostModelCache::shared(); }
 
-void WidgetEdit::setHostModels(std::function<QList<ProviderInstance>()> instances, HostModelCache *cache, HostModelCache::Make make) {
+void WidgetEdit::setHostModels(std::function<QList<ProviderInstance>()> instances, HostModelCache *cache, HostModelCache::Make make,
+                               int hashPollMs) {
+    m_hashPollMs = hashPollMs;
     m_hostInstances = std::move(instances);
     m_hostCache = cache;
     m_hostMake = std::move(make);
@@ -1792,6 +1794,11 @@ QString WidgetEdit::setRemoteModel(const QString &node, const QString &input, co
     return m_pinNotice;
 }
 
+// The host answered and is hashing: a failed ask keeps the last list, still hashing, and is no reason to ask again.
+namespace {
+bool stillHashing(const HostModelList &list) { return list.error.isEmpty() && list.hashing > 0; }
+} // namespace
+
 // Asks the host to hash the files listed under `name` (in the background, on its side), and learns the hash as it comes (pollHashing).
 void WidgetEdit::askToHash(const ProviderInstance &instance, const QString &name) {
     QStringList names;
@@ -1809,24 +1816,28 @@ void WidgetEdit::askToHash(const ProviderInstance &instance, const QString &name
             QTimer::singleShot(3000, self, [self, instance, names] {
                 if (self)
                     self->hostCache().refresh(instance, true, names, [self, instance](const HostModelList &again) {
-                        if (self && again.hashing > 0)
+                        if (self && stillHashing(again))
                             self->pollHashing(instance, 90);
                     }, self->m_hostMake);
             });
             return;
         }
-        if (list.hashing > 0)
+        if (stillHashing(list))
             self->pollHashing(instance, 90);
     }, m_hostMake);
 }
 
-// Asks a host that is hashing a file again in a couple of seconds, so the rows learn the hash (up to a few minutes).
+// Asks a host that is hashing a file again in a couple of seconds, so the rows learn the hash (up to a few minutes). It stops with
+// this object, when the host is no longer a paired helper here, and at the first ask that fails.
 void WidgetEdit::pollHashing(const ProviderInstance &instance, int tries) {
     if (tries <= 0)
         return;
     QPointer<WidgetEdit> self(this);
-    QTimer::singleShot(2000, this, [self, instance, tries] {
+    QTimer::singleShot(m_hashPollMs, this, [self, instance, tries] {
         if (!self)
+            return;
+        const QList<ProviderInstance> helpers = self->pairedHelpers();
+        if (std::none_of(helpers.cbegin(), helpers.cend(), [&instance](const ProviderInstance &each) { return each.name == instance.name; }))
             return;
         self->hostCache().refresh(instance, false, {}, [self, instance, tries](const HostModelList &list) {
             if (!self)
@@ -1836,7 +1847,7 @@ void WidgetEdit::pollHashing(const ProviderInstance &instance, int tries) {
                     self->placeHostModels(key, *type);
             ++self->m_modelsRevision;
             emit self->modelsChanged();
-            if (list.hashing > 0)
+            if (stillHashing(list))
                 self->pollHashing(instance, tries - 1);
         }, self->m_hostMake);
     });

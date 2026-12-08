@@ -273,9 +273,9 @@ public:
     Q_INVOKABLE QString setModel(const QString &node, const QString &input, const QVariantMap &handle);
     // --- models on a paired host (#735) ---
     // Where the picker finds the paired helpers and their kept model lists: by default providers.json's paired helpers and
-    // HostModelCache::shared(); `make` is how a refresh reaches a host (tests).
+    // HostModelCache::shared(); `make` is how a refresh reaches a host, `hashPollMs` how often a hashing host is asked again (tests).
     void setHostModels(std::function<QList<fugue::ProviderInstance>()> instances, fugue::HostModelCache *cache,
-                       fugue::HostModelCache::Make make = {});
+                       fugue::HostModelCache::Make make = {}, int hashPollMs = 2000);
     // Picks a model that is on the paired host `host` (a row of models() with `remote`): the provider nodes that take the model (the
     // ones linked to this input's node through model ports) are pinned to `host`, as one undo step. Its handle carries the content hash
     // when the host knows it; else it names the file by its name and size (isHostFile), the run finds it on the host by both (and asks
@@ -538,6 +538,7 @@ private:
     std::function<QList<fugue::ProviderInstance>()> m_hostInstances;
     fugue::HostModelCache *m_hostCache = nullptr; // null: the shared one
     fugue::HostModelCache::Make m_hostMake;
+    int m_hashPollMs = 2000;
     QString m_pinNotice; // set by write() when a host pin was left as it was
     fugue::HostModelCache &hostCache() const;
     QList<fugue::ProviderInstance> providerInstances() const;

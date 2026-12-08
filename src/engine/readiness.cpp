@@ -585,6 +585,16 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
         // and any other node reads this machine's file. A model on two targets is checked on both: the host's list for each host it goes to
         // (a row to get it there, even when the file is here) and this machine's files for the nodes that stay.
         QJsonArray entries = wanted;
+        // A file with no hash (a host's, picked by name #848) is no file this computer can give a node: say so now, not at the run.
+        const auto nameOnlyHere = [&plan](const QJsonObject &handle) {
+            plan.problems << problem(QStringLiteral("model_missing"),
+                                     QStringLiteral("%1 is named by its name only (a host's file, not hashed), so this computer cannot use it.")
+                                         .arg(handle.value(QStringLiteral("name")).toString()),
+                                     QStringLiteral("Run the nodes that take it on the host that has it, or put the file in this computer's model folder and pick it again."));
+        };
+        if (!optional && !readByTargets(request, env)) // no host to read on (every host off): each such file is read here
+            for (const QJsonValue file : request.unhashedFiles)
+                nameOnlyHere(file.toObject());
         if (!optional && readByTargets(request, env)) {
             entries = QJsonArray();
             bool unknown = false;
@@ -636,11 +646,8 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                 if (here || hosts.isEmpty()) {
                     if (!entry.value(QStringLiteral("hash")).toString().isEmpty())
                         entries.append(entry);
-                    else // a file with no hash (a host's, picked by name #848) is no file this computer can give a node: say so now, not at the run
-                        plan.problems << problem(QStringLiteral("model_missing"),
-                                                 QStringLiteral("%1 is named by its name only (a host's file, not hashed), so this computer cannot use it.")
-                                                     .arg(handle.value(QStringLiteral("name")).toString()),
-                                                 QStringLiteral("Run the nodes that take it on the host that has it, or put the file in this computer's model folder and pick it again."));
+                    else
+                        nameOnlyHere(handle);
                 }
                 for (const QString &host : std::as_const(hosts)) {
                     const HostHas has = env.hostHas ? env.hostHas(host, asked) : HostHas::Unknown;

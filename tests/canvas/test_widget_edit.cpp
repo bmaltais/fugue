@@ -12,6 +12,8 @@
 #include <QTemporaryDir>
 #include <QScopeGuard>
 #include <QtTest>
+#include <functional>
+#include <memory>
 #include <QUndoStack>
 
 #include "canvas/canvas_model.h"
@@ -754,6 +756,61 @@ private slots:
         f.canvas.commit(without, "Delete");
         QCOMPARE(f.canvas.document().graph.nodes.value("sample").provider, QString());
         QVERIFY(!f.canvas.document().layout.value("nodes").toObject().value("sample").toObject().contains("host_pin"));
+    }
+
+    // #848: after a pick of a file the host has not hashed, the host is asked again while it hashes, and no longer once an ask fails
+    // (the kept list still says hashing), the host is no longer paired here, or the widget editor is gone.
+    void hashPollingStopsAtAFailedAskAGoneHostOrAGoneEditor() {
+        ProviderInstance gx10;
+        gx10.name = QStringLiteral("gx10");
+        gx10.type = QStringLiteral("fugue-helper");
+        gx10.address = QStringLiteral("http://gx10.example:8787");
+        fugue::test::FakeHttpServer host;
+        QVERIFY(host.listen());
+        bool fail = false;
+        host.on("POST", "/fugue/v1/models", [&](const fugue::test::HttpRequest &) {
+            if (fail)
+                return fugue::test::HttpResponse{500, QByteArrayLiteral(R"({"error": {"code": "helper_failed", "message": "boom"}})")};
+            const QJsonObject reply{{"models", QJsonArray{QJsonObject{{"name", "diffusion_models/unhashed.gguf"}, {"size", 5.0}, {"sha256", QJsonValue()},
+                                                                      {"folder", "diffusion_models"}}}},
+                                    {"hashing", 1}};
+            return fugue::test::HttpResponse{200, QJsonDocument(reply).toJson(QJsonDocument::Compact)};
+        });
+        const auto reach = [&host](const ProviderInstance &paired) {
+            ProviderInstance atTheFake = paired;
+            atTheFake.address = QString::fromLatin1(host.origin());
+            return createProvider(atTheFake);
+        };
+        const auto asks = [&host] { return int(host.requestsTo("POST", "/fugue/v1/models").size()); };
+        const QVariantMap handle{{"resource", "fugue/diffusion-model"}, {"name", "unhashed.gguf"}, {"size", 5.0}};
+        const char *graph = R"({"fugue": 1,
+          "graph": {"nodes": {"load": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {}},
+                              "sample": {"type": "fugue/sampler", "version": "1.5.0", "inputs": {"model": {"from": "load.model"}}}}},
+          "layout": {"nodes": {"load": {"pos": [0, 0]}, "sample": {"pos": [400, 0]}}}})";
+        // Polls until `stop` is done, then asks no more over many intervals.
+        const auto stopsAfter = [&](const std::function<void(std::unique_ptr<Fixture> &, bool &paired)> &stop) {
+            QTemporaryDir kept;
+            HostModelCache cache(kept.filePath("lists"));
+            bool fetched = false;
+            fail = false;
+            cache.refresh(gx10, false, {}, [&fetched](const HostModelList &) { fetched = true; }, reach);
+            QTRY_VERIFY_WITH_TIMEOUT(fetched, 5000);
+            bool paired = true;
+            auto f = std::make_unique<Fixture>();
+            f->canvas.setDocument(document(graph));
+            f->edits.setHostModels([&paired, gx10] { return paired ? QList<ProviderInstance>{gx10} : QList<ProviderInstance>{}; }, &cache, reach, 10);
+            const int before = asks();
+            QCOMPARE(f->edits.setRemoteModel("load", "diffusion_model", handle, "gx10"), QString());
+            QTRY_VERIFY_WITH_TIMEOUT(asks() >= before + 3, 5000); // the hash ask, then polls
+            stop(f, paired);
+            QTest::qWait(40);
+            const int settled = asks();
+            QTest::qWait(150);
+            QCOMPARE(asks(), settled);
+        };
+        stopsAfter([&fail](std::unique_ptr<Fixture> &, bool &) { fail = true; });
+        stopsAfter([](std::unique_ptr<Fixture> &, bool &paired) { paired = false; });
+        stopsAfter([](std::unique_ptr<Fixture> &f, bool &) { f.reset(); });
     }
 
     // #848: with a host's list known, the picker's chips are All, This computer and the host, each with its count; the menu opens on where

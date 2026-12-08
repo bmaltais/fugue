@@ -272,9 +272,12 @@ PlacedModels placeModels(const QList<PlaceFile> &local, const QList<HostPlace> &
         };
         const auto before = [&key](const Item *a, const Item *b) { return key(a) < key(b); };
         const Item *first = *std::min_element(files.begin(), files.end(), before);
-        const Item *hashed = nullptr; // the first copy with a hash, in the same order
+        // The picked copy's hash, else the first hashed copy of its very size (in the same order): a copy of another size, or a
+        // copy beside an unsized pick, may be another file, and the pick's host would be sent looking for it by hash (#848).
+        const qint64 size = knownSize(*first->file);
+        const Item *hashed = nullptr;
         for (const Item *item : files)
-            if (!item->file->hash.isEmpty() && (!hashed || before(item, hashed)))
+            if (!item->file->hash.isEmpty() && size > 0 && knownSize(*item->file) == size && (!hashed || before(item, hashed)))
                 hashed = item;
         const bool maybe = std::any_of(files.begin(), files.end(), [&names](const Item *item) { return names.couldBe(*item->file); });
         QList<ModelAt> at = marksOf(*first->file, files, hosts, out.compared);
@@ -352,7 +355,7 @@ ListedModel hostOnlyModel(const HostOnlyFile &only) {
     model.name = only.file.name;
     model.size = std::max<qint64>(0, only.file.size);
     model.handle = diskHandle(only.file.type, only.file.name, only.hash);
-    if (only.hash.isEmpty() && model.size > 0)
+    if (model.size > 0) // the picked copy's: with a hash its host has not computed, its file is still found there by name and size
         model.handle.insert(QStringLiteral("size"), double(model.size));
     model.status = QStringLiteral("ready");
     model.remote = true;

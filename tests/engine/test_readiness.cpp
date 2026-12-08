@@ -416,8 +416,8 @@ private slots:
         e.hostHas = [](const QString &, const QJsonObject &) { return HostHas::Has; };
         const ReadinessPlan there = buildReadinessPlan(picked, e);
         QVERIFY(there.problems.isEmpty() && there.models.isEmpty());
-        picked.runOn.clear(); // not on a host: this machine's files, which are not looked for
-        QVERIFY(buildReadinessPlan(picked, e).problems.isEmpty());
+        picked.runOn.clear(); // not on a host: read here, where a file named by its name only cannot be used (#848)
+        QVERIFY(buildReadinessPlan(picked, e).problems.first().message.contains("this computer cannot use it"));
     }
 
     // #848: a host's file picked by name and size, its nodes pinned to gx10 by the pick. On gx10 (the pin) it is there. Run on another host
@@ -443,6 +443,12 @@ private slots:
         QCOMPARE(plan.problems.size(), 1);
         QVERIFY(plan.problems.first().message.startsWith("spark does not have flux.safetensors"));
         r.runOn = QStringLiteral("local");
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.problems.size(), 1);
+        QVERIFY(plan.problems.first().message.contains("this computer cannot use it"));
+        // Every host disabled after the pick: no host list to ask (no hostHas), so the file is read here and Get ready says so too.
+        r.runOn = QStringLiteral("auto");
+        e.hostHas = {};
         plan = buildReadinessPlan(r, e);
         QCOMPARE(plan.problems.size(), 1);
         QVERIFY(plan.problems.first().message.contains("this computer cannot use it"));
