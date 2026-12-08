@@ -4,7 +4,8 @@ import Fugue
 
 // The PhotoCraft panel's one message (docs/photocraft-panel.md "Messages"), in PhotoCraft's look (craft's bar notice): a full-width bar in
 // its tone's colours (`tone`: info, warn, bad or good), radius 4, a glyph, the words with the one thing to do about it under them (a ghost
-// button, `actionText`), and at its end a copy button for words worth copying (`copyText`) and a dismiss button (`dismissible`). The window decides
+// button, `actionText`), what a machine said under a Details disclosure (`details`: a reason, a URL, a line it could not read; the copy button is
+// inside it), and at its end a dismiss button (`dismissible`). The window decides
 // which message shows; this only draws it. Its words are also `text`, and its title item is objectName + "Title" (as KitNotice's).
 Rectangle {
     id: bar
@@ -15,7 +16,7 @@ Rectangle {
     property string actionGlyph
     property string actionName // the action button's objectName
     property string actionTip
-    property string copyText
+    property string details
     property bool dismissible: false
     signal action()
     signal dismissed()
@@ -60,6 +61,13 @@ Rectangle {
                 color: bar.c["status" + bar.key + "Fg"]
                 textFormat: Text.PlainText
             }
+            PhotoCraftDetails {
+                objectName: bar.objectName + "Details"
+                Layout.fillWidth: true
+                craft: bar.craft
+                text: bar.details
+                ink: bar.c["status" + bar.key + "Fg"]
+            }
             PhotoCraftButton {
                 objectName: bar.actionName
                 craft: bar.craft
@@ -71,16 +79,6 @@ Rectangle {
                 tip: bar.actionTip
                 onTapped: bar.action()
             }
-        }
-        PhotoCraftButton {
-            objectName: bar.objectName + "Copy"
-            craft: bar.craft
-            Layout.alignment: Qt.AlignTop
-            visible: bar.copyText !== ""
-            kind: "icon"
-            glyph: "copy"
-            tip: qsTr("Copy these words")
-            onTapped: App.copyText(bar.copyText)
         }
         PhotoCraftButton {
             objectName: bar.objectName + "Dismiss"

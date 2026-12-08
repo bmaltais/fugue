@@ -58,6 +58,8 @@ public:
     const QVariantMap &sizes() const { return m_sizes; }
     CanvasLook *look() const { return m_look; }
     QString font() const;
+    // The files and folders watched for PhotoCraft's choice (tests).
+    QStringList watched() const { return m_watcher.files() + m_watcher.directories(); }
 
 signals:
     void changed();

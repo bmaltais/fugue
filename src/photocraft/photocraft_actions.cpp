@@ -9,25 +9,37 @@ namespace fugue::photocraft {
 namespace {
 
 // Fugue's words, one table: the companion's name, then the words. The texts are listed with QT_TRANSLATE_NOOP and translated when they are
-// shown. The labels are the Canvas task bar's (the names of its actions: Generative fill, Remove, Expand, Upscale, Remove background). The button
-// is Generate for every action, as the task bar's is.
+// shown. The labels are the Canvas task bar's (the names of its actions: Generative fill, Remove, Expand, Upscale, Remove background). The
+// primary says what pressing it does, with the More menu's name where it fits (spec 4.3: Remove background on both).
 struct ActionWords {
     const char *name;
     const char *label;
+    const char *shortLabel;
+    const char *verb;
+    ActionPlace place = ActionPlace::Bar;
+    const char *glyph = "";
+    const char *description = nullptr;
     const char *promptLabel = nullptr;   // an action whose prompt is not "what to put in the selection" says what it is
     const char *promptBlocker = nullptr;
 };
 constexpr ActionWords kActions[] = {
-    {"fill", QT_TRANSLATE_NOOP("PhotoCraft", "Generative fill"), QT_TRANSLATE_NOOP("PhotoCraft", "What to put in the selection, or leave empty")},
-    {"remove", QT_TRANSLATE_NOOP("PhotoCraft", "Remove")},
-    {"expand", QT_TRANSLATE_NOOP("PhotoCraft", "Expand")},
-    {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale")},
-    {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background")},
-    {"create", QT_TRANSLATE_NOOP("PhotoCraft", "Create"), QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture"),
-     QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture.")},
-    {"select", QT_TRANSLATE_NOOP("PhotoCraft", "Select by words"), QT_TRANSLATE_NOOP("PhotoCraft", "What to select"),
+    {"fill", QT_TRANSLATE_NOOP("PhotoCraft", "Generative fill"), QT_TRANSLATE_NOOP("PhotoCraft", "Fill"), QT_TRANSLATE_NOOP("PhotoCraft", "Generate"),
+     ActionPlace::Bar, "", nullptr, QT_TRANSLATE_NOOP("PhotoCraft", "Describe what goes here, or leave empty to fill from around it")},
+    {"remove", QT_TRANSLATE_NOOP("PhotoCraft", "Remove"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove"),
+     ActionPlace::Bar, "", QT_TRANSLATE_NOOP("PhotoCraft", "Removes what is selected and fills in from around it.")},
+    {"expand", QT_TRANSLATE_NOOP("PhotoCraft", "Expand"), QT_TRANSLATE_NOOP("PhotoCraft", "Expand"), QT_TRANSLATE_NOOP("PhotoCraft", "Expand"),
+     ActionPlace::Bar, "", nullptr, QT_TRANSLATE_NOOP("PhotoCraft", "Describe the new area (optional)")},
+    {"create", QT_TRANSLATE_NOOP("PhotoCraft", "Create"), QT_TRANSLATE_NOOP("PhotoCraft", "Create"), QT_TRANSLATE_NOOP("PhotoCraft", "Create"),
+     ActionPlace::Make, "image-plus", nullptr, QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture"), QT_TRANSLATE_NOOP("PhotoCraft", "Describe the picture.")},
+    {"select", QT_TRANSLATE_NOOP("PhotoCraft", "Select by words"), QT_TRANSLATE_NOOP("PhotoCraft", "Select"), QT_TRANSLATE_NOOP("PhotoCraft", "Select"),
+     ActionPlace::Select, "text-cursor-input", nullptr, QT_TRANSLATE_NOOP("PhotoCraft", "What to select, e.g. the left flower pot"),
      QT_TRANSLATE_NOOP("PhotoCraft", "Say what to select.")},
-    {"select-subject", QT_TRANSLATE_NOOP("PhotoCraft", "Select subject")},
+    {"select-subject", QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"), QT_TRANSLATE_NOOP("PhotoCraft", "Subject"), QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"),
+     ActionPlace::Select, "scan", QT_TRANSLATE_NOOP("PhotoCraft", "Finds the main subject and selects it.")},
+    {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"), QT_TRANSLATE_NOOP("PhotoCraft", "Cut out"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"),
+     ActionPlace::Picture, "scissors", QT_TRANSLATE_NOOP("PhotoCraft", "Keeps the subject on a new layer.")},
+    {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"), QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"), QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"),
+     ActionPlace::Picture, "scaling"},
 };
 
 struct InputWords {
@@ -35,17 +47,17 @@ struct InputWords {
     const char *label;
 };
 constexpr InputWords kInputs[] = {
-    {"ratio", QT_TRANSLATE_NOOP("PhotoCraft", "Grow the canvas to")},
+    {"ratio", QT_TRANSLATE_NOOP("PhotoCraft", "Shape")},
     {"orientation", QT_TRANSLATE_NOOP("PhotoCraft", "Orientation")},
-    {"side", QT_TRANSLATE_NOOP("PhotoCraft", "Grow the canvas on")},
-    {"amount", QT_TRANSLATE_NOOP("PhotoCraft", "Grow by")},
+    {"side", QT_TRANSLATE_NOOP("PhotoCraft", "Side")},
+    {"amount", QT_TRANSLATE_NOOP("PhotoCraft", "Amount")},
     {"scale", QT_TRANSLATE_NOOP("PhotoCraft", "Scale")},
     {"method", QT_TRANSLATE_NOOP("PhotoCraft", "Method")},
     {"strength", QT_TRANSLATE_NOOP("PhotoCraft", "Strength")}, // Fugue's own name for it: the Canvas task bar's Advanced popover says it too
     {"model", QT_TRANSLATE_NOOP("PhotoCraft", "Model")}, // the task bar's Advanced popover says it too
-    {"repaint_margin", QT_TRANSLATE_NOOP("PhotoCraft", "Repaint margin")}, // the name of Fugue's own input: the Canvas task bar's Advanced popover says it too
+    {"repaint_margin", QT_TRANSLATE_NOOP("PhotoCraft", "Margin")}, // Fugue's Repaint margin: the full name does not fit the 88 px label column
     {"size", QT_TRANSLATE_NOOP("PhotoCraft", "Size")},
-    {"result_as", QT_TRANSLATE_NOOP("PhotoCraft", "Result as")},
+    {"result_as", QT_TRANSLATE_NOOP("PhotoCraft", "Output")},
 };
 
 struct ChoiceWords {
@@ -79,7 +91,7 @@ constexpr ChoiceWords kChoices[] = {
     {"size", "landscape", QT_TRANSLATE_NOOP("PhotoCraft", "Landscape"), QT_TRANSLATE_NOOP("PhotoCraft", "landscape")},
     {"size", "portrait", QT_TRANSLATE_NOOP("PhotoCraft", "Portrait"), QT_TRANSLATE_NOOP("PhotoCraft", "portrait")},
     {"result_as", "image", QT_TRANSLATE_NOOP("PhotoCraft", "New image"), QT_TRANSLATE_NOOP("PhotoCraft", "a new image")},
-    {"result_as", "layer", QT_TRANSLATE_NOOP("PhotoCraft", "Layer in this image"), QT_TRANSLATE_NOOP("PhotoCraft", "a layer")},
+    {"result_as", "layer", QT_TRANSLATE_NOOP("PhotoCraft", "New layer"), QT_TRANSLATE_NOOP("PhotoCraft", "a layer")},
 };
 
 QString said(const char *text) { return QCoreApplication::translate("PhotoCraft", text); }
@@ -111,6 +123,12 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
         ShownAction shown;
         shown.row = row;
         shown.label = said(words->label);
+        shown.shortLabel = said(words->shortLabel);
+        shown.verb = said(words->verb);
+        shown.place = words->place;
+        shown.glyph = QLatin1String(words->glyph);
+        if (words->description)
+            shown.description = said(words->description);
         if (words->promptLabel)
             shown.promptLabel = said(words->promptLabel);
         if (words->promptBlocker)
@@ -169,6 +187,9 @@ QList<ShownAction> shownActions(const QList<ActionRow> &rows) {
         }
         out.append(shown);
     }
+    // In the table's order, not the companion's: the bar's Fill, Remove, Expand, then the More menu's groups (spec 4.3).
+    const auto rank = [](const ShownAction &action) { return actionWords(action.row.name) - std::begin(kActions); };
+    std::stable_sort(out.begin(), out.end(), [&](const ShownAction &a, const ShownAction &b) { return rank(a) < rank(b); });
     return out;
 }
 

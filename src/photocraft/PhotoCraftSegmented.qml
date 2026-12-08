@@ -4,18 +4,19 @@ import QtQuick.Layouts
 import Fugue
 
 // A choice of a few short options side by side in PhotoCraft's look (craft's Segmented), for the PhotoCraft panel only: equal segments
-// 24 high, 4 apart; the chosen one raised (`state.selected` with a 1 px edge), the others bare in the muted ink. One tab stop: Left and
-// Right (mirrored right to left) choose the next one, Home and End the ends. `moved(index)` says a choice; `currentIndex` is the host's.
+// (PhotoCraftSegment) 4 apart, the chosen one raised. A group of radio buttons to assistive tools, and one tab stop: Left and Right (mirrored right
+// to left) choose the next one, Home and End the ends. `moved(index)` says a choice; `currentIndex` is the host's (-1: none of them, as the
+// action bar's while an action of its More menu is chosen). An option with a glyph (`glyphs`) shows it alone, its text as its tooltip.
 Item {
     id: seg
     required property PhotoCraftTheme craft
     property var options: []
+    property var glyphs: [] // a Lucide name for an option shown as an icon (Expand's sides), "" or nothing for one shown as its text
     property var optionNames: [] // an object name for each option, for a test or a tool that presses one
     property int currentIndex: 0
-    property string text // the name assistive tools say
+    property string text // the name assistive tools say for the group
     signal moved(int index)
 
-    readonly property var c: craft.colors
     readonly property var s: craft.sizes
     implicitHeight: s.control
     // Equal segments, each as wide as the widest text needs.
@@ -30,9 +31,8 @@ Item {
     }
     activeFocusOnTab: enabled
     opacity: enabled ? 1 : 0.6
-    Accessible.role: Accessible.RadioButton
+    Accessible.role: Accessible.Grouping
     Accessible.name: text
-    Accessible.description: currentIndex >= 0 && currentIndex < options.length ? String(options[currentIndex]) : ""
 
     function step(by) {
         const next = Math.max(0, Math.min(options.length - 1, currentIndex + by))
@@ -52,58 +52,35 @@ Item {
     }
 
     RowLayout {
-        id: row
         anchors.fill: parent
         spacing: seg.s.gapInline
         Repeater {
             model: seg.options
-            delegate: Item {
+            delegate: PhotoCraftSegment {
                 id: option
                 required property var modelData
                 required property int index
+                craft: seg.craft
                 objectName: seg.optionNames[index] ?? ""
-                readonly property bool chosen: index === seg.currentIndex
                 Layout.fillWidth: true
                 Layout.preferredWidth: Math.max(0, (seg.width - Math.max(0, seg.options.length - 1) * seg.s.gapInline) / Math.max(1, seg.options.length))
                 Layout.fillHeight: true
-                Rectangle {
-                    anchors.fill: parent
-                    radius: seg.s.radiusControl
-                    color: option.chosen ? (over.hovered ? seg.c.stateSelectedHover : seg.c.stateSelected) : over.hovered && seg.enabled ? seg.c.stateHover : "transparent"
-                    border.width: option.chosen ? 1 : 0
-                    border.color: seg.c.lineControlEdge
-                }
-                Text {
-                    id: label
-                    anchors.centerIn: parent
-                    width: Math.min(implicitWidth, parent.width - 4)
-                    elide: Text.ElideRight
-                    text: String(option.modelData)
-                    font.family: seg.craft.font
-                    font.pixelSize: Math.round(seg.s.labelSize)
-                    color: option.chosen ? seg.c.textOnSelected : seg.c.textMuted
-                    textFormat: Text.PlainText
-                }
-                HoverHandler { id: over }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (seg.activeFocusOnTab)
-                            seg.forceActiveFocus(Qt.MouseFocusReason)
-                        if (!option.chosen)
-                            seg.moved(option.index)
-                    }
+                text: String(modelData)
+                glyph: seg.glyphs[index] ?? ""
+                chosen: index === seg.currentIndex
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: text
+                Accessible.checkable: true
+                Accessible.checked: chosen
+                Accessible.onPressAction: if (!chosen) seg.moved(index)
+                onClicked: {
+                    if (seg.activeFocusOnTab)
+                        seg.forceActiveFocus(Qt.MouseFocusReason)
+                    if (!option.chosen)
+                        seg.moved(option.index)
                 }
             }
         }
     }
-    Rectangle { // keyboard focus
-        anchors { fill: parent; margins: -1 }
-        radius: seg.s.radiusControl + 1
-        color: "transparent"
-        border.width: seg.s.strokeFocus
-        border.color: seg.c.lineFocus
-        visible: seg.activeFocus && FocusInput.keyboard
-    }
+    PhotoCraftFocusRing { craft: seg.craft; target: seg; radius: seg.s.radiusControl + 1; anchors.margins: -1 }
 }

@@ -12,6 +12,13 @@ import Fugue
 Item {
     id: tipStyle
     required property CanvasLook look // App.theme.look
+    // The engine has one tooltip for all of Fugue's windows, and the last ToolTipStyle made binds it. So the look is that of the window that holds
+    // the control under the pointer: a window with a look of its own (its `look` property: the PhotoCraft panel's is PhotoCraft's) styles its
+    // tooltips, any other gets `look`. Every ToolTipStyle then binds the same values, whichever was made last.
+    readonly property CanvasLook shownLook: {
+        const shownIn = tip.parent ? tip.parent.Window.window : null
+        return shownIn && shownIn.look ? shownIn.look : look
+    }
     // The width of the window that made this: the tooltip never exceeds it. The one popup of the engine is shown by whichever of the
     // application's windows holds the control, and then its width counts (Settings can be narrower than the main window, #748).
     required property real windowWidth
@@ -33,12 +40,12 @@ Item {
         tip.exit = null
         // No visual parent: the popup takes them into its own item (a parent that is hidden, like this item, would hide them);
         // the properties keep them from being collected before that.
-        card = cardComponent.createObject(null, {look: Qt.binding(() => tipStyle.look)})
+        card = cardComponent.createObject(null, {look: Qt.binding(() => tipStyle.shownLook)})
         label = textComponent.createObject(null, {
             text: Qt.binding(() => tipStyle.tip.text),
-            color: Qt.binding(() => tipStyle.look.text)
+            color: Qt.binding(() => tipStyle.shownLook.text)
         })
-        label.font.pixelSize = Qt.binding(() => tipStyle.look.labelSize)
+        label.font.pixelSize = Qt.binding(() => tipStyle.shownLook.labelSize)
         tip.background = card
         tip.contentItem = label
     }
@@ -46,10 +53,10 @@ Item {
     property Text label: null
     Component { id: cardComponent; PopupCard {} }
     Component { id: textComponent; Text { textFormat: Text.PlainText; wrapMode: Text.Wrap } }
-    Binding { target: tipStyle.tip; property: "leftPadding"; value: 1.75 * tipStyle.look.unit }
-    Binding { target: tipStyle.tip; property: "rightPadding"; value: 1.75 * tipStyle.look.unit }
-    Binding { target: tipStyle.tip; property: "topPadding"; value: 1.25 * tipStyle.look.unit }
-    Binding { target: tipStyle.tip; property: "bottomPadding"; value: 1.25 * tipStyle.look.unit }
+    Binding { target: tipStyle.tip; property: "leftPadding"; value: 1.75 * tipStyle.shownLook.unit }
+    Binding { target: tipStyle.tip; property: "rightPadding"; value: 1.75 * tipStyle.shownLook.unit }
+    Binding { target: tipStyle.tip; property: "topPadding"; value: 1.25 * tipStyle.shownLook.unit }
+    Binding { target: tipStyle.tip; property: "bottomPadding"; value: 1.25 * tipStyle.shownLook.unit }
 
     Binding {
         target: tipStyle.tip

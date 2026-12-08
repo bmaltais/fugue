@@ -43,6 +43,8 @@ public:
     bool busy() const { return m_queue.busy(); }
     QString what() const { return busy() ? m_what : QString(); }
     QString label() const;
+    // "2 of 3" while more than one file is in the line; empty for one (or none).
+    QString countText() const;
     QString progressText() const;
     double fraction() const;
     QString failure() const { return m_failure; }

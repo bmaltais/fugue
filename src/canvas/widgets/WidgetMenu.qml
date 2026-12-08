@@ -7,7 +7,7 @@ import "../../menu/placement.js" as Placement
 import "../../kit"
 import "../../kit/KitKeys.js" as KitKeys
 
-// The list a choice, seed or model widget opens: entries of {text, value, detail, note, tip,
+// The list a choice, seed or model widget opens: entries of {text, value, detail, note, tip, glyph (a 12 px icon before the text),
 // checked, enabled, heading, separator, keep, dim, keywords, place, placeHost}. A `heading` names the group of entries below it, a
 // `separator` (with `enabled: false`) is a hairline between two chunks that need no name (the Gaps rule); a
 // `note` is a second, smaller line; a `dim` entry can be chosen but reads as one the list
@@ -262,7 +262,8 @@ Popup {
             width: ListView.view.width - list.edge // the highlight stays out of the scroll bar's gutter
             anchors.left: parent ? parent.left : undefined // the gutter is at the end: the right, the left right to left (an anchor mirrors; a read of LayoutMirroring.enabled for x was seen not to follow it)
             // Where the row's text starts, from its start edge (the left, the right right to left).
-            readonly property real textStart: hasThumbnail ? height + 4 : heading ? 8 : 8 + 12 + 6
+            readonly property bool hasGlyph: (modelData.glyph ?? "") !== ""
+            readonly property real textStart: hasThumbnail ? height + 4 : heading ? 8 : 8 + 12 + 6 + (hasGlyph ? 12 + 6 : 0)
             readonly property bool hasThumbnail: modelData.thumbnail !== undefined
             readonly property bool heading: modelData.heading === true
             readonly property bool separator: modelData.separator === true
@@ -295,6 +296,17 @@ Popup {
                 look: menu.look
                 color: menu.look.accent
                 opacity: entry.dimmed ? 0.5 : 1 // with its text
+                font.pixelSize: 12
+            }
+            Glyph { // the entry's own icon, after the check's column
+                visible: entry.hasGlyph
+                anchors.left: parent.left
+                anchors.leftMargin: 8 + 12 + 6
+                anchors.verticalCenter: parent.verticalCenter
+                name: entry.modelData.glyph ?? ""
+                look: menu.look
+                color: menu.look.label
+                opacity: entry.dimmed ? 0.5 : 1
                 font.pixelSize: 12
             }
             // Decoded small and only as the row scrolls into view.

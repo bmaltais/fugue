@@ -6,12 +6,14 @@
 #include <algorithm>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QImage>
 #include <QProcessEnvironment>
 #include <QRandomGenerator>
+#include <QStandardPaths>
 
 #include "canvas/canvas_actions.h"
 #include "engine/json.h"
@@ -54,7 +56,7 @@ ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action,
             continue;
         if (actions.downloading()) {
             out.kind = ModelsReadiness::Kind::Downloading;
-            out.progress = actions.downloadText();
+            out.progress = actions.downloadProgress();
             return out;
         }
         if (map.value(QStringLiteral("broken")).toBool()) {
@@ -62,8 +64,7 @@ ModelsReadiness readinessOfAction(CanvasActions &actions, const QString &action,
             out.reason = map.value(QStringLiteral("reason")).toString();
         } else if (map.value(QStringLiteral("packMissing")).toBool()) {
             out.kind = ModelsReadiness::Kind::Broken;
-            // In words, and where to go: the Packs page of Settings is where the task bar's Install… leads.
-            out.reason = QObject::tr("%1. Install it in Settings > Packs.").arg(map.value(QStringLiteral("packText")).toString());
+            out.packMissing = true; // the panel words it with the action's name (modelsText)
         } else if (const QVariantMap with = actions.missingWithModel(action, model); with.value(QStringLiteral("missing")).toInt() > 0) {
             // As a command line runs the action: the file chosen, or its own model, and not what the task bar's Advanced popover remembers.
             out.kind = ModelsReadiness::Kind::Missing;
@@ -185,13 +186,20 @@ void PhotoCraftPanel::setChoicePath(const QString &path) {
     m_choicePath = path;
     if (path.isEmpty())
         return;
-    if (const Result<QJsonObject> read = readJsonObject(path))
+    if (const Result<QJsonObject> read = readJsonObject(path)) {
         m_wanted = read->value(QStringLiteral("action")).toString();
+        m_variationCount = qMax(1, read->value(QStringLiteral("variations")).toInt(1));
+        m_optionsOpen = read->value(QStringLiteral("options")).toBool(false);
+    }
 }
 
 void PhotoCraftPanel::saveChoice() const {
-    if (!m_choicePath.isEmpty() && !m_wanted.isEmpty())
-        writeJsonFile(m_choicePath, QJsonObject{{"action", m_wanted}});
+    if (m_choicePath.isEmpty())
+        return;
+    QJsonObject kept{{"variations", m_variationCount}, {"options", m_optionsOpen}};
+    if (!m_wanted.isEmpty())
+        kept.insert(QStringLiteral("action"), m_wanted);
+    writeJsonFile(m_choicePath, kept);
 }
 
 // --- what the window says -----------------------------------------------------------------------------------------
@@ -213,29 +221,42 @@ QString PhotoCraftPanel::phaseName() const {
     return {};
 }
 
+namespace {
+
+// What the companion's status code says of PhotoCraft while it cannot be used: not running (Start PhotoCraft is the way), or running but in a
+// state Fugue cannot work with (Check again is, and Start PhotoCraft never is).
+bool photoCraftRuns(const StatusReply &status) {
+    return !status.code.isEmpty() && status.code != QLatin1String("not_launched");
+}
+
+// PhotoCraft's settings file as the person finds it: ~/.config/photocraft/config.toml (its own folder name; XDG_CONFIG_HOME is followed).
+QString photoCraftConfigFile() {
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/photocraft/config.toml");
+    const QString home = QDir::homePath();
+    return path.startsWith(home + QLatin1Char('/')) ? QStringLiteral("~") + path.mid(home.size()) : path;
+}
+
+} // namespace
+
 QString PhotoCraftPanel::statusLine() const {
     const StatusReply &status = m_state.status;
     switch (m_state.phase) {
     case Phase::Checking:
         return tr("Looking for PhotoCraft…");
     case Phase::Unavailable:
-        return m_state.reason;
+        return tr("Fugue cannot reach PhotoCraft");
     case Phase::NotRunning:
         if (!m_state.launchError.isEmpty())
-            return tr("PhotoCraft could not be started: %1").arg(m_state.launchError);
-        // By the companion's code, in this window's own words. A code this version does not know, or none (an older companion), shows the
-        // companion's reason as it is.
-        if (status.code == QLatin1String("not_launched") || (status.reason.isEmpty() && status.code.isEmpty()))
-            return tr("PhotoCraft is not running with Fugue.");
-        if (status.code == QLatin1String("not_answering"))
-            return tr("PhotoCraft is not answering.");
-        if (status.code == QLatin1String("unsupported_version"))
-            return tr("This version of PhotoCraft is not supported.");
-        if (status.code == QLatin1String("refused"))
-            return tr("PhotoCraft refused the request.");
+            return tr("PhotoCraft did not start");
+        if (!photoCraftRuns(status))
+            return tr("PhotoCraft is not open");
         if (status.code == QLatin1String("agent_link_off"))
-            return tr("PhotoCraft does not let Fugue in yet.");
-        return status.reason.isEmpty() ? tr("PhotoCraft is not running with Fugue.") : status.reason;
+            return tr("PhotoCraft has not let Fugue in");
+        if (status.code == QLatin1String("unsupported_version"))
+            return tr("Fugue does not work with this PhotoCraft");
+        if (status.code == QLatin1String("not_answering"))
+            return tr("PhotoCraft is not answering");
+        return tr("PhotoCraft turned Fugue away"); // refused, or a code this version does not know: its words are the Details
     case Phase::Starting:
         return tr("Starting PhotoCraft…");
     case Phase::NoDocument:
@@ -247,14 +268,7 @@ QString PhotoCraftPanel::statusLine() const {
     case Phase::Finished:
         break;
     }
-    QStringList parts{status.version.isEmpty() ? tr("PhotoCraft") : tr("PhotoCraft %1").arg(status.version)};
-    if (!status.document)
-        parts << tr("no picture open");
-    else {
-        parts << isolated(status.document->name);
-        parts << (status.selection ? tr("selection %1 × %2").arg(status.selection->width).arg(status.selection->height) : tr("nothing selected"));
-    }
-    return parts.join(QStringLiteral(" · "));
+    return {};
 }
 
 QString PhotoCraftPanel::documentLine() const {
@@ -280,19 +294,74 @@ bool PhotoCraftPanel::statusIsProblem() const {
     return m_state.phase == Phase::Unavailable || m_state.phase == Phase::NotRunning;
 }
 
+// The empty state's plain line (spec 4.4): what to do, in words a person reads; anything a machine says is for the Details.
 QString PhotoCraftPanel::statusHint() const {
-    if (m_state.phase == Phase::NotRunning && m_state.launchError.isEmpty()) {
-        // The companion's own reason says more only for a PhotoCraft that is there but unusable in a way the window cannot word: a version it
-        // does not support (which one), a refusal (what it said), a PhotoCraft that keeps agents out (the menu path that lets them in). The rest is
-        // worded by the code alone (and an unknown code shows the reason as the status line itself).
-        const StatusReply &status = m_state.status;
-        const bool says = status.code == QLatin1String("refused") || status.code == QLatin1String("unsupported_version")
-                          || status.code == QLatin1String("agent_link_off");
-        return says ? status.reason : QString();
+    const StatusReply &status = m_state.status;
+    switch (m_state.phase) {
+    case Phase::Unavailable:
+        if (m_lookup.found())
+            return tr("PhotoCraft did not answer.");
+        if (m_lookup.source == Source::Bundled)
+            return tr("The PhotoCraft companion needs Python 3.10 or newer.");
+        return tr("The PhotoCraft companion is missing.");
+    case Phase::NotRunning:
+        if (!m_state.launchError.isEmpty())
+            return tr("Fugue could not open PhotoCraft.");
+        if (!photoCraftRuns(status))
+            return tr("Fugue works on the picture open in PhotoCraft.");
+        // PhotoCraft 0.24 has no switch for agents in its window on Linux (photocraft#18201): the setting is a line of its config file, which
+        // PhotoCraft rewrites while it runs. Fugue names the file and leaves it to the person: it never writes PhotoCraft's settings.
+        if (status.code == QLatin1String("agent_link_off"))
+            return tr("Close PhotoCraft, set connectAgents = true in the [integrations] section of %1, then open PhotoCraft again.")
+                .arg(isolated(photoCraftConfigFile()));
+        if (status.code == QLatin1String("unsupported_version"))
+            return status.version.isEmpty() ? tr("Update PhotoCraft, or update Fugue.")
+                                            : tr("This is PhotoCraft %1. Update PhotoCraft, or update Fugue.").arg(status.version);
+        if (status.code == QLatin1String("not_answering"))
+            return tr("PhotoCraft is open but did not answer Fugue.");
+        return tr("PhotoCraft did not let Fugue work on the picture.");
+    case Phase::Checking:
+    case Phase::Starting:
+    case Phase::NoDocument:
+    case Phase::NoSelection:
+    case Phase::Ready:
+    case Phase::Running:
+    case Phase::Choosing:
+    case Phase::Settling:
+    case Phase::Finished:
+        break;
     }
-    if (m_state.phase != Phase::Unavailable || m_lookup.found())
+    return {};
+}
+
+// The machine's own words, for the empty state's Details: the companion's reason, a launch error, where the companion is looked for.
+QString PhotoCraftPanel::statusDetails() const {
+    const StatusReply &status = m_state.status;
+    switch (m_state.phase) {
+    case Phase::Unavailable:
+        if (m_lookup.found())
+            return m_state.reason;
+        return m_state.reason + QLatin1Char('\n') + hintToInstall(m_lookup);
+    case Phase::NotRunning:
+        if (!m_state.launchError.isEmpty())
+            return m_state.launchError;
+        // agent_link_off's reason says what statusHint says; the others (a version, a refusal, an unknown code) carry what Fugue cannot word.
+        return photoCraftRuns(status) && status.code != QLatin1String("agent_link_off") ? status.reason : QString();
+    default:
         return {};
-    return hintToInstall(m_lookup);
+    }
+}
+
+bool PhotoCraftPanel::canStart() const {
+    if (m_state.phase == Phase::Starting)
+        return true;
+    return m_state.phase == Phase::NotRunning && (!m_state.launchError.isEmpty() || !photoCraftRuns(m_state.status));
+}
+
+QString PhotoCraftPanel::recheckText() const {
+    if (m_state.phase == Phase::Unavailable)
+        return tr("Try again");
+    return m_state.phase == Phase::NotRunning && !canStart() ? tr("Check again") : QString();
 }
 
 QString PhotoCraftPanel::hintToInstall(const Lookup &lookup) const {
@@ -391,13 +460,6 @@ bool PhotoCraftPanel::stepHistory(bool older) {
 }
 
 QString PhotoCraftPanel::seedText() const { return m_seedFixed ? QString::number(m_seed) : QString(); }
-
-QVariantMap PhotoCraftPanel::seedSteps() const {
-    if (!m_seedFixed || running())
-        return {{"shown", false}, {"down", false}, {"up", false}};
-    const SeedRange range = seedRange(std::nullopt, std::nullopt);
-    return {{"shown", true}, {"down", m_seed > range.low}, {"up", m_seed < range.high}};
-}
 
 QString PhotoCraftPanel::runWords() const {
     if (!running())
@@ -521,15 +583,16 @@ QString PhotoCraftPanel::modelsText() const {
     case ModelsReadiness::Kind::Ready:
         return tr("The models for %1 are here.").arg(selected() ? selected()->label : QString());
     case ModelsReadiness::Kind::Missing: {
-        // The task bar's own sentence.
-        QString text = tr("%1 needs %n models, %2.", "", m_models.missing).arg(selected() ? selected()->label : QString(), m_models.size);
+        QString text = tr("%1 needs %n models (%2) the first time.", "", m_models.missing).arg(selected() ? selected()->label : QString(), m_models.size);
         if (!m_models.license.isEmpty())
             text += QLatin1Char(' ') + m_models.license;
         return text;
     }
     case ModelsReadiness::Kind::Downloading:
-        return tr("Downloading %1").arg(m_models.progress);
+        return tr("Downloading %1").arg(m_models.progress).trimmed(); // "Downloading 2 of 3 · 4.1 of 8.7 GB", no file name
     case ModelsReadiness::Kind::Broken:
+        if (m_models.packMissing) // where the task bar's Install… leads; this window has no Settings of its own
+            return tr("%1 needs its pack. Install it in Fugue › Settings › Packs.").arg(selected() ? selected()->label : QString());
         return m_models.reason;
     }
     return {};
@@ -682,7 +745,7 @@ void PhotoCraftPanel::endStatus(int exitCode, QProcess::ExitStatus how) {
 }
 
 void PhotoCraftPanel::start() {
-    if (m_state.phase != Phase::NotRunning || m_launchProcess)
+    if (m_state.phase != Phase::NotRunning || !canStart() || m_launchProcess)
         return;
     abortStatus();
     if (!askFor())
@@ -1049,7 +1112,9 @@ QString PhotoCraftPanel::actionsProblem() const {
 QVariantList PhotoCraftPanel::actionOptions() const {
     QVariantList options;
     for (const ShownAction &action : m_actions)
-        options.append(QVariantMap{{"value", action.row.name}, {"text", action.label}});
+        options.append(QVariantMap{{"value", action.row.name}, {"text", action.label}, {"short", action.shortLabel}, {"glyph", action.glyph},
+                                   {"group", action.place == ActionPlace::Bar ? QStringLiteral("bar") : action.place == ActionPlace::Make ? QStringLiteral("make")
+                                             : action.place == ActionPlace::Select ? QStringLiteral("select") : QStringLiteral("picture")}});
     return options;
 }
 
@@ -1212,7 +1277,45 @@ void PhotoCraftPanel::setVariationCount(int count) {
     if (!showsVariations() || running() || deciding() || count < 1 || count > variationsMax() || count == m_variationCount)
         return;
     m_variationCount = count;
+    saveChoice();
     emit changed();
+}
+
+QString PhotoCraftPanel::primaryText() const {
+    if (m_places->fetchesOnRun())
+        return tr("Download and run");
+    const ShownAction *action = selected();
+    if (!action)
+        return tr("Generate");
+    return variationCount() > 1 ? tr("%1 %2", "the action's verb and how many variations: Generate 3").arg(action->verb).arg(variationCount()) : action->verb;
+}
+
+void PhotoCraftPanel::setOptionsOpen(bool open) {
+    if (open == m_optionsOpen)
+        return;
+    m_optionsOpen = open;
+    saveChoice();
+    emit changed();
+}
+
+// What Options holds that is not at its default, in the order of its rows: "Strength 80% · Seed 42 · FLUX.2 Klein 4B · Q8_0 · gx10".
+QString PhotoCraftPanel::optionsSummary() const {
+    const ShownAction *action = selected();
+    if (!action)
+        return {};
+    QStringList parts;
+    for (const ShownInput &input : action->inputs)
+        if (input.advanced && input.numeric && appliesNow(*action, input) && choiceOf(*action, input) != input.def)
+            parts << tr("%1 %2%").arg(input.label, choiceOf(*action, input));
+    if (action->row.seed && m_seedFixed)
+        parts << tr("Seed %1").arg(m_seed);
+    if (const QVariantMap model = modelInput(); !model.isEmpty() && !model.value(QStringLiteral("own")).toBool())
+        parts << model.value(QStringLiteral("text")).toString();
+    if (m_places->shown() && m_places->current() != QLatin1String("auto"))
+        for (const QVariant &row : m_places->options())
+            if (row.toMap().value(QStringLiteral("value")).toString() == m_places->current())
+                parts << row.toMap().value(QStringLiteral("text")).toString();
+    return parts.join(QStringLiteral(" · "));
 }
 
 QVariantList PhotoCraftPanel::variationRows() const {
@@ -1378,32 +1481,33 @@ void PhotoCraftPanel::actionsFailed(const QString &why) {
 
 // --- the seed -----------------------------------------------------------------------------------------------------
 
-void PhotoCraftPanel::setSeedMode(const QString &mode) {
-    const bool fixed = mode == QLatin1String("fixed");
-    if (running() || (mode != QLatin1String("fixed") && mode != QLatin1String("random")) || fixed == m_seedFixed)
-        return;
-    m_seedFixed = fixed;
-    if (fixed && m_seed == 0)
-        m_seed = QRandomGenerator::global()->bounded(1, 2147483647); // the field shows a number to start from
-    emit changed();
-}
-
 void PhotoCraftPanel::setSeedText(const QString &digits) {
-    if (!m_seedFixed || running())
+    if (running())
         return;
+    if (digits.trimmed().isEmpty()) { // empty: random again
+        if (m_seedFixed) {
+            m_seedFixed = false;
+            emit changed();
+        }
+        return;
+    }
     bool ok = false;
-    const qint64 value = digits.trimmed().toLongLong(&ok);
-    if (!ok || value < 0 || value > kMaxSeed)
+    const qint64 typed = digits.trimmed().toLongLong(&ok);
+    if (!ok || typed < 0)
         return; // not a seed: the field keeps what it had
-    if (value == m_seed)
+    // Past the largest seed (the field takes 16 digits, 2^53 - 1 has 16): the largest, and the field shows it rather than a number never sent.
+    const qint64 value = std::min(typed, kMaxSeed);
+    if (value == m_seed && m_seedFixed && value == typed)
         return;
     m_seed = value;
+    m_seedFixed = true;
     emit changed();
 }
 
 void PhotoCraftPanel::rollSeed() {
-    if (!m_seedFixed || running())
+    if (running())
         return;
+    m_seedFixed = true;
     m_seed = QRandomGenerator::global()->bounded(1, 2147483647);
     emit changed();
 }

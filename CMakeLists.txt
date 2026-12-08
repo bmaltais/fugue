@@ -710,6 +710,11 @@ else()
   message(WARNING "the photocraft submodule is empty: this install has no PhotoCraft companion (git submodule update --init photocraft)")
 endif()
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/fugue)
+# The fonts built into the program (src/resources.qrc and the qt_add_resources above) are under the SIL OFL 1.1 (Fraunces, Inter, Noto
+# Sans and FugueTestSans, a renamed Noto subset) and the ISC licence (Lucide), which ask for their licence text to travel with them.
+install(FILES share/fonts/LICENSE.fraunces share/fonts/LICENSE.inter share/fonts/LICENSE.lucide share/fonts/LICENSE.notosans
+              share/fonts/README.Inter.md share/fonts/README.FugueTestSans.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/fugue/fonts)
 
 # Tests that count timer, socket or file-watch events with margins of tens of milliseconds. `bin/test` runs the
 # suite in parallel, one test per core, and on a busy 4-core runner those margins vanish (a download's requests,
