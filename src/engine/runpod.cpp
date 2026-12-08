@@ -2002,7 +2002,6 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
     if (!busy)
         return;
     m_updateBusy = busy; // asked again when an add-on install is over (addonSettled)
-    m_updateWaits = false;
     m_runsBusyNow->store(busy()); // the worker's view of the queue, read before the switch
     const RunPodState s = state();
     if (m_busy || m_updating || s.state != QLatin1String("ready") || s.transport != QLatin1String("ssh") || m_helperChecked.contains(s.podId) || m_runsBusyNow->load())
@@ -2017,7 +2016,9 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
     if (target.destination.isEmpty() || !QFileInfo::exists(target.identityFile))
         return;
     m_helperChecked.insert(s.podId);
+    m_updateWaits = false; // the retry is taken
     m_updating = true;
+    m_updateStarted = now();
     touch(); // the idle stop never ends the pod under its own update
     const auto cancel = m_cancel;
     const std::function<bool()> cancelled = [cancel] { return cancel->load(); };
@@ -2150,6 +2151,10 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
     });
 }
 
+// This process's own helper update holds the pod only as long as its lock would: one stuck past that (a hung ssh step) no longer keeps
+// the pod from its idle stop.
+bool RunPod::updatingWithinCap() const { return m_updating && m_updateStarted.msecsTo(now()) < helperLockCapMs(); }
+
 void RunPod::reap(std::function<void(const QString &)> done) {
     const RunPodState s = state();
     if (!s.nonce.isEmpty() && !m_busy) {
@@ -2175,7 +2180,7 @@ void RunPod::reap(std::function<void(const QString &)> done) {
     } else if (s.state == QLatin1String("ready") && s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60 &&
                // An install under way is not idle: this process's (a helper update, an add-on), or another's on this computer (the add-on's
                // or the helper's lock, held by a live process for no longer than its cap: a dead or stuck holder's counts for nothing).
-               !m_updating && addon()->state() != HostAddon::State::Installing && !podAddonInstallingElsewhere(s.podId) &&
+               !updatingWithinCap() && addon()->state() != HostAddon::State::Installing && !podAddonInstallingElsewhere(s.podId) &&
                !PairHostLock::heldByAnyone(helperLock(s.podId), helperLockCapMs())) {
         reason = QStringLiteral("idle");
     }

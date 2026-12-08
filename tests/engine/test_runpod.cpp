@@ -901,6 +901,32 @@ private slots:
         go = true;
         QTRY_COMPARE(loadRunPodState("RunPod", statePath()).helperBuild, QString("10.0.0"));
     }
+    // #1029: an update stuck past the helper lock's cap (a hung ssh step) no longer holds the pod: the idle stop ends it, as it would a
+    // stuck holder's lock.
+    void aHelperUpdateStuckPastItsCapNoLongerHoldsThePod() {
+        QVERIFY(start(*make(instance({{"idle_minutes", 10}, {"budget_usd", 0}}))).ok());
+        std::atomic<bool> entered{false}, go{false};
+        RunPod::Options o = options();
+        o.describe = [](const SshHost &) {
+            Description described;
+            described.engineFork = described.engineGgml = "old";
+            return Result<Description>(described);
+        };
+        o.install = [&](const QString &, const PairOptions &, RemoteShell &, const std::function<Result<Description>(const ProviderInstance &)> &, PairCallbacks) {
+            entered = true;
+            while (!go)
+                QThread::msleep(2);
+            return PairOutcome();
+        };
+        RunPod adopted(instance({{"idle_minutes", 10}, {"budget_usd", 0}}), nullptr, o);
+        const std::shared_ptr<void> release(nullptr, [&go](void *) { go = true; });
+        adopted.updateHelper([] { return false; });
+        QTRY_VERIFY(entered.load());
+        m_time = m_time.addSecs(3 * 3600); // far past the helper lock's cap
+        QString reason = "unset";
+        adopted.reap([&](const QString &why) { reason = why; });
+        QTRY_COMPARE(reason, QString("idle"));
+    }
     // A start whose add-on install is left over from before (record "failed") and another Fugue that holds the pod's install lock: this one
     // says so, leaves the holder's record alone (here it already wrote "installed"), and keeps no Failed of its own that a retry would act on.
     // It is Installing elsewhere until that lock is free, never Idle: Idle is Ready to a waiting run, which would go to a pod whose add-on is

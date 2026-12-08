@@ -169,7 +169,7 @@ struct PairOptions {
     // Where the helper program and its libraries are installed (a RunPod pod's network volume): an absolute plain path on the host; empty:
     // ~/.local/lib/fugue. The detection (detectRemote's `libDir`) must be given the same folder, so it finds what is installed there.
     QString libDir;
-    // The longest the ONNX CUDA add-on's download may take (curl --max-time, seconds): a hard cap, whatever the host's speed. A RunPod start gives less.
+    // The longest the ONNX CUDA add-on's download may take (seconds, retries included: fugue_dl stops it there), whatever the host's speed.
     int addonMaxSeconds = 1500;
 };
 
