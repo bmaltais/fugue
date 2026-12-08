@@ -18,6 +18,7 @@
 #include "photocraft/photocraft_companion.h"
 #include "photocraft/photocraft_json.h"
 #include "photocraft/photocraft_panel.h"
+#include "photocraft/photocraft_theme.h"
 #include "photocraft/photocraft_state.h"
 
 using namespace fugue;
@@ -120,6 +121,27 @@ class TestPhotoCraftPanel : public QObject {
     }
 
 private slots:
+    // The panel shows the theme PhotoCraft shows (docs/photocraft-panel.md "Look"): PhotoCraft's own config first, then the suite's choice, then
+    // PhotoCraft's defaults; "system" follows the desktop, and a theme the panel has no colours for is its mode's default.
+    void thePanelFollowsPhotoCraftsOwnTheme() {
+        using Choice = PhotoCraftTheme::Choice;
+        const auto is = [](const Choice &choice, const char *theme, bool light) { return choice.theme == QLatin1String(theme) && choice.light == light; };
+        QVERIFY(is(PhotoCraftTheme::choose({}, {}, false), "craft.artcraft", false)); // nothing said: PhotoCraft's default
+        const QByteArray own = "[integrations]\nappearanceMode = \"light\"\n[interface]\nappearanceMode = \"dark\"\ndarkTheme = \"craft.pro\"\nlightTheme = \"craft.studio\"\n";
+        QVERIFY(is(PhotoCraftTheme::choose(own, {}, false), "craft.pro", false)); // only [interface] counts
+        QByteArray light = own;
+        light.replace("appearanceMode = \"dark\"", "appearanceMode = \"light\"");
+        QVERIFY(is(PhotoCraftTheme::choose(light, {}, false), "craft.studio", true));
+        QByteArray system = own;
+        system.replace("appearanceMode = \"dark\"", "appearanceMode = \"system\"");
+        QVERIFY(is(PhotoCraftTheme::choose(system, {}, true), "craft.pro", false));
+        QVERIFY(is(PhotoCraftTheme::choose(system, {}, false), "craft.studio", true));
+        const QByteArray suite = R"({"suite": {"mode": "light", "theme": {"light": "craft.studio"}}})";
+        QVERIFY(is(PhotoCraftTheme::choose({}, suite, false), "craft.studio", true)); // the suite's, when PhotoCraft says nothing
+        QVERIFY(is(PhotoCraftTheme::choose("[interface]\nappearanceMode = \"light\"\n", suite, false), "craft.studio", true));
+        QVERIFY(is(PhotoCraftTheme::choose("[interface]\nappearanceMode = \"light\"\nlightTheme = \"my.own\"\n", {}, false), "craft.pro", true)); // a user's theme
+    }
+
     void init() {
         m_scene = new Scene;
         qputenv("FAKE_PC_DIR", m_scene->dir.path().toUtf8());

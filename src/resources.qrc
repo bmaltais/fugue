@@ -5,6 +5,9 @@
         <file alias="fonts/lucide.ttf">../share/fonts/lucide-fugue.ttf</file>
         <file alias="fonts/lucide.txt">../share/fonts/lucide-fugue.txt</file>
         <file alias="fonts/fraunces.ttf">../share/fonts/fraunces-latin.ttf</file>
+        <file alias="fonts/inter-regular.ttf">../share/fonts/inter-regular-latin.ttf</file>
+        <file alias="fonts/inter-semibold.ttf">../share/fonts/inter-semibold-latin.ttf</file>
+        <file alias="fugue/photocraft/craft-theme.json">../share/photocraft/craft-theme.json</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
     </qresource>
