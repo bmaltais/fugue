@@ -163,7 +163,9 @@ fi
 fetch_pinned() { # dir url sha256 file: under the downloads lock
   local dir=$1
   if ! { [[ -f $dir/$4 ]] && echo "$3  $dir/$4" | sha256sum -c - >/dev/null 2>&1; }; then
-    curl -fsSL --retry 3 -o "$dir/$4.part" "$2"
+    # Every error retried (a dropped HTTP/2 stream is curl's 92, which --retry alone does not retry), and a failure stops here: this runs
+    # inside $(download ...), where set -e does not hold, so the checksum below would blame the pin.
+    curl -fsSL --retry 3 --retry-all-errors -o "$dir/$4.part" "$2" || { rm -f "$dir/$4.part"; die "$4: the download from $2 failed"; }
     echo "$3  $dir/$4.part" | sha256sum -c - >/dev/null || { rm -f "$dir/$4.part"; die "$4: checksum does not match the pin"; }
     mv -f "$dir/$4.part" "$dir/$4"
   fi
