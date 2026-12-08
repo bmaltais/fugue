@@ -95,3 +95,4 @@ text-cursor-input e265
 unplug e462
 circle-check e226
 image-off e1c0
+arrow-right e04d

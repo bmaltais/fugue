@@ -75,8 +75,8 @@ class PhotoCraftPanel : public QObject {
     // The phase by its name: checking, unavailable, not-running, starting, no-document, no-selection, ready, running, choosing, settling, finished.
     Q_PROPERTY(QString phase READ phaseName NOTIFY changed)
     // The actions: "loading" (not read yet), "ready" (the form is built from them), "failed" (`actionsProblem` says why) or "none" (the companion
-    // lists none Fugue has words for). `actionOptions` is {value, text, short, glyph, group} for the action bar ("bar": a segment of its own; "make" or
-    // "picture": a heading of the More menu), `action` the chosen one's name (empty: none).
+    // lists none Fugue has words for). `actionOptions` is {value, text, short, glyph, group} for the action bar ("bar": a segment of its own; "make",
+    // "select" or "picture": a heading of the More menu), `action` the chosen one's name (empty: none).
     Q_PROPERTY(QString actionsKind READ actionsKind NOTIFY changed)
     Q_PROPERTY(QString actionsProblem READ actionsProblem NOTIFY changed)
     Q_PROPERTY(QVariantList actionOptions READ actionOptions NOTIFY changed)

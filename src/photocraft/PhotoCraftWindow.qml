@@ -118,7 +118,7 @@ ApplicationWindow {
         if (win.busy || win.menuActions.length === 0)
             return
         const entries = []
-        for (const group of [{name: "make", text: qsTr("Make")}, {name: "picture", text: qsTr("Select and picture")}]) {
+        for (const group of [{name: "make", text: qsTr("Make")}, {name: "select", text: qsTr("Select")}, {name: "picture", text: qsTr("Whole picture")}]) {
             const rows = win.menuActions.filter(row => row.group === group.name)
             if (rows.length === 0)
                 continue
@@ -126,7 +126,7 @@ ApplicationWindow {
             for (const row of rows)
                 entries.push({text: row.text, glyph: row.glyph, value: row.value, checked: win.panel.action === row.value})
         }
-        win.openList(moreSegment, "photoCraftActionMenu", entries, value => win.panel.selectAction(value))
+        win.openList(moreSegment, "photoCraftActionMenu", entries, value => win.panel.selectAction(value), Math.round(column.width * 0.66))
     }
     // Every list the panel opens (a shape, the Model, Run on, ⋯): the canvas task bar's menu, in this window's look, below its anchor.
     Component {
@@ -137,9 +137,11 @@ ApplicationWindow {
             onClosed: destroy()
         }
     }
-    function openList(anchor, name, entries, picked) {
-        const at = anchor.mapToItem(Overlay.overlay, 0, anchor.height)
-        const menu = listComponent.createObject(win, {wantX: at.x, wantY: at.y, anchorWidth: anchor.width, anchorHeight: anchor.height, entries: entries,
+    // `wide`: a list wider than its anchor (the More menu under its quarter segment), its end on the anchor's end.
+    function openList(anchor, name, entries, picked, wide = 0) {
+        const width = Math.max(anchor.width, wide)
+        const at = anchor.mapToItem(Overlay.overlay, LayoutMirroring.enabled ? 0 : anchor.width - width, anchor.height)
+        const menu = listComponent.createObject(win, {wantX: at.x, wantY: at.y, anchorWidth: width, anchorHeight: anchor.height, entries: entries,
                                                       searchable: entries.length >= 10}) as WidgetMenu
         menu.objectName = name
         menu.picked.connect(picked)
@@ -812,8 +814,8 @@ ApplicationWindow {
                                     id: summary
                                     objectName: "photoCraftOptionsSummary"
                                     Layout.fillWidth: true
-                                    visible: !optionsHeader.open && text !== ""
-                                    text: win.panel ? win.panel.optionsSummary : ""
+                                    opacity: optionsHeader.open ? 0 : 1 // it keeps its room, so the name stays beside its chevron
+                                    text: win.panel && win.panel.optionsSummary !== "" ? win.panel.optionsSummary : qsTr("All at default")
                                     elide: Text.ElideRight
                                     horizontalAlignment: Text.AlignRight // at the end, mirrored right to left with the window
                                     font.family: win.craft.font

@@ -97,7 +97,7 @@ struct ShownInput {
 };
 
 // Where an action sits in the panel's action bar (spec 4.3): one of its own segments (Fill, Remove, Expand), or in its More menu under a heading.
-enum class ActionPlace { Bar, Make, Picture };
+enum class ActionPlace { Bar, Make, Select, Picture };
 
 // An action Fugue has words for: the row, the labels, and its inputs reduced to the ones Fugue can word.
 struct ShownAction {

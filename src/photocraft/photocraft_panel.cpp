@@ -1113,7 +1113,8 @@ QVariantList PhotoCraftPanel::actionOptions() const {
     QVariantList options;
     for (const ShownAction &action : m_actions)
         options.append(QVariantMap{{"value", action.row.name}, {"text", action.label}, {"short", action.shortLabel}, {"glyph", action.glyph},
-                                   {"group", action.place == ActionPlace::Bar ? QStringLiteral("bar") : action.place == ActionPlace::Make ? QStringLiteral("make") : QStringLiteral("picture")}});
+                                   {"group", action.place == ActionPlace::Bar ? QStringLiteral("bar") : action.place == ActionPlace::Make ? QStringLiteral("make")
+                                             : action.place == ActionPlace::Select ? QStringLiteral("select") : QStringLiteral("picture")}});
     return options;
 }
 

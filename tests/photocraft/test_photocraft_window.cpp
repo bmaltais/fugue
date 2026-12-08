@@ -684,7 +684,7 @@ private slots:
         QTRY_VERIFY(!textOf(window, "photoCraftSeed").isEmpty());
         panel.setSeedText(QString());
         tap(window, find(window, "photoCraftOptions"));
-        QTRY_VERIFY(!find(window, "photoCraftOptionsSummary"));
+        QTRY_COMPARE(textOf(window, "photoCraftOptionsSummary"), QStringLiteral("All at default"));
         QCOMPARE(textOf(window, "photoCraftGenerate"), QStringLiteral("Generate"));
         QVERIFY(find(window, "photoCraftActions"));
         tap(window, find(window, "photoCraftPrompt"));
