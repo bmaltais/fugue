@@ -60,7 +60,7 @@ public:
         try {
             appendCuda(options);
         } catch (const Ort::Exception &e) {
-            const std::string plain = fugue_helper::plainCudaFailure(e.what(), !onnxRuntime().addonLib.empty());
+            const std::string plain = fugue_helper::plainCudaFailure(e.what(), onnxRuntime().bundled);
             fail("input_invalid", plain.empty() ? std::string("ONNX Runtime's CUDA provider did not start here (") + fugue_helper::cappedReason(e.what()) + ")" : plain);
         }
         try {

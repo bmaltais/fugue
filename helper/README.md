@@ -114,12 +114,13 @@ The request, the PLY it writes and the refusals are in [spec 8.1](../docs/spec.m
 - `src/reconstruct.h` holds the parts with no ONNX Runtime (the Pillow-exact resize, the camera, the points, the PLY, the reading
   of the `.onnx` protobuf); `test/reconstruct_test.cpp` tests them (`cmake --build build-helper-<backend> --target
   fugue-helper-reconstruct-test && ctest --test-dir build-helper-<backend> -R reconstruct`; CI runs it).
-- **Packaging** ([docs/helper.md](../docs/helper.md#onnx-runtime-the-3d-view)): the Arch package builds with `onnxruntime` in
+- **Packaging** ([docs/helper.md](../docs/helper.md#onnx-runtime-the-onnx-ops)): the Arch package built from source builds with `onnxruntime` in
   `makedepends_x86_64` (any variant: headers only) and lists `onnxruntime-cuda` and `onnxruntime-cpu` as `optdepends`; Arch Linux ARM
   has no onnxruntime, so the aarch64 package's helper has no reconstruct. `bin/package-helper` builds every tarball (x86_64 and aarch64)
-  against ONNX Runtime 1.32.0's headers from Microsoft's NuGet package (pinned, sha256) and puts that release's CPU library in `lib/`:
-  reconstruct works out of the box on the processor (50 to 90 s a photo on a 12-thread Ryzen 5 5600X with 1.26, against 2.6 s on a 3090). A tarball's helper loads 1.32 or newer (the headers' C API version);
-  the Arch packages build against Arch's headers and load Arch's 1.29 or newer.
+  against ONNX Runtime 1.32.0's headers from Microsoft's NuGet package (pinned, sha256). The CUDA tarballs carry its GPU build in `lib/`
+  with cuRAND, NVRTC and cuDNN 9, so reconstruct runs on the card out of the box (2.6 s on a 3090); the Vulkan and CPU tarballs carry its
+  CPU build (50 to 90 s a photo on a 12-thread Ryzen 5 5600X with 1.26). A tarball's helper loads 1.32 or newer (the headers' C API
+  version); the Arch packages built from source load Arch's 1.29 or newer.
 
 ## Remove Background (`image.removebg`, BiRefNet)
 
@@ -204,8 +205,8 @@ the Depth pack's Python (the same reference header as LaMa's) (`--target fugue-h
 ## Object to 3D (`image.object3d`, TripoSplat)
 
 A cut-out of one object (a PNG with alpha) to a Gaussian splat PLY with the predicted camera in its header (spec 8.1 and 14.7),
-through the same ONNX Runtime as reconstruct, CUDA only (listed in `describe` where the library has its CUDA provider and the NVIDIA driver shows a device; the portable
-tarballs' CPU library has none). The request: `{"op": "object3d", "image": IN, "output": OUT, "context": {"dinov3_path",
+through the same ONNX Runtime as reconstruct, CUDA only (listed in `describe` where the library has its CUDA provider and the NVIDIA driver shows a device; the CUDA
+tarballs carry it, the Vulkan and CPU tarballs' CPU library has none). The request: `{"op": "object3d", "image": IN, "output": OUT, "context": {"dinov3_path",
 "vae_path", "flow_path", "octree_path", "gs_path"}, "params": {"seed", "steps", "guidance", "gaussians"}}`; the capability over
 `--serve` is `image.object3d`, its output `splat.ply`. No background removal. One session at a time.
 
@@ -287,8 +288,8 @@ GPU architectures and the CUDA licence: [docs/helper.md](../docs/helper.md). Ope
 
 The Arch package cannot serve a paired host that runs Ubuntu on aarch64 (CUDA 13, sm_121). A release
 carries `fugue-helper-cuda-aarch64-linux.tar.zst` for it: the binary (it links the host's CUDA
-runtime and cuBLAS dynamically; unsigned), `fugue-helper.service`, and ONNX Runtime's aarch64 CPU library in `lib/` for the 3D View
-(the helper looks in its `lib/`; `fugue pair` moves `lib/` with the binary), with its line in `SHA256SUMS`.
+runtime and cuBLAS dynamically; unsigned), `fugue-helper.service`, and ONNX Runtime's aarch64 GPU build with cuRAND, NVRTC and cuDNN 9 in
+`lib/` for the ONNX ops (the helper looks in its `lib/`; `fugue pair` moves `lib/` with the binary), with its line in `SHA256SUMS`.
 `helper-tarballs.yml` builds it on an arm runner (`build-aarch64`) for each `v*` tag and for the rolling `helper-main`
 pre-release (each push to main that changes the helper; [docs/release.md](../docs/release.md)), beside the x86_64 tarballs; the
 aarch64 Arch package (`package.yml`'s `package-aarch64`) holds the Vulkan helper. By hand, on the host,
@@ -305,25 +306,6 @@ Do not upload a `SHA256SUMS`: `release-sums.yml` builds and signs it from each a
 rerun it on the tag by hand after a manual upload). Without the `dist` argument the script writes to
 `~/.cache/fugue-package-helper/dist`, shared by every worktree; runs at once wait for each other (a lock in that folder). On the host:
 unpack, put the binary at `~/.local/lib/fugue/fugue-helper-cuda`, and follow the paired-host steps below.
-
-### ONNX Runtime CUDA add-on
-
-The base tarballs carry ONNX Runtime's CPU library only. `fugue-helper-onnx-cuda-<x86_64|aarch64>-linux.tar.zst` is a separate release
-asset (about 1.4 GB, 2.4 GB unpacked) with ONNX Runtime 1.32's GPU build and the CUDA 13 and cuDNN 9 libraries it loads, to be unpacked
-beside the helper (`tar --zstd --strip-components=1 -xf <file> -C <helper folder>`); `manifest.json` lists its versions and the sha256 of
-each file. `bin/package-onnx-cuda` makes it with `unzip` and `tar` from pinned downloads (sha256 in the script: NuGet
-Microsoft.ML.OnnxRuntime.Gpu.Linux for x86_64, the PyPI `onnxruntime-gpu` manylinux_2_34_aarch64 wheel for aarch64, NVIDIA's CUDA 13.0.2 and
-cuDNN 9.29.0 redistributable archives), copies every library unmodified except for `patchelf --set-rpath '$ORIGIN'` on
-`libonnxruntime_providers_cuda.so` (it has no RUNPATH), and fails unless `ldd` finds each library's dependencies inside the add-on (the
-driver's `libcuda.so.1`, glibc, libstdc++ and zlib are the host's). `helper-tarballs.yml` builds it on a runner of each architecture
-(`onnx-cuda-addon`); it is in `packaging/release-assets.txt`.
-
-A helper loads ONNX Runtime once (describe opens it). When the add-on beside it is installed or replaced after that, each ONNX job that may use
-CUDA (and every ONNX job when ONNX Runtime did not open in the helper at all) runs in a child process, `fugue-helper --run-job --parent PID
-[--cache DIR]` (started by `posix_spawn`; the job's one-shot request on descriptor 3 and its reply on descriptor 4, both memory files, so nothing
-is written to disk; stdin `/dev/null`, `{"progress": x}` lines on stdout, none of the parent's sockets, killed with its parent), which loads the
-new add-on; the serving helper relays its progress, kills it on cancel, reaps it on every path, and keeps the job's files (`src/run_job.h`,
-`main.cpp` `runInChild`).
 
 `FUGUE_SDCPP_SOURCE=<a clone of the fork>` builds that folder instead of the pinned tarball
 (`-DFETCHCONTENT_SOURCE_DIR_SDCPP`): see [Changing the engine](#changing-the-engine).

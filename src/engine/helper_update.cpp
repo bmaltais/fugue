@@ -2,7 +2,6 @@
 
 #include <QJsonObject>
 
-#include "engine/onnx_addon.h"
 #include "engine/sandbox.h"
 #include "engine/ssh_session.h"
 #include "fugue_version.h"
@@ -203,7 +202,6 @@ PairOutcome runPodInstall(const QString &podId, const PairOptions &options, Remo
     plan.steps.removeIf([](const PairStep &step) { return step.kind == PairStep::Kind::SaveProvider; });
     callbacks.verify = nullptr;
     callbacks.confirmRollback = nullptr;
-    callbacks.deferOptional = true; // the ONNX CUDA add-on: the caller runs it once the pod is ready, under its own limits (outcome.deferred)
     PairOutcome outcome = runPairing(plan, shell, QString(), callbacks);
     if (!outcome.ok)
         return outcome;
@@ -211,7 +209,6 @@ PairOutcome runPodInstall(const QString &podId, const PairOptions &options, Remo
     const Errors problems = described ? updatedBuildProblems(options.name, described.value(), expected) : described.errors();
     if (hasErrors(problems)) {
         outcome.ok = false;
-        outcome.deferred.clear();
         outcome.errors << problems;
         const PairOutcome back = rollbackPairing(plan, shell, callbacks);
         outcome.rolledBack = back.rolledBack;
@@ -220,26 +217,6 @@ PairOutcome runPodInstall(const QString &podId, const PairOptions &options, Remo
     }
     if (!cleanup.command.isEmpty())
         shell.run(cleanup.command, {}, {}); // best effort: a marker left over is removed by the next switch
-    return outcome;
-}
-
-PairOutcome planPodAddon(const PairOptions &options, RemoteShell &shell) {
-    PairOutcome outcome;
-    const Result<RemoteState> detected = detectRemote(shell, options.models, {}, options.libDir);
-    if (!detected) {
-        outcome.errors = detected.errors();
-        return outcome;
-    }
-    const PairPlan plan = planPairing(options, detected.value());
-    if (!plan.ok()) {
-        outcome.errors = plan.problems;
-        return outcome;
-    }
-    outcome.onnxAddon = plan.onnxAddon;
-    for (const PairStep &step : plan.steps)
-        if (step.optional)
-            outcome.deferred << step;
-    outcome.ok = true;
     return outcome;
 }
 

@@ -35,8 +35,8 @@ Fugue is a v0.1 test release, so expect rough edges. Join the [Discord](https://
   come with Fugue, and your own go in `~/.local/share/fugue/prompt-skills/<name>/` (inside a project, that project's own folder).
 - **See an object from another angle.** The **Object to 3D** node turns one cut-out photo of an object into a 3D
   Gaussian splat (TripoSplat) that you turn with the mouse, and the template **New angle of an object (3D)** redraws
-  your photo from that camera. It needs an NVIDIA GPU with ONNX Runtime's CUDA build (`onnxruntime-cuda` on Arch, or the RunPod image;
-  the AppImage's and the tarballs' helper carry only the CPU build). The node downloads about 5.4 GB. The template
+  your photo from that camera. It needs an NVIDIA GPU and the CUDA helper, which carries ONNX Runtime's CUDA build (the
+  Vulkan and CPU helpers carry only its CPU build). The node downloads about 5.4 GB. The template
   adds the Remove Background pack, a text model that reads pictures and about 23 GB of models in all, and is for
   non-commercial use only. The **3D View** node has Yaw and Pitch fields for its camera.
 - **Paint and fill.** Mask a region and redraw it, or extend a picture past its edges ([masking](docs/masking.md));

@@ -3933,9 +3933,9 @@ echo '{"outputs": {"text": "painted"}}'
         QCOMPARE(r.runs->activeItem(), 2);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
-    // A node whose job waits for its host's ONNX CUDA add-on (#997, node.progress of stage "addon"): its footer and the toolbar say it waits,
-    // with no percent and no time left; the pill shows the install's line without a percent. Its own progress after the wait clears all of it.
-    void aNodeWaitingForTheAddonSaysSoInsteadOfATime() {
+    // The pill's long line never runs under the run toolbar, and is never cut where it could fit: at 1280 px a long download line does not
+    // fit right of the toolbar's box, so the pill goes under it, whole. A short line after it leaves the pill there: it does not jump.
+    void aLongPillLineGoesUnderTheToolbarWhole() {
         RunApp r(kChain);
         QVERIFY(r.app.open());
         r.app.key(Qt::Key_Return, Qt::ControlModifier);
@@ -3943,17 +3943,9 @@ echo '{"outputs": {"text": "painted"}}'
         QTRY_COMPARE(r.state("gen"), QStringLiteral("running"));
         const QString run = r.runs->runs().first();
         const auto feed = [&](const QJsonObject &event) { emit r.service->event(run, event); };
-        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.0}, {"stage", "addon"}, {"message", "Installing add-on... 293 / 1,100 MB"}});
-        QCOMPARE(r.runs->runTime().value("text").toString(), QStringLiteral("waiting for the add-on"));
-        QCOMPARE(r.runs->progress(), -1.0);
-        QCOMPARE(r.runs->activeMessage(), QStringLiteral("Installing add-on... 293 / 1,100 MB"));
-        QTRY_COMPARE(r.role("gen", NodeList::Footer).toStringList().value(0), QStringLiteral("Waiting for the add-on"));
-        QCOMPARE(r.role("gen", NodeList::Progress).toReal(), -1.0);
-        // The pill's long line never runs under the run toolbar, and is never cut where it could fit: at 1280 px the add-on's download line
-        // does not fit right of the toolbar's box, so the pill goes under it, whole.
         r.app.window->resize(1280, 800);
-        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.0}, {"stage", "addon"},
-              {"message", "Installing add-on... Download ONNX CUDA add-on  293 / 1,100 MB  6.2 MB/s  about 2 min left, long enough"}});
+        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.0}, {"stage", "running"},
+              {"message", "Download model.safetensors  293 / 1,100 MB  6.2 MB/s  about 2 min left, long enough"}});
         QQuickItem *pill = item(r.app.window->contentItem(), "runPillBox");
         QQuickItem *bar = item(r.app.window->contentItem(), "runToolbar");
         QVERIFY(pill && bar);
@@ -3969,20 +3961,9 @@ echo '{"outputs": {"text": "painted"}}'
                                                        .arg(barAt.x()).arg(barAt.y()).arg(barAt.width()).arg(barAt.height())));
         QTRY_VERIFY(!pillText->property("truncated").toBool());
         QVERIFY(pill->mapRectToScene(QRectF(0, 0, pill->width(), pill->height())).top() >= barAt.bottom());
-        // A short line would fit beside the toolbar, but the pill stays under it for the rest of the run: it does not jump as its line changes.
-        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.0}, {"stage", "addon"}, {"message", "Installing add-on..."}});
+        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.0}, {"stage", "running"}, {"message", "Download..."}});
         QTRY_VERIFY(!pillText->property("text").toString().contains(QStringLiteral("long enough")));
         QVERIFY(pill->mapRectToScene(QRectF(0, 0, pill->width(), pill->height())).top() >= barAt.bottom());
-        // While the add-on's question is open the run waits for the person: the pill and the toolbar say so, not "Running" and "almost done".
-        emit r.service->addonQuestionNeeded(run, QStringLiteral("Install the ONNX CUDA add-on?"), 0);
-        QTRY_COMPARE(pillText->property("text").toString(), QStringLiteral("Waiting for your answer"));
-        QCOMPARE(r.runs->runTime().value("text").toString(), QStringLiteral("waiting for your answer"));
-        r.runs->answerAddon(false);
-        QTRY_VERIFY(pillText->property("text").toString() != QStringLiteral("Waiting for your answer"));
-        feed({{"event", "node.progress"}, {"node", "gen"}, {"value", 0.25}, {"stage", "running"}, {"message", ""}});
-        QVERIFY(r.runs->runTime().value("text").toString() != QStringLiteral("waiting for the add-on"));
-        QCOMPARE(r.runs->progress(), 0.25);
-        QTRY_COMPARE(r.role("gen", NodeList::Footer).toStringList().value(0), QStringLiteral("Running"));
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
     // A 3D view's face (spec 14.6): the cloud it made belongs to the photo it was made from. The camera numbers do not matter;

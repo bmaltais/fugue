@@ -12,8 +12,8 @@ class TestDownloadProgress : public QObject {
 
 private slots:
     void theIssuesExample() {
-        QCOMPARE(formatDownloadProgress(QStringLiteral("Download ONNX CUDA add-on"), 412000000, 1200000000, 18000000),
-                 QStringLiteral("Download ONNX CUDA add-on  412 / 1,200 MB  18 MB/s  about 44 s left"));
+        QCOMPARE(formatDownloadProgress(QStringLiteral("Download Fugue helper"), 412000000, 1200000000, 18000000),
+                 QStringLiteral("Download Fugue helper  412 / 1,200 MB  18 MB/s  about 44 s left"));
     }
     void theTimeLeftReadsInTheRightUnit() {
         QCOMPARE(formatDownloadProgress({}, 0, 100000000, 1000000), QStringLiteral("0 / 100 MB  1.0 MB/s  about 2 min left"));
@@ -61,15 +61,15 @@ private slots:
     }
 
     void theScriptsLineIsParsed() {
-        const auto sample = parseDownloadProgressLine(QStringLiteral("fugue-progress: 1200000000 412000000 Download ONNX CUDA add-on"));
+        const auto sample = parseDownloadProgressLine(QStringLiteral("fugue-progress: 1200000000 412000000 Download Fugue helper"));
         QVERIFY(sample);
         QCOMPARE(sample->total, qint64(1200000000));
         QCOMPARE(sample->done, qint64(412000000));
-        QCOMPARE(sample->label, QStringLiteral("Download ONNX CUDA add-on"));
+        QCOMPARE(sample->label, QStringLiteral("Download Fugue helper"));
         QVERIFY(parseDownloadProgressLine(QStringLiteral("fugue-progress: 0 5"))->label.isEmpty());
     }
     void anythingElseIsNotAProgressLine() {
-        QVERIFY(!parseDownloadProgressLine(QStringLiteral("downloading the ONNX CUDA add-on")));
+        QVERIFY(!parseDownloadProgressLine(QStringLiteral("downloading Fugue's helper")));
         QVERIFY(!parseDownloadProgressLine(QStringLiteral("fugue-progress: x y z")));
         QVERIFY(!parseDownloadProgressLine(QStringLiteral("fugue-progress: 5")));
         QVERIFY(!parseDownloadProgressLine(QStringLiteral("fugue-progress: -1 5 a")));

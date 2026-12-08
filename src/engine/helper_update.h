@@ -104,15 +104,8 @@ using PodDescribe = std::function<Result<Description>(const ProviderInstance &ca
 // PairHostLock `runpod-<podId>`. Then it asks `describe` and the helper must report `expected` (updatedBuildProblems); another answer, or
 // none, puts the previous helper back (on a first install: removes it), as a host update does. Refused with `usage`: options that are not
 // an ssh release install (Build), or a plan that needs a person (no model folders, an address).
-// The ONNX CUDA add-on is not installed here: its step comes back in `outcome.deferred` (runOptionalSteps), so the start's ready limit,
-// which cancels this install, can never cancel or fail the helper because of a 0.7 GB download.
 PairOutcome runPodInstall(const QString &podId, const PairOptions &options, RemoteShell &shell, const PodDescribe &describe, const EnginePins &expected,
                           PairCallbacks callbacks = {});
-
-// The ONNX CUDA add-on alone on a pod whose helper is in place (`fugue runpod start` on a ready pod, #997): reads the pod (detectRemote) and
-// plans as runPodInstall would, but runs nothing. `ok` with the plan's add-on decision in `onnxAddon` and its step, when it needs one, in
-// `deferred` (for runOptionalSteps); a pod that cannot be read, or a plan with errors, is `errors`.
-PairOutcome planPodAddon(const PairOptions &options, RemoteShell &shell);
 
 // Takes the helper of `instance` off `target`, its managed mark (Settings' trash, "Uninstall"; a hand-made entry's host is never touched): the plan of `fugue pair <host> --remove` for a paired unit
 // (the service stops, the unit and the program go; the key file stays) or `fugue pair --ssh <dest> --remove --uninstall` for an ssh host

@@ -25,7 +25,7 @@ void QuestionLedger::offer(Kind kind, const QString &run, const QJsonValue &payl
                 emit changed(kind);
             return;
         }
-    if (kind != Kind::Download && kind != Kind::Addon) { // these are asked again after an answer: a failed install offers itself once more
+    if (kind != Kind::Download) {
         const auto done = m_answered.find({kind, run});
         if (done != m_answered.end() && revision <= done->second)
             return;
@@ -46,7 +46,7 @@ QuestionLedger::Entry QuestionLedger::takeFirst(Kind kind) {
         if (m_entries[i].kind != kind)
             continue;
         const Entry entry = m_entries.takeAt(i);
-        if (kind != Kind::Download && kind != Kind::Addon)
+        if (kind != Kind::Download)
             m_answered[{kind, entry.run}] = entry.revision;
         emit changed(kind);
         return entry;
@@ -93,7 +93,7 @@ void QuestionLedger::leftWaiting(const QString &run) {
 void QuestionLedger::finished(const QString &run) {
     for (auto it = m_answered.begin(); it != m_answered.end();)
         it = it->first.second == run ? m_answered.erase(it) : std::next(it);
-    for (const Kind kind : {Kind::Remote, Kind::Budget, Kind::Download, Kind::Addon}) {
+    for (const Kind kind : {Kind::Remote, Kind::Budget, Kind::Download}) {
         const bool shown = isFirst(kind, run);
         const qsizetype before = m_entries.size();
         m_entries.removeIf([&](const Entry &entry) { return entry.kind == kind && entry.run == run; });

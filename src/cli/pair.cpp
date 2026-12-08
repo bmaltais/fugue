@@ -96,16 +96,6 @@ QJsonObject planJson(const PairPlan &plan) {
     return QJsonObject{{"mode", plan.mode}, {"steps", steps}, {"unit", plan.unitText}, {"models", QJsonArray::fromStringList(plan.roots)}, {"address", plan.provider.address}, {"name", plan.provider.name}};
 }
 
-// Where the ONNX CUDA add-on stands, as the result carries it: a stable word, the sentence a person reads, and the note when there is one.
-QJsonObject onnxAddonJson(const OnnxAddonDecision &decision) {
-    QJsonObject json{{"state", onnxAddonStateName(decision.state)}, {"text", onnxAddonStatusText(decision)}};
-    if (!decision.version.isEmpty() && decision.state != OnnxAddonState::DriverTooOld)
-        json.insert("version", decision.version);
-    if (!decision.note.isEmpty())
-        json.insert("note", decision.note);
-    return json;
-}
-
 // What the host offers, asked here: describe, then the list of its model files.
 QJsonObject checkHost(const ProviderInstance &instance, QStringList &lines, Errors &warnings) {
     QJsonObject result;
@@ -443,16 +433,12 @@ Reply pairHost(const Command &command, Context &context) {
         data.insert("removed", true);
     } else {
         for (const QString &note : outcome.notes) {
-            Error kept = makeError(note.startsWith(QLatin1String("The ONNX CUDA add-on")) ? QStringLiteral("onnx_addon_failed") : QStringLiteral("kept_setting"), safe(note));
+            Error kept = makeError(QStringLiteral("kept_setting"), safe(note));
             kept.severity = Error::Severity::Warning;
             warnings << kept;
         }
         lines << QStringLiteral("%1 is paired as \"%2\" at %3 (%4).").arg(safe(host), outcome.provider.name, outcome.provider.address, plan.mode);
         lines << checkLines;
-        if (options.source == PairOptions::Source::Release) {
-            lines << onnxAddonStatusText(outcome.onnxAddon);
-            data.insert("onnx_cuda_addon", onnxAddonJson(outcome.onnxAddon));
-        }
         for (const Error &each : std::as_const(checkWarnings))
             if (std::none_of(warnings.cbegin(), warnings.cend(), [&](const Error &have) { return have.message == each.message; }))
                 warnings << each; // the plan may have said it already (the host's service, seen while reading it)

@@ -24,8 +24,8 @@ private slots:
         QCOMPARE(model.rowCount(), 2); // still one line
         QCOMPARE(text(model, 1), QString("Download Fugue helper  36 / 630 MB"));
         QCOMPARE(model.index(1, 0).data(RunPodLogModel::TimeRole).toString(), QDateTime(t0.addSecs(1)).toLocalTime().toString("HH:mm:ss")); // it keeps its first time
-        model.add(t0.addSecs(4), "fugue", "Installing the ONNX CUDA add-on");
-        model.addLive(t0.addSecs(5), "Download ONNX CUDA add-on  1 / 1,200 MB");
+        model.add(t0.addSecs(4), "fugue", "Installing Fugue's helper on the pod");
+        model.addLive(t0.addSecs(5), "Download Fugue helper  1 / 1,200 MB");
         QCOMPARE(model.rowCount(), 4); // the next download is a line of its own
         QCOMPARE(text(model, 1), QString("Download Fugue helper  36 / 630 MB"));
     }

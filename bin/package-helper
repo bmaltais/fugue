@@ -28,8 +28,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Pinned: the build images by digest, the tools by sha256. A change to any of them is a change to the release.
-# CUDA 13.0, the one major of every CUDA build (the aarch64 helper, the ONNX add-on), and not newer: PTX from a newer toolkit
-# does not JIT on a 580 driver, the floor CUDA 13.0 sets (kCudaMinDriver in src/engine/onnx_addon.h).
+# CUDA 13.0, the one major of every CUDA build (x86_64 and aarch64, and the CUDA libraries of ONNX Runtime below), and not newer: PTX from a
+# newer toolkit does not JIT on a 580 driver, the floor CUDA 13.0 sets (kCudaMinDriver in src/engine/pairing.h).
 cuda_image='docker.io/nvidia/cuda:13.0.3-devel-ubuntu22.04@sha256:3869b846a8cc495ce11c172d87cfc0da8874b910d14a9810bec6b6182e9ee9f8'
 ubuntu_image='docker.io/library/ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb'
 cmake_version=3.31.12 # helper/CMakeLists.txt needs 3.25; Ubuntu 22.04 has 3.22 (the same pin as appimage.yml)
@@ -42,10 +42,43 @@ glibc_floor=2.35
 # ONNX Runtime for image.reconstruct (helper/CMakeLists.txt FUGUE_HELPER_ONNXRUNTIME): Microsoft's NuGet package Microsoft.ML.OnnxRuntime, which
 # holds the C/C++ headers and the CPU library for linux-x64 and linux-arm64 (github.com/microsoft/onnxruntime's release tarballs answer 404
 # since 2026-11). The headers set the oldest library the helper takes (its C API version); the library in lib/ is what runs where nothing else
-# is pointed at, so it is the newest release (1.26 failed to load GroundingDINO fp16 and ran LaMa at half the speed of 1.32). Every tarball carries that
-# release's CPU library in lib/, so the 3D View works without installing anything (on the processor); docs/helper.md.
+# is pointed at, so it is the newest release (1.26 failed to load GroundingDINO fp16 and ran LaMa at half the speed of 1.32). The Vulkan and CPU
+# tarballs carry that release's CPU library in lib/; the CUDA tarball carries its GPU build instead, with the CUDA libraries its provider
+# loads (bundle_onnx_cuda), so every ONNX op runs on the card with nothing else to install; docs/helper.md.
 onnxruntime_version=1.32.0
 onnxruntime_sha256=a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db
+# ONNX Runtime's GPU build and the NVIDIA libraries it loads that the helper does not link (cuRAND, NVRTC, cuDNN 9), each pinned by sha256 and
+# cross-checked against what its publisher lists (2026-12-06): x86_64 from NuGet Microsoft.ML.OnnxRuntime.Gpu.Linux (catalog packageHash),
+# aarch64 from the PyPI wheel onnxruntime-gpu manylinux_2_34_aarch64 (the JSON API's sha256), the NVIDIA libraries from the CUDA 13.0.2 and
+# cuDNN 9.29.0 redistributable archives (redistrib_*.json; linux-x86_64 and linux-sbsa). Archive: <name>/linux-<arch>/<name>-linux-<arch>-<version>-archive.tar.xz
+# (cuDNN: ..._cuda13-archive.tar.xz).
+nvidia_cuda_base=https://developer.download.nvidia.com/compute/cuda/redist
+nvidia_cudnn_base=https://developer.download.nvidia.com/compute/cudnn/redist
+cudnn_version=9.29.0.40
+case $(uname -m) in
+  x86_64)
+    ort_gpu_url="https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/$onnxruntime_version/microsoft.ml.onnxruntime.gpu.linux.$onnxruntime_version.nupkg"
+    ort_gpu_sha256=3d01949bc846d41961b37988d1e63d782a6effcb93b650a6e0577fef982d38b5
+    ort_gpu_member_dir=runtimes/linux-x64/native
+    nvidia_arch=x86_64
+    nvidia_pins=(
+      "libcurand 10.4.0.35 ee0dbf473998050bda876cb945634bec87d44b90b05a5550e9c2499ab7c1a5c3"
+      "cuda_nvrtc 13.0.88 00038aac08e1dba6f1933237dbfb217ac6452ae24fab970edcac808f103ca64b"
+    )
+    cudnn_sha256=2d3bd3b2a0eea4ac499f6c42004d14c38bb485bb771f7df1c445baf0352cb9c6
+    ;;
+  aarch64)
+    ort_gpu_url="https://files.pythonhosted.org/packages/23/ae/49cf240c83e71385e482b37bfdf592d3c5da5d4736d8d27b4b551f3ca9d9/onnxruntime_gpu-$onnxruntime_version-cp312-cp312-manylinux_2_34_aarch64.whl"
+    ort_gpu_sha256=44c135429a1a24a5b7fa417dc0164164c34aadc1c6c03273a5b918a1339530f2
+    ort_gpu_member_dir=onnxruntime/capi
+    nvidia_arch=sbsa
+    nvidia_pins=(
+      "libcurand 10.4.0.35 12a0afe1ee73e806924fc6c9bdd33a47a970d31967a634ec9ab2f0662a502ed2"
+      "cuda_nvrtc 13.0.88 decf9977ab114ff195c8cdfce6fbc94aea4a62efdae628092cbb9fd1c31cda1a"
+    )
+    cudnn_sha256=1898267b3cd5e8349d2c6b078348c5eba8c99c1b954c14ac2abe2304bf038518
+    ;;
+esac
 
 die() { echo "package-helper: $*" >&2; exit 2; }
 
@@ -172,6 +205,76 @@ fetch_onnxruntime() { # destination
   [[ -f $dir/include/onnxruntime_cxx_api.h && -f $dir/lib/libonnxruntime.so ]] || die "ONNX Runtime $onnxruntime_version: the package lacks its headers or $rid library"
 }
 
+# ONNX Runtime's GPU build into the CUDA tarball's lib/ (it runs on the processor too), with the CUDA libraries its provider loads that the helper
+# does not link: cuRAND (NEEDED by the provider), NVRTC (opened by cuBLASLt, cuDNN and the provider for kernels built at run time on a card the
+# precompiled ones miss) and cuDNN 9 (opened by the provider at the first convolution: every model of the helper's has them). All unmodified
+# but for one RUNPATH, so the CUDA EULA's and cuDNN licence's terms for applications hold. The CUDA runtime and cuBLAS are the helper's own
+# (bundle_libs on x86_64, the host's CUDA 13 on aarch64), already in the process when ONNX Runtime opens.
+bundle_onnx_cuda() { # lib-folder licences-folder
+  local lib=$1 lic=$2 f unpack="$stage/ort-gpu" pkg version sha url archive extract license
+  f="$(download "$ort_gpu_url" "$ort_gpu_sha256" "${ort_gpu_url##*/}")"
+  mkdir -p "$unpack" "$lib" "$lic"
+  case $arch in
+    x86_64) unzip -q -j -o "$f" "$ort_gpu_member_dir/libonnxruntime.so" "$ort_gpu_member_dir/libonnxruntime_providers_cuda.so" \
+      "$ort_gpu_member_dir/libonnxruntime_providers_shared.so" -d "$unpack" ;;
+    aarch64) # the wheel names its core library libonnxruntime.so.<version>
+      unzip -q -j -o "$f" "$ort_gpu_member_dir/libonnxruntime.so.$onnxruntime_version" "$ort_gpu_member_dir/libonnxruntime_providers_cuda.so" \
+        "$ort_gpu_member_dir/libonnxruntime_providers_shared.so" -d "$unpack"
+      mv "$unpack/libonnxruntime.so.$onnxruntime_version" "$unpack/libonnxruntime.so" ;;
+  esac
+  install -m644 "$unpack/libonnxruntime.so" "$lib/libonnxruntime.so.1"
+  install -m644 "$unpack/libonnxruntime_providers_cuda.so" "$unpack/libonnxruntime_providers_shared.so" "$lib/"
+  # The one change: the CUDA provider has no RUNPATH, so the loader would look for cuRAND, cuDNN and the rest in the system's folders; $ORIGIN
+  # is lib/ itself. (libonnxruntime.so has $ORIGIN already, and providers_shared needs only libc and libstdc++.)
+  # shellcheck disable=SC2016 # $ORIGIN is for the loader, not the shell
+  patchelf --set-rpath '$ORIGIN' "$lib/libonnxruntime_providers_cuda.so"
+  for pin in "${nvidia_pins[@]}" "cudnn $cudnn_version $cudnn_sha256"; do
+    read -r pkg version sha <<<"$pin"
+    if [[ $pkg == cudnn ]]; then url="$nvidia_cudnn_base/cudnn/linux-$nvidia_arch/cudnn-linux-$nvidia_arch-${version}_cuda13-archive.tar.xz"
+    else url="$nvidia_cuda_base/$pkg/linux-$nvidia_arch/$pkg-linux-$nvidia_arch-$version-archive.tar.xz"; fi
+    archive="$(download "$url" "$sha" "${url##*/}")"
+    extract="$stage/x-$pkg"
+    mkdir -p "$extract"
+    # Only the versioned shared libraries (soname links included) and the licence: no headers, static libraries or development links.
+    tar --no-same-owner -xJf "$archive" -C "$extract" --strip-components=1 --wildcards '*/lib/lib*.so.*' '*/LICENSE*'
+    [[ -n $(ls "$extract/lib"/lib*.so.* 2>/dev/null) ]] || die "$pkg $version: the archive holds no shared library"
+    cp -a "$extract/lib"/lib*.so.* "$lib/"
+    license="$(find "$extract" -maxdepth 1 -name 'LICENSE*' | sort | head -1)"
+    [[ -f $license ]] || die "$pkg $version: the archive holds no LICENSE"
+    install -m644 "$license" "$lic/$pkg-LICENSE.txt"
+    rm -rf "$extract"
+  done
+  # Left out, as no op of the helper ever loaded them (LD_DEBUG=libs on every ONNX op, 2026-12-06 and 2026-12-07): libcudnn_adv, cuDNN's RNN and
+  # attention API, which the provider calls only for LSTM, GRU and RNN operators (outputs equal with and without it). The other cuDNN parts stay:
+  # libcudnn_graph opens every engine library at the first convolution, and without either engines_tensor_ir or engines_runtime_compiled every op fails.
+  rm -f "$lib"/libcudnn_adv.so*
+  for f in libcurand.so.10 libnvrtc.so.13 libcudnn.so.9; do [[ -e $lib/$f ]] || die "ONNX Runtime's CUDA libraries lack $f"; done
+}
+
+# Every library in lib/ finds what it needs in lib/ itself (RUNPATH $ORIGIN, or the loader's default dirs for glibc, libstdc++ and zlib): ldd
+# runs without the caller's LD_LIBRARY_PATH. Only the GPU driver may be missing or elsewhere, and on aarch64 the host's CUDA runtime and cuBLAS.
+check_lib_folder() { # lib-folder
+  local f line path from_host="libcuda\\.so\\.1|libnvidia-ml\\.so\\.1" bad=""
+  [[ $arch == aarch64 ]] && from_host+="|libcudart\\.so\\.13|libcublas\\.so\\.13|libcublasLt\\.so\\.13"
+  for f in "$1"/*.so*; do
+    [[ -L $f ]] && continue
+    while read -r line; do
+      case $line in
+        *'not found'*) awk '{print $1}' <<<"$line" | grep -qxE "$from_host" || bad+="${f##*/} needs ${line%% *} (not found)"$'\n' ;;
+        *'=> /'*)
+          path="$(awk '{print $3}' <<<"$line")"
+          awk '{print $1}' <<<"$line" | grep -qxE "$from_host" && continue
+          case $path in
+            "$1"/*) ;;
+            *) grep -qE '^(libc|libm|libdl|librt|libpthread|libresolv|libutil|libstdc\+\+|libgcc_s|libz)\.so' <<<"${path##*/}" ||
+                 bad+="${f##*/} loads $path from outside lib/"$'\n' ;;
+          esac ;;
+      esac
+    done < <(cd "$1" && env -u LD_LIBRARY_PATH ldd "$f" 2>/dev/null)
+  done
+  [[ -z $bad ]] || die "the libraries in lib/ are not self-contained:"$'\n'"$bad"
+}
+
 # The libraries ldd finds, copied unmodified (the CUDA EULA lets applications redistribute only unmodified files)
 # under the soname the binary asks for. ldd runs without the image's LD_LIBRARY_PATH, which names the toolkit.
 bundle_libs() { # binary destination-folder library-prefix...
@@ -262,22 +365,23 @@ dir="$stage/$name"
 mkdir -p "$dir" "$out"
 install -m755 "$bin" "$dir/fugue-helper-$backend"
 install -m644 "$root/helper/fugue-helper.service" "$dir/fugue-helper.service"
-# image.reconstruct: built in (the helper names the function it opens ONNX Runtime by), and ONNX Runtime's CPU library in lib/, where the
-# helper looks before the system's (helper/src/ops/onnx_support.h onnxRuntime(); FUGUE_ONNXRUNTIME names another), and which `fugue pair` and
-# install.sh move with the binary. MIT; its notices travel with it.
-grep -q OrtGetApiBase "$bin" || die "$bin was built without ONNX Runtime's headers: no image.reconstruct"
-install -D -m644 "$ort/lib/libonnxruntime.so" "$dir/lib/libonnxruntime.so.1"
-mkdir -p "$dir/licenses"
+# The ONNX ops: built in (the helper names the function it opens ONNX Runtime by), and ONNX Runtime in lib/, where the helper looks before the
+# system's (helper/src/ops/onnx_support.h onnxRuntime(); FUGUE_ONNXRUNTIME names another), and which `fugue pair` and install.sh move with the
+# binary: the CPU build, or for CUDA the GPU build and its CUDA libraries. MIT; its notices travel with it.
+grep -q OrtGetApiBase "$bin" || die "$bin was built without ONNX Runtime's headers: no ONNX ops"
+mkdir -p "$dir/lib" "$dir/licenses"
+if [[ $backend == cuda ]]; then
+  bundle_onnx_cuda "$dir/lib" "$dir/licenses"
+else
+  install -m644 "$ort/lib/libonnxruntime.so" "$dir/lib/libonnxruntime.so.1"
+fi
 install -m644 "$ort/lib/LICENSE" "$dir/licenses/onnxruntime-LICENSE.txt"
 install -m644 "$ort/lib/ThirdPartyNotices.txt" "$dir/licenses/onnxruntime-ThirdPartyNotices.txt"
-if missing="$(env -u LD_LIBRARY_PATH ldd "$dir/lib/libonnxruntime.so.1" | awk '/not found/ {print $1}')" && [[ -n $missing ]]; then
-  die "libonnxruntime.so.1 needs libraries nothing provides: $missing"
-fi
 
 if [[ $arch == x86_64 ]]; then
   strip --strip-unneeded "$dir/fugue-helper-$backend"
   check_glibc "$dir/fugue-helper-$backend"
-  check_glibc "$dir/lib/libonnxruntime.so.1"
+  for f in "$dir"/lib/libonnxruntime*.so*; do check_glibc "$f"; done
   # libgomp (OpenMP, ggml's CPU threads) is bundled for all three: a minimal host lacks it. GPLv3 with the GCC Runtime
   # Library Exception, which allows this; its notice travels with it.
   mkdir -p "$dir/licenses"
@@ -292,8 +396,12 @@ lib/ holds libgomp (GCC's OpenMP runtime, libgomp-copyright.txt) and the CUDA ru
 libcublasLt) of the CUDA Toolkit, unmodified, as Attachment A of the NVIDIA CUDA Toolkit EULA (NVIDIA-CUDA-EULA.txt, 2.2
 and 2.6) lets applications distribute them. The GPU driver (libcuda.so.1) is never included: it comes from the host.
 The binary has OpenSSL linked in (Apache-2.0: OpenSSL-LICENSE-Apache-2.0.txt, OpenSSL-copyright.txt).
-lib/libonnxruntime.so.1 is ONNX Runtime $onnxruntime_version's CPU build, unmodified, from Microsoft's NuGet package
-Microsoft.ML.OnnxRuntime (MIT: onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt).
+lib/libonnxruntime.so.1 and libonnxruntime_providers_*.so are ONNX Runtime $onnxruntime_version's GPU build, from Microsoft's NuGet package
+Microsoft.ML.OnnxRuntime.Gpu.Linux (MIT: onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt), unmodified except that the
+RUNPATH of libonnxruntime_providers_cuda.so is set to \$ORIGIN.
+lib/ also holds the CUDA libraries ONNX Runtime's CUDA provider loads: libcurand and libnvrtc of the CUDA Toolkit (Attachment A of
+the EULA above; libcurand-LICENSE.txt, cuda_nvrtc-LICENSE.txt) and cuDNN $cudnn_version for CUDA 13 (cudnn-LICENSE.txt, whose
+Attachment A lets applications distribute it), unmodified.
 The binary holds the bert-base-uncased vocabulary (Apache-2.0, Google Research; the Apache-2.0 text is OpenSSL-LICENSE-Apache-2.0.txt),
 used by the Find by Text op's tokenizer.
 EOF
@@ -303,13 +411,19 @@ EOF
   # shellcheck disable=SC2016 # $ORIGIN is for the loader, not the shell
   patchelf --set-rpath '$ORIGIN/lib' "$dir/fugue-helper-$backend"
   check_links "$dir/fugue-helper-$backend"
-  if find "$dir" -name 'libcuda.so*' -o -name 'libnvidia*' | grep -q .; then die "a driver library is in the tarball: it must come from the host"; fi
   (cd "$dir" && env -u LD_LIBRARY_PATH ldd "fugue-helper-$backend")
 else
   # CMake pads a build's RUNPATH with empty entries, and the loader reads an empty one as the current folder: without them.
   command -v patchelf >/dev/null || die "patchelf is needed to clean the helper's library path"
   runpath="$(patchelf --print-rpath "$dir/fugue-helper-$backend" | tr ':' '\n' | sed '/^$/d' | paste -sd: -)"
   patchelf --set-rpath "$runpath" "$dir/fugue-helper-$backend"
+fi
+if find "$dir" -name 'libcuda.so*' -o -name 'libnvidia*' | grep -q .; then die "a driver library is in the tarball: it must come from the host"; fi
+check_lib_folder "$dir/lib"
+if [[ $backend == cuda ]]; then
+  # shellcheck disable=SC2016 # $ORIGIN is for the loader, not the shell
+  readelf -d "$dir/lib/libonnxruntime_providers_cuda.so" | grep -q 'RUNPATH.*\[\$ORIGIN\]' || die "libonnxruntime_providers_cuda.so lost its RUNPATH"
+  (cd "$dir/lib" && env -u LD_LIBRARY_PATH ldd libonnxruntime_providers_cuda.so)
 fi
 # What the loader searches, in words: an empty entry or a relative one is the folder the helper is started from.
 runpath="$(readelf -d "$dir/fugue-helper-$backend" | sed -n 's/.*(R\(UN\)\{0,1\}PATH).*\[\(.*\)\]$/\2/p')"

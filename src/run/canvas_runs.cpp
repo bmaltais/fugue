@@ -212,9 +212,6 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
     connect(m_service, &RunService::budgetQuestionNeeded, this, [this](const QString &run, const QJsonArray &services, int revision) {
         m_questions.offer(Kind::Budget, run, services, revision);
     });
-    connect(m_service, &RunService::addonQuestionNeeded, this, [this](const QString &run, const QString &text, int revision) {
-        m_questions.offer(Kind::Addon, run, QJsonObject{{"text", text}}, revision);
-    });
     connect(m_service, &RunService::hostDownloadsNeeded, this, [this](const QString &run, const QJsonObject &plan, int revision) {
         m_questions.offer(Kind::Download, run, plan, revision);
     });
@@ -238,12 +235,9 @@ CanvasRuns::CanvasRuns(CanvasModel *canvas, Workflows *workflows, RunService *se
         case Kind::Download:
             emit downloadQuestionChanged();
             break;
-        case Kind::Addon:
-            emit addonQuestionChanged();
-            break;
         }
     });
-    for (const auto signal : {&CanvasRuns::remoteQuestionChanged, &CanvasRuns::budgetQuestionChanged, &CanvasRuns::downloadQuestionChanged, &CanvasRuns::addonQuestionChanged})
+    for (const auto signal : {&CanvasRuns::remoteQuestionChanged, &CanvasRuns::budgetQuestionChanged, &CanvasRuns::downloadQuestionChanged})
         connect(this, signal, this, &CanvasRuns::askingChanged);
     connect(this, &CanvasRuns::askingChanged, this, &CanvasRuns::runTimeChanged); // runTime() says "waiting for your answer"
     m_checkTimer.setSingleShot(true);
@@ -1044,7 +1038,6 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
     // node's input (Crop, Paint Mask), or a node that would run again whose last result is another size (an edit moved it).
     FooterFacts facts;
     facts.state = aggregate(view);
-    facts.addonWait = view.addonWait;
     if (!view.predictedSize.isEmpty()) {
         const QString measured = state.value("thumbnailInfo").toString();
         if (measured.isEmpty() || info.followsInput() || (info.reshapes && measured != view.predictedSize) || (facts.state == QLatin1String("stale") && measured != view.predictedSize))
@@ -1361,16 +1354,10 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
 
     const QStringList levels = levelsOf(path);
     if (kind == QLatin1String("node.progress")) {
-        // A job held back until the host's add-on is there (#997): the wait is no progress of the node, and no part of its time.
-        const bool addonWait = event.value("stage").toString() == QLatin1String("addon");
         for (const QString &top : levels) {
             NodeView &view = runs.nodes[top];
             view.notice.clear();
-            view.progress = addonWait ? -1 : event.value("value").toDouble();
-            if (view.addonWait != addonWait) {
-                view.addonWait = addonWait;
-                show(tab, top); // its footer says it waits, or its time again
-            }
+            view.progress = event.value("value").toDouble();
             if (tab == m_shownTab)
                 m_pendingProgress.insert(top, progressOf(view));
             // A mapped node says which item it is on (9.4): its strip marks it, and its card reads "2 of 4".
@@ -1379,13 +1366,8 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         }
         // This run's own record, by its id: another run going at once may be on a node of the same path id.
         if (Going *going = goingOf(run); going && path == going->nodePath) {
-            going->progress = addonWait ? -1 : event.value("value").toDouble();
+            going->progress = event.value("value").toDouble();
             going->message = event.value("message").toString();
-            if (going->addonWait != addonWait) {
-                going->addonWait = addonWait;
-                if (tab == m_shownTab)
-                    emit runTimeChanged();
-            }
             if (event.contains("items") && event.value("items").toInt() >= 2) {
                 going->item = event.value("item").toInt(-1);
                 going->items = event.value("items").toInt();
@@ -1406,8 +1388,6 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
             going->message.clear();
             going->item = -1;
             going->items = 0;
-            if (std::exchange(going->addonWait, false) && tab == m_shownTab)
-                emit runTimeChanged();
         }
         emit progressChanged();
     } else if (kind == QLatin1String("node.error")) {
@@ -1425,7 +1405,6 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         // A run that reaches the node knows better than the last check: it runs, or its error
         // says what is missing.
         view.notice.clear();
-        view.addonWait = false; // its end, or its start, is no wait for the add-on
         // The node's own end says where it is and the Continue's pending state is over; running and a cancel's skip do not (a cancelled
         // Continue leaves the node waiting).
         if (!inner && (kind == QLatin1String("node.done") || kind == QLatin1String("node.cached") || kind == QLatin1String("node.waiting")
@@ -2348,12 +2327,9 @@ QVariantMap CanvasRuns::gpuMemory() const {
 
 QVariantMap CanvasRuns::runTime() const {
     const TabRuns &runs = m_tabs.value(m_shownTab);
-    // A question the run waits on (the add-on's, a download's): the time is the person's, not the run's.
+    // A question the run waits on (a download's): the time is the person's, not the run's.
     if (runs.clock.running() && asking())
         return {{"text", tr("waiting for your answer")}, {"tip", tr("The run waits for your answer to its question; the time left counts again after it.")}};
-    // A node waits for its host's ONNX CUDA add-on (#997): minutes of a download no estimate knows, so no time left.
-    if (const Going *going = goingOfTab(m_shownTab); runs.clock.running() && going && going->addonWait)
-        return {{"text", tr("waiting for the add-on")}, {"tip", tr("A step waits until the ONNX CUDA add-on is installed on its host; the time left counts again after it.")}};
     return runs.clock.running() ? runTimeView(runs.timeAtStart, double(runs.clock.seconds())) : runTimeView(runs.time);
 }
 
@@ -2613,9 +2589,6 @@ QVariantMap CanvasRuns::footerView(const FooterFacts &facts) {
     } else if (state == QLatin1String("stale")) {
         parts << tr("Will run");
         tips << tr("Will run: something it reads changed since its last result, or it has none yet.");
-    } else if (state == QLatin1String("running") && facts.addonWait) {
-        parts << tr("Waiting for the add-on");
-        tips << tr("Waiting: its job goes when the ONNX CUDA add-on is installed on its host.");
     } else if (state == QLatin1String("running")) {
         parts << tr("Running");
         tips << tr("Running.");
@@ -2634,7 +2607,7 @@ QVariantMap CanvasRuns::footerView(const FooterFacts &facts) {
     }
     // Its time: what the last run took, or, when it would run, what it is expected to take.
     const bool willRun = state == QLatin1String("stale") || state == QLatin1String("running");
-    if (willRun && facts.expected && !facts.addonWait) {
+    if (willRun && facts.expected) {
         const double expected = *facts.expected;
         const QString rough = roughDuration(std::max(expected, facts.expectedAtLeast ? 1.0 : 0.0));
         parts << (facts.expectedAtLeast ? tr("at least %1").arg(rough) : expected < 1 ? rough : tr("about %1").arg(rough));
@@ -2793,20 +2766,6 @@ QVariantMap CanvasRuns::budgetQuestion() const {
             {"title", over ? tr("These %n runs would go past a monthly budget", nullptr, runs) : tr("These %n runs have a job nobody can price", nullptr, runs)},
             {"services", services},
             {"advice", tr("Fugue starts no paid job past a budget unless you say so. Run anyway lets these %n runs go; the budget stays as it is.", nullptr, runs)}};
-}
-
-QVariantMap CanvasRuns::addonQuestion() const {
-    const auto *first = m_questions.first(QuestionLedger::Kind::Addon);
-    if (!first)
-        return {};
-    return {{"run", first->run}, {"text", first->payload.toObject().value("text").toString()}};
-}
-
-void CanvasRuns::answerAddon(bool allow) {
-    const auto ask = m_questions.takeFirst(QuestionLedger::Kind::Addon);
-    if (ask.run.isEmpty())
-        return;
-    m_service->answerAddon(ask.run, allow);
 }
 
 void CanvasRuns::answerBudget(bool allow) {

@@ -2,7 +2,7 @@
 
 // How a download says where it is, in one place: the pod's and the host's scripts print `fugue-progress: <total> <done> <label>` once a
 // second, and everything that shows a download (the RunPod log, the Run panel's model question) turns bytes into the same text:
-//   Download ONNX CUDA add-on  412 / 1,200 MB  18 MB/s  about 45 s left
+//   Download Fugue helper  412 / 1,200 MB  18 MB/s  about 45 s left
 // Pure: no clock of its own, no I/O.
 
 #include <QString>

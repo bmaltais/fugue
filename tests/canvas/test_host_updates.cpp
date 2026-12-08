@@ -212,7 +212,6 @@ private slots:
             });
         };
         seams.providersPath = providers;
-        seams.addons = std::make_shared<HostAddons>();
         HostUpdates updates(seams);
         QSignalSpy finished(&updates, &HostUpdates::finished);
         updates.install(QStringLiteral("box"));
@@ -223,9 +222,6 @@ private slots:
         QVERIFY(finished.wait(30000));
         QCOMPARE(finished.last().value(1).toBool(), true);
         QCOMPARE(hosts, QStringList{QStringLiteral("spark")});
-        // The helper answered: the host is done, and its add-on (none to install on this scratch host) is known to the runs that wait for it.
-        QVERIFY(seams.addons->find(QStringLiteral("spark")));
-        QCOMPARE(seams.addons->find(QStringLiteral("spark"))->gate().value(), HostAddon::Gate::Ready);
         QCOMPARE(updates.hosts().value(QStringLiteral("spark")).toMap().value("state").toString(), QStringLiteral("done"));
         QVERIFY(updates.hosts().value(QStringLiteral("spark")).toMap().value("text").toString().startsWith(QStringLiteral("Installed")));
         QCOMPARE(QFileInfo(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")).isExecutable(), true);
@@ -260,10 +256,9 @@ private slots:
         QCOMPARE(updates.hosts().value(QStringLiteral("spark")).toMap().value("state").toString(), QStringLiteral("done"));
         QVERIFY(!QFileInfo::exists(home + QStringLiteral("/.local/lib/fugue/fugue-helper-cuda")));
         QCOMPARE(loadProviderInstances(providers).value().size(), 2);
-        // The host is removed from the providers list: its add-on state, and the uninstall's line, go with it.
+        // The host is removed from the providers list: the uninstall's line goes with it.
         QVERIFY(saveProviderInstances(providers, {local}).isEmpty());
         updates.refresh();
-        QVERIFY(!seams.addons->find(QStringLiteral("spark")));
         QVERIFY(!updates.hosts().contains(QStringLiteral("spark")));
     }
 

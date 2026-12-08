@@ -38,7 +38,6 @@
 #include "engine/helper_provider.h"
 #include "engine/host_models.h"
 #include "engine/model_use.h"
-#include "engine/onnx_addon.h"
 #include "engine/paths.h"
 #include "engine/budget_check.h"
 #include "engine/cost_estimate.h"
@@ -1051,17 +1050,6 @@ public:
         return count;
     }
 
-    // No ends the runs of the question (and stops the fetches under way, which leaves the hosts' parts removed); yes starts the fetches on
-    // a thread of their own, so the run thread stays free for Cancel and for other runs.
-    // The person's answer to addonQuestionNeeded: every node of the run that waited on it goes on (yes: the install starts) or fails (no).
-    void answerAddon(const QString &id, bool allow) {
-        const QList<std::function<void(bool)>> answers = m_addonAnswers.take(id);
-        m_addonHosts.remove(id);
-        m_addonNeeded.remove(id);
-        for (const auto &answer : answers)
-            answer(allow);
-    }
-
     // "Always use <host>'s copy of this file" (#997): the host's own files of the workflow's names that the person said yes to for good.
     void trustHostFiles(HostDownloadPlan &plan, const QList<ProviderInstance> &instances) const {
         const RemoteConsent consent(consentPath());
@@ -1089,6 +1077,8 @@ public:
         }
     }
 
+    // No ends the runs of the question (and stops the fetches under way, which leaves the hosts' parts removed); yes starts the fetches on
+    // a thread of their own, so the run thread stays free for Cancel and for other runs.
     void answerHostDownloads(const QString &id, bool allow, int revision, bool remember = false) {
         int found = -1;
         for (int i = 0; i < m_downloads.size() && found < 0; ++i)
@@ -1383,7 +1373,6 @@ signals:
     void remoteConsentNeeded(const QString &run, const QJsonArray &services, int revision);
     void budgetQuestionNeeded(const QString &run, const QJsonArray &services, int revision);
     void hostDownloadsNeeded(const QString &run, const QJsonObject &plan, int revision);
-    void addonQuestionNeeded(const QString &run, const QString &text, int revision);
 
 private:
     struct Waiting {
@@ -1553,21 +1542,6 @@ private:
         m_activeNoPictures = waiting.noPictures;
         m_cancelAsked = false;
         RunEnvironment environment = m_process->environment;
-        // A host whose ONNX CUDA add-on did not install (#997): the run's node asks through the window's usual question, and goes on with the answer.
-        environment.offerAddon = [this, id](const QString &host, const QString &text, std::function<void(bool)> answer) {
-            QMetaObject::invokeMethod(this, [this, id, host, text, answer = std::move(answer)] {
-                auto &waiting = m_addonAnswers[id];
-                waiting.append(answer);
-                // One question per run: the nodes that need the add-on share it, and it names every host that lacks it.
-                QStringList &hosts = m_addonHosts[id];
-                if (!hosts.contains(host))
-                    hosts.append(host);
-                // The joined question "needs" the add-on when any node's did (device cuda), else it "runs faster with" it.
-                bool &needed = m_addonNeeded[id];
-                needed = needed || text.contains(QLatin1String("which this step needs"));
-                emit addonQuestionNeeded(id, hosts.size() > 1 ? onnxAddonOfferText(hosts, needed) : text, 1);
-            }, Qt::QueuedConnection);
-        };
         m_active.reset(new Run(waiting.graph, waiting.folder, environment, waiting.options));
         connect(m_active.get(), &Run::emitted, this, [this, id](const QJsonObject &e) { emit event(id, withThumbnails(e, m_activeNoPictures)); });
         connect(m_active.get(), &Run::finished, this, [this, id] {
@@ -1575,9 +1549,6 @@ private:
             // cleared up there.
             if (m_quitting)
                 return;
-            m_addonAnswers.remove(id);
-            m_addonHosts.remove(id);
-            m_addonNeeded.remove(id);
             queue().remove(id);
             m_active.release()->deleteLater();
             m_activeId.clear();
@@ -1832,9 +1803,6 @@ private:
     QList<Waiting> m_waiting;
     std::unique_ptr<Run> m_active;
     QString m_activeId;
-    QHash<QString, QStringList> m_addonHosts; // the hosts the question of m_addonAnswers names, by run
-    QHash<QString, bool> m_addonNeeded;       // whether a node of the run that asks has device cuda (the question says "needs"), by run
-    QHash<QString, QList<std::function<void(bool)>>> m_addonAnswers; // a run's nodes waiting on the add-on question, by run
     std::optional<RunFolder> m_activeFolder;
     QSet<QString> m_activeNoPictures; // of the run in progress
     QHash<QString, QJsonObject> m_itemThumbs; // path|hash -> its thumbnail, for the run in progress
@@ -1937,7 +1905,6 @@ RunService::RunService(RunSetup setup, QObject *parent)
     connect(m_worker, &RunThread::remoteConsentNeeded, this, &RunService::remoteConsentNeeded);
     connect(m_worker, &RunThread::budgetQuestionNeeded, this, &RunService::budgetQuestionNeeded);
     connect(m_worker, &RunThread::hostDownloadsNeeded, this, &RunService::hostDownloadsNeeded);
-    connect(m_worker, &RunThread::addonQuestionNeeded, this, &RunService::addonQuestionNeeded);
     m_worker->m_handOver = [this](const QString &run, const QString &instance, const std::function<void(RunThread *)> &deliver) {
         // From the local thread: the lane's thread is made, and spoken to, on this one.
         QMetaObject::invokeMethod(this, [this, run, instance, deliver] { handOver(run, instance, deliver); }, Qt::QueuedConnection);
@@ -1985,8 +1952,6 @@ RunThread *RunService::laneFor(const QString &instance) {
     });
     // A lane run's end frees the next run of its tab, which waits on the local thread.
     connect(worker, &RunThread::event, m_worker, &RunThread::noteEvent);
-    // A node pinned to an instance runs on this lane and asks about the ONNX add-on from here.
-    connect(worker, &RunThread::addonQuestionNeeded, this, &RunService::addonQuestionNeeded);
     thread->start();
     QMetaObject::invokeMethod(worker, [worker] { worker->init(); }, Qt::QueuedConnection);
     m_lanes.insert(instance, LaneThread{thread, worker});
@@ -2056,13 +2021,6 @@ void RunService::answerRemote(const QString &run, bool allow, int revision) {
 
 void RunService::answerBudget(const QString &run, bool allow, int revision) {
     QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow, revision] { w->answerBudget(run, allow, revision); }, Qt::QueuedConnection);
-}
-
-void RunService::answerAddon(const QString &run, bool allow) {
-    // The run may be on the local thread or on a lane; the thread that does not hold it takes nothing.
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, run, allow] { w->answerAddon(run, allow); }, Qt::QueuedConnection);
-    for (const LaneThread &lane : std::as_const(m_lanes))
-        QMetaObject::invokeMethod(lane.worker, [w = lane.worker, run, allow] { w->answerAddon(run, allow); }, Qt::QueuedConnection);
 }
 
 void RunService::answerHostDownloads(const QString &run, bool allow, int revision, bool remember) {
