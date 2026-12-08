@@ -156,11 +156,11 @@ Seven ops run through ONNX Runtime, which the helper opens at run time: `image.r
   it gets cuDNN from the loader's search (Arch's `onnxruntime-cuda` needs it in the global scope). A helper folder left from the add-on
   (`<helper-dir>/onnx-cuda/`) is ignored, and the next helper install or update removes it.
 - **Left out of `lib/`**, as no op loaded them (`LD_DEBUG=libs` on every op, 2026-12-06/07): cuFFT, nvJitLink, nvblas and `libcudnn_adv`
-  (cuDNN's RNN and attention API). NVRTC (with its `.alt` build) stays: cuBLASLt, cuDNN and the provider compile kernels at run time on a
-  card the precompiled ones miss.
+  (cuDNN's RNN and attention API). NVRTC stays (on x86_64 with its `.alt` build; NVIDIA's aarch64 archive has none): cuBLASLt, cuDNN and
+  the provider compile kernels at run time on a card the precompiled ones miss.
 - **Licences.** ONNX Runtime is MIT. NVIDIA's cuDNN licence (Supplement) and the CUDA Toolkit EULA's Attachment A let an application
   redistribute the runtime `.so` files unmodified and incorporated in it (`licenses/cudnn-LICENSE.txt`, `libcurand-LICENSE.txt`,
-  `cuda_nvrtc-LICENSE.txt`, and the README there).
+  `cuda_nvrtc-LICENSE.txt`; in the x86_64 tarball also the README there, which the aarch64 one lacks).
 
 A CUDA that cannot start (a library missing from `lib/`, the driver too old) is one plain sentence, not a Conv node's error: `device cuda`
 fails with `input_invalid` ("cuDNN is missing for ONNX Runtime's CUDA provider; reinstall the CUDA helper, which carries it, or use the
