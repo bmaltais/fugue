@@ -73,8 +73,26 @@ ApplicationWindow {
                 raise()
             requestActivate()
             panel.begin()
+            activationCheck.restart()
         } else {
             show()
+        }
+    }
+    // On Wayland activating is a request the compositor may answer by only marking the window urgent: Hyprland does so for a token whose
+    // input serial it does not accept (protocols/XDGActivation.cpp), and sway does by default. A window mapped anew is focused and on top in
+    // both, so one the activation left without the keys is hidden and shown again; the compositor places it again (#748). The keys are
+    // `activeFocusItem`, which is null while another window has them; `active` cannot tell, as it is true while the transient parent has them.
+    property bool remapping: false
+    Timer {
+        id: activationCheck
+        interval: 300
+        onTriggered: {
+            if (!win.visible || win.activeFocusItem !== null)
+                return
+            win.remapping = true
+            win.hide()
+            win.show()
+            win.remapping = false
         }
     }
     onVisibleChanged: {
@@ -86,7 +104,8 @@ ApplicationWindow {
         } else {
             flushSize()
             // Closed in any way (its close, Escape, the window manager's), its sheet goes with it: it would be asked for in this window, which is gone.
-            if (App.settings && App.settings.modelSetup.open && App.settings.modelSetup.where === "settings")
+            // Hidden only to be shown again (remapping, above), it stays.
+            if (!remapping && App.settings && App.settings.modelSetup.open && App.settings.modelSetup.where === "settings")
                 App.settings.modelSetup.skip()
         }
     }
