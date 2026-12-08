@@ -267,16 +267,19 @@ PlacedModels placeModels(const QList<PlaceFile> &local, const QList<HostPlace> &
     out.hostOnly.reserve(order.size());
     for (const int unit : std::as_const(order)) {
         const QList<const Item *> files = atHosts.value(unit);
-        const Item *first = *std::min_element(files.begin(), files.end(), [&hosts](const Item *a, const Item *b) {
-            const auto key = [&hosts](const Item *item) {
-                return std::tuple(knownSize(*item->file) == 0, item->file->name, hosts.at(item->place).name, item->file->entry);
-            };
-            return key(a) < key(b);
-        });
+        const auto key = [&hosts](const Item *item) {
+            return std::tuple(knownSize(*item->file) == 0, item->file->name, hosts.at(item->place).name, item->file->entry);
+        };
+        const auto before = [&key](const Item *a, const Item *b) { return key(a) < key(b); };
+        const Item *first = *std::min_element(files.begin(), files.end(), before);
+        const Item *hashed = nullptr; // the first copy with a hash, in the same order
+        for (const Item *item : files)
+            if (!item->file->hash.isEmpty() && (!hashed || before(item, hashed)))
+                hashed = item;
         const bool maybe = std::any_of(files.begin(), files.end(), [&names](const Item *item) { return names.couldBe(*item->file); });
         QList<ModelAt> at = marksOf(*first->file, files, hosts, out.compared);
         std::stable_partition(at.begin(), at.end(), [](const ModelAt &each) { return each.state == ModelAt::Here; }); // "On: gx10, pod (by name)"
-        out.hostOnly.append({*first->file, at, maybe});
+        out.hostOnly.append({*first->file, at, maybe, first->file->hash.isEmpty() && hashed ? hashed->file->hash : first->file->hash});
     }
     return out;
 }
@@ -348,7 +351,9 @@ ListedModel hostOnlyModel(const HostOnlyFile &only) {
     ListedModel model;
     model.name = only.file.name;
     model.size = std::max<qint64>(0, only.file.size);
-    model.handle = diskHandle(only.file.type, only.file.name, only.file.hash);
+    model.handle = diskHandle(only.file.type, only.file.name, only.hash);
+    if (only.hash.isEmpty() && model.size > 0)
+        model.handle.insert(QStringLiteral("size"), double(model.size));
     model.status = QStringLiteral("ready");
     model.remote = true;
     for (const ModelAt &at : only.at)

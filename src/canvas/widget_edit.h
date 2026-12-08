@@ -278,8 +278,8 @@ public:
                        fugue::HostModelCache::Make make = {});
     // Picks a model that is on the paired host `host` (a row of models() with `remote`): the provider nodes that take the model (the
     // ones linked to this input's node through model ports) are pinned to `host`, as one undo step. Its handle carries the content hash
-    // when the host knows it; else it names the file by its name, as a file picked here and not hashed yet does (isHostFile), and the
-    // run finds it on the host by that name (and asks for no download).
+    // when the host knows it; else it names the file by its name and size (isHostFile), the run finds it on the host by both (and asks
+    // for no download), and the host is asked to hash it.
     Q_INVOKABLE QString setRemoteModel(const QString &node, const QString &input, const QVariantMap &handle, const QString &host);
     // Picks the model file at `path`, which must be one of the input type's files in the model
     // folders: its handle now when its hash is remembered, else once hashed (see the top).
@@ -543,6 +543,8 @@ private:
     QList<fugue::ProviderInstance> providerInstances() const;
     QList<fugue::ProviderInstance> pairedHelpers() const;
     void listHostModels(const QString &node, const QString &input);
+    void askToHash(const fugue::ProviderInstance &instance, const QString &name);
+    void pollHashing(const fugue::ProviderInstance &instance, int tries);
     // The provider nodes of this scope that take the model `node` makes (links through Resource ports, any depth).
     QStringList providerNodesUsing(const QString &node) const;
     // A file picked for an input and being hashed.

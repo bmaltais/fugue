@@ -420,6 +420,34 @@ private slots:
         QVERIFY(buildReadinessPlan(picked, e).problems.isEmpty());
     }
 
+    // #848: a host's file picked by name and size, its nodes pinned to gx10 by the pick. On gx10 (the pin) it is there. Run on another host
+    // that lacks that file (another of its name is not it) asks for it; Run on This computer says now that this computer cannot use it,
+    // instead of the run failing late.
+    void aHostsFilePickedByNameIsAskedWhereverTheRunOnSendsIt() {
+        const QJsonObject picked{{"resource", "fugue/lora"}, {"name", "flux.safetensors"}, {"size", 50.0}};
+        ReadinessRequest r;
+        r.unhashedFiles = QJsonArray{picked};
+        r.usesKnown = true;
+        r.uses.insert(modelUseKey(picked), {{}, false, {}, {QStringLiteral("gx10")}, {{QStringLiteral("latent.sample")}}});
+        ReadinessEnv e = env();
+        e.hostHas = [](const QString &host, const QJsonObject &handle) {
+            if (host != QLatin1String("gx10") && host != QLatin1String("spark"))
+                return HostHas::NotAHost;
+            return host == QLatin1String("gx10") && handle.value("size").toDouble() == 50.0 ? HostHas::Has : HostHas::Lacks;
+        };
+        r.runOn = QStringLiteral("auto");
+        ReadinessPlan plan = buildReadinessPlan(r, e);
+        QVERIFY2(plan.problems.isEmpty() && plan.models.isEmpty(), qPrintable(plan.problems.isEmpty() ? QString() : plan.problems.first().message));
+        r.runOn = QStringLiteral("spark");
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.problems.size(), 1);
+        QVERIFY(plan.problems.first().message.startsWith("spark does not have flux.safetensors"));
+        r.runOn = QStringLiteral("local");
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.problems.size(), 1);
+        QVERIFY(plan.problems.first().message.contains("this computer cannot use it"));
+    }
+
     // Under a host, a node that follows it counts only the parts its stage reads there (run_targets.h helperStageReads): a Sampler does not
     // read the text encoder, so the host need not get it; Text Encode does.
     void aHostIsAskedOnlyForThePartsItsStagesRead() {

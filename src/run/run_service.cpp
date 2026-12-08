@@ -1724,7 +1724,7 @@ private:
             const QList<ProviderInstance> instances = cli::registeredInstances(m_compileRegistry);
             // A model a host has is not missing for the nodes that read it there (#848).
             problems += withoutModelsOnRunTargets(graphCheck.warnings, *compilation, m_compileRegistry, graphCheck, instances,
-                                                  m_setup.hostHas ? m_setup.hostHas : HostModelCache::shared().hasFunction(instances));
+                                                  m_setup.hostHas ? m_setup.hostHas : hostModels().hasFunction(instances));
             for (auto it = graphCheck.states.begin(); it != graphCheck.states.end(); ++it) {
                 QJsonObject node{{"state", nodeStateName(it.value())}};
                 // The key of the result it would take (10.1): what Freeze keeps when the node has not run in this window (10.4).

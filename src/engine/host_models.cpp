@@ -736,11 +736,12 @@ HostHasFn HostModelCache::hasFunction(const QList<ProviderInstance> &instances) 
             const HostFileMatch::Kind kind = list.match(handle, size.isDouble() ? qint64(size.toDouble()) : -1).kind;
             return kind == HostFileMatch::Hash ? HostHas::Has : kind == HostFileMatch::NameAndSize ? HostHas::ByName : HostHas::Lacks;
         }
-        // No hash (a file picked here, not hashed): as the helper's look() finds it, in any folder (namedLike); and the size matches when
-        // the handle has one.
+        // No hash (a file not hashed yet): as the helper's look() finds it, in any folder (namedLike), and of the handle's size. A name
+        // alone does not say which file it is (another host's file of that name may be another model, #848): no size, not this file.
         const QString name = handle.value(QStringLiteral("name")).toString();
+        const qint64 wanted = size.isDouble() ? qint64(size.toDouble()) : 0;
         const auto same = std::find_if(list.models.cbegin(), list.models.cend(), [&](const HostModel &model) {
-            return namedLike(model, name) && (!size.isDouble() || size.toDouble() <= 0 || model.size == qint64(size.toDouble()));
+            return wanted > 0 && model.size == wanted && namedLike(model, name);
         });
         return same != list.models.cend() ? HostHas::Has : HostHas::Lacks;
     };

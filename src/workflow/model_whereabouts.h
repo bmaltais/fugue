@@ -88,6 +88,7 @@ struct HostOnlyFile {
     PlaceFile file; // the one that names the row: the first by name, then by host (never by hash, which a host gives later)
     QList<ModelAt> at;
     bool maybeHere = false; // a file here has its name and could be it, but the name does not tell which
+    QString hash;           // the model's hash: `file`'s, else the first copy's that has one (in `file`'s order)
 };
 
 struct PlacedModels {
@@ -104,7 +105,7 @@ PlacedModels placeModels(const QList<PlaceFile> &local, const QList<HostPlace> &
 HostPlace hostPlaceOf(const ProviderInstance &instance, const HostModelList &list, const QHash<QString, QStringList> &typesOfFolder, bool notUp = false);
 
 // A model only hosts have, as a list of models has it (`remote`, named by the first host that has that very file); its family is the
-// caller's to say.
+// caller's to say. Its handle has the hash when a copy has one, else the size too: a host's file of that name and size is it (#848).
 ListedModel hostOnlyModel(const HostOnlyFile &only);
 
 // A place as the details say it: "this computer", "gx10 (same hash)", "pod (by name, offline, its list of 1 Dec)".

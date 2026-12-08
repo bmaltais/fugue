@@ -129,6 +129,9 @@ signals:
     void workflowChanged();
     // Anything the summary reads changed (the default, a pin, a group's, an undo).
     void summaryChanged();
+    // Where nodes run may have changed: Run on, this computer's default, a pin (a model pick's too) or the providers' answers (#848). Not
+    // emitted for an edit that changes none of them, so what it drives (the banner) is not re-read on every edit.
+    void targetsChanged();
     // What to tell the person (a pin that left nodes out).
     void message(const QString &text);
     // A "Start pod: X" row was picked (value "start:X"): the window opens X's Start in Settings > Providers. Nothing is placed or started here.
@@ -141,6 +144,9 @@ private:
     QList<Candidate> candidates() const; // made once per change (instances, answers): the cards ask for them for every node
     QString hostOf(const QString &target) const; // `target` as runsOn names it: empty for this computer's own instances and "local"
     void forgetCandidates() { m_candidatesValid = false; }
+    void summarize(); // summaryChanged, and targetsChanged when targetsKey() moved
+    QString targetsKey() const;
+    QString m_targetsKey;
     QString stateOf(const Candidate &candidate) const;
     QString effective(const QStringList &capabilities, const QString &pin) const;
     QString kindOfTarget(const QString &target) const; // "local", "host" or "cloud"

@@ -108,6 +108,7 @@ RunOnModel::RunOnModel(CanvasModel *canvas, InstancesFn instances, MakeProvider 
     m_workflow = canvas->document().graph.runOn;
     m_default = computerRunOn(currentSettings().runOn, this->instances());
     syncAutomatic();
+    m_targetsKey = targetsKey();
 }
 
 void RunOnModel::syncDefault() {
@@ -119,7 +120,7 @@ void RunOnModel::syncDefault() {
     m_default = now;
     ++m_revision;
     emit changed();
-    emit summaryChanged();
+    summarize();
     if (moved && m_workflow.isEmpty())
         emit workflowChanged(); // Get ready counts the models by it
     if (moved)
@@ -202,6 +203,25 @@ QString RunOnModel::ownPin(const QString &node, const QString &pin, int) const {
     return {};
 }
 
+void RunOnModel::summarize() {
+    emit summaryChanged();
+    if (QString key = targetsKey(); key != m_targetsKey) {
+        m_targetsKey = std::move(key);
+        emit targetsChanged();
+    }
+}
+
+QString RunOnModel::targetsKey() const {
+    QStringList parts{m_workflow, m_default.target};
+    for (const Candidate &candidate : m_candidates)
+        parts << candidate.instance.name + (candidate.description.ok() ? QStringLiteral("+") : QStringLiteral("-"));
+    const Nodes &nodes = m_canvas->document().graph.nodes;
+    for (auto node = nodes.cbegin(); node != nodes.cend(); ++node)
+        if (!node->provider.isEmpty())
+            parts << node.key() + QLatin1Char('=') + node->provider + (m_automatic.contains(node.key()) ? QStringLiteral("*") : QString());
+    return parts.join(QLatin1Char('\n'));
+}
+
 void RunOnModel::syncWorkflow() {
     syncAutomatic();
     const QString now = m_canvas->document().graph.runOn;
@@ -211,7 +231,7 @@ void RunOnModel::syncWorkflow() {
         ++m_revision;
         emit changed();
     }
-    emit summaryChanged(); // a pin, a group's pin or an undo changes the count the run bar shows (after the choice is read)
+    summarize(); // a pin, a group's pin or an undo changes the count the run bar shows (after the choice is read)
     if (moved)
         emit workflowChanged();
 }
@@ -234,7 +254,7 @@ void RunOnModel::refresh(bool force) {
         m_askedAt = QDateTime::currentMSecsSinceEpoch();
         ++m_revision;
         emit changed();
-        emit summaryChanged();
+        summarize();
     }, m_make);
 }
 
@@ -440,7 +460,7 @@ QVariantMap RunOnModel::pinNodes(const QStringList &nodes, const QString &target
         emit message(text);
     ++m_revision;
     emit this->changed();
-    emit summaryChanged();
+    summarize();
     return QVariantMap{{"pinned", int(outcome.pinned.size())}, {"refused", int(outcome.refused.size())}, {"text", text}};
 }
 

@@ -293,6 +293,20 @@ private slots:
                  QString("gx10:Here pod:Name zed:Name"));
     }
 
+    // #848: a row's handle names the model by a hash when any copy has one (not only the copy that names the row), else by its name and
+    // size, which another host's file of that name is matched by.
+    void aRowsHandleTakesAHashedCopysHashElseItsSize() {
+        const PlacedModels placed = placeModels({}, {host("gx10", {file("x.gguf", 100)}), host("pod", {file("x.gguf", 100, kH1)})});
+        QCOMPARE(placed.hostOnly.size(), 1);
+        QCOMPARE(placed.hostOnly.first().file.hash, QString()); // gx10's copy names the row
+        const ListedModel row = hostOnlyModel(placed.hostOnly.first());
+        QCOMPARE(row.handle.value("hash").toString(), kH1);
+        QVERIFY(!row.handle.contains("size"));
+        const ListedModel unhashed = hostOnlyModel(placeModels({}, {host("gx10", {file("x.gguf", 100)})}).hostOnly.first());
+        QVERIFY(!unhashed.handle.contains("hash"));
+        QCOMPARE(unhashed.handle.value("size").toDouble(), 100.0);
+    }
+
     void aHostThatIsOffKeepsItsPlaceWithItsDate() {
         const PlacedModels placed = placeModels({file("x.gguf", 100)}, {host("gx10", {file("x.gguf", 100)}, true)});
         QCOMPARE(placed.local.at(0).size(), 2);

@@ -633,8 +633,15 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                 const ModelReadAt at = modelReadAt(request, env, companionOf.value(hash, hash), asked);
                 const QStringList &hosts = at.hosts;
                 const bool here = at.here;
-                if ((here || hosts.isEmpty()) && !entry.value(QStringLiteral("hash")).toString().isEmpty())
-                    entries.append(entry); // a file with no hash is not looked for here: it is not a download
+                if (here || hosts.isEmpty()) {
+                    if (!entry.value(QStringLiteral("hash")).toString().isEmpty())
+                        entries.append(entry);
+                    else // a file with no hash (a host's, picked by name #848) is no file this computer can give a node: say so now, not at the run
+                        plan.problems << problem(QStringLiteral("model_missing"),
+                                                 QStringLiteral("%1 is named by its name only (a host's file, not hashed), so this computer cannot use it.")
+                                                     .arg(handle.value(QStringLiteral("name")).toString()),
+                                                 QStringLiteral("Run the nodes that take it on the host that has it, or put the file in this computer's model folder and pick it again."));
+                }
                 for (const QString &host : std::as_const(hosts)) {
                     const HostHas has = env.hostHas ? env.hostHas(host, asked) : HostHas::Unknown;
                     if (has == HostHas::Unknown) {

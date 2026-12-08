@@ -166,6 +166,25 @@ private slots:
         QCOMPARE(m_runOn->runsOn({"smp"}), QStringLiteral("gx10"));
     }
 
+    // #848: the banner re-reads the models when where nodes run changes (targetsChanged), not on every edit: a move changes no target, a pin
+    // and Run on do.
+    void anEditThatMovesNoTargetDoesNotTellTheTargetsChanged() {
+        build();
+        QSignalSpy targets(m_runOn.get(), &RunOnModel::targetsChanged);
+        QSignalSpy summary(m_runOn.get(), &RunOnModel::summaryChanged);
+        Document moved = m_canvas->document();
+        QJsonObject layout = moved.layout.value("nodes").toObject();
+        layout.insert("smp", QJsonObject{{"pos", QJsonArray{120, 40}}});
+        moved.layout.insert("nodes", layout);
+        m_canvas->commit(moved, "Move");
+        QVERIFY(summary.count() > 0);
+        QCOMPARE(targets.count(), 0);
+        m_runOn->pinNodes({"smp"}, "gx10");
+        QCOMPARE(targets.count(), 1);
+        m_runOn->setWorkflow("gx10");
+        QCOMPARE(targets.count(), 2);
+    }
+
     // A pod that is up says what it costs an hour, as runpod.json kept it at its start.
     void aRunningPodSaysItsHourlyPrice() {
         build();

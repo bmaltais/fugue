@@ -280,11 +280,11 @@ private slots:
         QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + kHash}}), HostHas::Has);
         QCOMPARE(has("gx10", QJsonObject{{"hash", "sha256:" + QString(64, 'b')}}), HostHas::Lacks);
         QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 50)), HostHas::Has);         // "loras/" on the host, "lora" here
-        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors")), HostHas::Has);             // by name alone, as the helper does
+        QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors")), HostHas::Lacks);           // a name alone is not this file (#848)
         QCOMPARE(has("gx10", file("fugue/lora", "flux.safetensors", 70)), HostHas::Lacks);       // another size: not this file
         QCOMPARE(has("gx10", file("fugue/diffusion-model", "z.gguf", 4000)), HostHas::Has);      // "diffusion_models/" on the host
         QCOMPARE(has("gx10", file("fugue/lora", "deep.safetensors", 60)), HostHas::Has);         // in a subfolder, by its file name
-        QCOMPARE(has("gx10", file("fugue/lora", "style/deep.safetensors")), HostHas::Has);       // by the end of its path
+        QCOMPARE(has("gx10", file("fugue/lora", "style/deep.safetensors", 60)), HostHas::Has);   // by the end of its path
         QCOMPARE(has("gx10", file("fugue/checkpoint", "plain.safetensors", 80)), HostHas::Has);  // straight in a root
         QCOMPARE(has("gx10", file("fugue/lora", "other.safetensors")), HostHas::Lacks);
         QCOMPARE(has("gx10", file("fugue/checkpoint", "fal-ai/flux/schnell")), HostHas::NotAHost); // a name a provider serves, no file

@@ -724,18 +724,27 @@ private slots:
         f.canvas.undoStack()->undo();
         f.canvas.undoStack()->undo(); // back before the person's pin
 
-        // A file the host has not hashed (#848): named by its name, as a file picked here and not hashed yet, and the nodes go to the
-        // host; the run finds it there by that name and plans no download (hostModelLacks), and the host is asked nothing now.
+        // A file the host has not hashed (#848): named by its name and size, and the nodes go to the host; the run finds it there by both
+        // and plans no download (hostModelLacks), and the host is asked to hash it. Another file of that name (another size, or a handle
+        // with no size, as another host's file would be matched) is not it: a download question, not a silent wrong file.
         const int asked = int(host.requestsTo("POST", "/fugue/v1/models").size());
         QCOMPARE(f.edits.setRemoteModel("load", "diffusion_model", named("unhashed.gguf").value("handle").toMap(), "gx10"), QString());
         const QJsonObject byName = f.stored("load", "diffusion_model").toObject();
         QCOMPARE(byName.value("name").toString(), QStringLiteral("unhashed.gguf"));
         QVERIFY(!byName.contains("hash"));
+        QCOMPARE(byName.value("size").toDouble(), 5.0);
         QCOMPARE(f.canvas.document().graph.nodes.value("sample").provider, QStringLiteral("gx10"));
-        QCOMPARE(int(host.requestsTo("POST", "/fugue/v1/models").size()), asked);
+        QTRY_VERIFY_WITH_TIMEOUT(int(host.requestsTo("POST", "/fugue/v1/models").size()) > asked, 5000);
+        QVERIFY(host.requestsTo("POST", "/fugue/v1/models").last().body.contains("diffusion_models/unhashed.gguf"));
         const HostHasFn has = cache.hasFunction({gx10});
         QCOMPARE(has("gx10", byName), HostHas::Has);
         QVERIFY(hostModelLacks({{"sample", "gx10", "unhashed.gguf", byName, false}}, has).isEmpty());
+        QJsonObject otherSize = byName;
+        otherSize.insert("size", 6.0);
+        QCOMPARE(has("gx10", otherSize), HostHas::Lacks);
+        QJsonObject noSize = byName;
+        noSize.remove("size");
+        QCOMPARE(has("gx10", noSize), HostHas::Lacks);
         f.canvas.undoStack()->undo();
         // Deleting the node that made a host pin takes the pin back with it: no stale pin sends the sampler to gx10.
         QCOMPARE(f.edits.setRemoteModel("load", "diffusion_model", row.value("handle").toMap(), "gx10"), QString());

@@ -1781,12 +1781,65 @@ QString WidgetEdit::setRemoteModel(const QString &node, const QString &input, co
     if (instance == helpers.cend())
         return tr("%1 is not a paired helper in providers.json.").arg(host);
     QJsonObject picked = QJsonObject::fromVariantMap(handle);
-    // A file the host has not hashed is named by its name, as a file picked here and not hashed yet: the run finds it there by that name.
+    // A file the host has not hashed is named by its name and size (the row's, hostOnlyModel): the run finds it there by both, and
+    // another host's file of that name is not taken for it (#848). The host is asked to hash it, so the next lists name it by content.
     picked.insert("resource", t.spec->type.type.toString());
+    if (picked.value("hash").toString().isEmpty())
+        askToHash(*instance, picked.value("name").toString());
     // The nodes that take this model run on the host: it is the only place that has it.
     m_pinNotice.clear();
     write(node, input, picked, tr("Pick %1 on %2").arg(picked.value("name").toString(), host), providerNodesUsing(node), host);
     return m_pinNotice;
+}
+
+// Asks the host to hash the files listed under `name` (in the background, on its side), and learns the hash as it comes (pollHashing).
+void WidgetEdit::askToHash(const ProviderInstance &instance, const QString &name) {
+    QStringList names;
+    const QSet<QString> typeFolders = library().allHostFolderNames();
+    for (const HostModel &model : hostCache().cached(instance).models)
+        if (model.placing(typeFolders).name == name)
+            names << model.name;
+    if (names.isEmpty() || hostCache().cached(instance).busy)
+        return; // busy hashing already: a later pick asks again
+    QPointer<WidgetEdit> self(this);
+    hostCache().refresh(instance, true, names, [self, instance, names](const HostModelList &list) {
+        if (!self)
+            return;
+        if (list.busy) { // its queue was full: once more after a short delay
+            QTimer::singleShot(3000, self, [self, instance, names] {
+                if (self)
+                    self->hostCache().refresh(instance, true, names, [self, instance](const HostModelList &again) {
+                        if (self && again.hashing > 0)
+                            self->pollHashing(instance, 90);
+                    }, self->m_hostMake);
+            });
+            return;
+        }
+        if (list.hashing > 0)
+            self->pollHashing(instance, 90);
+    }, m_hostMake);
+}
+
+// Asks a host that is hashing a file again in a couple of seconds, so the rows learn the hash (up to a few minutes).
+void WidgetEdit::pollHashing(const ProviderInstance &instance, int tries) {
+    if (tries <= 0)
+        return;
+    QPointer<WidgetEdit> self(this);
+    QTimer::singleShot(2000, this, [self, instance, tries] {
+        if (!self)
+            return;
+        self->hostCache().refresh(instance, false, {}, [self, instance, tries](const HostModelList &list) {
+            if (!self)
+                return;
+            for (const QString &key : self->m_hostModels.keys())
+                if (const std::optional<PortType> type = PortType::parse(key.section(QLatin1Char('\n'), 0, 0)))
+                    self->placeHostModels(key, *type);
+            ++self->m_modelsRevision;
+            emit self->modelsChanged();
+            if (list.hashing > 0)
+                self->pollHashing(instance, tries - 1);
+        }, self->m_hostMake);
+    });
 }
 
 // --- files on disk -------------------------------------------------------------

@@ -227,7 +227,7 @@ int main(int argc, char *argv[]) {
         return runOnAlive->automaticTarget(needs);
     });
     QObject::connect(&runOn, &fugue::RunOnModel::summaryChanged, workflows.readiness(), &fugue::ReadinessSheet::refresh);
-    QObject::connect(&runOn, &fugue::RunOnModel::summaryChanged, &workflows, &fugue::Workflows::runTargetsChanged); // the banner too
+    QObject::connect(&runOn, &fugue::RunOnModel::targetsChanged, &workflows, &fugue::Workflows::runTargetsChanged); // the banner: not every edit
     // This computer's "Run AI nodes on" (#941): a change in Settings, or a provider added or removed, shows at once.
     QObject::connect(&appSettings, &fugue::SettingsModel::changed, &runOn, &fugue::RunOnModel::syncDefault);
     QObject::connect(&appSettings, &fugue::SettingsModel::providersChanged, &runOn, &fugue::RunOnModel::syncDefault);
