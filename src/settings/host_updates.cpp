@@ -81,6 +81,19 @@ HostUpdates::HostUpdates(Seams seams, QObject *parent) : QObject(parent), m_seam
         m_seams.providersPath = providersPath();
     if (!m_seams.addons)
         m_seams.addons = HostAddons::shared();
+    if (!m_seams.endSession)
+        m_seams.endSession = [this](const ProviderInstance &instance, std::function<void()> done) {
+            if (instance.type != QLatin1String("ssh"))
+                return done();
+            // Once: the session's answer, or the limit (a session still starting answers only when it ends).
+            auto once = std::make_shared<std::function<void()>>(std::move(done));
+            const auto fire = [once] {
+                if (*once)
+                    std::exchange(*once, nullptr)();
+            };
+            QTimer::singleShot(15000, this, fire);
+            SshSession::forHost(sshHostOf(instance))->stopAndWait(this, fire);
+        };
 }
 
 HostUpdates::~HostUpdates() {
@@ -131,12 +144,13 @@ void HostUpdates::refresh() {
             automatic.append({instance, *managed});
         }
     }
-    for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it) // an install in progress or just ended is of an entry that has no managed mark yet
-        if (!hosts.contains(it.key()) && !it.value().toMap().value("state").toString().isEmpty())
-            hosts.insert(it.key(), it.value());
     QSet<QString> present;
     for (const ProviderInstance &instance : instances)
         present.insert(instance.name);
+    // An install or uninstall in progress or just ended is of an entry that has no managed mark yet (or never gets one); a removed entry's goes.
+    for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it)
+        if (!hosts.contains(it.key()) && !it.value().toMap().value("state").toString().isEmpty() && (present.contains(it.key()) || m_running.contains(it.key())))
+            hosts.insert(it.key(), it.value());
     for (auto it = m_hosts.cbegin(); it != m_hosts.cend(); ++it) // a host that was removed takes its add-on state with it (an install under way stops)
         if (!present.contains(it.key()) && !m_running.contains(it.key()))
             m_seams.addons->forget(it.key());
@@ -164,6 +178,52 @@ void HostUpdates::install(const QString &name) {
         if (instance.name == name && instance.enabled)
             if (const std::optional<ManagedHost> target = installTarget(instance))
                 return start(instance, *target, true);
+}
+
+bool HostUpdates::uninstall(const QString &name) {
+    if (m_running.contains(name) || !m_seams.instances)
+        return false;
+    for (const ProviderInstance &instance : m_seams.instances()) {
+        if (instance.name != name)
+            continue;
+        const std::optional<ManagedHost> target = managedHost(instance); // a hand-made entry's host is never touched
+        if (!target)
+            return false;
+        m_running.insert(name);
+        if (!m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
+            setHost(name, {{"offered", false}, {"reason", QString()}});
+        setHost(name, {{"state", "running"}, {"automatic", false}, {"text", tr("Uninstalling the helper from %1…").arg(target->host)}, {"hint", QString()}});
+        m_seams.endSession(instance, [this, instance, target = *target, name] {
+            runOnWorker([this, instance, target, name, shell = m_seams.shell, stopping = m_stopping] {
+                const std::function<bool()> cancelled = [stopping] { return stopping->load(); };
+                PairCallbacks callbacks;
+                callbacks.cancelled = cancelled;
+                callbacks.stepStarted = [this, name](int, const PairStep &step) {
+                    QMetaObject::invokeMethod(this, [this, name, text = step.title] { setHost(name, {{"text", text}}); }, Qt::QueuedConnection);
+                };
+                const std::unique_ptr<RemoteShell> remote = shell(target, cancelled);
+                const PairOutcome outcome = uninstallHelper(instance, target, *remote, callbacks);
+                QMetaObject::invokeMethod(this, [this, name, host = target.host, outcome] {
+                    m_running.remove(name);
+                    QStringList notes;
+                    Error first;
+                    for (const Error &each : outcome.errors) {
+                        if (each.severity != Error::Severity::Error)
+                            notes << each.message;
+                        else if (first.message.isEmpty())
+                            first = each;
+                    }
+                    if (outcome.ok)
+                        setHost(name, {{"state", "done"}, {"text", tr("Uninstalled: the helper is off %1.").arg(host)}, {"hint", notes.join(QLatin1Char(' '))}});
+                    else
+                        setHost(name, {{"state", "error"}, {"text", first.message.isEmpty() ? tr("The uninstall from %1 failed.").arg(host) : first.message}, {"hint", first.hint}});
+                    emit uninstalled(name, outcome.ok);
+                }, Qt::QueuedConnection);
+            });
+        });
+        return true;
+    }
+    return false;
 }
 
 bool HostUpdates::installAutomatically(const QString &name) {
@@ -198,7 +258,7 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
     if (install && !m_hosts.value(name).toMap().contains(QStringLiteral("offered")))
         setHost(name, {{"offered", false}, {"reason", QString()}}); // an entry with no managed mark has no offer, but the row reads the key
     setHost(name, {{"state", "running"}, {"automatic", automatic}, {"text", automatic ? (install ? tr("No helper on %1: installing this Fugue's, on its own. Checking the signed helper build…") : tr("%1's helper is older than this Fugue: updating it on its own. Checking the signed helper build…")).arg(name) : tr("Checking the signed helper build…")}, {"hint", QString()}});
-    QThread *thread = QThread::create([this, instance, managed, name, install, automatic, busyNow = m_busyNow, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
+    runOnWorker([this, instance, managed, name, install, automatic, busyNow = m_busyNow, seams = m_seams, stopping = m_stopping, pins = *m_seams.pins] {
         const std::function<bool()> cancelled = [stopping] { return stopping->load(); };
         const auto say = [this, name](const QString &text) {
             QMetaObject::invokeMethod(this, [this, name, text] { setHost(name, {{"text", text}}); }, Qt::QueuedConnection);
@@ -284,6 +344,10 @@ void HostUpdates::start(const ProviderInstance &instance, const ManagedHost &man
             emit finished(name, outcome.ok, install);
         }, Qt::QueuedConnection);
     });
+}
+
+void HostUpdates::runOnWorker(std::function<void()> work) {
+    QThread *thread = QThread::create(std::move(work));
     m_threads.append(thread);
     connect(thread, &QThread::finished, this, [this, thread] {
         m_threads.removeOne(thread);
@@ -313,14 +377,7 @@ void HostUpdates::installAddonAfter(const QString &name, const ManagedHost &mana
         QMetaObject::invokeMethod(self.data(), [self, work = std::move(work)] {
             if (!self)
                 return;
-            HostUpdates *const that = self.data();
-            QThread *thread = QThread::create(work);
-            that->m_threads.append(thread);
-            connect(thread, &QThread::finished, that, [that, thread] {
-                that->m_threads.removeOne(thread);
-                thread->deleteLater();
-            });
-            thread->start();
+            self->runOnWorker(work);
         }, Qt::QueuedConnection);
     });
 }

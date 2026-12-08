@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QPointer>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QThread>
@@ -636,6 +637,24 @@ void SshSession::restart(const QString &note) {
     QMetaObject::invokeMethod(this, [this] { stop(); }, Qt::QueuedConnection);
 }
 
+void SshSession::stopAndWait(QObject *context, std::function<void()> done) {
+    const QPointer<QObject> target(context);
+    const auto answer = [target, done = std::move(done)] {
+        if (target)
+            QMetaObject::invokeMethod(target.data(), done, Qt::QueuedConnection);
+    };
+    QMetaObject::invokeMethod(this, [this, answer] {
+        if (!m_process)
+            return answer();
+        auto connection = std::make_shared<QMetaObject::Connection>();
+        *connection = connect(this, &SshSession::processEnded, this, [connection, answer] {
+            disconnect(*connection);
+            answer();
+        });
+        stop();
+    }, Qt::QueuedConnection);
+}
+
 std::optional<SshTunnel> SshSession::current() const {
     QMutexLocker locker(&m_lock);
     return m_current;
@@ -904,6 +923,8 @@ void SshSession::finished() {
     const QString log = m_log.join(QLatin1Char('\n'));
     const int code = m_process ? m_process->exitCode() : -1;
     endProcess();
+    if (was != State::Starting)
+        emit processEnded();
     if (was == State::Starting) {
         if (log.contains(QLatin1String("cannot listen on")) && m_attempts < 3)
             return attempt(); // another port

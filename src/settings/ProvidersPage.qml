@@ -252,23 +252,28 @@ ColumnLayout {
         }
         catalogueOpen = false
     }
-    // The trash, and the footer's Remove of a line that has no Start/Stop yet: the controlled kinds always ask, naming what is lost
-    // (provider_lifecycle.h); the others ask only when a key is stored.
+    // The trash always asks, naming what is lost (provider_lifecycle.h).
     function askRemove(row) {
-        const instance = model.providers[row]
-        const at = shownNames.indexOf(instance.name)
-        const next = at >= 0 ? (shownNames[at + 1] ?? shownNames[at - 1] ?? "") : ""
-        if (!page.controlled(instance) && !instance.keySet) {
-            page.removeNow(row, next)
-            return
-        }
         page.removeRow = row
-        removeAsk.next = next
         removeAsk.open()
     }
-    // Whether the line has the Start/Stop and trash (RunPod, and the entries that only choose where AI nodes go).
+    // The line the focus goes to once `name` is gone: the next shown, else the one before.
+    function nextAfter(name) {
+        const at = shownNames.indexOf(name)
+        return at >= 0 ? (shownNames[at + 1] ?? shownNames[at - 1] ?? "") : ""
+    }
+    // An uninstall the trash started went well: the entry goes as a plain removal takes it.
+    Connections {
+        target: page.model.hostUpdates
+        function onUninstalled(name, ok) {
+            const at = page.model.providers.findIndex(each => each.name === name)
+            if (ok && at >= 0)
+                page.removeNow(at, page.nextAfter(name))
+        }
+    }
+    // Whether the line has the Start/Stop and trash: every entry but one the system found.
     function controlled(instance) {
-        return instance.lifecycle.kind === "routing" || instance.lifecycle.kind === "pod"
+        return instance.lifecycle.kind !== "none"
     }
     function removeNow(row, next) {
         const name = model.providers[row].name
@@ -470,15 +475,6 @@ ColumnLayout {
                 onDeleteRequested: life.askTrash()
 
                 trailing: [
-                    SettingsParts.Toggle { // a helper `fugue pair` made and an ssh host keep the switch until their Start/Stop is built
-                        objectName: "providerEnabled-" + row.index
-                        visible: row.lifecycle.kind === "host"
-                        enabled: !page.locked
-                        activeFocusOnTab: (enabled && row.tabStop) || activeFocus // Qt refuses to switch it off for the item that has the focus
-                        text: qsTr("Use %1").arg(row.modelData.name)
-                        on: row.modelData.enabled
-                        onToggled: value => page.edit(() => page.model.setProviderField(row.index, "enabled", value))
-                    },
                     KitLifecycle {
                         id: life
                         toggleName: "providerLifecycle-" + row.index
@@ -883,7 +879,7 @@ ColumnLayout {
                 Repeater { model: row.cloud && !row.runpod && row.advancedShown ? 1 : 0; delegate: nameRow }
                 Repeater { model: row.cloud && !row.runpod && row.advancedShown ? 1 : 0; delegate: addressRow }
                 Repeater { model: row.advancedShown ? row.advancedFields : []; delegate: fieldRow }
-                // The footer: the order the runs try the services in, at the start; Remove, in its own place, at the end.
+                // The footer: the order the runs try the services in.
                 KitSeparator { look: page.look }
                 Item {
                     width: parent.width
@@ -912,20 +908,6 @@ ColumnLayout {
                                  : row.modelData.machineLast ? qsTr("Already last on %1").arg(row.modelData.machineTitle) : qsTr("Move down")
                             onTapped: if (!dimmed) page.edit(() => page.model.moveProvider(row.index, row.index + 1))
                         }
-                    }
-                    KitChip {
-                        objectName: "providerRemove-" + row.index
-                        visible: row.lifecycle.kind === "host" // the controlled kinds have the trash on the line; a found service is only read: a removed one would only come back
-                        anchors { right: parent.right; rightMargin: page.look.params.rowPadRight * page.u; verticalCenter: parent.verticalCenter }
-                        look: page.look
-                        danger: true
-                        enabled: !page.locked
-                        dimmed: row.podHeld
-                        text: qsTr("Remove")
-                        tip: page.locked ? qsTr("Fix providers.json first") : row.podHeld ? qsTr("Stop the pod to remove this service") : ""
-                        Accessible.name: qsTr("Remove %1").arg(row.modelData.name)
-                        // A stored key is lost with it: ask, with Keep as the answer a stray Enter gives. Nothing stored, nothing lost.
-                        onTapped: if (!dimmed) page.askRemove(row.index)
                     }
                 }
         }
@@ -1406,8 +1388,8 @@ ColumnLayout {
     Question {
         id: removeAsk
         objectName: "providerRemoveAsk"
-        property string next
         readonly property var instance: page.removeRow >= 0 ? page.model.providers[page.removeRow] : null
+        readonly property var choices: instance ? instance.lifecycle.trashChoices : []
         onOpened: keepButton.forceActiveFocus()
         ColumnLayout {
             anchors.fill: parent
@@ -1418,8 +1400,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignLeft
                 wrapMode: Text.Wrap
-                text: !removeAsk.instance ? "" : page.controlled(removeAsk.instance) ? removeAsk.instance.lifecycle.question
-                      : qsTr("Remove %1? Its saved key is deleted from providers.json.").arg(removeAsk.instance.name)
+                text: removeAsk.instance ? removeAsk.instance.lifecycle.question : ""
             }
             KitDialogButtons {
                 ThemedButton {
@@ -1433,11 +1414,26 @@ ColumnLayout {
                 ThemedButton {
                     objectName: "providerRemoveGo"
                     dialogRole: "destructive"
-                    text: removeAsk.instance && page.controlled(removeAsk.instance) ? removeAsk.instance.lifecycle.trashChoices[0].label : qsTr("Remove")
+                    text: removeAsk.choices.length > 0 ? removeAsk.choices[0].label : ""
                     danger: true
                     onClicked: {
                         removeAsk.close()
-                        page.removeNow(page.removeRow, removeAsk.next)
+                        page.removeNow(page.removeRow, page.nextAfter(removeAsk.instance.name))
+                    }
+                }
+                // A helper on a host Fugue reaches: uninstall it from there, then the entry goes as above (the uninstalled signal). The tray
+                // opens on the Helper line, which says each step and how it ended.
+                ThemedButton {
+                    objectName: "providerRemoveUninstall"
+                    visible: removeAsk.choices.length > 1
+                    dialogRole: "destructive"
+                    text: visible ? removeAsk.choices[1].label : ""
+                    danger: true
+                    onClicked: {
+                        const name = removeAsk.instance.name
+                        removeAsk.close()
+                        page.expandedName = name
+                        page.edit(() => page.model.uninstallHelper(page.removeRow))
                     }
                 }
             }

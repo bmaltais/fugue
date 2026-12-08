@@ -6,11 +6,11 @@
 //
 // Kinds (the `kind` of the result):
 //   "none"    found by the system: status only, nothing to start, stop or remove;
-//   "routing" a cloud service, an http server, a host by address, a helper added by hand: nothing runs, Start/Stop is whether Fugue sends AI
-//             nodes there (`enabled`), and Stop deletes nothing;
-//   "pod"     a RunPod entry: Start asks with the prices, Stop ends this entry's pod, the trash waits while a pod is held;
-//   "host"    a helper `fugue pair` made, or an ssh host: its Start/Stop and Uninstall need host code a later change brings, so these keep
-//             the switch and the tray's Remove they have.
+//   "routing" a cloud service, an http server, a host by address, a helper added by hand or by `fugue pair`, an ssh host: Start/Stop is
+//             whether Fugue sends AI nodes there (`enabled`) for new nodes (running jobs finish), and Stop deletes and uninstalls nothing
+//             on the host. A line whose helper is on a host (`helperHost`) says the helper stays there when the entry goes.
+//             ends). A helper Fugue installed (`uninstallable`) has a second trash choice: uninstall it from its host too;
+//   "pod"     a RunPod entry: Start asks with the prices, Stop ends this entry's pod, the trash waits while a pod is held.
 
 #include <QList>
 #include <QString>
@@ -33,6 +33,9 @@ struct LifecycleFacts {
     bool podUp = false;           // RunPod: the pod is starting or ready
     bool keyMissing = false;      // it needs a key (an off-machine service, a helper by address) and has none: Start waits for it
     QStringList otherPods;        // RunPod: the other RunPod entries, in list order (they share the account and its key)
+    QString helperHost;           // a helper `fugue pair` made, or an ssh host: the host its helper is on; empty: none
+    bool uninstallable = false;   // Fugue installed that helper (a managed mark): the trash can uninstall it; a hand-made one is never touched
+    bool hostBusy = false;        // an install, update or uninstall of its helper runs: the trash waits
 };
 
 // {kind, startLabel, stopLabel, state ("running" or "stopped"), stateWord, startLocked, trashLocked (each the reason, or empty),

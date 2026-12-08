@@ -544,7 +544,8 @@ private slots:
         QCOMPARE(model.providers().at(first).toMap().value("address").toString(), QStringLiteral("spark"));
         // A destination alone does not make it Ready: nothing says the helper is there until a Test (or a describe) has answered.
         QCOMPARE(model.providers().at(first).toMap().value("status").toString(), QStringLiteral("notTested"));
-        QCOMPARE(model.providers().at(first).toMap().value("statusText").toString(), QStringLiteral("Not checked"));
+        QCOMPARE(model.providers().at(first).toMap().value("statusText").toString(), QStringLiteral("Used for AI nodes")); // a routing line: its health is on the dim line
+        QVERIFY(model.providers().at(first).toMap().value("serviceLine").toString().contains(QStringLiteral("Not checked")));
         QVERIFY(!model.providers().at(first).toMap().value("statusStrong").toBool());
         QCOMPARE(loadProviderInstances(providersFile()).value().at(first).address, QStringLiteral("ssh://spark"));
         QVERIFY(!model.setProviderField(first, "jump", "-J x").isEmpty());
@@ -1221,11 +1222,33 @@ private slots:
         pairedHost.found = false;
         QCOMPARE(lifecycleOf(pairedHost).value("kind").toString(), QStringLiteral("routing"));
         QVERIFY(!lifecycleOf(pairedHost).value("trashLabel").toString().isEmpty());
-        // A helper `fugue pair` made and an ssh host keep what they have until their Start/Stop is built.
+        // A helper `fugue pair` made and an ssh host: routing lines like the others (Stop uninstalls nothing). Where Fugue reaches the host, the
+        // trash offers Uninstall as a second choice and the question says the helper stays otherwise; it waits while the helper's install runs.
         LifecycleFacts paired = facts("gx10-helper", "fugue-helper");
         paired.origin = Origin::Paired;
-        QCOMPARE(lifecycleOf(paired).value("kind").toString(), QStringLiteral("host"));
-        QCOMPARE(lifecycleOf(facts("testhost", "ssh")).value("kind").toString(), QStringLiteral("host"));
+        paired.helperHost = QStringLiteral("gx10");
+        paired.uninstallable = true;
+        const QVariantMap pairedLife = lifecycleOf(paired);
+        QCOMPARE(pairedLife.value("kind").toString(), QStringLiteral("routing"));
+        QCOMPARE(pairedLife.value("stopLabel").toString(), QStringLiteral("Stop using gx10-helper for AI nodes"));
+        QCOMPARE(pairedLife.value("stateWord").toString(), QStringLiteral("Used for AI nodes"));
+        const QVariantList pairedChoices = pairedLife.value("trashChoices").toList();
+        QCOMPARE(pairedChoices.size(), 2);
+        QCOMPARE(pairedChoices.at(1).toMap().value("id").toString(), QStringLiteral("uninstall"));
+        QCOMPARE(pairedChoices.at(1).toMap().value("label").toString(), QStringLiteral("Uninstall from gx10 too"));
+        QVERIFY(pairedLife.value("question").toString().contains("stays installed on gx10"));
+        QVERIFY(pairedLife.value("trashLocked").toString().isEmpty());
+        paired.hostBusy = true;
+        QVERIFY(!lifecycleOf(paired).value("trashLocked").toString().isEmpty());
+        // An ssh host added by hand: Fugue never touches its host, so no Uninstall; the question still says the helper stays there.
+        LifecycleFacts sshHost = facts("testhost", "ssh", false);
+        sshHost.helperHost = QStringLiteral("testhost");
+        QCOMPARE(lifecycleOf(sshHost).value("kind").toString(), QStringLiteral("routing"));
+        QCOMPARE(lifecycleOf(sshHost).value("stateWord").toString(), QStringLiteral("Not used for AI nodes"));
+        QCOMPARE(lifecycleOf(sshHost).value("trashChoices").toList().size(), 1);
+        QVERIFY(lifecycleOf(sshHost).value("question").toString().endsWith("Fugue's helper stays installed on testhost."));
+        sshHost.uninstallable = true; // Fugue installed it (a managed mark)
+        QCOMPARE(lifecycleOf(sshHost).value("trashChoices").toList().size(), 2);
         // Routing only: a cloud service. Stop = stop using it; the words say so; the trash names key, settings, consent and workflows.
         LifecycleFacts fal = facts("fal.ai", "fal");
         fal.keySet = true;
@@ -1384,7 +1407,7 @@ private slots:
         QJsonArray providers;
         providers.append(QJsonObject{{"name", "fal.ai"}, {"type", "fal"}, {"address", "https://fal.run"}, {"key", "k"}});
         providers.append(QJsonObject{{"name", "studio"}, {"type", "omarchy"}, {"address", "https://studio.taild10b64.ts.net"}});
-        providers.append(QJsonObject{{"name", "gx10-helper"}, {"type", "fugue-helper"}, {"address", "http://100.84.169.13:8787"}, {"key", "k"}, {"managed", QJsonObject{{"host", "gx10-f5f4"}}}});
+        providers.append(QJsonObject{{"name", "gx10-helper"}, {"type", "fugue-helper"}, {"address", "http://100.84.169.13:8787"}, {"key", "k"}, {"managed", QJsonObject{{"by", "fugue pair"}, {"host", "gx10-f5f4"}}}});
         providers.append(QJsonObject{{"name", "RunPod A40 EU"}, {"type", "runpod"}, {"gpus", "NVIDIA A40"}});
         writeFile(providersFile(), QJsonDocument(QJsonObject{{"providers", providers}}).toJson());
         SettingsModel model;
@@ -1399,7 +1422,7 @@ private slots:
         QCOMPARE(row("fal.ai").value("statusText").toString(), QStringLiteral("Used for AI nodes"));
         QCOMPARE(lifecycle("studio").value("kind").toString(), QStringLiteral("routing"));
         QVERIFY(!lifecycle("studio").value("question").toString().contains("pictures")); // a host on your own network has no consent record to forget
-        QCOMPARE(lifecycle("gx10-helper").value("kind").toString(), QStringLiteral("host"));
+        QCOMPARE(lifecycle("gx10-helper").value("kind").toString(), QStringLiteral("routing"));
         QCOMPARE(lifecycle("RunPod A40 EU").value("kind").toString(), QStringLiteral("pod"));
         QCOMPARE(row("fal.ai").value("lifecycle").toMap().value("question").toString().contains("fal.ai"), true);
         // Stop = `enabled: false`, and only that: the key and settings stay in the file, which keeps its shape for an older Fugue.
@@ -1410,9 +1433,20 @@ private slots:
         QCOMPARE(saved.key, QStringLiteral("k"));
         QCOMPARE(saved.address, QStringLiteral("https://fal.run"));
         QVERIFY(!saved.enabled);
-        // A managed helper keeps its Off word and its switch for now.
+        // A managed helper says the same words (#1034).
         QCOMPARE(model.setProviderField(2, "enabled", false), QString());
-        QCOMPARE(row("gx10-helper").value("statusText").toString(), QStringLiteral("Off"));
+        QCOMPARE(row("gx10-helper").value("statusText").toString(), QStringLiteral("Not used for AI nodes"));
+        QCOMPARE(model.setProviderField(2, "enabled", true), QString());
+        // Its Uninstall keeps runs off it while it goes (not used for AI nodes), and a failure (here: ssh fails at once) puts it back on.
+        QVERIFY(!model.uninstallHelper(0).isEmpty()); // fal.ai: Fugue installed nothing there
+        qputenv("FUGUE_SSH", "/bin/false");
+        const auto restore = qScopeGuard([] { qunsetenv("FUGUE_SSH"); });
+        QSignalSpy uninstalled(model.hostUpdates(), &HostUpdates::uninstalled);
+        QCOMPARE(model.uninstallHelper(2), QString());
+        QVERIFY(!loadProviderInstances(providersFile()).value().at(2).enabled);
+        QVERIFY(uninstalled.wait(20000));
+        QCOMPARE(uninstalled.last().value(1).toBool(), false);
+        QVERIFY(loadProviderInstances(providersFile()).value().at(2).enabled);
     }
 
     // A line says what is known: nothing is "Ready" until the service answered; the page's check says Online, or why not.

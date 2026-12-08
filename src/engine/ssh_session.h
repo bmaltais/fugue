@@ -158,6 +158,9 @@ public:
     // one. After a host update (engine/helper_update.h): the helper that answers is then the new program, not the one still running.
     // Any thread.
     void restart(const QString &note = {});
+    // Ends the session's process as restart() does, and calls `done` on `context`'s thread once ssh has exited (the helper it ran on the
+    // host has ended with it); at once when none runs. Any thread. Settings' uninstall waits for it: a program in use is not removed.
+    void stopAndWait(QObject *context, std::function<void()> done);
     // The note of the last restart() that gave one ("gx10 was just updated ..."), until a session is up again; empty otherwise. A job that
     // fails because its session ended says this instead of the generic line. Any thread.
     QString restartNote() const;
@@ -175,6 +178,7 @@ signals:
     void acquired(quint64 ticket, const SshTunnel &tunnel, const Error &error); // the answer to an acquire (internal)
     // A generation that was up has ended: `why` is empty for the idle stop and the quit, else the plain reason. From the session's thread.
     void ended(quint64 generation, const QString &why);
+    void processEnded(); // ssh has exited (internal: stopAndWait)
 
 private:
     enum class State { Idle, Starting, Up, Stopping };

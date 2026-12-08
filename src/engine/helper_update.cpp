@@ -234,6 +234,37 @@ PairOutcome planPodAddon(const PairOptions &options, RemoteShell &shell) {
     return outcome;
 }
 
+PairOutcome uninstallHelper(const ProviderInstance &instance, const ManagedHost &target, RemoteShell &shell, const PairCallbacks &callbacks) {
+    PairOutcome refused;
+    const PairHostLock lock(target.host);
+    if (!lock.locked()) {
+        refused.errors << lock.busy();
+        return refused;
+    }
+    PairOptions options;
+    options.host = target.host;
+    options.name = instance.name;
+    options.ssh = target.ssh;
+    options.jump = target.jump;
+    options.remove = true;
+    options.uninstall = target.ssh;
+    const Result<RemoteState> detected = detectRemote(shell, {}, {}, options.libDir);
+    if (!detected) {
+        refused.errors = detected.errors();
+        return refused;
+    }
+    PairPlan plan = planPairing(options, detected.value());
+    if (!plan.ok()) {
+        refused.errors = plan.problems;
+        return refused;
+    }
+    plan.steps.removeIf([](const PairStep &step) { return step.kind == PairStep::Kind::RemoveProvider; });
+    PairOutcome outcome = runPairing(plan, shell, QString(), callbacks);
+    if (outcome.ok)
+        outcome.errors << plan.problems; // its warnings (a key file kept on the host)
+    return outcome;
+}
+
 PairOutcome updateManagedHelper(const ProviderInstance &instance, const PairOptions &options, RemoteShell &shell, const QString &providersPath,
                                 PairCallbacks callbacks, UpdateMode mode) {
     PairOutcome refused;

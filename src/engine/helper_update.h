@@ -114,6 +114,12 @@ PairOutcome runPodInstall(const QString &podId, const PairOptions &options, Remo
 // `deferred` (for runOptionalSteps); a pod that cannot be read, or a plan with errors, is `errors`.
 PairOutcome planPodAddon(const PairOptions &options, RemoteShell &shell);
 
+// Takes the helper of `instance` off `target`, its managed mark (Settings' trash, "Uninstall"; a hand-made entry's host is never touched): the plan of `fugue pair <host> --remove` for a paired unit
+// (the service stops, the unit and the program go; the key file stays) or `fugue pair --ssh <dest> --remove --uninstall` for an ssh host
+// (the program goes; refused while anything on the host runs it). It holds the host's PairHostLock and runs only the host's steps: the
+// entry is the caller's to remove (Settings' removeProvider, which also forgets the consent).
+PairOutcome uninstallHelper(const ProviderInstance &instance, const ManagedHost &target, RemoteShell &shell, const PairCallbacks &callbacks = {});
+
 // After an update: the helper must report `expected` (an update that answers with another build is a failure, and is put back).
 Errors updatedBuildProblems(const QString &name, const Description &described, const EnginePins &expected);
 
