@@ -362,11 +362,15 @@ jobs:
           ls -l
           pacman -Qip -- *.pkg.tar.zst | grep -E '^(Name|Version|Depends On|Licenses|Installed Size)'
           pacman -Qlp -- *.pkg.tar.zst
-          # The binary finds its libraries through RUNPATH $ORIGIN/lib; the package must hold lib/ beside it, and the licences.
+          # The binary finds its libraries through RUNPATH $ORIGIN/lib; the package must hold lib/ beside it in its own folder (not
+          # /usr/lib/fugue/lib, where the Vulkan helper would take its ONNX Runtime), the link the app runs, and the licences.
           list=$(pacman -Qlp -- *.pkg.tar.zst)
-          for f in usr/lib/fugue/fugue-helper-cuda usr/lib/fugue/lib/libcudart.so.13 usr/lib/fugue/lib/libcublas.so.13 \
-            usr/lib/fugue/lib/libcublasLt.so.13 usr/lib/fugue/lib/libgomp.so.1 usr/lib/fugue/lib/libonnxruntime.so.1 \
-            usr/lib/fugue/lib/libonnxruntime_providers_cuda.so usr/lib/fugue/lib/libcudnn.so.9 usr/share/licenses/fugue-helper-cuda/NVIDIA-CUDA-EULA.txt \
+          bsdtar -tvf ./*.pkg.tar.zst usr/lib/fugue/fugue-helper-cuda | grep -q -- '-> cuda/fugue-helper-cuda$' \
+            || { echo "/usr/lib/fugue/fugue-helper-cuda is not a link to cuda/fugue-helper-cuda"; exit 1; }
+          d=usr/lib/fugue/cuda
+          for f in $d/fugue-helper-cuda $d/lib/libcudart.so.13 $d/lib/libcublas.so.13 \
+            $d/lib/libcublasLt.so.13 $d/lib/libgomp.so.1 $d/lib/libonnxruntime.so.1 \
+            $d/lib/libonnxruntime_providers_cuda.so $d/lib/libcudnn.so.9 usr/share/licenses/fugue-helper-cuda/NVIDIA-CUDA-EULA.txt \
             usr/share/licenses/fugue-helper-cuda/cudnn-LICENSE.txt usr/share/licenses/fugue-helper-cuda/onnxruntime-LICENSE.txt \
             usr/share/licenses/fugue-helper-cuda/libgomp-copyright.txt usr/share/licenses/fugue-helper-cuda/OpenSSL-LICENSE-Apache-2.0.txt; do
             grep -q " /$f\$" <<<"$list" || { echo "the package lacks /$f"; exit 1; }

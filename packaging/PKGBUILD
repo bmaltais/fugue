@@ -54,7 +54,8 @@ makedepends=(
 # ONNX Runtime: the helper ops that run a model (3D View, Object to 3D, Remove Background, Select, Find by Text, LaMa Fill, Depth) open
 # libonnxruntime.so.1 at run time, and the first-party features no longer have a pack to fall back on, so it is a hard dependency. The
 # virtual name `onnxruntime` is provided by onnxruntime-cpu and onnxruntime-cuda alike: an installed one satisfies it, a fresh machine gets
-# asked once. The helper wants 1.26 or newer (bin/package-helper). The headers of image.reconstruct build against any variant (the CPU one
+# asked once. The helper wants 1.26 or newer (bin/package-helper). The released binary fugue-helper-cuda carries its own ONNX Runtime and
+# does not use this one, but the Vulkan helper here has none of its own. The headers of image.reconstruct build against any variant (the CPU one
 # is the small one). Arch Linux ARM has no onnxruntime: the aarch64 helper is built without these ops and keeps the packs.
 depends_x86_64=('onnxruntime>=1.26')
 checkdepends=(
@@ -135,8 +136,10 @@ package_fugue() {
   # libvips and Qt add symbols in a new minor version, and the program then does not load against an older one (#931):
   # pacman is told the versions built against, beside the plain names above (CI reads those to install the build dependencies).
   depends+=("libvips>=$(_minor vips-cpp)" "qt6-base>=$(_minor Qt6Core)" "qt6-declarative>=$(_minor Qt6Qml)")
-  # ONNX Runtime comes from depends_x86_64; the CUDA variant is the one that runs models on an NVIDIA card (the CPU one on the processor).
-  optdepends_x86_64=('onnxruntime-cuda: the model nodes (Remove Background, Select, Depth, 3D View...) run on an NVIDIA card')
+  # So does ONNX Runtime for the Vulkan helper: it refuses one older than the headers it was built with (helper/src/ops/onnx_support.h,
+  # GetApi(ORT_API_VERSION), the minor version). On an NVIDIA card the app runs the CUDA helper, which (as released) brings its own.
+  [[ $CARCH != x86_64 ]] || depends+=("onnxruntime>=$(_minor libonnxruntime)")
+  optdepends_x86_64=('fugue-helper-cuda: generation and the model nodes (Remove Background, Select, Depth, 3D View...) on an NVIDIA card')
   cd "$srcdir/$pkgbase"
   DESTDIR="$pkgdir" cmake --install build --prefix /usr
   DESTDIR="$pkgdir" cmake --install build-helper-vulkan --prefix /usr --component fugue-helper
