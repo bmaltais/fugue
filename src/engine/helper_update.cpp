@@ -46,12 +46,15 @@ HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Desc
         offer.reason = QStringLiteral("%1 has not answered yet, so its helper's build is not known.").arg(instance.name);
         return offer;
     }
-    if (described->engineFork == pins.fork && described->engineGgml == pins.ggml) {
+    const bool samePins = described->engineFork == pins.fork && described->engineGgml == pins.ggml;
+    if (samePins && !helperLacksOnnxCuda(*described)) {
         offer.reason = QStringLiteral("%1's helper is this Fugue's engine build.").arg(instance.name);
         return offer;
     }
     offer.offered = true;
-    if (described->engineFork.isEmpty())
+    if (samePins)
+        offer.reason = QStringLiteral("%1's helper is older than this Fugue: the update runs its ONNX nodes on the GPU.").arg(instance.name);
+    else if (described->engineFork.isEmpty())
         offer.reason = QStringLiteral("%1's helper is older than this Fugue (it reports no engine build).").arg(instance.name);
     else if (described->engineFork != pins.fork)
         offer.reason = QStringLiteral("%1's helper is engine build %2; this Fugue expects %3.").arg(instance.name, described->engineFork.left(7), pins.fork.left(7));
@@ -59,6 +62,8 @@ HelperUpdateOffer helperUpdateOffer(const ProviderInstance &instance, const Desc
         offer.reason = QStringLiteral("%1's helper is built with ggml %2; this Fugue expects %3.").arg(instance.name, described->engineGgml.left(7), pins.ggml.left(7));
     return offer;
 }
+
+bool helperLacksOnnxCuda(const Description &described) { return described.engineBackend == QLatin1String("cuda") && !described.onnxRuntimeCuda; }
 
 QString helperUpdateHint(const ProviderInstance &instance) {
     const std::optional<ManagedHost> managed = managedHost(instance);

@@ -119,6 +119,19 @@ private slots:
         QVERIFY(helperUpdateOffer(paired(QStringLiteral("gx10"), true), &otherFork, kPins).offered);
         QVERIFY(helperUpdateOffer(paired(QStringLiteral("gx10"), true), &otherGgml, kPins).reason.contains(QStringLiteral("ggml")));
         QVERIFY(helperUpdateOffer(paired(QStringLiteral("gx10"), true), &none, kPins).reason.contains(QStringLiteral("older than this Fugue")));
+        // Same pins, but a CUDA helper older than the ONNX Runtime it carries (#1059): offered. One that says it has it, says it has none
+        // (built on the host), or is not CUDA: not.
+        Description cuda = same;
+        cuda.engineBackend = QStringLiteral("cuda");
+        const HelperUpdateOffer onnx = helperUpdateOffer(paired(QStringLiteral("gx10"), true), &cuda, kPins);
+        QVERIFY(onnx.offered && onnx.reason.contains(QStringLiteral("ONNX nodes on the GPU")));
+        for (const bool carries : {true, false}) {
+            cuda.onnxRuntimeCuda = carries;
+            QVERIFY(!helperUpdateOffer(paired(QStringLiteral("gx10"), true), &cuda, kPins).offered);
+        }
+        Description vulkan = same;
+        vulkan.engineBackend = QStringLiteral("vulkan");
+        QVERIFY(!helperUpdateOffer(paired(QStringLiteral("gx10"), true), &vulkan, kPins).offered);
         // Unmanaged: never, whatever it runs. Unknown (no answer yet) or turned off: nothing either.
         const HelperUpdateOffer hand = helperUpdateOffer(paired(QStringLiteral("box"), false), &otherFork, kPins);
         QVERIFY(!hand.offered && hand.reason.contains(QStringLiteral("not set up by `fugue pair`")));
@@ -143,6 +156,15 @@ private slots:
         const std::optional<Description> back = rememberedPairedHelperBuild(host);
         QVERIFY(back && back->engineFork == kPins.fork && back->engineGgml == kPins.ggml && back->helperVersion == QLatin1String("0.1.0"));
         QCOMPARE(back->engine, QStringLiteral("sdcpp@memo")); // the id as it was made, not made again from the build
+        // A CUDA helper that does not say onnxruntime_cuda stays one that does not: an update is offered from the memo alone.
+        said.engineBackend = QStringLiteral("cuda");
+        for (const bool carries : {false, true}) {
+            if (carries)
+                said.onnxRuntimeCuda = true;
+            rememberPairedHelper(host, said);
+            const std::optional<Description> memo = rememberedPairedHelperBuild(host);
+            QVERIFY(memo && helperUpdateOffer(host, &*memo, kPins).offered != carries);
+        }
         Description old;
         old.engine = QStringLiteral("sdcpp@memo");
         rememberPairedHelper(host, old); // a helper older than the handshake: known, and empty

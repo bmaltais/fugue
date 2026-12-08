@@ -2060,7 +2060,8 @@ public:
                                    {"ggml", FUGUE_BUILD_GGML},
                                    {"cutlass", std::string(FUGUE_BUILD_CUTLASS).empty() ? json(nullptr) : json(FUGUE_BUILD_CUTLASS)},
                                    {"backend", FUGUE_BACKEND},
-                                   {"onnxruntime", fugue_ops::onnxRuntimeVersion()}}}};
+                                   {"onnxruntime", fugue_ops::onnxRuntimeVersion()},
+                                   {"onnxruntime_cuda", fugue_ops::onnxRuntimeCudaBundled()}}}};
             // On a RunPod pod the host name is a random container id: the GPU type names the machine (spec 8.7).
             if (const char *pod = std::getenv("RUNPOD_POD_ID"); pod && *pod)
                 described["pod"] = true;

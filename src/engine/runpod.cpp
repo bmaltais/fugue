@@ -1785,7 +1785,7 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
             const Result<Description> described = ask(false);
             if (!described)
                 return;
-            if (updatedBuildProblems(name, described.value(), thisFugueEnginePins()).isEmpty()) {
+            if (updatedBuildProblems(name, described.value(), thisFugueEnginePins()).isEmpty() && !helperLacksOnnxCuda(described.value())) {
                 build = described.value().helperVersion;
                 engine = engineOf(described.value());
                 ok = true;

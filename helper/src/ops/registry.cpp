@@ -64,6 +64,15 @@ json onnxRuntimeVersion() {
     return nullptr;
 }
 
+bool onnxRuntimeCudaBundled() {
+#ifdef FUGUE_HELPER_ONNX
+    const std::string dir = binaryDir();
+    return !dir.empty() && (fileThere(dir + "/lib/libonnxruntime_providers_cuda.so") || fileThere(dir + "/libonnxruntime_providers_cuda.so"));
+#else
+    return false;
+#endif
+}
+
 bool cudaDeviceShows() {
 #ifdef FUGUE_HELPER_ONNX
     static const bool device = [] {

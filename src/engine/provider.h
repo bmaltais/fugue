@@ -87,6 +87,9 @@ struct Description {
     QString engineGgml;
     QString engineCutlass; // null off CUDA
     QString engineBackend;
+    // Whether ONNX Runtime's CUDA provider is the helper's own (build's `onnxruntime_cuda`, #1059). Unset: a helper older than the CUDA
+    // tarball that carries it, whose ONNX nodes run on the processor unless a separate add-on was installed.
+    std::optional<bool> onnxRuntimeCuda;
     QString gpu;           // the GPU the helper reports (describe's `gpu`), for the Settings check
     bool pod = false;      // a RunPod pod: the engine id names its GPU type, not its random host name
     bool jobRefs = false;  // takes inputs that name another job's output ({"job", "output"})
@@ -110,6 +113,9 @@ struct Description {
 // A status other than ready or loading is unavailable; absent is ready. `engine` of the reply,
 // else `defaultEngine`, with "@host" added when the reply names its host.
 Description parseDescription(const QJsonObject &reply, const QString &defaultEngine, const QString &filesTitle);
+// A helper's `build` object (spec 8.7), as describe or the paired helpers' memo has it, into `description`'s helperVersion, engine
+// commits and backend, and onnxRuntimeCuda. The engine id is left as it is.
+void readHelperBuild(const QJsonObject &build, Description &description);
 
 // The pictures a request sends, as `used.input_pictures` says (#403): one entry for each, `{"width", "height"}` when the provider knows the size
 // it sends it at, `{}` when not. The cost of a job counts them (an input the price does not cover makes the figure "at least"). The mask is no input

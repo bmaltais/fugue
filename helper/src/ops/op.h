@@ -111,6 +111,10 @@ const OpSpec *findOpByCapability(const std::string &capability);
 bool opAvailable(const OpSpec &spec);
 // The ONNX Runtime version this helper runs with, or null.
 json onnxRuntimeVersion();
+// Whether ONNX Runtime's CUDA provider is the helper's own (in its lib/ or beside it: the CUDA tarball carries it since #1060). Fugue
+// offers an older CUDA helper, which never says so, an update (engine/helper_update.h). A file, not the library opening: a host where it
+// does not open would otherwise be offered the same update at every launch.
+bool onnxRuntimeCudaBundled();
 // Whether the NVIDIA driver loads and shows a device (looked once). False in a build without ONNX Runtime.
 bool cudaDeviceShows();
 

@@ -84,18 +84,23 @@ OfferedModel parseModel(const QJsonValue &entry, const QJsonObject &capability, 
 
 } // namespace
 
+void readHelperBuild(const QJsonObject &build, Description &description) {
+    description.helperVersion = build.value("helper").toString();
+    description.engineFork = build.value("fork").toString();
+    description.engineGgml = build.value("ggml").toString();
+    description.engineCutlass = build.value("cutlass").toString();
+    description.engineBackend = build.value("backend").toString();
+    if (build.value("onnxruntime_cuda").isBool())
+        description.onnxRuntimeCuda = build.value("onnxruntime_cuda").toBool();
+}
+
 Description parseDescription(const QJsonObject &reply, const QString &defaultEngine, const QString &filesTitle) {
     Description description;
     description.protocol = reply.value("protocol").toInt(1);
     description.engine = reply.value("engine").toString(defaultEngine);
     // A helper says which engine build it is (spec 8.7). The fork's short commit goes into the engine id, so a pin that moves makes every
     // remote result new once, and an upgraded host never answers with the old build's.
-    const QJsonObject build = reply.value("build").toObject();
-    description.engineFork = build.value("fork").toString();
-    description.engineGgml = build.value("ggml").toString();
-    description.engineCutlass = build.value("cutlass").toString();
-    description.engineBackend = build.value("backend").toString();
-    description.helperVersion = build.value("helper").toString();
+    readHelperBuild(reply.value("build").toObject(), description);
     description.pod = reply.value("pod").toBool(false);
     for (const QJsonValue &operation : reply.value("operations").toArray())
         if (operation.toString() == QLatin1String("job_refs"))
