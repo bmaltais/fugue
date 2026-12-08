@@ -4,6 +4,7 @@
 // GitHub (a file:// release folder), no GPU (a fake nvidia-smi).
 
 #include <QCryptographicHash>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -249,15 +250,23 @@ private slots:
 
     void aDriverThatIsTooOldSkipsItWithAPlainWarning() {
         setDriver(QStringLiteral("570.86.16"));
+        const auto restore = qScopeGuard([this] { setDriver(QStringLiteral("590.48.01")); }); // a failure must not leave it for the next test
         ScratchShell shell(m_home, m_bin);
-        const PairPlan plan = planFor(shell, options(makeAddon(QStringLiteral("four"))));
-        QVERIFY(plan.ok());
+        PairOptions opts = options(makeAddon(QStringLiteral("four")));
+        opts.assetSha256.insert(QStringLiteral("fugue-helper-vulkan-x86_64-linux.tar.zst"), QString(64, QLatin1Char('b')));
+        const PairPlan plan = planFor(shell, opts);
+        // The helper itself is CUDA 13.0 too: x86_64 gets the Vulkan helper, aarch64 (no Vulkan asset) is refused.
+        if (archOfThisMachine() != QLatin1String("x86_64")) {
+            QVERIFY(!plan.ok());
+            return;
+        }
+        QVERIFY2(plan.ok(), qPrintable(plan.problems.value(0).message));
+        QCOMPARE(plan.backend, QStringLiteral("vulkan"));
         QVERIFY(!hasAddonStep(plan));
         QCOMPARE(plan.onnxAddon.state, OnnxAddonState::DriverTooOld);
         QVERIFY(std::any_of(plan.problems.cbegin(), plan.problems.cend(), [](const Error &e) {
             return e.severity == Error::Severity::Warning && e.message.contains(QStringLiteral("driver 570 is too old for the ONNX CUDA add-on (needs 580)"));
         }));
-        setDriver(QStringLiteral("590.48.01"));
     }
 
     void aReleaseWithoutTheAddonInstallsNothing() {

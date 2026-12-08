@@ -279,7 +279,7 @@ Vulkan helper into `fugue` and the CUDA one into `fugue-helper-cuda` (`packaging
 ### Portable tarballs (x86_64: AppImage and non-Arch hosts)
 
 `bin/package-helper --container cuda|vulkan|cpu` builds `fugue-helper-<backend>-x86_64-linux.tar.zst` in an Ubuntu 22.04
-container (the CUDA one in NVIDIA's `12.9.1-devel-ubuntu22.04` image) with the portable settings, bundles the CUDA runtime
+container (the CUDA one in NVIDIA's `13.0.3-devel-ubuntu22.04` image; CUDA 13.0, so the host needs NVIDIA driver 580 or newer) with the portable settings, bundles the CUDA runtime
 libraries, and checks the glibc floor and the links; `.github/workflows/helper-tarballs.yml` runs it for a `v*` tag. What is inside, the
 GPU architectures and the CUDA licence: [docs/helper.md](../docs/helper.md). OpenSSL is linked into the binary (Ubuntu 22.04's `libssl.a`), so a tarball starts on a host with OpenSSL 3, OpenSSL 4 (Fedora 45) or none; `fetch` trusts the host's CA bundle, which it looks for itself (`src/tls_trust.h`): the host needs `ca-certificates`.
 

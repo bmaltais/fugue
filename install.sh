@@ -104,6 +104,9 @@ fi
 have_nvidia=0
 if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then have_nvidia=1
 elif [[ -e /proc/driver/nvidia/version ]]; then have_nvidia=1; fi
+# The CUDA helper is CUDA 13.0, which needs driver 580 or newer (kCudaMinDriver in src/engine/onnx_addon.h); an unknown version counts as new enough.
+driver_major="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1 | cut -d. -f1 || true)"
+old_nvidia_driver() { [[ $driver_major =~ ^[0-9]+$ ]] && ((driver_major < 580)); }
 have_vulkan=0
 ldconfig_bin="$(command -v ldconfig || echo /sbin/ldconfig)"
 if { [[ -x $ldconfig_bin ]] && "$ldconfig_bin" -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; } \
@@ -123,8 +126,12 @@ if [[ $mode == appimage && $helper != none ]]; then
   if [[ $arch != x86_64 ]]; then
     say "the helper tarballs exist for x86_64 only; skipping the helper on $arch"
   elif [[ $helper != auto ]]; then tarball=$helper
-  elif [[ $cuda != no && $have_nvidia == 1 ]]; then tarball=cuda
-  elif [[ $have_vulkan == 1 ]]; then tarball=vulkan
+  elif [[ $cuda != no && $have_nvidia == 1 ]] && ! old_nvidia_driver; then tarball=cuda
+  elif [[ $have_vulkan == 1 ]]; then
+    tarball=vulkan
+    [[ $cuda != no && $have_nvidia == 1 ]] && say "the NVIDIA driver is $driver_major; the CUDA helper (CUDA 13.0) needs 580 or newer: installing the Vulkan helper (update the driver for CUDA)"
+  elif [[ $have_nvidia == 1 ]] && old_nvidia_driver; then
+    say "the NVIDIA driver is $driver_major; the CUDA helper (CUDA 13.0) needs 580 or newer, and no Vulkan loader was found: no generation helper installed (update the driver, or --helper cpu)"
   else say "no NVIDIA driver and no Vulkan loader found: no generation helper installed (--helper cpu for the slow CPU one)"
   fi
 fi

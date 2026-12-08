@@ -477,7 +477,7 @@ private slots:
         QCOMPARE(mount.value("volumeId").toString(), QString("vol1"));
         QCOMPARE(mount.value("path").toString(), QString("/workspace"));
         QCOMPARE(body.value("env").toObject(), (QJsonObject{{"PUBLIC_KEY", "ssh-ed25519 AAAAFAKEPUBLICKEY fugue-pod"}})); // no helper key, no port
-        QCOMPARE(body.value("gpu").toObject().value("minCudaVersion").toString(), QString("12.9"));
+        QCOMPARE(body.value("gpu").toObject().value("minCudaVersion").toString(), QString("13.0"));
         QCOMPARE(body.value("image").toString(), RunPodSettings::defaultImage());
         QVERIFY(body.value("name").toString().startsWith("fugue-helper-" + runPodSlug("RunPod") + "-")); // named after the instance and the nonce
         QCOMPARE(body.value("name").toString().size(), QString("fugue-helper-" + runPodSlug("RunPod") + "-").size() + 12);

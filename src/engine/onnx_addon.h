@@ -13,8 +13,9 @@
 
 namespace fugue {
 
-// The NVIDIA driver (its major version) that runs the add-on's CUDA 13, and the CUDA major itself (manifest.json "cuda_major").
-inline constexpr int kOnnxAddonMinDriver = 580;
+// The NVIDIA driver (its major version) that runs CUDA 13.0, the one CUDA of every Fugue build (the helper tarballs and this add-on): pairing
+// gives an x86_64 host below it the Vulkan helper (engine/pairing.h releaseBackendFor). And the CUDA major itself (manifest.json "cuda_major").
+inline constexpr int kCudaMinDriver = 580;
 inline constexpr int kOnnxAddonCudaMajor = 13;
 
 // The release asset for a host's architecture ("x86_64", "aarch64"), or empty for any other.

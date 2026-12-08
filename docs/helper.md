@@ -44,13 +44,13 @@ One folder, `fugue-helper-<backend>-x86_64-linux/`:
   `licenses/libgomp-copyright.txt`.
 - OpenSSL, linked into the binary (Ubuntu 22.04's `libssl.a` and `libcrypto.a`, OpenSSL 3.0 with Ubuntu's security fixes; Apache-2.0,
   `licenses/OpenSSL-LICENSE-Apache-2.0.txt` and `licenses/OpenSSL-copyright.txt`). See "OpenSSL" below.
-- CUDA only: `lib/libcudart.so.12`, `lib/libcublas.so.12`, `lib/libcublasLt.so.12` (CUDA 12.9.1, unmodified), and the NVIDIA licence
+- CUDA only: `lib/libcudart.so.13`, `lib/libcublas.so.13`, `lib/libcublasLt.so.13` (CUDA 13.0.3, unmodified), and the NVIDIA licence
   with a note in `licenses/`. NCCL is not used (`-DGGML_CUDA_NCCL=OFF`: multi-GPU, and a library hosts lack).
 - `lib/libonnxruntime.so.1`: ONNX Runtime 1.32.0's CPU build, for the 3D View's `image.reconstruct` (MIT,
   `licenses/onnxruntime-LICENSE.txt` and `onnxruntime-ThirdPartyNotices.txt`). See "ONNX Runtime" below.
 
 Not inside, on purpose: the CA certificates (the host's `ca-certificates`), `libcuda.so.1` and every other NVIDIA driver library (the host's driver provides them; the driver must be
-525 or newer for CUDA 12 and 570 or newer for Blackwell), the Vulkan loader (`libvulkan.so.1`) and the GPU's Vulkan driver.
+580 or newer, for CUDA 13.0), the Vulkan loader (`libvulkan.so.1`) and the GPU's Vulkan driver.
 `bin/package-helper` fails the build when `ldd` finds any other library missing, or resolves a driver library on the build machine.
 
 ## How they are built
@@ -65,17 +65,18 @@ and packs:
 
 | Backend | Image | Build tools |
 |---|---|---|
-| CUDA | `nvidia/cuda:12.9.1-devel-ubuntu22.04`, by digest | the image's `nvcc` 12.9 and GCC 11; CMake 3.31.12 (Kitware's tarball, sha256 pinned; Ubuntu 22.04 has 3.22 and the helper needs 3.25) |
+| CUDA | `nvidia/cuda:13.0.3-devel-ubuntu22.04`, by digest | the image's `nvcc` 13.0 and GCC 11; CMake 3.31.12 (Kitware's tarball, sha256 pinned; Ubuntu 22.04 has 3.22 and the helper needs 3.25) |
 | Vulkan | `ubuntu:22.04`, by digest | the LunarG Vulkan SDK 1.4.363.1 (sha256 pinned) for `glslc` and the headers (Ubuntu 22.04's are from 2022, older than ggml-vulkan wants), Ubuntu's `libvulkan-dev` to link the loader |
 | CPU | `ubuntu:22.04`, by digest | CMake as above |
 
 - **glibc floor 2.35.** The images are Ubuntu 22.04, the AppImage's own base ([appimage.md](appimage.md)), and the script fails if the
   binary needs a newer glibc. A host with an older one (Ubuntu 20.04, Debian 11, RHEL 8) cannot run them, nor the AppImage.
 - **GPU architectures (CUDA).** `75-real;86-real;89-real;120-real;75-virtual`: machine code for Turing (RTX 20, GTX 16), Ampere
-  (RTX 30), Ada (RTX 40) and Blackwell (RTX 50, which is why CUDA 12.8 or newer is needed), and PTX of 75 that the driver compiles
-  for any other card on first use (an A100, an H100: it works, with a slow first start). Pascal and older are not supported
-  (CUDA 12.9 can build for them, but each architecture adds compile time and the file grows). Adding 80 and 90 for the data-centre
-  cards is a one-line change to `cuda_archs`.
+  (RTX 30), Ada (RTX 40) and Blackwell (RTX 50), and PTX of 75 that the driver compiles for any other card on first use (an A100, an
+  H100: it works, with a slow first start). Pascal, Volta and older are not supported (CUDA 13 dropped them). Adding 80 and 90 for the
+  data-centre cards is a one-line change to `cuda_archs`. The toolkit stays on 13.0, not a newer 13.x: PTX from a newer toolkit does not
+  JIT on a 580 driver, the floor CUDA 13.0 sets (`kCudaMinDriver`). Every CUDA build (this tarball, the aarch64 one, the ONNX CUDA add-on)
+  is CUDA 13.0, so one driver floor holds for all; `fugue pair` gives an x86_64 host with an older driver the Vulkan helper instead.
 - **CI.** `.github/workflows/helper-tarballs.yml` runs the script on a hosted runner for each of the three backends, and for the
   aarch64 CUDA tarball on an arm runner. A `v*` tag
   adds the files and their `.sha256` files to the release `package.yml` makes (`release-sums.yml` writes and signs `SHA256SUMS`, [release.md](release.md)); a pull request that changes the script or the
@@ -247,7 +248,7 @@ Section 2.3:
 
 and Attachment A (2.6) lists, for Linux, "CUDA Runtime: libcudart.so, libcudart_static.a, libcudadevrt.a" and
 "CUDA BLAS Library: libcublas.so, libcublasLt.so, libcublas_static.a, libcublasLt_static.a", "including certain variations of
-these files that have version number or architecture specific information embedded in the file name" (`libcudart.so.12`).
+these files that have version number or architecture specific information embedded in the file name" (`libcudart.so.13`).
 So the three files are copied byte for byte (`cp -L`, no `patchelf`, no strip) and the helper binary is the application
 that carries them; the tarball is not the toolkit as a stand-alone product (1.2, limitation 2). `libcuda.so` is not on the list
 and is never shipped. The CUDA build image's own licence (NGC Deep Learning Container License) covers the image, not the files taken

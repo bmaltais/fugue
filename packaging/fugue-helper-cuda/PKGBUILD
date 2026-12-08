@@ -27,7 +27,7 @@ license=('MIT' 'LicenseRef-NVIDIA-CUDA-EULA' 'GPL-3.0-or-later WITH GCC-exceptio
 depends=(
   'fugue'
   'gcc-libs'
-  'nvidia-utils' # libcuda.so.1, the driver's half of CUDA
+  'nvidia-utils>=580' # libcuda.so.1, the driver's half of CUDA; CUDA 13.0's libraries need 580 or newer
   'ca-certificates' # the CA bundle `fetch` trusts; OpenSSL itself is linked into the binary (docs/helper.md, OpenSSL)
 )
 # image.reconstruct (the 3D View node): the binary opens libonnxruntime.so.1 at run time. The tarball's own CPU copy (lib/) is left out

@@ -483,9 +483,25 @@ QString pairUnitText(const QString &binary, const QString &listen, int port, con
              kept.isEmpty() ? QString() : QLatin1Char(' ') + kept.join(QLatin1Char(' ')));
 }
 
+QString releaseBackendFor(const RemoteState &state) {
+    const int driver = driverMajorOf(state.driver);
+    const bool oldDriver = driver > 0 && driver < kCudaMinDriver; // unknown (0) is given the benefit of the doubt, as the add-on is
+    return oldDriver && state.arch == QLatin1String("x86_64") ? QStringLiteral("vulkan") : QStringLiteral("cuda");
+}
+
 QString releaseAssetFor(const RemoteState &state, QString *why) {
-    if (state.os == QLatin1String("Linux") && state.nvidia && (state.arch == QLatin1String("aarch64") || state.arch == QLatin1String("x86_64")))
-        return QStringLiteral("fugue-helper-cuda-%1-linux.tar.zst").arg(state.arch);
+    const bool linuxNvidia = state.os == QLatin1String("Linux") && state.nvidia;
+    const int driver = driverMajorOf(state.driver);
+    if (linuxNvidia && state.arch == QLatin1String("aarch64") && driver > 0 && driver < kCudaMinDriver) {
+        if (why)
+            *why = QStringLiteral("The NVIDIA driver on the host is %1; the CUDA helper (CUDA 13.0) needs %2 or newer, and a release has no other "
+                                  "helper for aarch64. Update the driver, or build there with --build.")
+                       .arg(driver)
+                       .arg(kCudaMinDriver);
+        return {};
+    }
+    if (linuxNvidia && (state.arch == QLatin1String("aarch64") || state.arch == QLatin1String("x86_64")))
+        return QStringLiteral("fugue-helper-%1-%2-linux.tar.zst").arg(releaseBackendFor(state), state.arch);
     if (why)
         *why = QStringLiteral("A release has the CUDA helper for aarch64 (a DGX Spark) and for x86_64, both for a host with an NVIDIA GPU; "
                               "this host is %1 %2, %3. Build there with --build instead.")
@@ -858,7 +874,8 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host's home folder (%1) has characters the helper's unit cannot carry.").arg(show(state.home)));
         return plan;
     }
-    const QString backend = QStringLiteral("cuda"); // the only backend a release asset or --build gives a paired host
+    // CUDA, which --build always makes; a release gives Vulkan to an x86_64 card whose driver is too old for CUDA 13.0 (releaseBackendFor).
+    const QString backend = options.source == PairOptions::Source::Release ? releaseBackendFor(state) : QStringLiteral("cuda");
     if (!options.libDir.isEmpty() && (!options.libDir.startsWith(QLatin1Char('/')) || !safeRoot(options.libDir))) {
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The install folder %1 is not a plain absolute path.").arg(show(options.libDir)));
         return plan;
@@ -961,6 +978,11 @@ PairPlan planPairing(const PairOptions &options, const RemoteState &state) {
 
     plan.mode = (options.ssh ? !state.installed.isEmpty() : state.hasUnit) ? QStringLiteral("upgrade") : QStringLiteral("install");
     plan.backend = backend;
+    if (backend == QLatin1String("vulkan"))
+        plan.problems << warning(QStringLiteral("The NVIDIA driver on the host is %1, older than the %2 the CUDA helper (CUDA 13.0) needs: the Vulkan helper is installed instead, which is slower.")
+                                     .arg(driverMajorOf(state.driver))
+                                     .arg(kCudaMinDriver),
+                                 QStringLiteral("Update the driver to %1 or newer and pair again for the CUDA helper.").arg(kCudaMinDriver));
     if (!state.os.isEmpty() && state.os != QLatin1String("Linux"))
         plan.problems << problem(QStringLiteral("usage"), QStringLiteral("The host runs %1; the helper needs Linux.").arg(show(state.os)));
     if (options.ssh && state.serviceActive)

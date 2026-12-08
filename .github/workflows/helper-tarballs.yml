@@ -393,8 +393,8 @@ jobs:
           pacman -Qlp -- *.pkg.tar.zst
           # The binary finds its libraries through RUNPATH $ORIGIN/lib; the package must hold lib/ beside it, and the licences.
           list=$(pacman -Qlp -- *.pkg.tar.zst)
-          for f in usr/lib/fugue/fugue-helper-cuda usr/lib/fugue/lib/libcudart.so.12 usr/lib/fugue/lib/libcublas.so.12 \
-            usr/lib/fugue/lib/libcublasLt.so.12 usr/lib/fugue/lib/libgomp.so.1 usr/share/licenses/fugue-helper-cuda/NVIDIA-CUDA-EULA.txt \
+          for f in usr/lib/fugue/fugue-helper-cuda usr/lib/fugue/lib/libcudart.so.13 usr/lib/fugue/lib/libcublas.so.13 \
+            usr/lib/fugue/lib/libcublasLt.so.13 usr/lib/fugue/lib/libgomp.so.1 usr/share/licenses/fugue-helper-cuda/NVIDIA-CUDA-EULA.txt \
             usr/share/licenses/fugue-helper-cuda/libgomp-copyright.txt usr/share/licenses/fugue-helper-cuda/OpenSSL-LICENSE-Apache-2.0.txt; do
             grep -q " /$f\$" <<<"$list" || { echo "the package lacks /$f"; exit 1; }
           done
