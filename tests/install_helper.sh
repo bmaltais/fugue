@@ -142,7 +142,8 @@ appimage --version v9.9.9-test10 || fail "--version of an older one: $(cat "$wor
 [[ $(cat "$work/bin/fugue") == old ]] || fail "--version did not go back"
 # pacman: 0.1.0 is newer than 0.1.0_test12, which vercmp says it is not
 # shellcheck disable=SC2016 # the fake's own variables
-printf '#!/bin/sh\n[ "$1" = -Q ] && echo "fugue $INSTALLED"\n' >"$fakebin/pacman"; chmod +x "$fakebin/pacman"
+# -Q fugue-helper-cuda answers only when HELPER_INSTALLED is set
+printf '#!/bin/sh\n[ "$1" = -Q ] || exit 1\ncase "$2" in fugue-helper-cuda) [ -n "$HELPER_INSTALLED" ] || exit 1; echo "$2 $HELPER_INSTALLED" ;; *) echo "fugue $INSTALLED" ;; esac\n' >"$fakebin/pacman"; chmod +x "$fakebin/pacman"
 release v9.9.9 fugue-9.9.9-1-x86_64.pkg.tar.zst SHA256SUMS SHA256SUMS.sig >"$fix/release.json"; sign v9.9.9
 # stand_in <path> [message]: a program that prints the version, or the loader's message and exit status
 stand_in() {
@@ -159,6 +160,10 @@ printf '#!/bin/sh\ncase "$*" in *driver_version*) echo 570.86.16 ;; esac\n' >"$f
 INSTALLED=9.9.9_test12-1 PATH="$fakebin:$PATH" bash "$script" --dry-run >"$work/out" 2>&1 || fail "pacman, an old driver: $(cat "$work/out")"
 grep -q 'the NVIDIA driver is 570; the CUDA helper (CUDA 13.0) needs 580 or newer: installing Fugue without it' "$work/out" || fail "pacman, an old driver is not said: $(cat "$work/out")"
 grep -q 'CUDA helper: no' "$work/out" || fail "pacman, an old driver still gets fugue-helper-cuda: $(cat "$work/out")"
+# ...and with fugue-helper-cuda already installed, the app keeps preferring it: say so, and how to get the Vulkan helper (never removed here)
+HELPER_INSTALLED=0.1.0-1 INSTALLED=9.9.9_test12-1 PATH="$fakebin:$PATH" bash "$script" --dry-run >"$work/out" 2>&1 || fail "pacman, an old driver and fugue-helper-cuda: $(cat "$work/out")"
+grep -q 'the installed fugue-helper-cuda (CUDA 13.0) needs 580 or newer: update the driver, or run .sudo pacman -R fugue-helper-cuda. to use the Vulkan helper' "$work/out" || fail "pacman, an installed fugue-helper-cuda below 580 is not said: $(cat "$work/out")"
+! grep -q 'Vulkan helper runs instead' "$work/out" || fail "pacman, says the Vulkan helper runs while fugue-helper-cuda is installed: $(cat "$work/out")"
 printf '#!/bin/sh\ncase "$*" in *driver_version*) echo 580.95.05 ;; esac\n' >"$fakebin/nvidia-smi"
 INSTALLED=9.9.9_test12-1 PATH="$fakebin:$PATH" bash "$script" --dry-run >"$work/out" 2>&1 || fail "pacman, a 580 driver: $(cat "$work/out")"
 grep -q 'CUDA helper: yes' "$work/out" || fail "pacman, a 580 driver lost fugue-helper-cuda: $(cat "$work/out")"

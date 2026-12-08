@@ -122,7 +122,12 @@ if ((want_helper)) && [[ $arch != x86_64 ]]; then
 fi
 if ((want_helper)) && old_nvidia_driver; then
   # fugue-helper-cuda depends on nvidia-utils>=580, so pacman would refuse the whole transaction; the fugue package carries the Vulkan helper.
-  say "the NVIDIA driver is $driver_major; the CUDA helper (CUDA 13.0) needs 580 or newer: installing Fugue without it (its Vulkan helper runs instead; update the driver for CUDA)"
+  # An installed fugue-helper-cuda is still the one Fugue prefers, so the Vulkan helper runs only once it is gone (never removed here).
+  if pacman -Q fugue-helper-cuda >/dev/null 2>&1; then
+    say "the NVIDIA driver is $driver_major; the installed fugue-helper-cuda (CUDA 13.0) needs 580 or newer: update the driver, or run \`sudo pacman -R fugue-helper-cuda\` to use the Vulkan helper. Installing Fugue without updating it"
+  else
+    say "the NVIDIA driver is $driver_major; the CUDA helper (CUDA 13.0) needs 580 or newer: installing Fugue without it (its Vulkan helper runs instead; update the driver for CUDA)"
+  fi
   want_helper=0
 fi
 # The helper tarball: the AppImage has none inside (docs/helper.md). Portable builds exist for x86_64.

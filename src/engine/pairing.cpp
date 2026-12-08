@@ -1430,12 +1430,20 @@ Result<QList<ProviderInstance>> loadForWrite(const QString &path) {
 namespace {
 
 // The entry's settings with what this run gives over them. A `helper` path the person set by hand stays (the program was installed at the
-// default place; a note says so), so an upgrade never points the entry somewhere the person did not choose.
+// default place; a note says so), so an upgrade never points the entry somewhere the person did not choose. A path that is Fugue's own
+// install of another backend (a fugue-helper-<backend> in the folder this run installs to) is not the person's: it follows the new program,
+// or an install that switched backend (CUDA to Vulkan below the driver floor) would check a program that is gone.
+bool ownInstallOfAnotherBackend(const QString &kept, const QString &installed) {
+    const QFileInfo was(kept), now(installed);
+    return was.path() == now.path() && was.fileName().startsWith(QLatin1String("fugue-helper-")) && !was.fileName().endsWith(QLatin1String(".prev"));
+}
+
 QJsonObject mergedSettings(QJsonObject kept, const QJsonObject &given, QStringList *notes, bool keepCache = false) {
     for (auto it = given.constBegin(); it != given.constEnd(); ++it) {
         if (keepCache && it.key() == QLatin1String("cache"))
             continue; // the cache here was only the default for a new entry: an existing entry's own stays, an emptied one too
-        if (it.key() == QLatin1String("helper") && !kept.value(it.key()).toString().isEmpty() && kept.value(it.key()).toString() != it.value().toString()) {
+        if (it.key() == QLatin1String("helper") && !kept.value(it.key()).toString().isEmpty() && kept.value(it.key()).toString() != it.value().toString()
+            && !ownInstallOfAnotherBackend(kept.value(it.key()).toString(), it.value().toString())) {
             if (notes)
                 *notes << QStringLiteral("The entry's helper path %1 is kept; the program was installed at %2.").arg(kept.value(it.key()).toString(), it.value().toString());
             continue;
