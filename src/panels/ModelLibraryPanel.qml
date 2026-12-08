@@ -36,6 +36,9 @@ Item {
     readonly property Item focusTarget: search
     property alias rowList: list
     property alias detailsItem: details
+    // Whether a file can be added to a graph from here (Add, Enter, the row menu's Add and Set): the full window's panel. The PhotoCraft panel's
+    // library has no graph, so it only reads: no Add, and no details pane until a file is chosen.
+    property bool addsFiles: true
 
     signal fileActivated(string key)
     signal fileSet(string key, string node, string input)
@@ -84,13 +87,15 @@ Item {
         const file = browser.details(key)
         if (file.title === undefined)
             return
-        const entries = [{text: file.loader !== "" ? qsTr("Add %1").arg(file.loader) : file.local ? qsTr("No installed node takes this file")
+        const entries = !root.addsFiles ? [] : [{text: file.loader !== "" ? qsTr("Add %1").arg(file.loader) : file.local ? qsTr("No installed node takes this file")
                                 : file.maybeHere ? qsTr("Not known to be on this computer") : qsTr("Not on this computer"),
                           value: {does: "add"}, detail: file.loader !== "" ? qsTr("Enter") : "", enabled: file.loader !== ""}]
-        for (const target of browser.targets(key))
+        for (const target of root.addsFiles ? browser.targets(key) : [])
             entries.push({text: target.text, value: {does: "set", node: target.node, input: target.input}})
         // A host's file opens over sftp where Fugue knows how to reach the host, else the row is off and says what is missing (#848).
-        entries.push({separator: true, enabled: false}, {text: qsTr("Open folder"), value: {does: "folder"}, enabled: file.local || file.hostFolder !== "",
+        if (entries.length > 0)
+            entries.push({separator: true, enabled: false})
+        entries.push({text: qsTr("Open folder"), value: {does: "folder"}, enabled: file.local || file.hostFolder !== "",
                                                          note: file.noFolder})
         const at = list.mapToItem(Overlay.overlay, x, y)
         const menu = menuComponent.createObject(root, {wantX: at.x, wantY: at.y, anchorWidth: 48 * u, entries: entries}) as WidgetMenu
@@ -488,7 +493,7 @@ Item {
     Item {
         id: details
         objectName: "modelLibraryDetails"
-        visible: root.browser.summary !== ""
+        visible: root.browser.summary !== "" && (root.addsFiles || root.hasCurrent)
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: visible ? facts.height + buttons.height + 6 * root.u : 0
         KitSeparator { look: root.look; anchors.top: parent.top }
@@ -548,6 +553,7 @@ Item {
             spacing: 2 * root.u
             ViewButton {
                 objectName: "modelLibraryAdd"
+                visible: root.addsFiles
                 look: root.look
                 text: qsTr("Add") // not the loader's name: the buttons' place must not change with the file
                 tip: root.current.loader ? qsTr("Add %1, set to this file (Enter)").arg(root.current.loader)

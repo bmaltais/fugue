@@ -55,6 +55,7 @@ ApplicationWindow {
         sourceComponent: ModelLibraryPanel {
             look: win.look
             browser: App.modelBrowser
+            addsFiles: false
             // Not a graph's: nothing is added or dropped here.
             onFolderRequested: path => App.mediaLibrary.openFolder(path)
             onCloseRequested: win.close()
