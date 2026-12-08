@@ -5,8 +5,9 @@
 # nothing is compiled twice and nothing is built on a machine with a GPU. The release workflow runs it
 # (.github/workflows/helper-tarballs.yml, job `cuda-package`); docs/release.md has the hand command.
 #
-# The CUDA runtime, cuBLAS and libgomp come from the tarball's lib/ (found through the binary's RUNPATH $ORIGIN/lib), so
-# the package needs the NVIDIA driver (libcuda.so.1) and not Arch's `cuda`. OpenSSL is linked into the binary, so neither
+# The CUDA runtime, cuBLAS, libgomp, and ONNX Runtime's GPU build with cuRAND, NVRTC and cuDNN 9 come from the tarball's lib/ (found
+# through the binary's RUNPATH $ORIGIN/lib), so the package needs the NVIDIA driver (libcuda.so.1) and neither Arch's `cuda` nor its
+# `onnxruntime-cuda` (whose 1.29 is older than the ONNX Runtime headers the binary is built with). OpenSSL is linked into the binary, so neither
 # Arch's OpenSSL 4 nor an `openssl-3` is needed. The packaging/PKGBUILD of the source tree
 # still builds the same package name from source, against Arch's `cuda`, for people who build it themselves.
 #
@@ -23,16 +24,13 @@ pkgrel=1
 pkgdesc='Generation helper of Fugue for NVIDIA cards (CUDA)'
 arch=('x86_64')
 url='https://github.com/bmaltais/fugue'
-license=('MIT' 'LicenseRef-NVIDIA-CUDA-EULA' 'GPL-3.0-or-later WITH GCC-exception-3.1' 'Apache-2.0')
+license=('MIT' 'LicenseRef-NVIDIA-CUDA-EULA' 'LicenseRef-NVIDIA-cuDNN' 'GPL-3.0-or-later WITH GCC-exception-3.1' 'Apache-2.0')
 depends=(
   'fugue'
   'gcc-libs'
   'nvidia-utils>=580' # libcuda.so.1, the driver's half of CUDA; CUDA 13.0's libraries need 580 or newer
   'ca-certificates' # the CA bundle `fetch` trusts; OpenSSL itself is linked into the binary (docs/helper.md, OpenSSL)
 )
-# image.reconstruct (the 3D View node): the binary opens libonnxruntime.so.1 at run time. The tarball's own CPU copy (lib/) is left out
-# here, so Arch's library (CUDA or CPU) is the one found; the binary built here takes the ONNX Runtime of its headers (Arch's) or newer.
-optdepends=('onnxruntime-cuda: the model nodes (Remove Background, Select, Depth, 3D View, Object to 3D...) run on this card')
 # The CUDA licence lets an application redistribute its libraries only unmodified: no stripping.
 options=('!debug' '!strip' '!lto')
 noextract=('fugue-helper-cuda-x86_64-linux.tar.zst') # unpacked in package(), without the top folder
@@ -47,8 +45,9 @@ package() {
   cd "$srcdir/t"
   install -Dm755 fugue-helper-cuda "$dest/fugue-helper-cuda"
   # lib/ beside the binary: its RUNPATH is $ORIGIN/lib. Not /usr/lib: these files must not shadow or replace a system CUDA's.
-  find lib -maxdepth 1 -type f ! -name 'libonnxruntime*' -exec install -Dm644 -t "$dest/lib" {} +
-  # Not ONNX Runtime's notices: its library is not in this package (above).
-  find licenses -maxdepth 1 -type f ! -name 'onnxruntime-*' -exec install -Dm644 -t "$licenses" {} +
+  # cp -a: the soname links of the NVIDIA libraries stay links.
+  mkdir -p "$dest/lib"
+  cp -a lib/. "$dest/lib/"
+  find licenses -maxdepth 1 -type f -exec install -Dm644 -t "$licenses" {} +
   install -Dm644 "$startdir/../../LICENSE" "$licenses/LICENSE"
 }
