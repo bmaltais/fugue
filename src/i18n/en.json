@@ -3912,7 +3912,7 @@
   "Fugue could not read what the companion can do.": "Fugue could not read what the companion can do.",
   "Fugue does not work with this PhotoCraft": "Fugue does not work with this PhotoCraft",
   "Fugue works on the picture open in PhotoCraft.": "Fugue works on the picture open in PhotoCraft.",
-  "Keeps the subject on a new layer.": "Keeps the subject on a new layer.",
+  "Puts the subject on a new layer and hides the rest.": "Puts the subject on a new layer and hides the rest.",
   "Make": "Make",
   "Margin": "Margin",
   "More actions": "More actions",

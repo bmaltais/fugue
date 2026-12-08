@@ -38,7 +38,7 @@ constexpr ActionWords kActions[] = {
     {"select-subject", QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"), QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"), QT_TRANSLATE_NOOP("PhotoCraft", "Select subject"),
      ActionPlace::Select, "scan", QT_TRANSLATE_NOOP("PhotoCraft", "Finds the main subject and selects it.")},
     {"cutout", QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"), QT_TRANSLATE_NOOP("PhotoCraft", "Remove background"),
-     ActionPlace::Picture, "scissors", QT_TRANSLATE_NOOP("PhotoCraft", "Keeps the subject on a new layer.")},
+     ActionPlace::Picture, "scissors", QT_TRANSLATE_NOOP("PhotoCraft", "Puts the subject on a new layer and hides the rest.")},
     {"upscale", QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"), QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"), QT_TRANSLATE_NOOP("PhotoCraft", "Upscale"),
      ActionPlace::Picture, "scaling"},
 };
