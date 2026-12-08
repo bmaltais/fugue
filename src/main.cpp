@@ -218,6 +218,15 @@ int main(int argc, char *argv[]) {
     canvasModel.widgets()->setRunTarget([runOnAlive = QPointer<fugue::RunOnModel>(&runOn)](const QStringList &nodes) {
         return runOnAlive ? runOnAlive->runsOn(nodes) : QString();
     });
+    // Get ready counts a node's files where Automatic sends it, the same answer (#848). That answer needs the providers' own: asking reads
+    // them (at most every 30 s), and the sheet is planned again when they come.
+    workflows.readiness()->setAutomaticOn([runOnAlive = QPointer<fugue::RunOnModel>(&runOn)](const QStringList &needs) {
+        if (!runOnAlive)
+            return QString();
+        QTimer::singleShot(0, runOnAlive, [runOnAlive] { runOnAlive->refresh(false); }); // not from inside the plan
+        return runOnAlive->automaticTarget(needs);
+    });
+    QObject::connect(&runOn, &fugue::RunOnModel::summaryChanged, workflows.readiness(), &fugue::ReadinessSheet::refresh);
     // This computer's "Run AI nodes on" (#941): a change in Settings, or a provider added or removed, shows at once.
     QObject::connect(&appSettings, &fugue::SettingsModel::changed, &runOn, &fugue::RunOnModel::syncDefault);
     QObject::connect(&appSettings, &fugue::SettingsModel::providersChanged, &runOn, &fugue::RunOnModel::syncDefault);

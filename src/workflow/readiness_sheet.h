@@ -63,6 +63,8 @@ public:
     // the choice is kept here (setChoice) and acts only at the yes (start()), never before.
     using UseSource = std::function<QVariantMap(const QString &hash)>;
     void setUseSource(UseSource source) { m_useSource = std::move(source); }
+    // Where Automatic sends a node with no pin (ReadinessEnv::automaticOn: RunOnModel::automaticTarget), so the plan counts a model where it is read (#848).
+    void setAutomaticOn(std::function<QString(const QStringList &needs)> automaticOn) { m_automaticOn = std::move(automaticOn); }
     // The choice of the model with this hash: its file (true) or its download. Only while reviewing; the failure said for an earlier
     // try goes away with it.
     Q_INVOKABLE void setChoice(const QString &hash, bool useDisk);
@@ -150,6 +152,7 @@ private:
     QString m_trustPath;
     Request m_request;
     UseSource m_useSource;
+    std::function<QString(const QStringList &needs)> m_automaticOn;
     QHash<QString, QVariantMap> m_offers; // by the missing model's hash, as rebuild() found them
     QSet<QString> m_useDisk;              // the models set to Use my file
     QSet<QString> m_optionalOn;           // the optional models (#594) the person chose to download

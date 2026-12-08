@@ -19,6 +19,7 @@
 #include "engine/model_family.h"
 #include "engine/model_library.h"
 #include "engine/host_models.h"
+#include "engine/readiness.h"
 #include "engine/json.h"
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
@@ -432,12 +433,39 @@ QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Regist
         if (host == QLatin1String("local"))
             host.clear();
         for (const QJsonObject &handle : partsRead(graph, registry, node.key(), *type, !host.isEmpty())) {
-            const QString hash = handle.value(QStringLiteral("hash")).toString();
-            if (!hash.isEmpty() && !readers[hash].contains(host))
-                readers[hash] << host;
+            const QString key = modelUseKey(handle); // a file picked and not hashed yet by its type and name
+            if (!key.isEmpty() && !readers[key].contains(host))
+                readers[key] << host;
         }
     }
     return readers;
+}
+
+Errors withoutModelsOnRunTargets(const Errors &warnings, const CompiledGraph &graph, const Registry &registry, const GraphCheck &check,
+                                 const QList<ProviderInstance> &instances, const HostHasFn &hostHas) {
+    if (!hostHas)
+        return warnings;
+    QMap<QString, QString> placed; // the nodes the check sent to a host; any other runs here
+    for (auto route = check.routes.cbegin(); route != check.routes.cend(); ++route)
+        for (const ProviderInstance &instance : instances)
+            if (instance.name == route->instance && isHostInstance(instance))
+                placed.insert(route.key(), route->instance);
+    std::optional<QMap<QString, QStringList>> readers;
+    Errors kept;
+    for (const Error &warning : warnings) {
+        const auto node = warning.code == QLatin1String("model_missing") ? graph.nodes.constFind(warning.node) : graph.nodes.constEnd();
+        const InputValue value = node != graph.nodes.constEnd() ? node->inputs.value(warning.input) : InputValue();
+        if (value.kind() == InputValue::Kind::Resource) {
+            if (!readers)
+                readers = modelReaders(graph, registry, placed, check.states);
+            const QJsonObject handle = value.handle();
+            const QStringList on = readers->value(modelUseKey(handle));
+            if (!on.isEmpty() && std::all_of(on.cbegin(), on.cend(), [&](const QString &host) { return onRunTarget(hostHas, host, handle); }))
+                continue; // every node that reads it runs on a host that has it: it is not missing where it is read
+        }
+        kept.append(warning);
+    }
+    return kept;
 }
 
 QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins) {

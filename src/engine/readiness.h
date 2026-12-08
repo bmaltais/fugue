@@ -226,6 +226,9 @@ struct ReadinessEnv {
     HostHasFn hostHas;
     // Whether a node asking for the capability follows the workflow's Run on that host (run_targets.h followsRunOn); null: it does.
     std::function<bool(const QString &host, const QString &capability)> followsRunOn;
+    // Where Automatic sends a node that asks for `needs` (one any-of list) and has no pin, when the workflow's Run on is Automatic: a host's name,
+    // or empty for this computer (RunOnModel::automaticTarget, the window's own answer). Null: this computer, as before (#848).
+    std::function<QString(const QStringList &needs)> automaticOn;
     // Free bytes where a folder is (a folder that does not exist yet counts as its parent); default QStorageInfo.
     std::function<qint64(const QString &)> freeSpace;
     // What a folder pack's copy prints and `cancelled` to stop it. May be null.

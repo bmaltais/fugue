@@ -131,6 +131,7 @@ ReadinessPlan ReadinessSheet::buildPlan(bool withChoices) const {
     env.hostFetch = hostFetchFunction(HostModelCache::shared());      // a host that can fetch one itself is offered (#735 step 2)
     env.hostHas = HostModelCache::shared().hasFunction();             // "Run on" a host counts that host's list (#405)
     env.followsRunOn = followsRunOnFunction();                      // and only the nodes it can run follow it
+    env.automaticOn = m_automaticOn;                                // a node with no pin reads its files where Automatic sends it (#848)
     {
         // Lists older than a few minutes are asked again without waiting; the plan is read again when they answer.
         QList<ProviderInstance> helpers;

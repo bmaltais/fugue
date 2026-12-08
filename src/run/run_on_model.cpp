@@ -474,21 +474,27 @@ QString RunOnModel::runsOn(const QStringList &nodes) const {
     }
     if (capabilities.isEmpty())
         capabilities = helperCapabilities();
-    QString target = effective(capabilities, pin);
-    if (target.isEmpty()) { // Automatic: the scheduler's own choice, as the Automatic row says it (automaticMachine)
-        const QList<Candidate> all = candidates();
-        const QStringList helper = helperCapabilities();
-        for (const QString &capability : std::as_const(capabilities)) {
-            if (!helper.contains(capability))
-                continue;
-            Requirement requirement;
-            requirement.capability = capability;
-            if (const Result<Selection> chosen = selectProvider(all, requirement); chosen.ok()) {
-                target = chosen->instance;
-                break;
-            }
-        }
+    const QString target = effective(capabilities, pin);
+    return target.isEmpty() ? automaticTarget(capabilities) : hostOf(target);
+}
+
+QString RunOnModel::automaticTarget(const QStringList &needs) const {
+    // The scheduler's own choice, as the Automatic row says it (automaticMachine).
+    const QStringList capabilities = needs.isEmpty() ? helperCapabilities() : needs;
+    const QList<Candidate> all = candidates();
+    const QStringList helper = helperCapabilities();
+    for (const QString &capability : capabilities) {
+        if (!helper.contains(capability))
+            continue;
+        Requirement requirement;
+        requirement.capability = capability;
+        if (const Result<Selection> chosen = selectProvider(all, requirement); chosen.ok())
+            return hostOf(chosen->instance);
     }
+    return {};
+}
+
+QString RunOnModel::hostOf(const QString &target) const {
     for (const Candidate &candidate : candidates())
         if (candidate.instance.name == target)
             return modelHosts({candidate.instance}).isEmpty() ? QString() : target; // this computer's own helper, a service: no host

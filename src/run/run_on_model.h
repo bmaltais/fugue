@@ -115,6 +115,9 @@ public:
     // pin, else its group's, else the workflow's Run on, else where Automatic sends its work now (the scheduler's choice over the last
     // answers; this computer while none is known). No such node: where the workflow's helper work goes. The model picker's chip (#848).
     QString runsOn(const QStringList &nodes) const;
+    // Where Automatic sends a node that asks for `needs` (any of them; none: the helper's work): a host's name, or empty for this computer.
+    // runsOn's last step, and Get ready's for the nodes with no pin under Automatic (ReadinessEnv::automaticOn, #848).
+    QString automaticTarget(const QStringList &needs) const;
     // How a node's target reads in words ("This computer", "RunPod gx10").
     Q_INVOKABLE QString targetText(const QString &target) const;
 
@@ -136,6 +139,7 @@ private:
     QVariantList podStartEntries(const QStringList &only = {}) const; // `only`: those instances (empty: every one)
     bool askedToStartPod(const QString &value); // value is "start:X": says so to the window and returns true
     QList<Candidate> candidates() const; // made once per change (instances, answers): the cards ask for them for every node
+    QString hostOf(const QString &target) const; // `target` as runsOn names it: empty for this computer's own instances and "local"
     void forgetCandidates() { m_candidatesValid = false; }
     QString stateOf(const Candidate &candidate) const;
     QString effective(const QStringList &capabilities, const QString &pin) const;

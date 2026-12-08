@@ -576,9 +576,17 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                         hosts << pin;
                 };
                 if (use.unpinned) {
-                    if (!request.runsOnHost())
-                        here = true;
-                    else if (use.unpinnedNeeds.isEmpty())
+                    if (!request.runsOnHost()) {
+                        // Automatic: each node reads the file where Automatic sends it (#848), a host only the parts its stage reads there.
+                        const QList<QStringList> each = use.unpinnedNeeds.isEmpty() ? QList<QStringList>{{}} : use.unpinnedNeeds;
+                        for (const QStringList &needs : each) {
+                            const QString target = env.automaticOn && request.runOn != QLatin1String("local") ? env.automaticOn(needs) : QString();
+                            if (target.isEmpty())
+                                here = true;
+                            else if (readsOnHost(needs, resource))
+                                toHost(target);
+                        }
+                    } else if (use.unpinnedNeeds.isEmpty())
                         toHost(request.runOn);
                     else if (!env.followsRunOn) {
                         if (std::any_of(use.unpinnedNeeds.cbegin(), use.unpinnedNeeds.cend(),
@@ -614,7 +622,7 @@ ReadinessPlan buildReadinessPlan(const ReadinessRequest &request, const Readines
                         unknown = true;
                         continue;
                     }
-                    if (has == HostHas::Has || has == HostHas::ByName) // by name and size: the run uses it at once and the host verifies it (#814)
+                    if (onRunTarget(env.hostHas, host, asked)) // by name and size too: the run uses it at once and the host verifies it (#814)
                         continue;
                     QString name = handle.value(QStringLiteral("name")).toString();
                     qint64 size = sizeValue.isDouble() && sizeValue.toDouble() >= 0 ? qint64(sizeValue.toDouble()) : -1;

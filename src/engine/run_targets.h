@@ -144,7 +144,7 @@ bool helperStageReads(const QString &capability, const QString &resource, const 
 // The hashed models each node of `pins` (path id to target, GraphCheck::pins) reads on its host (helperStageReads), through the links of its
 // Resource ports, with the companion files the catalog lists for them; nodes placed on "local" or nothing read none.
 QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins);
-// The hosts the readers of each model hash are placed on, by hash ("" is this computer: a node nobody placed, or placed on "local"). A reader is a
+// The hosts the readers of each model are placed on, by hash, else (a file not hashed yet) by readiness.h modelUseKey ("" is this computer: a node nobody placed, or placed on "local"). A reader is a
 // stage (a type with capabilities) at its pin, or a node with no capabilities that makes data (Fugue's own kernels) on this machine; through its
 // Resource links it reads the handles of the loaders upstream: on this machine all of them, on a host the parts its stage reads there
 // (helperStageReads), as hostModelNeeds. Only
@@ -152,6 +152,11 @@ QList<HostModelNeed> hostModelNeeds(const CompiledGraph &graph, const Registry &
 // A node `states` (GraphCheck::states) has as failed or skipped will not run and reads nothing.
 QMap<QString, QStringList> modelReaders(const CompiledGraph &graph, const Registry &registry, const QMap<QString, QString> &pins,
                                         const QMap<QString, NodeState> &states = {});
+// The check's `warnings` less each model_missing on a node's input whose file every reader runs on a host that has (onRunTarget): the
+// readers as modelReaders finds them, placed where the check routed them (a route to a host instance; any other runs here). A model picked
+// from a host's list is not missing where the node runs (#848). The other warnings are kept as they are.
+Errors withoutModelsOnRunTargets(const Errors &warnings, const CompiledGraph &graph, const Registry &registry, const GraphCheck &check,
+                                 const QList<ProviderInstance> &instances, const HostHasFn &hostHas);
 // One error for each need whose host has a fresh, error-free list that lacks the model (`model_missing`, naming node, model and host).
 // A host that is not a paired helper or whose list is unknown or stale is not refused here: its name is added to `unknownHosts`.
 Errors hostModelRefusals(const QList<HostModelNeed> &needs, const HostHasFn &hostHas, QStringList *unknownHosts = nullptr);

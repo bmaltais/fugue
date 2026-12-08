@@ -487,6 +487,41 @@ private slots:
         QVERIFY(!plan.models.at(1).hostOnly); // the download here
     }
 
+    // #848: under Automatic, a node with no pin reads its files where Automatic sends it (env.automaticOn), not here by default. A model
+    // pick pinned Text Encode and the Sampler to the host; VAE Decode has no pin and Automatic sends it there too. The text encoder the host
+    // lacks is one row to get there (not a second one to download here), and the diffusion model only the host has is no problem line.
+    void aNodeOnAutomaticReadsItsFilesWhereAutomaticSendsIt() {
+        QJsonObject encoder = model("q.safetensors", m_bytes, "/a.safetensors", m_bytes.size());
+        encoder.insert("resource", "fugue/text-encoder");
+        QJsonObject picked{{"resource", "io.test.pack/lora"}, {"hash", sha256(m_other)}, {"name", "flux.gguf"}}; // the host's: no source
+        ReadinessRequest r;
+        r.models = QJsonArray{encoder, picked};
+        r.runOn = QStringLiteral("auto");
+        r.usesKnown = true;
+        const ReadinessRequest::ModelUse use{{}, true, {{QStringLiteral("latent.decode")}}, {QStringLiteral("SSH host"), QStringLiteral("SSH host")},
+                                             {{QStringLiteral("text.encode")}, {QStringLiteral("latent.sample")}}};
+        r.uses.insert(encoder.value("hash").toString(), use);
+        r.uses.insert(picked.value("hash").toString(), use);
+        ReadinessEnv e = env();
+        e.hostFetch = [](const QUrl &, qint64) { return QList<HostFetchOffer>{{QStringLiteral("SSH host"), qint64(50) << 30}}; };
+        e.hostHas = [&](const QString &host, const QJsonObject &handle) {
+            if (host != QLatin1String("SSH host"))
+                return HostHas::NotAHost;
+            return handle.value("name").toString() == QLatin1String("flux.gguf") ? HostHas::Has : HostHas::Lacks;
+        };
+        e.automaticOn = [](const QStringList &) { return QStringLiteral("SSH host"); };
+        ReadinessPlan plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 1); // one model, one row
+        QVERIFY(plan.models.first().hostOnly);
+        QCOMPARE(plan.models.first().fetchOn, QStringLiteral("SSH host"));
+        QVERIFY2(plan.problems.isEmpty(), qPrintable(plan.problems.isEmpty() ? QString() : plan.problems.first().message));
+
+        e.automaticOn = [](const QStringList &) { return QString(); }; // Automatic keeps VAE Decode here: it reads both files here
+        plan = buildReadinessPlan(r, e);
+        QCOMPARE(plan.models.size(), 2); // the encoder on the host and here
+        QCOMPARE(plan.problems.size(), 1); // the host's file is needed here too, and has no source
+    }
+
     // #594: a model only another branch of a Switch holds is a non-blocking row apart: not in the models, the totals, the headline
     // or empty(); a missing one with no source is no problem; chosen by the person it is a row like the others, marked optional.
     void anOptionalModelIsListedApartAndCostsNothingUntilChosen() {
