@@ -27,7 +27,6 @@ struct AddonInstallJob {
     std::function<void(const QString &)> say;              // a line for the host's log
     std::function<void(const QString &)> sayInPlace;       // the one download line, rewritten as it goes
     QString where = QStringLiteral("the pod");             // for the log's sentence
-    int capSeconds = PairOptions().addonMaxSeconds;        // its own hard cap, whatever the start's limit was
 };
 
 // The installer's body (HostAddon::Installer): "" for success, else why not. Blocking.

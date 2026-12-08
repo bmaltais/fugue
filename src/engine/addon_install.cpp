@@ -1,18 +1,13 @@
 #include "engine/addon_install.h"
 
-#include <QRegularExpression>
-
 namespace fugue {
 
 QString runAddonInstall(const AddonInstallJob &job, const std::function<void(const QString &)> &progress) {
-    QList<PairStep> steps = job.steps;
-    for (PairStep &each : steps) // the download's own cap
-        each.command.replace(QRegularExpression(QStringLiteral("--max-time [0-9]+ ")), QStringLiteral("--max-time %1 ").arg(job.capSeconds));
     const auto say = [&job](const QString &line) {
         if (job.say)
             job.say(line);
     };
-    say(QStringLiteral("Installing the ONNX CUDA add-on on %1 in the background (about 1.1 GB, at most %2 minutes)...").arg(job.where).arg((job.capSeconds + 59) / 60));
+    say(QStringLiteral("Installing the ONNX CUDA add-on on %1 in the background (about 1.1 GB, at most %2 minutes)...").arg(job.where).arg((PairOptions().addonMaxSeconds + 59) / 60));
     PairOutcome outcome = job.seed;
     const qsizetype notesBefore = outcome.notes.size(); // the seed's notes belong to the helper install, not to this one
     PairCallbacks callbacks;
@@ -23,7 +18,7 @@ QString runAddonInstall(const AddonInstallJob &job, const std::function<void(con
     };
     callbacks.cancelled = job.cancelled;
     const std::unique_ptr<RemoteShell> shell = job.shell ? job.shell(job.host, job.cancelled) : std::make_unique<SshShell>(job.host, job.cancelled);
-    runOptionalSteps(steps, *shell, outcome, callbacks);
+    runOptionalSteps(job.steps, *shell, outcome, callbacks);
     const QStringList notes = outcome.notes.mid(notesBefore);
     for (const QString &note : notes)
         say(note);

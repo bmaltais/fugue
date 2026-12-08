@@ -177,7 +177,9 @@ constexpr qint64 kDownloadMinParallelBytes = 32LL * 1024 * 1024;
 // part starts from the original URL, and `curl -L` follows the redirect itself, so a part that retries late gets a fresh signature (a signed URL
 // lasts a limited time); each has curl's own --retry. Then the parts are appended in order to <file>. An unknown total, a server that does not
 // answer 206, or a small file uses one stream (the same code with one part). A host with too little free space fails first (exit 7). A failing
-// part stops the others and fails the step with curl's status (curl's message is on stderr). The script's traps (progressTraps) kill every
+// part stops the others and fails the step with curl's status (curl's message is on stderr). `maxSeconds` caps the whole download, retries
+// included (curl's --max-time bounds one attempt, and --retry retries a timeout): past it every curl is stopped and the step fails (exit 28),
+// so an install never outlives the age its lock is trusted for (#1029). The script's traps (progressTraps) kill every
 // background curl when the connection or the script ends, so a cancel leaves no curl behind.
 // $FUGUE_DL_MIN_PARALLEL overrides the size threshold and $FUGUE_DL_POLL the seconds between progress lines (tests). Plain POSIX sh. Usage: fugue_dl <label> <file> <url>
 QString downloadFunction(const QString &base, int maxSeconds) {
@@ -202,6 +204,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  rm -f \"$1\".part*\n"
                           "}\n"
                           "fugue_dl() {\n"
+                          "  dl_end=$(($(date +%s) + %6)) # the cap counts from here: the probe and the HEAD are inside it\n"
                           "  pr=$(%3 \"$3\" 2>/dev/null | tr -d '\\r') || pr=\n"
                           "  code=$(echo \"$pr\" | sed -n 's/^fugue-code=//p' | tail -n 1)\n"
                           "  total=$(echo \"$pr\" | awk 'tolower($1)==\"content-range:\" {v=$3} END {sub(/.*\\//, \"\", v); if (v ~ /^[0-9]+$/) printf \"%.0f\", v}')\n"
@@ -231,6 +234,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "      if kill -0 \"$p\" 2>/dev/null; then left=\"$left $p\"; else wait \"$p\" || { fst=$?; fugue_dl_abort \"$2\"; echo \"$1 failed (curl status $fst)\" >&2; return $fst; }; fi\n"
                           "    done\n"
                           "    run=$left; c=$run\n"
+                          "    if [ -n \"$run\" ] && [ \"$(date +%s)\" -ge \"$dl_end\" ]; then fugue_dl_abort \"$2\"; echo \"$1 took longer than %6 s\" >&2; return 28; fi\n"
                           "    echo \"fugue-progress: ${total:-0} $(fugue_dl_done \"$2\" \"$np\") $1\"\n"
                           "    [ -z \"$run\" ] || sleep \"${FUGUE_DL_POLL:-1}\"\n"
                           "  done\n"
@@ -250,7 +254,7 @@ QString downloadFunction(const QString &base, int maxSeconds) {
                           "  fi\n"
                           "  echo \"fugue-progress: ${total:-0} $(stat -c %s \"$2\" 2>/dev/null || echo 0) $1\"\n"
                           "}\n")
-        .arg(head, get, probe, QString::number(kDownloadParts), QString::number(kDownloadMinParallelBytes));
+        .arg(head, get, probe, QString::number(kDownloadParts), QString::number(kDownloadMinParallelBytes), QString::number(maxSeconds));
 }
 
 // The traps of a script that downloads with fugue_dl: whatever ends it (also a closed ssh: a hangup or a broken pipe) ends every curl too

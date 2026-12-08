@@ -597,9 +597,11 @@ RunPod::RunPod(const ProviderInstance &instance, RunPodHttp *http, Options optio
     connect(&m_tick, &QTimer::timeout, this, [this] {
         if (!m_busy)
             reap([](const QString &) {});
+        if (m_updateWaits) // another process's install held the pod: no signal here says when it is over
+            updateHelper(m_updateBusy);
     });
     connect(&m_beat, &QTimer::timeout, this, &RunPod::beat);
-    // An update that gave way to the add-on's install (it holds the pod) is looked at again once that is over.
+    // An update that gave way to this process's add-on install (it holds the pod) is looked at again once that is over.
     connect(this, &RunPod::addonSettled, this, [this] { updateHelper(m_updateBusy); });
     followRecord();
 }
@@ -2005,14 +2007,18 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
     if (m_busy || m_updating || s.state != QLatin1String("ready") || s.transport != QLatin1String("ssh") || m_helperChecked.contains(s.podId) || m_runsBusyNow->load())
         return;
     // An add-on install on the pod (this process's or another's) holds it: nothing is looked at or fetched until it is over (addonSettled
-    // asks again here; another process's is seen free at the next call).
-    if (addon()->state() == HostAddon::State::Installing || PairHostLock::heldByAnyone(addonLock(s.podId), addonLockCapMs()))
+    // asks again here for this process's; the tick, for another's).
+    if (addon()->state() == HostAddon::State::Installing || PairHostLock::heldByAnyone(addonLock(s.podId), addonLockCapMs())) {
+        m_updateWaits = true;
         return;
+    }
     const SshHost target = runPodSshHostOf(m_instance.name, s, m_options.keysRoot, false);
     if (target.destination.isEmpty() || !QFileInfo::exists(target.identityFile))
         return;
     m_helperChecked.insert(s.podId);
+    m_updateWaits = false; // the retry is taken
     m_updating = true;
+    m_updateStarted = now();
     touch(); // the idle stop never ends the pod under its own update
     const auto cancel = m_cancel;
     const std::function<bool()> cancelled = [cancel] { return cancel->load(); };
@@ -2034,7 +2040,7 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
     const QString podId = s.podId;
     startWorker([=, this] {
         QString note, build, engine;
-        bool ok = false, updated = false;
+        bool ok = false, updated = false, held = false;
         PairOutcome updatedOutcome;
         [&] {
             // The first look leaves the session as it is (a job may be using it); after the switch it is restarted, so the new program answers.
@@ -2070,6 +2076,16 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
                     build = again.value().helperVersion;
                     engine = engineOf(again.value());
                 }
+                // The old helper's add-on verdict goes now, while the install still holds the helper lock: a process that sees the lock
+                // free (the CLI's waitForAddon) never reads it as the new helper's. A check that fails puts the old helper back: it stays.
+                if (again && updatedBuildProblems(name, again.value(), thisFugueEnginePins()).isEmpty())
+                    updateRecord(options.statePath, name, [&](RunPodState &st) {
+                        if (st.podId != podId || (st.addon.isEmpty() && st.addonNote.isEmpty()))
+                            return false;
+                        st.addon.clear();
+                        st.addonNote.clear();
+                        return true;
+                    });
                 return again;
             };
             const PairOptions plan = podInstallOptions(s, source.value());
@@ -2080,14 +2096,16 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
                 note = QStringLiteral("A run came first: the pod's helper is updated when none is going.");
             else if (!ok && !outcome.errors.isEmpty() && outcome.errors.first().code == QLatin1String("host_busy")) {
                 yielded->store(true); // the add-on's install holds the pod (installAddonInBackground): looked at again later
+                held = true;
                 note = QStringLiteral("The ONNX CUDA add-on or the helper is being installed on the pod: its helper is updated after that.");
             } else if (!ok)
                 note = QStringLiteral("Updating the pod's helper failed: %1").arg(outcome.errors.isEmpty() ? QStringLiteral("it did not answer as this build") : outcome.errors.first().message);
         }();
         QMetaObject::invokeMethod(this, [=, this] {
             m_updating = false;
+            m_updateWaits = held;
             if (yielded->load())
-                m_helperChecked.remove(podId); // looked at again when the queue is empty
+                m_helperChecked.remove(podId); // looked at again when the queue is empty, or the install that held the pod is over
             if (!note.isEmpty())
                 emit progress(note);
             if (ok) {
@@ -2133,6 +2151,10 @@ void RunPod::updateHelper(const std::function<bool()> &busy) {
     });
 }
 
+// This process's own helper update holds the pod only as long as its lock would: one stuck past that (a hung ssh step) no longer keeps
+// the pod from its idle stop.
+bool RunPod::updatingWithinCap() const { return m_updating && m_updateStarted.msecsTo(now()) < helperLockCapMs(); }
+
 void RunPod::reap(std::function<void(const QString &)> done) {
     const RunPodState s = state();
     if (!s.nonce.isEmpty() && !m_busy) {
@@ -2156,9 +2178,9 @@ void RunPod::reap(std::function<void(const QString &)> done) {
         else if (!m_busy && s.heartbeat.isValid() && s.heartbeat.msecsTo(now()) > m_options.ownerGoneMs && !processAlive(s.ownerPid))
             reason = QStringLiteral("abandoned"); // its starter stopped saying it lives, and is no longer a process: no reason to wait for the ready timeout
     } else if (s.state == QLatin1String("ready") && s.lastActivity.isValid() && s.lastActivity.secsTo(now()) >= qint64(s.idleMinutes) * 60 &&
-               // An install under way is not idle: this process's, or another's on this computer (the add-on's or the helper's lock, held by
-               // a live process for no longer than its cap: a dead or stuck holder's counts for nothing).
-               addon()->state() != HostAddon::State::Installing && !podAddonInstallingElsewhere(s.podId) &&
+               // An install under way is not idle: this process's (a helper update, an add-on), or another's on this computer (the add-on's
+               // or the helper's lock, held by a live process for no longer than its cap: a dead or stuck holder's counts for nothing).
+               !updatingWithinCap() && addon()->state() != HostAddon::State::Installing && !podAddonInstallingElsewhere(s.podId) &&
                !PairHostLock::heldByAnyone(helperLock(s.podId), helperLockCapMs())) {
         reason = QStringLiteral("idle");
     }

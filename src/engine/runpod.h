@@ -390,6 +390,7 @@ private:
     bool update(const std::function<bool(RunPodState &)> &change);
     void findPod(std::shared_ptr<Attempt> attempt, int tries, const QString &why);
     QDateTime now() const;
+    bool updatingWithinCap() const;
     double costOf(const RunPodState &state) const;
     void beginCreate(std::shared_ptr<Attempt> attempt);
     void create(std::shared_ptr<Attempt> attempt);
@@ -425,7 +426,9 @@ private:
     std::shared_ptr<HostAddon> m_addon = std::make_shared<HostAddon>();
     QSet<QString> m_helperChecked; // pod ids whose helper was looked at in this process
     bool m_updating = false;
+    QDateTime m_updateStarted;           // when m_updating began (updatingWithinCap)
     std::function<bool()> m_updateBusy; // updateHelper's last `busy`, to ask again when an add-on install is over
+    bool m_updateWaits = false;          // updateHelper gave way to an install that holds the pod: the tick asks again
     std::shared_ptr<std::atomic<bool>> m_runsBusyNow = std::make_shared<std::atomic<bool>>(true); // the last answer of updateHelper's `busy`
     bool m_closing = false;    // ~RunPod is ending a pod that is still starting: nothing else begins
     QTimer m_beat;             // the heartbeat of a start in progress
