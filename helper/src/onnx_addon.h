@@ -134,13 +134,14 @@ inline std::string helperCudaMissingText(const std::string &soname, int cudaMajo
            " helper); update the helper, or use the processor";
 }
 
-// The libraries of the add-on to open, in order, by full path in `lib`, out of `files` (the names in its lib/): cuRAND and cuDNN, after
+// The libraries of the add-on to open, in order, by full path in `lib`, out of `files` (the names in its lib/): NVRTC, cuRAND and cuDNN, after
 // the helper's runtime and BLAS (onnxAddonHelperLibraries), and the provider last (ONNX Runtime opens it; its RUNPATH finds the rest here).
 // Only the versioned names ("libcudnn.so.9"), never "libcudnn_graph" and the other parts, which cuDNN opens itself from where it sits.
-// Names a CUDA does not need to be loaded by hand (nvrtc, nvJitLink, cuFFT) are left to the provider's own RUNPATH. An add-on 1's copies of
+// NVRTC is opened too: the helper's cuBLASLt (in the helper's lib/, where no NVRTC is) asks for it by name when a card needs kernels
+// compiled at run time, and only a library already loaded is found that way. nvJitLink and cuFFT are left to the provider's own RUNPATH. An add-on 1's copies of
 // cudart and cuBLAS are left alone: the helper's, loaded first under the same soname, are the ones its provider binds to.
 inline std::vector<std::string> onnxAddonPreload(const std::string &lib, const std::vector<std::string> &files) {
-    static const char *const stems[] = {"libcurand.so.", "libcudnn.so."};
+    static const char *const stems[] = {"libnvrtc.so.", "libcurand.so.", "libcudnn.so."};
     std::vector<std::string> order;
     for (const char *stem : stems) {
         const std::string prefix = stem;

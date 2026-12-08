@@ -69,8 +69,8 @@ int main() {
                                        "libcublas.so.13.1.0.3", "libcublasLt.so.13", "libcublasLt.so.13.1.0.3", "libcudart.so.13",
                                        "libcudart.so.13.0.96", "libcurand.so.10", "libcurand.so.10.4.0.35", "libnvrtc.so.13", "libcufft.so.12"};
     const std::vector<std::string> order = onnxAddonPreload("/h/onnx-cuda/lib", lib);
-    const std::vector<std::string> want{"/h/onnx-cuda/lib/libcurand.so.10", "/h/onnx-cuda/lib/libcudnn.so.9"};
-    expect(order == want, "the add-on's libraries load by full path: cuRAND, cuDNN last");
+    const std::vector<std::string> want{"/h/onnx-cuda/lib/libnvrtc.so.13", "/h/onnx-cuda/lib/libcurand.so.10", "/h/onnx-cuda/lib/libcudnn.so.9"};
+    expect(order == want, "the add-on's libraries load by full path: NVRTC, cuRAND, cuDNN last");
     // the helper's own runtime and BLAS, by soname of the add-on's CUDA major
     const std::vector<std::string> fromHelper{"libcudart.so.13", "libcublasLt.so.13", "libcublas.so.13"};
     expect(onnxAddonHelperLibraries(13) == fromHelper, "cudart, cuBLASLt and cuBLAS of the add-on's CUDA major come from the helper");
