@@ -160,8 +160,9 @@ QString nameOf(QQuickItem *item) {
 
 // Every shown item that does not fit the window across (owner's test, 2026-12-08: Remove's description, the Margin field, the dice and the
 // choosers' chevrons ran past the window's right edge), and every text that cannot fit its own width: a wrapped text with a word wider than
-// it, or a text that neither wraps nor elides and is cut. Eliding is meant; a label in its column elides. Only the outermost item that does
-// not fit is named: what is inside it is past the edge with it.
+// it, or a text that neither wraps nor elides and is cut. Eliding is meant for open-ended words (a file or model name, a label in its
+// column), never for a segment's word, a fixed choice ("Upsc…" for Upscale). Only the outermost item that does not fit is named: what is
+// inside it is past the edge with it.
 void misfits(QQuickItem *item, qreal windowWidth, QStringList &found) {
     for (QQuickItem *child : item->childItems()) {
         if (!child->isVisible() || child->opacity() <= 0)
@@ -179,6 +180,8 @@ void misfits(QQuickItem *item, qreal windowWidth, QStringList &found) {
                 const qreal room = child->width() - child->property("leftPadding").toReal() - child->property("rightPadding").toReal();
                 if ((wraps || !elides) && content > room + 0.5)
                     found << QStringLiteral("%1 is %2 wide in %3").arg(nameOf(child)).arg(content).arg(room);
+                if (child->objectName() == QLatin1String("photoCraftSegmentLabel") && child->property("truncated").toBool())
+                    found << QStringLiteral("%1 is cut").arg(nameOf(child));
             }
         }
         misfits(child, windowWidth, found);
@@ -1111,7 +1114,8 @@ private slots:
         QTemporaryDir emptyBin;
         qputenv("FAKE_PC_DIR", scene.path().toUtf8());
         const QString fake = fugueSourceDir() + QStringLiteral("/tests/photocraft/fake_companion.sh");
-        // The fake's five actions, each with what it can show: Remove's margin and Model, Expand's choosers, Upscale's, a long model name.
+        // The companion's eight actions as it lists them, each with what it can show: Remove's margin and Model, Expand's shapes and sides,
+        // Create's sizes, Upscale's choosers, a long model name.
         write(scene.filePath("actions.json"), R"([
             {"name": "fill", "fugue_action": "generative-fill", "selection": "required", "prompt": "optional", "seed": true, "result": "layer", "count": {"max": 4},
              "inputs": [{"name": "strength", "choices": [], "default": "100", "range": {"min": 10, "max": 100}, "advanced": true},
@@ -1120,9 +1124,17 @@ private slots:
             {"name": "remove", "fugue_action": "remove", "selection": "required", "prompt": "none", "seed": true, "result": "layer",
              "inputs": [{"name": "repaint_margin", "choices": [], "default": "0", "range": {"min": 0, "max": 50}, "advanced": true},
                         {"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]},
-            {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "none", "seed": true, "result": "grow",
-             "inputs": [{"name": "side", "choices": ["left", "right", "top", "bottom"], "default": "right"}, {"name": "amount", "choices": ["25%", "50%"], "default": "25%"},
+            {"name": "expand", "fugue_action": "expand", "selection": "none", "prompt": "optional", "seed": true, "result": "grow",
+             "inputs": [{"name": "ratio", "choices": ["none", "original", "1:1", "5:4", "4:3", "3:2", "16:9"], "default": "none"},
+                        {"name": "orientation", "choices": ["landscape", "portrait"], "default": "landscape", "only_when": {"input": "ratio", "choices": ["5:4", "4:3", "3:2", "16:9"]}},
+                        {"name": "side", "choices": ["left", "right", "top", "bottom"], "default": "right", "only_when": {"input": "ratio", "choices": ["none"]}},
+                        {"name": "amount", "choices": ["25%", "50%"], "default": "25%", "only_when": {"input": "ratio", "choices": ["none"]}},
                         {"name": "model", "choices": [], "default": "", "model": true, "advanced": true}]},
+            {"name": "create", "fugue_action": "create", "selection": "optional", "prompt": "required", "seed": true, "result": "document", "count": {"max": 4},
+             "inputs": [{"name": "size", "choices": ["square", "landscape", "portrait"], "default": "square"},
+                        {"name": "result_as", "choices": ["image", "layer"], "default": "image", "results": {"image": "document", "layer": "layer"}, "fugue_actions": {"image": "create", "layer": "create-layer"}}]},
+            {"name": "select", "fugue_action": "select-by-words", "selection": "optional", "prompt": "required", "seed": false, "inputs": [], "result": "selection"},
+            {"name": "select-subject", "fugue_action": "select-subject", "selection": "none", "prompt": "none", "seed": false, "inputs": [], "result": "selection"},
             {"name": "upscale", "fugue_action": "upscale", "selection": "none", "prompt": "none", "seed": false, "result": "document",
              "inputs": [{"name": "method", "choices": ["fast", "best"], "default": "fast", "fugue_actions": {"fast": "upscale", "best": "upscale-best-detail"}},
                         {"name": "scale", "choices": ["2x", "4x"], "default": "2x", "depends_on": {"input": "method", "choices": {"fast": ["2x", "4x"], "best": ["2x", "3x"]}}}]},
@@ -1166,7 +1178,7 @@ private slots:
         QTRY_VERIFY(panel.places()->shown());
 
         // Each action, Options closed and open.
-        for (const char *action : {"fill", "remove", "expand", "upscale", "cutout"}) {
+        for (const char *action : {"fill", "remove", "expand", "create", "select", "select-subject", "upscale", "cutout"}) {
             pickAction(window, QLatin1String(action));
             QTRY_COMPARE(panel.action(), QLatin1String(action));
             FITS(QLatin1String(action) + QStringLiteral(", Options closed"));

@@ -3272,3 +3272,14 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Why: no scrolling to reach a control the person just opened (steering: a scroll to find a row is a second motion); the primary stays at the footer's end, so its place relative to the window never changes.
 - Rules met: Learned place (the footer and its primary end the window at every height), Keyboard (unchanged), Right to left (unchanged).
 - Not checked by a person: the resize under Hyprland and sway on a real display.
+
+### 2026-12-08 Every PhotoCraft panel control fits the window, every segment's word whole (#847, slice 3; owner's test: "content cut off on the right"; decided by the agent, confidence high, the owner's to overturn)
+
+- Controls: `src/photocraft/PhotoCraftWindow.qml` (the Options sliders' rail, the action bar's More, an input row's segments or list), `PhotoCraftSegment.qml` (`texts`, `fullWidth`), `PhotoCraftSegmented.qml` (its least width).
+- Old: an Options slider's rail took the form's width, and the slider sets that width, so once the window was wider for a moment the form stayed wider: on Remove with Options open the description, the Margin field, the Seed's dice and the Model and Run on chevrons ran past the right edge. More cut "Upscale" to "Upsc…"; Create's Size cut "Landscape".
+- New: the rail takes the body's width, which follows the window. More is as wide as its widest name with the chevron needs (one quarter when that is enough), and the bar's three segments share the rest, so the bar does not move as the choice changes. A chooser whose words do not fit its segments is a list, as one with more than four choices already was (a glyph segment, Expand's sides, needs only its glyph's room).
+- Why: a control past the window's edge cannot be read or pressed; a cut word on a fixed choice hides which choice it is (Floor).
+- Rules met: Floor (every word whole), Learned place (More's width is fixed by the names it can show, not by the one shown), Keyboard (unchanged).
+- Test: `test_photocraft_window` `everyControlFitsTheWindow` walks every shown item in each state (each action, Options closed, open, and open after a wider moment; a run, the review, a question, the problems, a message) at text size 12 and 16 and names any item past the edge, a text cut inside its own width, or a segment's word cut.
+- Pictures: `~/.cache/fugue-verify/2026-12-08-panel-fit/` (each action with Options open, contact sheet), not kept in the repository.
+- Not checked by a person: the panel under Hyprland on a real display (the moment the window was wider is inferred, not seen).

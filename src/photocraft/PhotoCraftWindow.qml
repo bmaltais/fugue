@@ -471,7 +471,8 @@ ApplicationWindow {
                     }
 
                     // The action bar (spec 4.3): Fill, Remove and Expand as segments, a radio group with one tab stop; More, a menu button, holds
-                    // the rest and shows the one chosen from it ("Upscale ▾"). Four equal segments, 4 apart.
+                    // the rest and shows the one chosen from it ("Upscale ▾"). Four equal segments, 4 apart, unless a name More can show needs
+                    // more room: then More is as wide as its widest name with the chevron, and the bar's segments share the rest.
                     RowLayout {
                         id: picker
                         objectName: "photoCraftActions"
@@ -482,11 +483,12 @@ ApplicationWindow {
                         readonly property int slots: win.barActions.length + (win.menuActions.length > 0 ? 1 : 0)
                         // One quarter each, from the body's width (not the row's own: that would lay it out again and again).
                         readonly property real slot: (column.width - (slots - 1) * win.s.gapInline) / Math.max(1, slots)
+                        readonly property real moreWidth: moreSegment.visible ? Math.max(slot, moreSegment.fullWidth) : 0
                         PhotoCraftSegmented {
                             objectName: "photoCraftActionBar"
                             craft: win.craft
                             visible: win.barActions.length > 0
-                            Layout.preferredWidth: win.barActions.length * picker.slot + Math.max(0, win.barActions.length - 1) * win.s.gapInline
+                            Layout.preferredWidth: column.width - (moreSegment.visible ? picker.moreWidth + win.s.gapInline : 0)
                             options: win.barActions.map(row => row.short)
                             optionNames: win.barActions.map(row => "photoCraftAction-" + row.value)
                             currentIndex: win.barActions.findIndex(row => win.panel && row.value === win.panel.action)
@@ -498,8 +500,9 @@ ApplicationWindow {
                             objectName: "photoCraftActionMore"
                             craft: win.craft
                             visible: win.menuActions.length > 0
-                            Layout.preferredWidth: picker.slot
+                            Layout.preferredWidth: picker.moreWidth
                             text: win.menuActionChosen ? win.chosenAction.short : qsTr("More")
+                            texts: [qsTr("More")].concat(win.menuActions.map(row => row.short))
                             opensMenu: true
                             chosen: win.menuActionChosen
                             activeFocusOnTab: enabled
@@ -866,8 +869,10 @@ ApplicationWindow {
                                     return row ? row.current : ""
                                 }
                                 PhotoCraftLabel { craft: win.craft; text: chooser.modelData.label; column: win.labelWidth }
-                                // More choices than fit side by side (Expand's seven shapes) are a list: the segments would be too narrow.
+                                // More choices than fit side by side (Expand's seven shapes), or words too wide for the segments (Create's
+                                // Square, Landscape, Portrait), are a list: the segments would be too narrow and cut the words.
                                 readonly property bool listed: chooser.modelData.options.length > 4
+                                                               || segments.implicitWidth > column.width - win.labelWidth
                                 readonly property var picked: chooser.modelData.options.find(o => o.value === chooser.current)
                                 PhotoCraftSelect {
                                     id: listButton
@@ -883,6 +888,7 @@ ApplicationWindow {
                                                            value => win.panel.setInput(chooser.modelData.name, value))
                                 }
                                 PhotoCraftSegmented {
+                                    id: segments
                                     objectName: "photoCraftInput-" + chooser.modelData.name
                                     craft: win.craft
                                     visible: !chooser.listed

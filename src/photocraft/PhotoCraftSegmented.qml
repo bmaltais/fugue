@@ -19,12 +19,14 @@ Item {
 
     readonly property var s: craft.sizes
     implicitHeight: s.control
-    // Equal segments, each as wide as the widest text needs.
-    implicitWidth: options.length * (measure.implicitWidth + 2 * s.padControl) + Math.max(0, options.length - 1) * s.gapInline
+    // Equal segments, each as wide as the widest text needs (a segment shown as its glyph needs the glyph's room, not its text's). A host that
+    // has less room than this lists the choices instead, rather than cut their words.
+    implicitWidth: options.length * (Math.max(measure.implicitWidth, glyphs.some(g => g) ? s.iconSm : 0) + 2 * s.padControl)
+                   + Math.max(0, options.length - 1) * s.gapInline
     Text {
         id: measure
         visible: false
-        text: seg.options.join("\n")
+        text: seg.options.filter((o, i) => !seg.glyphs[i]).join("\n")
         font.family: seg.craft.font
         font.pixelSize: Math.round(seg.s.labelSize)
         textFormat: Text.PlainText

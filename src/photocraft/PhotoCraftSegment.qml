@@ -13,6 +13,7 @@ Item {
     property string glyph
     property bool chosen: false
     property bool opensMenu: false
+    property var texts: [] // every other text it may show (a menu button that names the choice made from it): `fullWidth` fits the widest
     signal clicked()
 
     readonly property var c: craft.colors
@@ -20,6 +21,15 @@ Item {
     readonly property color ink: !enabled ? c.textDisabled : chosen ? c.textOnSelected : c.textMuted
     implicitHeight: s.control
     implicitWidth: face.implicitWidth + 2 * s.padControl
+    // The width that shows the widest of `text` and `texts` whole, with the chevron.
+    readonly property real fullWidth: widest.implicitWidth + (opensMenu ? chevron.implicitWidth + face.spacing : 0) + 2 * s.padControl
+    Text {
+        id: widest
+        visible: false
+        text: segment.texts.concat([segment.text]).join("\n")
+        font: label.font
+        textFormat: Text.PlainText
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -44,6 +54,8 @@ Item {
             textFormat: Text.PlainText
         }
         Text {
+            id: label
+            objectName: "photoCraftSegmentLabel" // a test asks that no segment's word is cut
             visible: segment.glyph === ""
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, segment.width - 4 - (chevron.visible ? chevron.implicitWidth + face.spacing : 0))
