@@ -126,6 +126,7 @@
     "render-splat",
     "straighten-splat",
     "load-character",
+    "add-view",
     "remove-background",
     "segment",
     "find-by-text",

@@ -1,28 +1,35 @@
-// Save Character and Load Character (spec 14.7): a refined splat kept as a folder in the documents (engine/characters.h), so it
+// Save Character, Load Character and Add View (spec 14.7): a refined splat kept as a folder in the documents (engine/characters.h), so it
 // outlives the results cache and a later workflow can start from it. The splat's PLY is copied byte for byte (its header
 // comments, the predicted camera, travel with it); meta.json holds the splat's meta as it came (the fitted pose, the photo's
 // identity) with the name, the time, Fugue's version, the notes and the optional photo and matte beside it as PNG files.
+// Add View adds a training view (a cut-out picture and its camera) under views/ with an entry in views.json.
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstring>
 
+#include <vips/vips8>
+
 #include "engine/atomic_file.h"
 #include "engine/characters.h"
 #include "engine/file_roots.h"
 #include "engine/json.h"
 #include "engine/media.h"
+#include "engine/vips.h"
 #include "nodes/kernels.h"
 #include "nodes/save_files.h"
 
@@ -32,6 +39,10 @@ namespace {
 
 const QString kSplat = QStringLiteral("splat");
 const QString kName = QStringLiteral("name");
+const QString kCharacter = QStringLiteral("character");
+const QString kPicture = QStringLiteral("picture");
+const QString kViewsFolder = QStringLiteral("views");
+constexpr char kViewsList[] = "views.json";
 
 // A file of the folder written whole under its name, replacing one there.
 Errors putFile(const FolderFd &dir, const char *leaf, const QByteArray &bytes) {
@@ -52,6 +63,31 @@ std::optional<QByteArray> readFile(const FolderFd &dir, const char *leaf) {
     if (!file.open(fd, QIODevice::ReadOnly, QFile::AutoCloseHandle))
         return std::nullopt;
     return file.readAll();
+}
+
+// charactersDir() made and opened, inside the run's write roots.
+Result<FolderFd> charactersFolder(const NodeContext &context, const QString &input) {
+    const QString folder = canonicalPath(charactersDir());
+    if (folder.isEmpty())
+        return makeInputError(QStringLiteral("node_failed"), input, QStringLiteral("The folder %1 goes through links that loop.").arg(charactersDir()));
+    if (context.roots)
+        if (const Result<QString> allowed = context.roots->checkWrite(folder, input); !allowed)
+            return allowed.errors();
+    return FolderFd::open(folder, true);
+}
+
+// `picture` written as a PNG in the node's work folder and read back whole, the scratch file removed.
+Result<QByteArray> pngBytes(const NodeContext &context, const MediaHandle &picture, const QString &name) {
+    const Result<MediaHandle> png = scratchPng(context, picture, name);
+    if (!png)
+        return png.errors();
+    QFile written(png->path());
+    if (!written.open(QIODevice::ReadOnly))
+        return makeError(QStringLiteral("internal"), QStringLiteral("Cannot read back %1.").arg(png->path()));
+    const QByteArray bytes = written.readAll();
+    written.close();
+    QFile::remove(png->path());
+    return bytes;
 }
 
 Error alreadySaved(const QString &name) {
@@ -89,18 +125,13 @@ public:
             const Value value = context.input(QLatin1String(input));
             if (value.isEmpty())
                 continue;
-            const Result<MediaHandle> png = scratchPng(context, value.media(), QLatin1String(input));
+            const Result<QByteArray> png = pngBytes(context, value.media(), QLatin1String(input));
             if (!png)
                 return png.errors();
-            QFile written(png->path());
-            if (!written.open(QIODevice::ReadOnly))
-                return makeError(QStringLiteral("internal"), QStringLiteral("Cannot read back %1.").arg(png->path()));
-            *bytes = written.readAll();
-            written.close();
-            QFile::remove(png->path());
+            *bytes = png.value();
         }
 
-        const Result<FolderFd> parent = parentFolder(context);
+        const Result<FolderFd> parent = charactersFolder(context, kName);
         if (!parent)
             return parent.errors();
         const bool replace = context.input(QStringLiteral("overwrite")).json().toBool();
@@ -127,17 +158,6 @@ public:
     }
 
 private:
-    // charactersDir() made and opened, inside the run's write roots.
-    static Result<FolderFd> parentFolder(const NodeContext &context) {
-        const QString folder = canonicalPath(charactersDir());
-        if (folder.isEmpty())
-            return makeInputError(QStringLiteral("node_failed"), kName, QStringLiteral("The folder %1 goes through links that loop.").arg(charactersDir()));
-        if (context.roots)
-            if (const Result<QString> allowed = context.roots->checkWrite(folder, kName); !allowed)
-                return allowed.errors();
-        return FolderFd::open(folder, true);
-    }
-
     // The files of the character: the splat, the pictures that were given, meta.json last; a picture not given this time is taken away, so
     // a replaced character is never part the old one.
     static Errors write(const FolderFd &dir, const NodeContext &context, const QString &name, const QByteArray &ply, const QByteArray &photo,
@@ -241,11 +261,151 @@ private:
     }
 };
 
+// One picture and its camera added to a character's training views: <character>/views/<id>.png and an entry of views.json (the
+// character's folder, beside views/). The id is a hash of the picture and the camera and window, so the same view added again
+// replaces its entry (and its weight, fade and enabled with it) instead of piling up.
+class AddViewKernel : public NodeKernel {
+public:
+    Errors check(const NodeContext &context) const override {
+        if (known(context, kCharacter))
+            if (const Result<QString> valid = characterName(context.input(kCharacter).text(), kCharacter); !valid)
+                return valid.errors();
+        const auto number = [&](const char *input, double fallback) {
+            const QString key = QLatin1String(input);
+            return known(context, key) ? context.input(key).number() : fallback;
+        };
+        const auto refuse = [](const char *input, const QString &message) {
+            return Errors{makeInputError(QStringLiteral("value_out_of_range"), QLatin1String(input), message)};
+        };
+        if (const double weight = number("weight", 1); !(weight > 0))
+            return refuse("weight", QStringLiteral("The weight is %1; it must be above 0.").arg(weight));
+        if (const double fade = number("fade_bottom", 0); !(fade >= 0 && fade < 1))
+            return refuse("fade_bottom", QStringLiteral("The bottom fade is %1; it must be 0 or more and below 1.").arg(fade));
+        const double x = number("x", 0), y = number("y", 0), w = number("w", 1), h = number("h", 1);
+        constexpr double slack = 1e-6; // fractions that came from pixels may add up to a hair over 1
+        if (!(x >= 0 && x <= 1))
+            return refuse("x", QStringLiteral("The window's left edge is %1; it must be 0 to 1.").arg(x));
+        if (!(y >= 0 && y <= 1))
+            return refuse("y", QStringLiteral("The window's top edge is %1; it must be 0 to 1.").arg(y));
+        if (!(w > 0 && x + w <= 1 + slack))
+            return refuse("w", QStringLiteral("The window is %1 wide from %2; it must have an area and stay inside the view.").arg(w).arg(x));
+        if (!(h > 0 && y + h <= 1 + slack))
+            return refuse("h", QStringLiteral("The window is %1 high from %2; it must have an area and stay inside the view.").arg(h).arg(y));
+        return {};
+    }
+
+    Result<Values> run(const NodeContext &context) override {
+        if (const Errors problems = check(context); hasErrors(problems))
+            return problems;
+        const Result<QString> name = characterName(context.input(kCharacter).text(), kCharacter);
+        if (!name)
+            return name.errors();
+
+        // The picture first: a failure here leaves nothing made.
+        const Value picture = context.input(kPicture);
+        if (picture.isEmpty())
+            return makeInputError(QStringLiteral("missing_input"), kPicture, QStringLiteral("No picture is given."));
+        const Result<vips::VImage> image = picture.media().image();
+        if (!image)
+            return image.errors();
+        try {
+            initVips();
+            if (!image.value().has_alpha())
+                return makeInputError(QStringLiteral("value_not_accepted"), kPicture,
+                                      QStringLiteral("The picture has no transparency: a view of a character is a cut-out of it."),
+                                      QStringLiteral("Put Remove Background (or a mask that is joined as alpha) before Add View."));
+        } catch (const vips::VError &error) {
+            return makeInputError(QStringLiteral("media_unreadable"), kPicture, QString::fromUtf8(error.what()));
+        }
+        const Result<QByteArray> png = pngBytes(context, picture.media(), QStringLiteral("view"));
+        if (!png)
+            return png.errors();
+
+        const auto numbers = [&](std::initializer_list<const char *> inputs) {
+            QJsonObject object;
+            for (const char *input : inputs)
+                object.insert(QLatin1String(input), context.input(QLatin1String(input)).number());
+            return object;
+        };
+        const QJsonObject camera = numbers({"azimuth", "elevation", "roll", "distance", "target_x", "target_y", "target_z", "lens"});
+        const QJsonObject window = numbers({"x", "y", "w", "h"});
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        hash.addData(png.value());
+        hash.addData(compactJson({{"camera", camera}, {"window", window}}));
+        const QString id = QString::fromLatin1(hash.result().toHex().left(12));
+        const QJsonObject entry{{"id", id},
+                                {"file", QStringLiteral("%1/%2.png").arg(kViewsFolder, id)},
+                                {"camera", camera},
+                                {"window", window},
+                                {"weight", context.input(QStringLiteral("weight")).number()},
+                                {"fade_bottom", context.input(QStringLiteral("fade_bottom")).number()},
+                                {"enabled", context.input(QStringLiteral("enabled")).json().toBool(true)}};
+
+        const Result<FolderFd> parent = charactersFolder(context, kCharacter);
+        if (!parent)
+            return parent.errors();
+        const QByteArray leaf = QFile::encodeName(name.value());
+        struct stat info {};
+        const bool exists = ::fstatat(parent->fd(), leaf.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0;
+        if (!exists && ::mkdirat(parent->fd(), leaf.constData(), 0777) != 0 && errno != EEXIST)
+            return makeInputError(writeFailureCode(errno), kCharacter,
+                                  QStringLiteral("Cannot make the folder for %1: %2.").arg(name.value(), QString::fromLocal8Bit(std::strerror(errno))));
+        const Result<FolderFd> dir = parent->below(name.value(), false);
+        if (!dir)
+            return dir.errors();
+        const Errors written = append(*dir, entry, png.value());
+        if (hasErrors(written)) {
+            if (!exists) // a character that was not there is not left half made
+                QDir(dir->path()).removeRecursively();
+            return written;
+        }
+        return Values{{kCharacter, Value(name.value())}};
+    }
+
+private:
+    static bool known(const NodeContext &context, const QString &input) {
+        return context.inputs.contains(input) && !context.input(input).isEmpty();
+    }
+
+    // The picture, then the list with the entry in it (in place of the one with its id, else at the end): the list goes last, so
+    // it never names a picture that is not there. Two writers of one character take turns on the folder's lock.
+    static Errors append(const FolderFd &dir, const QJsonObject &entry, const QByteArray &png) {
+        ::flock(dir.fd(), LOCK_EX); // released when `dir` is closed
+        const Result<FolderFd> views = dir.below(kViewsFolder, true);
+        if (!views)
+            return views.errors();
+        const QString id = entry.value(QStringLiteral("id")).toString();
+        if (const Errors made = putFile(*views, QFile::encodeName(id + QStringLiteral(".png")).constData(), png); hasErrors(made))
+            return made;
+
+        QJsonArray list;
+        if (const std::optional<QByteArray> text = readFile(dir, kViewsList)) {
+            QJsonParseError bad;
+            const QJsonDocument document = QJsonDocument::fromJson(*text, &bad);
+            if (bad.error != QJsonParseError::NoError || !document.isArray())
+                return {makeError(QStringLiteral("character_record"),
+                                  QStringLiteral("The list of views of this character, %1, cannot be read.").arg(QDir(dir.path()).filePath(kViewsList)),
+                                  QStringLiteral("Fix or delete that file."))};
+            list = document.array();
+        }
+        bool replaced = false;
+        for (QJsonValueRef item : list)
+            if (item.toObject().value(QStringLiteral("id")).toString() == id) {
+                item = entry;
+                replaced = true;
+            }
+        if (!replaced)
+            list.append(entry);
+        return putFile(dir, kViewsList, writeJson(list));
+    }
+};
+
 } // namespace
 
 void addCharacterKernels(Kernels &kernels) {
     kernels.add("fugue/save-character", std::make_shared<SaveCharacterKernel>());
     kernels.add("fugue/load-character", std::make_shared<LoadCharacterKernel>());
+    kernels.add("fugue/add-view", std::make_shared<AddViewKernel>());
 }
 
 } // namespace fugue::nodes
