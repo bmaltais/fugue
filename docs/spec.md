@@ -6445,7 +6445,7 @@ validate and run.
   There is no flag that answers for the human.
 - A run that reaches an untrusted pack fails with `pack_untrusted`.
 - File access by CLI commands is limited to configured roots. Defaults: read anywhere under the
-  home folder; write under the current directory, the output folder and `~/Documents/Fugue`.
+  home folder, the inputs folder and the documents folder (`~/Documents/Fugue`, or `documents/` of a project root, which may be outside the home folder: a folder a run may write it may read, #1096); write under the current directory, the output folder and the documents folder.
   Outside them is `permission_denied`. "The current directory" is the one `fugue run` was started
   in; `fugue run` records the roots in the run folder for the worker. Paths are judged after `..`
   and symbolic links are resolved. A run started without roots is not limited; the canvas

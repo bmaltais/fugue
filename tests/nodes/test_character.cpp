@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -147,6 +148,29 @@ private slots:
         QVERIFY(QDateTime::fromString(record.value("created").toString(), Qt::ISODate).isValid());
         QVERIFY(record.contains("fugue"));
         QCOMPARE(record.value("meta").toObject().value("pose").toObject(), kPose);
+    }
+
+    // #1096: a project's documents folder may be anywhere (/mnt/windows/fugue/test3/test3/documents): Save Character writes it,
+    // so Load Character and the picker's list read it, whatever the home folder is.
+    void aDocumentsFolderOutsideTheHomeSavesLoadsAndLists() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        qputenv("FUGUE_HOME", root.path().toLocal8Bit());
+        const auto restore = qScopeGuard([] { qunsetenv("FUGUE_HOME"); });
+        QDir().mkpath(documentsDir());
+        QVERIFY(!isInside(canonicalPath(documentsDir()), canonicalPath(QDir::homePath())));
+
+        const Result<Values> saved = save("Outside", {{"photo", Value(m_photo)}});
+        QVERIFY2(saved.ok(), qPrintable(message(saved)));
+        QCOMPARE(saved.value().value("path").text(), root.path() + "/documents/characters/Outside");
+        QCOMPARE(characterNames(), QStringList{"Outside"});
+
+        const Result<Values> loaded = load("Outside");
+        QVERIFY2(loaded.ok(), qPrintable(message(loaded)));
+        QCOMPARE(bytesOf(loaded.value().value("splat").json().toObject().value("path").toString()),
+                 bytesOf(characterFolder("Outside") + "/" + kCharacterSplat));
+        QCOMPARE(bytesOf(characterFolder("Outside") + "/" + kCharacterSplat), bytesOf(m_splat.json().toObject().value("path").toString()));
+        QCOMPARE(pixels(loaded.value().value("photo")).data, pixels(Value(m_photo)).data);
     }
 
     void aLoadedSplatRendersLikeTheOriginal() {

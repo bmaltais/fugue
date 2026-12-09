@@ -96,7 +96,7 @@ bool isInside(const QString &path, const QString &root) {
 
 FileRoots FileRoots::defaults(const QString &workingDirectory, const QString &workflowPath) {
     FileRoots roots;
-    roots.read = {QDir::homePath(), inputsDir()};
+    roots.read = {QDir::homePath(), inputsDir(), documentsDir()};
     if (!workflowPath.isEmpty())
         roots.read.append(inputsDirBeside(workflowPath));
     roots.write = {workingDirectory, outputDir(), documentsDir()};

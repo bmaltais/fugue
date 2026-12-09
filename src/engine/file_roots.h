@@ -27,9 +27,10 @@ struct FileRoots {
     QStringList write; // folders under which files may be written
 
     // 13.6's defaults: read under the home folder; write under `workingDirectory` (where
-    // `fugue run` was started), the output folder (paths.h) and ~/Documents/Fugue.
+    // `fugue run` was started), the output folder (paths.h) and the documents folder (~/Documents/Fugue).
     // The inputs folder (paths.h inputsDir, under the output folder) is writable as part of it,
-    // and readable always, as XDG_PICTURES_DIR may put it outside the home folder. With `workflowPath`
+    // and readable always, as XDG_PICTURES_DIR may put it outside the home folder. So is the documents
+    // folder, which a project root keeps wherever it lives (Save Character writes it, Load Character reads it). With `workflowPath`
     // (the file a run was started from), the `inputs` folder beside it is readable too.
     static FileRoots defaults(const QString &workingDirectory, const QString &workflowPath = {});
 
