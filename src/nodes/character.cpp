@@ -374,7 +374,7 @@ public:
             return image.errors();
         try {
             initVips();
-            if (!image.value().has_alpha())
+            if (!hasAlphaBand(image.value()))
                 return makeInputError(QStringLiteral("value_not_accepted"), kPicture,
                                       QStringLiteral("The picture has no transparency: a view of a character is a cut-out of it."),
                                       QStringLiteral("Put Remove Background (or a mask that is joined as alpha) before Add View."));

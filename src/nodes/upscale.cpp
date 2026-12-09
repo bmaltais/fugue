@@ -79,9 +79,6 @@ public:
 };
 
 // Load Upscale Model: the handle its picker holds, passed on.
-// Two or four bands are gray or color with alpha, as the pixel nodes read them (pixel.cpp).
-bool hasAlpha(const vips::VImage &image) { return image.bands() == 2 || image.bands() == 4; }
-
 class LoadUpscaleModelKernel : public NodeKernel {
 public:
     Result<Values> run(const NodeContext &context) override {
@@ -124,7 +121,7 @@ public:
             const Result<vips::VImage> source = context.input(QStringLiteral("image")).media().image();
             if (!source)
                 return source.errors();
-            if (const vips::VImage original = eightBitIfWorking(source.value()); hasAlpha(original)) {
+            if (const vips::VImage original = eightBitIfWorking(source.value()); hasAlphaBand(original)) {
                 const vips::VImage alpha = original.extract_band(original.bands() - 1)
                                                .cast(VIPS_FORMAT_FLOAT)
                                                .resize(double(upscaled.width()) / original.width(),
@@ -156,7 +153,7 @@ private:
             if (!decoded)
                 return decoded.errors();
             vips::VImage rgb = eightBitIfWorking(decoded.value()).autorot().colourspace(VIPS_INTERPRETATION_sRGB);
-            if (hasAlpha(rgb))
+            if (hasAlphaBand(rgb))
                 rgb = rgb.flatten();
             if (rgb.bands() > 3)
                 rgb = rgb.extract_band(0, vips::VImage::option()->set("n", 3));

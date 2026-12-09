@@ -328,6 +328,22 @@ private slots:
         QCOMPARE(viewList("Kept").size(), 1);
     }
 
+    // What Remove Background makes: color with a mask joined as the fourth band is a "multiband" image, for which VImage::has_alpha()
+    // says no. Four bands are a picture with alpha all the same.
+    void aPictureWithFourBandsButNoColourInterpretationHasAlpha() {
+        std::vector<unsigned char> rgba;
+        for (int i = 0; i < 16 * 16; ++i)
+            rgba.insert(rgba.end(), {10, 20, 30, static_cast<unsigned char>(i % 16 > 3 ? 255 : 0)});
+        const vips::VImage joined = vips::VImage::new_from_memory(rgba.data(), rgba.size(), 16, 16, 4, VIPS_FORMAT_UCHAR)
+                                        .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_MULTIBAND));
+        QVERIFY(!joined.has_alpha()); // the premise: libvips would have refused it
+        const Result<MediaHandle> held = MediaHandle::fromImage(joined);
+        QVERIFY(held.ok());
+        const Result<Values> made = addView("Cutout", held.value());
+        QVERIFY2(made.ok(), qPrintable(message(made)));
+        QCOMPARE(viewList("Cutout").size(), 1);
+    }
+
     void aViewThatIsNotValidIsRefusedWithASentenceAndMakesNothing() {
         const MediaHandle good = viewPicture(5);
         const auto refused = [&](const QString &name, const MediaHandle &picture, const Values &more, const QString &input) {

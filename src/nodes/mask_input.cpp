@@ -101,7 +101,7 @@ Result<Pixels> loadImageMask(const NodeContext &context, const MediaHandle &pict
     bool alpha = false;
     try {
         initVips();
-        alpha = image.value().has_alpha();
+        alpha = hasAlphaBand(image.value());
     } catch (const vips::VError &error) {
         return vipsError(error, QStringLiteral("media_unreadable"));
     }
