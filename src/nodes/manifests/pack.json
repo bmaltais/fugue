@@ -45,6 +45,7 @@
     "extend-song",
     "feather-mask",
     "fill-masked",
+    "fit-silhouette",
     "flip",
     "generate-image",
     "generate-song",

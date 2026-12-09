@@ -1,0 +1,27 @@
+{
+  "manifest": 1,
+  "id": "fugue/fit-silhouette",
+  "version": "1.0.0",
+  "name": "Fit to Silhouette",
+  "description": "Scale and shift a cut-out so its outline lies on another outline. The cut-out's alpha is moved and scaled to cover the reference's alpha as well as it can (the overlap over the union, searched coarse to fine), and the picture is moved once, the same way. For a repainted view that came back a little bigger, smaller or off to one side of the render it was made from, where the textures differ too much for Align to Original. When the outline cannot be matched better by at least Min gain, the picture is passed through unchanged with a warning.",
+  "category": "Image/Adjust",
+  "keywords": ["fit", "silhouette", "outline", "align", "register", "scale", "shift", "cut-out", "cutout", "alpha", "repaint", "iou", "line up", "match"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "image", "type": "image", "label": "Image",
+     "description": "The cut-out to move: a picture with alpha, such as a repaint with its background removed."},
+    {"name": "reference", "type": "image", "label": "Reference",
+     "description": "The outline to fit to: a picture with alpha (its alpha is used), or a mask (white is the shape). It is scaled to the picture's size when it is another."},
+    {"name": "max_shift", "type": "number", "label": "Max shift", "default": 0.08, "min": 0, "max": 0.5, "step": 0.01,
+     "description": "The largest shift, as a fraction of the picture's larger side: 0.08 is 82 px on a 1024 px picture."},
+    {"name": "scale_range", "type": "number", "label": "Scale range", "default": 0.12, "min": 0, "max": 0.5, "step": 0.01,
+     "description": "How much the cut-out may be made larger or smaller, as a fraction: 0.12 tries 12% smaller to 12% larger."},
+    {"name": "min_gain", "type": "number", "label": "Min gain", "default": 0.02, "min": 0, "max": 1, "step": 0.01, "advanced": true,
+     "description": "The overlap the fit must add (the overlap over the union, 0 to 1) for the picture to be moved. A smaller gain is taken for noise and the picture is passed through, with a warning."}
+  ],
+  "outputs": [
+    {"name": "image", "type": "image", "label": "Image"},
+    {"name": "mask", "type": "image", "role": "mask", "label": "Mask",
+     "description": "The alpha of the moved picture: its new silhouette."}
+  ]
+}
