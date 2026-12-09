@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/crop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Crop",
   "description": "Cut a rectangle out of an image. A rectangle that runs past the edge stops at the edge.",
   "category": "Image/Transform",
@@ -18,6 +18,10 @@
      "description": "The identity of the picture the crop was set for (the hash its thumbnail is kept under). A different picture at the input resets the crop to the whole of it."}
   ],
   "outputs": [
-    {"name": "image", "type": "image", "label": "Image"}
+    {"name": "image", "type": "image", "label": "Image"},
+    {"name": "fx", "type": "number", "label": "FX", "description": "The left edge of the box cut, as a fraction of the picture's width (after the edge)."},
+    {"name": "fy", "type": "number", "label": "FY", "description": "The top edge of the box cut, as a fraction of the picture's height."},
+    {"name": "fw", "type": "number", "label": "FW", "description": "The width of the box cut, as a fraction of the picture's width."},
+    {"name": "fh", "type": "number", "label": "FH", "description": "The height of the box cut, as a fraction of the picture's height."}
   ]
 }

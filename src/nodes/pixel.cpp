@@ -244,11 +244,24 @@ public:
         const QString source = context.input("source").text();
         const QString identity = context.input("image").isMedia() ? pictureIdentity(context.input("image").media().hash()) : QString();
         if (!source.isEmpty() && !identity.isEmpty() && source != identity)
-            return imageOutput(in);
+            return withWindow(imageOutput(in), QRect(0, 0, in.width, in.height), in);
         const int x = std::clamp(toInt(context.input("x")), 0, in.width - 1);
         const int y = std::clamp(toInt(context.input("y")), 0, in.height - 1);
         const QSize size = ps::crop(QSize(in.width, in.height), x, y, toInt(context.input("width")), toInt(context.input("height")));
-        return imageOutput(region(in, x, y, size.width(), size.height()));
+        return withWindow(imageOutput(region(in, x, y, size.width(), size.height())), QRect(QPoint(x, y), size), in);
+    }
+
+private:
+    // The box cut as fractions of the picture (#1092: fx, fy, fw, fh), what a view of the same part takes (Splat Refine's windows).
+    static Result<Values> withWindow(Result<Values> out, const QRect &box, const Pixels &in) {
+        if (!out.ok())
+            return out;
+        Values values = out.value();
+        values.insert("fx", Value(double(box.x()) / in.width));
+        values.insert("fy", Value(double(box.y()) / in.height));
+        values.insert("fw", Value(double(box.width()) / in.width));
+        values.insert("fh", Value(double(box.height()) / in.height));
+        return values;
     }
 };
 
