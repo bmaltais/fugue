@@ -1,0 +1,49 @@
+{
+  "manifest": 1,
+  "id": "fugue/straighten-splat",
+  "version": "1.0.0",
+  "name": "Straighten Splat",
+  "description": "Stands a leaning 3D Gaussian splat (the splat output of Object to 3D) upright. A figure shot from low with a wide lens often comes out of TripoSplat leaning back, and the lean shows in every other view. Left on automatic, the node measures the lean of a standing subject and undoes it when it is over 8 degrees; or type the angle to turn by. The photo's own view stays the same picture. Runs on the processor, no model.",
+  "category": "Image/Transform",
+  "keywords": [
+    "3d",
+    "gaussian",
+    "splat",
+    "straighten",
+    "upright",
+    "lean",
+    "tilt",
+    "level",
+    "rotate",
+    "fix"
+  ],
+  "runtime": {
+    "kind": "builtin"
+  },
+  "inputs": [
+    {
+      "name": "splat",
+      "type": "fugue/splat",
+      "label": "Splat",
+      "description": "A Gaussian splat made by Object to 3D, with the photo's camera it carries."
+    },
+    {
+      "name": "lean",
+      "type": "number",
+      "label": "Lean",
+      "optional": true,
+      "min": -90,
+      "max": 90,
+      "step": 0.5,
+      "description": "Degrees to bring the top of the figure towards the camera (+), or away (-). Unset: measured, and applied only when over 8 degrees (a standing subject only). 0: off."
+    }
+  ],
+  "outputs": [
+    {
+      "name": "splat",
+      "type": "fugue/splat",
+      "label": "Splat",
+      "description": "The splat turned about its horizontal axis, with the photo's camera lowered by the same angle so the photo's own view is unchanged. A splat that needs no turn is passed on as it is."
+    }
+  ]
+}
