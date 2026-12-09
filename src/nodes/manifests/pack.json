@@ -88,6 +88,7 @@
     "route",
     "save-image",
     "save-video",
+    "seed",
     "sharpen",
     "solid-mask",
     "stitch",

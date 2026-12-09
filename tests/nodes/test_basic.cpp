@@ -1,4 +1,4 @@
-// The basic nodes (spec 14.1): Text, Number, Load Image, Save Image, Preview.
+// The basic nodes (spec 14.1): Text, Number, Seed, Load Image, Save Image, Preview.
 //
 // Seam: a workflow document run through the real scheduler (runGraph) with the
 // built-in node types and kernels, as the CLI worker does; media files are read
@@ -210,6 +210,26 @@ private slots:
         const QJsonObject image = eventsOf(ran, "node.done", "i").first().value("shown").toObject().value("value").toObject();
         QCOMPARE(image.value("type").toString(), QString("image"));
         QCOMPARE(image.value("path").toString(), file);
+    }
+
+    // Seed (ComfyUI's seed primitive): a randomized seed is drawn once per run, recorded as a Sampler's is, and the same
+    // number reaches every node it is linked to; the next run draws a new one.
+    void aRandomSeedNodeHandsOneRecordedSeedToEveryLink() {
+        const QByteArray nodes = "{'s': {'type': 'fugue/seed', 'inputs': {'seed': {'auto': 'random'}}},"
+                                 " 'a': {'type': 'fugue/preview', 'inputs': {'value': {'from': 's.seed'}}},"
+                                 " 'b': {'type': 'fugue/preview', 'inputs': {'value': {'from': 's.seed'}}}}";
+        const auto shown = [](const Ran &ran, const QString &node) {
+            return eventsOf(ran, "node.done", node).value(0).value("shown").toObject().value("value").toInteger(-1);
+        };
+        const Ran first = run(nodes);
+        QVERIFY2(first.error.isEmpty(), qPrintable(first.error));
+        const qint64 drawn = first.state.value("auto").toObject().value("s").toObject().value("seed").toInteger(-1);
+        QVERIFY(drawn >= 0);
+        QCOMPARE(shown(first, "a"), drawn);
+        QCOMPARE(shown(first, "b"), drawn);
+        const Ran second = run(nodes);
+        QVERIFY2(second.error.isEmpty(), qPrintable(second.error));
+        QVERIFY(shown(second, "a") != drawn);
     }
 
     void loadImageGivesTheImageAndItsSize() {

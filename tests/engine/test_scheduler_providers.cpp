@@ -1925,6 +1925,27 @@ private slots:
         QCOMPARE(world.nextSeed, qint64(12)); // drawn once
     }
 
+    // A seed on a wire (a Seed node set to randomize, shared by several Samplers) is counted from like a written one:
+    // the drawn seed is recorded on the node that drew it, and the Count makes seed, seed + 1, ...
+    void aCountStepsALinkedRandomSeed() {
+        World world;
+        const auto provider = world.provider("This machine", {"flux"});
+        addCounted(world);
+        world.type("fugue/seed",
+                   "'inputs': [{'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 20, 'default': 0}],"
+                   " 'outputs': [{'name': 'seed', 'type': 'number'}]",
+                   [](const NodeContext &context) -> Result<Values> { return Values{{"seed", context.input("seed")}}; });
+        world.nextSeed = 4;
+        const RunFolder folder = world.folder();
+        Run run(world.graph(QJsonObject{{"q", node("fugue/seed", {{"seed", QJsonObject{{"auto", "random"}}}})},
+                                        {"c", node("fugue/counted", {{"seed", from("q.seed")}, {"count", 3}})},
+                                        {"s", node("fugue/save", {{"value", from("c.text")}})}}),
+                folder, world.environment());
+        QCOMPARE(runFinishing(run, *provider).status, RunStatus::Ok);
+        QCOMPARE(seedsOf(*provider), (QStringList{"4", "5", "6"}));
+        QCOMPARE(folder.state().value("auto").toObject().value("q").toObject().value("seed").toInt(), 4);
+    }
+
     void countMultipliesAListOfPromptsRunMajor() {
         World world;
         const auto provider = world.provider("This machine", {"flux"});

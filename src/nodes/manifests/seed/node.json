@@ -1,0 +1,17 @@
+{
+  "manifest": 1,
+  "id": "fugue/seed",
+  "version": "1.0.0",
+  "name": "Seed",
+  "description": "One seed for several nodes: link its output to the Seed of each Sampler (or any seed input) and they share it. Randomize, Fixed and Increment work as on a Sampler's own seed.",
+  "category": "Basic",
+  "keywords": ["seed", "random", "noise", "primitive", "integer"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "seed", "type": "number", "label": "Seed", "default": 0, "integer": true, "min": 0,
+     "max": 9007199254740991, "widget": "seed"}
+  ],
+  "outputs": [
+    {"name": "seed", "type": "number", "label": "Seed"}
+  ]
+}
