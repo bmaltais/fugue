@@ -1,0 +1,18 @@
+{
+  "manifest": 1,
+  "id": "fugue/number-to-text",
+  "version": "1.0.0",
+  "name": "Number to Text",
+  "description": "Writes a number as text, for a prompt, a file name or a caption: 7 becomes \"7\" and 0.5 becomes \"0.5\". Set Decimals to always show that many places.",
+  "category": "Text",
+  "keywords": ["convert", "string", "format", "digits", "decimals", "seed", "size", "steps"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "value", "type": "number", "label": "Value", "default": 0, "widget": "spin"},
+    {"name": "decimals", "type": "number", "label": "Decimals", "default": -1, "integer": true, "min": -1, "max": 15,
+     "description": "-1 writes the number as short as it can be (7, 0.25). 0 or more writes exactly that many decimal places, rounded (2 gives 0.50)."}
+  ],
+  "outputs": [
+    {"name": "text", "type": "text", "label": "Text"}
+  ]
+}

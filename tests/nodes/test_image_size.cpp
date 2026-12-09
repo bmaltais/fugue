@@ -7,6 +7,9 @@
 
 #include "engine/node_kernel.h"
 #include "engine/registry.h"
+#include <vips/vips8>
+
+#include "engine/media.h"
 #include "nodes/builtin.h"
 
 using namespace fugue;
@@ -77,6 +80,20 @@ private slots:
                     QVERIFY2(qAbs(area - megapixels) / megapixels < 0.2,
                              qPrintable(QStringLiteral("%1 %2 %3: %4").arg(aspect).arg(megapixels).arg(multiple).arg(area)));
                 }
+    }
+
+    // Get Image Size: the size of the picture handed in, not decoded; a value that is no picture is an error.
+    void getImageSizeGivesTheSizeOfAPicture() {
+        const vips::VImage image = vips::VImage::black(40, 25, vips::VImage::option()->set("bands", 3));
+        NodeContext context;
+        context.node = "get";
+        context.inputs = {{"image", Value(MediaHandle::fromImage(image).value())}};
+        const Result<Values> made = m_kernels.node(QStringLiteral("fugue/get-image-size"))->run(context);
+        QVERIFY(made.ok());
+        QCOMPARE(made->value("width").number(), 40.0);
+        QCOMPARE(made->value("height").number(), 25.0);
+        context.inputs = {{"image", Value(QStringLiteral("no picture"))}};
+        QCOMPARE(m_kernels.node(QStringLiteral("fugue/get-image-size"))->run(context).error().code, QStringLiteral("missing_input"));
     }
 };
 

@@ -1,0 +1,16 @@
+{
+  "manifest": 1,
+  "id": "fugue/boolean",
+  "version": "1.0.0",
+  "name": "Boolean",
+  "description": "A true or false value, set with a switch on the node. Link it to the condition of several Switches to turn a stage on or off in one place.",
+  "category": "Basic",
+  "keywords": ["true", "false", "toggle", "switch", "on", "off", "condition", "primitive", "constant"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "value", "type": "boolean", "label": "Value", "default": false, "widget": "toggle"}
+  ],
+  "outputs": [
+    {"name": "value", "type": "boolean", "label": "Value"}
+  ]
+}

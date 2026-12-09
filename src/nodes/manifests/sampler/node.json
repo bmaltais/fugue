@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/sampler",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "name": "Sampler",
   "description": "Denoises a latent with the model, following the conditioning: from noise for an Empty Latent or an Empty Video Latent (a clip), else from the latent given (a picture from VAE Encode, a clip from VAE Encode Video, or a sampled one), by the amount Denoise sets. A latent from VAE Encode with a mask is redrawn only where the mask is white; with Soft mask, gray in the mask is a strength.",
   "category": "Diffusion",
@@ -30,6 +30,8 @@
      "description": "Unset: the model's own."},
     {"name": "flow_shift", "type": "number", "label": "Flow shift", "optional": true, "advanced": true, "min": 0, "max": 100, "step": 0.01,
      "description": "How far a flow model's sigma curve is bent toward high noise. Unset: the model's own. FLUX.2 Klein's own scheduler (unset Scheduler) ignores it: use simple or discrete with it. 2.02 is ComfyUI's Klein value."},
+    {"name": "distilled_guidance", "type": "number", "label": "Distilled guidance", "optional": true, "advanced": true, "min": 0, "max": 100, "step": 0.1,
+     "description": "The guidance value a guidance-distilled model takes as an input (ComfyUI's FluxGuidance): FLUX.1 Dev, Kontext, Fill and Depth, Hunyuan Video. It is not Guidance (CFG), which stays 1 for them. Unset: the engine's own, 3.5. Models without a guidance input (FLUX.2 Klein, Z-Image, SDXL, SD 1.5) ignore it; there is no way to show the row for FLUX.1 only, because a row's condition reads only the node's own inputs."},
     {"name": "denoise", "type": "number", "label": "Denoise", "default": 1, "min": 0, "max": 1, "step": 0.05,
      "widget": "slider",
      "description": "For a latent from VAE Encode, VAE Encode Video or another Sampler: how far to move from it, 0 keeps it, 1 ignores it. An Empty Latent always starts from noise."},

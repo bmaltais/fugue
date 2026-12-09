@@ -1,0 +1,20 @@
+{
+  "manifest": 1,
+  "id": "fugue/text-contains",
+  "version": "1.0.0",
+  "name": "Text Contains",
+  "description": "True when a text holds a piece of text. Link the result to the condition of a Switch to take another path when a prompt mentions something.",
+  "category": "Text",
+  "keywords": ["find", "search", "includes", "has", "boolean", "condition", "test", "string"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "text", "type": "text", "label": "Text", "default": "", "widget": "multiline"},
+    {"name": "find", "type": "text", "label": "Find", "default": "", "widget": "line",
+     "description": "What to look for. Empty is found in every text."},
+    {"name": "case_sensitive", "type": "boolean", "label": "Match case", "default": true, "widget": "toggle",
+     "description": "On: Cat and cat are different. Off: they match."}
+  ],
+  "outputs": [
+    {"name": "result", "type": "boolean", "label": "Contains"}
+  ]
+}

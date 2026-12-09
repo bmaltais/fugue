@@ -31,8 +31,23 @@ public:
     }
 };
 
+// Get Image Size: the width and height of a picture, from its handle (what the file says, an EXIF turn applied); nothing is decoded.
+class GetImageSizeKernel : public NodeKernel {
+public:
+    Result<Values> run(const NodeContext &context) override {
+        const Value image = context.input(QStringLiteral("image"));
+        if (!image.isMedia())
+            return Result<Values>(makeInputError(QStringLiteral("missing_input"), QStringLiteral("image"), QStringLiteral("Input image has no image.")));
+        const MediaHandle media = image.media();
+        return Values{{QStringLiteral("width"), Value(double(media.width()))}, {QStringLiteral("height"), Value(double(media.height()))}};
+    }
+};
+
 } // namespace
 
-void addImageSizeKernels(Kernels &kernels) { kernels.add("fugue/image-size", std::make_shared<ImageSizeKernel>()); }
+void addImageSizeKernels(Kernels &kernels) {
+    kernels.add("fugue/image-size", std::make_shared<ImageSizeKernel>());
+    kernels.add("fugue/get-image-size", std::make_shared<GetImageSizeKernel>());
+}
 
 } // namespace fugue::nodes

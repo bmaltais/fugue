@@ -1,0 +1,22 @@
+{
+  "manifest": 1,
+  "id": "fugue/replace-text",
+  "version": "1.0.0",
+  "name": "Replace Text",
+  "description": "Replaces every place a piece of text appears in another text. Plain by default; turn on Regex to use a regular expression.",
+  "category": "Text",
+  "keywords": ["find", "substitute", "swap", "string", "regex", "edit"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "text", "type": "text", "label": "Text", "default": "", "widget": "multiline"},
+    {"name": "find", "type": "text", "label": "Find", "default": "", "widget": "line",
+     "description": "What to look for, upper and lower case counting as different. Empty finds nothing, so the text stays as it is."},
+    {"name": "replace", "type": "text", "label": "Replace with", "default": "", "widget": "line",
+     "description": "What takes its place. Empty removes what was found. With Regex on, \\1 to \\9 are the groups of the pattern."},
+    {"name": "regex", "type": "boolean", "label": "Regex", "default": false, "advanced": true,
+     "description": "Read Find as a regular expression (Perl syntax, as in most editors). A pattern that does not compile is an error."}
+  ],
+  "outputs": [
+    {"name": "text", "type": "text", "label": "Text"}
+  ]
+}

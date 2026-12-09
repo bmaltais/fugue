@@ -363,15 +363,22 @@ private slots:
         QVERIFY(row);
         wheelAt(app.window, center(row), -120);
         QTRY_VERIFY(y() > 0);
-        const qreal afterRow = y();
-        // Over a category row.
-        QQuickItem *category = nullptr;
-        for (int i = 0; i < rowsOf(app).size() && !category; ++i)
-            if (QQuickItem *r = rowItem(list, i); r && rowsOf(app)[i].toMap().value("category").toBool() && r->y() - y() >= 0)
-                category = r;
-        QVERIFY(category);
+        // Over a category row. Bring the first one past the top of the list to the middle of the view
+        // first: its row must lie fully inside the list, or its centre is outside the list's own area (a
+        // longer node list pushes the second category to the very edge) and the wheel never reaches the list.
+        int categoryIndex = -1;
+        for (int i = 1; i < rowsOf(app).size() && categoryIndex < 0; ++i)
+            if (rowsOf(app)[i].toMap().value("category").toBool())
+                categoryIndex = i;
+        QVERIFY(categoryIndex > 0);
+        QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, categoryIndex), Q_ARG(int, 1)); // ListView.Center
+        QTRY_VERIFY(rowItem(list, categoryIndex));
+        QQuickItem *category = rowItem(list, categoryIndex);
+        const auto inside = [&] { return category->y() - y() >= 0 && category->y() - y() + category->height() <= list->height(); };
+        QTRY_VERIFY2(inside(), qPrintable(QStringLiteral("category y %1, contentY %2").arg(category->y()).arg(y())));
+        const qreal beforeCategory = y();
         wheelAt(app.window, center(category), -120);
-        QTRY_VERIFY(y() > afterRow);
+        QTRY_VERIFY(y() > beforeCategory);
         // Up again.
         const qreal before = y();
         wheelAt(app.window, center(list), 120);

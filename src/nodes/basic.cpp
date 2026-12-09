@@ -1,4 +1,4 @@
-// The basic nodes (spec 14.1, ticket #13): Text, Number, Seed, Load Image, Save Image, Preview; and
+// The basic nodes (spec 14.1, ticket #13): Text, Number, Seed, Boolean, Load Image, Save Image, Preview; and
 // Load Video and Load Audio (14.2, #28).
 
 #include <QDir>
@@ -341,6 +341,7 @@ void addBasicKernels(Kernels &kernels) {
     kernels.add("fugue/text", std::make_shared<PassKernel>("text"));
     kernels.add("fugue/number", std::make_shared<PassKernel>("value"));
     kernels.add("fugue/seed", std::make_shared<PassKernel>("seed"));
+    kernels.add("fugue/boolean", std::make_shared<PassKernel>("value"));
     kernels.add("fugue/load-image", std::make_shared<LoadMediaKernel>(MediaType::Image));
     kernels.add("fugue/load-video", std::make_shared<LoadMediaKernel>(MediaType::Video));
     kernels.add("fugue/load-audio", std::make_shared<LoadMediaKernel>(MediaType::Audio));

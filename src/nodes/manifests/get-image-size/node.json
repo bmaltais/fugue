@@ -1,0 +1,17 @@
+{
+  "manifest": 1,
+  "id": "fugue/get-image-size",
+  "version": "1.0.0",
+  "name": "Get Image Size",
+  "description": "The width and the height, in pixels, of any picture, such as one a model made. They can size an Empty Latent, Pad or Solid Mask to match it. To work a size out from an aspect ratio instead, use Image Size.",
+  "category": "Image",
+  "keywords": ["width", "height", "dimensions", "resolution", "measure", "GetImageSize", "size of image"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "image", "type": "image", "label": "Image"}
+  ],
+  "outputs": [
+    {"name": "width", "type": "number", "label": "Width"},
+    {"name": "height", "type": "number", "label": "Height"}
+  ]
+}

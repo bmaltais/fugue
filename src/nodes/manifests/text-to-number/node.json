@@ -1,0 +1,17 @@
+{
+  "manifest": 1,
+  "id": "fugue/text-to-number",
+  "version": "1.0.0",
+  "name": "Text to Number",
+  "description": "Reads text as a number, for example a size or a seed written in a caption. Spaces around it are ignored. Text that is not a number is an error.",
+  "category": "Text",
+  "keywords": ["convert", "string", "parse", "digits", "float", "integer"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "text", "type": "text", "label": "Text", "default": "0", "widget": "line",
+     "description": "A number written with digits and a . for decimals: 12, -0.5 or 1e3."}
+  ],
+  "outputs": [
+    {"name": "value", "type": "number", "label": "Value"}
+  ]
+}

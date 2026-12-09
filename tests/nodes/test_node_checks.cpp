@@ -170,13 +170,23 @@ private slots:
         QCOMPARE(check("fugue/number-math", written, absent), expected);
     }
 
-    // Save Image, Video and Audio: the name and folder written are ones a save can use.
+    // Text to Number: a text written in the node must be a number. Replace Text: a pattern written with Regex on must compile.
+    void textNodes() {
+        QCOMPARE(check("fugue/text-to-number", {{"text", " 1.5 "}}), QString());
+        QCOMPARE(check("fugue/text-to-number", {{"text", "one"}}), QString("input_invalid:text"));
+        QCOMPARE(check("fugue/text-to-number", {{"text", "one"}}, {"text"}), QString()); // wired, not known yet
+        QCOMPARE(check("fugue/replace-text", {{"find", "("}, {"regex", true}}), QString("input_invalid:find"));
+        QCOMPARE(check("fugue/replace-text", {{"find", "("}, {"regex", false}}), QString());
+        QCOMPARE(check("fugue/replace-text", {{"find", "(a)"}, {"regex", true}}), QString());
+    }
+
+    // Save Image, Video and Audio (and Save Text): the name and folder written are ones a save can use.
     void saveNodes_data() {
         QTest::addColumn<QString>("type");
         QTest::addColumn<QVariantMap>("written");
         QTest::addColumn<QString>("expected");
         QDir().mkpath(outputDir());
-        for (const char *type : {"fugue/save-image", "fugue/save-video", "fugue/save-audio"}) {
+        for (const char *type : {"fugue/save-image", "fugue/save-video", "fugue/save-audio", "fugue/save-text"}) {
             const auto row = [&](const char *what, const QVariantMap &written, const char *expected) {
                 QTest::newRow(qPrintable(QString(type) + " " + what)) << type << written << QString(expected);
             };

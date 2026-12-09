@@ -730,6 +730,38 @@ private slots:
         QCOMPARE(set->params.value("sample.flow_shift").toDouble(), 2.02);
     }
 
+    void theSamplersDistilledGuidanceIsSentOnlyWhenSet() {
+        Bench bench;
+        const QJsonObject model = bench.loaded(bench.zImage());
+        const Result<Values> empty = bench.run(kEmptyLatent, {});
+        QVERIFY(empty);
+        const QJsonObject conditioning{{"data", "fugue/conditioning"}, {"path", "/c.bin"}};
+        const Values wired{{"model", Value(model)}, {"conditioning", Value(conditioning)}, {"latent", empty->value("latent")}};
+        const Result<JobRequest> unset = bench.request(kSampler, wired);
+        QVERIFY(unset);
+        QVERIFY(!unset->params.contains("sample.guidance.distilled_guidance")); // empty: the engine's own 3.5
+        Values withGuidance = wired;
+        withGuidance.insert("distilled_guidance", Value(2.5));
+        const Result<JobRequest> set = bench.request(kSampler, withGuidance);
+        QVERIFY(set);
+        QCOMPARE(set->params.value("sample.guidance.distilled_guidance").toDouble(), 2.5);
+        QCOMPARE(set->params.value("sample.guidance.txt_cfg").toDouble(), 1.0); // the CFG is a different setting
+    }
+
+    void textEncodesClipSkipIsSentOnlyWhenSet() {
+        Bench bench;
+        const QJsonObject model = bench.loaded(bench.zImage());
+        const Values wired{{"model", Value(model)}, {"prompt", Value("a fox")}};
+        const Result<JobRequest> unset = bench.request(kTextEncode, wired);
+        QVERIFY(unset);
+        QVERIFY(!unset->params.contains("clip_skip")); // empty: the model's own, the request as before
+        Values withSkip = wired;
+        withSkip.insert("clip_skip", Value(2));
+        const Result<JobRequest> set = bench.request(kTextEncode, withSkip);
+        QVERIFY(set);
+        QCOMPARE(set->params.value("clip_skip").toInt(), 2);
+    }
+
     void theSamplerRedrawsFromAGivenLatentAsFarAsDenoiseSays() {
         Bench bench;
         const QJsonObject model = bench.loaded(bench.zImage());
