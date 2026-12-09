@@ -96,6 +96,57 @@ Error alreadySaved(const QString &name) {
                           QStringLiteral("Turn Overwrite on to replace it, or use another name."));
 }
 
+// The enabled views of a character, as Load Character gives them: the pictures (with their alpha) in views.json's order, and the list
+// of their cameras, windows, weights and fades as text, one object per picture (the form a refinement takes). Neither when there is no
+// views.json; a list or a picture that cannot be read is an error that names the file.
+struct LoadedViews {
+    QList<Value> pictures;
+    QJsonArray settings;
+};
+
+Result<LoadedViews> loadViews(const FolderFd &dir, FileHashes &hashes) {
+    const QString listPath = QDir(dir.path()).filePath(kViewsList);
+    const auto broken = [](const QString &message) {
+        return makeError(QStringLiteral("character_record"), message, QStringLiteral("Fix or delete that file, or add the views again."));
+    };
+    const std::optional<QByteArray> text = readFile(dir, kViewsList);
+    if (!text)
+        return LoadedViews{};
+    QJsonParseError bad;
+    const QJsonDocument document = QJsonDocument::fromJson(*text, &bad);
+    if (bad.error != QJsonParseError::NoError || !document.isArray())
+        return broken(QStringLiteral("The list of views of this character, %1, cannot be read.").arg(listPath));
+
+    LoadedViews loaded;
+    std::optional<FolderFd> folder; // views/, opened when a view needs it
+    for (const QJsonValue &item : document.array()) {
+        const QJsonObject entry = item.toObject();
+        if (!entry.value(QStringLiteral("enabled")).toBool(true))
+            continue;
+        const QString file = entry.value(QStringLiteral("file")).toString();
+        const QString prefix = kViewsFolder + QLatin1Char('/');
+        const QString leaf = file.mid(prefix.size());
+        if (!file.startsWith(prefix) || leaf.isEmpty() || leaf.contains(QLatin1Char('/')) || leaf.startsWith(QLatin1Char('.')))
+            return broken(QStringLiteral("The list of views of this character, %1, names a picture that is not in views/: \"%2\".").arg(listPath, file));
+        const QString shown = QDir(dir.path()).filePath(file);
+        if (!folder) {
+            Result<FolderFd> opened = dir.below(kViewsFolder, false);
+            if (!opened)
+                return broken(QStringLiteral("The view picture %1 cannot be read: %2").arg(shown, opened.error().message));
+            folder.emplace(std::move(opened.value()));
+        }
+        const Result<MediaHandle> picture = MediaHandle::probeIn(MediaType::Image, *folder, leaf, hashes);
+        if (!picture)
+            return broken(QStringLiteral("The view picture %1 cannot be read: %2").arg(shown, picture.error().message));
+        loaded.pictures.append(Value(picture.value()));
+        loaded.settings.append(QJsonObject{{"camera", entry.value(QStringLiteral("camera"))},
+                                           {"window", entry.value(QStringLiteral("window"))},
+                                           {"weight", entry.value(QStringLiteral("weight"))},
+                                           {"fade_bottom", entry.value(QStringLiteral("fade_bottom"))}});
+    }
+    return loaded;
+}
+
 class SaveCharacterKernel : public NodeKernel {
 public:
     // Under validate: the name is one a character can have.
@@ -138,8 +189,6 @@ public:
         const QByteArray leaf = QFile::encodeName(name.value());
         struct stat info {};
         const bool exists = ::fstatat(parent->fd(), leaf.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0;
-        if (exists && !replace)
-            return alreadySaved(name.value());
         if (!exists && ::mkdirat(parent->fd(), leaf.constData(), 0777) != 0)
             return errno == EEXIST ? Result<Values>(alreadySaved(name.value()))
                                    : Result<Values>(makeInputError(writeFailureCode(errno), kName,
@@ -147,7 +196,10 @@ public:
                                                                        .arg(name.value(), QString::fromLocal8Bit(std::strerror(errno)))));
         const Result<FolderFd> dir = parent->below(name.value(), false);
         if (!dir)
-            return dir.errors();
+            return exists && !replace ? Result<Values>(alreadySaved(name.value())) : Result<Values>(dir.errors());
+        // A folder Add View made holds views and no splat: it is not a saved character yet, so it is written into without Overwrite.
+        if (exists && !replace && ::fstatat(dir->fd(), kCharacterSplat, &info, AT_SYMLINK_NOFOLLOW) == 0)
+            return alreadySaved(name.value());
         const Errors written = write(*dir, context, name.value(), ply, photo, matte);
         if (hasErrors(written)) {
             if (!exists) // a character that was not there is not left half made
@@ -159,7 +211,8 @@ public:
 
 private:
     // The files of the character: the splat, the pictures that were given, meta.json last; a picture not given this time is taken away, so
-    // a replaced character is never part the old one.
+    // a replaced character is never part the old one. views/ and views.json (Add View's) are not touched: they are not part of what a
+    // save replaces.
     static Errors write(const FolderFd &dir, const NodeContext &context, const QString &name, const QByteArray &ply, const QByteArray &photo,
                         const QByteArray &matte) {
         if (const Errors made = putFile(dir, kCharacterSplat, ply); hasErrors(made))
@@ -201,6 +254,12 @@ public:
             const QFileInfo info(characterFolder(name.value()) + QLatin1Char('/') + QLatin1String(leaf));
             parts << QStringLiteral("%1:%2").arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
         }
+        // The views too: what is listed (views.json) and each picture of views/, so a view added or changed runs this again.
+        const QString folder = characterFolder(name.value());
+        const QFileInfo list(folder + QLatin1Char('/') + QLatin1String(kViewsList));
+        parts << QStringLiteral("%1:%2").arg(list.size()).arg(list.lastModified().toMSecsSinceEpoch());
+        for (const QFileInfo &view : QDir(folder + QLatin1Char('/') + kViewsFolder).entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name))
+            parts << QStringLiteral("%1:%2:%3").arg(view.fileName()).arg(view.size()).arg(view.lastModified().toMSecsSinceEpoch());
         return parts.join(QLatin1Char(' '));
     }
 
@@ -242,6 +301,11 @@ public:
             else if (picture.error().code != QLatin1String("file_not_found"))
                 return picture.errors();
         }
+        const Result<LoadedViews> views = loadViews(*dir, *context.hashes);
+        if (!views)
+            return views.errors();
+        values.insert(QStringLiteral("views"), Value::list(views->pictures));
+        values.insert(QStringLiteral("views_json"), Value(QString::fromUtf8(QJsonDocument(views->settings).toJson(QJsonDocument::Compact))));
         return Result<Values>(values, warnings);
     }
 

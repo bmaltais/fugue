@@ -375,6 +375,125 @@ private slots:
         QVERIFY(made.errors().first().message.contains("views.json"));
         QCOMPARE(bytesOf(list.fileName()), QByteArray("{not a list"));
     }
+
+    // #1100: Add View x3, then Save (over the views-only folder, no Overwrite), then Load: the pictures, cameras, weights and order come back.
+    void threeViewsSavedAndLoadedComeBackWithTheirCamerasWeightsAndOrder() {
+        const std::array<MediaHandle, 3> pictures{viewPicture(11), viewPicture(12), viewPicture(13)};
+        const std::array<Values, 3> more{Values{{"azimuth", Value(0.0)}, {"weight", Value(1.5)}},
+                                         Values{{"azimuth", Value(90.0)}, {"elevation", Value(-10.0)}, {"distance", Value(0.8)}, {"x", Value(0.25)}, {"w", Value(0.5)}, {"fade_bottom", Value(0.3)}},
+                                         Values{{"azimuth", Value(180.0)}, {"roll", Value(5.0)}, {"target_y", Value(0.1)}, {"lens", Value(1.5)}, {"weight", Value(3.0)}}};
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(addView("Viewed", pictures[i], more[i]).ok());
+        QVERIFY(!characterNames().contains("Viewed")); // views only: not listed, not loadable
+        QVERIFY(!load("Viewed").ok());
+        const QByteArray list = bytesOf(characterFolder("Viewed") + "/views.json");
+
+        const Result<Values> saved = save("Viewed"); // no Overwrite: a folder with no splat is not a saved character yet
+        QVERIFY2(saved.ok(), qPrintable(message(saved)));
+        QCOMPARE(bytesOf(characterFolder("Viewed") + "/views.json"), list);
+        QCOMPARE(pngsOf("Viewed").size(), 3);
+        QVERIFY(characterNames().contains("Viewed"));
+        const Result<Values> refused = save("Viewed"); // now it is saved, and needs Overwrite
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.errors().first().input, QStringLiteral("name"));
+
+        const auto expectViews = [&](const Result<Values> &loaded) {
+            QVERIFY2(loaded.ok(), qPrintable(message(loaded)));
+            const Value views = loaded.value().value("views");
+            QVERIFY(views.isList());
+            QCOMPARE(views.items().size(), 3);
+            for (int i = 0; i < 3; ++i)
+                QCOMPARE(pixels(views.items().at(i)).data, pixels(Value(pictures[i])).data);
+            const QJsonArray settings = QJsonDocument::fromJson(loaded.value().value("views_json").text().toUtf8()).array();
+            QCOMPARE(settings.size(), 3);
+            const std::array<double, 3> azimuths{0, 90, 180}, weights{1.5, 1, 3}, fades{0, 0.3, 0};
+            for (int i = 0; i < 3; ++i) {
+                const QJsonObject entry = settings.at(i).toObject();
+                QCOMPARE(entry.keys(), (QStringList{"camera", "fade_bottom", "weight", "window"}));
+                QCOMPARE(entry.value("camera").toObject().value("azimuth").toDouble(), azimuths[i]);
+                QCOMPARE(entry.value("weight").toDouble(), weights[i]);
+                QCOMPARE(entry.value("fade_bottom").toDouble(), fades[i]);
+            }
+            QCOMPARE(settings.at(1).toObject().value("window").toObject(), (QJsonObject{{"x", 0.25}, {"y", 0}, {"w", 0.5}, {"h", 1}}));
+            QCOMPARE(settings.at(1).toObject().value("camera").toObject(),
+                     (QJsonObject{{"azimuth", 90}, {"elevation", -10}, {"roll", 0}, {"distance", 0.8}, {"target_x", 0}, {"target_y", 0}, {"target_z", 0}, {"lens", 1}}));
+            QCOMPARE(settings.at(2).toObject().value("camera").toObject().value("lens").toDouble(), 1.5);
+            QCOMPARE(settings.at(2).toObject().value("camera").toObject().value("roll").toDouble(), 5.0);
+        };
+        expectViews(load("Viewed"));
+        QVERIFY(load("Viewed").value().contains("splat"));
+
+        // Overwrite replaces the character but never the views.
+        QVERIFY(save("Viewed", {{"notes", Value(QStringLiteral("again"))}, {"overwrite", Value(true)}}).ok());
+        QCOMPARE(bytesOf(characterFolder("Viewed") + "/views.json"), list);
+        QCOMPARE(pngsOf("Viewed").size(), 3);
+        expectViews(load("Viewed"));
+    }
+
+    void aDisabledViewIsLeftOutAndTheOthersKeepTheirOrder() {
+        const MediaHandle a = viewPicture(21), b = viewPicture(22), c = viewPicture(23);
+        QVERIFY(addView("Some off", a, {{"azimuth", Value(10.0)}}).ok());
+        QVERIFY(addView("Some off", b, {{"azimuth", Value(20.0)}, {"enabled", Value(false)}}).ok());
+        QVERIFY(addView("Some off", c, {{"azimuth", Value(30.0)}}).ok());
+        QVERIFY(save("Some off").ok());
+        const Result<Values> loaded = load("Some off");
+        QVERIFY2(loaded.ok(), qPrintable(message(loaded)));
+        QCOMPARE(loaded.value().value("views").items().size(), 2);
+        QCOMPARE(pixels(loaded.value().value("views").items().at(1)).data, pixels(Value(c)).data);
+        const QJsonArray settings = QJsonDocument::fromJson(loaded.value().value("views_json").text().toUtf8()).array();
+        QCOMPARE(settings.size(), 2);
+        QCOMPARE(settings.at(0).toObject().value("camera").toObject().value("azimuth").toDouble(), 10.0);
+        QCOMPARE(settings.at(1).toObject().value("camera").toObject().value("azimuth").toDouble(), 30.0);
+    }
+
+    void aCharacterWithNoViewsGivesAnEmptyListAndEmptyText() {
+        QVERIFY(save("No views").ok());
+        const Result<Values> loaded = load("No views");
+        QVERIFY2(loaded.ok(), qPrintable(message(loaded)));
+        QVERIFY(loaded.value().value("views").isList());
+        QVERIFY(loaded.value().value("views").items().isEmpty());
+        QCOMPARE(loaded.value().value("views_json").text(), QStringLiteral("[]"));
+    }
+
+    void aViewListOrPictureThatCannotBeReadIsAnErrorNamingTheFile() {
+        QVERIFY(addView("Damaged", viewPicture(31)).ok());
+        QVERIFY(save("Damaged").ok());
+        const QString picture = characterFolder("Damaged") + "/" + viewList("Damaged").at(0).toObject().value("file").toString();
+        QVERIFY(QFile::remove(picture));
+        Result<Values> loaded = load("Damaged");
+        QVERIFY(!loaded.ok());
+        QVERIFY2(loaded.errors().first().message.contains(picture), qPrintable(loaded.errors().first().message));
+
+        QFile list(characterFolder("Damaged") + "/views.json");
+        QVERIFY(list.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        list.write("{not a list");
+        list.close();
+        loaded = load("Damaged");
+        QVERIFY(!loaded.ok());
+        QVERIFY(loaded.errors().first().message.contains("views.json"));
+
+        QVERIFY(list.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        list.write(R"([{"file": "../../etc/passwd", "enabled": true}])");
+        list.close();
+        QVERIFY(!load("Damaged").ok());
+    }
+
+    void addingAViewChangesLoadCharactersKey() {
+        QVERIFY(save("Keyed").ok());
+        const NodeContext c = context("fugue/load-character", {{"name", Value(QStringLiteral("Keyed"))}});
+        const Kernels &kernels = m_kernels;
+        const QString none = kernels.node("fugue/load-character")->keyExtraFor(c);
+        QVERIFY(addView("Keyed", viewPicture(41)).ok());
+        const QString one = kernels.node("fugue/load-character")->keyExtraFor(c);
+        QVERIFY(one != none);
+        QVERIFY(addView("Keyed", viewPicture(42)).ok());
+        const QString two = kernels.node("fugue/load-character")->keyExtraFor(c);
+        QVERIFY(two != one);
+        // views.json changed alone (a weight): the key follows, even when the new text is the same size.
+        QTest::qWait(10);
+        QVERIFY(addView("Keyed", viewPicture(41), {{"weight", Value(2.0)}}).ok());
+        QVERIFY(kernels.node("fugue/load-character")->keyExtraFor(c) != two);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestCharacter)
