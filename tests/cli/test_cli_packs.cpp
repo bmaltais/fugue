@@ -124,6 +124,35 @@ private slots:
         QDir(packs()).removeRecursively();
     }
 
+    // #1084: a node whose ports use a built-in data type (fugue/splat) is enabled in the install views, with its needs.
+    void aNodeUsingABuiltinDataTypeIsEnabledWithItsNeeds() {
+        const QString dir = packs() + "/io.example.splat";
+        write(dir + "/pack.json", QJsonDocument(QJsonObject{{"manifest", 1}, {"id", "io.example.splat"}, {"version", "1.0.0"},
+                                                            {"name", "Splat"}, {"nodes", QJsonArray{"refine"}}}).toJson());
+        const QJsonObject node{{"manifest", 1}, {"id", "io.example.splat/refine"}, {"version", "1.0.0"}, {"name", "Refine"},
+                               {"needs", QJsonObject{{"gpu", true}}},
+                               {"runtime", QJsonObject{{"kind", "command"}, {"entry", "./run.sh"}}},
+                               {"inputs", QJsonArray{QJsonObject{{"name", "splat"}, {"type", "fugue/splat"}}}},
+                               {"outputs", QJsonArray{QJsonObject{{"name", "splat"}, {"type", "fugue/splat"}}}}};
+        write(dir + "/refine/node.json", QJsonDocument(node).toJson());
+
+        const QJsonObject pack = fugue({"pack", "list", "--json"}).json().value("data").toObject().value("packs").toArray().at(0).toObject();
+        QCOMPARE(pack.value("nodes").toArray().size(), 1);
+        QVERIFY(pack.value("disabled_nodes").toArray().isEmpty());
+        QCOMPARE(pack.value("needs").toObject().value("gpu").toBool(), true);
+        QVERIFY(pack.value("needs_lines").toArray().contains("Can use the GPU"));
+
+        // pack add reads the same way: the question a person answers lists the GPU (answered no here).
+        if (QStandardPaths::findExecutable("script").isEmpty())
+            QSKIP("script (util-linux) is needed to give the program a terminal");
+        const QString source = m_dir.filePath("source-splat");
+        QVERIFY(QDir().rename(dir, source)); // the add source lies outside the packs folder
+        int exitCode = -1;
+        const QString asked = atTerminal({"pack", "add", source}, "n\n", &exitCode);
+        QVERIFY2(asked.contains("Can use the GPU"), qPrintable(asked));
+        QDir(source).removeRecursively();
+    }
+
     void everythingElseNeedsAPerson() {
         const QString source = makePack(m_dir.filePath("source"), "io.example.tools", "1.0.0");
         const Outcome add = fugue({"pack", "add", source, "--json"});

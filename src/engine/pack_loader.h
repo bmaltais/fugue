@@ -127,6 +127,12 @@ struct PackReport {
 // for a copy that is only looked at (a staged update or install), whose secrets must never stand in for the installed pack's.
 enum class PackDigest { Record, Leave };
 
+// Declares the built-in pack's port types (fugue/splat, fugue/points, ...: its pack.json, compiled into the binary) in a
+// registry that does not load the built-in nodes. A scratch registry that only looks at a pack on disk (`pack list`, the install
+// and trust question) needs them, or a node whose ports use one is dropped and its `needs` are lost. The real registry gets
+// them from loadPack of the built-in pack, the same declarations. Does nothing when the binary has no built-in pack.
+void addBuiltinPortTypes(Registry &registry);
+
 // Loads one pack folder into the registry: its declared types, then its nodes, and sets the
 // installed version of the pack (Registry::setPackVersion) when the pack is enabled.
 LoadedPack loadPack(Registry &registry, const QString &folder, PackOrigin origin = PackOrigin::Disk,

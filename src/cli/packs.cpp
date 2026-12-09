@@ -158,6 +158,7 @@ QJsonObject addedJson(const PackAdded &added) {
 
 Reply packList(const Command &, Context &) {
     Registry scratch;
+    addBuiltinPortTypes(scratch);
     const PackReport report = loadPacks(scratch, packSearchPaths(), inheritedPackPaths());
     const TrustStore trust;
     QJsonArray packs;
@@ -522,6 +523,7 @@ Reply packSecret(const Command &command, Context &) {
 
 Reply packInfo(const Command &command, Context &) {
     Registry scratch;
+    addBuiltinPortTypes(scratch);
     const PackRef ref = parsePackRef(command.positionals.at(0));
     const PackReport report = loadPacks(scratch, packSearchPaths(), inheritedPackPaths());
     const TrustStore trust;
