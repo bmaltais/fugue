@@ -358,6 +358,38 @@ private slots:
         QVERIFY(sandbox::plainLines({}, true).first().startsWith("Runs in a sandbox"));
     }
 
+    // needs.files.characters (#1101): the characters folder, which Fugue names (a project's may lie where no read grant may), read-only.
+    void theCharactersFolderIsBoundReadOnlyOnlyWhenTheNodeAsksAndOnlyThatFolder() {
+        const QString characters = m_root.path() + "/chars/characters";
+        write(characters + "/ann/splat.ply", "ply");
+        QDir().mkpath(m_root.path() + "/chars/pack");
+        const Result<sandbox::Needs> asks = sandbox::parseNeeds({{"files", QJsonObject{{"characters", true}}}});
+        QVERIFY2(asks.ok(), qPrintable(asks.error().message));
+        QVERIFY(asks->characters);
+        QVERIFY(asks->readPaths.isEmpty());
+        QVERIFY(!sandbox::parseNeeds({{"files", QJsonObject{{"characters", "yes"}}}}).ok());
+        QVERIFY(!sandbox::parseNeeds({{"files", QJsonObject{{"read", QJsonArray{"/etc"}}, {"characters", true}}}}).ok()); // another grant is still refused
+        QCOMPARE(sandbox::plainLines(*asks, true).mid(0, 1), QStringList{"Can read the saved characters"});
+        QVERIFY(sandbox::merged(*asks, {}).characters);
+
+        sandbox::Profile profile;
+        profile.packDir = m_root.path() + "/chars/pack";
+        profile.program = "/usr/bin/true";
+        profile.charactersDir = characters;
+        QVERIFY(!boundFd(sandbox::build(profile), "--ro-bind-fd", characters)); // not asked
+        profile.needs = *asks;
+        const sandbox::Command command = sandbox::build(profile);
+        QVERIFY2(command.refused.isEmpty(), qPrintable(command.refused));
+        QVERIFY(boundFd(command, "--ro-bind-fd", characters));
+        QVERIFY(!command.arguments.contains("--bind-fd") || !boundFd(command, "--bind-fd", characters));
+
+        // A folder that is a link is refused, as a read grant is.
+        const QString linked = m_root.path() + "/chars/linked";
+        QVERIFY(QFile::link(characters, linked));
+        profile.charactersDir = linked;
+        QVERIFY(sandbox::build(profile).refused.contains("needs.files.characters"));
+    }
+
     void theGpuDeviceNodesAreBoundOnlyForAGpuNode() {
         QDir().mkpath(m_root.path() + "/gpu/pack");
         sandbox::Profile profile;

@@ -60,6 +60,16 @@ constexpr const char *kSecretsUnreadable = "unreadable";
 // a derived handle) is not one of them.
 QStringList resolvedModelPaths(const QJsonValue &withPaths);
 
+// Files a pack node reads that are not inputs (`runtime.key_paths`): each entry is a path under the characters root
+// (engine/characters.h), "/"-separated, every segment a literal name or a whole `{input}` that stands for that input's text.
+// What lies under the paths (each file's relative path, size and mtime) is part of the node's cache key, so a folder that
+// gained, lost or changed a file runs the node again. A value that is not a character name (characterName) is an error on
+// its input, never a look outside the root. The request also carries the root as `characters_dir`; `needs.files.characters`
+// binds it read-only in the sandbox.
+//
+// What is wrong with a manifest's key_paths (a list of such templates, each `{input}` one of `inputNames`), or empty.
+QString keyPathsProblem(const QJsonValue &keyPaths, const QStringList &inputNames);
+
 // The resident-model key of a node type's persistent program, "program:<type id>"; empty for a
 // type whose program is not one (not persistent, or no `needs.gpu`). A node of the type keeps
 // it among its own models, so making room for the node does not stop its program.
@@ -74,6 +84,10 @@ public:
     ~CommandKernel() override;
 
     Result<Values> run(const NodeContext &context) override;
+    // A value of a key_paths input that is not a character name, with no run (an input not known yet is left out).
+    Errors check(const NodeContext &context) const override;
+    // What lies under the node's key_paths now.
+    QString keyExtraFor(const NodeContext &context) const override;
 
     // `fugue node test`: every node with a pack version runs in the sandbox, whatever trust.json says of an installed pack of
     // the same id and version (its sandbox-off is not the folder under test's), and whatever its id.

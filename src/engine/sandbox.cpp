@@ -200,8 +200,11 @@ Result<Needs> parseNeeds(const QJsonObject &needs, const QString &homeFolder) {
         if (!read)
             return read.error();
         result.readPaths = *read;
+        if (const QJsonValue characters = object.value("characters"); !characters.isUndefined() && !characters.isBool())
+            return makeError(QStringLiteral("invalid_document"), QStringLiteral("needs.files.characters must be true or false."));
+        result.characters = object.value("characters").toBool(false);
     } else if (!files.isUndefined() && !files.isBool()) {
-        return makeError(QStringLiteral("invalid_document"), QStringLiteral("needs.files must be {\"read\": [...]}."));
+        return makeError(QStringLiteral("invalid_document"), QStringLiteral("needs.files must be {\"read\": [...], \"characters\": true}."));
     }
     return result;
 }
@@ -216,6 +219,7 @@ Needs merged(const Needs &a, const Needs &b) {
     result.network = a.network || b.network;
     result.gpu = a.gpu || b.gpu;
     result.gpuApi = a.gpuApi == QLatin1String("vulkan") || b.gpuApi == QLatin1String("vulkan") ? QStringLiteral("vulkan") : (a.gpuApi.isEmpty() ? b.gpuApi : a.gpuApi);
+    result.characters = a.characters || b.characters;
     result.readPaths = a.readPaths;
     for (const QString &path : b.readPaths)
         if (!result.readPaths.contains(path))
@@ -234,7 +238,9 @@ QStringList needsLines(const Needs &needs, bool hasSetup, const QString &homeFol
         lines << QStringLiteral("Can use the GPU");
     for (const QString &path : needs.readPaths)
         lines << QStringLiteral("Can read %1").arg(shown(path, home));
-    if (!needs.readPaths.isEmpty()) // what a folder holds is not scanned: another program's socket or FIFO in it is in reach
+    if (needs.characters)
+        lines << QStringLiteral("Can read the saved characters");
+    if (!needs.readPaths.isEmpty() || needs.characters) // what a folder holds is not scanned: another program's socket or FIFO in it is in reach
         lines << QStringLiteral("Can connect to a socket or write to a FIFO in a folder it can read");
     return lines;
 }
@@ -244,7 +250,7 @@ QStringList plainLines(const Needs &needs, bool sandboxed, bool hasSetup, const 
     if (!sandboxed)
         lines << QStringLiteral("NOT sandboxed: this pack's program runs as you.");
     lines << needsLines(needs, hasSetup, homeFolder);
-    if (sandboxed && !needs.network && !needs.gpu && needs.readPaths.isEmpty())
+    if (sandboxed && !needs.network && !needs.gpu && needs.readPaths.isEmpty() && !needs.characters)
         lines << QStringLiteral("Runs in a sandbox: it sees only its own folder, the files it is given and the run's work folder.");
     return lines;
 }
@@ -438,30 +444,36 @@ Command build(const Profile &profile) {
                 refuse(QStringLiteral("The work folder: ") + why);
 
         // needs.files.read, checked again on what was opened: a root registered since the load, or a link swapped in, is caught.
-        for (const QString &path : profile.needs.readPaths) {
+        // The characters folder is Fugue's own and may lie in a project's root, so it skips grantProblem(); it is still opened
+        // without links and must be where it was looked at.
+        const auto grantRead = [&](const QString &path, const QString &what, bool own) {
             beneath::Fd fd = beneath::openNoLinks(path, O_PATH);
             if (!fd) {
                 if (errno != ENOENT) // a grant that is not there is left out, as before
-                    refuse(QStringLiteral("needs.files.read: %1 cannot be opened without following a link (%2); the sandbox binds only a path with no link in it.")
-                               .arg(shown(path, realHome(home)), beneath::lastProblem()));
-                continue;
+                    refuse(QStringLiteral("%1: %2 cannot be opened without following a link (%3); the sandbox binds only a path with no link in it.")
+                               .arg(what, shown(path, realHome(home)), beneath::lastProblem()));
+                return;
             }
             const QString real = beneath::realPathOf(fd.get());
             struct stat info {};
             if (::fstat(fd.get(), &info) != 0 || !(S_ISREG(info.st_mode) || S_ISDIR(info.st_mode))) {
-                refuse(QStringLiteral("needs.files.read: %1 is not a file or a folder.").arg(shown(path, realHome(home))));
-                continue;
+                refuse(QStringLiteral("%1: %2 is not a file or a folder.").arg(what, shown(path, realHome(home))));
+                return;
             }
             if (real.isEmpty() || real != QDir::cleanPath(path)) {
-                refuse(QStringLiteral("needs.files.read: %1 is not where it was looked at.").arg(shown(path, realHome(home))));
-                continue;
+                refuse(QStringLiteral("%1: %2 is not where it was looked at.").arg(what, shown(path, realHome(home))));
+                return;
             }
-            if (const QString why = grantProblem(real, home); !why.isEmpty()) {
-                refuse(QStringLiteral("needs.files.read: ") + why);
-                continue;
+            if (const QString why = own ? QString() : grantProblem(real, home); !why.isEmpty()) {
+                refuse(what + QStringLiteral(": ") + why);
+                return;
             }
             binder.bindFd("--ro-bind-fd", std::move(fd), real);
-        }
+        };
+        for (const QString &path : profile.needs.readPaths)
+            grantRead(path, QStringLiteral("needs.files.read"), false);
+        if (profile.needs.characters && !profile.charactersDir.isEmpty())
+            grantRead(QDir::cleanPath(profile.charactersDir), QStringLiteral("needs.files.characters"), true);
 
         QStringList roots;
         for (const QString &root : profile.modelRoots)

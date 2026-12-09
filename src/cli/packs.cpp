@@ -98,7 +98,7 @@ PackPrompts terminalPrompts(Context &context) {
 }
 
 QJsonObject needsJson(const sandbox::Needs &needs) {
-    return QJsonObject{{"network", needs.network}, {"gpu", needs.gpu}, {"read", QJsonArray::fromStringList(needs.readPaths)}};
+    return QJsonObject{{"network", needs.network}, {"gpu", needs.gpu}, {"read", QJsonArray::fromStringList(needs.readPaths)}, {"characters", needs.characters}};
 }
 
 // What a pack's programs may do (6.7.1): whether they run in the sandbox, what they declared, and the plain lines the Trust

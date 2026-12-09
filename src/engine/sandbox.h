@@ -35,10 +35,12 @@ struct Needs {
     bool gpu = false;        // the device nodes of NVIDIA's driver are bound (and /dev/dri/renderD* when gpu.api is "vulkan")
     QString gpuApi;          // gpu.api as declared ("any", "cuda", "vulkan"), empty when none
     QStringList readPaths;   // absolute, cleaned, `~` as the canonical home
+    bool characters = false; // needs.files.characters: the saved characters' folder, read-only (Profile::charactersDir)
 };
 
 // `needs.gpu` is an object (6.3) or `true`; `network` a bool; `files` is a bool (the old form: nothing is granted) or
-// `{"read": [...]}` of absolute paths or `~/...` (`home` stands for ~; empty: the user's home folder). A `write` list that is
+// `{"read": [...], "characters": bool}`: absolute paths or `~/...` (`home` stands for ~; empty: the user's home folder), and
+// whether the characters folder is read-only in reach. A `write` list that is
 // not empty is refused: write grants are not supported yet (a program returns files as outputs). A `read` path must pass
 // grantProblem(). Unknown keys are not this module's business.
 Result<Needs> parseNeeds(const QJsonObject &needs, const QString &home = {});
@@ -79,6 +81,7 @@ struct Profile {
     Needs needs;
     QStringList modelFiles;        // read-only: the model files it is given; each must lie in one of `modelRoots`, else refused
     QStringList modelRoots;        // the model folders
+    QString charactersDir;         // Run: bound read-only when needs.characters; Fugue's own (never the manifest's), so no grantProblem()
     QStringList handedFiles;       // read-only: the media files it is given; a link among them binds its target only inside a model root
     QString program;               // run inside: the node's entry, or the setup command's program
     QStringList arguments;

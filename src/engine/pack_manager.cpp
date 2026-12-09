@@ -870,7 +870,7 @@ bool samePack(const PackSummary &shown, const PackSummary &now) {
     // `permissions` are the needs lines (network, the setup's network, GPU, each read grant); the needs are compared as well.
     return shown.id == now.id && shown.version == now.version && shown.setupCommand == now.setupCommand
            && shown.permissions == now.permissions && shown.needs.network == now.needs.network && shown.needs.gpu == now.needs.gpu
-           && shown.needs.gpuApi == now.needs.gpuApi && shown.needs.readPaths == now.needs.readPaths && shown.secrets == now.secrets && shown.runtimeKinds == now.runtimeKinds
+           && shown.needs.gpuApi == now.needs.gpuApi && shown.needs.readPaths == now.needs.readPaths && shown.needs.characters == now.needs.characters && shown.secrets == now.secrets && shown.runtimeKinds == now.runtimeKinds
            && shown.nodes == now.nodes
            && (shown.source.commit.isEmpty() || shown.source.commit == now.source.commit);
 }

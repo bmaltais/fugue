@@ -22,7 +22,7 @@ at once and what to unload.
 | `gpu.parallel` | Opt in to running beside other GPU work. Default false. |
 | `memory_mb` | Your estimate of system memory. |
 | `network` | The node uses the network. Without it the program has no network at all. |
-| `files` | `{"read": [...]}`: folders or files outside its run folder that it may read (absolute, or `~/...`). Fugue refuses secret and system places (`~/.ssh`, any dot folder in the home folder, `/etc`, Fugue's own folders). There is no write grant: a program writes in its work folder and names its files as outputs. |
+| `files` | `{"read": [...]}`: folders or files outside its run folder that it may read (absolute, or `~/...`). Fugue refuses secret and system places (`~/.ssh`, any dot folder in the home folder, `/etc`, Fugue's own folders). There is no write grant: a program writes in its work folder and names its files as outputs. `{"characters": true}` beside `read` makes the saved characters' folder (the request's `characters_dir`) readable, read-only, also inside a project; see [`key_paths`](manifest.md#key_paths-folders-in-the-cache-key). |
 | `resources` | The [resource types](types.md) it reads. |
 
 - **The estimates are not trusted.** The scheduler measures free memory itself. Report a result's
