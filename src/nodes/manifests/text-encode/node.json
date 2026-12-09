@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/text-encode",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "name": "Text Encode",
   "description": "Turns a prompt into conditioning for the Sampler, with the model's text encoder, and carries the reference pictures of an edit, or the first frame of a clip, to it. Kept while only the sampling changes, so a new seed does not encode the prompt again.",
   "category": "Diffusion",
@@ -36,6 +36,8 @@
     {"name": "vision_size", "type": "number", "label": "Vision size", "default": 768, "min": 0, "max": 4096, "step": 64, "integer": true, "advanced": true,
      "shown_when": {"edit_format": ["Krea 2 Edit"]},
      "description": "Krea 2 Edit: the long side, in pixels, of each reference the text encoder sees (a larger one is scaled down; 0 keeps it). Lower follows the instruction more, higher keeps more likeness: try 1024 for people, 512 for a stubborn scene change. Trained at 384 to 768."},
+    {"name": "clip_skip", "type": "number", "label": "CLIP skip", "optional": true, "advanced": true, "integer": true, "min": 1, "max": 12, "step": 1,
+     "description": "Which layer of the CLIP text encoder the prompt is read from, counted from the end: 1 is the last layer, 2 the one before it (ComfyUI's CLIP Set Last Layer at -2, 1 at -1). Unset: the model's own, 1 for SD 1.5 and 2 for SD 2, SDXL and SD3. Many anime and Pony checkpoints are trained for 2. Only SD 1.5, SD 2, SDXL and SD3 read it (FLUX.1 takes only CLIP-L's pooled vector, which it does not change); other models ignore it."},
     {"name": "first_frame", "type": "image", "label": "First frame", "optional": true,
      "description": "The picture a clip starts from, for an image-to-video model (Wan 2.2 I2V or TI2V). It is scaled to cover the size of Clip and cut from the middle."},
     {"name": "clip", "type": "fugue/latent", "label": "Clip", "optional": true,
