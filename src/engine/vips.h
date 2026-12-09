@@ -38,4 +38,11 @@ Error vipsError(const vips::VError &error, const QString &code = QStringLiteral(
 // 255 for full read it right (#867); an image of any other format as it is.
 vips::VImage eightBitIfWorking(const vips::VImage &image);
 
+// Whether the image has an alpha channel, decided by its bands as the pixel nodes read them (pixel_io.cpp): two (gray and alpha) or
+// four (color and alpha). Not by VImage::has_alpha(), which asks the interpretation too: a picture a node made by joining a mask
+// as a band (Remove Background) is "multiband", and libvips then says it has none.
+inline bool hasAlphaBand(const vips::VImage &image) {
+    return image.bands() == 2 || image.bands() == 4;
+}
+
 } // namespace fugue
