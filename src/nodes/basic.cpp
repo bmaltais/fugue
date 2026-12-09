@@ -278,13 +278,7 @@ public:
 
         // The pixels as a PNG the engine can write (8 or 16 bit), made from a copy so an input
         // file is never the one read and written.
-        const Result<vips::VImage> pixels = context.input("image").media().image();
-        if (!pixels)
-            return pixels.errors();
-        const Result<MediaHandle> memory = MediaHandle::fromImage(pixels.value());
-        if (!memory)
-            return memory.errors();
-        const Result<MediaHandle> scratch = memory->saved(context.workDir, QStringLiteral("source"), *context.hashes);
+        const Result<MediaHandle> scratch = scratchPng(context, context.input("image").media(), QStringLiteral("source"));
         if (!scratch)
             return scratch.errors();
 

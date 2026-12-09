@@ -164,7 +164,7 @@ bool widgetFits(const QString &widget, const InputSpec &input) {
         return type == "number";
     if (widget == "line" || widget == "multiline" || widget == "file" || widget == "folder" ||
         widget == "color" || widget == "mask" || widget == "paint" || widget == "canvas" || widget == "skill" || widget == "crop" ||
-        widget == "style")
+        widget == "style" || widget == "character")
         return type == "text";
     if (widget == "toggle")
         return type == "boolean";

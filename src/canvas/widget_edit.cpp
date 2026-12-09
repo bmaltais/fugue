@@ -6,6 +6,7 @@
 
 #include "canvas/canvas_model.h"
 #include "canvas/input_links.h"
+#include "engine/characters.h"
 #include "engine/compiler.h"
 #include "engine/file_hashes.h"
 #include "engine/group_library.h"
@@ -347,6 +348,21 @@ QVariantMap WidgetEdit::noStyleRow(const QString &current) {
 QString WidgetEdit::textIn(const QString &node, const QString &input) const {
     const QVariant stored = value(node, input);
     return (stored.isValid() ? stored : spec(node, input).value("default")).toString();
+}
+
+QVariantList WidgetEdit::characters(const QString &node, const QString &input) const {
+    QVariantList rows;
+    if (target(node, input).widget != QLatin1String("character"))
+        return rows;
+    const QString current = textIn(node, input);
+    const QStringList names = characterNames();
+    if (!current.isEmpty() && !names.contains(current))
+        rows << QVariantMap{{"text", tr("%1 (not saved)").arg(current)}, {"value", current}, {"checked", true}};
+    for (const QString &name : names)
+        rows << QVariantMap{{"text", name}, {"value", name}, {"checked", name == current}};
+    if (rows.isEmpty())
+        rows << QVariantMap{{"text", tr("No character saved yet")}, {"note", tr("Save one with Save Character.")}, {"enabled", false}};
+    return rows;
 }
 
 QVariantList WidgetEdit::styles(const QString &node, const QString &input) {

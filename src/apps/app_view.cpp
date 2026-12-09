@@ -21,6 +21,7 @@
 #include "apps/app_takes.h"
 #include "canvas/widget_edit.h"
 #include "engine/app_input.h"
+#include "engine/characters.h"
 #include "engine/prompt_styles.h"
 #include "engine/error.h"
 #include "engine/file_roots.h"
@@ -396,6 +397,18 @@ QVariantMap AppView::fieldFor(const app::AppInput &described, const TabState &st
                                    {"text", skill.source == SkillSource::Workflow
                                                 ? skill.name
                                                 : tr("%1 (%2)").arg(skill.name, skillSourceName(skill.source))}};
+        field.insert("kind", QStringLiteral("choice"));
+        field.insert("choices", choices);
+    }
+    // A character is picked from the ones kept in the documents folder (engine/characters.h), as on the node's card.
+    if (described.spec && described.spec->widget() == QLatin1String("character")) {
+        const QString held = value.toString();
+        QVariantList choices;
+        const QStringList names = characterNames();
+        if (!held.isEmpty() && !names.contains(held))
+            choices << QVariantMap{{"value", held}, {"text", tr("%1 (not saved)").arg(held)}};
+        for (const QString &name : names)
+            choices << QVariantMap{{"value", name}, {"text", name}};
         field.insert("kind", QStringLiteral("choice"));
         field.insert("choices", choices);
     }

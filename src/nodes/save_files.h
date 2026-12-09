@@ -12,6 +12,7 @@
 #include <QString>
 
 #include "engine/atomic_file.h"
+#include "engine/media.h"
 #include "engine/node_kernel.h"
 #include "engine/result.h"
 
@@ -56,6 +57,10 @@ Errors saveLocationProblems(const NodeContext &context, const QString &extension
 // `run` section holding what was used upstream (11.7). `embed` is full, no-prompts or none. Empty
 // for none, and empty with a warning when the run did not start from a document (a compiled graph).
 Result<QByteArray> workflowToEmbed(const NodeContext &context, const QString &embed, const QString &what);
+
+// `image` as a PNG file in the node's work folder (`name`, no extension): made from a copy of the pixels, so an input file is never the
+// one read and written. The Save nodes that write a picture take its bytes from it.
+Result<MediaHandle> scratchPng(const NodeContext &context, const MediaHandle &image, const QString &name);
 
 // The names a save numbers: `<name>.<ext>`, then `<name>-2.<ext>`, `-3`, ...
 QString numberedName(const QString &name, int n, const QString &extension);

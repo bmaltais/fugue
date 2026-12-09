@@ -138,6 +138,8 @@ Rectangle {
                  : skillUpdated ? qsTr("Skill updated · %1").arg(literal) : literal
         if (kind === "style")
             return typeof literal === "string" && literal !== "" ? edits.styleName(literal) : qsTr("Choose a style")
+        if (kind === "character")
+            return typeof literal === "string" && literal !== "" ? literal : qsTr("Choose a character")
         // A multiline well shows all its lines (the card sizes the row for them; the port's `value` is only the first, for a one-line face).
         if (tall && typeof literal === "string")
             return literal
@@ -147,7 +149,7 @@ Rectangle {
     }
     // The glyph after the value (a Lucide name): what a click at the right end opens.
     readonly property string glyph: !editable ? ""
-        : kind === "choice" || kind === "model" || kind === "canvas" || kind === "skill" || kind === "style" ? "chevron-down"
+        : kind === "choice" || kind === "model" || kind === "canvas" || kind === "skill" || kind === "style" || kind === "character" ? "chevron-down"
         : kind === "seed" ? "dices"
         : kind === "folder" ? "folder"
         : kind === "file" ? "file"
@@ -460,6 +462,8 @@ Rectangle {
             return openMenu(skillEntries())
         case "style":
             return openMenu(edits.styles(nodeId, name), "style")
+        case "character":
+            return openMenu(edits.characters(nodeId, name))
         case "canvas":
             return openMenu(canvasEntries(), "canvases")
         case "seed":
@@ -756,6 +760,7 @@ Rectangle {
                 return error = edits.openSkillFolder(nodeId, name)
             return edits.setValue(nodeId, name, value)
         case "choice":
+        case "character":
             return edits.setValue(nodeId, name, value)
         case "style":
             return edits.pickStyle(nodeId, name, value)

@@ -1,0 +1,25 @@
+{
+  "manifest": 1,
+  "id": "fugue/load-character",
+  "version": "1.0.0",
+  "name": "Load Character",
+  "description": "Loads a 3D character kept with Save Character: its splat with the camera of its photo that it was saved with, its photo, its matte and its notes. Render Splat, Straighten Splat and the other splat nodes work on it as on the splat of Object to 3D.",
+  "category": "Basic",
+  "keywords": ["3d", "splat", "gaussian", "character", "open", "load", "library", "reuse", "input"],
+  "runtime": {"kind": "builtin"},
+  "needs": {"files": true},
+  "inputs": [
+    {"name": "name", "type": "text", "label": "Character", "widget": "character",
+     "description": "A character in Documents/Fugue/characters, kept with Save Character."}
+  ],
+  "outputs": [
+    {"name": "splat", "type": "fugue/splat", "label": "Splat",
+     "description": "The 3D object as it was saved, with its camera and photo."},
+    {"name": "photo", "type": "image", "label": "Photo",
+     "description": "The picture the object was made from. Empty when none was saved."},
+    {"name": "matte", "type": "image", "role": "mask", "label": "Matte",
+     "description": "The object's mask. Empty when none was saved."},
+    {"name": "notes", "type": "text", "label": "Notes",
+     "description": "The notes saved with it. Empty when there are none."}
+  ]
+}
