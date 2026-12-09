@@ -91,6 +91,7 @@ private slots:
         const FileRoots roots = FileRoots::defaults(path("cwd"));
         QVERIFY(roots.read.contains(QDir::homePath()));
         QVERIFY(roots.read.contains(inputsDir())); // the inputs folder, wherever the pictures folder is
+        QVERIFY(roots.read.contains(documentsDir())); // what is written there can be read, wherever a project keeps it
         QVERIFY(roots.write.contains(path("cwd")));
         QVERIFY(roots.write.contains(QDir::homePath() + "/Documents/Fugue"));
         QCOMPARE(roots.write.size(), 3); // and the output folder, which holds the inputs folder
