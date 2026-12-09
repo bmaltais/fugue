@@ -6752,6 +6752,21 @@ the engine's 1000). Denoise below 1 does not match: ComfyUI cuts the last `steps
 schedule (strength_args.h, #244), and on a 4 to 6 step schedule, crowded near 1, that leaves one or two steps. The table
 is on #341. The opt-in reading is the Sampler's `denoise_mode` (below).
 
+**CLIP skip and distilled guidance (ComfyUI's CLIPSetLastLayer and FluxGuidance; the engine at the fork pin 7b9e178).**
+Text Encode 1.5.0 has an advanced, optional `clip_skip` (an integer from 1 to 12, empty by default): which layer of the CLIP
+text encoder the prompt is read from, counted from the end, so 1 is the last layer and 2 the one before it, ComfyUI's
+CLIP Set Last Layer at -1 and -2. It is sent as the engine option `clip_skip` in the encode request only (the conditioning
+carries it; the Sampler sends nothing), and only when set: empty is the model's own (the engine's `resolve_clip_skip`: 1 for
+SD 1.5, 2 for SD 2, SDXL and SD3), and the request and its inputs are as before. Models with no CLIP text encoder ignore it, and so
+does FLUX.1, which reads only CLIP-L's pooled vector. The Sampler 1.7.0 has an advanced, optional `distilled_guidance` (a
+number from 0 to 100, step 0.1, empty by default), sent as `sample.guidance.distilled_guidance` and only then: the guidance
+value a guidance-distilled model takes as an input (FLUX.1 Dev, Kontext, Fill and Depth, Hunyuan Video), which the engine
+otherwise sets to 3.5. It is not Guidance (`sample.guidance.txt_cfg`, the CFG), which stays 1 for those models; models with no guidance
+input ignore it. The row is advanced and always shown, not only for FLUX.1: `shown_when` reads only the node's own inputs (the
+Edit format note below), so its description names the models. The helper needs no change: it hands every request param to the
+engine's option table, which has both names. Both bumps change the key of an existing Text Encode and Sampler once (the version is in
+the key, as for Count above); no other node's key moves. Neither was run on a GPU.
+
 **Reference size (#342, 2026-11-23; the engine at 3b12781f).** Text Encode 1.1.0 has an advanced `reference_size`:
 `auto` (the default) or `exact`. At the pin the engine sizes every reference itself before the VAE, in
 `src/api/generation_image.cpp` (`reference_pixels`): to at most 1 MP and the output's area, aspect kept, each side

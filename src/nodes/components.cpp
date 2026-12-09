@@ -1296,6 +1296,9 @@ public:
         QJsonObject params{{"prompt", context.input(QStringLiteral("prompt")).text()},
                            {"negative_prompt", context.input(QStringLiteral("negative_prompt")).text()},
                            {"sample.guidance.txt_cfg", kGuidanceThatMakesTheNegativeSet}};
+        // CLIP skip: the encode only (the conditioning carries its effect), and only when set: unset is the model's own.
+        if (const Value skip = context.input(QStringLiteral("clip_skip")); !skip.isEmpty())
+            params.insert(QStringLiteral("clip_skip"), int(skip.number()));
         // The references change the encode too: a model that reads them in its text encoder
         // (Qwen-Image Edit), and the guidance sets an edit makes (request.cpp at the pin).
         if (const QList<MediaHandle> references = referencesInput(context); !references.isEmpty()) {
@@ -1470,6 +1473,9 @@ public:
         // Only for a schedule that reads it (not Klein's own flux2 one): the engine's default when empty.
         if (const Value shift = context.input(QStringLiteral("flow_shift")); !shift.isEmpty())
             params.insert(QStringLiteral("sample.flow_shift"), shift.number());
+        // FLUX.1's distilled guidance (ComfyUI's FluxGuidance): the engine's own (3.5) when empty, so the request is as before.
+        if (const Value distilled = context.input(QStringLiteral("distilled_guidance")); !distilled.isEmpty())
+            params.insert(QStringLiteral("sample.guidance.distilled_guidance"), distilled.number());
         // The edit's references, sent as Text Encode sent them, so both stages make one generation.
         const Result<QList<MediaHandle>> references = referencesOf(context.input(QStringLiteral("conditioning")), *context.hashes);
         if (!references)
