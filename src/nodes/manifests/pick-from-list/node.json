@@ -1,0 +1,18 @@
+{
+  "manifest": 1,
+  "id": "fugue/pick-from-list",
+  "version": "1.0.0",
+  "name": "Pick from List",
+  "description": "Picks one item out of a list of pictures, text, numbers or any other one kind of value, by its position. The first is 0; a negative position counts from the end (-1 is the last). A position past either end fails with the length. A single value counts as a list of one. A list of positions picks one item each, as a list.",
+  "category": "Basic",
+  "keywords": ["pick", "item", "index", "element", "nth", "first", "last", "batch", "list", "GetItemFromList", "ImageFromBatch", "LatentFromBatch"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "list", "type": "any", "label": "List", "takes_list": true},
+    {"name": "index", "type": "number", "label": "Index", "default": 0, "integer": true,
+     "description": "The position of the item: 0 is the first, -1 the last."}
+  ],
+  "outputs": [
+    {"name": "item", "type": "any", "label": "Item", "follows": ["list"]}
+  ]
+}

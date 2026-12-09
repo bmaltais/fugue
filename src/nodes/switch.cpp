@@ -1,5 +1,7 @@
-// If/Else Switch and Route (spec 14.1). The Switch passes on the value of one of two inputs, chosen by a boolean. Both are lazy
-// (3.2, 9.9), so only what feeds the chosen one runs.
+// If/Else Switch, Route and Pick from List (spec 14.1, 14.2). The Switch passes on the value of one of two inputs, chosen by a
+// boolean. Both are lazy (3.2, 9.9), so only what feeds the chosen one runs.
+
+#include <cmath>
 
 #include "engine/node_kernel.h"
 #include "nodes/kernels.h"
@@ -45,11 +47,32 @@ public:
     QStringList lazyInputs(const NodeType &, const Values &) const override { return {QStringLiteral("value")}; }
 };
 
+// Pick from List (spec 14.2): item `index` of the list, 0 the first, a negative index from the end. `list` takes the whole list
+// (`takes_list`), so a list of indexes is what maps the node (2.7), one pick each. A single value is a list of one (2.7).
+class PickFromListKernel : public NodeKernel {
+public:
+    Result<Values> run(const NodeContext &context) override {
+        const Value list = context.input("list");
+        const QList<Value> items = list.isList() ? list.items() : QList<Value>{list};
+        const int count = int(items.size());
+        const long long index = std::llround(context.input("index").number());
+        const long long place = index < 0 ? index + count : index;
+        if (place < 0 || place >= count)
+            return Result<Values>(makeInputError(
+                QStringLiteral("value_out_of_range"), QStringLiteral("index"),
+                QStringLiteral("The index %1 is outside the list, which has %2 %3.")
+                    .arg(index).arg(count).arg(count == 1 ? QStringLiteral("item") : QStringLiteral("items")),
+                QStringLiteral("Use 0 to %1, or -1 to -%2 to count from the end.").arg(count - 1).arg(count)));
+        return Values{{"item", items.at(int(place))}};
+    }
+};
+
 } // namespace
 
 void addSwitchKernels(Kernels &kernels) {
     kernels.add("fugue/switch", std::make_shared<SwitchKernel>());
     kernels.add("fugue/route", std::make_shared<RouteKernel>());
+    kernels.add("fugue/pick-from-list", std::make_shared<PickFromListKernel>());
 }
 
 } // namespace fugue::nodes
