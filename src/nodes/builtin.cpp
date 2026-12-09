@@ -59,6 +59,7 @@ void addBuiltinKernels(Kernels &kernels) {
     addRestoreKernels(kernels);
     addView3dKernels(kernels);
     addObject3dKernels(kernels);
+    addRenderSplatKernels(kernels);
     addRemoveBackgroundKernels(kernels);
     addSegmentKernels(kernels);
     addFindByTextKernels(kernels);

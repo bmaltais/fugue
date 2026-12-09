@@ -119,25 +119,6 @@ std::optional<splats::PredictedCamera> predictedCamera(const QString &path) {
     return std::nullopt;
 }
 
-// The fitted pose as the output's meta and the viewport take it (canvas/splat_data.h's SplatSpec).
-QJsonObject poseJson(const splats::PhotoPose &pose, int width, int height) {
-    return {{"yaw", pose.yaw},   {"pitch", pose.pitch}, {"distance", pose.distance}, {"width", width},
-            {"height", height},  {"fx", pose.fx},       {"fy", pose.fx},             {"cx", pose.cx},
-            {"cy", pose.cy},     {"iou", pose.iou}};
-}
-
-splats::PhotoPose poseFrom(const QJsonObject &json) {
-    splats::PhotoPose pose;
-    pose.yaw = json.value(QStringLiteral("yaw")).toDouble();
-    pose.pitch = json.value(QStringLiteral("pitch")).toDouble();
-    pose.distance = json.value(QStringLiteral("distance")).toDouble();
-    pose.fx = json.value(QStringLiteral("fx")).toDouble();
-    pose.cx = json.value(QStringLiteral("cx")).toDouble();
-    pose.cy = json.value(QStringLiteral("cy")).toDouble();
-    pose.iou = json.value(QStringLiteral("iou")).toDouble();
-    return pose;
-}
-
 Error noCutOut() {
     return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("image"),
                           QStringLiteral("The picture has no transparency: Object to 3D takes a cut-out of one object."),
@@ -302,7 +283,7 @@ public:
             const splats::PhotoPose found = splats::fitPhotoPose(saved, *predicted, matteOf(photo.value()), context.cancelled);
             if (context.cancelled && context.cancelled())
                 return makeError(QStringLiteral("cancelled"), QStringLiteral("Object to 3D was cancelled."));
-            pose = poseJson(found, photo->width, photo->height);
+            pose = photoPoseJson(found, photo->width, photo->height);
             if (found.iou > 0)
                 keepPose(pose, kept);
             else
@@ -310,7 +291,7 @@ public:
                                           QStringLiteral("The 3D object could not be laid over the photo, so its first view may not match it."),
                                           QStringLiteral("Cut the object out more cleanly, or try another seed.")));
         }
-        const splats::PhotoPose fitted = poseFrom(pose);
+        const splats::PhotoPose fitted = photoPoseFrom(pose);
 
         const view3d::FrameShape shape = shapeOf(context);
         view3d::Source source = fitted.source(photo->width, photo->height);
@@ -324,17 +305,10 @@ public:
         if (!frame.error.empty())
             return makeError(QStringLiteral("node_failed"), QString::fromStdString(frame.error));
 
-        Pixels view(width, height, 3), mask(width, height, 1);
-        std::copy(frame.rgb.begin(), frame.rgb.end(), view.data.begin());
-        std::copy(frame.alpha.begin(), frame.alpha.end(), mask.data.begin());
-        Result<Values> viewOut = namedOutput(std::move(view), "view");
-        if (!viewOut)
-            return viewOut;
-        Result<Values> maskOut = namedOutput(std::move(mask), "mask");
-        if (!maskOut)
-            return maskOut;
-        Values values = viewOut.value();
-        values.insert(QStringLiteral("mask"), maskOut->value(QStringLiteral("mask")));
+        Result<Values> drawn = splatViewOutputs(frame);
+        if (!drawn)
+            return drawn;
+        Values values = drawn.value();
         values.insert(QStringLiteral("splat"),
                       Value(QJsonObject{{"data", QStringLiteral("fugue/splat")},
                                         {"path", splat},

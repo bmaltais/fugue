@@ -112,6 +112,18 @@ Source framed(const Source &photo, const FrameShape &shape) {
     return out;
 }
 
+Source windowed(const Source &frame, const Window &window) {
+    if (window.whole() || !(window.width > 0 && window.height > 0))
+        return frame;
+    // Pixel centres are on whole numbers, so the frame's left edge is at -0.5 and the window's at x * width - 0.5.
+    Source out = frame;
+    out.fx = frame.fx / window.width;
+    out.fy = frame.fy / window.height;
+    out.cx = (frame.cx + 0.5 - window.x * frame.width) / window.width - 0.5;
+    out.cy = (frame.cy + 0.5 - window.y * frame.height) / window.height - 0.5;
+    return out;
+}
+
 std::optional<Projected> project(const Pose &pose, const Intrinsics &view, const Vec3 &point) {
     const Vec3 d{point[0] - pose.centre[0], point[1] - pose.centre[1], point[2] - pose.centre[2]};
     Vec3 c{};
