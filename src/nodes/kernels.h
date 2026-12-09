@@ -13,6 +13,7 @@ void addCanvasKernels(Kernels &kernels);          // canvas_nodes.cpp
 void addCameraMoveKernels(Kernels &kernels);      // camera_move.cpp
 void addChangeMaskKernels(Kernels &kernels);      // change_mask.cpp
 void addAlignToOriginalKernels(Kernels &kernels); // align_to_original.cpp
+void addFitSilhouetteKernels(Kernels &kernels);      // fit_silhouette.cpp
 void addColorMatchKernels(Kernels &kernels);      // color_match.cpp
 void addComponentKernels(Kernels &kernels);       // components.cpp
 void addCropStitchKernels(Kernels &kernels);      // crop_stitch.cpp

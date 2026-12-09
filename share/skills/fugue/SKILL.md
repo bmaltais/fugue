@@ -187,7 +187,8 @@ Every failure has a stable `code`. Fix by code, not by message text:
   `pack_update_available`, `workflow_not_embedded`, `node_bad_preview`, `list_items_dropped` (items
   that came back empty were left out of a list), `alignment_unsure`, `alignment_beyond_limits` and
   `alignment_scale_unmeasured` (Align to Original passed the edit through, or could not measure one
-  axis), `framing_mismatch` (Change Mask: the edit's shape differs from the original's, so it may not
+  axis), `fit_unsure` (Fit to Silhouette passed the picture through: the best fit added too little overlap,
+  or there was no alpha to fit), `reference_resized` (Fit to Silhouette scaled its reference to the picture), `framing_mismatch` (Change Mask: the edit's shape differs from the original's, so it may not
   line up), `color_match_unsure` (Change Mask: most of the picture changed, so the colour drift was
   only roughly taken out), `reference_not_linked` (Text Encode's prompt names a Picture N but fewer
   references are linked; link one per picture named into References, in order), `input_ignored` (Text Encode:
