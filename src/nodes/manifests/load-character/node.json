@@ -3,7 +3,7 @@
   "id": "fugue/load-character",
   "version": "1.0.0",
   "name": "Load Character",
-  "description": "Loads a 3D character kept with Save Character: its splat with the camera of its photo that it was saved with, its photo, its matte and its notes. Render Splat, Straighten Splat and the other splat nodes work on it as on the splat of Object to 3D.",
+  "description": "Loads a 3D character kept with Save Character: its splat with the camera of its photo that it was saved with, its photo, its matte, its notes and the training views added with Add View. Render Splat, Straighten Splat and the other splat nodes work on it as on the splat of Object to 3D.",
   "category": "Basic",
   "keywords": ["3d", "splat", "gaussian", "character", "open", "load", "library", "reuse", "input"],
   "runtime": {"kind": "builtin"},
@@ -20,6 +20,10 @@
     {"name": "matte", "type": "image", "role": "mask", "label": "Matte",
      "description": "The object's mask. Empty when none was saved."},
     {"name": "notes", "type": "text", "label": "Notes",
-     "description": "The notes saved with it. Empty when there are none."}
+     "description": "The notes saved with it. Empty when there are none."},
+    {"name": "views", "type": "image", "label": "Views", "list": true,
+     "description": "The training views added with Add View that are enabled, with their transparency, in the order of the list. An empty list when there are none."},
+    {"name": "views_json", "type": "text", "label": "Views JSON",
+     "description": "One entry per picture of Views, in the same order, as a JSON list: camera (azimuth, elevation, roll, distance, target_x, target_y, target_z, lens), window (x, y, w, h), weight and fade_bottom. [] when there are none."}
   ]
 }
