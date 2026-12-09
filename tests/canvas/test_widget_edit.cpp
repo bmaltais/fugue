@@ -19,6 +19,7 @@
 #include "canvas/canvas_model.h"
 #include "canvas/group_edit.h"
 #include "canvas/widget_edit.h"
+#include "engine/characters.h"
 #include "engine/document.h"
 #include "engine/file_hashes.h"
 #include "engine/hash.h"
@@ -170,6 +171,38 @@ private slots:
         QCOMPARE(f.edits.styleName("tintype"), tintype.label);
         QVERIFY(f.edits.styleName("nobodys").contains("not on this computer"));
         QVERIFY(!f.edits.pickStyle("s", "style", "nobodys"));
+    }
+
+    // Load Character's name (widget `character`): the menu lists the folders of documents/characters that hold a splat, read as it
+    // opens; a held name that is not among them heads the list, and with none kept one disabled row says so. A pick is a plain value.
+    void aCharacterIsPickedFromTheFolderReadWhenTheMenuOpens() {
+        const QTemporaryDir home;
+        const QByteArray was = qgetenv("HOME");
+        qputenv("HOME", home.path().toUtf8());
+        const auto restore = qScopeGuard([&was] { qputenv("HOME", was); });
+        Fixture f;
+        f.canvas.setDocument(document(R"({"fugue": 1, "graph": {"nodes": {
+            "c": {"type": "fugue/load-character", "version": "1.0.0", "inputs": {"name": "Gone"}},
+            "d": {"type": "fugue/load-character", "version": "1.0.0"}}}})"));
+        QVariantList rows = f.edits.characters("d", "name");
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.at(0).toMap().value("enabled").toBool(), false);
+
+        for (const char *name : {"bob", "Ada"})
+            QVERIFY(writeModel(characterFolder(name) + "/" + kCharacterSplat, "ply"));
+        QDir().mkpath(characterFolder("no splat"));
+        rows = f.edits.characters("c", "name");
+        QCOMPARE(rows.size(), 3); // the held name, then Ada and bob: sorted without regard to case, the folder with no splat left out
+        QVERIFY(rows.at(0).toMap().value("text").toString().contains("not saved"));
+        QCOMPARE(rows.at(0).toMap().value("checked").toBool(), true);
+        QCOMPARE(rows.at(1).toMap().value("value").toString(), QString("Ada"));
+        QCOMPARE(rows.at(2).toMap().value("value").toString(), QString("bob"));
+
+        QCOMPARE(f.edits.setValue("c", "name", "Ada"), QString());
+        QCOMPARE(f.stored("c", "name"), QJsonValue("Ada"));
+        QCOMPARE(f.edits.characters("c", "name").at(0).toMap().value("checked").toBool(), true);
+        QCOMPARE(f.edits.characters("c", "name").size(), 2);
+        QVERIFY(f.edits.characters("all", "count").isEmpty()); // an input of another widget has none
     }
 
     // Negative and Keep take a picked style's text only while empty or still holding the style's before: typed words stay.

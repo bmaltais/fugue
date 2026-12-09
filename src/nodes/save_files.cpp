@@ -230,6 +230,16 @@ Result<QByteArray> workflowToEmbed(const NodeContext &context, const QString &em
     return compactJson(document);
 }
 
+Result<MediaHandle> scratchPng(const NodeContext &context, const MediaHandle &image, const QString &name) {
+    const Result<vips::VImage> pixels = image.image();
+    if (!pixels)
+        return pixels.errors();
+    const Result<MediaHandle> memory = MediaHandle::fromImage(pixels.value());
+    if (!memory)
+        return memory.errors();
+    return memory->saved(context.workDir, name, *context.hashes);
+}
+
 QString numberedName(const QString &name, int n, const QString &extension) {
     if (n == 1)
         return QStringLiteral("%1.%2").arg(name, extension);

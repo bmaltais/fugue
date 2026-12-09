@@ -1,0 +1,29 @@
+{
+  "manifest": 1,
+  "id": "fugue/save-character",
+  "version": "1.0.0",
+  "name": "Save Character",
+  "description": "Keeps a 3D character (the splat output of Object to 3D, Straighten Splat or Load Character) in the documents folder, with its photo, its matte and your notes, under a name: Documents/Fugue/characters/<name>/. A later workflow loads it again with Load Character, with the same camera. The splat file is copied as it is, so its header comments stay. An existing name is replaced only with Overwrite on.",
+  "category": "Basic",
+  "keywords": ["3d", "splat", "gaussian", "character", "keep", "store", "write", "export", "library", "reuse"],
+  "sink": true,
+  "runtime": {"kind": "builtin"},
+  "needs": {"files": true},
+  "inputs": [
+    {"name": "splat", "type": "fugue/splat", "label": "Splat",
+     "description": "The 3D object to keep, with the photo's camera it carries."},
+    {"name": "name", "type": "text", "label": "Name", "default": "character", "widget": "line",
+     "description": "The character's name, which is its folder: letters, digits, spaces, - _ and . (not first), up to 64 characters. No / or .."},
+    {"name": "photo", "type": "image", "label": "Photo", "optional": true,
+     "description": "The picture the 3D object was made from. Saved as photo.png."},
+    {"name": "matte", "type": "image", "role": "mask", "label": "Matte", "optional": true,
+     "description": "The object's mask. Saved as matte.png."},
+    {"name": "notes", "type": "text", "label": "Notes", "optional": true, "widget": "multiline",
+     "description": "Anything to remember about this character: how it was made, what it is for. Saved in meta.json."},
+    {"name": "overwrite", "type": "boolean", "label": "Overwrite", "default": false, "widget": "toggle",
+     "description": "Replace a character already saved under this name. Off: the node stops with a message instead."}
+  ],
+  "outputs": [
+    {"name": "path", "type": "text", "label": "Path", "description": "The character's folder."}
+  ]
+}

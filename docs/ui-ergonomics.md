@@ -3318,3 +3318,11 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - Old: a run whose ONNX node's host lacked the add-on waited for its background install, or asked "Install the ONNX CUDA add-on?".
 - New: the CUDA helper carries ONNX Runtime's CUDA libraries, so no run waits for an install or asks about one.
 - Not checked by a person: nothing new is on screen.
+
+### 2026-12-09 Load Character's name is a drop-down of the characters kept (#1094; the widget decided by the agent, confidence medium-high, the owner's to overturn)
+
+- Control: widget `character` on Load Character's `name` row: `src/canvas/widgets/InputWidget.qml` (the value text, the chevron, the click and the pick, in the cases of `style` and `skill`), `WidgetEdit::characters` (`src/canvas/widget_edit.cpp`), the App view's field (`src/apps/app_view.cpp`).
+- Old: no input listed the subfolders of a folder. A `choices` list is fixed in the manifest, and one set when Fugue starts (`Registry::setInputChoices`, Enhance Prompt's Style) would miss a character saved in the same session and would fail validation on a name from another machine.
+- New: the row reads "Choose a character" until one is picked, then the name; a click opens the same menu as the Skill and Canvas inputs, listing `documents/characters/` as it opens. A held name with no folder is the first row, checked, "(not saved)"; with none kept the one row says "No character saved yet" (disabled, "Save one with Save Character."). The menu is searched past 12 names, as every long menu. Save Character's name is an ordinary text line, so a new name is typed.
+- Rules met: Learned place (the row and its chevron are a choice's), Keyboard (the menu is the shared WidgetMenu), Hick (a list that searches past 12), Floor (no new control size).
+- Not checked by a person: the menu on a real display.

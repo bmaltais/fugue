@@ -359,6 +359,11 @@ public:
     // Opens its folder in the file manager; the reason it did not (built in, or refused as a run would), or empty.
     Q_INVOKABLE QString openSkillFolder(const QString &node, const QString &input);
 
+    // --- the character picker (spec 6.2 `character`, engine/characters.h) ---
+    // The rows of a `character` input's menu, the folder read as the menu opens: each character kept {text, value, checked}, a held name
+    // that is not among them first (checked, "not saved"), or one disabled row saying none is kept.
+    Q_INVOKABLE QVariantList characters(const QString &node, const QString &input) const;
+
     // --- the style picker (spec 6.2 `style`, engine/prompt_styles.h) ---
     // The rows of a `style` input's menu, the library read again: what could not be loaded first, then each category as a heading
     // over its styles {text, value, keywords, tip, checked, note}.
