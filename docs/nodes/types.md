@@ -63,4 +63,9 @@ hash, and you return `{"data": "<type id>", "path": "<file in work_dir>", "meta"
 adds the hash. Data values travel on links only: they have no literal and no widget. Because the
 hash is part of the cache key, changing only a later node does not recompute this one.
 
+A pack node may also use the built-in data types, such as `fugue/splat` or `fugue/points`, on its inputs and
+outputs without declaring them. An input arrives as the handle `{"data": "<type id>", "path": …, "hash": …,
+"meta": {…}}`; you return `{"path": "<file in work_dir>", "meta": {…}}`, the file inside `work_dir`. `pack list`, `pack add` and
+`pack update` show such a node as enabled, with its `needs` (GPU, network, files) in the question.
+
 Declared types are nominal: id and version are the whole type.

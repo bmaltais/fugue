@@ -294,6 +294,7 @@ Reply nodeTest(const Command &command, Context &) {
                                         "A node lives in a pack: <pack>/pack.json and <pack>/<node>/node.json. `fugue node new` makes one."));
 
     Registry registry;
+    addBuiltinPortTypes(registry);
     // A folder being authored is only looked at: it tells trust nothing (6.7).
     const LoadedPack loaded = loadPack(registry, packFolder, PackOrigin::Disk, PackDigest::Leave);
     if (!loaded.enabled) {

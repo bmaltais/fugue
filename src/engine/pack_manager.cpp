@@ -934,6 +934,7 @@ static Result<PackSummary> summarizeAt(const QString &folder, PackDigest record)
     if (!json)
         return json.error();
     Registry scratch;
+    addBuiltinPortTypes(scratch);
     const LoadedPack loaded = loadPack(scratch, folder, PackOrigin::Disk, record);
     if (!loaded.enabled) {
         const QString why = loaded.errors.isEmpty() ? QStringLiteral("it did not load") : loaded.errors.first().message;

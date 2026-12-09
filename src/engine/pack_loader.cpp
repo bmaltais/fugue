@@ -568,6 +568,17 @@ QString packSecretsDigestOfFolder(const QString &folder) {
     return pack ? packSecretsDigestOf(pack->secrets, sourceForDigest(folder), packNeedsDigest(folder, pack->nodes)) : QString();
 }
 
+void addBuiltinPortTypes(Registry &registry) {
+    QByteArray bytes;
+    const Result<QJsonObject> read = readPackJson(QStringLiteral(":/fugue/nodes"), bytes);
+    if (!read) // a binary without the built-in nodes (an engine test): there are no built-in types to know
+        return;
+    Errors ignored;
+    if (const std::optional<PackManifest> pack = parsePack(read.value(), PackOrigin::BuiltIn, ignored))
+        for (const DeclaredPortType &type : pack->types)
+            registry.add(type);
+}
+
 LoadedPack loadPack(Registry &registry, const QString &folder, PackOrigin origin, PackDigest record) {
     LoadedPack loaded;
     loaded.path = folder;
