@@ -1,0 +1,186 @@
+{
+  "manifest": 1,
+  "id": "fugue/render-splat",
+  "version": "1.0.0",
+  "name": "Render Splat",
+  "description": "Draws a 3D Gaussian splat (the splat output of Object to 3D) from a camera, or from a part of the view: a window. A small window, such as a head, is drawn at the full output size by moving the camera's frame onto it, not by cropping a bigger render, so it has all of those pixels to itself. The camera numbers are Object to 3D's (0 is the photo's own view); the window is fractions of the whole view from its top left corner. Outputs the picture and a mask of where the splat covers it. Runs on the processor, no model.",
+  "category": "Image/Transform",
+  "keywords": [
+    "3d",
+    "gaussian",
+    "splat",
+    "render",
+    "view",
+    "camera",
+    "crop",
+    "window",
+    "zoom",
+    "orbit",
+    "angle",
+    "novel view"
+  ],
+  "runtime": {
+    "kind": "builtin"
+  },
+  "inputs": [
+    {
+      "name": "splat",
+      "type": "fugue/splat",
+      "label": "Splat",
+      "description": "A Gaussian splat made by Object to 3D, with the photo's camera it carries."
+    },
+    {
+      "name": "azimuth",
+      "type": "number",
+      "label": "Yaw",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "widget": "slider",
+      "description": "Yaw: degrees the object turns on its own upright axis as the camera goes around it; + moves the camera to its own right. 0 is the photo's view."
+    },
+    {
+      "name": "elevation",
+      "type": "number",
+      "label": "Pitch",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "widget": "slider",
+      "description": "Pitch: degrees the camera rises (+) or sinks from where the photo was taken. 0 is the photo's view."
+    },
+    {
+      "name": "distance",
+      "type": "number",
+      "label": "Distance",
+      "default": 1,
+      "min": 0.1,
+      "max": 5,
+      "step": 0.05,
+      "widget": "slider",
+      "description": "1 is where the photo was taken, below 1 closer, above 1 further."
+    },
+    {
+      "name": "x",
+      "type": "number",
+      "label": "Window left",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "description": "The window's left edge, as a fraction of the view's width. 0 and the other three at their defaults is the whole view."
+    },
+    {
+      "name": "y",
+      "type": "number",
+      "label": "Window top",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "description": "The window's top edge, as a fraction of the view's height."
+    },
+    {
+      "name": "w",
+      "type": "number",
+      "label": "Window width",
+      "default": 1,
+      "min": 0.01,
+      "max": 1,
+      "step": 0.01,
+      "description": "The window's width, as a fraction of the view's width."
+    },
+    {
+      "name": "h",
+      "type": "number",
+      "label": "Window height",
+      "default": 1,
+      "min": 0.01,
+      "max": 1,
+      "step": 0.01,
+      "description": "The window's height, as a fraction of the view's height."
+    },
+    {
+      "name": "width",
+      "type": "number",
+      "label": "Width",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "step": 16,
+      "integer": true,
+      "description": "Pixels across. 0: the window's own proportions at the size that makes its larger side as large as the whole view's (the photo's size, at most a megapixel). With only one of Width and Height set, the other follows the window's proportions; both set are used as they are."
+    },
+    {
+      "name": "height",
+      "type": "number",
+      "label": "Height",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "step": 16,
+      "integer": true,
+      "description": "Pixels down. 0: see Width."
+    },
+    {
+      "name": "roll",
+      "type": "number",
+      "label": "Roll",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "advanced": true,
+      "description": "Degrees the camera turns about its view; + clockwise, so the picture turns the other way."
+    },
+    {
+      "name": "target_x",
+      "type": "number",
+      "label": "Target right",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "advanced": true,
+      "description": "Moves the point the camera turns around to the right (+), in distances of the photo's camera."
+    },
+    {
+      "name": "target_y",
+      "type": "number",
+      "label": "Target up",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "advanced": true,
+      "description": "Moves the point the camera turns around up (+), in distances of the photo's camera."
+    },
+    {
+      "name": "target_z",
+      "type": "number",
+      "label": "Target away",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "advanced": true,
+      "description": "Moves the point the camera turns around away from the photo's camera (+), in its distances."
+    }
+  ],
+  "outputs": [
+    {
+      "name": "view",
+      "type": "image",
+      "label": "View"
+    },
+    {
+      "name": "mask",
+      "type": "image",
+      "role": "mask",
+      "label": "Object",
+      "description": "White where the splat covers the picture (its alpha)."
+    }
+  ]
+}

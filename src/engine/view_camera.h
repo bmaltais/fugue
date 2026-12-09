@@ -117,6 +117,17 @@ std::optional<FrameSize> frameSize(int photoWidth, int photoHeight, const FrameS
 // photo's (only unproject, of the photo's own pixels, must not). A frame of the photo's own shape is the photo's camera as it is.
 Source framed(const Source &photo, const FrameShape &shape);
 
+// A part of the frame, as fractions of its width and height from its top left corner (the whole frame is {0, 0, 1, 1}).
+struct Window {
+    double x = 0, y = 0, width = 1, height = 1;
+    bool whole() const { return x == 0 && y == 0 && width == 1 && height == 1; }
+};
+// The frame's pinhole moved so that `window` of the frame fills a frame of the same size: the focal lengths over the
+// window's fractions, the principal point shifted to the window's corner. A render of it at any size draws the window at
+// that size, each pixel its own, where a crop of the whole frame's render has the window's few pixels. The whole frame is
+// returned as it is. `frame` is a Source of the frame (its size is the frame's); the window's fractions must be above 0.
+Source windowed(const Source &frame, const Window &window);
+
 // R = Ry(-azimuth) Rx(elevation) Rz(roll), with Ry(a) = [[cos a, 0, sin a], [0, 1, 0], [-sin a, 0, cos a]],
 // Rx(e) = [[1, 0, 0], [0, cos e, sin e], [0, -sin e, cos e]], Rz(r) = [[cos r, -sin r, 0], [sin r, cos r, 0], [0, 0, 1]].
 // target T = (targetX, -targetY, 1 + targetZ) * pivot; centre C = T - R (0, 0, distance * pivot).

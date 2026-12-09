@@ -9,9 +9,18 @@
 #include <optional>
 
 #include "engine/node_kernel.h"
+#include "engine/splat_pose.h"
+#include "engine/splat_render.h"
 #include "engine/view_camera.h"
 
 namespace fugue::nodes {
+
+// The photo's fitted camera as a `fugue/splat` value carries it in its meta's `pose`: what the viewport takes
+// (canvas/splat_data.h's SplatSpec) and the nodes that draw the splat read back (Object to 3D, Render Splat; spec 14.7).
+QJsonObject photoPoseJson(const splats::PhotoPose &pose, int width, int height);
+splats::PhotoPose photoPoseFrom(const QJsonObject &pose);
+// A splat's render as the nodes put it out: `view` (RGB) and `mask` (the splats' alpha). The frame must be drawn (no error).
+Result<Values> splatViewOutputs(const splats::Frame &frame);
 
 // A camera set for another photo (`source`) does not apply: the photo is seen from its own view (the canvas resets the
 // numbers to match). Nothing changes with a camera number linked, with no `source`, or with a photo of no identity.

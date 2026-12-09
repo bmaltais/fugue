@@ -42,6 +42,39 @@ Values photoViewInputs(const NodeContext &context, const QString &type, Errors *
     return inputs;
 }
 
+QJsonObject photoPoseJson(const splats::PhotoPose &pose, int width, int height) {
+    return {{"yaw", pose.yaw},   {"pitch", pose.pitch}, {"distance", pose.distance}, {"width", width},
+            {"height", height},  {"fx", pose.fx},       {"fy", pose.fx},             {"cx", pose.cx},
+            {"cy", pose.cy},     {"iou", pose.iou}};
+}
+
+splats::PhotoPose photoPoseFrom(const QJsonObject &json) {
+    splats::PhotoPose pose;
+    pose.yaw = json.value(QStringLiteral("yaw")).toDouble();
+    pose.pitch = json.value(QStringLiteral("pitch")).toDouble();
+    pose.distance = json.value(QStringLiteral("distance")).toDouble();
+    pose.fx = json.value(QStringLiteral("fx")).toDouble();
+    pose.cx = json.value(QStringLiteral("cx")).toDouble();
+    pose.cy = json.value(QStringLiteral("cy")).toDouble();
+    pose.iou = json.value(QStringLiteral("iou")).toDouble();
+    return pose;
+}
+
+Result<Values> splatViewOutputs(const splats::Frame &frame) {
+    Pixels view(frame.width, frame.height, 3), mask(frame.width, frame.height, 1);
+    std::copy(frame.rgb.begin(), frame.rgb.end(), view.data.begin());
+    std::copy(frame.alpha.begin(), frame.alpha.end(), mask.data.begin());
+    Result<Values> viewOut = namedOutput(std::move(view), "view");
+    if (!viewOut)
+        return viewOut;
+    Result<Values> maskOut = namedOutput(std::move(mask), "mask");
+    if (!maskOut)
+        return maskOut;
+    Values values = viewOut.value();
+    values.insert(QStringLiteral("mask"), maskOut->value(QStringLiteral("mask")));
+    return values;
+}
+
 view3d::Camera cameraOf(const NodeContext &context) {
     const auto number = [&](const char *name, double neutral) {
         const Value value = context.input(QLatin1String(name));
