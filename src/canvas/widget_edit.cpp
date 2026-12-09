@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using namespace fugue;
@@ -72,15 +73,30 @@ double clamped(double value, const InputSpec &spec) {
     return value;
 }
 
-// How far a seed advances after a run: the node's Count when it has one on that seed (2.7: the run made Count items at seed to seed + Count - 1),
-// else 1. A Count that is linked or not a number is taken as 1: the next run is at least new.
-int seedStep(const NodeType *type, const Node &node, const QString &seedInput) {
+// The Count `node` holds for the seed input `seedInput` of its type, or nullopt when the type has no Count on it. A Count that is
+// linked or not a number is taken as 1: the next run is at least new.
+std::optional<int> countOn(const Registry &registry, const Node &node, const QString &seedInput) {
+    const NodeType *type = registry.nodeTypeFor(node.type, node.version.major);
     const InputSpec *count = type ? type->countFor(seedInput) : nullptr;
     if (!count)
-        return 1;
+        return std::nullopt;
     const InputValue value = node.inputs.value(count->name);
     const QJsonValue number = value.isEmpty() ? count->defaultValue : value.kind() == InputValue::Kind::Literal ? value.literal() : QJsonValue();
     return number.isDouble() ? int(std::clamp(number.toDouble(), 1.0, double(kMaxMappedItems))) : 1;
+}
+
+// How far a seed advances after a run: the node's Count when it has one on that seed (2.7: the run made Count items at seed to seed + Count - 1).
+// A seed with no Count of its own that an output of the same name hands on (Seed, 14.2) takes the largest Count of the seeds that output is
+// linked to on this level, so a shared seed's next batch is new pictures too; else 1.
+int seedStep(const Registry &registry, const Nodes &nodes, const QString &id, const QString &seedInput) {
+    if (const std::optional<int> own = countOn(registry, nodes.value(id), seedInput))
+        return *own;
+    int step = 1;
+    for (const Node &consumer : nodes)
+        for (auto in = consumer.inputs.cbegin(); in != consumer.inputs.cend(); ++in)
+            if (in->kind() == InputValue::Kind::Link && in->from().node == id && in->from().port == seedInput)
+                step = std::max(step, countOn(registry, consumer, in.key()).value_or(1));
+    return step;
 }
 
 double advancedSeed(double now, int step, const InputSpec &seed) {
@@ -1278,7 +1294,7 @@ void WidgetEdit::advanceSeedsExcept(const QSet<QString> &held) {
                 || m_canvas->groupSet(it.key(), input)) // the card's value runs; advancing this one would change nothing
                 continue;
             const double now = value.isEmpty() ? t.spec->defaultValue.toDouble() : value.literal().toDouble();
-            const double next = advancedSeed(now, seedStep(m_registry->nodeTypeFor(it->type, it->version.major), it.value(), input), *t.spec);
+            const double next = advancedSeed(now, seedStep(*m_registry, document.graph.nodes, it.key(), input), *t.spec);
             it.value().inputs.insert(input, InputValue::literal(next));
         }
         if (const int row = m_canvas->rowOf(it.key()); row >= 0 && !m_canvas->scope().isEmpty())
@@ -1314,7 +1330,7 @@ void WidgetEdit::advanceSeedsExcept(const QSet<QString> &held) {
         if (!value.isEmpty() && value.kind() != InputValue::Kind::Literal)
             continue;
         const double next = advancedSeed(value.isEmpty() ? card.spec->defaultValue.toDouble() : value.literal().toDouble(),
-                                         seedStep(m_registry->nodeTypeFor(node.type, node.version.major), node, card.input), *card.spec);
+                                         seedStep(*m_registry, *nodes, card.node, card.input), *card.spec);
         node.inputs.insert(card.input, InputValue::literal(next));
         advanced = true;
     }

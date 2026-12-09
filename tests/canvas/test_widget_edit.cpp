@@ -487,6 +487,20 @@ private slots:
         QCOMPARE(f.stored("smp", "seed"), QJsonValue(1)); // the run made ...990, ...991 and 0: the next starts at 1
     }
 
+    // A Seed node shared by Samplers has no Count of its own: it steps by the largest Count it feeds, so no picture comes again.
+    void aSharedSeedStepsByTheLargestCountItFeeds() {
+        Fixture f;
+        f.canvas.setDocument(document(R"({
+          "fugue": 1,
+          "graph": {"nodes": {"s": {"type": "fugue/seed", "version": "1.0.0", "inputs": {"seed": 10}},
+                              "a": {"type": "fugue/sampler", "version": "1.6.0", "inputs": {"seed": {"from": "s.seed"}, "count": 4}},
+                              "b": {"type": "fugue/sampler", "version": "1.6.0", "inputs": {"seed": {"from": "s.seed"}, "count": 2}}}},
+          "layout": {"nodes": {"s": {"pos": [0, 0], "increment": ["seed"]}, "a": {"pos": [300, 0]}, "b": {"pos": [300, 400]}}}
+        })"));
+        f.edits.advanceSeeds();
+        QCOMPARE(f.stored("s", "seed"), QJsonValue(14));
+    }
+
     void seedsAreFixedRandomOrIncrement() {
         Fixture f;
         QCOMPARE(f.edits.seedMode("all", "seed"), QString("fixed"));
