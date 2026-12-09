@@ -341,6 +341,13 @@ QString loadNode(Registry &registry, const PackManifest &pack, const QString &fo
     if (parsed) {
         NodeType type = *parsed;
         type.dir = nodeDir;
+        if (runtime.value("kind").toString() == QLatin1String("command")) {
+            QStringList inputNames;
+            for (const InputSpec &input : type.inputs)
+                inputNames << input.name;
+            if (const QString bad = keyPathsProblem(runtime.value("key_paths"), inputNames); !bad.isEmpty())
+                return bad;
+        }
         if (origin != PackOrigin::BuiltIn)
             type.packVersion = pack.version; // the built-ins' versions are the app's, keyed by the node's own
         type.packSecrets = packSecretNames(pack.secrets);

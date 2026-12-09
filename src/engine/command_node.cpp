@@ -3,6 +3,7 @@
 #include <QDeadlineTimer>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -32,7 +33,9 @@
 #include <QCryptographicHash>
 
 #include "engine/beneath_fs.h"
+#include "engine/characters.h"
 #include "engine/file_hashes.h"
+#include "engine/file_roots.h"
 #include "engine/model_library.h"
 #include "engine/pack_secrets.h"
 #include "engine/registry.h"
@@ -781,6 +784,75 @@ Result<QJsonObject> requestFor(const NodeContext &context, const QString &id) {
             {"work_dir", context.workDir}};
 }
 
+// Whether the node's manifest says `needs.files.characters`.
+bool wantsCharacters(const NodeType &type) { return type.needs.value("files").toObject().value("characters").toBool(false); }
+
+// The characters folder as the kernel names it (no link in it): the one folder the sandbox binds and the request tells the program.
+// `create` makes it first, so a bind (and a program that lives on) always has it. Empty when its links loop or it cannot be made.
+QString realCharactersDir(bool create) {
+    if (create)
+        QDir().mkpath(charactersDir());
+    return canonicalPath(charactersDir());
+}
+
+// ---- runtime.key_paths: folders under the characters root that are part of the cache key. ----
+
+bool isInputRef(const QString &segment) { return segment.size() > 2 && segment.startsWith(QLatin1Char('{')) && segment.endsWith(QLatin1Char('}')); }
+
+// The absolute paths the templates name for these inputs. A value that is not a character name is the error on its input;
+// `skipUnknown` leaves out a template whose input has no value yet (a check pass), else an empty value is refused too.
+// `checked` (when given) gets each such input's name as it was checked (trimmed): the one the key is made from.
+Result<QStringList> keyFoldersOf(const NodeContext &context, bool skipUnknown, QJsonObject *checked = nullptr) {
+    QStringList paths;
+    for (const QJsonValue &entry : context.type->runtime.value("key_paths").toArray()) {
+        QStringList parts{charactersDir()};
+        bool known = true;
+        for (const QString &segment : entry.toString().split(QLatin1Char('/'))) {
+            if (!isInputRef(segment)) {
+                parts << segment;
+                continue;
+            }
+            const QString input = segment.mid(1, segment.size() - 2);
+            if (skipUnknown && context.input(input).isEmpty()) {
+                known = false;
+                break;
+            }
+            const Result<QString> name = characterName(context.input(input).text(), input);
+            if (!name)
+                return name.errors();
+            parts << name.value();
+            if (checked)
+                checked->insert(input, name.value());
+        }
+        if (known)
+            paths << parts.join(QLatin1Char('/'));
+    }
+    return paths;
+}
+
+// "relative path, size, mtime" of every file at `path` (one file, or a folder walked without following links), as a hash.
+// "absent" for a path that is not there or whose real place is outside the characters root (a link out of it).
+QString stampOfPath(const QString &path) {
+    const QString root = QFileInfo(charactersDir()).canonicalFilePath();
+    const QString real = QFileInfo(path).canonicalFilePath();
+    if (root.isEmpty() || real.isEmpty() || !real.startsWith(root + QLatin1Char('/')))
+        return QStringLiteral("absent");
+    QStringList lines;
+    const auto add = [&lines, &real](const QFileInfo &info) {
+        lines << QStringLiteral("%1 %2 %3").arg(QDir(real).relativeFilePath(info.filePath())).arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
+    };
+    if (QFileInfo(real).isFile()) {
+        add(QFileInfo(real));
+    } else {
+        for (QDirIterator it(real, QDir::Files | QDir::Hidden | QDir::NoSymLinks | QDir::NoDotAndDotDot, QDirIterator::Subdirectories); it.hasNext();) {
+            it.next();
+            add(it.fileInfo());
+        }
+    }
+    lines.sort();
+    return QString::fromLatin1(QCryptographicHash::hash(lines.join(QLatin1Char('\n')).toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
 // ---- The sandbox (6.7.1): what a pack's program is started with. ----
 
 struct Launch {
@@ -1048,6 +1120,11 @@ Result<Launch> sandboxedLaunch(const NodeContext &context, const QString &folder
         profile.workDir = workDir;
     }
     profile.needs = *needs;
+    if (needs->characters) {
+        profile.charactersDir = realCharactersDir(true);
+        if (profile.charactersDir.isEmpty())
+            return nodeError(QStringLiteral("node_failed"), QStringLiteral("The folder %1 goes through links that loop.").arg(charactersDir()));
+    }
     profile.modelFiles = models;
     profile.modelRoots = ModelLibrary::current(context.registry).roots();
     profile.handedFiles = media;
@@ -1219,6 +1296,45 @@ void CommandKernel::shutdown() {
     }
 }
 
+QString keyPathsProblem(const QJsonValue &keyPaths, const QStringList &inputNames) {
+    if (keyPaths.isUndefined())
+        return {};
+    const QString shape = QStringLiteral("runtime.key_paths must be a list of paths under the characters folder, like \"{character}\" or \"{character}/views\"");
+    if (!keyPaths.isArray())
+        return shape + QLatin1Char('.');
+    for (const QJsonValue &entry : keyPaths.toArray()) {
+        const QString text = entry.toString();
+        if (text.isEmpty())
+            return shape + QLatin1Char('.');
+        for (const QString &segment : text.split(QLatin1Char('/'))) {
+            if (isInputRef(segment)) {
+                if (!inputNames.contains(segment.mid(1, segment.size() - 2)))
+                    return QStringLiteral("runtime.key_paths: \"%1\" names %2, which is not an input of the node.").arg(text, segment);
+            } else if (const Result<QString> literal = characterName(segment); !literal || literal.value() != segment) {
+                return QStringLiteral("runtime.key_paths: \"%1\": \"%2\" is neither {input} nor a plain name (letters, digits, spaces, - _ and . not first; no .., no empty part).").arg(text, segment);
+            }
+        }
+    }
+    return {};
+}
+
+Errors CommandKernel::check(const NodeContext &context) const {
+    const Result<QStringList> folders = keyFoldersOf(context, true);
+    return folders ? Errors() : folders.errors();
+}
+
+QString CommandKernel::keyExtraFor(const NodeContext &context) const {
+    if (!context.type->runtime.contains("key_paths"))
+        return {};
+    const Result<QStringList> folders = keyFoldersOf(context, true);
+    if (!folders) // run() refuses it; nothing is looked at
+        return QStringLiteral("key_paths:invalid");
+    QStringList stamps;
+    for (const QString &path : *folders)
+        stamps << stampOfPath(path);
+    return QStringLiteral("key_paths:") + stamps.join(QLatin1Char(' '));
+}
+
 Result<Values> CommandKernel::run(const NodeContext &context) {
     const NodeType &type = *context.type;
     const QJsonObject &runtime = type.runtime;
@@ -1266,10 +1382,26 @@ Result<Values> CommandKernel::run(const NodeContext &context) {
     const QString id = QStringLiteral("%1:%2").arg(context.run, context.node);
     if (!context.hashes)
         return nodeError(QStringLiteral("node_failed"), QStringLiteral("No file hashes to prepare the inputs with."));
+    QJsonObject checkedNames;
+    if (const Result<QStringList> folders = keyFoldersOf(context, false, &checkedNames); !folders)
+        return folders.errors();
     const Result<QJsonObject> made = requestFor(context, id);
     if (!made)
         return made.error();
     QJsonObject request = made.value();
+    // The folder the program is told is the one that is bound (a link in the path to it would fail the bind), made when it asks for it.
+    QString charactersRoot = realCharactersDir(wantsCharacters(type));
+    if (charactersRoot.isEmpty())
+        charactersRoot = charactersDir();
+    request.insert("characters_dir", charactersRoot);
+    // An input that names a folder under key_paths is sent as the name that was checked and keyed on, not as typed (spaces around it).
+    if (!checkedNames.isEmpty()) {
+        QJsonObject inputs = request.value("inputs").toObject();
+        for (auto it = checkedNames.begin(); it != checkedNames.end(); ++it)
+            if (inputs.value(it.key()).isString())
+                inputs.insert(it.key(), it.value());
+        request.insert("inputs", inputs);
+    }
     // The pack's own secrets, at run time and in this request only (never an input, 6.4): the node's
     // program reads them from `secrets`, and what it says back is masked before it is reported.
     const Result<QMap<QString, StoredSecret>> stored = secretsFor(type);

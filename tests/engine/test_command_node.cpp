@@ -18,8 +18,10 @@
 
 #include <sys/types.h>
 
+#include "engine/characters.h"
 #include "engine/command_node.h"
 #include "engine/file_hashes.h"
+#include "engine/file_roots.h"
 #include "engine/hash.h"
 #include "engine/pack_secrets.h"
 #include "engine/paths.h"
@@ -939,6 +941,120 @@ wait
         QVERIFY(store.set("io.github.test.tools", "token_1", first, "https://api.example.com").isEmpty());
         QCOMPARE(packSecretsKeyPart(node.type), one);
         QVERIFY(store.clear("io.github.test.tools", "token_1").isEmpty());
+    }
+
+    // --- runtime.key_paths (#1101): what lies under the named folders is part of the cache key ---
+
+    static void put(const QString &path, const QByteArray &bytes) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(bytes);
+    }
+
+    Node keyedNode(const QString &name, const QJsonArray &keyPaths) {
+        return makeNode(m_root.path(), name, "@echo.sh", {{"key_paths", keyPaths}}, QJsonArray{QJsonObject{{"name", "character"}, {"type", "text"}, {"optional", true}}});
+    }
+
+    void aFolderUnderKeyPathsIsInTheKeyOnlyWhileItsFilesAreTheSame() {
+        const Node node = keyedNode("keyed", QJsonArray{"{character}"});
+        CommandKernel kernel(kGraceMs);
+        const QString ann = characterFolder("ann");
+        QDir(ann).removeRecursively();
+        QDir(characterFolder("bob")).removeRecursively();
+        const auto key = [&](const QString &name) { return kernel.keyExtraFor(contextFor(node, {{"character", Value(name)}})); };
+        QVERIFY(key("ann").startsWith("key_paths:"));
+        const QString none = key("ann");
+        QCOMPARE(key("ann"), none); // the same when nothing changed
+        put(ann + "/views/a.png", "one");
+        const QString one = key("ann");
+        QVERIFY(one != none); // added
+        QCOMPARE(key("ann"), one);
+        put(ann + "/views/a.png", "two!"); // changed (size)
+        const QString two = key("ann");
+        QVERIFY(two != one);
+        QFile aged(ann + "/views/a.png");
+        QVERIFY(aged.open(QIODevice::ReadWrite));
+        QVERIFY(aged.setFileTime(QDateTime::fromMSecsSinceEpoch(1000000000000), QFileDevice::FileModificationTime));
+        aged.close();
+        const QString older = key("ann"); // changed (mtime alone)
+        QVERIFY(older != two);
+        put(ann + "/views.json", "[]");
+        const QString three = key("ann"); // another file, in the folder's top
+        QVERIFY(three != older);
+        put(characterFolder("bob") + "/views/b.png", "x"); // another character: not under this key's folder
+        QCOMPARE(key("ann"), three);
+        QVERIFY(QFile::remove(ann + "/views/a.png"));
+        QVERIFY(key("ann") != three); // removed
+        QVERIFY(QDir(ann).removeRecursively());
+        QCOMPARE(key("ann"), none); // gone: as before it was made
+        QDir(characterFolder("bob")).removeRecursively();
+    }
+
+    void aKeyPathCanNameAFixedFolderAndALinkOutOfTheRootCountsAsAbsent() {
+        const Node node = keyedNode("keyedsub", QJsonArray{"{character}/views"});
+        CommandKernel kernel(kGraceMs);
+        const NodeContext context = contextFor(node, {{"character", Value("carl")}});
+        QDir(characterFolder("carl")).removeRecursively();
+        const QString none = kernel.keyExtraFor(context);
+        put(characterFolder("carl") + "/splat.ply", "not under views"); // outside the key's folder
+        QCOMPARE(kernel.keyExtraFor(context), none);
+        put(m_root.path() + "/outside/secret.txt", "s");
+        QVERIFY(QFile::link(m_root.path() + "/outside", characterFolder("carl") + "/views"));
+        QCOMPARE(kernel.keyExtraFor(context), none); // a link out of the root is not looked at
+        QDir(characterFolder("carl")).removeRecursively();
+    }
+
+    void aNameThatIsNotACharacterNameIsAnInputErrorAndNothingIsLookedAtOrRun() {
+        const Node node = keyedNode("keybad", QJsonArray{"{character}"});
+        CommandKernel kernel(kGraceMs);
+        put(charactersDir() + "/../planted/x.png", "x"); // what a ".." would reach
+        for (const char *bad : {"..", "../planted", "a/b", "a\\b", ".hidden", "", "x/.."}) {
+            const NodeContext context = contextFor(node, {{"character", Value(QString::fromUtf8(bad))}});
+            QCOMPARE(kernel.keyExtraFor(context), QString("key_paths:invalid"));
+            const Result<Values> result = kernel.run(context);
+            QVERIFY2(!result.ok(), bad);
+            QCOMPARE(result.error().input, QString("character"));
+            QVERIFY2(!QFileInfo::exists(context.workDir + "/request.json"), bad); // the program did not start
+            if (*bad)
+                QVERIFY2(hasErrors(kernel.check(context)), bad);
+        }
+        QVERIFY(kernel.check(contextFor(node, {})).isEmpty()); // not known yet: nothing to say
+        QDir(charactersDir() + "/../planted").removeRecursively();
+    }
+
+    void aNodeWithoutKeyPathsAddsNothingToTheKey() {
+        const Node node = makeNode(m_root.path(), "nokeys", "@echo.sh");
+        CommandKernel kernel(kGraceMs);
+        QVERIFY(kernel.keyExtraFor(contextFor(node)).isEmpty());
+    }
+
+    void theRequestCarriesTheCharactersFolder() {
+        const Node node = makeNode(m_root.path(), "withchars", "@echo.sh");
+        CommandKernel kernel(kGraceMs);
+        const NodeContext context = contextFor(node);
+        QVERIFY(kernel.run(context).ok());
+        const QJsonObject request = QJsonDocument::fromJson(readFile(context.workDir + "/request.json")).object();
+        QCOMPARE(request.value("characters_dir").toString(), canonicalPath(charactersDir()));
+    }
+
+    void anInputNamedByKeyPathsIsSentAsTheNameThatWasChecked() {
+        const Node node = keyedNode("keysent", QJsonArray{"{character}"});
+        CommandKernel kernel(kGraceMs);
+        const NodeContext context = contextFor(node, {{"character", Value("  ann ")}});
+        QVERIFY(kernel.run(context).ok());
+        const QJsonObject request = QJsonDocument::fromJson(readFile(context.workDir + "/request.json")).object();
+        QCOMPARE(request.value("inputs").toObject().value("character").toString(), QString("ann"));
+    }
+
+    void keyPathsTemplatesAreCheckedAtLoad() {
+        const QStringList inputs{"character", "other"};
+        QVERIFY(keyPathsProblem(QJsonValue::Undefined, inputs).isEmpty());
+        QVERIFY(keyPathsProblem(QJsonArray{"{character}", "{character}/views", "{other}/a b.json", "shared"}, inputs).isEmpty());
+        for (const QJsonValue &bad : {QJsonValue("{character}"), QJsonValue(QJsonArray{""}), QJsonValue(QJsonArray{"{nope}"}), QJsonValue(QJsonArray{"/etc"}),
+                                      QJsonValue(QJsonArray{"{character}/.."}), QJsonValue(QJsonArray{"{character}//x"}), QJsonValue(QJsonArray{"x{character}"}),
+                                      QJsonValue(QJsonArray{"{character}\\x"}), QJsonValue(QJsonArray{"~"}), QJsonValue(QJsonArray{5})})
+            QVERIFY2(!keyPathsProblem(bad, inputs).isEmpty(), qPrintable(QJsonDocument(QJsonArray{bad}).toJson(QJsonDocument::Compact)));
     }
 
     void shuttingDownEndsARunInFlightAndRefusesNewOnes() {

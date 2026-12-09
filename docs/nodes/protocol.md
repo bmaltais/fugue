@@ -22,9 +22,13 @@ Fugue starts the program for each execution, writes one request, closes stdin.
  "inputs": {"image": {"type": "image", "path": "/…/blobs/3f9a….png", "hash": "sha256:…",
                       "width": 1024, "height": 1024, "channels": 3, "format": "png"},
             "amount": 1.5},
- "work_dir": "/…/runs/r1/nodes/sharpen"}
+ "work_dir": "/…/runs/r1/nodes/sharpen",
+ "characters_dir": "/home/alice/Documents/Fugue/characters"}
 ```
 
+- `characters_dir` is the folder of the saved characters (one folder per character), as in force for the run: the project's own
+  inside a project. A sandboxed program can read it only when the node declares `needs.files.characters: true`; the manifest's
+  `runtime.key_paths` put the files under it into the cache key ([manifest](manifest.md#key_paths-folders-in-the-cache-key)).
 - `text`, `number` and `boolean` inputs are JSON values; list inputs are arrays.
 - Media inputs are [handles](types.md) with a `path` you can read. Do not write to input files:
   they are shared with the result cache.

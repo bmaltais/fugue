@@ -56,12 +56,39 @@ what you need to write one.
 | `view_only` | Needs `sink`. The sink only shows (Compare Images) and writes nothing. Inside a group such a sink is kept as a plain node when a node that stays reads one of its outputs; any other sink inside a group is dropped, and what read its outputs sees them as empty (spec 5.5). Default false. |
 | `shows` | A sink: the inputs it reports as what it shows (`shown` in the events and run.json), by name; empty is all of them. Pause and Choose Images show only the value they hold. |
 | `deterministic` | Default true: the same inputs give the same outputs, so a result is cached. Set false when the answer changes (a clock, a counter, the web); Fugue then runs it every time. |
-| `runtime` | `{"kind": "command", "entry": "./run.sh"}` plus `mode`, `idle_timeout_s`, `timeout_s` ([persistent](persistent.md), [protocol](protocol.md)). |
+| `runtime` | `{"kind": "command", "entry": "./run.sh"}` plus `mode`, `idle_timeout_s`, `timeout_s` ([persistent](persistent.md), [protocol](protocol.md)) and `key_paths` ([below](#key_paths-folders-in-the-cache-key)). |
 | `inputs`, `outputs` | Lists; may be empty. |
 | `needs` | [Resources and the GPU](resources.md). |
 
 A manifest that does not validate disables that node, with the reason shown in Settings, Packs
 and in `fugue pack list`. It never stops Fugue.
+
+### `key_paths`: folders in the cache key
+
+A node that reads files of its own accord, not through an input, gets a stale result when they change, because the cache key is made
+from the inputs. `runtime.key_paths` names folders under the **characters folder** (the one Save Character and Load Character use:
+`~/Documents/Fugue/characters`, or the project's own `documents/characters`) whose contents belong in the key:
+
+```json
+"runtime": {"kind": "command", "entry": "./refine.py", "key_paths": ["{character}", "{character}/views"]},
+"needs": {"files": {"characters": true}}
+```
+
+- Each entry is a path relative to the characters folder, `/`-separated. A part is a literal name (letters, digits, spaces, `-`, `_`,
+  `.` not first; never `..`) or a whole `{input}`: the text of that input of the node (it must be one of its inputs).
+- The value of an `{input}` must be a valid character name (the rule of Save Character: no `/`, `\` or `..`, not empty, 64 characters at
+  most). One that is not is an error on that input, before the program starts, and nothing is looked at outside the characters folder.
+  The check also shows on the canvas for a written value.
+- The key holds a hash of every file under each path (folders are walked, links are not followed): its path, size and modification time.
+  A file added, removed or changed under it runs the node again; nothing else does. A path that is not there, or that links out of the
+  characters folder, counts as empty. The stamp is path, size and modification time; links are not followed.
+- The request carries the characters folder as `characters_dir` (always, see the [protocol](protocol.md)), as its real path (no link in
+  it); an `{input}` named by `key_paths` is sent as the checked name (trimmed). `needs.files.characters: true` makes the folder
+  readable in the sandbox, read-only, and Fugue makes it first when it is not there. The grant is that folder alone. It may lie in a
+  project's root, but not in a denied place (keys, Fugue's config) and it may not hold the output folder; `needs.files.read` still
+  refuses anything outside the rules in [resources](resources.md).
+- A pack that asks for `needs.files.characters` is asked about again like any other change of `needs`: the trust prompt says "Can read the
+  saved characters".
 
 ### Inputs
 

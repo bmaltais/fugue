@@ -418,6 +418,12 @@ private slots:
         QTest::newRow("mode not text") << QJsonObject{{"kind", "command"}, {"entry", "x"}, {"mode", 5}} << false;
         QTest::newRow("native huge minor") << QJsonObject{{"kind", "native"}, {"entry", "libx.so"}, {"abi", "1.99999999999"}} << false;
         QTest::newRow("bad mode") << QJsonObject{{"kind", "command"}, {"entry", "x"}, {"mode", "daemon"}} << false;
+        QTest::newRow("key_paths of an input") << QJsonObject{{"kind", "command"}, {"entry", "x"}, {"key_paths", QJsonArray{"{image}", "{image}/views", "fixed"}}} << true;
+        QTest::newRow("key_paths of an input that is not there") << QJsonObject{{"kind", "command"}, {"entry", "x"}, {"key_paths", QJsonArray{"{nope}"}}} << false;
+        QTest::newRow("key_paths with ..") << QJsonObject{{"kind", "command"}, {"entry", "x"}, {"key_paths", QJsonArray{"{image}/../.."}}} << false;
+        QTest::newRow("key_paths absolute") << QJsonObject{{"kind", "command"}, {"entry", "x"}, {"key_paths", QJsonArray{"/etc"}}} << false;
+        QTest::newRow("key_paths part of a name") << QJsonObject{{"kind", "command"}, {"entry", "x"}, {"key_paths", QJsonArray{"a{image}"}}} << false;
+        QTest::newRow("key_paths not a list") << QJsonObject{{"kind", "command"}, {"entry", "x"}, {"key_paths", "{image}"}} << false;
         QTest::newRow("group") << QJsonObject{{"kind", "group"}, {"definition", "group.json"}} << true;
         QTest::newRow("group outside") << QJsonObject{{"kind", "group"}, {"definition", "../g.json"}} << false;
         QTest::newRow("native") << QJsonObject{{"kind", "native"}, {"entry", "libx.so"}, {"abi", "1.0"}} << true;
