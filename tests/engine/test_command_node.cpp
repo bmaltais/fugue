@@ -21,6 +21,7 @@
 #include "engine/characters.h"
 #include "engine/command_node.h"
 #include "engine/file_hashes.h"
+#include "engine/file_roots.h"
 #include "engine/hash.h"
 #include "engine/pack_secrets.h"
 #include "engine/paths.h"
@@ -1034,7 +1035,16 @@ wait
         const NodeContext context = contextFor(node);
         QVERIFY(kernel.run(context).ok());
         const QJsonObject request = QJsonDocument::fromJson(readFile(context.workDir + "/request.json")).object();
-        QCOMPARE(request.value("characters_dir").toString(), charactersDir());
+        QCOMPARE(request.value("characters_dir").toString(), canonicalPath(charactersDir()));
+    }
+
+    void anInputNamedByKeyPathsIsSentAsTheNameThatWasChecked() {
+        const Node node = keyedNode("keysent", QJsonArray{"{character}"});
+        CommandKernel kernel(kGraceMs);
+        const NodeContext context = contextFor(node, {{"character", Value("  ann ")}});
+        QVERIFY(kernel.run(context).ok());
+        const QJsonObject request = QJsonDocument::fromJson(readFile(context.workDir + "/request.json")).object();
+        QCOMPARE(request.value("inputs").toObject().value("character").toString(), QString("ann"));
     }
 
     void keyPathsTemplatesAreCheckedAtLoad() {

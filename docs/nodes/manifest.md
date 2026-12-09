@@ -81,10 +81,12 @@ from the inputs. `runtime.key_paths` names folders under the **characters folder
   The check also shows on the canvas for a written value.
 - The key holds a hash of every file under each path (folders are walked, links are not followed): its path, size and modification time.
   A file added, removed or changed under it runs the node again; nothing else does. A path that is not there, or that links out of the
-  characters folder, counts as empty.
-- The request carries the characters folder as `characters_dir` (always, see the [protocol](protocol.md)); `needs.files.characters: true`
-  makes it readable in the sandbox, read-only. The grant is that folder alone; `needs.files.read` still refuses anything outside the
-  rules in [resources](resources.md).
+  characters folder, counts as empty. The stamp is path, size and modification time; links are not followed.
+- The request carries the characters folder as `characters_dir` (always, see the [protocol](protocol.md)), as its real path (no link in
+  it); an `{input}` named by `key_paths` is sent as the checked name (trimmed). `needs.files.characters: true` makes the folder
+  readable in the sandbox, read-only, and Fugue makes it first when it is not there. The grant is that folder alone. It may lie in a
+  project's root, but not in a denied place (keys, Fugue's config) and it may not hold the output folder; `needs.files.read` still
+  refuses anything outside the rules in [resources](resources.md).
 - A pack that asks for `needs.files.characters` is asked about again like any other change of `needs`: the trust prompt says "Can read the
   saved characters".
 

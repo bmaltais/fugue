@@ -57,6 +57,9 @@ QStringList denied(const QString &home = {});
 // in a denied() area, lies in /tmp (but not in the home folder) or in a folder holding a project.json of a Fugue project, or
 // lies in the output folder. `path` is taken as it is (the caller passes a canonical one).
 QString grantProblem(const QString &path, const QString &home = {});
+// The same for Fugue's own folder (the characters folder, which lies in the root of a project when one is open): it may lie in a
+// project's root, and it may not hold the output folder. Every other rule of grantProblem() holds.
+QString ownFolderProblem(const QString &path, const QString &home = {});
 // Whether a file handed to a program (an input, a model; `path` canonical) may never be: keys and credentials, Fugue's own
 // config, state and packs folders, the system folders, and the root of another project. Fugue's data and cache folders are
 // not among them: models and runs live there.
@@ -81,7 +84,7 @@ struct Profile {
     Needs needs;
     QStringList modelFiles;        // read-only: the model files it is given; each must lie in one of `modelRoots`, else refused
     QStringList modelRoots;        // the model folders
-    QString charactersDir;         // Run: bound read-only when needs.characters; Fugue's own (never the manifest's), so no grantProblem()
+    QString charactersDir;         // Run: bound read-only when needs.characters; the real path (no link in it), Fugue's own (never the manifest's)
     QStringList handedFiles;       // read-only: the media files it is given; a link among them binds its target only inside a model root
     QString program;               // run inside: the node's entry, or the setup command's program
     QStringList arguments;

@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "engine/characters.h"
 #include "engine/command_node.h"
 #include "engine/file_hashes.h"
 #include "engine/pack_loader.h"
@@ -141,6 +142,25 @@ QByteArray probeScript(bool persistent) {
     lines << "";
     return lines.join('\n');
 }
+
+// ~/Documents made a link to a folder on "another disk" (in the home folder, so the sandbox's home rules still hold), and put back.
+struct LinkedDocuments {
+    QString link, away, target;
+    explicit LinkedDocuments(const QString &disk) : link(QDir::homePath() + "/Documents"), away(link + ".away"), target(disk + "/Documents") {
+        QDir(disk).removeRecursively();
+        QDir().mkpath(target);
+        QDir().rename(link, away); // when the test home has one
+        if (!QFile::link(target, link))
+            qFatal("cannot link %s", qPrintable(link));
+    }
+    ~LinkedDocuments() {
+        QFile::remove(link);
+        QDir().rename(away, link);
+        QDir(QFileInfo(target).path()).removeRecursively();
+    }
+    LinkedDocuments(const LinkedDocuments &) = delete;
+    LinkedDocuments &operator=(const LinkedDocuments &) = delete;
+};
 
 } // namespace
 
@@ -360,7 +380,9 @@ private slots:
 
     // needs.files.characters (#1101): the characters folder, which Fugue names (a project's may lie where no read grant may), read-only.
     void theCharactersFolderIsBoundReadOnlyOnlyWhenTheNodeAsksAndOnlyThatFolder() {
-        const QString characters = m_root.path() + "/chars/characters";
+        const QString realHome = QFileInfo(home()).canonicalFilePath();
+        const QString characters = realHome + "/chars/characters"; // in the home folder, as the real one is
+        QDir(realHome + "/chars").removeRecursively(); // ctest keeps the home between runs
         write(characters + "/ann/splat.ply", "ply");
         QDir().mkpath(m_root.path() + "/chars/pack");
         const Result<sandbox::Needs> asks = sandbox::parseNeeds({{"files", QJsonObject{{"characters", true}}}});
@@ -384,10 +406,54 @@ private slots:
         QVERIFY(!command.arguments.contains("--bind-fd") || !boundFd(command, "--bind-fd", characters));
 
         // A folder that is a link is refused, as a read grant is.
-        const QString linked = m_root.path() + "/chars/linked";
+        const QString linked = realHome + "/chars/linked";
         QVERIFY(QFile::link(characters, linked));
         profile.charactersDir = linked;
         QVERIFY(sandbox::build(profile).refused.contains("needs.files.characters"));
+        QDir(realHome + "/chars").removeRecursively();
+    }
+
+    // The characters folder is Fugue's own, so it may lie in a project's root (a project's documents folder does), but the other rules
+    // hold: a denied folder is refused, and so is a folder that holds the output folder.
+    void theCharactersFolderMayLieInAProjectButKeepsTheDeniedAndOutputFolderRules() {
+        const QString realHome = QFileInfo(home()).canonicalFilePath();
+        QDir(realHome + "/Proj2").removeRecursively();
+        QDir(realHome + "/Art").removeRecursively();
+        QDir().mkpath(m_root.path() + "/own/pack");
+        const Result<ProjectEntry> project = createProject("Proj2", realHome + "/Proj2/p", {});
+        QVERIFY2(project.ok(), qPrintable(project.ok() ? QString() : project.error().message));
+        const Result<sandbox::Needs> asks = sandbox::parseNeeds({{"files", QJsonObject{{"characters", true}}}});
+        QVERIFY(asks.ok());
+        const auto refusedFor = [&](const QString &characters) {
+            QDir().mkpath(characters);
+            sandbox::Profile profile;
+            profile.packDir = m_root.path() + "/own/pack";
+            profile.program = "/usr/bin/true";
+            profile.needs = *asks;
+            profile.charactersDir = characters;
+            return sandbox::build(profile).refused;
+        };
+        const QString inProject = realHome + "/Proj2/p/documents/characters";
+        QVERIFY(!sandbox::grantProblem(inProject).isEmpty()); // a read grant there is refused
+        QVERIFY2(refusedFor(inProject).isEmpty(), qPrintable(refusedFor(inProject)));
+        QVERIFY(removeProject("Proj2").ok());
+        QVERIFY2(refusedFor(inProject).isEmpty(), qPrintable(refusedFor(inProject))); // an unregistered project's folder too
+
+        QVERIFY2(refusedFor(realHome + "/.ssh/characters").contains("needs.files.characters"), "a dot folder of the home");
+        QVERIFY2(refusedFor(configDir() + "/characters").contains("never given"), "Fugue's own config");
+
+        const QByteArray pictures = qgetenv("XDG_PICTURES_DIR");
+        qputenv("XDG_PICTURES_DIR", (realHome + "/Art").toUtf8());
+        const QString holdsOutput = refusedFor(realHome + "/Art");
+        QVERIFY2(holdsOutput.contains("holds the output folder"), qPrintable(holdsOutput));
+        const QString inOutput = refusedFor(outputDir() + "/characters");
+        QVERIFY2(inOutput.contains("lies in the output folder"), qPrintable(inOutput));
+        if (pictures.isNull())
+            qunsetenv("XDG_PICTURES_DIR");
+        else
+            qputenv("XDG_PICTURES_DIR", pictures);
+        QDir(realHome + "/Art").removeRecursively();
+        QDir(realHome + "/Proj2").removeRecursively();
     }
 
     void theGpuDeviceNodesAreBoundOnlyForAGpuNode() {
@@ -962,6 +1028,44 @@ private slots:
         const sandbox::Command refused = sandbox::build(profile);
         QVERIFY2(refused.refused.contains("Shared/later"), qPrintable(refused.refused));
         QVERIFY(removeProject("Later").ok());
+    }
+
+    // The characters folder when ~/Documents is a link (a data disk): the bind opens the path without links, so the folder bound, and the
+    // one the request names, is the real one; a folder that was not there yet is made first, for a one-shot and for a program that lives on.
+    void theCharactersFolderIsTheRealOneAndMadeBeforeTheProgramStarts() {
+        if (!sandbox::available())
+            QSKIP("bubblewrap or user namespaces are not available here");
+        const QString realHome = QFileInfo(home()).canonicalFilePath();
+        const LinkedDocuments linked(realHome + "/disk-test");
+        const QString real = QFileInfo(linked.target).canonicalFilePath() + "/Fugue/characters";
+        QVERIFY(charactersDir() != real); // the path as Fugue names it goes through the link
+        QVERIFY(!QFileInfo::exists(real));
+        const QJsonObject needs{{"files", QJsonObject{{"characters", true}}}};
+        const QByteArray reply = "dir=$(printf '%s' \"$line\" | grep -o '\"characters_dir\":\"[^\"]*\"' | cut -d'\"' -f4)\n"
+                                 "id=$(printf '%s' \"$line\" | grep -o '\"id\":\"[^\"]*\"' | head -1 | cut -d'\"' -f4)\n"
+                                 "seen=$(test -d \"$dir\" && echo here || echo gone)\n"
+                                 "printf '{\"op\":\"result\",\"id\":\"%s\",\"outputs\":{\"text\":\"%s|%s|%s\"}}\\n' \"$id\" \"$dir\" \"$seen\" \"$(cat \"$dir/ann/note.txt\" 2>/dev/null)\"\n";
+        const QByteArray once = "#!/bin/bash\nread -r line\n" + reply;
+        const QByteArray lives = "#!/bin/bash\nprintf '{\"op\":\"ready\"}\\n'\nwhile IFS= read -r line; do\n"
+                                 "case \"$line\" in *'\"shutdown\"'*) break;; esac\n" + reply + "done\n";
+        const NodeType *oneShot = makePack("io.example.chars", needs, false, once);
+        {
+            CommandKernel kernel(300);
+            const Result<Values> result = kernel.run(contextFor(*oneShot));
+            QVERIFY2(result.ok(), qPrintable(result.error().message));
+            QCOMPARE(result->value("text").text(), real + "|here|"); // told the real path, and the folder was made
+        }
+        QVERIFY(QFileInfo(real).isDir());
+        QDir(real).removeRecursively();
+        const NodeType *persistent = makePack("io.example.charslive", needs, false, lives, true);
+        CommandKernel kernel(300);
+        const Result<Values> first = kernel.run(contextFor(*persistent));
+        QVERIFY2(first.ok(), qPrintable(first.error().message));
+        QCOMPARE(first->value("text").text(), real + "|here|"); // not there before the program started: made first
+        write(real + "/ann/note.txt", "hello");
+        const Result<Values> second = kernel.run(contextFor(*persistent));
+        QVERIFY2(second.ok(), qPrintable(second.error().message));
+        QCOMPARE(second->value("text").text(), real + "|here|hello");
     }
 
     // `fugue node test` runs the folder under test in the sandbox even when the person turned it off for the installed pack of

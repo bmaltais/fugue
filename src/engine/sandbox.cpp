@@ -125,7 +125,10 @@ QString uvCacheFor(const QString &packId) {
            QString::fromLatin1(QByteArray(reinterpret_cast<const char *>(bits), sizeof bits).toHex());
 }
 
-QStringList denied(const QString &homeFolder) {
+namespace {
+
+// denied(), with or without the roots of the projects (Fugue's own folder may lie in one: ownFolderProblem).
+QStringList deniedAreas(const QString &homeFolder, bool withProjects) {
     const QString home = realHome(homeFolder);
     QStringList paths;
     for (const char *sub : {"/.ssh", "/.gnupg", "/.netrc", "/.git-credentials", "/.aws", "/.kube", "/.docker", "/.mozilla", "/.claude",
@@ -138,19 +141,20 @@ QStringList denied(const QString &homeFolder) {
         paths << home + QLatin1String(sub);
     paths << configDir() << stateDir() << dataDir() << cacheDir() << baseConfigDir() << baseDataDir() << baseStateDir() << baseCacheDir()
           << "/etc" << "/proc" << "/sys" << "/dev" << "/run" << "/boot" << "/root" << "/var/tmp";
-    paths << projectRoots();
+    if (withProjects)
+        paths << projectRoots();
     for (QString &path : paths)
         path = canonical(path);
     paths.removeDuplicates();
     return paths;
 }
 
-QString deniedReason(const QString &path, const QString &home) {
+QString deniedReasonIn(const QString &path, const QString &home, bool withProjects) {
     const QString clean = canonical(path);
     const QString where = shown(clean, realHome(home));
     if (clean == QLatin1String("/"))
         return QStringLiteral("/ gives a pack the whole computer.");
-    for (const QString &blocked : denied(home)) {
+    for (const QString &blocked : deniedAreas(home, withProjects)) {
         if (inside(clean, blocked))
             return QStringLiteral("%1 is never given to a pack (it is, or lies in, %2).").arg(where, shown(blocked, realHome(home)));
         if (inside(blocked, clean)) // a folder that holds a blocked one gives it away
@@ -159,7 +163,8 @@ QString deniedReason(const QString &path, const QString &home) {
     return {};
 }
 
-QString grantProblem(const QString &path, const QString &homeFolder) {
+// grantProblem(), and for Fugue's own folder (`own`) without the project rules and with the folders it must not hold.
+QString problemOf(const QString &path, const QString &homeFolder, bool own) {
     const QString home = realHome(homeFolder);
     const QString clean = QDir::cleanPath(path);
     if (clean == home || clean == homeOf(homeFolder))
@@ -178,10 +183,24 @@ QString grantProblem(const QString &path, const QString &homeFolder) {
         return QStringLiteral("%1 holds /tmp, which holds other programs' sockets and files.").arg(clean);
     if (const QString out = canonical(outputDir()); inside(clean, out))
         return QStringLiteral("%1 lies in the output folder (%2), which holds the results of every run.").arg(shown(clean, home), shown(out, home));
-    if (const QString project = projectAround(clean); !project.isEmpty())
+    if (own) {
+        if (const QString out = canonical(outputDir()); inside(out, clean))
+            return QStringLiteral("%1 holds the output folder (%2), which holds the results of every run.").arg(shown(clean, home), shown(out, home));
+    } else if (const QString project = projectAround(clean); !project.isEmpty()) {
         return QStringLiteral("%1 lies in the Fugue project %2, whose keys are in it.").arg(shown(clean, home), shown(project, home));
-    return deniedReason(clean, homeFolder);
+    }
+    return deniedReasonIn(clean, homeFolder, !own);
 }
+
+} // namespace
+
+QStringList denied(const QString &homeFolder) { return deniedAreas(homeFolder, true); }
+
+QString deniedReason(const QString &path, const QString &home) { return deniedReasonIn(path, home, true); }
+
+QString grantProblem(const QString &path, const QString &homeFolder) { return problemOf(path, homeFolder, false); }
+
+QString ownFolderProblem(const QString &path, const QString &homeFolder) { return problemOf(path, homeFolder, true); }
 
 Result<Needs> parseNeeds(const QJsonObject &needs, const QString &homeFolder) {
     const QString home = realHome(homeFolder);
@@ -444,8 +463,8 @@ Command build(const Profile &profile) {
                 refuse(QStringLiteral("The work folder: ") + why);
 
         // needs.files.read, checked again on what was opened: a root registered since the load, or a link swapped in, is caught.
-        // The characters folder is Fugue's own and may lie in a project's root, so it skips grantProblem(); it is still opened
-        // without links and must be where it was looked at.
+        // The characters folder is Fugue's own and may lie in a project's root, so it meets ownFolderProblem() (the rules of
+        // grantProblem() but the project's); it is still opened without links and must be where it was looked at.
         const auto grantRead = [&](const QString &path, const QString &what, bool own) {
             beneath::Fd fd = beneath::openNoLinks(path, O_PATH);
             if (!fd) {
@@ -464,7 +483,7 @@ Command build(const Profile &profile) {
                 refuse(QStringLiteral("%1: %2 is not where it was looked at.").arg(what, shown(path, realHome(home))));
                 return;
             }
-            if (const QString why = own ? QString() : grantProblem(real, home); !why.isEmpty()) {
+            if (const QString why = own ? ownFolderProblem(real, home) : grantProblem(real, home); !why.isEmpty()) {
                 refuse(what + QStringLiteral(": ") + why);
                 return;
             }
