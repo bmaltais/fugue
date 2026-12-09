@@ -142,7 +142,7 @@ private slots:
         const QVariantList inputs = r->data(i, SearchResults::Inputs).toList();
         QCOMPARE(inputs.first().toMap().value("type").toString(), QString("image"));
         const QVariantList outputs = r->data(i, SearchResults::Outputs).toList();
-        QCOMPARE(outputs.size(), 1);
+        QCOMPARE(outputs.size(), 5); // the cut picture, then the box as fractions: fx, fy, fw, fh (Crop 1.2.0)
         QCOMPARE(outputs.first().toMap().value("type").toString(), QString("image"));
     }
 
