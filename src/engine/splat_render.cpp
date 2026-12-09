@@ -322,12 +322,14 @@ Frame render(const Cloud &cloud, const view3d::Source &source, const view3d::Cam
     return frame;
 }
 
+double uprightTurn(double yawDegrees) { return (180.0 - yawDegrees) * 3.14159265358979323846 / 180.0; }
+
 Cloud upright(const Cloud &saved, double yawDegrees, double distance) {
     Cloud out = saved;
     if (!saved.whole())
         return out;
     // A turn about y by 180 - yaw degrees: x' = x cos t + z sin t, z' = -x sin t + z cos t.
-    const double t = (180.0 - yawDegrees) * 3.14159265358979323846 / 180.0;
+    const double t = uprightTurn(yawDegrees);
     const double c = std::cos(t), s = std::sin(t);
     const double hw = std::cos(t / 2), hy = std::sin(t / 2); // the same turn as a quaternion (hw, 0, hy, 0)
     for (std::size_t i = 0; i < saved.count(); ++i) {

@@ -123,6 +123,7 @@
     "view-3d",
     "object-3d",
     "render-splat",
+    "straighten-splat",
     "remove-background",
     "segment",
     "find-by-text",

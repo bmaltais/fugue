@@ -68,6 +68,7 @@ void addVideoFrameKernels(Kernels &kernels);       // video_frame.cpp
 void addView3dKernels(Kernels &kernels);          // view_3d.cpp
 void addObject3dKernels(Kernels &kernels);        // object_3d.cpp
 void addRenderSplatKernels(Kernels &kernels);     // render_splat.cpp
+void addStraightenSplatKernels(Kernels &kernels); // straighten_splat.cpp
 void addRemoveBackgroundKernels(Kernels &kernels); // remove_background.cpp
 void addSegmentKernels(Kernels &kernels);          // segment.cpp
 void addFindByTextKernels(Kernels &kernels);       // find_by_text.cpp
