@@ -1,0 +1,209 @@
+{
+  "manifest": 1,
+  "id": "fugue/add-view",
+  "version": "1.0.0",
+  "name": "Add View",
+  "description": "Adds one picture of a 3D character, with the camera and window it was made for, to the character's folder in the documents (Documents/Fugue/characters/<name>/views/ and views.json), to be refined from later. The folder is made when it is not there. The same picture, camera and window added again replaces its entry, so a rerun never piles up views. Its Character output goes to the next Add View, so views are added one after another.",
+  "category": "Basic",
+  "keywords": [
+    "3d",
+    "splat",
+    "character",
+    "view",
+    "camera",
+    "training",
+    "refine",
+    "add",
+    "library",
+    "write"
+  ],
+  "sink": true,
+  "runtime": {
+    "kind": "builtin"
+  },
+  "needs": {
+    "files": true
+  },
+  "inputs": [
+    {
+      "name": "character",
+      "type": "text",
+      "label": "Character",
+      "default": "character",
+      "widget": "line",
+      "description": "The character the view is added to, which is its folder in Documents/Fugue/characters (made when it is not there). Wire another Add View's Character here to add views one after another."
+    },
+    {
+      "name": "picture",
+      "type": "image",
+      "label": "Picture",
+      "description": "The view: a picture of the character with transparency around it."
+    },
+    {
+      "name": "azimuth",
+      "type": "number",
+      "label": "Yaw",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Yaw of the camera the picture was made from, as in Render Splat: 0 is the photo's own view.",
+      "widget": "slider"
+    },
+    {
+      "name": "elevation",
+      "type": "number",
+      "label": "Pitch",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Pitch of that camera, as in Render Splat.",
+      "widget": "slider"
+    },
+    {
+      "name": "distance",
+      "type": "number",
+      "label": "Distance",
+      "default": 1,
+      "min": 0.1,
+      "max": 5,
+      "step": 0.05,
+      "description": "Distance of that camera, as in Render Splat: 1 is where the photo was taken.",
+      "widget": "slider"
+    },
+    {
+      "name": "x",
+      "type": "number",
+      "label": "Window left",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "description": "The picture's window in the view, as in Render Splat: its left edge as a fraction of the view's width. The four at their defaults are the whole view; Crop's fractions wire here."
+    },
+    {
+      "name": "y",
+      "type": "number",
+      "label": "Window top",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "description": "The window's top edge, as a fraction of the view's height."
+    },
+    {
+      "name": "w",
+      "type": "number",
+      "label": "Window width",
+      "default": 1,
+      "min": 0.01,
+      "max": 1,
+      "step": 0.01,
+      "description": "The window's width, as a fraction of the view's width."
+    },
+    {
+      "name": "h",
+      "type": "number",
+      "label": "Window height",
+      "default": 1,
+      "min": 0.01,
+      "max": 1,
+      "step": 0.01,
+      "description": "The window's height, as a fraction of the view's height."
+    },
+    {
+      "name": "weight",
+      "type": "number",
+      "label": "Weight",
+      "default": 1,
+      "min": 0.01,
+      "max": 10,
+      "step": 0.1,
+      "description": "How much the view counts when the character is refined from its views. Above 0.",
+      "widget": "slider"
+    },
+    {
+      "name": "fade_bottom",
+      "type": "number",
+      "label": "Fade bottom",
+      "default": 0,
+      "min": 0,
+      "max": 0.99,
+      "step": 0.01,
+      "description": "The share of the picture, from its bottom edge, that counts less and less when refining (a cut-off body). 0 is none; below 1."
+    },
+    {
+      "name": "enabled",
+      "type": "boolean",
+      "label": "Enabled",
+      "default": true,
+      "widget": "toggle",
+      "description": "Off keeps the view in the folder but out of the refinement."
+    },
+    {
+      "name": "roll",
+      "type": "number",
+      "label": "Roll",
+      "default": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Roll of the camera, as in Render Splat.",
+      "advanced": true,
+      "widget": "slider"
+    },
+    {
+      "name": "target_x",
+      "type": "number",
+      "label": "Target right",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "description": "Moves the point the camera turns around to the right (+), as in Render Splat.",
+      "advanced": true
+    },
+    {
+      "name": "target_y",
+      "type": "number",
+      "label": "Target up",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "description": "Moves the point the camera turns around up (+), as in Render Splat.",
+      "advanced": true
+    },
+    {
+      "name": "target_z",
+      "type": "number",
+      "label": "Target away",
+      "default": 0,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "description": "Moves the point the camera turns around away from the photo's camera (+), as in Render Splat.",
+      "advanced": true
+    },
+    {
+      "name": "lens",
+      "type": "number",
+      "label": "Lens",
+      "default": 1,
+      "min": 0.25,
+      "max": 4,
+      "step": 0.05,
+      "description": "The focal length over the photo's, as in Object to 3D.",
+      "advanced": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "character",
+      "type": "text",
+      "label": "Character",
+      "description": "The character's name, to wire into the next Add View or whatever reads the views."
+    }
+  ]
+}

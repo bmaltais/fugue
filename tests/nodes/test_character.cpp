@@ -1,10 +1,11 @@
-// Save Character and Load Character (spec 14.7): a splat kept as a folder in the documents and loaded again.
+// Save Character, Load Character and Add View (spec 14.7): a splat kept as a folder in the documents and loaded again, and training views added to a folder.
 //
 // Seam: the two kernels' run() with a scratch HOME (so the documents folder is the test's own). The splat is a small synthetic one
 // written with the header comment a helper's file has and a fitted pose in its meta; the photo and matte are made with libvips.
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -74,6 +75,26 @@ class TestCharacter : public QObject {
     Result<Values> load(const QString &name) {
         return m_kernels.node("fugue/load-character")->run(context("fugue/load-character", {{"name", Value(name)}}));
     }
+    Result<Values> addView(const QString &name, const MediaHandle &picture, Values more = {}) {
+        more.insert("character", Value(name));
+        more.insert("picture", Value(picture));
+        return m_kernels.node("fugue/add-view")->run(context("fugue/add-view", more));
+    }
+    // A small picture with an alpha channel that differs with `seed`.
+    MediaHandle viewPicture(int seed) {
+        std::vector<unsigned char> rgba;
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x)
+                rgba.insert(rgba.end(), {static_cast<unsigned char>(x * 9 + seed), static_cast<unsigned char>(y * 7), static_cast<unsigned char>(seed * 40),
+                                         static_cast<unsigned char>(x > 3 && y > 3 ? 255 : 0)});
+        const QString file = m_dir.filePath(QString("view%1.png").arg(seed));
+        vips::VImage::new_from_memory(rgba.data(), rgba.size(), 16, 16, 4, VIPS_FORMAT_UCHAR)
+            .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_sRGB))
+            .write_to_file(QFile::encodeName(file).constData());
+        return MediaHandle::probe(MediaType::Image, file, m_hashes).value();
+    }
+    static QJsonArray viewList(const QString &name) { return QJsonDocument::fromJson(bytesOf(characterFolder(name) + "/views.json")).array(); }
+    static QStringList pngsOf(const QString &name) { return QDir(characterFolder(name) + "/views").entryList({"*.png"}, QDir::Files, QDir::Name); }
     static Pixels pixels(const Value &value) {
         const Result<Pixels> read = nodes::pixelsOf(value, "picture");
         if (!read)
@@ -254,6 +275,105 @@ private slots:
 
         QVERIFY(save("Plain", {{"notes", Value(QStringLiteral("longer notes"))}, {"photo", Value(m_photo)}, {"overwrite", Value(true)}}).ok());
         QVERIFY(m_kernels.node("fugue/load-character")->keyExtraFor(c) != key);
+    }
+    void threeViewsAddedOneTwiceWithAChangedWeightAreStillThreeAndReadBack() {
+        const MediaHandle a = viewPicture(1), b = viewPicture(2), c = viewPicture(3);
+        const Values front{{"azimuth", Value(0.0)}, {"weight", Value(1.0)}};
+        const Values side{{"azimuth", Value(90.0)}, {"elevation", Value(-10.0)}, {"distance", Value(0.8)}, {"x", Value(0.25)}, {"w", Value(0.5)}, {"weight", Value(2.0)}};
+        const Values back{{"azimuth", Value(180.0)}, {"roll", Value(5.0)}, {"target_y", Value(0.1)}, {"lens", Value(1.5)}, {"fade_bottom", Value(0.3)}, {"enabled", Value(false)}};
+        QVERIFY(!QFileInfo::exists(characterFolder("Fresh")));
+        Result<Values> made = addView("Fresh", a, front);
+        QVERIFY2(made.ok(), qPrintable(message(made)));
+        QCOMPARE(made.value().value("character").text(), QStringLiteral("Fresh")); // chains into the next Add View
+        QVERIFY(addView(made.value().value("character").text(), b, side).ok());
+        QVERIFY(addView("Fresh", c, back).ok());
+        QCOMPARE(viewList("Fresh").size(), 3);
+        QVERIFY(addView("Fresh", a, {{"azimuth", Value(0.0)}, {"weight", Value(4.0)}, {"fade_bottom", Value(0.2)}}).ok()); // the first again, weight changed
+        QVERIFY(!QFileInfo::exists(characterFolder("Fresh") + "/" + kCharacterSplat)); // a folder of views only
+        QVERIFY(!characterNames().contains("Fresh"));
+
+        const QJsonArray list = viewList("Fresh");
+        QCOMPARE(list.size(), 3);
+        const std::array<MediaHandle, 3> pictures{a, b, c};
+        const std::array<double, 3> azimuths{0, 90, 180}, weights{4, 2, 1};
+        QCOMPARE(pngsOf("Fresh").size(), 3);
+        for (int i = 0; i < 3; ++i) {
+            const QJsonObject entry = list.at(i).toObject();
+            QCOMPARE(entry.value("id").toString().size(), 12);
+            QCOMPARE(entry.value("file").toString(), QString("views/%1.png").arg(entry.value("id").toString()));
+            QCOMPARE(entry.value("camera").toObject().value("azimuth").toDouble(), azimuths[i]);
+            QCOMPARE(entry.value("weight").toDouble(), weights[i]);
+            const MediaHandle stored = MediaHandle::probe(MediaType::Image, characterFolder("Fresh") + "/" + entry.value("file").toString(), m_hashes).value();
+            const Pixels got = pixels(Value(stored));
+            QCOMPARE(got.channels, 4);
+            QCOMPARE(got.data, pixels(Value(pictures[i])).data);
+        }
+        const QJsonObject side1 = list.at(1).toObject();
+        QCOMPARE(side1.value("camera").toObject(), (QJsonObject{{"azimuth", 90}, {"elevation", -10}, {"roll", 0}, {"distance", 0.8}, {"target_x", 0}, {"target_y", 0}, {"target_z", 0}, {"lens", 1}}));
+        QCOMPARE(side1.value("window").toObject(), (QJsonObject{{"x", 0.25}, {"y", 0}, {"w", 0.5}, {"h", 1}}));
+        QCOMPARE(list.at(0).toObject().value("fade_bottom").toDouble(), 0.2);
+        QVERIFY(list.at(0).toObject().value("enabled").toBool());
+        QVERIFY(!list.at(2).toObject().value("enabled").toBool());
+        QCOMPARE(list.at(2).toObject().value("camera").toObject().value("lens").toDouble(), 1.5);
+        QCOMPARE(list.at(2).toObject().value("fade_bottom").toDouble(), 0.3);
+    }
+
+    void aViewAddedToASavedCharacterLeavesItsFilesAlone() {
+        QVERIFY(save("Kept").ok());
+        const QByteArray meta = bytesOf(characterFolder("Kept") + "/meta.json"), splat = bytesOf(characterFolder("Kept") + "/splat.ply");
+        QVERIFY(addView("Kept", viewPicture(4)).ok());
+        QCOMPARE(bytesOf(characterFolder("Kept") + "/meta.json"), meta);
+        QCOMPARE(bytesOf(characterFolder("Kept") + "/splat.ply"), splat);
+        QVERIFY(load("Kept").ok());
+        QCOMPARE(viewList("Kept").size(), 1);
+    }
+
+    void aViewThatIsNotValidIsRefusedWithASentenceAndMakesNothing() {
+        const MediaHandle good = viewPicture(5);
+        const auto refused = [&](const QString &name, const MediaHandle &picture, const Values &more, const QString &input) {
+            const Result<Values> made = addView(name, picture, more);
+            QVERIFY2(!made.ok(), qPrintable(input));
+            QCOMPARE(made.errors().first().input, input);
+            QVERIFY2(made.errors().first().message.endsWith('.'), qPrintable(made.errors().first().message));
+            QVERIFY(!QFileInfo::exists(characterFolder("Never")));
+        };
+        refused("Never", m_matte, {}, "picture");                                      // no alpha
+        refused("Never", good, {{"weight", Value(0.0)}}, "weight");
+        refused("Never", good, {{"weight", Value(-1.0)}}, "weight");
+        refused("Never", good, {{"fade_bottom", Value(1.0)}}, "fade_bottom");
+        refused("Never", good, {{"x", Value(0.6)}, {"w", Value(0.5)}}, "w");
+        refused("Never", good, {{"h", Value(0.0)}}, "h");
+        const QString before = QDir(charactersDir()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).join(',');
+        for (const QString &name : {QString("../escape"), QString("a/b"), QString(".."), QString(), QString(65, QChar('x'))})
+            refused(name, good, {}, "character");
+        QCOMPARE(QDir(charactersDir()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).join(','), before);
+        const NodeContext c = context("fugue/add-view", {{"character", Value(QStringLiteral("a/b"))}});
+        QVERIFY(!m_kernels.node("fugue/add-view")->check(c).isEmpty()); // said before a run
+    }
+
+    void linksInTheCharacterFolderAreNotFollowed() {
+        QTemporaryDir outside;
+        QVERIFY(outside.isValid());
+        QDir().mkpath(characterFolder("Linked"));
+        QVERIFY(QFile::link(outside.path(), characterFolder("Linked") + "/views"));
+        QVERIFY(!addView("Linked", viewPicture(6)).ok());
+        QVERIFY(QDir(outside.path()).isEmpty());
+
+        QVERIFY(QFile::link(outside.path(), characterFolder("Redirected")));
+        QVERIFY(!addView("Redirected", viewPicture(6)).ok());
+        QVERIFY(QDir(outside.path()).isEmpty());
+    }
+
+    void aListThatCannotBeReadIsKeptAndSaidSo() {
+        QVERIFY(addView("Broken list", viewPicture(7)).ok());
+        QFile list(characterFolder("Broken list") + "/views.json");
+        QVERIFY(list.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        list.write("{not a list");
+        list.close();
+        const Result<Values> made = addView("Broken list", viewPicture(8));
+        QVERIFY(!made.ok());
+        QVERIFY(made.errors().first().message.contains("views.json"));
+        QCOMPARE(bytesOf(list.fileName()), QByteArray("{not a list"));
     }
 };
 
