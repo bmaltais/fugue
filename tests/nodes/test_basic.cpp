@@ -1,4 +1,5 @@
-// The basic nodes (spec 14.1): Text, Number, Seed, Load Image, Save Image, Preview.
+// The basic nodes (spec 14.1): Text, Number, Seed, Boolean, Load Image, Save Image, Preview, and the small text nodes (Number to Text, Text to Number,
+// Replace Text, Text Contains, Save Text).
 //
 // Seam: a workflow document run through the real scheduler (runGraph) with the
 // built-in node types and kernels, as the CLI worker does; media files are read
@@ -230,6 +231,107 @@ private slots:
         const Ran second = run(nodes);
         QVERIFY2(second.error.isEmpty(), qPrintable(second.error));
         QVERIFY(shown(second, "a") != drawn);
+    }
+
+    // The small value and text nodes (spec 14.2), each through the scheduler with one node and its inputs.
+    // The node's `port` goes to a Preview, which is what makes a run reach it.
+    Ran runOne(const QString &type, const QString &inputs, const QString &port) {
+        return run(("{'n': {'type': '" + type + "', 'inputs': " + inputs + "}, 'p': {'type': 'fugue/preview', 'inputs': {'value': {'from': 'n." + port + "'}}}}").toUtf8());
+    }
+    static Error firstError(const Ran &ran) { return ran.outcome.errors.value(0); }
+    static QJsonValue shownOf(const Ran &ran) {
+        // A Preview that shows what an earlier test already showed is a cache hit.
+        const QList<QJsonObject> events = eventsOf(ran, "node.done", "p") + eventsOf(ran, "node.cached", "p");
+        return events.value(0).value("shown").toObject().value("value");
+    }
+
+    void booleanHandsOnItsValue() {
+        const Ran on = runOne("fugue/boolean", "{'value': true}", "value");
+        QVERIFY2(on.error.isEmpty(), qPrintable(on.error));
+        QVERIFY(shownOf(on).isBool());
+        QCOMPARE(shownOf(on).toBool(), true);
+        QCOMPARE(shownOf(runOne("fugue/boolean", "{'value': false}", "value")).toBool(true), false);
+    }
+
+    void numberToTextIsShortestUnlessDecimalsAreSet() {
+        const auto text = [this](const QString &value, int decimals) {
+            return shownOf(runOne("fugue/number-to-text", QString("{'value': %1, 'decimals': %2}").arg(value).arg(decimals), "text")).toString();
+        };
+        QCOMPARE(text("7", -1), QString("7"));
+        QCOMPARE(text("0.25", -1), QString("0.25"));
+        QCOMPARE(text("-3", -1), QString("-3"));
+        QCOMPARE(text("1234567890123", -1), QString("1234567890123"));
+        QCOMPARE(text("0.5", 2), QString("0.50"));
+        QCOMPARE(text("2.567", 0), QString("3"));
+    }
+
+    void textToNumberReadsNumbersAndNamesWhatIsNot() {
+        const auto number = [this](const QString &text) { return runOne("fugue/text-to-number", "{'text': '" + text + "'}", "value"); };
+        QCOMPARE(shownOf(number("  -0.5 ")).toDouble(), -0.5);
+        QCOMPARE(shownOf(number("1e3")).toDouble(), 1000.0);
+        for (const QString bad : {"abc", "", "1,5", "inf", "12 px"}) {
+            const Ran ran = number(bad);
+            QVERIFY2(ran.error.startsWith("input_invalid"), qPrintable(bad + ": " + ran.error));
+            QVERIFY(ran.error.contains("is not a number"));
+        }
+        const Error error = firstError(number("abc"));
+        QCOMPARE(error.input, QString("text"));
+    }
+
+    void replaceTextIsPlainUnlessRegexIsOn() {
+        const auto replaced = [this](const QString &find, const QString &with, bool regex) {
+            return shownOf(runOne("fugue/replace-text", QString("{'text': 'a.b a.b Ab', 'find': '%1', 'replace': '%2', 'regex': %3}")
+                                                             .arg(find, with, regex ? "true" : "false"), "text"))
+                .toString();
+        };
+        QCOMPARE(replaced("a.b", "X", false), QString("X X Ab"));
+        QCOMPARE(replaced("a.b", "X", true), QString("X X Ab")); // . matches the dot here too
+        QCOMPARE(replaced("[ab]", "-", false), QString("a.b a.b Ab"));
+        QCOMPARE(replaced("[ab]", "-", true), QString("-.- -.- A-"));
+        QCOMPARE(replaced("(a)\\\\.(b)", "\\\\2\\\\1", true), QString("ba ba Ab"));
+        QCOMPARE(replaced("", "X", false), QString("a.b a.b Ab")); // an empty Find finds nothing
+        QCOMPARE(replaced("a.b", "", false), QString("  Ab"));
+        const Ran bad = runOne("fugue/replace-text", "{'text': 'x', 'find': '(', 'regex': true}", "text");
+        QVERIFY(bad.error.startsWith("input_invalid"));
+        QCOMPARE(firstError(bad).input, QString("find"));
+        // Not an error while Regex is off.
+        QVERIFY(runOne("fugue/replace-text", "{'text': 'x', 'find': '(', 'regex': false}", "text").error.isEmpty());
+    }
+
+    void textContainsAnswersABooleanWithOrWithoutCase() {
+        const auto contains = [this](const QString &find, bool matchCase) {
+            return shownOf(runOne("fugue/text-contains", QString("{'text': 'A red Cat', 'find': '%1', 'case_sensitive': %2}")
+                                                              .arg(find, matchCase ? "true" : "false"), "result"));
+        };
+        QVERIFY(contains("red", true).isBool());
+        QCOMPARE(contains("red", true).toBool(), true);
+        QCOMPARE(contains("cat", true).toBool(), false);
+        QCOMPARE(contains("cat", false).toBool(), true);
+        QCOMPARE(contains("dog", false).toBool(), false);
+    }
+
+    // Save Text takes Save Image's name and folder rules: tokens and subfolders, and a name already taken gets the next number.
+    void saveTextWritesUnderTheNamesTheSaveNodesShare() {
+        const QString folder = path("texts");
+        const QByteArray save = "'type': 'fugue/save-text', 'inputs': {'name': 'sub/note', 'folder': '" + folder.toUtf8() + "', 'text': ";
+        const Ran ran = run("{'a': {" + save + "'one'}}, 'b': {" + save + "'two é'}}}");
+        QVERIFY2(ran.error.isEmpty(), qPrintable(ran.error));
+        QStringList written;
+        for (const QString node : {"a", "b"})
+            written << ran.outcome.outputs.value(node).value("path").text();
+        written.sort();
+        QCOMPARE(written, (QStringList{folder + "/sub/note-2.txt", folder + "/sub/note.txt"}));
+        QStringList contents;
+        for (const QString &file : written) {
+            QFile in(file);
+            QVERIFY(in.open(QIODevice::ReadOnly));
+            contents << QString::fromUtf8(in.readAll());
+        }
+        contents.sort();
+        QCOMPARE(contents, (QStringList{"one", "two é"}));
+        // A name that cannot be a file name is told before a run, as Save Image's is.
+        const Ran bad = run("{'a': {'type': 'fugue/save-text', 'inputs': {'name': '../x', 'folder': '" + folder.toUtf8() + "', 'text': 'x'}}}");
+        QVERIFY(bad.error.startsWith("node_failed"));
     }
 
     void loadImageGivesTheImageAndItsSize() {

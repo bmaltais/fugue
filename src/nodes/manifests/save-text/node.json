@@ -1,0 +1,22 @@
+{
+  "manifest": 1,
+  "id": "fugue/save-text",
+  "version": "1.0.0",
+  "name": "Save Text",
+  "description": "Writes a text to a .txt file in the output folder, to keep a caption or a prompt. Never overwrites a file: a name already taken gets -2, -3 and so on.",
+  "category": "Basic",
+  "keywords": ["write", "export", "output", "txt", "caption", "prompt", "file"],
+  "sink": true,
+  "runtime": {"kind": "builtin"},
+  "needs": {"files": true},
+  "inputs": [
+    {"name": "text", "type": "text", "label": "Text", "default": "", "widget": "multiline"},
+    {"name": "name", "type": "text", "label": "Name", "default": "fugue", "widget": "line",
+     "description": "{date} (yyyy-MM-dd), {time} (hh-mm-ss) and {model} (the model's file name without its extension) are filled in. A / makes a subfolder, for example {date}/{model}_{time}."},
+    {"name": "folder", "type": "text", "label": "Folder", "optional": true, "widget": "folder",
+     "description": "Where to write. Empty means the output folder (~/Pictures/Fugue)."}
+  ],
+  "outputs": [
+    {"name": "path", "type": "text", "label": "Path", "description": "Where the file was written."}
+  ]
+}

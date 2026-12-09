@@ -45,6 +45,7 @@ void addPixelKernels(Kernels &kernels);           // pixel.cpp
 void addSaveMediaKernels(Kernels &kernels);       // save_media.cpp
 void addDynamicPromptKernels(Kernels &kernels);  // dynamic_prompt.cpp
 void addTextTemplateKernels(Kernels &kernels);   // text_template.cpp
+void addTextNodeKernels(Kernels &kernels);       // text_nodes.cpp
 void addPromptStyleKernels(Kernels &kernels);    // prompt_style.cpp
 // Style and Style Blend: the library text a node with an empty Description will use, for its cache key; empty when its own boxes are.
 QString libraryKey(const Values &inputs);        // prompt_style.cpp

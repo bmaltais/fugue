@@ -50,6 +50,7 @@ void addBuiltinKernels(Kernels &kernels) {
     addTextGenerationKernels(kernels);
     addDynamicPromptKernels(kernels);
     addTextTemplateKernels(kernels);
+    addTextNodeKernels(kernels);
     addPromptStyleKernels(kernels);
     addExpressionKernels(kernels);
     addSwitchKernels(kernels);
