@@ -273,6 +273,50 @@ private slots:
         QVERIFY(estimate.atLeast());
     }
 
+    // Each item runs the node linked to it once per item of what it was given: when that is known before the run (a Count, a single value),
+    // so is the estimate; a list whose length only a run knows stays "at least".
+    void eachItemCountsTheItemsItIsGiven() {
+        Times times;
+        times.world.type("fugue/samp",
+                         "'inputs': [{'name': 'seed', 'type': 'number', 'integer': true, 'widget': 'seed', 'min': 0, 'max': 9999},"
+                         " {'name': 'count', 'type': 'number', 'integer': true, 'default': 1, 'min': 1, 'max': 16, 'count_of': 'seed'}],"
+                         "'outputs': [{'name': 'text', 'type': 'text'}]",
+                         [&times](const NodeContext &) -> Result<Values> {
+                             times.world.clock.advance(9);
+                             return Values{{"text", "x"}};
+                         });
+        times.world.type("fugue/each", "'inputs': [{'name': 'list', 'type': 'any', 'takes_list': true}],"
+                                       " 'outputs': [{'name': 'items', 'type': 'any', 'follows': ['list'], 'each_item': true}]",
+                         [](const NodeContext &context) -> Result<Values> { return Values{{"items", context.input("list")}}; });
+        times.world.type("fugue/gatherer", "'inputs': [{'name': 'texts', 'type': 'text', 'list': true}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                         [&times](const NodeContext &context) -> Result<Values> {
+                             times.world.clock.advance(4);
+                             return Values{{"text", context.input("texts").items().first()}};
+                         });
+        times.world.type("fugue/many", "'deterministic': false, 'inputs': [], 'outputs': [{'name': 'items', 'type': 'text', 'list': true}]",
+                         [](const NodeContext &) -> Result<Values> { return Values{{"items", Value::list({Value("a"), Value("b")})}}; });
+        const CompiledGraph four = times.world.graph(QByteArray("{'k': {'type': 'fugue/samp', 'inputs': {'seed': {'auto': 'random'}, 'count': 4}},"
+                                                                " 'e': {'type': 'fugue/each', 'inputs': {'list': {'from': 'k.text'}}},"
+                                                                " 'g': {'type': 'fugue/gatherer', 'inputs': {'texts': {'from': 'e.items'}}},"
+                                                                " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}"));
+        times.run(four);
+        const RunTimes &store = *times.store;
+        const GraphCheck check = checkGraph(four, times.environment(), {});
+        const RunTimeEstimate estimate = estimateRunTime(four, check, times.world.registry, store);
+        const double gather = *store.expected(runTimeKey(four, "g", times.world.registry, ""));
+        QVERIFY(!estimate.atLeast());
+        QCOMPARE(gather, 5.0);
+        QVERIFY(!estimate.uncounted.contains("g"));
+        QCOMPARE(estimate.perNode.value("g"), 4 * gather);
+
+        const CompiledGraph unknown = times.world.graph(QByteArray("{'m': {'type': 'fugue/many'},"
+                                                                  " 'e': {'type': 'fugue/each', 'inputs': {'list': {'from': 'm.items'}}},"
+                                                                  " 'g': {'type': 'fugue/gatherer', 'inputs': {'texts': {'from': 'e.items'}}},"
+                                                                  " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}"));
+        times.run(unknown);
+        QVERIFY(times.estimate(unknown).atLeast());
+    }
+
     // A written Count is counted though the check cannot plan (a randomized seed is the default), and the nodes after a mapped node take its items.
     void aCountAndTheNodesAfterItAreMultiplied() {
         Times times;

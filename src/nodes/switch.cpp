@@ -67,12 +67,21 @@ public:
     }
 };
 
+// Each item (spec 14.2, 2.7): passes the list on as it is. What it does is the mark on its output (`each_item`): the node it is
+// linked to runs once per item, even into an input that takes a whole list. The mark is the link's, not the value's, so it does
+// not go past that node.
+class EachItemKernel : public NodeKernel {
+public:
+    Result<Values> run(const NodeContext &context) override { return Values{{"items", context.input("list")}}; }
+};
+
 } // namespace
 
 void addSwitchKernels(Kernels &kernels) {
     kernels.add("fugue/switch", std::make_shared<SwitchKernel>());
     kernels.add("fugue/route", std::make_shared<RouteKernel>());
     kernels.add("fugue/pick-from-list", std::make_shared<PickFromListKernel>());
+    kernels.add("fugue/each-item", std::make_shared<EachItemKernel>());
 }
 
 } // namespace fugue::nodes

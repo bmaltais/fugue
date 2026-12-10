@@ -409,12 +409,13 @@ std::optional<OutputSpec> readOutput(Reader &r, const QJsonValue &value, int ind
     r.strings(o, "carries", output.carries, where);
     r.strings(o, "follows", output.follows, where);
     r.string(o, "bypass_from", output.bypassFrom, where, {}, n);
+    r.boolean(o, "each_item", output.eachItem, where, {}, n);
     if (o.contains("follows") && (!parsed || !parsed->isAny() || output.follows.isEmpty()))
         r.fail(where + QStringLiteral(" has \"follows\" but is not of type \"any\", or names no input."), {}, n);
     readCondition(r, o, "carries_when", output.carriesWhen, where, {}, n);
     if (o.contains("carries_when") && output.carries.isEmpty())
         r.fail(where + QStringLiteral(" has \"carries_when\" but carries nothing."), {}, n);
-    r.unknownFields(o, {"name", "type", "label", "description", "list", "optional", "role", "carries", "follows", "carries_when", "bypass_from"},
+    r.unknownFields(o, {"name", "type", "label", "description", "list", "optional", "role", "carries", "follows", "carries_when", "bypass_from", "each_item"},
                     where, {}, n);
     if (!output.role.isEmpty() && (output.role != QLatin1String(kMaskRole) || !parsed || parsed->id != "image"))
         r.fail(where + QStringLiteral(" has the role \"%1\"; the only role is \"mask\", on an image port.")
@@ -509,6 +510,11 @@ const InputSpec *NodeType::countFor(const QString &seedInput) const {
         if (each.countOf == seedInput)
             return &each;
     return nullptr;
+}
+
+bool NodeType::waitsForAnswer() const {
+    const InputSpec *resume = input(QStringLiteral("resume"));
+    return resume && resume->internal;
 }
 
 const InputSpec *NodeType::input(const QString &name) const {
@@ -854,6 +860,7 @@ QJsonObject NodeType::toJson() const {
         putIfTrue(out, "optional", output.optional);
         putIf(out, "role", output.role);
         putIf(out, "bypass_from", output.bypassFrom);
+        putIfTrue(out, "each_item", output.eachItem);
         if (!output.follows.isEmpty())
             out.insert("follows", QJsonArray::fromStringList(output.follows));
         if (!output.carries.isEmpty())

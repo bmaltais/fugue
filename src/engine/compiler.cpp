@@ -562,10 +562,10 @@ QMap<QString, Bound> Compiler::effective(Scope *scope, const QString &id) const 
     // Pause and Choose Images (#784): what a node with no stored answer does is this compile's, written as the value of `resume`.
     if (!m_options.pauses.isEmpty()) {
         const NodeType *type = m_registry.nodeTypeFor(node.type, node.version.major);
-        if (const InputSpec *resume = type ? type->input(QStringLiteral("resume")) : nullptr; resume && resume->internal) {
-            Bound bound{InputValue::literal(m_options.pauses), scope, path, resume->name, {}};
+        if (type && type->waitsForAnswer()) {
+            Bound bound{InputValue::literal(m_options.pauses), scope, path, QStringLiteral("resume"), {}};
             bound.overridden = true;
-            result[resume->name] = bound;
+            result[QStringLiteral("resume")] = bound;
         }
     }
     return result;
@@ -910,8 +910,22 @@ std::optional<InputValue> Compiler::resolveItem(const Flat &flat, const InputSpe
         fail(error);
         return std::nullopt;
     }
-    // A list into an input that takes one value maps the node (2.7), which a node with a lazy input never is.
-    if (source.spec.list && !into.list && !into.takesList) {
+    // A list into an input that takes one value maps the node (2.7), as does a list from Each item into any input, and a node with a lazy
+    // input is never mapped.
+    const NodeType *sourceType = m_types.value(source.path);
+    const bool eachItem = mapsWholeList(sourceType ? sourceType->output(source.port) : nullptr, spec);
+    if (source.spec.list && ((!into.list && !into.takesList) || eachItem)) {
+        // A node that waits for an answer keeps one for the node, which one of its runs would give to the others.
+        if (eachItem && flat.spec().waitsForAnswer()) {
+            Error error = nodeError(QStringLiteral("list_not_mapped"), flat.path,
+                                    QStringLiteral("Input %1 of %2 is linked from %3.%4, an Each item list, but %5 keeps one answer for the whole run "
+                                                   "and cannot run once per item.")
+                                        .arg(spec.name, flat.path, source.path, source.port, flat.spec().name));
+            error.input = spec.name;
+            error.hint = QStringLiteral("Each item cannot feed %1: put the %1 before Each item.").arg(flat.spec().name);
+            fail(error);
+            return std::nullopt;
+        }
         const QList<InputSpec> &inputs = flat.spec().inputs;
         if (std::any_of(inputs.cbegin(), inputs.cend(), [](const InputSpec &each) { return each.lazy; })) {
             Error error = nodeError(QStringLiteral("list_not_mapped"), flat.path,
@@ -1414,8 +1428,8 @@ CompiledGraph Compiler::shape() {
         // Run from here continues what is shown (#784): a Pause or Choose Images before the node uses the answer stored in it, and waits
         // again only when that answer no longer fits what it holds. A plain run, and the nodes from here on, keep their own mode.
         if (!m_options.from.isEmpty() && !below.contains(flat.path) && !node.inputs.contains(QStringLiteral("resume")))
-            if (const InputSpec *resume = flat.spec().input(QStringLiteral("resume")); resume && resume->internal)
-                node.inputs.insert(resume->name, InputValue::literal(QStringLiteral("stored")));
+            if (flat.spec().waitsForAnswer())
+                node.inputs.insert(QStringLiteral("resume"), InputValue::literal(QStringLiteral("stored")));
         graph.nodes[flat.path] = node;
     }
     return graph;

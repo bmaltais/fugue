@@ -1397,6 +1397,8 @@ private:
             // Its link gives a number of items only a run says (a list output, a Count above 1, a node a list maps): the row is
             // "Picture 2…" and the rows after it have no number ("Picture …"), since their place is not known.
             bool several = false;
+            // Its link comes from Each item (2.7): every run gets one item of it, so it is not a numbered item of the list.
+            bool eachItem = false;
         };
         std::vector<ItemRow> items;
         bool addRow = false;
