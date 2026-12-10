@@ -47,7 +47,8 @@
 // a diffusion model, a VAE or a text encoder by the figures above.
 //
 // A text encoder fits a diffusion model of its kind whose text width is 1 to 3 times its hidden
-// size (FLUX.2 Klein reads three Qwen3 layers stacked: 7680 = 3 x 2560); a VAE fits one of its
+// size (FLUX.2 Klein reads three Qwen3 layers stacked: 7680 = 3 x 2560), or exactly textTaps times it
+// (Ideogram 4.6 reads 13 layers of Qwen3-VL 8B: 53248 = 13 x 4096, from llm_cond_proj; input_proj gives its 32 channels); a VAE fits one of its
 // kind whose latent channels are its own. A figure the header does not give leaves the fit
 // unknown, never "does not fit".
 
@@ -83,6 +84,12 @@ struct ModelShape {
     int sizeStep = 0;
     // Chroma and Chroma Radiance (distilled_guidance_layer): they read a T5-XXL alone, no CLIP.
     bool chroma = false;
+    // A diffusion model that reads this many of its text encoder's layers stacked (Ideogram 4.6: 13), so its text width is that many
+    // times the encoder's hidden size; none when it reads the one or the 1 to 3 of the pairing rule below.
+    std::optional<int> textTaps;
+    // A diffusion model that reads Qwen3-VL (Ideogram 4.6; a plain Qwen3 as wide does not fit), and an encoder that is one.
+    bool readsQwen3Vl = false;
+    bool qwen3vl = false;
     // A text encoder's kind, or the kind a diffusion model reads.
     std::optional<TextKind> textKind;
     // A VAE's: whether it is a video VAE; a diffusion model's: whether it wants one.

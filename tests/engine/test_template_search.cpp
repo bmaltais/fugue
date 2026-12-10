@@ -75,6 +75,7 @@ private slots:
         QCOMPARE(modelFamily("fugue/diffusion-model", "z_image_turbo_int8_convrot.safetensors"), QStringLiteral("Z-Image"));
         QCOMPARE(modelFamily("fugue/diffusion-model", "qwen_image_2512_fp8.safetensors"), QStringLiteral("Qwen-Image"));
         QCOMPARE(modelFamily("fugue/diffusion-model", "Ming-Image-0.2-Design-Q8_0.gguf"), QStringLiteral("Ming-Image"));
+        QCOMPARE(modelFamily("fugue/diffusion-model", "ideogram_4.6-Q8_0.gguf"), QStringLiteral("Ideogram 4.6"));
         QCOMPARE(modelFamily("fugue/diffusion-model", "Wan2.2-I2V-A14B-LowNoise-Q4_K_S.gguf"), QStringLiteral("Wan 2.2"));
         QCOMPARE(modelFamily("fugue/seedvr2-model", "seedvr2_7b_int8_convrot.safetensors"), QStringLiteral("SeedVR2"));
         QCOMPARE(modelFamily("fugue/upscale-model", "RealESRGAN_x4plus.safetensors"), QStringLiteral("Real-ESRGAN"));

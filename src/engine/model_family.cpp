@@ -31,6 +31,8 @@ const QList<Rule> &rules() {
         {image, QStringLiteral("Krea 2"), re(QStringLiteral("krea[-_ ]?2"))},
         {image, QStringLiteral("Z-Image"), re(QStringLiteral("z[-_]?image"))},
         {image, QStringLiteral("Ming-Image"), re(QStringLiteral("ming[-_]?image"))},
+        // Ideogram 4.6 Dev: the GGUF (leejet) and the INT8 ConvRot file are one family; "[-_.]" because the catalog passes its stem (ideogram-4-6).
+        {image, QStringLiteral("Ideogram 4.6"), re(QStringLiteral("ideogram[-_ ]?4[-_.]?6"))},
         {image, QStringLiteral("Qwen-Image"), re(QStringLiteral("qwen[-_]?image"))},
         // MiniMax H3: the image model (text to image and reference edits) above the video one, whose pattern also matches it.
         {image, QStringLiteral("MiniMax H3 Image"), re(QStringLiteral("minimax[-_]?h3[-_]?image|p[-_]?h3[-_]?image"))},
@@ -97,6 +99,7 @@ QString engineFamilyName(const QString &engineName) {
         add(QStringLiteral("Z-Image"), {QStringLiteral("Z-Image"), QStringLiteral("Z-Image L2P")});
         add(QStringLiteral("Ming-Image"), {QStringLiteral("Ming-Image")});
         add(QStringLiteral("Krea 2"), {QStringLiteral("Krea2")});
+        add(QStringLiteral("Ideogram 4.6"), {QStringLiteral("Ideogram 4.6")});
         add(QStringLiteral("MiniMax H3 Image"), {QStringLiteral("MiniMax-H3-Image"), QStringLiteral("P-H3-Image")});
         add(QStringLiteral("MiniMax H3"), {QStringLiteral("MiniMax-H3")});
         add(QStringLiteral("HiDream"), {QStringLiteral("HiDream O1")});

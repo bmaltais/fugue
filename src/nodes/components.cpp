@@ -184,6 +184,8 @@ std::optional<Error> partsMismatch(const QJsonObject &derived, const QJsonObject
                                 ? QStringLiteral("it is %1, and the model reads %2.").arg(kind(is), kind(reads))
                             : !diffusion->llmFamily.isEmpty() && !encoder->llmFamily.isEmpty() && diffusion->llmFamily != encoder->llmFamily
                                 ? QStringLiteral("it is a %1 encoder, and the model reads %2.").arg(familyName(encoder->llmFamily), familyName(diffusion->llmFamily))
+                            : diffusion->readsQwen3Vl && !encoder->qwen3vl
+                                ? QStringLiteral("it is not a Qwen3-VL encoder, which the model reads (a Qwen3-VL file holds a vision tower).")
                             : is != diffusion->textKind.value_or(TextKind::Llm)
                                 ? QStringLiteral("it is %1, and the model reads %2.")
                                       .arg(kind(is), kind(diffusion->textKind.value_or(TextKind::Llm)))

@@ -33,6 +33,17 @@ private slots:
                  QStringList{"Krea 2"});
     }
 
+    // Ideogram 4.6 Dev (#1120): leejet's GGUFs, the INT8 ConvRot file and the catalog's stem are one family.
+    void ideogram46() {
+        for (const char *name : {"ideogram_4.6-Q8_0.gguf", "ideogram_4.6-Q4_K_M.gguf", "ideogram_4.6_int8_convrot.safetensors",
+                                 "ideogram-4-6", "Ideogram-4.6-dev-bf16.safetensors"})
+            QCOMPARE(modelFamily("fugue/diffusion-model", name), "Ideogram 4.6");
+        QCOMPARE(engineFamilyName("Ideogram 4.6"), "Ideogram 4.6");
+        QCOMPARE(modelFamilies(QJsonArray{QJsonObject{{"resource", "fugue/diffusion-model"}, {"name", "ideogram_4.6-Q8_0.gguf"}},
+                                          QJsonObject{{"resource", "fugue/text-encoder"}, {"name", "qwen3vl_8b_int8_convrot.safetensors"}}}),
+                 QStringList{"Ideogram 4.6"});
+    }
+
     // MiniMax H3 Image (text to image and edits) apart from the H3 video model, and the Qwen3-VL 32B and 8B encoders apart from Qwen3 8B.
     void minimaxH3AndQwen3VlEncoders() {
         for (const char *name : {"minimax_h3_image_pruned_int8_convrot.safetensors", "minimax_h3_image_pruned_bf16.safetensors",

@@ -51,6 +51,8 @@ constexpr quint64 kMostEntries = 10 * 1000 * 1000;
 // SD3's pooled vector joins CLIP-L's 768 and CLIP-G's 1280.
 constexpr int kSd3ClipLWidth = 768;
 constexpr int kSd3ClipGWidth = 1280;
+// Ideogram 4.6 reads 13 layers of Qwen3-VL 8B (the engine's out_layers 1, 4, ..., 34, 36), stacked in one 13 x 4096 wide feature.
+constexpr int kIdeogramTextTaps = 13;
 
 // Reads a GGUF header field by field, failing once for good on a short or absurd read.
 class GgufReader {
@@ -383,8 +385,13 @@ ModelShape shapeOf(const Header &header) {
             }
         return shape;
     }
+    // Ideogram 4.6 (the engine's own test, model_loader.cpp: ref_latent_proj with reference_latent_indicator; llm_cond_proj is the one
+    // that is its alone): its text goes through llm_cond_norm and llm_cond_proj, 53248 wide = 13 taps of Qwen3-VL 8B's 4096, and its
+    // 128-wide input_proj takes 2x2 patches of flux2-vae's 32 channels. The INT8 ConvRot file names its tensors the same (and adds
+    // .comfy_quant ones); a ComfyUI file may prefix them with diffusion_model.
+    const bool ideogram = hasTensor(shapes, QStringLiteral("llm_cond_proj."));
     shape.textWidth = inputWidth(
-        tensor(shapes, {QStringLiteral("cap_embedder.1.weight"), QStringLiteral("txt_in.weight"),
+        tensor(shapes, {QStringLiteral("cap_embedder.1.weight"), QStringLiteral("llm_cond_proj.weight"), QStringLiteral("txt_in.weight"),
                         QStringLiteral("txt_in.in_layer.weight"), QStringLiteral("context_embedder.weight"), QStringLiteral("text_embedding.0.weight"),
                         QStringLiteral("text_embedder.proj.weight"), QStringLiteral("txtmlp.1.weight")}));
     shape.clipWidth = inputWidth(tensor(shapes, {QStringLiteral("vector_in.in_layer.weight")}));
@@ -426,6 +433,8 @@ ModelShape shapeOf(const Header &header) {
         tensor(withoutVisionTower, {QStringLiteral("x_embedder.weight"), QStringLiteral("all_x_embedder.2-1.weight"), QStringLiteral("img_in.weight"),
                         QStringLiteral("x_embedder.proj.weight"), QStringLiteral("input_blocks.0.0.weight"),
                         QStringLiteral("patch_embedding.weight"), QStringLiteral("video_embedder.weight"), QStringLiteral("first.weight")});
+    if (!image && ideogram)
+        image = tensor(shapes, {QStringLiteral("input_proj.weight")});
     // A diffusers UNet names its input convolution conv_in (a VAE has encoder.conv_in and
     // decoder.conv_in): only SDXL Inpaint's, which takes 9 channels, is read from it.
     if (!image) {
@@ -477,8 +486,12 @@ ModelShape shapeOf(const Header &header) {
             shape.llmFamily = QStringLiteral("qwen3");
         else if (*shape.videoVae && !wan)
             shape.llmFamily = hasTensor(shapes, QStringLiteral("txt_in.in_layer.")) ? QStringLiteral("qwen3") : QStringLiteral("qwen2.5");
-        else if (!t5 && (hasTensor(shapes, QStringLiteral("cap_embedder.")) || hasTensor(shapes, QStringLiteral("txt_in."))))
+        else if (!t5 && (hasTensor(shapes, QStringLiteral("cap_embedder.")) || hasTensor(shapes, QStringLiteral("txt_in.")) || ideogram))
             shape.llmFamily = QStringLiteral("qwen3");
+        if (ideogram) {
+            shape.textTaps = kIdeogramTextTaps;
+            shape.readsQwen3Vl = true;
+        }
         if (moss) {
             shape.llmFamily = QStringLiteral("qwen3.5");
             shape.tokenizerId = QStringLiteral("qwen3.5-tokenizer");
@@ -549,7 +562,7 @@ ModelShape shapeOf(const Header &header) {
             // The engine's own test for a vision tower in the file (generation_image.cpp, prompt_has_vision).
             shape.visionTower = hasTensor(shapes, QStringLiteral("visual."));
             // GGUF says its architecture; safetensors' layers tell (8.10's pairings, helper.md).
-            if (arch == "qwen3" || (arch.isEmpty() && hasTensor(shapes, QStringLiteral("self_attn.q_norm.")) &&
+            if (arch == "qwen3" || arch == "qwen3vl" || (arch.isEmpty() && hasTensor(shapes, QStringLiteral("self_attn.q_norm.")) &&
                                     !hasTensor(shapes, QStringLiteral("linear_attn."))))
                 shape.llmFamily = QStringLiteral("qwen3");
             else if (arch.startsWith("qwen35") || (arch.isEmpty() && hasTensor(shapes, QStringLiteral("linear_attn."))))
@@ -557,6 +570,9 @@ ModelShape shapeOf(const Header &header) {
             else if (arch.startsWith("qwen2") || (arch.isEmpty() && hasTensor(shapes, QStringLiteral("model.layers.")) &&
                                                   hasTensor(shapes, QStringLiteral("visual."))))
                 shape.llmFamily = QStringLiteral("qwen2.5");
+            // Qwen3-VL: its architecture in GGUF (a text-only conversion, the vision projector a file of its own), else the vision tower
+            // its safetensors hold. Plain Qwen3 is as wide (8B: 4096) but a different model.
+            shape.qwen3vl = shape.llmFamily == QLatin1String("qwen3") && (arch == "qwen3vl" || shape.visionTower);
         }
     }
     return shape;
@@ -619,6 +635,11 @@ Fit textEncoderFits(const ModelShape &diffusionModel, const ModelShape &textEnco
         return Fit::Unknown;
     const int width = *diffusionModel.textWidth;
     const int hidden = *textEncoder.hiddenSize;
+    // Qwen3-VL is as wide as Qwen3 (8B: 4096) and not the same model; an encoder of a family not told is not refused here.
+    if (diffusionModel.readsQwen3Vl && !textEncoder.qwen3vl && !textEncoder.llmFamily.isEmpty())
+        return Fit::DoesNotFit;
+    if (diffusionModel.textTaps)
+        return width == *diffusionModel.textTaps * hidden ? Fit::Fits : Fit::DoesNotFit;
     return width % hidden == 0 && width / hidden >= 1 && width / hidden <= 3 ? Fit::Fits : Fit::DoesNotFit;
 }
 

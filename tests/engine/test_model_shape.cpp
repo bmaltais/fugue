@@ -883,6 +883,62 @@ private slots:
         QCOMPARE(loadableTextEncoderFits(v1, shape(file("qwen25vl.safetensors"))), Fit::Fits);
     }
 
+    // Ideogram 4.6 Dev (#1120). Tensor names and shapes of leejet's ideogram_4.6-Q8_0.gguf (read 2026-12-10, one layer kept); the INT8 ConvRot
+    // file (gated, not read) is taken to name them the same, with the diffusion_model. prefix ComfyUI files have. Its text goes through
+    // llm_cond_proj, 53248 = 13 taps x 4096 of Qwen3-VL 8B, which the 1 to 3 times rule would have refused.
+    void ideogram46PairsWithQwen3Vl8BAndFlux2VaeNotQwen3_8B() {
+        Gguf().text("general.architecture", "ideogram")
+            .tensor("input_proj.weight", {4608, 128})
+            .tensor("llm_cond_proj.weight", {4608, 53248})
+            .tensor("llm_cond_norm.weight", {53248})
+            .tensor("ref_latent_proj.weight", {4608, 512})
+            .tensor("embed_image_indicator.weight", {2, 4608})
+            .tensor("layers.0.attention.qkv.weight", {13824, 4608})
+            .write(file("ideogram_4.6-Q8_0.gguf"));
+        writeSafetensors(file("ideogram_4.6_int8_convrot.safetensors"),
+                         {{"diffusion_model.input_proj.weight", QJsonArray{4608, 128}},
+                          {"diffusion_model.llm_cond_proj.weight", QJsonArray{4608, 53248}},
+                          {"diffusion_model.layers.0.attention.qkv.weight", QJsonArray{13824, 4608}}});
+        // Qwen3-VL 8B as ComfyUI ships it (a vision tower), as a text-only GGUF (its own architecture), and the plain Qwen3 8B and 4B.
+        writeSafetensors(file("qwen3vl_8b_int8_convrot.safetensors"),
+                         {{"model.embed_tokens.weight", QJsonArray{151936, 4096}},
+                          {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}},
+                          {"model.visual.blocks.0.attn.qkv.weight", QJsonArray{3456, 1152}}});
+        Gguf().text("general.architecture", "qwen3vl")
+            .u32Field("qwen3vl.embedding_length", 4096)
+            .tensor("token_embd.weight", {151936, 4096})
+            .write(file("Qwen3-VL-8B-Instruct-Q8_0.gguf"));
+        writeSafetensors(file("qwen_3_8b_int8_convrot.safetensors"), {{"model.embed_tokens.weight", QJsonArray{151936, 4096}},
+                                                                       {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}}});
+        Gguf().text("general.architecture", "qwen3")
+            .u32Field("qwen3.embedding_length", 2560)
+            .tensor("token_embd.weight", {151936, 2560})
+            .write(file("Qwen3-4B-Q8_0.gguf"));
+        writeSafetensors(file("flux2-vae.safetensors"), {{"decoder.conv_in.weight", QJsonArray{512, 32, 3, 3}}});
+
+        const ModelShape gguf = shape(file("ideogram_4.6-Q8_0.gguf")), int8 = shape(file("ideogram_4.6_int8_convrot.safetensors"));
+        for (const ModelShape &ideogram : {gguf, int8}) {
+            QCOMPARE(ideogram.kind, std::optional<ModelKind>(ModelKind::DiffusionModel));
+            QCOMPARE(ideogram.textWidth, std::optional<int>(53248));
+            QCOMPARE(ideogram.textTaps, std::optional<int>(13));
+            QCOMPARE(ideogram.latentChannels, std::optional<int>(32)); // 2x2 patches of 32
+            QCOMPARE(ideogram.hidden, std::optional<int>(4608));
+            QCOMPARE(ideogram.textKind, std::optional<TextKind>(TextKind::Llm));
+            QCOMPARE(ideogram.llmFamily, QStringLiteral("qwen3"));
+            QVERIFY(ideogram.readsQwen3Vl);
+            QCOMPARE(ideogram.sizeStep, 0); // 16 x 16: the default
+            QCOMPARE(vaeFits(ideogram, shape(file("flux2-vae.safetensors"))), Fit::Fits);
+            QCOMPARE(loadableTextEncoderFits(ideogram, shape(file("qwen3vl_8b_int8_convrot.safetensors"))), Fit::Fits);
+            QCOMPARE(loadableTextEncoderFits(ideogram, shape(file("Qwen3-VL-8B-Instruct-Q8_0.gguf"))), Fit::Fits);
+            QCOMPARE(loadableTextEncoderFits(ideogram, shape(file("qwen_3_8b_int8_convrot.safetensors"))), Fit::DoesNotFit);
+            QCOMPARE(loadableTextEncoderFits(ideogram, shape(file("Qwen3-4B-Q8_0.gguf"))), Fit::DoesNotFit);
+        }
+        // Not the other way round: Qwen Image 2.1 and Klein 9B take the plain Qwen3 encoders they did before.
+        QCOMPARE(textEncoderFits(diffusionModel(12288, 32), shape(file("qwen_3_8b_int8_convrot.safetensors"))), Fit::Fits);
+        QVERIFY(!shape(file("qwen_3_8b_int8_convrot.safetensors")).qwen3vl);
+        QVERIFY(shape(file("Qwen3-VL-8B-Instruct-Q8_0.gguf")).qwen3vl);
+    }
+
     // Krea 2 (#684), from the real headers of Comfy-Org/Krea-2 (pinned commit in the fixtures): the diffusion model is found by
     // txtfusion.projector, reads Qwen3-VL 4B (2560 wide) and the Wan VAE; INT8 ConvRot loads, ComfyUI's fp8 does not.
     void krea2AndItsQwen3VlEncoderReadFromTheirHeaders() {
