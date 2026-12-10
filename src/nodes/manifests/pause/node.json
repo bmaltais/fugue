@@ -1,9 +1,9 @@
 {
   "manifest": 1,
   "id": "fugue/pause",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Pause",
-  "description": "Stops the run here so you can look at a value before the rest of the workflow runs. The node shows what it holds; press Continue and it passes the value on unchanged. Everything before it comes from the cache, so Continue runs only what follows, with the same seeds. If the value changes (an edit upstream) the node pauses again. Bypassed, it passes its input on. From the command line it fails with needs_person unless --continue-pauses is given.",
+  "description": "Stops the run here so you can look at a value before the rest of the workflow runs. The node shows what it holds; press Continue and it passes the value on unchanged. Everything before it comes from the cache, so Continue runs only what follows, with the same seeds. If the value changes (an edit upstream) the node pauses again. Set the mode to Never pause (or bypass the node) and it passes its input on without stopping. From the command line it fails with needs_person unless --continue-pauses is given.",
   "category": "Basic",
   "keywords": ["pause", "stop", "wait", "approve", "continue", "check", "look", "review", "gate", "breakpoint"],
   "sink": true,
@@ -12,8 +12,8 @@
   "runtime": {"kind": "builtin"},
   "inputs": [
     {"name": "value", "type": "any", "label": "Value", "takes_list": true},
-    {"name": "mode", "type": "text", "label": "Mode", "default": "Always pause", "choices": ["Always pause", "Keep last approval"],
-     "description": "Always pause stops every run until you press Continue. Keep last approval passes the value on without stopping while it is the one you approved, and stops when it changes."},
+    {"name": "mode", "type": "text", "label": "Mode", "default": "Always pause", "choices": ["Always pause", "Keep last approval", "Never pause"],
+     "description": "Always pause stops every run until you press Continue. Keep last approval passes the value on without stopping while it is the one you approved, and stops when it changes. Never pause passes the value on without stopping, in the window and on the command line; switch back to turn the stop on again."},
     {"name": "approved", "type": "text", "label": "Approved", "default": "", "internal": true,
      "description": "The content hash of the value you approved, set by Continue."},
     {"name": "resume", "type": "text", "label": "Resume", "default": "", "internal": true,

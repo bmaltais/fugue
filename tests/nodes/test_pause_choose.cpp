@@ -302,6 +302,26 @@ private slots:
         QCOMPARE(world.calls.count("eye"), 4); // every picture goes on
     }
 
+    void neverPausePassesTheValueOnInTheWindowAndOnTheCommandLine() {
+        World world;
+        addTypes(world);
+        const QJsonObject never{{"pause", QJsonObject{{"inputs", QJsonObject{{"mode", "Never pause"}}}}}};
+        const Ran window = world.run(compileWith(world, kPause, {}, never));
+        QCOMPARE(window.outcome.status, RunStatus::Ok);
+        QVERIFY(window.outcome.waiting.isEmpty());
+        QVERIFY(window.outcome.errors.isEmpty());
+        QCOMPARE(window.outcome.outputs.value("tail").value("text").text(), QStringLiteral("x!"));
+        CompileOptions fail;
+        fail.pauses = QStringLiteral("fail");
+        const Ran cli = world.run(compileWith(world, kPause, fail, never));
+        QCOMPARE(cli.outcome.status, RunStatus::Ok);
+        QVERIFY(cli.outcome.errors.isEmpty());
+        QCOMPARE(cli.outcome.outputs.value("tail").value("text").text(), QStringLiteral("x!"));
+        // Another mode stops again: Never pause did not touch the node's stored answer.
+        const Ran back = world.run(compileWith(world, kPause, {}, {{"pause", QJsonObject{{"inputs", QJsonObject{{"mode", "Always pause"}}}}}}));
+        QCOMPARE(back.outcome.waiting, QStringList{QStringLiteral("pause")});
+    }
+
     void aCommandLineFailsWithNeedsPersonOrPassesEverythingOn() {
         World world;
         addTypes(world);
