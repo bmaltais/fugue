@@ -928,7 +928,7 @@ Item {
                                 look: node.look
                                 bordered: true
                                 primary: enabled
-                                text: make3d.shows ? qsTr("Show splat") : qsTr("Make 3D")
+                                text: make3d.shows ? (make3d.splat ? qsTr("Show splat") : qsTr("Show points")) : qsTr("Make 3D")
                                 enabled: make3d.shows ? (make3d.given === undefined || make3d.given.wired) : make3d.photo.wired
                                 tip: enabled ? "" : make3d.shows ? qsTr("Link a splat first: this node shows it.")
                                                    : make3d.splat ? qsTr("Link a cut-out picture to Photo first: the 3D object is made from it.")
@@ -944,7 +944,7 @@ Item {
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.Wrap
-                                text: make3d.shows ? qsTr("Runs this node only")
+                                text: make3d.shows ? qsTr("Runs this node and what it needs")
                                       : make3d.splat ? qsTr("Runs this node only: about 30 s the first time, 4.3 GB of video memory")
                                                      : qsTr("Runs this node only: about 15 s the first time")
                                 color: node.look.label

@@ -10,9 +10,10 @@ import "../kit"
 //
 // Input:  points (a fugue/points file) or splat (a Gaussian splat and its photo's camera, canvas/splat_data.h's
 //         SplatSpec map), overlay (the photo's picture url), camera ({azimuth, ...}), limits
-//         ({name: [min, max]}), shape ({aspect, width, height}; empty: the photo's), editable, wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any).
+//         ({name: [min, max]}), shape ({aspect, width, height}; empty: the photo's), window, editable, wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any),
+//         paint ({available, path, file, hint} of a mask painted over the view, none: no paint tools) and maskSize (its pixels; ViewportPaint.qml).
 // Output: committed(camera) once per gesture (one undo step), pressed, leave (Escape: the keys go back to the
-//         Graph), contextMenu(x, y) (a right click that did not drag).
+//         Graph), contextMenu(x, y) (a right click that did not drag), maskPainted(path) (the mask stored after a stroke or a shape).
 // Keys go to it only while it has the focus (a press in it, or Tab); a ring says so.
 Item {
     id: root
@@ -23,7 +24,11 @@ Item {
     property var camera: ({})
     property var limits: ({})
     property var shape: ({})
+    // The part of the view the node draws ({x, y, w, h}, fractions of the frame; empty or whole: all of it), outlined over the view.
+    property var window: ({})
     property bool editable: true
+    property var paint: ({})
+    property size maskSize: Qt.size(0, 0)
     property int wheelModifiers: Qt.NoModifier
     // Off on a card of the canvas: the canvas gives it the wheel (wheelBy), and only when its card is on top there.
     property bool ownWheel: true
@@ -42,6 +47,7 @@ Item {
     signal pressed
     signal leave
     signal contextMenu(real x, real y)
+    signal maskPainted(string path)
 
     activeFocusOnTab: true
     Accessible.role: Accessible.Graphic
@@ -89,6 +95,26 @@ Item {
             smooth: true
             fillMode: Image.Stretch // the same picture, the same place
         }
+        // Where the node's window is (Render Splat, Select Splat Region): the view is drawn whole, the node draws only this part of it.
+        Rectangle {
+            objectName: "viewportWindow"
+            readonly property bool partial: root.window.whole === false && root.window.linked !== true // a linked window has no place known
+            visible: partial
+            x: partial ? root.window.x * frame.width : 0
+            y: partial ? root.window.y * frame.height : 0
+            width: partial ? root.window.w * frame.width : 0
+            height: partial ? root.window.h * frame.height : 0
+            color: "transparent"
+            border.width: 1
+            border.color: "white"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -1
+                color: "transparent"
+                border.width: 1
+                border.color: Qt.rgba(0, 0, 0, 0.6)
+            }
+        }
     }
 
     ViewOrbit {
@@ -101,11 +127,13 @@ Item {
     }
 
     readonly property bool active: root.editable && cloudItem.status === "ready"
+    // A painting tool is current: the mask is painted on this view, so nothing may move it (keys, wheel, pinch, the pointer).
+    readonly property bool holdsStill: root.paintTools?.painting ?? false
 
     // A wheel, from the view's own pointer or from the canvas: whether it was this view's.
     function wheelBy(event) {
         const any = root.wheelModifiers === Qt.KeyboardModifierMask
-        if (!root.active || !root.enabled || (!any && (event.modifiers & root.wheelModifiers) !== root.wheelModifiers))
+        if (!root.active || !root.enabled || root.holdsStill || (!any && (event.modifiers & root.wheelModifiers) !== root.wheelModifiers))
             return false
         return orbitModel.wheel(event.angleDelta.y, event.pixelDelta.x, event.pixelDelta.y, event.modifiers,
                                 event.phase !== Qt.NoScrollPhase)
@@ -115,7 +143,7 @@ Item {
         id: pointer
         objectName: "viewportPointer"
         anchors.fill: parent
-        enabled: root.active
+        enabled: root.active && !root.holdsStill
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         cursorShape: orbitModel.dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
@@ -151,7 +179,7 @@ Item {
     }
     PinchHandler {
         target: null
-        enabled: root.active && root.wheelModifiers === Qt.KeyboardModifierMask
+        enabled: root.active && !root.holdsStill && root.wheelModifiers === Qt.KeyboardModifierMask
         property real last: 1
         onActiveChanged: last = 1
         onActiveScaleChanged: {
@@ -172,7 +200,9 @@ Item {
     }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape) {
-            if (orbitModel.dragging) {
+            if (root.paintTools?.cancelShape()) {
+                // a frame being dragged is dropped
+            } else if (orbitModel.dragging) {
                 orbitModel.cancel()
             } else {
                 orbitModel.flush()
@@ -186,7 +216,8 @@ Item {
             event.accepted = true
             return
         }
-        event.accepted = root.active && orbitModel.key(event.key, event.modifiers)
+        // The keys the view takes are taken and do nothing while a painting tool holds it still (the Graph never gets them).
+        event.accepted = root.active && (root.holdsStill ? orbitModel.handles(event.key, event.modifiers) : orbitModel.key(event.key, event.modifiers))
     }
     onActiveFocusChanged: if (!activeFocus) orbitModel.flush()
 
@@ -254,7 +285,7 @@ Item {
         objectName: "viewportChips"
         visible: root.active && (hover.hovered || root.activeFocus) && root.width >= 24 * root.look.unit
         anchors.left: parent.left
-        anchors.leftMargin: root.look.unit
+        anchors.leftMargin: root.look.unit + (root.paintTools?.stripWidth ?? 0) // beside the paint strip, when there is one
         anchors.bottom: parent.bottom
         anchors.bottomMargin: root.look.unit
         spacing: root.look.unit / 2
@@ -385,6 +416,25 @@ Item {
         z: 1
         AngleField { id: yawField; name: "yaw"; title: qsTr("Yaw") }
         AngleField { id: pitchField; name: "pitch"; title: qsTr("Pitch") }
+    }
+
+    // The mask painted over the frame (Select Splat Region's face): its tools, over the chips and the angles.
+    readonly property ViewportPaint paintTools: paintLoader.item as ViewportPaint
+    Loader {
+        id: paintLoader
+        active: root.paint.available !== undefined
+        anchors.fill: parent
+        z: 2
+        sourceComponent: ViewportPaint {
+            look: root.look
+            board: frame
+            paint: root.paint
+            maskSize: root.maskSize
+            // A step of the view still waiting to be committed lands before the first stroke, never after it.
+            onPressedAt: { orbitModel.flush(); root.forceActiveFocus(); root.pressed() }
+            onPaintingChanged: if (painting) orbitModel.flush()
+            onPainted: path => root.maskPainted(path)
+        }
     }
 
     // The card's rounded corners (a GPU item cannot be clipped to a radius), and the focus ring.

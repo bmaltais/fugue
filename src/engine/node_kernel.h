@@ -174,6 +174,9 @@ public:
     // `library`: a size step, #711). Only `node`, `type`, `inputs`, `hashes`, `registry`, `library` and `roots` are set. It is
     // what the scheduler calls; the default is keyExtra(context.inputs). Called on the scheduler's thread.
     virtual QString keyExtraFor(const NodeContext &context) const { return keyExtra(context.inputs); }
+    // The inputs that do not decide the answer as they are written (a linked camera replaces the camera numbers, spec 14.7): they are left
+    // out of the cache key, so changing one runs nothing again. Only the same fields as keyExtraFor's are set. The default is none.
+    virtual QStringList unkeyedInputs(const NodeContext &context) const { Q_UNUSED(context); return {}; }
 
     // The lazy inputs (InputSpec::lazy) the node needs, asked once every input that is not lazy has its value
     // (`ready`: those inputs, by name, as they will reach the kernel; an empty one is absent). What feeds a lazy input

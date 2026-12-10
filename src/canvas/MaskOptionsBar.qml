@@ -37,6 +37,7 @@ Flow {
     property var operations: [] // WidgetMenu entries; none: no menu (a mask window has them as buttons in its frame's bar)
     property string operationsTip
     property bool altSizes: true // Alt+drag on the picture sizes the brush
+    property bool brushDetails: true // off: Size only, with no Hardness and Opacity (a small surface, the 3D view's face; Alt+drag sets Hardness)
     property bool selectModes: false // the surface's lasso and Object select make a selection: the row of modes shows for them
     signal overlayToggled
     signal aloneToggled
@@ -174,6 +175,7 @@ Flow {
         }
         DragNumberField {
             objectName: bar.prefix + "BrushHardness"
+            visible: bar.brushDetails
             width: 30 * bar.u
             look: bar.look
             label: qsTr("Hardness")
@@ -193,6 +195,7 @@ Flow {
         }
         DragNumberField {
             objectName: bar.prefix + "BrushOpacity"
+            visible: bar.brushDetails
             width: 30 * bar.u
             look: bar.look
             label: qsTr("Opacity")

@@ -1119,6 +1119,9 @@ private:
             n.inputs.remove(counted);
             keyInputs.remove(counted);
         }
+        if (n.kernel && !plan.mapped())
+            for (const QString &unkeyed : n.kernel->unkeyedInputs(checkContext(n)))
+                keyInputs.remove(unkeyed);
         // The values the node means (its camera set for another photo does not apply): keyed and run with, as if they were written.
         if (n.providerKernel && !unknown && !plan.mapped()) {
             Errors said;

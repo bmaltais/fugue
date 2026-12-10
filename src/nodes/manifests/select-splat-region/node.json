@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/select-splat-region",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Select Splat Region",
   "description": "Turns a mask painted on a view of a 3D Gaussian splat into a weight from 0 to 1 for each Gaussian: how much of it lies under the mask. The view is the one Render Splat draws from the same camera numbers and window, at the mask's size. A Gaussian that the view hides behind another, or does not see, gets 0, so a mask on a face does not take what is behind it. Outputs the splat with the weights saved in it, for a later node to change only the selected Gaussians, and a preview with them tinted. Runs on the processor, no model.",
   "category": "Image/Transform",
@@ -33,7 +33,25 @@
       "type": "image",
       "role": "mask",
       "label": "Mask",
-      "description": "White where the area is painted, on the view the camera numbers below draw. It is drawn at the mask's size, so paint it on a Render Splat view of the same camera and window."
+      "optional": true,
+      "description": "White where the area is painted, on the view the camera numbers below draw. It is drawn at the mask's size, so paint it on a Render Splat view of the same camera and window. Linked, it replaces the mask painted on this node's own view."
+    },
+    {
+      "name": "painted",
+      "type": "text",
+      "label": "Paint mask",
+      "widget": "mask",
+      "internal": true,
+      "optional": true,
+      "description": "The mask painted on this node's own 3D view (Frame, Brush and Eraser), at the size of the view the camera numbers draw. Rotating the view, or changing the camera numbers or the window, takes the paint away, and it is read only on the view it was painted on. Without a mask here or linked, nothing is selected."
+    },
+    {
+      "name": "painted_view",
+      "type": "text",
+      "label": "Painted at",
+      "internal": true,
+      "optional": true,
+      "description": "The camera numbers and the window the painted mask was painted at (set with it). The run uses the painted mask only at that view, and says so when the view is another."
     },
     {
       "name": "camera",

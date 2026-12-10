@@ -250,6 +250,38 @@ private slots:
         QCOMPARE(ran.outcome.outputs.value("b").value("text").text(), QStringLiteral("fox?"));
     }
 
+    // A kernel that leaves the inputs it names out of the cache key (NodeKernel::unkeyedInputs): Select Splat Region's and Add View's own
+    // camera numbers while a camera is linked (#1109). A change to one runs nothing again; a change to the linked value does.
+    void anInputTheKernelLeavesOutOfTheKeyDoesNotRerunTheNode() {
+        class Camera : public NodeKernel {
+        public:
+            Result<Values> run(const NodeContext &context) override { return Values{{"text", context.input("camera")}}; }
+            QStringList unkeyedInputs(const NodeContext &context) const override {
+                return context.linkedInputs.contains(QStringLiteral("camera")) ? QStringList{QStringLiteral("x")} : QStringList();
+            }
+        };
+        World world;
+        world.type("fugue/camera-user",
+                   "'inputs': [{'name': 'camera', 'type': 'text', 'optional': true}, {'name': 'x', 'type': 'number', 'default': 0}],"
+                   "'outputs': [{'name': 'text', 'type': 'text'}]",
+                   nullptr);
+        world.kernels.add("fugue/camera-user", std::make_shared<Camera>());
+        const auto graph = [&](const QString &number, const QString &camera, bool linked) {
+            return world.graph(QJsonObject{{"cam", QJsonObject{{"type", "fugue/text"}, {"inputs", QJsonObject{{"text", camera}}}}},
+                                           {"user", QJsonObject{{"type", "fugue/camera-user"},
+                                                                {"inputs", QJsonObject{{"x", number.toDouble()},
+                                                                                       {"camera", linked ? QJsonValue(QJsonObject{{"from", "cam.text"}})
+                                                                                                         : QJsonValue(camera)}}}}},
+                                           {"save", QJsonObject{{"type", "fugue/save"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "user.text"}}}}}}}});
+        };
+        world.run(graph("1", "a", true));
+        QCOMPARE(traceOf(world.run(graph("2", "a", true)).events, {"user"}), (QStringList{"node.cached user"})); // x does nothing
+        QCOMPARE(traceOf(world.run(graph("2", "b", true)).events, {"user"}), (QStringList{"node.running user", "node.done user"}));
+        // Not linked, the number is the node's own and decides the answer.
+        world.run(graph("1", "a", false));
+        QCOMPARE(traceOf(world.run(graph("2", "a", false)).events, {"user"}), (QStringList{"node.running user", "node.done user"}));
+    }
+
     void changingTheFirstNodeRerunsItsWholeBranch() {
         World world;
         world.run(world.graph(branches("fox", "!")));

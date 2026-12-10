@@ -736,6 +736,7 @@ void WidgetEdit::write(const QString &node, const QString &input, const QJsonVal
         emit hashingChanged();
     }
     m_canvas->followPicture(document, node, input, value.toString());
+    m_canvas->followCamera(document, node, input, value);
     Node &n = document.graph.nodes[node];
     if (value.isUndefined())
         n.inputs.remove(input);

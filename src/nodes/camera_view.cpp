@@ -13,7 +13,6 @@
 #include <chrono>
 #include <cmath>
 #include <future>
-#include <iterator>
 
 #include "engine/file_hashes.h"
 #include "engine/media.h"
@@ -32,40 +31,65 @@ Error noPose() {
                           QStringLiteral("Use the splat output of Object to 3D."));
 }
 
-double fraction(const NodeContext &context, const char *name, double neutral) {
-    const Value value = context.input(QLatin1String(name));
-    return value.isEmpty() ? neutral : value.number();
+// What an input is when it is not given: the photo's own view, the whole window. The one table of neutral numbers.
+double neutralNumber(const QString &name) { return name == QLatin1String("w") || name == QLatin1String("h") ? 1 : neutralCamera(name); }
+
+// A number the context holds, else its neutral value; a number that is not finite is the neutral one too.
+double numberOf(const NodeContext &context, const QString &name) {
+    const Value value = context.input(name);
+    return value.isEmpty() ? neutralNumber(name) : value.number();
 }
 
 // The window as the inputs say it; nothing when it has no area or is not a number.
 std::optional<view3d::Window> windowOf(const NodeContext &context) {
     view3d::Window window;
-    window.x = fraction(context, "x", 0);
-    window.y = fraction(context, "y", 0);
-    window.width = fraction(context, "w", 1);
-    window.height = fraction(context, "h", 1);
+    window.x = numberOf(context, QStringLiteral("x"));
+    window.y = numberOf(context, QStringLiteral("y"));
+    window.width = numberOf(context, QStringLiteral("w"));
+    window.height = numberOf(context, QStringLiteral("h"));
     if (!std::isfinite(window.x) || !std::isfinite(window.y) || !(window.width > 0 && window.width < 1e6)
         || !(window.height > 0 && window.height < 1e6))
         return std::nullopt;
     return window;
 }
 
-// The numbers a camera value carries, with what each is when the value lacks it (Render Splat's defaults).
-struct CameraNumber {
-    const char *name;
-    double neutral;
-};
-constexpr CameraNumber kCameraNumbers[] = {{"azimuth", 0}, {"elevation", 0}, {"roll", 0}, {"distance", 1}, {"target_x", 0}, {"target_y", 0},
-                                           {"target_z", 0}, {"lens", 1},      {"x", 0},    {"y", 0},        {"w", 1},        {"h", 1}};
+constexpr double kSameViewSlack = 1e-6; // a number written and read back as text is the same one
 
 } // namespace
 
+// The numbers of a camera value besides the camera's own (`cameraInputs()`, `neutralCamera()`): the window's, as fractions of the view.
+const QStringList &windowInputs() {
+    static const QStringList names{QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("w"), QStringLiteral("h")};
+    return names;
+}
+
+QStringList cameraNumberNames() { return cameraInputs() + windowInputs(); }
+
+QJsonObject viewNumbers(const std::function<std::optional<double>(const QString &)> &held) {
+    QJsonObject numbers;
+    for (const QString &name : cameraNumberNames()) {
+        const std::optional<double> number = held(name);
+        numbers.insert(name, number && std::isfinite(*number) ? *number : neutralNumber(name));
+    }
+    return numbers;
+}
+
+QJsonObject viewNumbers(const NodeContext &context) {
+    return viewNumbers([&](const QString &name) { return std::optional<double>(numberOf(context, name)); });
+}
+
+QStringList viewDifference(const QJsonObject &was, const QJsonObject &now) {
+    QStringList differing;
+    for (const QString &name : cameraNumberNames())
+        if (std::abs(was.value(name).toDouble(neutralNumber(name)) - now.value(name).toDouble(neutralNumber(name))) > kSameViewSlack)
+            differing << name;
+    return differing;
+}
+
 Result<Value> writeCameraValue(const QString &workDir, const view3d::Camera &camera, const view3d::Window &window) {
-    const double numbers[] = {camera.azimuth, camera.elevation, camera.roll,    camera.distance, camera.targetX, camera.targetY,
-                              camera.targetZ, camera.lens,      window.x,       window.y,        window.width,   window.height};
-    QJsonObject meta;
-    for (std::size_t i = 0; i < std::size(numbers); ++i)
-        meta.insert(QLatin1String(kCameraNumbers[i].name), numbers[i]);
+    const QJsonObject meta{{"azimuth", camera.azimuth}, {"elevation", camera.elevation}, {"roll", camera.roll},          {"distance", camera.distance},
+                           {"target_x", camera.targetX}, {"target_y", camera.targetY},   {"target_z", camera.targetZ}, {"lens", camera.lens},
+                           {"x", window.x},              {"y", window.y},                {"w", window.width},           {"h", window.height}};
     const QByteArray bytes = QJsonDocument(meta).toJson(QJsonDocument::Compact);
     const QString path = QDir(workDir).filePath(QStringLiteral("camera.json"));
     QFile file(path);
@@ -84,11 +108,16 @@ Result<NodeContext> withCamera(const NodeContext &context) {
                               QStringLiteral("Wire the camera output of Render Splat to this input."));
     const QJsonObject meta = handle.value(QStringLiteral("meta")).toObject();
     NodeContext used = context;
-    for (const CameraNumber &number : kCameraNumbers) {
-        const QJsonValue held = meta.value(QLatin1String(number.name));
-        used.inputs.insert(QLatin1String(number.name), Value(held.isDouble() ? held.toDouble() : number.neutral));
+    for (const QString &name : cameraNumberNames()) {
+        const QJsonValue held = meta.value(name);
+        used.inputs.insert(name, Value(held.isDouble() ? held.toDouble() : neutralNumber(name)));
     }
     return used;
+}
+
+QStringList unkeyedByCamera(const NodeContext &context) {
+    // Keyed on the camera's value, as withCamera reads it: a link whose value is empty leaves the node's own numbers in force.
+    return context.input(QStringLiteral("camera")).isEmpty() ? QStringList() : cameraNumberNames();
 }
 
 bool cameraPending(const NodeContext &context) {
@@ -109,7 +138,7 @@ Result<SplatPhoto> splatPhoto(const NodeContext &context) {
         return noPose();
     const std::optional<view3d::Window> window = windowOf(context);
     if (!window)
-        return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("w"),
+        return makeInputError(QStringLiteral("value_out_of_range"), context.input(QStringLiteral("camera")).isEmpty() ? QStringLiteral("w") : QStringLiteral("camera"),
                               QStringLiteral("The window must have a width and a height above 0."));
     made.window = *window;
     const std::optional<view3d::FrameSize> frame = view3d::frameSize(made.photo.width, made.photo.height, view3d::FrameShape{});
@@ -187,20 +216,19 @@ Result<Values> splatViewOutputs(const splats::Frame &frame) {
 }
 
 view3d::Camera cameraOf(const NodeContext &context) {
-    const auto number = [&](const char *name, double neutral) {
-        const Value value = context.input(QLatin1String(name));
-        const double n = value.isEmpty() ? neutral : value.number();
-        return std::isfinite(n) ? n : neutral;
+    const auto number = [&](const char *name) {
+        const double n = numberOf(context, QLatin1String(name));
+        return std::isfinite(n) ? n : neutralNumber(QLatin1String(name));
     };
     view3d::Camera camera;
-    camera.azimuth = number("azimuth", 0);
-    camera.elevation = number("elevation", 0);
-    camera.roll = number("roll", 0);
-    camera.distance = number("distance", 1);
-    camera.targetX = number("target_x", 0);
-    camera.targetY = number("target_y", 0);
-    camera.targetZ = number("target_z", 0);
-    camera.lens = number("lens", 1);
+    camera.azimuth = number("azimuth");
+    camera.elevation = number("elevation");
+    camera.roll = number("roll");
+    camera.distance = number("distance");
+    camera.targetX = number("target_x");
+    camera.targetY = number("target_y");
+    camera.targetZ = number("target_z");
+    camera.lens = number("lens");
     // A wired number can be anything: held inside the widest limits the maths takes (the manifest's are narrower).
     return view3d::clamped(camera, view3d::Limits{});
 }

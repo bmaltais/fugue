@@ -52,6 +52,10 @@
   "The point cloud could not be read.": "Punktskyen kunne ikke læses.",
   "The 3D view is on the node.": "3D-visningen er på noden.",
   "Make 3D": "Lav 3D",
+  "Show splat": "Vis splat",
+  "Show points": "Vis punkter",
+  "Link a splat first: this node shows it.": "Forbind først en splat: denne node viser den.",
+  "Runs this node and what it needs": "Kører denne node og det, den skal bruge",
   "Link a picture to Photo first: the point cloud is made from it.": "Forbind først et billede til Foto: punktskyen laves ud fra det.",
   "Runs this node only: about 15 s the first time": "Kører kun denne node: cirka 15 s første gang",
   "No point cloud yet": "Ingen punktsky endnu",
@@ -62,5 +66,14 @@
   "Drag along the horizon to level it": "Træk langs horisonten for at rette billedet op",
   "%1°": "%1°",
   "Yaw": "Yaw",
-  "Pitch": "Pitch"
+  "Pitch": "Pitch",
+  "Clear mask": "Ryd masken",
+  "Clear the mask": "Ryd masken",
+  "Eraser: take paint away": "Viskelæder: fjern maling",
+  "Frame: drag a box to fill the mask; Alt erases it": "Ramme: træk en boks for at fylde masken; Alt visker ud",
+  "Or clear the painted mask.": "Eller ryd den malede maske.",
+  "Paint mask": "Mal maske",
+  "Painting is off while a mask, a camera, or a camera or window number is linked. Unlink it, or undo the change, to paint.": "Maling er slået fra, mens en maske, et kamera eller et kamera- eller vinduestal er koblet til. Fjern koblingen, eller fortryd ændringen, for at male.",
+  "Painting is off while the window is part of the view: set it back to the whole view.": "Maling er slået fra, mens vinduet kun er en del af visningen: sæt det tilbage til hele visningen.",
+  "Rotate: drag to turn the view": "Roter: træk for at dreje visningen"
 }

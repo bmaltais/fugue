@@ -338,6 +338,8 @@ public:
         return checkNumbers(*laid, cameraPending(asked));
     }
 
+    QStringList unkeyedInputs(const NodeContext &context) const override { return unkeyedByCamera(context); }
+
     Result<Values> run(const NodeContext &asked) override {
         const Result<NodeContext> laid = withCamera(asked); // a linked camera replaces the camera and window numbers
         if (!laid)
@@ -421,8 +423,13 @@ private:
             const QString key = QLatin1String(input);
             return known(context, key) ? context.input(key).number() : fallback;
         };
+        // The window of a linked camera is not this node's input to change: the fault is reported on the camera.
+        const bool fromCamera = !context.input(QStringLiteral("camera")).isEmpty();
         const auto refuse = [](const char *input, const QString &message) {
             return Errors{makeInputError(QStringLiteral("value_out_of_range"), QLatin1String(input), message)};
+        };
+        const auto refuseWindow = [&](const char *input, const QString &message) {
+            return refuse(fromCamera ? "camera" : input, message);
         };
         if (const double weight = number("weight", 1); !(weight > 0))
             return refuse("weight", QStringLiteral("The weight is %1; it must be above 0.").arg(weight));
@@ -433,13 +440,13 @@ private:
         const double x = number("x", 0), y = number("y", 0), w = number("w", 1), h = number("h", 1);
         constexpr double slack = 1e-6; // fractions that came from pixels may add up to a hair over 1
         if (!(x >= 0 && x <= 1))
-            return refuse("x", QStringLiteral("The window's left edge is %1; it must be 0 to 1.").arg(x));
+            return refuseWindow("x", QStringLiteral("The window's left edge is %1; it must be 0 to 1.").arg(x));
         if (!(y >= 0 && y <= 1))
-            return refuse("y", QStringLiteral("The window's top edge is %1; it must be 0 to 1.").arg(y));
+            return refuseWindow("y", QStringLiteral("The window's top edge is %1; it must be 0 to 1.").arg(y));
         if (!(w > 0 && x + w <= 1 + slack))
-            return refuse("w", QStringLiteral("The window is %1 wide from %2; it must have an area and stay inside the view.").arg(w).arg(x));
+            return refuseWindow("w", QStringLiteral("The window is %1 wide from %2; it must have an area and stay inside the view.").arg(w).arg(x));
         if (!(h > 0 && y + h <= 1 + slack))
-            return refuse("h", QStringLiteral("The window is %1 high from %2; it must have an area and stay inside the view.").arg(h).arg(y));
+            return refuseWindow("h", QStringLiteral("The window is %1 high from %2; it must have an area and stay inside the view.").arg(h).arg(y));
         return {};
     }
 

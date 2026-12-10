@@ -2160,6 +2160,34 @@ private slots:
         QTRY_VERIFY((button = item(r.app.window->contentItem(), "make3dButton")) && !button->isEnabled());
     }
 
+    // #1109: a 3D view that is given its splat (Render Splat) or loads it makes none: its slot says Show splat, on only once a splat is linked.
+    void aViewGivenASplatOffersShowSplatOnceOneIsLinked() {
+        RunApp r(R"({"fugue": 1, "graph": {"nodes": {
+            "load": {"type": "fugue/load-character", "version": "1.0.0"},
+            "render": {"type": "fugue/render-splat", "version": "1.1.0"},
+            "free": {"type": "fugue/render-splat", "version": "1.1.0", "inputs": {"splat": {"from": "load.splat"}}}}},
+          "layout": {"nodes": {"load": {"pos": [0, 0]}, "render": {"pos": [400, 0]}, "free": {"pos": [400, 400]}},
+                     "view": {"center": [500, 300], "zoom": 1}}})");
+        QVERIFY(r.app.open());
+        QList<QQuickItem *> buttons;
+        const std::function<void(QQuickItem *)> collect = [&](QQuickItem *from) {
+            for (QQuickItem *child : from->childItems()) {
+                if (child->objectName() == QLatin1String("make3dButton"))
+                    buttons << child;
+                collect(child);
+            }
+        };
+        QTRY_VERIFY((buttons.clear(), collect(r.app.window->contentItem()), buttons.size() >= 3)); // Load Character, and the two Render Splats
+        QStringList words;
+        int enabled = 0;
+        for (QQuickItem *button : std::as_const(buttons)) {
+            words << button->property("text").toString();
+            enabled += button->isEnabled() ? 1 : 0;
+        }
+        QCOMPARE(words, (QStringList{"Show splat", "Show splat", "Show splat"}));
+        QCOMPARE(enabled, 2); // Load Character reads its own, and the Render Splat with a splat linked: not the bare one
+    }
+
     // Video Frame's face (VideoFrameView.qml): before any run it shows the clip of the Load Video that feeds it, counted as the kernel
     // counts it; a pick writes the frame's exact fraction (not the 0.05 step) as one undo step, and a run takes that frame. The clip's
     // four frames are red, green, blue and white, so the picture names the frame.
