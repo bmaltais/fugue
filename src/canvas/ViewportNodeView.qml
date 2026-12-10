@@ -16,6 +16,10 @@ ViewportView {
     shape: values.shape || ({})
     window: values.window || ({})
     editable: values.editable !== false
+    // The mask painted on the face (Select Splat Region): what is stored, with its file, and the pixels it is painted at, the frame the node renders.
+    paint: values.paint ? Object.assign({}, values.paint, {file: values.paint.path && App.runs ? App.runs.inputFile(values.paint.path) : ""}) : ({})
+    maskSize: values.paint ? canvasModel.regionMaskSize(Math.round(cloud.sourceCamera.photoWidth ?? 0), Math.round(cloud.sourceCamera.photoHeight ?? 0))
+                           : Qt.size(0, 0)
 
     Connections {
         target: root.canvasModel
@@ -27,4 +31,5 @@ ViewportView {
         }
     }
     onCommitted: c => canvasModel.setViewCamera(nodeId, c)
+    onMaskPainted: path => canvasModel.setRegionMask(nodeId, path)
 }

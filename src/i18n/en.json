@@ -3969,5 +3969,13 @@
   "Fugue: %1 done": "Fugue: %1 done",
   "Fugue: %1 failed": "Fugue: %1 failed",
   "Fugue: %1": "Fugue: %1",
-  "Project: %1. Your workflows come from it.": "Project: %1. Your workflows come from it."
+  "Project: %1. Your workflows come from it.": "Project: %1. Your workflows come from it.",
+  "Clear mask": "Clear mask",
+  "Clear the mask": "Clear the mask",
+  "Eraser: take paint away": "Eraser: take paint away",
+  "Frame: drag a box to fill the mask; Alt erases it": "Frame: drag a box to fill the mask; Alt erases it",
+  "Paint mask": "Paint mask",
+  "Painting is off while a mask, a camera or a camera number is linked.": "Painting is off while a mask, a camera or a camera number is linked.",
+  "Painting is off while the window is part of the view: set it back to the whole view.": "Painting is off while the window is part of the view: set it back to the whole view.",
+  "Rotate: drag to turn the view": "Rotate: drag to turn the view"
 }

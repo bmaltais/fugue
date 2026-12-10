@@ -14,6 +14,8 @@ Flickable {
     required property MaskTools model
     property string prefix: "mask" // the objectNames: <prefix>ToolStrip, <prefix>Tool-<tool>
     property string tone
+    // The tooltips name each tool's key; off on a surface where those keys do nothing (the 3D view's face, #1110).
+    property bool keyTips: true
     readonly property string kitTone: tone // read by the buttons (KitTone.js)
     default property alias foot: footColumn.data
     signal picked(string tool)
@@ -41,7 +43,8 @@ Flickable {
                     accented: false
                     checkable: true
                     current: strip.model.tool === slot.modelData.tool
-                    tip: KitKeys.withKeys(qsTr("%1 (%2)").arg(slot.modelData.tip), (App.commands.entry(slot.modelData.command).keys ?? []).join(", "))
+                    tip: strip.keyTips ? KitKeys.withKeys(qsTr("%1 (%2)").arg(slot.modelData.tip), (App.commands.entry(slot.modelData.command).keys ?? []).join(", "))
+                                         : slot.modelData.tip
                     Accessible.name: slot.modelData.name
                     Accessible.description: tip
                     onTapped: strip.picked(slot.modelData.tool)

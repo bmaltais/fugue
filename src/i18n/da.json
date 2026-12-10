@@ -66,5 +66,13 @@
   "Drag along the horizon to level it": "Træk langs horisonten for at rette billedet op",
   "%1°": "%1°",
   "Yaw": "Yaw",
-  "Pitch": "Pitch"
+  "Pitch": "Pitch",
+  "Clear mask": "Ryd masken",
+  "Clear the mask": "Ryd masken",
+  "Eraser: take paint away": "Viskelæder: fjern maling",
+  "Frame: drag a box to fill the mask; Alt erases it": "Ramme: træk en boks for at fylde masken; Alt visker ud",
+  "Paint mask": "Mal maske",
+  "Painting is off while a mask, a camera or a camera number is linked.": "Maling er slået fra, mens en maske, et kamera eller et kameratal er koblet til.",
+  "Painting is off while the window is part of the view: set it back to the whole view.": "Maling er slået fra, mens vinduet kun er en del af visningen: sæt det tilbage til hele visningen.",
+  "Rotate: drag to turn the view": "Roter: træk for at dreje visningen"
 }
