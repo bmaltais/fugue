@@ -3974,8 +3974,9 @@
   "Clear the mask": "Clear the mask",
   "Eraser: take paint away": "Eraser: take paint away",
   "Frame: drag a box to fill the mask; Alt erases it": "Frame: drag a box to fill the mask; Alt erases it",
+  "Or clear the painted mask.": "Or clear the painted mask.",
   "Paint mask": "Paint mask",
-  "Painting is off while a mask, a camera, or a camera or window number is linked.": "Painting is off while a mask, a camera, or a camera or window number is linked.",
+  "Painting is off while a mask, a camera, or a camera or window number is linked. Unlink it, or undo the change, to paint.": "Painting is off while a mask, a camera, or a camera or window number is linked. Unlink it, or undo the change, to paint.",
   "Painting is off while the window is part of the view: set it back to the whole view.": "Painting is off while the window is part of the view: set it back to the whole view.",
   "Rotate: drag to turn the view": "Rotate: drag to turn the view"
 }

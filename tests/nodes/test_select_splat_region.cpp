@@ -369,7 +369,13 @@ private slots:
         const NodeKernel *kernel = m_kernels.node("fugue/select-splat-region").get();
         NodeContext c = context({{"splat", splat("unused.ply")}, {"painted", Value(m_dir.filePath("gone.png"))}});
         QCOMPARE(kernel->check(c).size(), 1);
-        c.linkedInputs.insert("mask");
+        c.linkedInputs.insert("mask"); // linked, no picture yet: the painted one may be the one used, so it is keyed; a missing file is the run's to report
+        QVERIFY(kernel->check(c).isEmpty());
+        QVERIFY(kernel->unkeyedInputs(c).isEmpty());
+        c.inputs.insert("mask", Value(QStringLiteral("not a picture"))); // linked to something that is no picture: maskFor falls back to the painted one
+        QVERIFY(kernel->unkeyedInputs(c).isEmpty());
+        QCOMPARE(kernel->check(c).size(), 1);
+        c.inputs.insert("mask", mask()); // a picture: the painted one is not used
         QVERIFY(kernel->check(c).isEmpty());
         QCOMPARE(kernel->unkeyedInputs(c), (QStringList{"painted", "painted_view"}));
     }

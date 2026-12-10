@@ -71,8 +71,9 @@
   "Clear the mask": "Ryd masken",
   "Eraser: take paint away": "Viskelæder: fjern maling",
   "Frame: drag a box to fill the mask; Alt erases it": "Ramme: træk en boks for at fylde masken; Alt visker ud",
+  "Or clear the painted mask.": "Eller ryd den malede maske.",
   "Paint mask": "Mal maske",
-  "Painting is off while a mask, a camera, or a camera or window number is linked.": "Maling er slået fra, mens en maske, et kamera eller et kamera- eller vinduestal er koblet til.",
+  "Painting is off while a mask, a camera, or a camera or window number is linked. Unlink it, or undo the change, to paint.": "Maling er slået fra, mens en maske, et kamera eller et kamera- eller vinduestal er koblet til. Fjern koblingen, eller fortryd ændringen, for at male.",
   "Painting is off while the window is part of the view: set it back to the whole view.": "Maling er slået fra, mens vinduet kun er en del af visningen: sæt det tilbage til hele visningen.",
   "Rotate: drag to turn the view": "Roter: træk for at dreje visningen"
 }

@@ -46,15 +46,19 @@ bool CanvasModel::hasViewOutput(const QString &node, QLatin1String type) const {
 QVariantMap CanvasModel::viewCamera(const QString &node) const { return viewCameraOf(node, 0); }
 
 // A window of the view as the node holds it (x, y, w, h), whole for those it never set, and `whole` for the rule that says so; empty for a node
-// without a window. A linked number is not known here: its default stands for it.
+// without a window. A linked number is not known here (the model keeps no last value of it): the window then is `linked`, not `whole`, and has no
+// place to outline, so the face draws nothing and the hint says why the tools are off.
 QVariantMap CanvasModel::viewWindow(const QString &node) const {
     const QStringList &names = nodes::windowInputs();
     if (std::any_of(names.cbegin(), names.cend(), [&](const QString &name) { return widgets()->spec(node, name).isEmpty(); }))
         return {};
+    const Node &held = m_document.graph.nodes.value(node);
+    if (std::any_of(names.cbegin(), names.cend(), [&](const QString &name) { return held.inputs.value(name).kind() == InputValue::Kind::Link; }))
+        return {{"x", 0.0}, {"y", 0.0}, {"w", 1.0}, {"h", 1.0}, {"whole", false}, {"linked", true}};
     QVariantMap window;
     for (const QString &name : names) {
-        const QVariant held = widgets()->value(node, name);
-        window.insert(name, (held.isValid() ? held : widgets()->spec(node, name).value("default")).toDouble());
+        const QVariant number = widgets()->value(node, name);
+        window.insert(name, (number.isValid() ? number : widgets()->spec(node, name).value("default")).toDouble());
     }
     window.insert(QStringLiteral("whole"), view3d::Window{window.value("x").toDouble(), window.value("y").toDouble(), window.value("w").toDouble(),
                                                           window.value("h").toDouble()}.whole());
@@ -129,10 +133,11 @@ QVariantMap CanvasModel::paintOf(const QString &node, bool editable, const QVari
     const QStringList &numbers = nodes::cameraNumberNames();
     const bool free = editable && !linked(QStringLiteral("mask")) && !linked(input) && std::none_of(numbers.cbegin(), numbers.cend(), linked);
     const bool whole = window.value("whole", true).toBool();
-    return {{"available", free && whole},
-            {"path", held.inputs.value(input).literal().toString()},
-            {"hint", !free ? tr("Painting is off while a mask, a camera, or a camera or window number is linked.")
-                     : !whole ? tr("Painting is off while the window is part of the view: set it back to the whole view.") : QString()}};
+    const QString path = held.inputs.value(input).literal().toString();
+    // What still works: a painted mask can always be cleared (and an undo or an unlink brings the tools back).
+    const QString hint = !free ? tr("Painting is off while a mask, a camera, or a camera or window number is linked. Unlink it, or undo the change, to paint.")
+                         : !whole ? tr("Painting is off while the window is part of the view: set it back to the whole view.") : QString();
+    return {{"available", free && whole}, {"path", path}, {"hint", hint.isEmpty() || path.isEmpty() ? hint : hint + QLatin1Char(' ') + tr("Or clear the painted mask.")}};
 }
 
 QSize CanvasModel::regionMaskSize(int photoWidth, int photoHeight) const {

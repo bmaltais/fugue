@@ -11,7 +11,7 @@ import Fugue
 // changed, `painted(path)` says what a person made of it.
 //
 // Input:  look, board (the view's frame item, which the mask lies on), paint ({available, path, file, hint}: `file` is the stored mask's
-//         file, empty for none), maskSize.
+//         file, empty for none; the Clear button stays while a mask is stored, whatever `available` says), maskSize.
 // Output: painted(path): the mask stored after a stroke or a shape ("" for none); pressedAt (a press on the mask).
 Item {
     id: root
@@ -21,6 +21,8 @@ Item {
     property size maskSize: Qt.size(0, 0)
 
     readonly property bool available: paint.available === true && maskSize.width > 0
+    // A mask is stored: it can be cleared whether or not painting is available (a link or a window turned the tools off).
+    readonly property bool stored: (paint.path ?? "") !== ""
     // A painting tool is current: the view holds still, and the mask is shown over it.
     readonly property bool painting: available && tools.tool !== "hand"
     readonly property bool shaping: pen.shaping
@@ -123,7 +125,8 @@ Item {
     MaskToolStrip {
         id: strip
         objectName: "regionMaskStrip"
-        visible: root.available
+        visible: root.available || root.stored
+        tools: root.available // unavailable: the Clear button alone
         anchors.left: parent.left
         anchors.leftMargin: root.look.unit
         anchors.top: parent.top
@@ -141,7 +144,7 @@ Item {
             glyph: "trash-2"
             danger: true
             tip: qsTr("Clear the mask")
-            enabled: (root.paint.path ?? "") !== "" || !maskLayer.empty
+            enabled: root.stored || !maskLayer.empty
             onTapped: {
                 maskLayer.reset()
                 root.shown = ""

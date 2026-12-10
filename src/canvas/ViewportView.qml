@@ -98,7 +98,7 @@ Item {
         // Where the node's window is (Render Splat, Select Splat Region): the view is drawn whole, the node draws only this part of it.
         Rectangle {
             objectName: "viewportWindow"
-            readonly property bool partial: root.window.whole === false
+            readonly property bool partial: root.window.whole === false && root.window.linked !== true // a linked window has no place known
             visible: partial
             x: partial ? root.window.x * frame.width : 0
             y: partial ? root.window.y * frame.height : 0

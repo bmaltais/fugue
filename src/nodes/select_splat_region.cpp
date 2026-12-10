@@ -63,12 +63,15 @@ std::optional<Error> paintedFromAnotherView(const NodeContext &context) {
     return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("painted"),
                           QStringLiteral("The painted mask was painted from another view (%1%2).").arg(said.join(QStringLiteral("; ")),
                                                                                                      differing.size() > 3 ? QStringLiteral(", and more") : QString()),
-                          QStringLiteral("Paint it again from this view, or undo the camera change."));
+                          QStringLiteral("Unlink what moved the view or undo the change, or clear the painted mask and paint it again."));
 }
+
+// Whether the `mask` input has a picture, as maskFor reads it: a linked mask that is no picture (not run yet, or none) leaves the painted one in force.
+bool maskGiven(const NodeContext &context) { return context.input(QStringLiteral("mask")).isMedia(); }
 
 // The mask the node selects by: the `mask` input when it has a picture, else the painted one, else an empty one of the frame's size.
 Result<Pixels> maskFor(const NodeContext &context, const SplatPhoto &viewed) {
-    if (context.input(QStringLiteral("mask")).isMedia())
+    if (maskGiven(context))
         return maskOf(context.input(QStringLiteral("mask")), QStringLiteral("mask"));
     const QString painted = QStringLiteral("painted");
     Result<Pixels> read = readPaintedMask(context, painted);
@@ -91,8 +94,9 @@ Result<Pixels> maskFor(const NodeContext &context, const SplatPhoto &viewed) {
 class SelectSplatRegionKernel : public NodeKernel {
 public:
     Errors check(const NodeContext &context) const override {
-        if (context.linkedInputs.contains(QStringLiteral("mask")))
-            return {}; // the painted mask is not used
+        const bool pending = context.linkedInputs.contains(QStringLiteral("mask")) && context.input(QStringLiteral("mask")).isEmpty();
+        if (maskGiven(context) || pending)
+            return {}; // the painted mask is not used (or not known to be: a linked mask not made yet)
         const std::optional<Error> missing = missingPaintedMask(context, QStringLiteral("painted"));
         return missing ? Errors{*missing} : Errors{};
     }
@@ -178,10 +182,10 @@ public:
         return values;
     }
 
-    // A linked camera's replaces the numbers, and a linked mask the painted one: what they replace does not decide the answer.
+    // A linked camera's replaces the numbers, and a mask with a picture the painted one: what they replace does not decide the answer.
     QStringList unkeyedInputs(const NodeContext &context) const override {
         QStringList unkeyed = unkeyedByCamera(context);
-        if (context.linkedInputs.contains(QStringLiteral("mask")))
+        if (maskGiven(context))
             unkeyed << QStringLiteral("painted") << QStringLiteral("painted_view");
         return unkeyed;
     }

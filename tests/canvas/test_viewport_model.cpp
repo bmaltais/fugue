@@ -596,12 +596,28 @@ private slots:
         QCOMPARE(painted(m), QStringLiteral("a.png")); // the link is no camera number's change: the run reports it
         QVERIFY(m.model->document().graph.nodes.value("pick").inputs.contains("painted_view"));
         QVERIFY(!m.model->viewCamera("pick").value("paint").toMap().value("available").toBool());
+        // The hint offers what works, and says so only while there is a mask to clear; the path is what keeps the face's Clear button.
+        QVERIFY(m.model->viewCamera("pick").value("paint").toMap().value("hint").toString().contains("clear the painted mask"));
+        QCOMPARE(painted(m), QStringLiteral("a.png"));
         QVERIFY(!m.model->setRegionMask("pick", "b.png").isEmpty());
         QVERIFY(m.model->setRegionMask("pick", QString()).isEmpty()); // clearing is always allowed
+        QVERIFY(!m.model->viewCamera("pick").value("paint").toMap().value("hint").toString().contains("clear the painted mask"));
         Model w;
         w.model->setDocument(selectGraph(R"("w": 0.5)"));
         QVERIFY(!w.model->viewCamera("pick").value("window").toMap().value("whole").toBool());
         QVERIFY(!w.model->setRegionMask("pick", "c.png").isEmpty());
+    }
+
+    // A linked window number is not known before a run: the window is not whole (the hint is right) and has nothing to outline.
+    void aLinkedWindowNumberIsNotWholeAndHasNoOutline() {
+        Model m;
+        m.model->setDocument(selectGraph(R"("w": {"from": "num.value"})"));
+        const QVariantMap window = m.model->viewCamera("pick").value("window").toMap();
+        QVERIFY(!window.value("whole").toBool());
+        QVERIFY(window.value("linked").toBool());
+        Model free;
+        free.model->setDocument(selectGraph(R"("w": 0.5)"));
+        QVERIFY(!free.model->viewCamera("pick").value("window").toMap().contains("linked")); // a number held is outlined as before
     }
 
     // A linked mask, camera, camera number or window number turns the tools off (today's wiring keeps working), and a node with no `painted` has no paint.
