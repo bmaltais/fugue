@@ -166,7 +166,7 @@ FocusScope {
             bar.scrollBy(wheel)
             return true
         }
-        const viewer = (target as CompareView) || (target as ViewportView)
+        const viewer = (target as CompareView) || (target as ViewportView) || (target as PanoramaView)
         return viewer !== null && viewer.wheelBy(wheel, at)
     }
     // The Frame edge or corner the pointer is on, {frame, edge} (5.1): a band 8 screen px wide (at least 2u) along each edge, a

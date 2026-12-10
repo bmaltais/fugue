@@ -252,6 +252,9 @@ qt_add_shaders(fugue_core fugue_point_shaders PREFIX /canvas BASE src/canvas
 # Its Gaussian splats (spec 14.7, canvas/splat_pass.cpp). The vertex shader fetches texels, which GLSL has from 300 es and 330.
 qt_add_shaders(fugue_core fugue_splat_shaders PREFIX /canvas BASE src/canvas GLSL "300es,330"
   FILES src/canvas/shaders/splats/splats.vert src/canvas/shaders/splats/splats.frag)
+# The 360 View node's live look (spec 14.2, canvas/PanoramaView.qml): textureGrad, which GLSL has from 130 (300 es and 330), so its vertex shader is built for them too.
+qt_add_shaders(fugue_core fugue_panorama_shaders PREFIX /canvas BASE src/canvas GLSL "300es,330"
+  FILES src/canvas/shaders/panorama/panorama.vert src/canvas/shaders/panorama/panorama.frag)
 # Node search (spec 12.8).
 fugue_add_qml(fugue_search_qml src/search /search)
 # The menu bar and the context menus (#50).

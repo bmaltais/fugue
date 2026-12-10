@@ -22,6 +22,7 @@
 #include "canvas/canvas_model.h"
 #include "canvas/crop_qml.h" // a QML singleton (CropGeometry): the module registers it from here
 #include "canvas/straighten_qml.h" // a QML singleton (StraightenGeometry)
+#include "canvas/panorama_qml.h" // a QML singleton (PanoramaGeometry): 360 View's camera and frame
 #include "canvas/frame_pick_qml.h" // a QML singleton (FramePick): Video Frame's frame rule
 #include "canvas/point_cloud_item.h" // a QML item (PointCloudView, the 3D view's points): the module registers it from here
 #include "canvas/view_orbit.h" // a QML type (ViewOrbit, the 3D view's navigation): likewise

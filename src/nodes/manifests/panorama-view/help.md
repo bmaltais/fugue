@@ -1,8 +1,12 @@
 ### When to use
 You have a 360 panorama (a photosphere, a beach or a room shot all round) and want ordinary pictures framed out of it: shots to use as inputs for other workflows, references for an edit model, or just the best frame of the scene.
 
-### Look and take views
-The node shows the panorama on its face. **Drag** to look around, turn the **wheel** to zoom (the focal length changes) and the frame shows the shape the picture will have. Press **Add view** to keep the camera as a view; each view is a chip: click one to look through it, change it (its camera, focal length or aspect ratio) or remove it. Run makes one picture per view and puts them out as a list, in order, even for one view.
+### Look around and take views
+The node's face shows the view you are taking, live, through the panorama linked to **360 picture** (the face needs a graphics card; without one it says so, and the node still runs).
+- **Drag** to look around: the picture follows your pointer, so dragging left turns you to the right. **Wheel** zooms: the focal length changes (10 to 200 mm). **Shift + wheel** rolls the camera, a degree a notch. With the face focused (click it, or Tab), the arrows look around, **+** and **-** zoom, Escape gives the keys back to the graph. While the node is not selected, hold Alt for the wheel, so a plain wheel still moves the canvas.
+- The picture is drawn in a frame of the view's **aspect ratio** (the menu at the top right: 1:1, 16:9, 3:2, 9:16 ...). Above it, the **focal length** (35 mm equivalent: click it and type a number) and the field of view it gives along the frame's long side: the width of a landscape view, the height of a portrait one.
+- **Add view** keeps the camera as it is and starts another view from it, so you can turn it, zoom or change its shape. Every view is a numbered chip below the picture: click one to look through it again and change it, and press the bin to remove it (one view always stays). Each drag, wheel run, new view, choice and removal is one step to undo.
+- Run makes one picture per view and puts them out as a list, in the chips' order, even for one view. A picture is the kernel's own bicubic work, a little sharper than the live look.
 
 ### Conventions
 - **Panorama**: equirectangular, 2:1, its middle column straight ahead. A picture of another shape is refused before Run.

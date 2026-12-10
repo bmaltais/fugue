@@ -865,6 +865,8 @@ Item {
             readonly property bool cropping: node.canvasModel.isCrop(node.nodeId) && node.thumbnailText === ""
             // Rotate (#953): the same picture, with the level line to draw and what the angle keeps.
             readonly property bool straightening: node.canvasModel.isRotate(node.nodeId) && node.thumbnailText === ""
+            // 360 View (#1132): the panorama arriving at its input, looked into live through the selected view's camera, at full detail.
+            readonly property bool panorama: node.canvasModel.isPanorama(node.nodeId) && node.thumbnailText === ""
             // A 3D view (spec 14.6): its viewport, once the node made a point cloud, at full detail.
             readonly property bool viewing: (node.viewport.points !== undefined || node.viewport.splat !== undefined)
                                             && node.thumbnailText === ""
@@ -893,7 +895,7 @@ Item {
                 objectName: "thumbnail"
                 sourceComponent: !face.full ? (face.cropping || face.framed ? cropThumbnailComponent : thumbnailComponent) : face.comparing ? compareComponent
                                  : face.viewing ? viewportComponent : face.making ? makeComponent
-                                 : face.picking ? frameComponent : face.cropping ? cropComponent : face.straightening ? straightenComponent : face.masked ? maskComponent
+                                 : face.picking ? frameComponent : face.cropping ? cropComponent : face.straightening ? straightenComponent : face.panorama ? panoramaComponent : face.masked ? maskComponent
                                  : face.playable ? mediaComponent : face.framed ? cropThumbnailComponent : thumbnailComponent
                 onItemChanged: node.compareItem = face.comparing && face.full ? item : null
                 Component {
@@ -1037,6 +1039,24 @@ Item {
                         cornerRadius: face.pictureCorner
                         cornerColor: face.bodyFill
                         onPressed: node.canvasModel.select([node.nodeId])
+                        opacity: node.thumbnailDim ? 0.5 : 1
+                    }
+                }
+                Component {
+                    id: panoramaComponent
+                    PanoramaNodeView {
+                        objectName: "panoramaView"
+                        card: node
+                        canvasModel: node.canvasModel
+                        nodeId: node.nodeId
+                        look: node.look
+                        thumbnail: node.thumbnail
+                        // Selected: the wheel is the view's; not selected, Alt+wheel (a plain wheel moves the canvas, #437)
+                        wheelModifiers: node.selected ? Qt.KeyboardModifierMask : Qt.AltModifier
+                        ownWheel: node.lensCopy
+                        cornerRadius: face.pictureCorner
+                        onPressed: node.canvasModel.select([node.nodeId])
+                        onLeave: node.canvasView.forceActiveFocus() // Escape: the Graph's keys again
                         opacity: node.thumbnailDim ? 0.5 : 1
                     }
                 }
