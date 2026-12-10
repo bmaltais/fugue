@@ -94,6 +94,12 @@ bool followsRunOn(const QList<Candidate> &candidates, const QString &target, con
 // node. The one rule of the scheduler (placementFor), the paired-placement check and the lane a run goes in (run_lane_choice.h).
 bool applyRunOn(Requirement &requirement, const QString &runOn, const QList<Candidate> &candidates);
 
+// A pack's program is installed and trusted on this computer only, so a pack node whose pin (its own, its group's, the workflow's or
+// --provider) names an ssh host, a pod or a paired helper is refused in plain words (`pack_runs_here_only`), never run here under a host's
+// name. Nothing for a node that is not a pack node, or whose pin is none of those. The workflow's Run on stays advisory: a pack node it names
+// a host for runs on this computer. The one rule of the check while editing (the compiler) and of the run (the scheduler).
+std::optional<Error> packPinnedToHost(const NodeType &type, const QString &path, const QString &pin, const QList<ProviderInstance> &instances);
+
 // Describes every enabled instance (not a RunPod that has no pod up: that one is not asked), in parallel, and gives the candidates in the
 // user's order, each with its answer or its error; `done` is called once, from the event loop. A paired helper that does not answer
 // carries what it last said. `make` makes a provider (createProvider); a test gives fakes.

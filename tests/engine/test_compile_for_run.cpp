@@ -102,6 +102,36 @@ private slots:
         QVERIFY(compileForRun(doc, r, {}, fakeSetup({"Studio"})).ok());
     }
 
+    void aPackNodePinnedToAHostIsRefusedWhileEditingAndOneRunLocallyIsNot() {
+        Registry registry = makeRegistry();
+        Result<NodeType> type = NodeType::fromJson(json("{'manifest': 1, 'id': 'io.example.tools/shrink', 'version': '1.0.0', 'name': 'Shrink', 'sink': true,"
+                                                        " 'runtime': {'kind': 'command', 'entry': './shrink'},"
+                                                        " 'inputs': [], 'outputs': [{'name': 'text', 'type': 'text'}]}"));
+        QVERIFY(type.ok());
+        type->packVersion = QStringLiteral("1.0.0");
+        QVERIFY(!hasErrors(registry.add(*type)));
+        RunCompileSetup setup = fakeSetup({"This machine"});
+        setup.registerProviders = [](Registry &r) {
+            ProviderEntry here, host;
+            here.instance.name = "This machine";
+            here.instance.type = "fake";
+            host.instance.name = "gx10";
+            host.instance.type = "ssh";
+            return r.setProviders({here, host});
+        };
+        const auto shrink = [](const QByteArray &pin) {
+            const QByteArray field = pin.isEmpty() ? QByteArray() : ", 'provider': '" + pin + "'";
+            return document(("'a': {'type': 'io.example.tools/shrink', 'version': '1.0.0'" + field + "}").constData());
+        };
+        const Compilation onHost = compileForRun(shrink("gx10"), registry, {}, setup);
+        QVERIFY(!onHost.ok());
+        QCOMPARE(codes(onHost.problems()), QString("pack_runs_here_only"));
+        QCOMPARE(onHost.problems().first().node, QString("a"));
+        QVERIFY(onHost.problems().first().message.contains(QStringLiteral("pack nodes run on this computer only")));
+        QVERIFY(compileForRun(shrink("This machine"), registry, {}, setup).ok());
+        QVERIFY(compileForRun(shrink({}), registry, {}, setup).ok());
+    }
+
     void theProviderProblemsComeBeforeTheCompilersAndAnErrorStopsEarly() {
         // `a` is pinned to an instance that is not there, which the compiler says after the setup's warning.
         const Document doc = document(pinned);
