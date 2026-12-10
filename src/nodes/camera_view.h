@@ -43,9 +43,12 @@ inline const QString kCameraType = QStringLiteral("fugue/camera");
 QStringList cameraNumberNames();
 // The numbers of the window among them (x, y, w, h): the one list of them.
 const QStringList &windowInputs();
-// The numbers of a view as one JSON object (cameraNumberNames()), each as `held` gives it (none: its neutral value). What a mask painted
-// on a view remembers it was painted at (Select Splat Region's `painted_view`, #1110), and what it is compared with.
-QJsonObject viewNumbers(const std::function<std::optional<double>(const QString &)> &held);
+// The camera's limits: the ranges the node's manifest declares for its camera inputs (view3d::limitsFrom), the numbers the face holds the camera in.
+// The one clamp of a camera number stored outside them (a hand-edited document, the CLI): cameraOf() and viewNumbers() hold it here, as the face does.
+view3d::Limits cameraLimits(const NodeContext &context);
+// The numbers of a view as one JSON object (cameraNumberNames()), each as `held` gives it (none: its neutral value), the camera's held in `limits`.
+// What a mask painted on a view remembers it was painted at (Select Splat Region's `painted_view`, #1110), and what it is compared with.
+QJsonObject viewNumbers(const std::function<std::optional<double>(const QString &)> &held, const view3d::Limits &limits);
 // The same for the numbers a node runs with: call it on the context withCamera() returns, so a linked camera's numbers are the ones read.
 QJsonObject viewNumbers(const NodeContext &context);
 // The numbers (by name) in which two views differ by more than a hair; none when they are the same view.
