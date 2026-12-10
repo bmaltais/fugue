@@ -599,6 +599,13 @@ QString uvCacheNameOf(const QString &folder, const QString &id) {
     return pattern.match(name).hasMatch() ? name : QString();
 }
 
+// Whether `next` asks for something `old` did not: a new version that widens what a setup may do does not inherit the cache.
+bool needsWiden(const sandbox::Needs &old, const sandbox::Needs &next) {
+    if ((next.network && !old.network) || (next.gpu && !old.gpu) || (next.characters && !old.characters))
+        return true;
+    return std::any_of(next.readPaths.begin(), next.readPaths.end(), [&](const QString &path) { return !old.readPaths.contains(path); });
+}
+
 // Deletes a pack's uv cache (sandbox::uvCacheFor). A missing folder is fine; one that cannot go is a warning, not silence.
 Errors removeUvCache(const QString &cacheName) {
     const QString path = sandbox::uvCacheFor(cacheName);
@@ -1068,10 +1075,11 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
     if (prompts.cancelled && prompts.cancelled())
         return fail(QStringLiteral("cancelled"), QStringLiteral("Cancelled; %1 was not %2.").arg(summary.id, replacing ? QStringLiteral("updated") : QStringLiteral("installed")));
     // The uv cache of this folder from this source: an update from the source the old pack was installed from keeps its cache, any
-    // other install (a first one, another major, another source) starts a new one. The record is written before the first move.
+    // other install (a first one, another major, another source), or an update that widens the pack's needs, starts a new one. The record is written before the first move.
     const PackSource installed = replacing ? readPackSource(target) : PackSource{};
+    const Result<PackSummary> installedPack = replacing ? summarizePack(target) : Result<PackSummary>(PackSummary{});
     QString cacheName = replacing && !staged.source.location.isEmpty() && installed.kind == staged.source.kind
-                                && installed.location == staged.source.location
+                                && installed.location == staged.source.location && installedPack && !needsWiden(installedPack->needs, summary.needs)
                             ? uvCacheNameOf(target, summary.id) : QString();
     const bool newCache = cacheName.isEmpty();
     if (newCache)
@@ -1429,9 +1437,9 @@ Result<PackSummary> removePack(const QString &id, const QString &packsDir, Trust
     // The pack is gone already: a trust that cannot be forgotten now (trust.json busy or not writable) is a warning, and its keys
     // still go. A stale yes is harmless: any install of the id forgets its version before the new code is in place.
     Errors warnings = beside && !summary.version.isEmpty() ? trust.forget(packId, summary.version) : trust.forget(packId);
-    warnings += removeUvCache(cacheName);
     for (Error &warning : warnings)
         warning = warningOf(warning, QStringLiteral("%1 was removed, but its trust was not forgotten").arg(id));
+    warnings += removeUvCache(cacheName);
     if (!beside)
         PackSecretStore().forgetPack(packId); // its keys go with it; best effort, the pack itself is gone
     return Result<PackSummary>(summary, warnings);
@@ -1521,14 +1529,21 @@ Result<PackSummary> setUpPack(const QString &id, const QString &packsDir, const 
     if (prompts.cancelled && prompts.cancelled())
         return fail(QStringLiteral("cancelled"), QStringLiteral("Stopped before the setup of %1.").arg(summary->id));
     const QStringList &command = summary->setupCommand;
-    // The folder's uv cache; a pack installed before caches were kept gets its name recorded now.
+    // The folder's uv cache. One installed before caches were kept gets its name recorded now; a record that cannot be read is left
+    // alone (it holds the pack's source), and that setup uses a cache nothing records, deleted when it ends.
     QString cacheName = uvCacheNameOf(folder, summary->id);
-    if (cacheName.isEmpty()) {
+    bool recorded = !cacheName.isEmpty();
+    if (!recorded) {
         cacheName = sandbox::newUvCacheName(summary->id);
-        if (const Errors written = writeSource(folder, readPackSource(folder), cacheName); hasErrors(written))
-            return written;
+        if (readJsonObject(folder + QLatin1Char('/') + sourceFile)) {
+            if (const Errors written = writeSource(folder, readPackSource(folder), cacheName); hasErrors(written))
+                return written;
+            recorded = true;
+        }
     }
     const ProcessResult done = runSetupCommand(command, folder, cacheName, *mode, prompts);
+    if (!recorded)
+        removeUvCache(cacheName);
     if (!done.ok && prompts.cancelled && prompts.cancelled())
         return fail(QStringLiteral("cancelled"), QStringLiteral("The setup of %1 was stopped; its environment may be half made.").arg(summary->id),
                     QStringLiteral("Run the setup again from Get ready."));

@@ -559,6 +559,24 @@ private slots:
         QVERIFY(removePack(id, packs(), trustStore(), answering(Answer::Yes)).ok()); // its cache was never made
     }
 
+    // #1108: an update that asks for more (the network here) does not inherit the cache an earlier version's setup filled.
+    void anUpdateThatWidensTheNeedsStartsANewUvCache() {
+        const QString id = "io.example.cached";
+        const auto cacheOf = [&] { return readJsonObject(packs() + "/" + id + "/.fugue-source.json")->value("uv_cache").toString(); };
+        QVERIFY(addPack(makePack(source(), id, "1.0.0"), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        const QString first = cacheOf();
+        makePack(source(), id, "1.0.1");
+        QVERIFY(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        QCOMPARE(cacheOf(), first); // the same needs: kept
+        makePack(source(), id, "1.0.2", true);
+        QCOMPARE(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes))->size(), 1);
+        QVERIFY(cacheOf() != first);
+        makePack(source(), id, "1.0.3", true);
+        const QString second = cacheOf();
+        QVERIFY(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        QCOMPARE(cacheOf(), second); // no wider than the installed one: kept
+    }
+
     // #1108: the setup of an update finds what the first one left in the pack's cache (uv's downloads). Only the sandboxed setup has one.
     void aSecondSetupOfThePackFindsTheFirstOnesCache() {
         if (!sandbox::available())
