@@ -933,11 +933,15 @@ public:
     // view3d::FrameShape) is empty for the photo's. Empty for another node.
     Q_INVOKABLE bool isViewport(const QString &node) const;
     Q_INVOKABLE bool isSplatView(const QString &node) const; // and its viewport shows a Gaussian splat (14.7)
+    // `window` is the part of the view the node draws, {x, y, w, h} as fractions (empty for a node without one); a linked `camera` gives the
+    // numbers and the window of the node it comes from.
     Q_INVOKABLE QVariantMap viewCamera(const QString &node) const;
     // Writes the camera numbers that changed as one undo step ("Move view"); false when nothing changed, the node has
     // no viewport or one of them is linked.
     Q_INVOKABLE bool setViewCamera(const QString &node, const QVariantMap &camera);
 private:
+    QVariantMap viewCameraOf(const QString &node, int depth) const;
+    QVariantMap viewWindow(const QString &node) const;
     // A run showed a Crop the picture `id` (the hash it is kept under), `size` its pixels. A node that has no recorded picture takes the one it last saw this session (none: nothing); one set for another picture is reset to the whole of this one (x, y 0, the size), as one undo step "Reset crop", and
     // records it. The same picture again (a cache hit) keeps the crop. Nothing while a number is linked. The reset is queued to the
     // next pass of the event loop: this is called while a run event is shown, where an edit would rebuild what that caller loops over

@@ -15,6 +15,7 @@
 #include "engine/splat_file.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
+#include "nodes/camera_view.h"
 #include "nodes/kernels.h"
 #include "nodes/pixel_io.h"
 
@@ -250,6 +251,33 @@ private slots:
         const std::vector<float> typedIn = weights(input, turned);
         QCOMPARE(viaCamera, typedIn);
         QVERIFY(weights(input, {{"feather", Value(8.0)}}) != typedIn); // the camera made a difference
+    }
+
+    // #1109 follow-ups: a window the linked camera makes impossible is the camera's fault, and while a camera is linked the node's own
+    // camera and window numbers are no part of its cache key (the scheduler reads unkeyedInputs).
+    void aLinkedCamerasBadWindowIsReportedOnTheCamera() {
+        const Value input = splat("badwindow.ply");
+        const Result<Values> drawn = m_kernels.node("fugue/render-splat")->run(context({{"splat", input}}, QStringLiteral("fugue/render-splat")));
+        QVERIFY(drawn.ok());
+        Value camera = drawn.value().value("camera");
+        QJsonObject handle = camera.json().toObject();
+        QJsonObject meta = handle.value("meta").toObject();
+        meta.insert("w", 0.0);
+        handle.insert("meta", meta);
+        const Result<Values> made = select(input, {{"camera", Value(handle)}});
+        QVERIFY(!made.ok());
+        QCOMPARE(made.errors().first().input, QStringLiteral("camera"));
+        QCOMPARE(select(input, {{"w", Value(0.0)}}).errors().first().input, QStringLiteral("w")); // its own window: its own number
+    }
+
+    void aLinkedCameraLeavesTheNodesOwnNumbersOutOfItsKey() {
+        NodeContext c = context({{"splat", splat("key.ply")}});
+        QVERIFY(m_kernels.node("fugue/select-splat-region")->unkeyedInputs(c).isEmpty());
+        c.linkedInputs.insert("camera");
+        const QStringList left = m_kernels.node("fugue/select-splat-region")->unkeyedInputs(c);
+        QCOMPARE(left, nodes::cameraNumberNames());
+        QCOMPARE(left.size(), 12);
+        QVERIFY(left.contains("azimuth") && left.contains("lens") && left.contains("h"));
     }
 
     void aValueThatIsNotACameraIsASentence() {

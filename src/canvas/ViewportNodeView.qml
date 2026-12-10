@@ -14,6 +14,7 @@ ViewportView {
     camera: values.camera || ({})
     limits: values.limits || ({})
     shape: values.shape || ({})
+    window: values.window || ({})
     editable: values.editable !== false
 
     Connections {

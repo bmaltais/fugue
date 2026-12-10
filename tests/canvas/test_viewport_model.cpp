@@ -483,6 +483,34 @@ private slots:
         QVERIFY(m.model->viewCamera("free").value("editable").toBool()); // the same node with no camera linked is free
     }
 
+    // #1109 follow-ups: a linked camera is drawn as it comes (the numbers and the window of the node that makes it, as it holds them),
+    // not from the node's own numbers that the run ignores; and the window is told to the face to outline.
+    void aLinkedCameraShowsTheNumbersItComesFromAndTheWindowIsTold() {
+        Model m;
+        const Result<Document> loaded = Document::load(R"({"fugue": 1, "graph": {"nodes": {
+            "render": {"type": "fugue/render-splat", "version": "1.1.0", "inputs": {"azimuth": 10, "distance": 2, "x": 0.1, "w": 0.5}},
+            "select": {"type": "fugue/select-splat-region", "version": "1.1.0", "inputs": {"camera": {"from": "render.camera"}, "azimuth": 99, "w": 1}}
+        }}, "layout": {"nodes": {"render": {"pos": [0, 0]}, "select": {"pos": [300, 0]}}}})");
+        QVERIFY(loaded.ok());
+        m.model->setDocument(loaded.value());
+        const QVariantMap own = m.model->viewCamera("render");
+        QCOMPARE(own.value("window").toMap().value("x").toDouble(), 0.1);
+        QCOMPARE(own.value("window").toMap().value("w").toDouble(), 0.5);
+        const QVariantMap lent = m.model->viewCamera("select");
+        QCOMPARE(lent.value("camera").toMap().value("azimuth").toDouble(), 10.0);
+        QCOMPARE(lent.value("camera").toMap().value("distance").toDouble(), 2.0);
+        QCOMPARE(lent.value("window").toMap().value("x").toDouble(), 0.1);
+        QCOMPARE(lent.value("window").toMap().value("w").toDouble(), 0.5);
+        QVERIFY(!lent.value("editable").toBool());
+    }
+
+    // #1109 follow-up: Select Splat Region's `mask` is painted on a view, no photo: a change of where it comes from resets no camera.
+    void aMaskIsNoPhotoForTheCameraOfASplatNode() {
+        Model m;
+        QVERIFY(cameraPhotoInput(*m.registry.nodeType("fugue/select-splat-region")).isEmpty());
+        QCOMPARE(cameraPhotoInput(*m.registry.nodeType("fugue/object-3d")), QStringLiteral("image"));
+    }
+
     // ---- Object to 3D: another photo is seen from its own view, in the step that brings it (fugue#952) ----
 
     void anotherPhotoResetsTheCameraOfObjectTo3dInTheSameStep() {

@@ -10,7 +10,7 @@ import "../kit"
 //
 // Input:  points (a fugue/points file) or splat (a Gaussian splat and its photo's camera, canvas/splat_data.h's
 //         SplatSpec map), overlay (the photo's picture url), camera ({azimuth, ...}), limits
-//         ({name: [min, max]}), shape ({aspect, width, height}; empty: the photo's), editable, wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any).
+//         ({name: [min, max]}), shape ({aspect, width, height}; empty: the photo's), window, editable, wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any).
 // Output: committed(camera) once per gesture (one undo step), pressed, leave (Escape: the keys go back to the
 //         Graph), contextMenu(x, y) (a right click that did not drag).
 // Keys go to it only while it has the focus (a press in it, or Tab); a ring says so.
@@ -23,6 +23,8 @@ Item {
     property var camera: ({})
     property var limits: ({})
     property var shape: ({})
+    // The part of the view the node draws ({x, y, w, h}, fractions of the frame; empty or whole: all of it), outlined over the view.
+    property var window: ({})
     property bool editable: true
     property int wheelModifiers: Qt.NoModifier
     // Off on a card of the canvas: the canvas gives it the wheel (wheelBy), and only when its card is on top there.
@@ -88,6 +90,27 @@ Item {
             asynchronous: true
             smooth: true
             fillMode: Image.Stretch // the same picture, the same place
+        }
+        // Where the node's window is (Render Splat, Select Splat Region): the view is drawn whole, the node draws only this part of it.
+        Rectangle {
+            objectName: "viewportWindow"
+            readonly property bool partial: root.window.w !== undefined
+                                            && (root.window.x > 0 || root.window.y > 0 || root.window.w < 1 || root.window.h < 1)
+            visible: partial
+            x: partial ? root.window.x * frame.width : 0
+            y: partial ? root.window.y * frame.height : 0
+            width: partial ? root.window.w * frame.width : 0
+            height: partial ? root.window.h * frame.height : 0
+            color: "transparent"
+            border.width: 1
+            border.color: "white"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -1
+                color: "transparent"
+                border.width: 1
+                border.color: Qt.rgba(0, 0, 0, 0.6)
+            }
         }
     }
 

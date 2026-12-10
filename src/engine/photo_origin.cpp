@@ -138,7 +138,7 @@ QString cameraPhotoInput(const NodeType &type) {
     });
     if (splat)
         for (const InputSpec &input : type.inputs)
-            if (input.type.type.id == QLatin1String("image"))
+            if (input.type.type.id == QLatin1String("image") && input.role != QLatin1String(kMaskRole)) // a mask is painted on a view, it is no photo
                 return input.name;
     return {};
 }

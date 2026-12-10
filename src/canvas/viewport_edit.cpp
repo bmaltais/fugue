@@ -5,6 +5,7 @@
 #include "canvas/widget_edit.h"
 #include "engine/file_roots.h"
 #include "engine/hash.h"
+#include "engine/links.h"
 #include "engine/paths.h"
 #include "engine/photo_origin.h"
 #include "engine/picture_identity.h"
@@ -22,6 +23,7 @@ namespace {
 const QStringList kCameraInputs = pictureBoundInputs(QStringLiteral("fugue/view-3d"));
 const QLatin1String kPointsType("fugue/points");
 const QLatin1String kSplatType("fugue/splat");
+constexpr int kCameraLinkDepth = 8; // a camera passed on through this many nodes is followed
 } // namespace
 
 bool CanvasModel::isViewport(const QString &node) const { return hasViewOutput(node, kPointsType) || hasViewOutput(node, kSplatType); }
@@ -37,12 +39,34 @@ bool CanvasModel::hasViewOutput(const QString &node, QLatin1String type) const {
                                    [&](const OutputSpec &output) { return output.type.type.id == type && !output.type.list; });
 }
 
-QVariantMap CanvasModel::viewCamera(const QString &node) const {
+QVariantMap CanvasModel::viewCamera(const QString &node) const { return viewCameraOf(node, 0); }
+
+// A window of the view as the node holds it (x, y, w, h), whole for those it never set; empty for a node without a window.
+QVariantMap CanvasModel::viewWindow(const QString &node) const {
+    const QStringList names{QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("w"), QStringLiteral("h")};
+    if (std::any_of(names.cbegin(), names.cend(), [&](const QString &name) { return widgets()->spec(node, name).isEmpty(); }))
+        return {};
+    QVariantMap window;
+    for (const QString &name : names) {
+        const QVariant held = widgets()->value(node, name);
+        window.insert(name, (held.isValid() ? held : widgets()->spec(node, name).value("default")).toDouble());
+    }
+    return window;
+}
+
+QVariantMap CanvasModel::viewCameraOf(const QString &node, int depth) const {
     if (!isViewport(node))
         return {};
-    QVariantMap camera, limits;
-    // A linked camera (`fugue/camera`, Select Splat Region) decides the view, as a linked number does: nothing to drag.
-    bool editable = m_document.graph.nodes.value(node).inputs.value(QStringLiteral("camera")).kind() != InputValue::Kind::Link;
+    QVariantMap camera, limits, window = viewWindow(node);
+    // A linked camera (`fugue/camera`, Select Splat Region) decides the view, as a linked number does: nothing to drag. The face draws the
+    // numbers the camera comes from (the node that makes it, as it holds them now), so it shows what the run draws.
+    const InputValue cameraLink = m_document.graph.nodes.value(node).inputs.value(QStringLiteral("camera"));
+    bool editable = cameraLink.kind() != InputValue::Kind::Link;
+    QVariantMap lent;
+    if (!editable && depth < kCameraLinkDepth)
+        for (const auto &[from, item] : linksIn(cameraLink))
+            if (item < 0)
+                lent = viewCameraOf(from.node, depth + 1);
     for (const QString &input : kCameraInputs) {
         const QVariantMap spec = widgets()->spec(node, input);
         if (spec.isEmpty() || spec.value("type").toString() != QLatin1String("number"))
@@ -56,6 +80,12 @@ QVariantMap CanvasModel::viewCamera(const QString &node) const {
             camera.insert(input, number.toDouble());
         if (spec.contains("min") && spec.contains("max"))
             limits.insert(input, QVariantList{spec.value("min").toDouble(), spec.value("max").toDouble()});
+    }
+    if (!lent.isEmpty()) {
+        const QVariantMap lentCamera = lent.value("camera").toMap();
+        for (auto it = camera.begin(); it != camera.end(); ++it)
+            it.value() = lentCamera.value(it.key(), neutralCamera(it.key()));
+        window = lent.value("window").toMap();
     }
     // The frame: a shape of the photo's the node asks for. One that is linked is not known before a run: the last view's size stands for it.
     QVariantMap shape;
@@ -75,7 +105,7 @@ QVariantMap CanvasModel::viewCamera(const QString &node) const {
             shape = {{"aspect", aspect}, {"width", held(width).toInt()}, {"height", held(height).toInt()}};
         }
     }
-    return {{"camera", camera}, {"limits", limits}, {"editable", editable}, {"shape", shape}};
+    return {{"camera", camera}, {"limits", limits}, {"editable", editable}, {"shape", shape}, {"window", window}};
 }
 
 bool CanvasModel::setViewCamera(const QString &node, const QVariantMap &camera) {

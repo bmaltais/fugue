@@ -36,14 +36,18 @@ struct SplatPhoto {
 };
 Result<SplatPhoto> splatPhoto(const NodeContext &context);
 // The `fugue/camera` value (spec 14.7): the camera and the window of a view as one data value, so one camera reaches Select Splat Region and
-// Add View (also from Render Splat's viewport) in one link. Its file, camera.json, holds the numbers and nothing else, so its hash is theirs;
-// they are in the handle's `meta` too: azimuth, elevation, roll, distance, target_x, target_y, target_z, lens, x, y, w, h.
+// Add View (also from Render Splat's viewport) in one link. The numbers are one JSON object, written as the file camera.json (a data value
+// is file-backed, and its hash is the numbers') and carried in the handle's `meta`, which is what withCamera reads: azimuth, elevation,
+// roll, distance, target_x, target_y, target_z, lens, x, y, w, h (`cameraNumberNames()`; each one's neutral value is `neutralCamera()`, the window's whole view).
 inline const QString kCameraType = QStringLiteral("fugue/camera");
+QStringList cameraNumberNames();
 Result<Value> writeCameraValue(const QString &workDir, const view3d::Camera &camera, const view3d::Window &window);
 // The context with a linked `camera` input laid over the node's own camera and window numbers (a number the camera lacks is its
 // neutral one, not the node's own); the context itself without one. `input_invalid` on a value that is not a camera. The one place
 // that says a camera input wins, for every node that has one: its kernel reads cameraOf() and splatPhoto() from what this returns.
 Result<NodeContext> withCamera(const NodeContext &context);
+// The camera and window numbers while a `camera` is linked (they do nothing then, so they are no part of the node's cache key); none otherwise.
+QStringList unkeyedByCamera(const NodeContext &context);
 // True while the `camera` input is linked and its value not known yet (under validate): the node's own numbers are not the ones used.
 bool cameraPending(const NodeContext &context);
 

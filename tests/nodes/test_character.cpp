@@ -424,11 +424,16 @@ private slots:
         const Result<Value> wide = nodes::writeCameraValue(m_dir.path(), camera, outside);
         const Result<Values> refused = addView("ViaCamera", picture, {{"camera", wide.value()}});
         QVERIFY(!refused.ok());
-        QCOMPARE(refused.errors().first().input, QStringLiteral("w"));
+        QCOMPARE(refused.errors().first().input, QStringLiteral("camera")); // the window is the camera's, not this node's input
+        QStringList written = value.value().json().toObject().value("meta").toObject().keys(), named = nodes::cameraNumberNames();
+        written.sort();
+        named.sort();
+        QCOMPARE(written, named); // the one list of the numbers a camera value carries
         NodeContext check = context("fugue/add-view", {{"character", Value(QStringLiteral("ViaCamera"))}, {"x", Value(5.0)}});
         QVERIFY(!m_kernels.node("fugue/add-view")->check(check).isEmpty()); // its own window is judged...
         check.linkedInputs.insert("camera");
         QVERIFY(m_kernels.node("fugue/add-view")->check(check).isEmpty()); // ... until a camera that will replace it is wired in
+        QVERIFY(m_kernels.node("fugue/add-view")->unkeyedInputs(check).contains("azimuth")); // a linked camera replaces the numbers: not in the key
         const Result<Values> notCamera = addView("ViaCamera", picture, {{"camera", m_splat}});
         QVERIFY(!notCamera.ok());
         QCOMPARE(notCamera.errors().first().input, QStringLiteral("camera"));

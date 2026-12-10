@@ -127,6 +127,8 @@ public:
         return values;
     }
 
+    QStringList unkeyedInputs(const NodeContext &context) const override { return unkeyedByCamera(context); }
+
     PictureSizes outputSizes(const NodeContext &context) const override {
         const auto mask = context.inputSizes.constFind(QStringLiteral("mask"));
         if (mask == context.inputSizes.constEnd())
