@@ -90,9 +90,11 @@ public:
         const std::optional<QSize> in = inputSize(context);
         const std::optional<int> width = ps::wholeInput(context, "width"), height = ps::wholeInput(context, "height");
         const QString fit = context.input("fit").text();
-        if (!in || !width || !height || *width < 0 || *height < 0 || *width > kMaxSide || *height > kMaxSide)
+        const std::optional<double> cap = optionalNumber(context, "max_megapixels", 0);
+        const std::optional<double> multiple = optionalNumber(context, "multiple", 1);
+        if (!in || !width || !height || !cap || !multiple || *width < 0 || *height < 0 || *width > kMaxSide || *height > kMaxSide)
             return std::nullopt; // not known yet, or a side the manifest's range already refuses
-        return ps::resize(*in, *width, *height, fit);
+        return ps::snapped(ps::resize(*in, *width, *height, fit), *cap, int(*multiple));
     }
 
     PictureSizes outputSizes(const NodeContext &context) const override { return imageSize(predicted(context)); }
@@ -121,14 +123,30 @@ public:
                 return makeInputError(QStringLiteral("value_out_of_range"), QString::fromLatin1(side),
                                       QStringLiteral("A %1 of %2 is outside 0 to %3.").arg(QString::fromLatin1(side)).arg(value).arg(kMaxSide));
         const QString fit = context.input("fit").text();
-        if (width == 0 && height == 0)
-            return Values{{"image", context.input("image")}};
-        const QSize out = ps::resize(QSize(in.width, in.height), width, height, fit);
+        const QSize before(in.width, in.height);
+        const QSize out = ps::snapped(ps::resize(before, width, height, fit), optionalNumber(context, "max_megapixels", 0).value_or(0),
+                                      int(optionalNumber(context, "multiple", 1).value_or(1)));
+        if (width == 0 && height == 0 && out == before) // nothing to change: the picture as it is
+            return sized(Values{{"image", context.input("image")}}, out);
         if (ps::tooBig(out))
             return ps::tooBigError(width > 0 ? QStringLiteral("width") : QStringLiteral("height"), QStringLiteral("This size"), out);
-        if (fit == "cover")
-            return imageOutput(resample(centerCrop(in, out.width(), out.height()), out.width(), out.height(), *method));
-        return imageOutput(resample(in, out.width(), out.height(), *method));
+        const Result<Values> image = fit == "cover" ? imageOutput(resample(centerCrop(in, out.width(), out.height()), out.width(), out.height(), *method))
+                                                    : imageOutput(resample(in, out.width(), out.height(), *method));
+        return image.ok() ? Result<Values>(sized(image.value(), out)) : image;
+    }
+
+private:
+    // A number input that may be absent in an older workflow (`fallback`) or linked and not known yet (none).
+    static std::optional<double> optionalNumber(const NodeContext &context, const char *name, double fallback) {
+        if (const std::optional<double> given = ps::numberInput(context, name))
+            return given;
+        return context.linkedInputs.contains(QString::fromLatin1(name)) ? std::nullopt : std::optional<double>(fallback);
+    }
+
+    static Values sized(Values values, QSize size) {
+        values.insert("width", Value(double(size.width())));
+        values.insert("height", Value(double(size.height())));
+        return values;
     }
 };
 

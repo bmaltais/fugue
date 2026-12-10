@@ -927,6 +927,19 @@ private slots:
             QCOMPARE(ideogram.llmFamily, QStringLiteral("qwen3"));
             QVERIFY(ideogram.readsQwen3Vl);
             QCOMPARE(ideogram.sizeStep, 0); // 16 x 16: the default
+            // Sides 256 to 8192, at most 4096 x 4096 in all, at most 6:1 (#1121): the size the engine takes, known from the header.
+            QVERIFY(ideogram.sizeLimits);
+            const SizeLimits &limits = *ideogram.sizeLimits;
+            QVERIFY(sizeLimitProblem(limits, 4096, 4096).isEmpty());
+            QVERIFY(sizeLimitProblem(limits, 8192, 2048).isEmpty());
+            QVERIFY(sizeLimitProblem(limits, 3072, 512).isEmpty()); // 6:1 exactly
+            QVERIFY(sizeLimitProblem(limits, 256, 256).isEmpty());
+            QVERIFY(sizeLimitProblem(limits, 255, 1024).contains("under 256"));
+            QVERIFY(sizeLimitProblem(limits, 8193, 256).contains("over 8192"));
+            QVERIFY(sizeLimitProblem(limits, 8192, 8192).contains("16 megapixels"));
+            QVERIFY(sizeLimitProblem(limits, 4096, 4097).contains("16 megapixels"));
+            QVERIFY(sizeLimitProblem(limits, 4096, 512).contains("6:1")); // 8:1
+            QVERIFY(sizeLimitProblem(limits, 512, 3073).contains("6:1"));
             QCOMPARE(vaeFits(ideogram, shape(file("flux2-vae.safetensors"))), Fit::Fits);
             QCOMPARE(loadableTextEncoderFits(ideogram, shape(file("qwen3vl_8b_int8_convrot.safetensors"))), Fit::Fits);
             QCOMPARE(loadableTextEncoderFits(ideogram, shape(file("Qwen3-VL-8B-Instruct-Q8_0.gguf"))), Fit::Fits);
@@ -936,6 +949,7 @@ private slots:
         // Not the other way round: Qwen Image 2.1 and Klein 9B take the plain Qwen3 encoders they did before.
         QCOMPARE(textEncoderFits(diffusionModel(12288, 32), shape(file("qwen_3_8b_int8_convrot.safetensors"))), Fit::Fits);
         QVERIFY(!shape(file("qwen_3_8b_int8_convrot.safetensors")).qwen3vl);
+        QVERIFY(!diffusionModel(12288, 32).sizeLimits); // a family that tells no limits has none
         QVERIFY(shape(file("Qwen3-VL-8B-Instruct-Q8_0.gguf")).qwen3vl);
     }
 

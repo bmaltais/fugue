@@ -469,6 +469,37 @@ private slots:
         QVERIFY(maxDiff(out, resized(in, 128, 80, "stretch", method)) == 0.0f);
     }
 
+    // Resize 1.1.0 (#1121): a multiple floors each side, the width and height outputs say the size made, and with neither set the
+    // picture goes through untouched, with its size told.
+    void resizeFloorsToAMultipleAndTellsItsSize() {
+        const auto resizedWith = [&](const Img &in, int multiple, double cap) {
+            NodeContext context;
+            context.node = "n";
+            context.inputs = {{"image", handleOf(in)}, {"width", 0}, {"height", 0}, {"fit", QString("stretch")}, {"method", QString("nearest")},
+                              {"multiple", multiple}, {"max_megapixels", cap}};
+            context.progress = [](double, const QString &, const QString &) {};
+            context.cancelled = [] { return false; };
+            return m_kernels.node("fugue/resize")->run(context);
+        };
+        const Img in = synthetic(1001, 1999, 3, 4);
+        const Result<Values> floored = resizedWith(in, 32, 0);
+        QVERIFY(floored.ok());
+        const Img out = imgOf(floored.value().value("image").media());
+        QCOMPARE(QSize(out.w, out.h), QSize(992, 1984));
+        QCOMPARE(floored.value().value("width").number(), 992.0);
+        QCOMPARE(floored.value().value("height").number(), 1984.0);
+        const Result<Values> capped = resizedWith(in, 32, 1); // about 1 MP: 1001 x 1999 is 1.9 MP
+        QVERIFY(capped.ok());
+        QVERIFY(capped.value().value("width").number() * capped.value().value("height").number() <= 1024 * 1024);
+        QCOMPARE(int(capped.value().value("width").number()) % 32, 0);
+        const Img square = synthetic(64, 32, 3, 4);
+        const Result<Values> untouched = resizedWith(square, 1, 0);
+        QVERIFY(untouched.ok());
+        QCOMPARE(maxDiff(imgOf(untouched.value().value("image").media()), square), 0.0f);
+        QCOMPARE(untouched.value().value("width").number(), 64.0);
+        QCOMPARE(untouched.value().value("height").number(), 32.0);
+    }
+
     void zeroWidthOrHeightKeepsTheAspect() {
         const Img in = synthetic(8, 4, 3, 5);
         QCOMPARE(resized(in, 4, 0, "stretch", "bilinear").h, 2); // round(4 * 4 / 8)

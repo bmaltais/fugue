@@ -66,6 +66,15 @@ enum class TextKind { Llm, T5, Clip };
 // What a file is, by its tensor names (#86): for a folder of one kind of model.
 enum class ModelKind { DiffusionModel, TextEncoder, Vae, Lora, Checkpoint };
 
+// The size of picture a diffusion model draws that its engine accepts, known from the file before a run (Ideogram 4.6: sides 256 to
+// 8192, area at most 4096 x 4096, shape at most 6:1). A family that has limits sets them in readModelShape; none means not told.
+struct SizeLimits {
+    int minSide = 1;
+    int maxSide = 0;       // 0: no maximum
+    qint64 maxArea = 0;    // pixels; 0: no maximum
+    int maxAspect = 0;     // the longer side over the shorter, at most; 0: no maximum
+};
+
 struct ModelShape {
     std::optional<int> textWidth;      // a diffusion model's
     std::optional<int> latentChannels; // a diffusion model's or a VAE's
@@ -90,6 +99,8 @@ struct ModelShape {
     // A diffusion model that reads Qwen3-VL (Ideogram 4.6; a plain Qwen3 as wide does not fit), and an encoder that is one.
     bool readsQwen3Vl = false;
     bool qwen3vl = false;
+    // The sizes a diffusion model draws; none when its family's limits are not known.
+    std::optional<SizeLimits> sizeLimits;
     // A text encoder's kind, or the kind a diffusion model reads.
     std::optional<TextKind> textKind;
     // A VAE's: whether it is a video VAE; a diffusion model's: whether it wants one.
@@ -140,6 +151,10 @@ struct ModelShape {
 
 // The model that reads the catalog tokenizer `tokenizerId` (ModelShape::tokenizerId), as a message names it ("MOSS Image"); empty for another id.
 QString tokenizerReader(const QString &tokenizerId);
+
+// What is wrong with a picture of `width` x `height` for a model with these limits, in words that follow "it" (has a side over 8192 px): empty when
+// it fits. The first limit broken: a side, then the area, then the shape.
+QString sizeLimitProblem(const SizeLimits &limits, int width, int height);
 
 // What a file is, as a pack.json resource type names the files it holds ("files", 6.4):
 // "diffusion-model", "text-encoder", "vae", "lora" or "checkpoint".

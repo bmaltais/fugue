@@ -1428,6 +1428,28 @@ public:
     bool keepsOnHost() const override { return true; }
     bool linkable() const override { return true; } // sent before the jobs it reads have ended (#735 step 3)
 
+    // Under validate: a start latent of a size the model's engine refuses (ModelShape::sizeLimits, from the model file's header), said on
+    // `latent` before the run. Nothing when the model file is not on this machine, its family tells no limits, or the size is not known.
+    Errors check(const NodeContext &context) const override {
+        const QJsonObject derived = derivedOf(context.input(QStringLiteral("model")).json().toObject());
+        const std::optional<ModelShape> base = partShape(context, derived, QStringLiteral("base"), ModelLibrary::Hashing::RememberedOnly);
+        if (!base || !base->sizeLimits)
+            return {};
+        QSize size;
+        if (const auto known = context.inputSizes.constFind(QStringLiteral("latent")); known != context.inputSizes.constEnd())
+            size = known.value();
+        else if (const LatentMeta meta = LatentMeta::of(context.input(QStringLiteral("latent"))); meta.width > 0)
+            size = QSize(meta.width, meta.height);
+        if (size.isEmpty())
+            return {};
+        const QString problem = sizeLimitProblem(*base->sizeLimits, size.width(), size.height());
+        if (problem.isEmpty())
+            return {};
+        return {makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("latent"),
+                               QStringLiteral("This model cannot draw %1 x %2 px: it %3.").arg(size.width()).arg(size.height()).arg(problem),
+                               QStringLiteral("Change the size of the Empty Latent (or of the picture the latent comes from) to one inside the limit."))};
+    }
+
     Result<JobRequest> request(const NodeContext &context, const Selection &selection) override {
         const Result<ModelFiles> files = modelInput(context, selection);
         if (!files)

@@ -576,6 +576,47 @@ private slots:
         QCOMPARE(warning.value("input").toString(), QStringLiteral("vae"));
     }
 
+    // ... and `fugue validate` says so for a graph that has not run: Empty Latent's size reaches the Sampler through the link (#1121).
+    // The model is known to a check once Load Models has run or the Sampler is given it, as for Text Encode's reference checks.
+    void fugueValidateRefusesASizeIdeogramCannotDraw() {
+        Bench bench;
+        const QJsonObject parts{
+            {"diffusion_model", bench.model("fugue/diffusion-model", "diffusion_models/ideogram_4.6.safetensors",
+                                            safetensors({{"input_proj.weight", QJsonArray{4608, 128}}, {"llm_cond_proj.weight", QJsonArray{4608, 53248}}}))},
+            {"text_encoder", bench.model("fugue/text-encoder", "text_encoders/qwen3vl_8b.safetensors",
+                                         safetensors({{"model.embed_tokens.weight", QJsonArray{151936, 4096}},
+                                                      {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}},
+                                                      {"model.visual.blocks.0.attn.qkv.weight", QJsonArray{3456, 1152}}}))},
+            {"vae", bench.model("fugue/vae", "vae/flux2-vae.safetensors", safetensors({{"decoder.conv_in.weight", QJsonArray{512, 32, 3, 3}}}))}};
+        const auto link = [](const QString &from) { return QJsonObject{{"from", from}}; };
+        // The model is written into the Sampler as Load Models made it: a check only knows what has run (or is written), and Load
+        // Models' result is cached once it has run.
+        const QJsonObject model = bench.loaded(parts);
+        const auto validated = [&](int width, int height) {
+            const QString flow = bench.dir.filePath(QString("ideogram-%1x%2.fugue").arg(width).arg(height));
+            writeFile(flow, QJsonDocument(QJsonObject{{"fugue", 1},
+                                                      {"graph", QJsonObject{{"nodes", QJsonObject{
+                {"models", QJsonObject{{"type", kLoadModels}, {"version", "1.0.0"}, {"inputs", parts}}},
+                {"encode", QJsonObject{{"type", kTextEncode}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"model", link("models.model")}, {"prompt", "a fox"}}}}},
+                {"size", QJsonObject{{"type", kEmptyLatent}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"width", width}, {"height", height}}}}},
+                {"sample", QJsonObject{{"type", kSampler}, {"version", "1.0.0"},
+                                       {"inputs", QJsonObject{{"model", model}, {"conditioning", link("encode.conditioning")}, {"latent", link("size.latent")}}}}},
+                {"show", QJsonObject{{"type", "fugue/preview"}, {"version", "1.0.0"}, {"inputs", QJsonObject{{"value", link("sample.latent")}}}}}}}}}})
+                                .toJson(QJsonDocument::Compact));
+            const QList<QJsonObject> out = fugue(bench, bench.dir.filePath("helper.log"), {"validate", flow, "--json"});
+            return out.isEmpty() ? QJsonArray() : out.first().value("warnings").toArray();
+        };
+        QVERIFY2(validated(4096, 4096).isEmpty(), QJsonDocument(validated(4096, 4096)).toJson().constData());
+        for (const QSize &size : {QSize(8192, 8192), QSize(4096, 512)}) {
+            const QJsonArray warnings = validated(size.width(), size.height());
+            QVERIFY2(warnings.size() == 1, QJsonDocument(warnings).toJson().constData());
+            QCOMPARE(warnings.at(0).toObject().value("node").toString(), QStringLiteral("sample"));
+            QCOMPARE(warnings.at(0).toObject().value("input").toString(), QStringLiteral("latent"));
+            QVERIFY2(warnings.at(0).toObject().value("message").toString().contains(QString("%1 x %2").arg(size.width()).arg(size.height())),
+                     qPrintable(warnings.at(0).toObject().value("message").toString()));
+        }
+    }
+
     // #703: a diffusion model the engine does not recognise is a warning on Load Models' diffusion_model (a paired host may run
     // another engine), asked of the helper once and kept; with no helper nothing changes.
     void aModelTheEngineDoesNotRecogniseIsAWarning() {
@@ -1240,6 +1281,45 @@ private slots:
         QCOMPARE(exact.size(), 1);
         QCOMPARE(exact.first().severity, Error::Severity::Warning);
         QCOMPARE(exact.first().input, QString("reference_size"));
+    }
+
+    // Ideogram 4.6 takes sides of 256 to 8192, at most 4096 x 4096 in all and at most 6:1 (ModelShape::sizeLimits, from the file's
+    // header): the Sampler says so on `latent` before a run, from the size of the latent linked to it (#1121).
+    void theSamplerRefusesASizeTheModelCannotDraw() {
+        Bench bench;
+        QJsonObject parts = bench.zImage();
+        parts.insert("diffusion_model", bench.model("fugue/diffusion-model", "diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+                                                    safetensors({{"diffusion_model.input_proj.weight", QJsonArray{4608, 128}},
+                                                                 {"diffusion_model.llm_cond_proj.weight", QJsonArray{4608, 53248}}})));
+        parts.insert("text_encoder", bench.model("fugue/text-encoder", "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+                                                 safetensors({{"model.embed_tokens.weight", QJsonArray{151936, 4096}},
+                                                              {"model.layers.0.self_attn.q_norm.weight", QJsonArray{128}},
+                                                              {"model.visual.blocks.0.attn.qkv.weight", QJsonArray{3456, 1152}}})));
+        parts.insert("vae", bench.model("fugue/vae", "vae/flux2-vae.safetensors",
+                                        safetensors({{"decoder.conv_in.weight", QJsonArray{512, 32, 3, 3}}})));
+        const Value ideogram(bench.loaded(parts));
+        const auto checked = [&](const Value &model, int width, int height) {
+            NodeContext context = bench.context("fugue/sampler", {{"model", model}});
+            context.inputSizes.insert("latent", QSize(width, height));
+            context.linkedInputs.insert("latent");
+            return bench.kernels.provider("fugue/sampler")->check(context);
+        };
+        for (const QSize &fits : {QSize(4096, 4096), QSize(8192, 2048), QSize(1024, 1536), QSize(3072, 512)})
+            QVERIFY2(checked(ideogram, fits.width(), fits.height()).isEmpty(), qPrintable(QString("%1 x %2").arg(fits.width()).arg(fits.height())));
+        for (const QSize &refused : {QSize(8192, 8192), QSize(4096, 512), QSize(128, 1024), QSize(9000, 100)}) {
+            const Errors found = checked(ideogram, refused.width(), refused.height());
+            QVERIFY2(found.size() == 1, qPrintable(QString("%1 x %2").arg(refused.width()).arg(refused.height())));
+            QCOMPARE(found.first().severity, Error::Severity::Error);
+            QCOMPARE(found.first().input, QString("latent"));
+            QVERIFY2(found.first().message.contains(QString("%1 x %2").arg(refused.width()).arg(refused.height())), qPrintable(found.first().message));
+        }
+        QVERIFY2(checked(ideogram, 8192, 8192).first().message.contains("16 megapixels"), "names the limit it breaks");
+        QVERIFY2(checked(ideogram, 4096, 512).first().message.contains("6:1"), "names the limit it breaks");
+        // Another family's model tells no limits, and a size not known (a latent from a node that has not run) is not guessed.
+        QVERIFY(checked(Value(bench.loaded(bench.zImage())), 8192, 8192).isEmpty());
+        NodeContext unknown = bench.context("fugue/sampler", {{"model", ideogram}});
+        unknown.linkedInputs.insert("latent");
+        QVERIFY(bench.kernels.provider("fugue/sampler")->check(unknown).isEmpty());
     }
 
     // A document saved with Load Models 1.4.0 (before 1.5.0, which only marks the version Ming-Image templates need) opens and compiles as it was.
