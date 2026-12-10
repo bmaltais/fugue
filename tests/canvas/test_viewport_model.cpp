@@ -511,6 +511,87 @@ private slots:
         QCOMPARE(cameraPhotoInput(*m.registry.nodeType("fugue/object-3d")), QStringLiteral("image"));
     }
 
+    // ---- Select Splat Region's painted mask (#1110) ----
+
+    static Document selectGraph(const QString &inputs) {
+        const Result<Document> loaded = Document::load(QStringLiteral(R"({"fugue": 1, "graph": {"nodes": {
+            "render": {"type": "fugue/render-splat", "version": "1.1.0", "inputs": {"azimuth": 10}},
+            "num": {"type": "fugue/number", "version": "1.0.0", "inputs": {"value": 5}},
+            "pick": {"type": "fugue/select-splat-region", "version": "1.2.0", "inputs": {%1}}
+        }}, "layout": {"nodes": {"render": {"pos": [0, 0]}, "num": {"pos": [0, 300]}, "pick": {"pos": [300, 0]}}}})").arg(inputs).toUtf8());
+        if (!loaded)
+            qFatal("test graph: %s", qPrintable(loaded.error().message));
+        return loaded.value();
+    }
+    static QString painted(const Model &m) { return m.model->viewCamera("pick").value("paint").toMap().value("path").toString(); }
+
+    // Painting stores the mask as the node's own input in one undo step and leaves the camera numbers as they are; undo takes it back.
+    void paintingStoresTheMaskAsOneStepAndLeavesTheCameraAlone() {
+        Model m;
+        m.model->setDocument(selectGraph(R"("azimuth": 5, "elevation": 7)"));
+        QVERIFY(m.model->viewCamera("pick").value("paint").toMap().value("available").toBool());
+        QVERIFY(painted(m).isEmpty());
+        const int before = m.model->undoStack()->count();
+        QVERIFY(m.model->setRegionMask("pick", "region-mask.png").isEmpty());
+        QCOMPARE(m.model->undoStack()->count(), before + 1);
+        QCOMPARE(m.model->undoStack()->undoText(), QStringLiteral("Paint mask"));
+        QCOMPARE(painted(m), QStringLiteral("region-mask.png"));
+        const QVariantMap camera = m.model->viewCamera("pick").value("camera").toMap();
+        QCOMPARE(camera.value("azimuth").toDouble(), 5.0);
+        QCOMPARE(camera.value("elevation").toDouble(), 7.0);
+        QVERIFY(m.model->setRegionMask("pick", "region-mask.png").isEmpty()); // the same file: no step
+        QCOMPARE(m.model->undoStack()->count(), before + 1);
+        QVERIFY(m.model->setRegionMask("pick", QString()).isEmpty());
+        QCOMPARE(m.model->undoStack()->undoText(), QStringLiteral("Clear mask"));
+        QVERIFY(painted(m).isEmpty());
+        m.model->undoStack()->undo();
+        QCOMPARE(painted(m), QStringLiteral("region-mask.png"));
+        QVERIFY(!m.model->setRegionMask("render", "x.png").isEmpty()); // a node with no mask to paint says so
+    }
+
+    // The mask was painted on the view the numbers drew: a rotation, a typed number or a window takes it away in the same step, and Ctrl+Z gives both back.
+    void movingTheViewOrChangingTheWindowTakesThePaintAwayInTheSameStep() {
+        Model m;
+        m.model->setDocument(selectGraph(R"("azimuth": 5, "painted": "region-mask.png")"));
+        QCOMPARE(painted(m), QStringLiteral("region-mask.png"));
+        const int before = m.model->undoStack()->count();
+        QVERIFY(m.model->setViewCamera("pick", {{"azimuth", 30.0}}));
+        QVERIFY(painted(m).isEmpty());
+        QCOMPARE(m.model->undoStack()->count(), before + 1);
+        m.model->undoStack()->undo();
+        QCOMPARE(painted(m), QStringLiteral("region-mask.png"));
+        QCOMPARE(m.model->viewCamera("pick").value("camera").toMap().value("azimuth").toDouble(), 5.0);
+        m.model->undoStack()->redo();
+        QVERIFY(painted(m).isEmpty());
+        // Typing the same number, or a number of the node that is no camera's, keeps the paint; a window number and a first value that is the default's too.
+        QVERIFY(m.model->setRegionMask("pick", "again.png").isEmpty());
+        QVERIFY(m.model->widgets()->setValue("pick", "azimuth", 30.0).isEmpty());
+        QVERIFY(m.model->widgets()->setValue("pick", "feather", 9.0).isEmpty());
+        QVERIFY(m.model->widgets()->setValue("pick", "x", 0.0).isEmpty()); // unset, so already 0
+        QCOMPARE(painted(m), QStringLiteral("again.png"));
+        QVERIFY(m.model->widgets()->setValue("pick", "w", 0.5).isEmpty());
+        QVERIFY(painted(m).isEmpty());
+        QVERIFY(!m.model->viewCamera("pick").value("paint").toMap().value("available").toBool()); // a part of the view: no painting
+        QVERIFY(!m.model->viewCamera("pick").value("paint").toMap().value("hint").toString().isEmpty());
+    }
+
+    // A linked mask, camera or camera number turns the tools off (today's wiring keeps working), and a node with no `painted` has no paint.
+    void aLinkedMaskCameraOrNumberTurnsThePaintToolsOff() {
+        for (const QString linked : {R"("mask": {"from": "render.view"})", R"("camera": {"from": "render.camera"})", R"("elevation": {"from": "num.value"})"}) {
+            Model m;
+            m.model->setDocument(selectGraph(linked));
+            const QVariantMap paint = m.model->viewCamera("pick").value("paint").toMap();
+            QVERIFY2(!paint.isEmpty() && !paint.value("available").toBool(), qPrintable(linked));
+            QVERIFY(!paint.value("hint").toString().isEmpty());
+        }
+        Model m;
+        m.model->setDocument(selectGraph(R"("azimuth": 1)"));
+        QVERIFY(m.model->viewCamera("render").value("paint").toMap().isEmpty());
+        QCOMPARE(m.model->regionMaskSize(4000, 3000), QSize(1155, 866)); // the frame the node renders, a megapixel at the photo's shape
+        QCOMPARE(m.model->regionMaskSize(640, 480), QSize(640, 480));
+        QVERIFY(!m.model->regionMaskSize(0, 480).isValid());
+    }
+
     // ---- Object to 3D: another photo is seen from its own view, in the step that brings it (fugue#952) ----
 
     void anotherPhotoResetsTheCameraOfObjectTo3dInTheSameStep() {

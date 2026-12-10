@@ -10,6 +10,7 @@
 #include "engine/photo_origin.h"
 #include "engine/picture_identity.h"
 #include "engine/registry.h"
+#include "engine/view_camera.h"
 
 #include <QDateTime>
 #include <QFileInfo>
@@ -105,7 +106,64 @@ QVariantMap CanvasModel::viewCameraOf(const QString &node, int depth) const {
             shape = {{"aspect", aspect}, {"width", held(width).toInt()}, {"height", held(height).toInt()}};
         }
     }
-    return {{"camera", camera}, {"limits", limits}, {"editable", editable}, {"shape", shape}, {"window", window}};
+    QVariantMap view{{"camera", camera}, {"limits", limits}, {"editable", editable}, {"shape", shape}, {"window", window}};
+    if (const QVariantMap paint = paintOf(node, editable, window); !paint.isEmpty())
+        view.insert("paint", paint);
+    return view;
+}
+
+// The mask painted on the face (Select Splat Region's `painted`, #1110) is over the whole view, in the frame the node renders: it stays true only
+// while the camera and the window are the ones it was painted for, which a person moves and a link would move without telling.
+QVariantMap CanvasModel::paintOf(const QString &node, bool editable, const QVariantMap &window) const {
+    const QString input = widgetInput(node, QStringLiteral("mask"));
+    if (input.isEmpty())
+        return {};
+    const Node held = m_document.graph.nodes.value(node);
+    const auto linked = [&](const QString &name) { return held.inputs.value(name).kind() == InputValue::Kind::Link; };
+    const bool whole = window.isEmpty() || (window.value("x").toDouble() == 0 && window.value("y").toDouble() == 0
+                                           && window.value("w").toDouble() == 1 && window.value("h").toDouble() == 1);
+    const bool free = editable && !linked(QStringLiteral("mask")) && !linked(input);
+    return {{"available", free && whole},
+            {"path", held.inputs.value(input).literal().toString()},
+            {"hint", !free ? tr("Painting is off while a mask, a camera or a camera number is linked.")
+                     : !whole ? tr("Painting is off while the window is part of the view: set it back to the whole view.") : QString()}};
+}
+
+QSize CanvasModel::regionMaskSize(int photoWidth, int photoHeight) const {
+    const std::optional<view3d::FrameSize> size = view3d::frameSize(photoWidth, photoHeight, view3d::FrameShape{});
+    return size ? QSize(size->width, size->height) : QSize();
+}
+
+QString CanvasModel::setRegionMask(const QString &node, const QString &path) {
+    const QString input = widgetInput(node, QStringLiteral("mask"));
+    if (input.isEmpty() || !isViewport(node))
+        return tr("This node has no mask to paint.");
+    if (m_document.graph.nodes.value(node).inputs.value(input).literal().toString() == path)
+        return {};
+    beginEdit();
+    const QString problem = widgets()->setText(node, input, path);
+    endEdit(path.isEmpty() ? tr("Clear mask") : tr("Paint mask"));
+    return problem;
+}
+
+// A camera or window number of a viewport with a painted mask that changes takes the paint away, in the same write: the mask was painted on the
+// view those numbers drew, so it would select the wrong Gaussians on another (the undo step that moves the view gives the paint back).
+void CanvasModel::followCamera(Document &document, const QString &node, const QString &input, const QJsonValue &value) const {
+    static const QStringList kViewNumbers = cameraInputs() + QStringList{QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("w"), QStringLiteral("h")};
+    const QString painted = widgetInput(node, QStringLiteral("mask"));
+    if (painted.isEmpty() || !kViewNumbers.contains(input) || !isViewport(node) || !document.graph.nodes.contains(node))
+        return;
+    Node &n = document.graph.nodes[node];
+    if (n.inputs.value(painted).literal().toString().isEmpty())
+        return;
+    const double fallback = widgets()->spec(node, input).value("default").toDouble();
+    const auto held = n.inputs.constFind(input);
+    const bool literal = held == n.inputs.cend() || held->kind() == InputValue::Kind::Literal;
+    const double before = held != n.inputs.cend() && held->literal().isDouble() ? held->literal().toDouble() : fallback;
+    const double after = value.isDouble() ? value.toDouble() : fallback; // undefined: the input is unset, at its default
+    if (literal && qFuzzyCompare(1 + before, 1 + after))
+        return; // the same number, or one that is no number a camera has
+    n.inputs.remove(painted);
 }
 
 bool CanvasModel::setViewCamera(const QString &node, const QVariantMap &camera) {
