@@ -62,6 +62,7 @@ void addBuiltinKernels(Kernels &kernels) {
     addObject3dKernels(kernels);
     addRenderSplatKernels(kernels);
     addStraightenSplatKernels(kernels);
+    addSelectSplatRegionKernels(kernels);
     addCharacterKernels(kernels);
     addRemoveBackgroundKernels(kernels);
     addSegmentKernels(kernels);

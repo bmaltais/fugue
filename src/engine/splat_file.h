@@ -14,7 +14,11 @@
 //   property float rot_0, rot_1, rot_2, rot_3 quaternion w, x, y, z, any length
 //   end_header
 //
-// (each `property` on a line of its own). The writer writes exactly this. The reader takes the properties in any order,
+// (each `property` on a line of its own), and after rot_3, when the Cloud has a `region`, one more:
+//
+//   property float region                     the share of the Gaussian that belongs to a selected region, 0..1
+//
+// (Select Splat Region, spec 14.7; a reader that does not know it skips it, as any other scalar property). The writer writes exactly this. The reader takes the properties in any order,
 // needs no normals, skips comments (the writer adds those it is given after the format line) and further scalar properties, and refuses a file with view-dependent colour
 // (f_rest_*), a list property, another element, a vertex of more than kMaxVertexBytes, a length that does not match and
 // a path that is not a regular file. Plain C++17, no Qt.
@@ -38,10 +42,12 @@ struct Cloud {
     std::vector<float> rotation; // 4 per splat: unit quaternion w, x, y, z, own axes to the cloud's (all 0: a bad one)
     std::vector<float> opacity;  // 1 per splat, 0..1
     std::vector<float> colour;   // 3 per splat: red, green, blue; 0..1 is black to white, the renderer holds it there
+    std::vector<float> region;   // empty (no selection), or 1 per splat, 0..1: the file's `region` property
     std::size_t count() const { return opacity.size(); }
     bool whole() const {
         const std::size_t n = count();
-        return xyz.size() == n * 3 && scale.size() == n * 3 && rotation.size() == n * 4 && colour.size() == n * 3;
+        return xyz.size() == n * 3 && scale.size() == n * 3 && rotation.size() == n * 4 && colour.size() == n * 3
+            && (region.empty() || region.size() == n);
     }
 };
 

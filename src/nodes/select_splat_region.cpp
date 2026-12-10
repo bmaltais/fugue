@@ -1,0 +1,136 @@
+// Select Splat Region (spec 14.7): a mask painted on a view of a Gaussian splat becomes a weight 0..1 for each Gaussian, how much
+// of it belongs to the painted area, written as the PLY's `region` property (engine/splat_file.h). The view is Render Splat's
+// (the camera numbers and the window) drawn at the mask's size; the renderer adds up, for each Gaussian, the weight it was
+// composited with (its alpha times the transparency in front of it) over the frame and over the frame under the mask, and the
+// weight is the second over the first. A Gaussian the view hides (little of it shows through what is in front) or does not
+// see gets 0, so a mask on a face does not take the head behind it. An earlier selection of the same splat is kept by max.
+
+#include <QDir>
+#include <QFile>
+#include <QJsonObject>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+#include "engine/node_kernel.h"
+#include "engine/splat_file.h"
+#include "engine/splat_pose.h"
+#include "engine/splat_render.h"
+#include "nodes/camera_view.h"
+#include "nodes/kernels.h"
+#include "nodes/mask_ops.h"
+#include "nodes/pixel_io.h"
+
+namespace fugue::nodes {
+
+namespace {
+
+constexpr float kSeenEpsilon = 1e-4f;    // a Gaussian that gave the frame less than this (in pixels of full weight) is not in the view
+constexpr float kMinShown = 0.1f;        // a Gaussian showing less of itself than this share of what it would with nothing in front is hidden
+constexpr int kMaxFeather = 256;
+constexpr float kHighlight[3] = {1.0f, 0.1f, 0.9f}; // what the preview tints the selected Gaussians towards
+constexpr float kTint = 0.75f;                      // ... at most this far
+
+// The weight of each Gaussian from what the render says it gave the frame and the mask.
+std::vector<float> weightsOf(const splats::Contribution &given, std::size_t count) {
+    std::vector<float> weights(count, 0.0f);
+    if (given.seen.size() != count)
+        return weights; // nothing was drawn
+    for (std::size_t i = 0; i < count; ++i)
+        if (given.seen[i] > kSeenEpsilon && given.seen[i] >= kMinShown * given.full[i])
+            weights[i] = std::clamp(given.inside[i] / given.seen[i], 0.0f, 1.0f);
+    return weights;
+}
+
+class SelectSplatRegionKernel : public NodeKernel {
+public:
+    Result<Values> run(const NodeContext &context) override {
+        const Result<SplatPhoto> viewed = splatPhoto(context);
+        if (!viewed)
+            return viewed.errors();
+        const Result<Pixels> painted = maskOf(context.input(QStringLiteral("mask")), QStringLiteral("mask"));
+        if (!painted)
+            return painted.errors();
+        const int feather = std::clamp(toInt(context.input(QStringLiteral("feather"))), 0, kMaxFeather);
+        Pixels mask = feather > 0 ? featherMask(*painted, feather, FeatherDirection::Centered) : *painted;
+        for (float &value : mask.data)
+            value = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+
+        std::string problem;
+        const std::string file = QFile::encodeName(viewed->path).toStdString();
+        splats::Cloud saved = splats::read(file, &problem);
+        if (!problem.empty())
+            return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("splat"), QString::fromStdString(problem));
+        std::vector<float> earlier; // an earlier selection of this splat
+        if (const QString path = context.input(QStringLiteral("region")).json().toObject().value(QStringLiteral("path")).toString(); !path.isEmpty()) {
+            const splats::Cloud before = splats::read(QFile::encodeName(path).toStdString(), &problem);
+            if (!problem.empty())
+                return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("region"), QString::fromStdString(problem));
+            if (before.count() != saved.count())
+                return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("region"),
+                                      QStringLiteral("The region is a selection of a splat of %1 Gaussians, and this splat has %2.")
+                                          .arg(before.count())
+                                          .arg(saved.count()),
+                                      QStringLiteral("Use the region output made from this same splat."));
+            earlier = before.region;
+        }
+
+        // The view of the splat at the mask's size, and what each Gaussian gave to it.
+        const splats::Cloud seen = splats::upright(saved, viewed->pose.yaw, viewed->pose.distance);
+        const view3d::Source source = view3d::windowed(viewed->photo, viewed->window);
+        const view3d::Camera camera = cameraOf(context);
+        splats::Options options;
+        options.mask = &mask.data;
+        const auto cancelled = [&] { return context.cancelled && context.cancelled(); };
+        const splats::Frame frame = renderCancellable(seen, source, camera, mask.width, mask.height, context.cancelled, options);
+        if (cancelled())
+            return makeError(QStringLiteral("cancelled"), QStringLiteral("Select Splat Region was cancelled."));
+        if (!frame.error.empty())
+            return makeError(QStringLiteral("node_failed"), QString::fromStdString(frame.error));
+
+        std::vector<float> weights = weightsOf(frame.contribution, saved.count());
+        if (!earlier.empty())
+            for (std::size_t i = 0; i < weights.size(); ++i)
+                weights[i] = std::max(weights[i], earlier[i]);
+
+        // The view again with the selected Gaussians tinted, for a person to see what was taken.
+        splats::Cloud tinted = seen;
+        for (std::size_t i = 0; i < weights.size(); ++i)
+            for (std::size_t c = 0; c < 3; ++c)
+                tinted.colour[i * 3 + c] += (kHighlight[c] - tinted.colour[i * 3 + c]) * kTint * weights[i];
+        tinted.region.clear();
+        const splats::Frame preview = renderCancellable(tinted, source, camera, mask.width, mask.height, context.cancelled);
+        if (cancelled())
+            return makeError(QStringLiteral("cancelled"), QStringLiteral("Select Splat Region was cancelled."));
+        if (!preview.error.empty())
+            return makeError(QStringLiteral("node_failed"), QString::fromStdString(preview.error));
+        Pixels picture(preview.width, preview.height, 3);
+        std::copy(preview.rgb.begin(), preview.rgb.end(), picture.data.begin());
+        Result<Values> shown = namedOutput(std::move(picture), "preview");
+        if (!shown)
+            return shown;
+
+        saved.region = std::move(weights);
+        const QString out = QDir(context.workDir).filePath(QStringLiteral("splat.ply"));
+        if (!splats::write(QFile::encodeName(out).toStdString(), saved, &problem, splats::headerComments(file)))
+            return makeError(QStringLiteral("node_failed"), QString::fromStdString(problem));
+        Values values = shown.value();
+        const QJsonObject meta = context.input(QStringLiteral("splat")).json().toObject().value(QStringLiteral("meta")).toObject();
+        values.insert(QStringLiteral("region"), Value(QJsonObject{{"data", QStringLiteral("fugue/splat")}, {"path", out}, {"meta", meta}}));
+        return values;
+    }
+
+    PictureSizes outputSizes(const NodeContext &context) const override {
+        const auto mask = context.inputSizes.constFind(QStringLiteral("mask"));
+        if (mask == context.inputSizes.constEnd())
+            return {};
+        return {{QStringLiteral("preview"), mask.value()}};
+    }
+};
+
+} // namespace
+
+void addSelectSplatRegionKernels(Kernels &kernels) { kernels.add("fugue/select-splat-region", std::make_shared<SelectSplatRegionKernel>()); }
+
+} // namespace fugue::nodes

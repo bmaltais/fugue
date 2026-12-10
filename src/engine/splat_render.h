@@ -54,12 +54,23 @@ std::optional<Projected> project(const Cloud &cloud, std::size_t i, const view3d
 // `height`, pixel centres on whole numbers in both. The GPU viewport takes it for its target.
 view3d::Intrinsics frameIntrinsics(const view3d::Camera &camera, const view3d::Source &source, int width, int height);
 
+// What each splat gave to a render, for a mask over the frame (Options::mask): per splat of the cloud, in its order. A
+// splat's weight at a pixel is alpha T, its alpha there and the transparency left in front of it (the weight its colour
+// is added with), so the weights over the frame and the splats add up to the frame's alpha. A splat the render does not
+// draw has 0 in all three.
+struct Contribution {
+    std::vector<float> seen;   // the sum of its weights over the pixels: what it shows of itself
+    std::vector<float> inside; // the same weights each times the mask at the pixel: what of it shows inside the mask
+    std::vector<float> full;   // the sum of its alphas over the pixels that are not yet opaque: what it would show with nothing in front
+};
+
 struct Frame {
     int width = 0;
     int height = 0;
     std::vector<float> rgb;   // 3 per pixel, 0..1, row-major: the splats over the background
     std::vector<float> alpha; // 1 per pixel, 0..1: how much of the pixel the splats cover (the mask)
-    std::string error;        // empty when drawn; else a sentence for a person, and rgb and alpha are empty
+    Contribution contribution; // filled when Options::mask is set; else empty
+    std::string error;        // empty when drawn; else a sentence for a person, and rgb, alpha and contribution are empty
 };
 
 struct Options {
@@ -67,6 +78,9 @@ struct Options {
     int threads = 0; // 0: one per hardware thread; the picture is the same for any number
     const std::atomic<bool> *cancelled = nullptr; // set it from another thread to stop the render (an error)
     int workPerPixel = kWorkPerPixel;
+    // A value 0..1 per pixel of the frame (row-major, `width` x `height`): asks for Frame::contribution. The picture is
+    // the same with or without it, and what is added up does not depend on the number of threads. A mask of another size is an error.
+    const std::vector<float> *mask = nullptr;
 };
 
 // The view of `cloud` through `camera` of `source` in a frame of `width` x `height` (source pixels scaled to it, as

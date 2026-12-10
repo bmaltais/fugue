@@ -1,0 +1,222 @@
+// Select Splat Region (spec 14.7): a mask painted on a view of a splat becomes a weight 0..1 for each Gaussian, saved as the
+// splat's `region` property. Made-up splats of a few Gaussians seen through a 64 x 64 pinhole, 3 away, 20 pixels to the unit:
+// the mask is the left three quarters of the view, so a Gaussian to the left is inside it, one to the right outside, one right
+// behind an opaque one in the view is hidden, and one close to the mask's edge is in between. The renderer's own sums are
+// test_splat_render.cpp's.
+
+#include <QDir>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "engine/compiler.h"
+#include "engine/file_hashes.h"
+#include "engine/media.h"
+#include "engine/registry.h"
+#include "engine/splat_file.h"
+#include "engine/vips.h"
+#include "nodes/builtin.h"
+#include "nodes/kernels.h"
+#include "nodes/pixel_io.h"
+
+#include <vips/vips8>
+
+using namespace fugue;
+
+namespace {
+
+constexpr int kSide = 64;
+constexpr int kEdge = 48; // the mask is white left of this column
+const QJsonObject kPose{{"yaw", 180.0}, {"pitch", 0.0}, {"distance", 3.0}, {"width", kSide}, {"height", kSide},
+                        {"fx", 60.0},    {"fy", 60.0},   {"cx", 31.5},      {"cy", 31.5},     {"iou", 0.9}};
+
+// The Gaussian at column `u` of the view (on the row 31.5), `behind` units further than the plane 3 away, `sigma` pixels wide.
+void put(splats::Cloud &cloud, double u, double sigma, double behind, float opacity) {
+    cloud.xyz.insert(cloud.xyz.end(), {float((u - 31.5) * 3 / 60), 0.0f, float(behind)});
+    const float scale = float(sigma * 3 / 60);
+    cloud.scale.insert(cloud.scale.end(), {scale, scale, scale});
+    cloud.rotation.insert(cloud.rotation.end(), {1, 0, 0, 0});
+    cloud.colour.insert(cloud.colour.end(), {0.5f, 0.5f, 0.5f});
+    cloud.opacity.push_back(opacity);
+}
+
+} // namespace
+
+class TestSelectSplatRegion : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    Registry m_registry;
+    Kernels m_kernels;
+    FileHashes m_hashes{m_dir.filePath("hashes.json")};
+    int m_runs = 0;
+    enum Gaussian { Front, Behind, Outside, OnTheEdge, Count };
+
+    NodeContext context(Values inputs) {
+        const NodeType *type = m_registry.nodeType(QStringLiteral("fugue/select-splat-region"));
+        for (const InputSpec &spec : type->inputs)
+            if (!inputs.contains(spec.name) && !spec.defaultValue.isUndefined())
+                inputs.insert(spec.name, Value(spec.defaultValue));
+        NodeContext c;
+        c.node = QStringLiteral("node");
+        c.type = type;
+        c.inputs = inputs;
+        c.workDir = m_dir.filePath(QString("work%1").arg(++m_runs));
+        QDir().mkpath(c.workDir);
+        c.hashes = &m_hashes;
+        c.registry = &m_registry;
+        return c;
+    }
+    // A splat of the four Gaussians: a big opaque one on the left (the front), a small one right behind it, a small one on the
+    // right (outside the mask) and a small one three pixels inside the mask's edge.
+    Value splat(const QString &name, std::size_t more = 0) {
+        splats::Cloud cloud;
+        put(cloud, 20.5, 10, 0, 1.0f);
+        put(cloud, 20.5, 2, 0.5, 0.9f);
+        put(cloud, 60.5, 2, 0, 0.9f);
+        put(cloud, kEdge - 3.5, 2, 0, 0.9f);
+        for (std::size_t i = 0; i < more; ++i)
+            put(cloud, 60.5, 2, 0, 0.9f);
+        const QString path = m_dir.filePath(name);
+        std::string error;
+        if (!splats::write(path.toStdString(), cloud, &error, {"made for the test"}))
+            qFatal("%s", error.c_str());
+        return Value(QJsonObject{{"data", QStringLiteral("fugue/splat")}, {"path", path},
+                                 {"meta", QJsonObject{{"photo", QStringLiteral("p")}, {"pose", kPose}}}});
+    }
+    // White left of kEdge, black right of it, `side` pixels square.
+    Value mask(int side = kSide) {
+        const QString path = m_dir.filePath(QString("mask%1.png").arg(side));
+        std::vector<unsigned char> pixels(std::size_t(side) * side);
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x)
+                pixels[std::size_t(y) * side + x] = x < kEdge * side / kSide ? 255 : 0;
+        vips::VImage::new_from_memory(pixels.data(), pixels.size(), side, side, 1, VIPS_FORMAT_UCHAR)
+            .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_B_W))
+            .write_to_file(QFile::encodeName(path).constData());
+        return Value(MediaHandle::probe(MediaType::Image, path, m_hashes).value());
+    }
+    Result<Values> select(const Value &splat, Values more = {}) {
+        more.insert("splat", splat);
+        if (!more.contains("mask"))
+            more.insert("mask", mask());
+        return m_kernels.node("fugue/select-splat-region")->run(context(more));
+    }
+    static splats::Cloud read(const Value &value) {
+        std::string error;
+        const splats::Cloud cloud = splats::read(value.json().toObject().value("path").toString().toStdString(), &error);
+        if (!error.empty())
+            qFatal("%s", error.c_str());
+        return cloud;
+    }
+    std::vector<float> weights(const Value &splat, Values more = {}) {
+        const Result<Values> made = select(splat, more);
+        if (!made.ok())
+            qFatal("%s", qPrintable(made.errors().first().message));
+        return read(made.value().value("region")).region;
+    }
+
+private slots:
+    void initTestCase() {
+        initVips();
+        nodes::addBuiltinNodeTypes(m_registry);
+        nodes::addBuiltinKernels(m_kernels);
+    }
+
+    void aGaussianInsideTheMaskIsTakenOneOutsideIsNotAndOneHiddenBehindATakenOneIsNot() {
+        const Value input = splat("a.ply");
+        const std::vector<float> w = weights(input, {{"feather", Value(0.0)}});
+        QCOMPARE(w.size(), std::size_t(Count));
+        QVERIFY2(w[Front] > 0.99f, qPrintable(QString::number(w[Front])));
+        QVERIFY2(w[Outside] < 0.01f, qPrintable(QString::number(w[Outside])));
+        QVERIFY2(w[Behind] == 0.0f, qPrintable(QString::number(w[Behind]))); // in the mask, but what shows of it is the front's
+        QVERIFY2(w[OnTheEdge] > 0.85f && w[OnTheEdge] < 1.0f, qPrintable(QString::number(w[OnTheEdge])));
+    }
+
+    void theOutputIsTheSameSplatWithTheRegionAndTheInputsMeta() {
+        const Value input = splat("b.ply");
+        const Result<Values> made = select(input);
+        QVERIFY2(made.ok(), qPrintable(made.ok() ? QString() : made.errors().first().message));
+        const QJsonObject out = made.value().value("region").json().toObject();
+        QCOMPARE(out.value("data").toString(), QStringLiteral("fugue/splat"));
+        QCOMPARE(out.value("meta"), input.json().toObject().value("meta"));
+        const splats::Cloud before = read(input), after = read(made.value().value("region"));
+        QCOMPARE(after.xyz, before.xyz);
+        QCOMPARE(after.opacity, before.opacity);
+        QVERIFY(before.region.empty());
+        QCOMPARE(after.region.size(), before.count());
+        const Result<nodes::Pixels> preview = nodes::pixelsOf(made.value().value("preview"), "preview");
+        QVERIFY(preview.ok());
+        QCOMPARE(preview->width, kSide);
+        QCOMPARE(preview->height, kSide);
+        // The big selected Gaussian is tinted towards the highlight (red up, green down from the grey 0.5).
+        QVERIFY(preview->at(20, 32, 0) > 0.7f);
+        QVERIFY(preview->at(20, 32, 1) < 0.4f);
+    }
+
+    void aFeatherSoftensTheEdgeSoAGaussianOnItIsPartlyTaken() {
+        const Value input = splat("c.ply");
+        const float sharp = weights(input, {{"feather", Value(0.0)}})[OnTheEdge];
+        const float soft = weights(input, {{"feather", Value(8.0)}})[OnTheEdge];
+        qInfo() << "on the edge: sharp" << sharp << "feathered" << soft;
+        QVERIFY(soft > 0.3f && soft < sharp - 0.05f);
+    }
+
+    void anEarlierRegionIsKeptByMax() {
+        const Value input = splat("d.ply");
+        const Result<Values> first = select(input, {{"feather", Value(0.0)}});
+        QVERIFY(first.ok());
+        // A second view that selects nothing (an empty mask) leaves the first selection as it was...
+        const QString path = m_dir.filePath("empty.png");
+        std::vector<unsigned char> black(std::size_t(kSide) * kSide, 0);
+        vips::VImage::new_from_memory(black.data(), black.size(), kSide, kSide, 1, VIPS_FORMAT_UCHAR)
+            .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_B_W))
+            .write_to_file(QFile::encodeName(path).constData());
+        const Value empty(MediaHandle::probe(MediaType::Image, path, m_hashes).value());
+        const std::vector<float> kept = weights(input, {{"mask", empty}, {"region", first.value().value("region")}});
+        const std::vector<float> was = read(first.value().value("region")).region;
+        QCOMPARE(kept, was);
+        QVERIFY(kept[Front] > 0.99f);
+        // ... and without the earlier one it selects none.
+        QCOMPARE(weights(input, {{"mask", empty}})[Front], 0.0f);
+        // Each takes the larger: the second view's mask selects the right part, the first one the left.
+        std::vector<unsigned char> right(std::size_t(kSide) * kSide, 0);
+        for (int y = 0; y < kSide; ++y)
+            for (int x = kEdge; x < kSide; ++x)
+                right[std::size_t(y) * kSide + x] = 255;
+        const QString rightPath = m_dir.filePath("right.png");
+        vips::VImage::new_from_memory(right.data(), right.size(), kSide, kSide, 1, VIPS_FORMAT_UCHAR)
+            .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_B_W))
+            .write_to_file(QFile::encodeName(rightPath).constData());
+        const std::vector<float> both = weights(input, {{"mask", Value(MediaHandle::probe(MediaType::Image, rightPath, m_hashes).value())},
+                                                        {"feather", Value(0.0)},
+                                                        {"region", first.value().value("region")}});
+        QVERIFY(both[Front] > 0.99f && both[Outside] > 0.99f);
+    }
+
+    void aRegionOfAnotherCountOrAMissingInputIsASentence() {
+        const Value input = splat("e.ply");
+        const Result<Values> other = select(input, {{"region", splat("f.ply", 2)}});
+        QVERIFY(!other.ok());
+        QCOMPARE(other.errors().first().input, QStringLiteral("region"));
+        QVERIFY(other.errors().first().message.endsWith('.'));
+        const Result<Values> noMask = m_kernels.node("fugue/select-splat-region")->run(context({{"splat", input}}));
+        QVERIFY(!noMask.ok());
+        QCOMPARE(noMask.errors().first().input, QStringLiteral("mask"));
+        QJsonObject noPose = input.json().toObject();
+        noPose.remove("meta");
+        const Result<Values> bare = select(Value(noPose));
+        QVERIFY(!bare.ok());
+        QCOMPARE(bare.errors().first().input, QStringLiteral("splat"));
+    }
+
+    void aCancelStopsIt() {
+        NodeContext c = context({{"splat", splat("g.ply")}, {"mask", mask()}});
+        c.cancelled = [] { return true; };
+        const Result<Values> made = m_kernels.node("fugue/select-splat-region")->run(c);
+        QVERIFY(!made.ok());
+        QCOMPARE(made.errors().first().code, QStringLiteral("cancelled"));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestSelectSplatRegion)
+#include "test_select_splat_region.moc"
