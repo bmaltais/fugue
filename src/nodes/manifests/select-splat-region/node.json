@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/select-splat-region",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Select Splat Region",
   "description": "Turns a mask painted on a view of a 3D Gaussian splat into a weight from 0 to 1 for each Gaussian: how much of it lies under the mask. The view is the one Render Splat draws from the same camera numbers and window, at the mask's size. A Gaussian that the view hides behind another, or does not see, gets 0, so a mask on a face does not take what is behind it. Outputs the splat with the weights saved in it, for a later node to change only the selected Gaussians, and a preview with them tinted. Runs on the processor, no model.",
   "category": "Image/Transform",
@@ -34,6 +34,13 @@
       "role": "mask",
       "label": "Mask",
       "description": "White where the area is painted, on the view the camera numbers below draw. It is drawn at the mask's size, so paint it on a Render Splat view of the same camera and window."
+    },
+    {
+      "name": "camera",
+      "type": "fugue/camera",
+      "label": "Camera",
+      "optional": true,
+      "description": "A camera and window from Render Splat's camera output. Linked, it replaces this node's Yaw, Pitch, Distance, Roll, target and window numbers, which then do nothing, and its viewport is not draggable."
     },
     {
       "name": "azimuth",

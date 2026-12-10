@@ -906,8 +906,10 @@ Item {
                     Item {
                         id: make3d
                         objectName: "make3d"
+                        // A node that is given the splat and shows it (Render Splat, #1109) makes none: its button shows it.
+                        readonly property var given: node.inputs.find(p => p.type === "fugue/splat")
                         // The photo the cloud is made from: the node's first image input.
-                        readonly property var photo: node.inputs.find(p => p.type === "image")
+                        readonly property var photo: given !== undefined ? given : node.inputs.find(p => p.type === "image")
                         // Object to 3D's view is of a splat, which takes longer to make (spec 14.7).
                         readonly property bool splat: node.canvasModel.isSplatView(node.nodeId)
                         Rectangle {
@@ -925,9 +927,10 @@ Item {
                                 look: node.look
                                 bordered: true
                                 primary: enabled
-                                text: qsTr("Make 3D")
+                                text: make3d.given !== undefined ? qsTr("Show splat") : qsTr("Make 3D")
                                 enabled: make3d.photo !== undefined && make3d.photo.wired
-                                tip: enabled ? "" : make3d.splat ? qsTr("Link a cut-out picture to Photo first: the 3D object is made from it.")
+                                tip: enabled ? "" : make3d.given !== undefined ? qsTr("Link a splat first: this node shows it.")
+                                                   : make3d.splat ? qsTr("Link a cut-out picture to Photo first: the 3D object is made from it.")
                                                                   : qsTr("Link a picture to Photo first: the point cloud is made from it.")
                                 // Run to here on this node (spec 12.4), the node menu's own command.
                                 onTapped: {
@@ -940,8 +943,9 @@ Item {
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.Wrap
-                                text: make3d.splat ? qsTr("Runs this node only: about 30 s the first time, 4.3 GB of video memory")
-                                                   : qsTr("Runs this node only: about 15 s the first time")
+                                text: make3d.given !== undefined ? qsTr("Runs this node only")
+                                      : make3d.splat ? qsTr("Runs this node only: about 30 s the first time, 4.3 GB of video memory")
+                                                     : qsTr("Runs this node only: about 15 s the first time")
                                 color: node.look.label
                                 font.pixelSize: node.look.captionSize
                             }

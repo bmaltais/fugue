@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 
 #include <vips/vips8>
 
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <iterator>
 
 #include "engine/file_hashes.h"
 #include "engine/media.h"
@@ -48,7 +50,51 @@ std::optional<view3d::Window> windowOf(const NodeContext &context) {
     return window;
 }
 
+// The numbers a camera value carries, with what each is when the value lacks it (Render Splat's defaults).
+struct CameraNumber {
+    const char *name;
+    double neutral;
+};
+constexpr CameraNumber kCameraNumbers[] = {{"azimuth", 0}, {"elevation", 0}, {"roll", 0}, {"distance", 1}, {"target_x", 0}, {"target_y", 0},
+                                           {"target_z", 0}, {"lens", 1},      {"x", 0},    {"y", 0},        {"w", 1},        {"h", 1}};
+
 } // namespace
+
+Result<Value> writeCameraValue(const QString &workDir, const view3d::Camera &camera, const view3d::Window &window) {
+    const double numbers[] = {camera.azimuth, camera.elevation, camera.roll,    camera.distance, camera.targetX, camera.targetY,
+                              camera.targetZ, camera.lens,      window.x,       window.y,        window.width,   window.height};
+    QJsonObject meta;
+    for (std::size_t i = 0; i < std::size(numbers); ++i)
+        meta.insert(QLatin1String(kCameraNumbers[i].name), numbers[i]);
+    const QByteArray bytes = QJsonDocument(meta).toJson(QJsonDocument::Compact);
+    const QString path = QDir(workDir).filePath(QStringLiteral("camera.json"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.flush())
+        return makeError(QStringLiteral("node_failed"), QStringLiteral("Cannot write %1.").arg(path));
+    return Value(QJsonObject{{"data", kCameraType}, {"path", path}, {"meta", meta}});
+}
+
+Result<NodeContext> withCamera(const NodeContext &context) {
+    const Value value = context.input(QStringLiteral("camera"));
+    if (value.isEmpty())
+        return context;
+    const QJsonObject handle = value.json().toObject();
+    if (handle.value(QStringLiteral("data")).toString() != kCameraType)
+        return makeInputError(QStringLiteral("input_invalid"), QStringLiteral("camera"), QStringLiteral("This is not a camera."),
+                              QStringLiteral("Wire the camera output of Render Splat to this input."));
+    const QJsonObject meta = handle.value(QStringLiteral("meta")).toObject();
+    NodeContext used = context;
+    for (const CameraNumber &number : kCameraNumbers) {
+        const QJsonValue held = meta.value(QLatin1String(number.name));
+        used.inputs.insert(QLatin1String(number.name), Value(held.isDouble() ? held.toDouble() : number.neutral));
+    }
+    return used;
+}
+
+bool cameraPending(const NodeContext &context) {
+    const QString camera = QStringLiteral("camera");
+    return context.linkedInputs.contains(camera) && context.input(camera).isEmpty();
+}
 
 Result<SplatPhoto> splatPhoto(const NodeContext &context) {
     const QJsonObject splat = context.input(QStringLiteral("splat")).json().toObject();

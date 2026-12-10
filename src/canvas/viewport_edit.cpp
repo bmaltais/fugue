@@ -41,7 +41,8 @@ QVariantMap CanvasModel::viewCamera(const QString &node) const {
     if (!isViewport(node))
         return {};
     QVariantMap camera, limits;
-    bool editable = true;
+    // A linked camera (`fugue/camera`, Select Splat Region) decides the view, as a linked number does: nothing to drag.
+    bool editable = m_document.graph.nodes.value(node).inputs.value(QStringLiteral("camera")).kind() != InputValue::Kind::Link;
     for (const QString &input : kCameraInputs) {
         const QVariantMap spec = widgets()->spec(node, input);
         if (spec.isEmpty() || spec.value("type").toString() != QLatin1String("number"))

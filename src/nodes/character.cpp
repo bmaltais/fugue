@@ -30,6 +30,7 @@
 #include "engine/json.h"
 #include "engine/media.h"
 #include "engine/vips.h"
+#include "nodes/camera_view.h"
 #include "nodes/kernels.h"
 #include "nodes/save_files.h"
 
@@ -330,36 +331,19 @@ private:
 // replaces its entry (and its weight, fade and enabled with it) instead of piling up.
 class AddViewKernel : public NodeKernel {
 public:
-    Errors check(const NodeContext &context) const override {
-        if (known(context, kCharacter))
-            if (const Result<QString> valid = characterName(context.input(kCharacter).text(), kCharacter); !valid)
-                return valid.errors();
-        const auto number = [&](const char *input, double fallback) {
-            const QString key = QLatin1String(input);
-            return known(context, key) ? context.input(key).number() : fallback;
-        };
-        const auto refuse = [](const char *input, const QString &message) {
-            return Errors{makeInputError(QStringLiteral("value_out_of_range"), QLatin1String(input), message)};
-        };
-        if (const double weight = number("weight", 1); !(weight > 0))
-            return refuse("weight", QStringLiteral("The weight is %1; it must be above 0.").arg(weight));
-        if (const double fade = number("fade_bottom", 0); !(fade >= 0 && fade < 1))
-            return refuse("fade_bottom", QStringLiteral("The bottom fade is %1; it must be 0 or more and below 1.").arg(fade));
-        const double x = number("x", 0), y = number("y", 0), w = number("w", 1), h = number("h", 1);
-        constexpr double slack = 1e-6; // fractions that came from pixels may add up to a hair over 1
-        if (!(x >= 0 && x <= 1))
-            return refuse("x", QStringLiteral("The window's left edge is %1; it must be 0 to 1.").arg(x));
-        if (!(y >= 0 && y <= 1))
-            return refuse("y", QStringLiteral("The window's top edge is %1; it must be 0 to 1.").arg(y));
-        if (!(w > 0 && x + w <= 1 + slack))
-            return refuse("w", QStringLiteral("The window is %1 wide from %2; it must have an area and stay inside the view.").arg(w).arg(x));
-        if (!(h > 0 && y + h <= 1 + slack))
-            return refuse("h", QStringLiteral("The window is %1 high from %2; it must have an area and stay inside the view.").arg(h).arg(y));
-        return {};
+    Errors check(const NodeContext &asked) const override {
+        const Result<NodeContext> laid = withCamera(asked);
+        if (!laid)
+            return laid.errors();
+        return checkNumbers(*laid, cameraPending(asked));
     }
 
-    Result<Values> run(const NodeContext &context) override {
-        if (const Errors problems = check(context); hasErrors(problems))
+    Result<Values> run(const NodeContext &asked) override {
+        const Result<NodeContext> laid = withCamera(asked); // a linked camera replaces the camera and window numbers
+        if (!laid)
+            return laid.errors();
+        const NodeContext &context = *laid;
+        if (const Errors problems = checkNumbers(context, false); hasErrors(problems))
             return problems;
         const Result<QString> name = characterName(context.input(kCharacter).text(), kCharacter);
         if (!name)
@@ -427,6 +411,38 @@ public:
     }
 
 private:
+    // What a run would refuse on (the numbers as the node means them: a linked camera already laid over them); the window's are not
+    // judged while `windowPending` (they will be the camera's, not known yet).
+    static Errors checkNumbers(const NodeContext &context, bool windowPending) {
+        if (known(context, kCharacter))
+            if (const Result<QString> valid = characterName(context.input(kCharacter).text(), kCharacter); !valid)
+                return valid.errors();
+        const auto number = [&](const char *input, double fallback) {
+            const QString key = QLatin1String(input);
+            return known(context, key) ? context.input(key).number() : fallback;
+        };
+        const auto refuse = [](const char *input, const QString &message) {
+            return Errors{makeInputError(QStringLiteral("value_out_of_range"), QLatin1String(input), message)};
+        };
+        if (const double weight = number("weight", 1); !(weight > 0))
+            return refuse("weight", QStringLiteral("The weight is %1; it must be above 0.").arg(weight));
+        if (const double fade = number("fade_bottom", 0); !(fade >= 0 && fade < 1))
+            return refuse("fade_bottom", QStringLiteral("The bottom fade is %1; it must be 0 or more and below 1.").arg(fade));
+        if (windowPending)
+            return {};
+        const double x = number("x", 0), y = number("y", 0), w = number("w", 1), h = number("h", 1);
+        constexpr double slack = 1e-6; // fractions that came from pixels may add up to a hair over 1
+        if (!(x >= 0 && x <= 1))
+            return refuse("x", QStringLiteral("The window's left edge is %1; it must be 0 to 1.").arg(x));
+        if (!(y >= 0 && y <= 1))
+            return refuse("y", QStringLiteral("The window's top edge is %1; it must be 0 to 1.").arg(y));
+        if (!(w > 0 && x + w <= 1 + slack))
+            return refuse("w", QStringLiteral("The window is %1 wide from %2; it must have an area and stay inside the view.").arg(w).arg(x));
+        if (!(h > 0 && y + h <= 1 + slack))
+            return refuse("h", QStringLiteral("The window is %1 high from %2; it must have an area and stay inside the view.").arg(h).arg(y));
+        return {};
+    }
+
     static bool known(const NodeContext &context, const QString &input) {
         return context.inputs.contains(input) && !context.input(input).isEmpty();
     }

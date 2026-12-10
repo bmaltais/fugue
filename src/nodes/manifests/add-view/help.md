@@ -12,5 +12,5 @@ Wire each Add View's **Character** output to the next one's Character input. The
 
 ### Pitfalls
 - The picture needs transparency: put Remove Background before it.
-- The window and camera are the ones the picture was made for (Render Splat's numbers); Crop's fractions wire straight into x, y, w and h.
+- The window and camera are the ones the picture was made for (Render Splat's numbers). Wire Render Splat's **Camera** output to **Camera** and they are exactly its camera and window; with it linked, the numbers on this node do nothing. Crop's fractions wire straight into x, y, w and h.
 - The name is a plain folder name: no `/`, no `..`, no dot first, 64 characters at most.

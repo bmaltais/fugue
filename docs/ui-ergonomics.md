@@ -3326,3 +3326,12 @@ Settings, the shortcuts overlay, the quit question, About, every menu except Run
 - New: the row reads "Choose a character" until one is picked, then the name; a click opens the same menu as the Skill and Canvas inputs, listing `documents/characters/` as it opens. A held name with no folder is the first row, checked, "(not saved)"; with none kept the one row says "No character saved yet" (disabled, "Save one with Save Character."). The menu is searched past 12 names, as every long menu. Save Character's name is an ordinary text line, so a new name is typed.
 - Rules met: Learned place (the row and its chevron are a choice's), Keyboard (the menu is the shared WidgetMenu), Hick (a list that searches past 12), Floor (no new control size).
 - Not checked by a person: the menu on a real display.
+
+### 2026-12-09 Render Splat: turn the splat by hand and pass the camera on (#1109; the agent decided, confidence high, the owner's to overturn)
+
+- Control: the 3D viewport on Render Splat's face (it has a `fugue/splat` output, so `isViewport`, as Object to 3D), its slot button before a run (`CanvasNode.qml`, `makeComponent`: "Show splat", enabled when a splat is linked), and an optional `camera` input on Select Splat Region and Add View.
+- Old: Render Splat had no viewport, so a camera was typed or shared by Number nodes, which a drag cannot move; its slot offered no way to see the splat.
+- New: dragging, the wheel and the keys of the 3D view (14.6) write Render Splat's own Yaw, Pitch, Distance, Roll and target; the `camera` output carries what it drew with to Select Splat Region and Add View in one link. With `camera` linked their numbers do nothing and their viewport cannot be dragged, as with a linked number.
+- Convention: Blender's viewport navigation, as 14.6. Deviation: none new.
+- Rules met: Feedback (the view follows the hand), Predictable undo (a drag is one "Move view" step), Stable layout (the slot keeps its shape before and after the run).
+- Not checked by a person: a real GPU view and a real mouse (the hidden-session check drove the window offscreen).

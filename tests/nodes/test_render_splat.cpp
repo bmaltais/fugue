@@ -4,6 +4,7 @@
 // square of Gaussians over a 64 x 48 cut-out); drawing itself is test_splat_render.cpp's.
 
 #include <QDir>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -188,6 +189,45 @@ private slots:
         made = m_kernels.node("fugue/render-splat")->run(context("fugue/render-splat", {{"splat", Value(noPose)}}));
         QVERIFY(!made.ok());
         QCOMPARE(made.errors().first().input, QStringLiteral("splat"));
+    }
+
+    // #1109: the splat goes on as it came (so the node's face is the viewport), and the camera is the numbers it drew with.
+    void theSplatGoesOnAsItCameAndTheCameraIsTheNumbersItDrewWith() {
+        const Values numbers{{"azimuth", Value(25.0)}, {"elevation", Value(-10.0)}, {"roll", Value(3.0)}, {"distance", Value(1.2)}, {"target_x", Value(0.1)},
+                             {"target_y", Value(-0.2)}, {"target_z", Value(0.3)}, {"x", Value(0.1)}, {"y", Value(0.2)}, {"w", Value(0.5)}, {"h", Value(0.6)}};
+        const Result<Values> made = render(numbers);
+        QVERIFY2(made.ok(), qPrintable(made.ok() ? QString() : made.errors().first().message));
+        QCOMPARE(made.value().value("splat").json(), m_splat.json());
+        const QJsonObject camera = made.value().value("camera").json().toObject();
+        QCOMPARE(camera.value("data").toString(), QStringLiteral("fugue/camera"));
+        const QJsonObject meta = camera.value("meta").toObject();
+        QCOMPARE(meta.size(), 12);
+        for (auto it = numbers.cbegin(); it != numbers.cend(); ++it)
+            QCOMPARE(meta.value(it.key()).toDouble(), it.value().number());
+        QCOMPARE(meta.value("lens").toDouble(), 1.0);
+        QFile file(camera.value("path").toString()); // its file holds the numbers and nothing else, so its hash is theirs
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(file.readAll()).object(), meta);
+        const Result<Values> neutral = render({});
+        QCOMPARE(neutral.value().value("camera").json().toObject().value("meta").toObject().value("distance").toDouble(), 1.0);
+    }
+
+    // #1109: only a camera fits a `camera` input, and the splat a viewport of its own cannot take its place.
+    void aCameraInputTakesACameraAndNothingElse() {
+        const Result<Document> loaded = Document::load(R"({"fugue": 1, "graph": {"nodes": {
+            "render": {"type": "fugue/render-splat", "version": "1.1.0"},
+            "good": {"type": "fugue/add-view", "version": "1.1.0", "inputs": {"camera": {"from": "render.camera"}}},
+            "bad": {"type": "fugue/add-view", "version": "1.1.0", "inputs": {"camera": {"from": "render.splat"}}},
+            "text": {"type": "fugue/select-splat-region", "version": "1.1.0", "inputs": {"camera": {"from": "render.view"}}}
+        }}})");
+        QVERIFY(loaded.ok());
+        const Compilation compiled = compile(loaded.value(), m_registry);
+        QStringList wrong;
+        for (const Error &error : compiled.problems())
+            if (error.code == QLatin1String("type_mismatch"))
+                wrong << error.node + QLatin1Char('.') + error.input;
+        wrong.sort();
+        QCOMPARE(wrong, (QStringList{"bad.camera", "text.camera"}));
     }
 
     void aCancelStopsIt() {

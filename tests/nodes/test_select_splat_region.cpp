@@ -52,8 +52,8 @@ class TestSelectSplatRegion : public QObject {
     int m_runs = 0;
     enum Gaussian { Front, Behind, Outside, OnTheEdge, Count };
 
-    NodeContext context(Values inputs) {
-        const NodeType *type = m_registry.nodeType(QStringLiteral("fugue/select-splat-region"));
+    NodeContext context(Values inputs, const QString &node = QStringLiteral("fugue/select-splat-region")) {
+        const NodeType *type = m_registry.nodeType(node);
         for (const InputSpec &spec : type->inputs)
             if (!inputs.contains(spec.name) && !spec.defaultValue.isUndefined())
                 inputs.insert(spec.name, Value(spec.defaultValue));
@@ -232,6 +232,31 @@ private slots:
         const Result<Values> bare = select(Value(noPose));
         QVERIFY(!bare.ok());
         QCOMPARE(bare.errors().first().input, QStringLiteral("splat"));
+    }
+
+    // #1109: a linked camera (Render Splat's `camera` output) is the view the mask was painted on, over the node's own numbers.
+    void aLinkedCameraReplacesTheNodesOwnCameraAndWindow() {
+        const Value input = splat("camera.ply");
+        const Values turned{{"azimuth", Value(15.0)}, {"x", Value(0.05)}, {"y", Value(0.1)}, {"w", Value(0.9)}, {"h", Value(0.8)}, {"feather", Value(8.0)}};
+        Values drawing = turned;
+        drawing.insert("splat", input);
+        const Result<Values> drawn = m_kernels.node("fugue/render-splat")->run(context(drawing, QStringLiteral("fugue/render-splat")));
+        QVERIFY2(drawn.ok(), qPrintable(drawn.ok() ? QString() : drawn.errors().first().message));
+        Values linked = turned;
+        for (const char *own : {"azimuth", "x", "y", "w", "h"}) // numbers of its own that the camera must win over
+            linked.insert(own, Value(own == QByteArray("azimuth") ? 40.0 : 0.5));
+        linked.insert("camera", drawn.value().value("camera"));
+        const std::vector<float> viaCamera = weights(input, linked);
+        const std::vector<float> typedIn = weights(input, turned);
+        QCOMPARE(viaCamera, typedIn);
+        QVERIFY(weights(input, {{"feather", Value(8.0)}}) != typedIn); // the camera made a difference
+    }
+
+    void aValueThatIsNotACameraIsASentence() {
+        const Result<Values> made = select(splat("notcamera.ply"), {{"camera", splat("other.ply")}});
+        QVERIFY(!made.ok());
+        QCOMPARE(made.errors().first().input, QStringLiteral("camera"));
+        QVERIFY(made.errors().first().message.endsWith('.'));
     }
 
     void aCancelStopsIt() {
