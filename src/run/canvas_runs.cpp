@@ -2256,7 +2256,9 @@ QString CanvasRuns::imageFile(const QString &row) const {
     const QString node = keyFor(row);
     const NodeView view = m_tabs.value(m_shownTab).nodes.value(node);
     QString path;
-    if (m_nodeInfo.value(node).followsInput())
+    if (m_nodeInfo.value(node).panorama && !view.itemsStale && !view.items.isEmpty()) // its slot shows the panorama; the actions take the view made
+        path = view.items.at(std::clamp(m_canvas->panoramaViews(row).value("selected").toInt(), 0, int(view.items.size()) - 1)).imagePath;
+    else if (m_nodeInfo.value(node).followsInput())
         path = cropSource(m_shownTab, node).path;
     else if (view.items.size() >= 2 && !selectedItem(view, row).imagePath.isEmpty())
         path = selectedItem(view, row).imagePath;

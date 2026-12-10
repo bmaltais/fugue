@@ -39,6 +39,13 @@ struct RunApp {
         runs.reset();
         service.reset();
     }
+    // Runs the graph (Ctrl+Return) and waits for it.
+    void run() {
+        QSignalSpy finished(runs.get(), &fugue::CanvasRuns::finished);
+        app.key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 20000);
+        QCOMPARE(finished.first().at(1).toString(), QStringLiteral("ok"));
+    }
     int steps() const { return app.model.undoStack()->count(); }
     QQuickItem *byName(const QString &name) const { return item(app.window->contentItem(), name); }
     QPoint scene(QQuickItem *in, qreal x, qreal y) const { return in->mapToScene(QPointF(x, y)).toPoint(); }

@@ -21,15 +21,16 @@ using namespace canvas_test;
 
 namespace {
 
-// load -> look, with `inputs` (JSON members) added to the 360 View's.
+// load -> look (-> shown, a Preview that makes the node run), with `inputs` (JSON members) added to the 360 View's.
 QByteArray graphOf(const QString &file, const QString &inputs = {}) {
     return QStringLiteral(R"({
   "fugue": 1,
   "graph": {"nodes": {
     "load": {"type": "fugue/load-image", "version": "1.0.0", "inputs": {"file": "%1"}},
-    "look": {"type": "fugue/panorama-view", "version": "1.0.0", "inputs": {"picture": {"from": "load.image"}%2}}
+    "look": {"type": "fugue/panorama-view", "version": "1.0.0", "inputs": {"picture": {"from": "load.image"}%2}},
+    "shown": {"type": "fugue/preview", "version": "1.0.0", "inputs": {"value": {"from": "look.views"}}}
   }},
-  "layout": {"nodes": {"load": {"pos": [0, 0]}, "look": {"pos": [300, 0], "size": [420, 0]}}, "view": {"center": [500, 200], "zoom": 1}}
+  "layout": {"nodes": {"load": {"pos": [0, 0]}, "look": {"pos": [300, 0], "size": [420, 0]}, "shown": {"pos": [800, 0]}}, "view": {"center": [500, 200], "zoom": 1}}
 })").arg(file, inputs.isEmpty() ? QString() : QStringLiteral(", ") + inputs).toUtf8();
 }
 
@@ -276,6 +277,27 @@ private slots:
         click("panoramaRemove");
         QTRY_COMPARE(viewsOf(r.app.model).size(), 1);
         QCOMPARE(r.steps(), steps + 2);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // Open, Copy and Save Image act on the view the node made (the selected one) once it ran, not on the panorama its slot shows.
+    void theImageActionsTakeTheSelectedViewOnceItRan() {
+        QTemporaryDir files;
+        const QString panorama = panoramaFile(files.filePath("a.png"));
+        RunApp r(graphOf(panorama));
+        QVERIFY(r.app.open());
+        QCOMPARE(r.runs->imageFile("look"), panorama); // before a run: the picture it looks into
+        QVERIFY(r.app.model.addPanoramaView("look"));
+        QVERIFY(r.app.model.setPanoramaAspect("look", "1:1"));
+        QVERIFY(r.app.model.selectPanoramaView("look", 0));
+        r.run();
+        const QString first = r.runs->imageFile("look");
+        QVERIFY(first != panorama && QFileInfo(first).isFile());
+        QCOMPARE(QImage(first).size(), QSize(1024, 683)); // view 1 is 3:2
+        QVERIFY(r.app.model.selectPanoramaView("look", 1));
+        const QString second = r.runs->imageFile("look");
+        QVERIFY(second != first && second != panorama);
+        QCOMPARE(QImage(second).size(), QSize(1024, 1024)); // view 2 is 1:1
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
