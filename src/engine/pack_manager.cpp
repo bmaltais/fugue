@@ -590,6 +590,13 @@ QString installInterpreter(const QStringList &command, const QString &folder, co
     return done.ok ? QString() : done.output.trimmed();
 }
 
+// The pack's own uv cache (sandbox::uvCacheFor), and the per-setup folders `<id>+<random>` that builds before 6.x left after a crash.
+// A missing folder is fine.
+void removeUvCache(const QString &packId) {
+    for (const QFileInfo &left : QDir(cacheDir() + QStringLiteral("/uv")).entryInfoList({packId, packId + QStringLiteral("+*")}, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden))
+        removeTree(left.filePath());
+}
+
 // Runs the pack's setup command in `folder`: in the sandbox (the network on, only `.venv` of the pack and Fugue's own uv cache for
 // this pack writable) or as the user. After a sandboxed run `.venv` must still be a folder, not a link.
 ProcessResult runSetupCommand(const QStringList &command, const QString &folder, const QString &packId, bool sandboxed, const PackPrompts &prompts) {
@@ -620,7 +627,7 @@ ProcessResult runSetupCommand(const QStringList &command, const QString &folder,
         return ProcessResult{false, -1, wrapped.refused};
     ProcessResult done = runProgram(wrapped.program, wrapped.arguments, folder, prompts.log, false, prompts.cancelled, true, false,
                                     wrapped.descriptors->numbers(), /*bare*/ true);
-    removeTree(profile.uvCache); // one setup's: what it downloaded is in .venv now
+    // The cache stays, even after a failed setup (uv writes its entries whole): the next setup of this pack reuses it.
     if (done.ok && QFileInfo(environment).isSymLink()) {
         done.ok = false;
         done.output += QStringLiteral("\n.venv became a link during the setup; a pack's environment folder must be a folder.");
@@ -1060,6 +1067,8 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
     // what it did not change. A failed update of the same version puts the trust back, only if the old pack is back as it was.
     const int foldersNow = int(foldersOfPack(summary.id, {packsDir}).size());
     const bool beside = replacing ? foldersNow > 1 : foldersNow > 0;
+    if (!replacing && !beside)
+        removeUvCache(summary.id); // a first install of the id never reuses a cache that no installed pack owns
     // What forget() took away, as the trust file held it under trust.json's own lock (the packs lock does not cover trust:
     // Settings and the window change it without it), so an untrust made at any time before is never undone (#673). Only the same
     // version's is put back, digest included (a secrets edit made since the yes still asks), and restore() puts it back only while
@@ -1388,15 +1397,13 @@ Result<PackSummary> removePack(const QString &id, const QString &packsDir, Trust
         return fail(QStringLiteral("unknown_pack"), QStringLiteral("The pack %1 is gone already.").arg(id));
     if (!removeTree(folder))
         return fail(QStringLiteral("permission_denied"), QStringLiteral("Cannot remove %1 completely.").arg(folder));
-    // A setup's uv cache that a crash left (6.7.1), and the folder of the layout before per-setup caches.
-    const QString cacheId = parsePackRef(id).id; // `<id>@<major>` names the folder; the setup's cache is named by the pack id
-    for (const QFileInfo &left : QDir(cacheDir() + QStringLiteral("/uv")).entryInfoList({cacheId, cacheId + QStringLiteral("+*")}, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden))
-        removeTree(left.filePath());
     for (const DeadBackup &dead : deadBackupsOf(packsDir, id)) // an old copy a crash left would come back on the next sweep
         discardTree(packsDir, dead.path);
     // Another major of the pack stays trusted.
     const QString packId = parsePackRef(id).id;
     const bool beside = !foldersOfPack(packId, {packsDir}).isEmpty();
+    if (!beside)
+        removeUvCache(packId); // the cache is the id's, shared by its majors: it goes with the last one
     // The pack is gone already: a trust that cannot be forgotten now (trust.json busy or not writable) is a warning, and its keys
     // still go. A stale yes is harmless: any install of the id forgets its version before the new code is in place.
     Errors warnings = beside && !summary.version.isEmpty() ? trust.forget(packId, summary.version) : trust.forget(packId);

@@ -302,8 +302,7 @@ private slots:
         QVERIFY(!withLock.join(' ').contains("uv.lock")); // uv sync --frozen reads the lock, never writes it
         QVERIFY(!hasPair(withLock, "--bind", profile.packDir, profile.packDir));
         QVERIFY(hasPair(withLock, "--bind-try", profile.uvCache, profile.uvCache));
-        QVERIFY2(profile.uvCache.startsWith(cacheDir() + "/uv/io.example.pack+"), qPrintable(profile.uvCache)); // Fugue's own cache, one per setup
-        QVERIFY(sandbox::uvCacheFor("io.example.pack") != profile.uvCache);
+        QCOMPARE(profile.uvCache, cacheDir() + "/uv/io.example.pack"); // Fugue's own cache, one per pack, the same at every setup
         QVERIFY(!withLock.join(' ').contains(home() + "/.cache/uv"));
         QVERIFY(!args.contains("--chdir") || hasPair(args, "--chdir", profile.packDir));
         QVERIFY(!hasPair(args, "--bind", profile.packDir, profile.packDir));

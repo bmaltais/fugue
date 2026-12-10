@@ -16,6 +16,7 @@
 
 #include "engine/pack_loader.h"
 #include "engine/pack_manager.h"
+#include "engine/paths.h"
 #include "engine/registry.h"
 #include "engine/sandbox.h"
 
@@ -510,6 +511,34 @@ private slots:
         QCOMPARE(updatePacks("io.example.tools", {}, packs(), trustStore(), answering(Answer::Yes))->size(), 1);
         QCOMPARE(summarizePack(packs() + "/io.example.tools")->version, QString("1.0.1"));
         QVERIFY(QFileInfo(packs() + "/io.example.tools/.venv/ok").isFile());
+    }
+
+    // #1108: a pack's own uv cache outlives its setups, so an update with the same lock downloads nothing; `pack remove` deletes it.
+    void aPacksUvCacheIsKeptAcrossSetupsAndRemovedWithThePack() {
+        if (!sandbox::available())
+            QSKIP("only the sandboxed setup has a uv cache");
+        const QString id = "io.example.cached";
+        const QString cache = sandbox::uvCacheFor(id);
+        QCOMPARE(cache, cacheDir() + "/uv/" + id);
+        QDir(cache).removeRecursively();
+        // The first run leaves a file in the cache; a later one that finds it says so in the new .venv.
+        const QJsonObject setup{{"command", QJsonArray{"sh", "-c", "mkdir -p .venv; test -e \"$UV_CACHE_DIR/first\" && touch .venv/reused; touch \"$UV_CACHE_DIR/first\""}}};
+        QVERIFY(addPack(makePack(source(), id, "1.0.0", false, setup), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        QVERIFY(QFileInfo(cache + "/first").isFile());
+        QVERIFY(!QFileInfo(packs() + "/" + id + "/.venv/reused").exists());
+        makePack(source(), id, "1.0.1", false, setup);
+        QCOMPARE(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes))->size(), 1);
+        QVERIFY(QFileInfo(packs() + "/" + id + "/.venv/reused").isFile());
+        QVERIFY(removePack(id, packs(), trustStore(), answering(Answer::Yes)).ok());
+        QVERIFY(!QFileInfo(cache).exists());
+        // A first install of the id starts from none: a folder no installed pack owns is not reused.
+        QVERIFY(QDir().mkpath(cache));
+        QVERIFY(QFile(cache + "/first").open(QIODevice::WriteOnly));
+        QVERIFY(addPack(makePack(source(), id, "1.0.1", false, setup), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        QVERIFY(!QFileInfo(packs() + "/" + id + "/.venv/reused").exists());
+        // Removing a pack whose cache folder is already gone works.
+        QDir(cache).removeRecursively();
+        QVERIFY(removePack(id, packs(), trustStore(), answering(Answer::Yes)).ok());
     }
 
     void updatingAllGoesOnPastOneThatFails() {

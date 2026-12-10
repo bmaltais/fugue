@@ -131,9 +131,9 @@ QString bwrapPath();
 // uv's folder of Python installs: UV_PYTHON_INSTALL_DIR, else uv/python of the ordinary session's data folder (also in a project), else
 // XDG_DATA_HOME/uv/python, else ~/.local/share/uv/python. One folder for an install, a setup and a run.
 QString uvPythonDir(const QString &home = {});
-// A fresh uv cache for one setup of a pack: Fugue's own, `<cache>/uv/<pack id>+<128 random bits>`, never the user's ~/.cache/uv
-// (uv links its files into venvs) nor one another setup (another source or version of the same id) could have filled. The
-// caller makes it and removes it when the setup ends; `pack remove` sweeps what a crash left.
+// The uv cache of a pack: Fugue's own, `<cache>/uv/<pack id>`, never the user's ~/.cache/uv (uv links its files into venvs). It is
+// kept across the pack's setups, so an update with the same lock downloads nothing; only that pack's setup reads or writes it. The
+// caller makes it; `pack remove` of the last version of the id deletes it, and a first install of the id starts from none.
 QString uvCacheFor(const QString &packId);
 
 // Whether bwrap (0.8 or newer) is installed and can make a user namespace here with the flags of a real run
