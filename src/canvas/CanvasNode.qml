@@ -906,10 +906,11 @@ Item {
                     Item {
                         id: make3d
                         objectName: "make3d"
-                        // A node that is given the splat and shows it (Render Splat, #1109) makes none: its button shows it.
+                        // A node that is given the splat (Render Splat, #1109) or reads it from a file (Load Character) makes none: its button
+                        // shows it. A node that makes the cloud has a picture input, the first one the cloud is made from.
                         readonly property var given: node.inputs.find(p => p.type === "fugue/splat")
-                        // The photo the cloud is made from: the node's first image input.
-                        readonly property var photo: given !== undefined ? given : node.inputs.find(p => p.type === "image")
+                        readonly property var photo: node.inputs.find(p => p.type === "image")
+                        readonly property bool shows: given !== undefined || photo === undefined
                         // Object to 3D's view is of a splat, which takes longer to make (spec 14.7).
                         readonly property bool splat: node.canvasModel.isSplatView(node.nodeId)
                         Rectangle {
@@ -927,9 +928,9 @@ Item {
                                 look: node.look
                                 bordered: true
                                 primary: enabled
-                                text: make3d.given !== undefined ? qsTr("Show splat") : qsTr("Make 3D")
-                                enabled: make3d.photo !== undefined && make3d.photo.wired
-                                tip: enabled ? "" : make3d.given !== undefined ? qsTr("Link a splat first: this node shows it.")
+                                text: make3d.shows ? qsTr("Show splat") : qsTr("Make 3D")
+                                enabled: make3d.shows ? (make3d.given === undefined || make3d.given.wired) : make3d.photo.wired
+                                tip: enabled ? "" : make3d.shows ? qsTr("Link a splat first: this node shows it.")
                                                    : make3d.splat ? qsTr("Link a cut-out picture to Photo first: the 3D object is made from it.")
                                                                   : qsTr("Link a picture to Photo first: the point cloud is made from it.")
                                 // Run to here on this node (spec 12.4), the node menu's own command.
@@ -943,7 +944,7 @@ Item {
                                 width: parent.width
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.Wrap
-                                text: make3d.given !== undefined ? qsTr("Runs this node only")
+                                text: make3d.shows ? qsTr("Runs this node only")
                                       : make3d.splat ? qsTr("Runs this node only: about 30 s the first time, 4.3 GB of video memory")
                                                      : qsTr("Runs this node only: about 15 s the first time")
                                 color: node.look.label

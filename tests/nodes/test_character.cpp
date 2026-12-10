@@ -271,6 +271,9 @@ private slots:
         QVERIFY(loaded.ok());
         QVERIFY(!loaded.value().contains("photo"));
         QVERIFY(!loaded.value().contains("matte"));
+        // The scheduler fails a node that returns nothing for an output that is not optional: a character saved without them must load.
+        const NodeType *type = m_registry.nodeType(QStringLiteral("fugue/load-character"));
+        QVERIFY(type->output(QStringLiteral("photo"))->optional && type->output(QStringLiteral("matte"))->optional);
         QCOMPARE(loaded.value().value("notes").text(), QString());
         QVERIFY(loaded.value().value("splat").json().toObject().value("meta").toObject().contains("pose"));
 
