@@ -575,6 +575,10 @@
     "one": "%n error",
     "other": "%n errors"
   },
+  "%n waiting for you": {
+    "one": "%n waiting for you",
+    "other": "%n waiting for you"
+  },
   "%n runs": {
     "one": "%n run",
     "other": "%n runs"
@@ -3029,6 +3033,7 @@
   "Show the previous item of the node's list": "Show the previous item of the node's list",
   "Working… item %1 of %2 · %3%": "Working… item %1 of %2 · %3%",
   "Waiting for you": "Waiting for you",
+  "Waiting for you: %1": "Waiting for you: %1",
   "Click the ones to keep": "Click the ones to keep",
   "%1 of %2 picked": "%1 of %2 picked",
   "Continue": "Continue",

@@ -300,6 +300,8 @@ Item {
             Layout.preferredHeight: visible ? 36 * stage.u : 0
             radius: stage.look.params.cornerWell * stage.look.unit
             color: stage.look.well
+            border.width: 1 // the attention colour: the run waits for you (#1129)
+            border.color: stage.look.attention
             clip: true
             ColumnLayout {
                 anchors.fill: parent
@@ -322,6 +324,7 @@ Item {
                         text: qsTr("Continue")
                         glyph: "play"
                         bordered: true
+                        attention: true
                         dimmed: waitingBox.waiting.enabled !== true
                         tip: waitingBox.waiting.enabled === true ? qsTr("Run the rest of the workflow with this") : qsTr("Pick at least one picture first")
                         onTapped: if (waitingBox.waiting.enabled === true) stage.appView.continueWaiting()

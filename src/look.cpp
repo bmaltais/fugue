@@ -317,6 +317,24 @@ Tokens tokens(const QHash<QString, QColor> &colors, bool light) {
             break;
     }
     t.bypassEdge = lift(magenta, t.canvas, 3.0);
+    // Attention (#1129): a node that waits for you. A fixed warm amber (OKLCH hue 78, C .15), lifted to 3:1 against the canvas and the body so
+    // it reads on light and dark themes alike; it is not the accent (running) nor the red (failed): the first of a few nearby hues that is
+    // at least .1 from both in OKLab, else the one farthest from the nearer of the two.
+    {
+        QColor chosen;
+        double farthest = -1;
+        for (const double h : {78., 62., 92., 50., 105.}) {
+            const QColor made = lift(lift(fromOklch(light ? .62 : .80, .15, h), t.canvas, 3.0), t.body, 3.0);
+            const double apart = std::min(deltaE(made, accent), deltaE(made, red));
+            if (apart > farthest) {
+                farthest = apart;
+                chosen = made;
+            }
+            if (apart >= .1)
+                break;
+        }
+        t.attention = chosen;
+    }
     // The Drift kit: a group a step off the popup it sits on, its separator, rail, knob and chips from the group.
     t.kitGroup = mix(t.popup, fg, light ? .045 : .07);
     t.kitSeparator = mix(t.kitGroup, fg, .10);
@@ -752,6 +770,7 @@ void CanvasLook::update(const QHash<QString, QColor> &colors, bool light, fugue:
     m_bypassBody = t.bypassBody;
     m_bypassHeader = t.bypassHeader;
     m_bypassEdge = t.bypassEdge;
+    m_attention = t.attention;
     m_text = colors.value("foreground");
     m_accent = colors.value("accent");
     m_accentForeground = blackOrWhiteOn(m_accent);

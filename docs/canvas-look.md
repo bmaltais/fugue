@@ -333,6 +333,7 @@ light design tools lay cards on a gray table.
 | `error-chip` | `mix(body, red, .14)` | `mix(body, red, .10)` | the error chip |
 | `danger-fill`, `danger-hover` | `mix(popup, red, k)`, k = .30 (hover .46), stepping down until `text` reads at 4.5:1 | the same | a cancel button that can act (the toolbar's Cancel, the queue rows' x): rest and hover/press; the focus ring is `error`; disabled it is the plain well at 40% |
 | `danger-solid`, `danger-solid-hover`, `danger-ink` | a red that reads as red apart from the accent (OKLCH chroma at least .04, hue 0-50 or 330-360 degrees, OKLab distance from `accent` at least .1): `red`, else `bright_red`, else a fixed red (hue 25, C .17, at `red`'s lightness held to .50-.65, then nearby lightnesses and red hues), the first that still passes once its ink is chosen; the ink is white or the theme's dark colour (`background` of a dark theme, `text` of a light one), whichever reads better, at 4.5:1; only when neither does is the fill darkened (white ink) or lightened (dark ink) in 5% steps; the hover 12% away from the ink | the same rule | a dialog's destructive answer (`dialogRole: "destructive"` in `KitDialogButtons`: Discard, Delete, Quit): a red in every theme, light and dark alike. Measured on the 23 shipped themes: 14 use their `red` (10 as it is: catppuccin #f38ba8 with its base at 7.08:1, catppuccin-latte #d20f39 with white at 5.43:1; flexoki-light, nord, rose-pine and ristretto's moved a step), solitude its `bright_red` #de6145, eight the fixed red (hackerman, last-horizon, vantablack #e45d58; lumon #c74845; lupine #cd4745; miasma, white #b02a2d; ristretto #e56374, its accent a red itself); the label 4.54 to 7.08, the hover 5.17 to 7.86. Its focus ring is the row's, 2px of `error` 3px outside it. Toolbars and rows keep `danger-fill` |
+| `attention` (#1129) | a warm amber, OKLCH hue 78, C .15, lightness .80 (a dark theme) or .62 (a light one), lifted in lightness to 3:1 against `canvas` and `body`; if it is within .1 (OKLab) of the accent or the red, the first of hues 62, 92, 50 and 105 that is not, else the one farthest from the nearer of the two | the same | a node, tab or box that waits for you (Pause, Choose Images, Video Frame "Pick by hand"): the node's edge and halo, the pill's mark and edge, the tab's mark, the App view's box, the Continue chip. Never the accent (a node running) nor the red (a node failed). Text stays `text`: the colour marks, it does not carry words |
 | `selected-row` | `mix(body, accent, .16)` | `mix(body, accent, .12)` | search highlight |
 | `frame-<role>` | `mix(canvas, role, .10)` | `mix(canvas, role, .07)` | frame fill (opaque); light is softer: a tint reads stronger on a light canvas (2026-12-03) |
 | `frame-<role>-edge` | `mix(canvas, role, .35)` | `mix(canvas, role, .28)` | frame edge |
@@ -563,6 +564,7 @@ Glyphs are [Lucide](https://lucide.dev) icons (ISC license), bundled as a subset
 | Selected | 2 px `accent` ring outside a 2 px gap, its outer corner `r + 4` (0 when `r` is 0) | | | | 1 | shadow level 2 (level 4 while dragged); attached wires highlight |
 | Stale (would run) | `hairline` | | `refresh-cw`, `label` | Will run, then the expected time, size and GPU memory | 1 | |
 | Running | `accent`, its opacity pulsing 1 to 0.45 | progress bar | `loader-circle`, rotating | percent, then the expected time | 1 | dots travel the incoming wires |
+| Waiting for you (#1129) | 1 px `attention`, and a halo 2 px outside the card: a 3 px ring of `attention` breathing 15% to 60% over 2 s (not under reduced motion: still at 45%) | | `pause`, `attention` | "Waiting for you" (the row of 9.10: its words in `label`, the Continue chip in `attention`) | 1 | the halo is outside the node and takes no room; it exists only while the node waits |
 | Frozen | `hairline` | | `snowflake`, `text` | "Frozen" | 1 | set by Freeze in the node menu (spec 10.4); a bypassed or muted node shows that word instead, and cannot be frozen |
 | Error | 1 px `error` | `error-header` | `triangle-alert`, `error` | Failed | 1 | error chip under the node (4.7) |
 | Bypassed | dashed `bypass-edge` | `bypass-header` | `corner-down-right` | "Bypassed" | 1 (body `bypass-body`) | the node tinted magenta; a dashed line in the type color from the input to the output it feeds (spec 3.5) |
@@ -663,7 +665,7 @@ A dashed edge in QML is a `Shape` with `strokeStyle: ShapePath.DashLine` around 
 - **Zoom and run pills**: like the breadcrumb, bottom left (zoom percent) and top right (run
   state: spinner, "Running", node and percent, the run's clock "· 0:42", "1 of 3"; after a run its total, "Done in 1:23", until the next run;
   beside the floating run toolbar at its height it is no wider than the room right of it, and under the toolbar when its whole line (the widest of the run so far) does not fit there or that room is under 40u, cut with "…" only when it does not fit under it either;
-  while the run waits for an answer to its question it says "Waiting for your answer"). Each of these bars, and the selection
+  while the run waits for an answer to its question it says "Waiting for your answer"; when it ended at a Pause or Choose Images (#1129): the `pause` glyph and a 1 px edge in `attention`, and "Waiting for you: <node title>", or "2 waiting for you", in `text`; a click on it selects the next waiting node, left to right, and puts it in the middle of the view). Each of these bars, and the selection
   toolbar, can be hidden from the Window menu's Bars submenu, and focus mode (H) hides them all (spec 12.15). The
   line that says how to get focus mode back is a pill like these, `popup` fill,
   7u tall, centered 4u above the window's bottom edge, for 4 s.
@@ -801,6 +803,7 @@ a readable zoom, as #16 already does; keep that.
 | New thumbnail | 150 ms | out-cubic | cross-fade |
 | Sheen lit and back (hover, selection) | 120 ms | out-cubic | the gradient's two colors |
 | Running edge pulse | 1600 ms per half cycle | in-out-sine, alternating | edge opacity |
+| Waiting halo (#1129) | 1000 ms per half cycle | in-out-sine, alternating | halo opacity 0.15 to 0.6 (`OpacityAnimator`); one per waiting node, none when no node waits |
 | Running spinner | 900 ms per turn | linear | `RotationAnimator` (render thread) |
 | Running wire dot | 900 ms per pass | linear | `PathInterpolator.progress` |
 | Theme change | 0 ms | | no transitions run while colors swap |

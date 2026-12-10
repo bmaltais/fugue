@@ -57,6 +57,9 @@ struct Tokens {
     // dashed edge in it, as ComfyUI draws a bypassed node in magenta. The tint steps down
     // until the text and the labels still read at 4.5:1 on it.
     QColor bypassBody, bypassHeader, bypassEdge;
+    // A node waiting for you (Pause, Choose Images; #1129): a warm amber that is neither the accent (running) nor the red (failed), at 3:1
+    // against the canvas and the body in every theme.
+    QColor attention;
     QColor bevel; // the header's top highlight (dark themes), with alpha
     // A sheen on a node's fill (#72), as if light fell on the card from above: `sheenTop` laid
     // over the fill at its top, `sheenBottom` at its bottom, both with alpha. The step between
@@ -170,6 +173,7 @@ class CanvasLook : public QObject {
     Q_PROPERTY(QColor bypassBody MEMBER m_bypassBody NOTIFY changed)
     Q_PROPERTY(QColor bypassHeader MEMBER m_bypassHeader NOTIFY changed)
     Q_PROPERTY(QColor bypassEdge MEMBER m_bypassEdge NOTIFY changed)
+    Q_PROPERTY(QColor attention MEMBER m_attention NOTIFY changed)
     // The theme's own, here too so a delegate reads one object.
     Q_PROPERTY(QColor text MEMBER m_text NOTIFY changed)
     Q_PROPERTY(QColor accent MEMBER m_accent NOTIFY changed)
@@ -299,7 +303,7 @@ private:
     QColor m_canvas, m_dot, m_dotMajor, m_body, m_header, m_hairline, m_hairlineStrong, m_well, m_label, m_popup;
     QColor m_dangerSolid, m_dangerSolidHover, m_dangerInk;
     QColor m_errorHeader, m_errorChip, m_selectedRow, m_menuRow, m_dangerFill, m_dangerHover, m_bevel, m_scrim, m_bypassBody, m_bypassHeader,
-        m_bypassEdge;
+        m_bypassEdge, m_attention;
     QColor m_sheenTop, m_sheenBottom, m_litTop, m_litBottom;
     QColor m_kitGroup, m_kitSeparator, m_kitTrack, m_kitKnob, m_kitChip, m_kitChipHover, m_kitHeroShade, m_kitHeroPill,
         m_kitHeroPillHover, m_kitFrost, m_kitFrostHover, m_kitFrostEdge, m_kitWell;

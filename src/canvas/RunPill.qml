@@ -23,8 +23,11 @@ Item {
     property bool listOpen: false
     function escaped(text) { return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") } // lint:markup escape for the StyledText below
 
-    // The run ended at a Pause or Choose Images (9.10): not busy, not failed, waiting for you.
+    // The run ended at a Pause or Choose Images (9.10): not busy, not failed, waiting for you. It says which node (#1129), or how many,
+    // in the attention colour, and a click goes to the node (the next one on each click).
     readonly property bool waiting: !runs.busy && errorCount === 0 && runs.waitingCount > 0
+    readonly property string waitingText: runs.waitingCount === 1 ? qsTr("Waiting for you: %1").arg(runs.waitingNodes[0].title)
+                                                                  : qsTr("%n waiting for you", "", runs.waitingCount)
     // After a run the pill keeps its total until the next one starts (#792): "Done in 1:23", "Failed after 0:31".
     readonly property bool ended: !runs.busy && runs.clockLine !== ""
     // Edits after a run that end in a check's error: the error is the news, not the run's total.
@@ -54,7 +57,7 @@ Item {
         radius: Math.min(pill.look.popupCorner, 14)
         color: pill.look.popup
         border.width: 1
-        border.color: pill.errorCount > 0 && !pill.runs.busy ? pill.look.error : pill.look.hairline
+        border.color: pill.errorCount > 0 && !pill.runs.busy ? pill.look.error : pill.waiting ? pill.look.attention : pill.look.hairline
 
         Row {
             id: row
@@ -65,7 +68,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 look: pill.look
                 name: pill.runs.busy ? "loader-circle" : pill.waiting ? "pause" : pill.errorCount > 0 ? "triangle-alert" : "check"
-                color: pill.runs.busy || pill.waiting ? pill.look.accent : pill.errorCount > 0 ? pill.look.error : pill.look.label
+                color: pill.runs.busy ? pill.look.accent : pill.waiting ? pill.look.attention : pill.errorCount > 0 ? pill.look.error : pill.look.label
                 RotationAnimator on rotation {
                     running: pill.runs.running && !pill.runs.asking
                     // A stopped animator leaves the angle it reached: the warning that follows would stay tilted.
@@ -91,8 +94,8 @@ Item {
                                            ? qsTr("Running %1").arg(pill.runs.activeNode) + pill.itemText() + pill.percent(pill.runs.progress)
                                            : qsTr("Running")) + (pill.runs.clockTime !== "" ? " · " + pill.runs.clockTime : "")
                       : pill.runs.busy ? qsTr("Waiting for the GPU")
+                      : pill.waiting ? pill.waitingText
                       : pill.total ? pill.runs.clockLine + (pill.errorCount > 0 ? " · " + qsTr("%n errors", "", pill.errorCount) : "")
-                      : pill.waiting ? qsTr("Waiting for you")
                       : qsTr("%n errors", "", pill.errorCount)
                 textFormat: Text.PlainText
                 color: pill.look.text
@@ -114,9 +117,9 @@ Item {
         }
         MouseArea {
             anchors.fill: parent
-            enabled: pill.errorCount > 0
+            enabled: pill.errorCount > 0 || pill.waiting
             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: pill.listOpen = !pill.listOpen
+            onClicked: pill.waiting ? pill.runs.goToWaiting() : pill.listOpen = !pill.listOpen
         }
     }
 

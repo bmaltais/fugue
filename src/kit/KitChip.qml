@@ -46,6 +46,9 @@ Rectangle {
     // The badge's number: the text colour or the card's, whichever stands further from the green in lightness.
     readonly property color successInk: Math.abs(look.text.hslLightness - successColor.hslLightness) > Math.abs(look.popup.hslLightness - successColor.hslLightness)
                                         ? look.text : look.popup
+    // A node that waits for you (#1129): the attention colour in the same places a chosen chip has the green, its fill, edge and ink unchanged.
+    property bool attention: false
+    readonly property color chosenColor: attention ? look.attention : successColor
     // The surface's one primary action (Install, Download all, Run): the accent fill and its ink. One per surface (docs/ui-ergonomics.md D7).
     property bool primary: false
     // A removal or a cancel of work: the red tint while it can act (docs/canvas-look.md 11).
@@ -85,15 +88,15 @@ Rectangle {
          : solidDanger ? (hovered || pressed ? look.dangerSolidHover : look.dangerSolid)
          : alarmed ? (hovered || pressed ? look.dangerHover : look.dangerFill)
          : glass ? "transparent" : pressed ? look.menuRow
-         : success ? Qt.tint(look.kitChip, Qt.alpha(successColor, hovered ? 0.32 : 0.24))
+         : success || attention ? Qt.tint(look.kitChip, Qt.alpha(chosenColor, hovered ? 0.32 : 0.24))
          : current ? currentFill : hovered ? look.kitChipHover : outlined ? "transparent" : look.kitChip
     readonly property bool ring: activeFocus && FocusInput.keyboard // the accent ring is for the keyboard only (owner, 2026-11-25)
     // In a dialog's row the primary and the solid red answer have no ring of their own: the row draws one 3px outside them
     // (KitDialogButtons; review, 2026-11-27).
     readonly property bool ringOutside: dialogRow && (primary || solidDanger)
-    readonly property bool successEdge: success && !glass && !primary && !alarmed
+    readonly property bool successEdge: (success || attention) && !glass && !primary && !alarmed
     border.width: ring && !ringOutside ? 2 : successEdge || outlined || (bordered && !solidDanger) ? 1 : 0
-    border.color: ring ? (primary ? look.accentForeground : alarmed ? look.error : look.accent) : successEdge ? successColor
+    border.color: ring ? (primary ? look.accentForeground : alarmed ? look.error : look.accent) : successEdge ? chosenColor
                   : outlined ? Qt.alpha(look.text, 0.45) : look.hairlineStrong
     activeFocusOnTab: enabled && interactive
     opacity: enabled && !dimmed ? 1 : 0.4

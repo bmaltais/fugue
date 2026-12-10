@@ -138,6 +138,17 @@ const QByteArray kHeld = R"({
   "layout": {"nodes": {"hold": {"pos": [0, 0]}, "show": {"pos": [300, 0]}}}
 })";
 
+// Two Pause nodes side by side, the right one first in the file: the run waits at both.
+const QByteArray kTwoWaiting = R"({
+  "fugue": 1,
+  "graph": {"nodes": {
+    "words": {"type": "fugue/text", "version": "1.0.0", "inputs": {"text": "a cat"}},
+    "late": {"type": "fugue/pause", "version": "1.0.0", "inputs": {"value": {"from": "words.text"}}},
+    "early": {"type": "fugue/pause", "version": "1.0.0", "inputs": {"value": {"from": "words.text"}}}
+  }},
+  "layout": {"nodes": {"words": {"pos": [0, 0]}, "late": {"pos": [900, 0], "title": "Second look"}, "early": {"pos": [400, 0], "title": "First look"}}}
+})";
+
 } // namespace
 
 class TestTabRunState : public QObject {
@@ -371,6 +382,79 @@ private slots:
         r.app.workflows.setCurrent(0);
         QTRY_COMPARE(nameOf(item(r.app.window->contentItem(), "tab-0")), QStringLiteral("Untitled"));
         QVERIFY(!item(item(r.app.window->contentItem(), "tab-0"), "tabRunMark")->isVisible());
+    }
+
+    // The run pill's list and order (#1129): every waiting node of the shown tab, left to right, and a click walks them, round again.
+    void theWaitingNodesAreListedLeftToRightAndGoToWalksThem() {
+        RunApp r(kTwoWaiting);
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        QVERIFY(r.runs->waitingNodes().isEmpty());
+        QVERIFY(!r.runs->goToWaiting());
+        QVERIFY(!r.runs->start().isEmpty());
+        QTRY_COMPARE(finished.size(), 1);
+        const QVariantList nodes = r.runs->waitingNodes();
+        QCOMPARE(nodes.size(), 2);
+        QCOMPARE(r.runs->waitingCount(), 2);
+        QCOMPARE(nodes.at(0).toMap().value("node").toString(), QStringLiteral("early"));
+        QCOMPARE(nodes.at(0).toMap().value("title").toString(), QStringLiteral("First look"));
+        QCOMPARE(nodes.at(1).toMap().value("node").toString(), QStringLiteral("late"));
+        QVERIFY(r.runs->goToWaiting());
+        QCOMPARE(r.app.model.selectedIds(), QStringList{"early"});
+        QVERIFY(r.runs->goToWaiting());
+        QCOMPARE(r.app.model.selectedIds(), QStringList{"late"});
+        QVERIFY(r.runs->goToWaiting());
+        QCOMPARE(r.app.model.selectedIds(), QStringList{"early"});
+        // Answering one takes it from the list.
+        QVERIFY(!r.runs->continueNode("early").isEmpty());
+        QTRY_COMPARE(r.runs->waitingNodes().size(), 1);
+        QCOMPARE(r.runs->waitingNodes().at(0).toMap().value("node").toString(), QStringLiteral("late"));
+    }
+
+    // The window's alert (#1129) is asked for when a node starts to wait, on any tab, once per node; a run that waits for nothing asks for none.
+    void aNodeStartingToWaitSaysSoOncePerNodeAndAPlainRunDoesNot() {
+        {
+            RunApp r(kDone);
+            QSignalSpy started(r.runs.get(), &CanvasRuns::waitingStarted);
+            QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+            QVERIFY(!r.runs->start().isEmpty());
+            QTRY_COMPARE(finished.size(), 1);
+            QCOMPARE(started.size(), 0);
+        }
+        RunApp r(kTwoWaiting);
+        QSignalSpy started(r.runs.get(), &CanvasRuns::waitingStarted);
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        QVERIFY(!r.runs->start().isEmpty());
+        r.app.workflows.newWorkflow(); // the run's tab is in the background
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(started.size(), 2);
+        QStringList nodes;
+        for (const QList<QVariant> &each : started) {
+            QCOMPARE(each.at(0).toString(), r.idOf(0));
+            nodes << each.at(1).toString();
+        }
+        nodes.sort();
+        QCOMPARE(nodes, (QStringList{"early", "late"}));
+    }
+
+    // The window (#1129): the pill names the node, the node has its halo while it waits, a click on the pill puts the node in the middle, and
+    // the halo and the pill's words go once the run goes on.
+    void theWindowShowsTheHaloThePillNamesTheNodeAndAClickGoesThere() {
+        RunApp r(kWaiting);
+        QVERIFY(r.app.open());
+        QSignalSpy finished(r.runs.get(), &CanvasRuns::finished);
+        QVERIFY(!r.runs->start().isEmpty());
+        QTRY_COMPARE(finished.size(), 1);
+        QQuickItem *text = nullptr;
+        QTRY_VERIFY((text = item(r.app.window->contentItem(), "runPillText")));
+        QTRY_COMPARE(text->property("text").toString(), QStringLiteral("Waiting for you: Pause"));
+        QTRY_VERIFY(item(r.app.window->contentItem(), "waitingHalo"));
+        QVERIFY(r.app.model.selectedIds().isEmpty());
+        QQuickItem *box = item(r.app.window->contentItem(), "runPillBox");
+        QVERIFY(box);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, box->mapToScene(QPointF(box->width() / 2, box->height() / 2)).toPoint());
+        QTRY_COMPARE(r.app.model.selectedIds(), QStringList{"wait"});
+        QVERIFY(!r.runs->continueNode("wait").isEmpty());
+        QTRY_VERIFY(!item(r.app.window->contentItem(), "waitingHalo"));
     }
 };
 

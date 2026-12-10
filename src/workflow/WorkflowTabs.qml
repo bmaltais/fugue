@@ -261,7 +261,8 @@ Item {
                         color: root.look.accent
                     }
                     Glyph {
-                        // The run's state, a quiet mark in the tab's color (an error's in the error color); the running one breathes slowly.
+                        // The run's state, a quiet mark in the tab's color (an error's in the error color, a wait's in the attention color); the running one
+                        // breathes slowly, and so does a wait on a tab that is not shown (#1129: the shown tab has the node's halo and the pill).
                         id: runMark
                         objectName: "tabRunMark"
                         visible: tabButton.runState !== ""
@@ -269,12 +270,12 @@ Item {
                         look: root.look
                         name: tabButton.runState === "running" ? "loader-circle" : tabButton.runState === "waiting" ? "pause"
                             : tabButton.runState === "done" ? "check" : tabButton.runState === "failed" ? "triangle-alert" : ""
-                        color: tabButton.runState === "failed" ? root.look.error : tabButton.tabColor
+                        color: tabButton.runState === "failed" ? root.look.error : tabButton.runState === "waiting" ? root.look.attention : tabButton.tabColor
                         font.pixelSize: 12
                         // Any other state, and a stopped animation, is exactly opaque.
                         opacity: 1
                         SequentialAnimation on opacity {
-                            running: tabButton.runState === "running" && tabButton.visible
+                            running: (tabButton.runState === "running" || (tabButton.runState === "waiting" && !tabButton.modelData.current)) && tabButton.visible
                             onRunningChanged: if (!running) runMark.opacity = 1
                             loops: Animation.Infinite
                             NumberAnimation { to: 0.45; duration: 1400; easing.type: Easing.InOutSine }
