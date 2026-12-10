@@ -910,8 +910,10 @@ std::optional<InputValue> Compiler::resolveItem(const Flat &flat, const InputSpe
         fail(error);
         return std::nullopt;
     }
-    // A list into an input that takes one value maps the node (2.7), which a node with a lazy input never is.
-    if (source.spec.list && !into.list && !into.takesList) {
+    // A list into an input that takes one value maps the node (2.7), as does a list from Each item into any input, and a node with a lazy
+    // input is never mapped.
+    const NodeType *sourceType = m_types.value(source.path);
+    if (source.spec.list && ((!into.list && !into.takesList) || mapsWholeList(sourceType ? sourceType->output(source.port) : nullptr, spec))) {
         const QList<InputSpec> &inputs = flat.spec().inputs;
         if (std::any_of(inputs.cbegin(), inputs.cend(), [](const InputSpec &each) { return each.lazy; })) {
             Error error = nodeError(QStringLiteral("list_not_mapped"), flat.path,

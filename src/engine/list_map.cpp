@@ -57,7 +57,7 @@ Result<MapPlan> planMapping(const MapRequest &request) {
             continue;
         }
         if (items.size() == 1) { // a list of one item is that item
-            common.insert(input.name, items.first());
+            common.insert(input.name, input.keepList ? value : items.first());
             continue;
         }
         mapping.append({input, items});
@@ -132,7 +132,8 @@ Result<MapPlan> planMapping(const MapRequest &request) {
             call.run = run;
             call.index = run * count + i;
             for (const Mapping &m : mapping) {
-                call.values.insert(m.input.name, m.items.at(run));
+                const Value item = m.items.at(run);
+                call.values.insert(m.input.name, m.input.keepList ? Value::list({item}) : item);
                 call.from.insert(m.input.name, run);
             }
             if (request.count) {

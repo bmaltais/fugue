@@ -1,0 +1,17 @@
+{
+  "manifest": 1,
+  "id": "fugue/each-item",
+  "version": "1.0.0",
+  "name": "Each item",
+  "description": "Makes the next node run once per item of the list, even into an input that takes a whole list (Edit Image's pictures, Text Encode's references, Image Grid's pictures). Each run gets one item. Only the node it is linked to is affected: what that node makes is an ordinary list again. Several Each item links, or a list in an input that already takes one value, are matched item by item (zipped). A single value is a list of one, so it changes nothing.",
+  "category": "Basic",
+  "keywords": ["each", "item", "per", "loop", "iterate", "foreach", "map", "split", "list to batch", "ImageListToImageBatch", "one at a time"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "list", "type": "any", "label": "List", "takes_list": true,
+     "description": "The list whose items the next node takes one at a time."}
+  ],
+  "outputs": [
+    {"name": "items", "type": "any", "label": "Items", "follows": ["list"], "each_item": true}
+  ]
+}

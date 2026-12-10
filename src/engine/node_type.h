@@ -98,7 +98,16 @@ struct OutputSpec {
     // The one input a bypassed node passes to this output (3.5), in place of the default (the first input of its type; for a
     // number or a boolean, the input of the same name). Empty for the default. It must be an input of the same type.
     QString bypassFrom;
+    // Only built-in nodes (Each item, spec 2.7): a node that takes this output makes a run per item of it, at an input that takes a whole
+    // list too. The mark is on the link, so it reaches the node linked to this output and no node after it.
+    bool eachItem = false;
 };
+
+// Whether a link from `from` (null: none) makes the node run once per item at `input`, though `input` takes a whole list (`list` or
+// `takes_list`). An input that takes one value maps without the mark (2.7).
+inline bool mapsWholeList(const OutputSpec *from, const InputSpec &input) {
+    return from && from->eachItem && (input.type.list || input.type.takesList);
+}
 
 // The most rows a repeating group of inputs takes, and the highest row number (6.1, #714).
 inline constexpr int kMaxRepeatRows = 99;

@@ -1268,6 +1268,18 @@ private:
 
     // --- mapping (2.7) ---
 
+    // Whether a link into `spec` comes from an `each_item` output, so that the input maps per item though it takes a whole list (2.7).
+    bool markedByEachItem(const NodeRun &n, const InputSpec &spec) const {
+        for (const CompiledLink &link : n.node->links()) {
+            if (link.input != spec.name)
+                continue;
+            const auto from = m_nodes.constFind(link.from.node);
+            if (from != m_nodes.cend() && from->type && mapsWholeList(from->type->output(link.from.port), spec))
+                return true;
+        }
+        return false;
+    }
+
     // The node's Count input (an input declared `count_of`, 6.1), or empty.
     static QString countInput(const NodeRun &n) {
         for (const InputSpec &spec : n.type->inputs)
@@ -1294,10 +1306,12 @@ private:
         }
         // The inputs the node has, a repeat's rows among them (3.2).
         for (const InputSpec *spec : n.type->inputsOf(n.inputs)) {
-            if (spec->type.list || spec->type.takesList || n.declined.contains(spec->name) || spec->name == counted)
+            // An input that takes a whole list maps only where Each item is linked to it (2.7).
+            const bool marked = markedByEachItem(n, *spec);
+            if ((!marked && (spec->type.list || spec->type.takesList)) || n.declined.contains(spec->name) || spec->name == counted)
                 continue;
             const QString id = spec->type.type.id.mid(spec->type.type.id.lastIndexOf(QLatin1Char('/')) + 1);
-            request.inputs.append({spec->name, spec->label.isEmpty() ? spec->name : spec->label, id + QLatin1Char('s')});
+            request.inputs.append({spec->name, spec->label.isEmpty() ? spec->name : spec->label, id + QLatin1Char('s'), marked && spec->type.list});
             any = any || n.inputs.value(spec->name).isList();
         }
         if (!any)
@@ -2495,7 +2509,7 @@ private:
         }
         if (n.type)
             for (const InputSpec &spec : n.type->inputs)
-                if (spec.type.list && context.linkedInputs.contains(spec.name))
+                if (spec.type.list && context.linkedInputs.contains(spec.name) && !markedByEachItem(n, spec))
                     if (const std::optional<int> count = linkedItemCount(n.node->inputs.value(spec.name)))
                         context.linkedItems.insert(spec.name, *count);
         return context;
@@ -2538,8 +2552,10 @@ private:
         }
         for (const CompiledLink &link : source->node->links()) {
             const InputSpec *spec = source->type->input(link.input);
-            if (link.item >= 0 || (spec && (spec->type.list || spec->type.takesList)))
-                continue; // a list input takes a list whole
+            const auto upstream = m_nodes.constFind(link.from.node);
+            const bool eachItem = spec && upstream != m_nodes.cend() && upstream->type && mapsWholeList(upstream->type->output(link.from.port), *spec);
+            if (!eachItem && (link.item >= 0 || (spec && (spec->type.list || spec->type.takesList))))
+                continue; // a list input takes a list whole, unless Each item is linked to it (2.7)
             if (itemsFrom(link.from) != std::optional<int>(1))
                 return std::nullopt;
         }
@@ -2717,8 +2733,8 @@ private:
     // What is wrong with a linked value for `spec`: a list's item count (min_items,
     // max_items, which the compiler cannot count through a link), and for a built-in type
     // (text, number, boolean) the rules checkLiteral applies to a literal, item by item.
-    Errors linkedValueProblems(const InputSpec &spec, const Value &value) const {
-        if (spec.type.list && value.isList()) {
+    Errors linkedValueProblems(const InputSpec &spec, const Value &value, bool mapped) const {
+        if (spec.type.list && value.isList() && !mapped) { // a mapped input's limit is for each run's one item
             Errors counted = checkItemCount(spec, value.items().size());
             if (!counted.isEmpty()) {
                 for (Error &error : counted)
@@ -2792,7 +2808,7 @@ private:
             // The compiler checked what was typed in; a value that came by link meets the
             // same rules (range, whole number, choices) before the kernel trusts it.
             if (linked) {
-                if (const Errors bad = linkedValueProblems(*spec, value); !bad.isEmpty()) {
+                if (const Errors bad = linkedValueProblems(*spec, value, markedByEachItem(n, *spec)); !bad.isEmpty()) {
                     resolved.problem = bad.first();
                     return resolved;
                 }

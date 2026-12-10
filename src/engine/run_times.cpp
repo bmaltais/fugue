@@ -281,11 +281,13 @@ std::optional<int> itemsIn(const CompiledGraph &graph, const QString &path, cons
     int lists = 1;
     for (const CompiledLink &link : found->links()) {
         const InputSpec *spec = type->input(link.input);
-        if (!spec || spec->type.list || spec->type.takesList || spec->lazy || spec->name == counted || link.item >= 0)
-            continue;
         const auto from = graph.nodes.constFind(link.from.node);
         const NodeType *fromType = from == graph.nodes.cend() ? nullptr : registry.nodeType(from->type);
         const OutputSpec *output = fromType ? fromType->output(link.from.port) : nullptr;
+        if (spec && mapsWholeList(output, *spec))
+            return std::nullopt; // Each item makes it run per item of a list whose length only a run knows
+        if (!spec || spec->type.list || spec->type.takesList || spec->lazy || spec->name == counted || link.item >= 0)
+            continue;
         const std::optional<int> above = total.value(link.from.node, 1);
         if (!above)
             return std::nullopt; // what feeds it has an unknown number of items

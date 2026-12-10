@@ -88,6 +88,9 @@ Errors Registry::add(const NodeType &type) {
         }
     }
     for (const OutputSpec &output : type.outputs)
+        if (output.eachItem && !builtin)
+            fail(QStringLiteral("output %1 has \"each_item\", which only built-in fugue/ nodes may use.").arg(output.name), {}, output.name);
+    for (const OutputSpec &output : type.outputs)
         if (portKind(output.type.type) == PortKind::Unknown)
             fail(QStringLiteral("output %1 has the port type %2, which no pack declares.")
                      .arg(output.name, output.type.type.toString()),
