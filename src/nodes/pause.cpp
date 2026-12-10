@@ -56,7 +56,10 @@ class PauseKernel : public NodeKernel {
 public:
     Result<Values> run(const NodeContext &context) override {
         const Value value = context.input("value");
-        const bool keeps = context.input("mode").text() == QLatin1String("Keep last approval");
+        const QString mode = context.input("mode").text();
+        if (mode == QLatin1String("Never pause"))
+            return Values{{"value", value}};
+        const bool keeps = mode == QLatin1String("Keep last approval");
         if (const auto waits = approval(context, value, keeps, QStringLiteral("look at its value and press Continue"), QStringLiteral("Continue")))
             return Result<Values>(*waits);
         return Values{{"value", value}};
