@@ -92,6 +92,15 @@ ApplicationWindow {
                 win.showChromeHint(qsTr("Focus mode. H brings everything back."))
         }
     }
+    // A node starts to wait for you (#1129) while this window is not the active one: the taskbar asks for attention (the window's own
+    // urgency hint; Fugue sends no notification of its own, and a run's end sends none either).
+    Connections {
+        target: App.runs
+        function onWaitingStarted() {
+            if (!win.active)
+                win.alert(0)
+        }
+    }
     Component {
         id: chromeHintComponent
         Rectangle {

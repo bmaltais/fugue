@@ -112,6 +112,8 @@ class CanvasRuns : public QObject {
     Q_PROPERTY(int batch READ batch WRITE setBatch NOTIFY batchChanged)
     // How many nodes of the shown workflow the last run ended at (Pause, Choose Images: waiting for you, 9.10); the run pill says so.
     Q_PROPERTY(int waitingCount READ waitingCount NOTIFY waitingChanged)
+    // Those nodes, [{node, title}] in the order the pill walks them (#1129): left to right, then top to bottom, as the canvas has them.
+    Q_PROPERTY(QVariantList waitingNodes READ waitingNodes NOTIFY waitingChanged)
     // The shown workflow's run time (#792, run/run_clock.h): `clockTime` is m:ss while a run goes (it ticks once a second, from its
     // run.started), `clockLine` the words once it ended ("Done in 1:23", "Failed after 0:31", "Waiting for you · 0:42"), empty before the
     // first run and after the tab's run ends no more than until the next one starts.
@@ -147,6 +149,10 @@ public:
     QString activeMessage() const { return pillRun() ? pillRun()->message : QString(); }
     QStringList runningNodes() const;
     int waitingCount() const;
+    QVariantList waitingNodes() const;
+    // The pill's click (#1129): selects the next waiting node after the selected one (the first when none of them is selected) and puts it
+    // in the middle of the view. False when none waits.
+    Q_INVOKABLE bool goToWaiting();
     QString clockTime() const { return m_tabs.value(m_shownTab).clock.running() ? m_tabs.value(m_shownTab).clock.time() : QString(); }
     QString clockLine() const;
     // The time the clocks read (milliseconds since the epoch); the tests give a fake one, before the first run.
@@ -304,6 +310,9 @@ signals:
     void checkApplied();
     void inputPreviewed(const QString &node);
     void waitingChanged();
+    // A node of this tab started to wait for you (#1129; a run's node.waiting event, also of a tab that is not shown): the window asks for
+    // attention when it is not the active one.
+    void waitingStarted(const QString &tab, const QString &node);
     void clockChanged();
     void tabStatesChanged();
 
@@ -413,7 +422,7 @@ private:
                      const WidgetEdit::HeldSeeds &toHold, const QList<fugue::InputOverride> &extra = {}, const QString &batch = {}, int batchRuns = 1);
     // The hashes picked on a waiting node, read from its `picks` input.
     QStringList picksOf(const QString &row) const;
-    int m_waitingTold = 0;
+    QVariantList m_waitingTold; // what waitingNodes said last, so waitingChanged is told once per change
     bool m_collecting = false;                 // showTab: show() collects the states here and the model takes them at once
     QHash<QString, QVariantMap> m_collected;   // by row
     bool m_startingContinue = false;

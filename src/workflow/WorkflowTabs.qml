@@ -269,7 +269,7 @@ Item {
                         look: root.look
                         name: tabButton.runState === "running" ? "loader-circle" : tabButton.runState === "waiting" ? "pause"
                             : tabButton.runState === "done" ? "check" : tabButton.runState === "failed" ? "triangle-alert" : ""
-                        color: tabButton.runState === "failed" ? root.look.error : tabButton.tabColor
+                        color: tabButton.runState === "failed" ? root.look.error : tabButton.runState === "waiting" ? root.look.attention : tabButton.tabColor
                         font.pixelSize: 12
                         // Any other state, and a stopped animation, is exactly opaque.
                         opacity: 1

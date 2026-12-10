@@ -183,6 +183,7 @@ Item {
             readonly property bool muted: node.mode === "mute"
             readonly property bool running: node.runState === "running"
             readonly property bool failed: node.runState === "error"
+            readonly property bool waiting: node.runState === "waiting" && !bypassed && !muted
             readonly property bool frozen: node.runState === "frozen" && !bypassed && !muted
             readonly property bool dashed: bypassed || node.missing
             readonly property bool renaming: !!node.canvasView && node.canvasView.renamingNode === node.nodeId
@@ -197,6 +198,7 @@ Item {
                                              : colorRole ? colorRole.tintBody
                                              : compact ? Qt.tint(node.look.body, node.look.kitGroup) : node.look.body
             readonly property color edge: failed ? node.look.error
+                                        : waiting ? node.look.attention
                                         : running || (compact && node.selected) ? node.look.accent
                                         : node.hovered ? node.look.hairlineStrong
                                         : compact && pm.borders === "none" ? "transparent" : node.look.hairline
@@ -258,6 +260,40 @@ Item {
                 border.width: face.compact ? 3 : 2
                 border.color: face.compact ? Qt.alpha(node.look.accent, 0.18) : node.look.accent
             }
+            // Waiting for you (#1129): a halo outside the card that breathes, 2 s a cycle, in the attention colour. It is out of the layout
+            // (the node's size and what it holds do not change), one animator on the render thread, and made only while the node waits (an
+            // idle node has no item for it, 12.1), so nothing runs when no node does. Reduced motion holds it at its middle.
+            property Item halo: null
+            function syncHalo() {
+                if (waiting && !halo) {
+                    halo = haloMaker.createObject(face)
+                } else if (!waiting && halo) {
+                    halo.destroy()
+                    halo = null
+                }
+            }
+            onWaitingChanged: syncHalo()
+            Component {
+                id: haloMaker
+                Rectangle {
+                    objectName: "waitingHalo"
+                    x: -5
+                    y: -5
+                    width: face.width + 10
+                    height: face.height + 10
+                    radius: face.corner > 0 ? face.corner + 5 : 0
+                    color: "transparent"
+                    border.width: 3
+                    border.color: node.look.attention
+                    opacity: face.pm.motion === "reduced" ? 0.45 : 0.15
+                    SequentialAnimation on opacity {
+                        loops: Animation.Infinite
+                        running: face.pm.motion !== "reduced"
+                        OpacityAnimator { from: 0.15; to: 0.6; duration: 1000; easing.type: Easing.InOutSine }
+                        OpacityAnimator { from: 0.6; to: 0.15; duration: 1000; easing.type: Easing.InOutSine }
+                    }
+                }
+            }
             // Compact: the card's own extras (its shadow, the chevron and the hairlines) are made only while the style is Compact, so a Flat
             // node is the items it always was (12.1; test_canvas_window counts them). Made by compactParts below.
             property Item compactUnder: null
@@ -274,7 +310,7 @@ Item {
                 }
             }
             onCompactChanged: syncCompact()
-            Component.onCompleted: { syncCompact(); syncStrip(); syncAction(); syncFooter() }
+            Component.onCompleted: { syncCompact(); syncStrip(); syncAction(); syncFooter(); syncHalo() }
             // Under the card: its soft shadow (the look's level 1, 2 selected), a 9-slice made once.
             Component {
                 id: underParts
@@ -1573,7 +1609,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             name: face.stateGlyph
                             look: node.look
-                            color: face.failed || node.missing ? node.look.error : face.frozen ? node.look.text : node.look.label
+                            color: face.failed || node.missing ? node.look.error : face.waiting ? node.look.attention : face.frozen ? node.look.text : node.look.label
                             RotationAnimator on rotation {
                                 running: face.running && face.full
                                 // A stopped animator leaves the angle it reached: the mark that follows (a check, a warning) would stay tilted.

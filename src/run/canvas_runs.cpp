@@ -542,13 +542,38 @@ QString CanvasRuns::continueNode(const QString &row) {
     return id;
 }
 
-int CanvasRuns::waitingCount() const {
-    int count = 0;
+QVariantList CanvasRuns::waitingNodes() const {
+    struct Entry {
+        QString row;
+        QPointF at;
+    };
+    QList<Entry> found;
     const TabRuns runs = m_tabs.value(m_shownTab);
     for (auto it = runs.nodes.cbegin(); it != runs.nodes.cend(); ++it)
-        if (!rowFor(it.key()).isEmpty() && it->state == QLatin1String("waiting"))
-            ++count;
-    return count;
+        if (const QString row = rowFor(it.key()); !row.isEmpty() && it->state == QLatin1String("waiting"))
+            found.append({row, m_canvas->position(row)});
+    std::sort(found.begin(), found.end(), [](const Entry &a, const Entry &b) {
+        return a.at.x() != b.at.x() ? a.at.x() < b.at.x() : a.at.y() != b.at.y() ? a.at.y() < b.at.y() : a.row < b.row;
+    });
+    QVariantList nodes;
+    for (const Entry &entry : found)
+        nodes << QVariantMap{{"node", entry.row}, {"title", m_canvas->nodeTitle(entry.row)}};
+    return nodes;
+}
+
+int CanvasRuns::waitingCount() const { return int(waitingNodes().size()); }
+
+bool CanvasRuns::goToWaiting() {
+    const QVariantList nodes = waitingNodes();
+    if (nodes.isEmpty())
+        return false;
+    const QStringList selected = m_canvas->selectedIds();
+    qsizetype next = 0;
+    for (qsizetype i = 0; i < nodes.size(); ++i)
+        if (selected.size() == 1 && nodes.at(i).toMap().value("node").toString() == selected.first())
+            next = (i + 1) % nodes.size();
+    m_canvas->reveal(nodes.at(next).toMap().value("node").toString());
+    return true;
 }
 
 QString CanvasRuns::clockLine() const {
@@ -571,7 +596,7 @@ void CanvasRuns::tickClock() {
 }
 
 void CanvasRuns::noteWaiting() {
-    const int now = waitingCount();
+    const QVariantList now = waitingNodes();
     if (now == m_waitingTold)
         return;
     m_waitingTold = now;
@@ -1602,8 +1627,10 @@ void CanvasRuns::onEvent(const QString &run, const QJsonObject &event) {
         updateRunning();
         noteWaiting();
     }
-    if (kind == QLatin1String("node.waiting"))
+    if (kind == QLatin1String("node.waiting")) {
         noteTabStates(); // a background tab's run paused for a pick
+        emit waitingStarted(tab, path);
+    }
 }
 
 CanvasRuns::ItemView CanvasRuns::itemOf(const QJsonObject &thumbnail, const QJsonValue &value) {

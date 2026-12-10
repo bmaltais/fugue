@@ -289,6 +289,12 @@ private slots:
         QVERIFY2(danger.C >= .04, qPrintable(QStringLiteral("%1 chroma %2").arg(t.dangerSolid.name()).arg(danger.C)));
         QVERIFY2(look::deltaE(t.dangerSolid, colors.value("accent")) >= .1, qPrintable(t.dangerSolid.name()));
         QVERIFY2(look::contrast(t.dangerInk, t.dangerSolidHover) >= 4.5, qPrintable(t.dangerSolidHover.name()));
+        // Attention (#1129), the colour of a node that waits for you: warm, reads on the canvas and the body in light and dark themes alike,
+        // and is neither the accent (running) nor the red (failed).
+        QVERIFY2(look::contrast(t.attention, t.canvas) >= 2.99, qPrintable(t.attention.name()));
+        QVERIFY2(look::contrast(t.attention, t.body) >= 2.99, qPrintable(t.attention.name()));
+        QVERIFY2(look::deltaE(t.attention, colors.value("accent")) >= .08, qPrintable(t.attention.name()));
+        QVERIFY2(look::deltaE(t.attention, colors.value("red")) >= .08, qPrintable(t.attention.name()));
         for (const QColor &port : look::portColors(colors, read.light, t)) {
             QVERIFY2(look::contrast(port, t.body) >= 2.99, qPrintable(port.name()));
             QVERIFY2(look::contrast(port, t.canvas) >= 2.99, qPrintable(port.name()));

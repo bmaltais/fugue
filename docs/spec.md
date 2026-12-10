@@ -4253,7 +4253,10 @@ everything downstream and lets the person queue again with the upstream cached. 
 - **Sinks.** Both nodes are view sinks (`sink`, `view_only`): a run reaches them with nothing after them, so a lone Choose Images shows its
   pictures, and one inside a group is kept as a plain node when something reads it ([5.5](#55-sinks-inside-a-group)).
 - **On the canvas** (`CanvasRuns`, `NodeAction.qml`). A node the run ended at has the state `waiting`: the header says "Waiting for you" with the
-  `pause` glyph, the run pill (with no run going and no error) says "Waiting for you", and the node shows what it holds as a sink does: Pause its
+  `pause` glyph, the run pill (with no run going and no error) says "Waiting for you: <node title>" (or "2 waiting for you"; a click on it
+  selects the next waiting node and centres it), the node, its Continue chip, the pill and the tab's mark are in the `attention` colour and the node
+  has a halo that breathes while it waits (#1129; [canvas-look.md](canvas-look.md)), and when a node starts to wait while the window is not the active
+  one, the window asks for attention (`QWindow::alert`; `CanvasRuns::waitingStarted`), and the node shows what it holds as a sink does: Pause its
   value (a picture, a text excerpt), Choose Images its pictures as the strip of a list result ([12.7](#127-inspection)) under the picture. Under them is the node's row (`NodeList::ActionRect`, 8u): what it asks of you at the left and **Continue** at the
   right. On a Choose Images the strip is 12u high and **each cell has a check in its corner**, 6u square (24 px at the default size), which picks or
   takes back the pick (the accent fill and a check mark; Tab reaches the strip, Space picks the picture shown, Left and Right step). A click
@@ -5306,7 +5309,7 @@ Tabs inside one window. Each tab tracks its own unsaved state and its own undo s
 title (a quiet mark in the tab's color; the failed one in the error color) and in the tab's accessible name ("Portrait, running"):
 - *Running* (`loader-circle`, breathing slowly): a run of the tab waits or goes. The hover help adds the time left, from the run's estimate, and
   where it runs when that is not this computer ("Running, 40 s left (on RunPod)").
-- *Waiting* (`pause`): the run ended at a Pause or Choose Images that still waits for you. It stays until you continue; viewing the tab does
+- *Waiting* (`pause`, in the `attention` colour, #1129): the run ended at a Pause or Choose Images that still waits for you. It stays until you continue; viewing the tab does
   not clear it, because the pick is still wanted.
 - *Done* (`check`) and *failed* (`triangle-alert`): how the last run ended, kept until the tab is shown or its next run starts; a run that ends
   in the shown tab leaves none, and a cancelled run leaves none. A click on a failed tab shows it and selects its first failed node.
