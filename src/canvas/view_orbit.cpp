@@ -115,6 +115,16 @@ ViewOrbit::ViewOrbit(QObject *parent) : QObject(parent) {
     connect(&m_commit, &QTimer::timeout, this, &ViewOrbit::flush);
 }
 
+Limits fugue::limitsFromMap(const QVariantMap &limits) {
+    return limitsFrom([&](const std::string &name) -> std::optional<std::pair<double, double>> {
+        const QVariantList range = limits.value(QString::fromStdString(name)).toList();
+        if (range.size() != 2)
+            return std::nullopt;
+        const auto a = number(range[0]), b = number(range[1]);
+        return a && b ? std::optional<std::pair<double, double>>(std::pair(*a, *b)) : std::nullopt;
+    });
+}
+
 QVariantMap ViewOrbit::camera() const { return cameraMap(m_camera); }
 
 void ViewOrbit::setCamera(const QVariantMap &camera) {
@@ -159,26 +169,7 @@ void ViewOrbit::setLimits(const QVariantMap &limits) {
     if (limits == m_limitsMap)
         return;
     m_limitsMap = limits;
-    Limits l;
-    const auto take = [&](const char *name, double &low, double &high) {
-        const QVariantList range = limits.value(QLatin1String(name)).toList();
-        if (range.size() != 2)
-            return;
-        const auto a = number(range[0]), b = number(range[1]);
-        if (a && b && *a <= *b) {
-            low = *a;
-            high = *b;
-        }
-    };
-    take("azimuth", l.minAzimuth, l.maxAzimuth);
-    take("elevation", l.minElevation, l.maxElevation);
-    take("roll", l.minRoll, l.maxRoll);
-    take("distance", l.minDistance, l.maxDistance);
-    take("target_x", l.minTarget, l.maxTarget);
-    take("lens", l.minLens, l.maxLens);
-    l.minDistance = std::max(l.minDistance, 1e-3); // the camera never reaches its target
-    l.minLens = std::max(l.minLens, 1e-3);
-    m_limits = l;
+    m_limits = limitsFromMap(limits);
     emit limitsChanged();
     show(clamped(m_camera, m_limits), false);
 }

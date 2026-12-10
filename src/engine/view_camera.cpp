@@ -173,6 +173,26 @@ Limits reachable(Limits limits, const Source &source) {
     return limits;
 }
 
+Limits limitsFrom(const std::function<std::optional<std::pair<double, double>>(const std::string &name)> &range) {
+    Limits l;
+    const auto take = [&](const char *name, double &low, double &high) {
+        const std::optional<std::pair<double, double>> r = range(name);
+        if (r && std::isfinite(r->first) && std::isfinite(r->second) && r->first <= r->second) {
+            low = r->first;
+            high = r->second;
+        }
+    };
+    take("azimuth", l.minAzimuth, l.maxAzimuth);
+    take("elevation", l.minElevation, l.maxElevation);
+    take("roll", l.minRoll, l.maxRoll);
+    take("distance", l.minDistance, l.maxDistance);
+    take("target_x", l.minTarget, l.maxTarget);
+    take("lens", l.minLens, l.maxLens);
+    l.minDistance = std::max(l.minDistance, 1e-3); // the camera never reaches its target
+    l.minLens = std::max(l.minLens, 1e-3);
+    return l;
+}
+
 Camera clamped(const Camera &camera, const Limits &limits) {
     Camera out = camera;
     out.azimuth = angleIn(camera.azimuth, limits.minAzimuth, limits.maxAzimuth);

@@ -22,6 +22,7 @@
 #include "engine/photo_origin.h"
 #include "engine/points_file.h"
 #include "engine/registry.h"
+#include "nodes/camera_view.h"
 #include "nodes/builtin.h"
 
 using namespace fugue;
@@ -556,6 +557,39 @@ private slots:
         QCOMPARE(painted(m), QStringLiteral("region-mask.png"));
         QVERIFY(m.model->document().graph.nodes.value("pick").inputs.contains("painted_view"));
         QVERIFY(!m.model->setRegionMask("render", "x.png").isEmpty()); // a node with no mask to paint says so
+    }
+
+    // #1112: a camera number stored outside the manifest's limits (a hand-edited document, the CLI) is held to the same view on the face
+    // (ViewOrbit, with the limits the model hands it) and in the kernels (cameraOf), and the mask records the held numbers, which the run
+    // reads again, so the check of `painted_view` compares the numbers of the view that is drawn.
+    void aNumberOutsideTheLimitsIsTheSameViewOnTheFaceAndInTheRun() {
+        Model m;
+        m.model->setDocument(selectGraph(R"("azimuth": 5, "elevation": 150, "roll": 200, "distance": 9, "target_x": 3, "target_z": -7)"));
+        const QVariantMap view = m.model->viewCamera("pick");
+        ViewOrbit face;
+        face.setLimits(view.value("limits").toMap());
+        face.setCamera(view.value("camera").toMap());
+        NodeContext run;
+        run.type = m.registry.nodeType("fugue/select-splat-region");
+        for (const InputSpec &spec : run.type->inputs)
+            if (!spec.defaultValue.isUndefined())
+                run.inputs.insert(spec.name, Value(spec.defaultValue));
+        const Node held = m.model->document().graph.nodes.value("pick");
+        for (auto it = held.inputs.cbegin(); it != held.inputs.cend(); ++it)
+            run.inputs.insert(it.key(), Value(it->literal().toDouble()));
+        const view3d::Camera drawn = nodes::cameraOf(run);
+        QCOMPARE(drawn, face.cameraValue());
+        QCOMPARE(drawn.distance, 5.0); // held at the manifest's limit, not at the widest the maths takes (20)
+        QCOMPARE(drawn.elevation, 150.0); // and its elevation is the manifest's (180), not the maths' (90)
+        QCOMPARE(drawn.targetX, 2.0);
+        QCOMPARE(drawn.targetZ, -2.0);
+        QCOMPARE(drawn.roll, -160.0);
+        // The mask records those numbers, and the run reads the same ones back: no other view.
+        QVERIFY(m.model->setRegionMask("pick", "region-mask.png").isEmpty());
+        const QJsonObject seen = QJsonDocument::fromJson(m.model->document().graph.nodes.value("pick").inputs.value("painted_view").literal().toString().toUtf8()).object();
+        QCOMPARE(seen.value("distance").toDouble(), 5.0);
+        QCOMPARE(seen.value("roll").toDouble(), -160.0);
+        QVERIFY(nodes::viewDifference(seen, nodes::viewNumbers(run)).isEmpty());
     }
 
     // The mask was painted on the view the numbers drew: a rotation, a typed number or a window takes it away in the same step, and Ctrl+Z gives both back.

@@ -141,5 +141,7 @@ private:
 // The node's input names, in the order of view3d::Camera.
 QVariantMap cameraMap(const view3d::Camera &camera);
 view3d::Camera cameraFrom(const QVariantMap &map, const view3d::Camera &base = {});
+// The ranges as the canvas model hands them to a face ({azimuth: [min, max], ...}) as Limits: view3d::limitsFrom, the rule the kernels use too.
+view3d::Limits limitsFromMap(const QVariantMap &limits);
 
 } // namespace fugue

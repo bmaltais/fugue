@@ -13,8 +13,10 @@
 // camera, so the view is the photo.
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace fugue::view3d {
 
@@ -72,6 +74,12 @@ struct Limits {
     double minTarget = -10, maxTarget = 10;
     double minLens = 0.2, maxLens = 5;
 };
+
+// The one rule that turns the node's declared ranges (the manifest's `min` and `max` of each camera input) into Limits, for the face and the
+// kernels alike, so a number stored outside them is held to the same view on the face and in a run. `range(name)` is the range of the
+// input `name` ("azimuth", "elevation", "roll", "distance", "target_x" for all three targets, "lens"), none when the node has no such
+// input, or a range that is not two ordered finite numbers: that one keeps its default. The distance and the lens never reach 0.
+Limits limitsFrom(const std::function<std::optional<std::pair<double, double>>(const std::string &name)> &range);
 
 using Vec3 = std::array<double, 3>;
 using Mat3 = std::array<std::array<double, 3>, 3>; // [row][column]

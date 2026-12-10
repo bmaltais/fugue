@@ -65,9 +65,40 @@ const QStringList &windowInputs() {
 
 QStringList cameraNumberNames() { return cameraInputs() + windowInputs(); }
 
-QJsonObject viewNumbers(const std::function<std::optional<double>(const QString &)> &held) {
-    QJsonObject numbers;
-    for (const QString &name : cameraNumberNames()) {
+view3d::Limits cameraLimits(const NodeContext &context) {
+    return view3d::limitsFrom([&](const std::string &name) -> std::optional<std::pair<double, double>> {
+        const InputSpec *spec = context.type ? context.type->input(QString::fromStdString(name)) : nullptr;
+        return spec && spec->min && spec->max ? std::optional<std::pair<double, double>>(std::pair(*spec->min, *spec->max)) : std::nullopt;
+    });
+}
+
+namespace {
+
+// The camera the numbers `held` gives make (a number that is none or not finite is its neutral one), as they are written, not yet held in any limits.
+view3d::Camera cameraOfNumbers(const std::function<std::optional<double>(const QString &)> &held) {
+    const auto number = [&](const char *name) {
+        const std::optional<double> n = held(QLatin1String(name));
+        return n && std::isfinite(*n) ? *n : neutralNumber(QLatin1String(name));
+    };
+    view3d::Camera camera;
+    camera.azimuth = number("azimuth");
+    camera.elevation = number("elevation");
+    camera.roll = number("roll");
+    camera.distance = number("distance");
+    camera.targetX = number("target_x");
+    camera.targetY = number("target_y");
+    camera.targetZ = number("target_z");
+    camera.lens = number("lens");
+    return camera;
+}
+
+} // namespace
+
+QJsonObject viewNumbers(const std::function<std::optional<double>(const QString &)> &held, const view3d::Limits &limits) {
+    const view3d::Camera camera = view3d::clamped(cameraOfNumbers(held), limits);
+    QJsonObject numbers = {{"azimuth", camera.azimuth},   {"elevation", camera.elevation}, {"roll", camera.roll},          {"distance", camera.distance},
+                           {"target_x", camera.targetX}, {"target_y", camera.targetY},     {"target_z", camera.targetZ}, {"lens", camera.lens}};
+    for (const QString &name : windowInputs()) {
         const std::optional<double> number = held(name);
         numbers.insert(name, number && std::isfinite(*number) ? *number : neutralNumber(name));
     }
@@ -75,7 +106,7 @@ QJsonObject viewNumbers(const std::function<std::optional<double>(const QString 
 }
 
 QJsonObject viewNumbers(const NodeContext &context) {
-    return viewNumbers([&](const QString &name) { return std::optional<double>(numberOf(context, name)); });
+    return viewNumbers([&](const QString &name) { return std::optional<double>(numberOf(context, name)); }, cameraLimits(context));
 }
 
 QStringList viewDifference(const QJsonObject &was, const QJsonObject &now) {
@@ -216,21 +247,8 @@ Result<Values> splatViewOutputs(const splats::Frame &frame) {
 }
 
 view3d::Camera cameraOf(const NodeContext &context) {
-    const auto number = [&](const char *name) {
-        const double n = numberOf(context, QLatin1String(name));
-        return std::isfinite(n) ? n : neutralNumber(QLatin1String(name));
-    };
-    view3d::Camera camera;
-    camera.azimuth = number("azimuth");
-    camera.elevation = number("elevation");
-    camera.roll = number("roll");
-    camera.distance = number("distance");
-    camera.targetX = number("target_x");
-    camera.targetY = number("target_y");
-    camera.targetZ = number("target_z");
-    camera.lens = number("lens");
-    // A wired number can be anything: held inside the widest limits the maths takes (the manifest's are narrower).
-    return view3d::clamped(camera, view3d::Limits{});
+    // Held in the node's own limits (the manifest's), the same ones the face holds the camera in (view3d::limitsFrom).
+    return view3d::clamped(cameraOfNumbers([&](const QString &name) { return std::optional<double>(numberOf(context, name)); }), cameraLimits(context));
 }
 
 view3d::FrameShape shapeOf(const NodeContext &context) {

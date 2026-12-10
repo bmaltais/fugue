@@ -2,6 +2,7 @@
 // Crop's. The face writes the camera numbers; the workflow, the cache, the App view and `fugue run` see numbers only.
 
 #include "canvas/canvas_model.h"
+#include "canvas/view_orbit.h"
 #include "canvas/widget_edit.h"
 #include "engine/file_roots.h"
 #include "engine/hash.h"
@@ -163,7 +164,7 @@ QString CanvasModel::setRegionMask(const QString &node, const QString &path) {
         seen = QString::fromUtf8(QJsonDocument(nodes::viewNumbers([&](const QString &name) -> std::optional<double> {
                                      const QVariantMap &from = camera.contains(name) ? camera : window;
                                      return from.contains(name) ? std::optional<double>(from.value(name).toDouble()) : std::nullopt;
-                                 })).toJson(QJsonDocument::Compact));
+                                 }, limitsFromMap(view.value("limits").toMap()))).toJson(QJsonDocument::Compact));
     }
     beginEdit();
     QString problem = widgets()->setText(node, input, path);
