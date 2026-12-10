@@ -98,8 +98,7 @@ Item {
         // Where the node's window is (Render Splat, Select Splat Region): the view is drawn whole, the node draws only this part of it.
         Rectangle {
             objectName: "viewportWindow"
-            readonly property bool partial: root.window.w !== undefined
-                                            && (root.window.x > 0 || root.window.y > 0 || root.window.w < 1 || root.window.h < 1)
+            readonly property bool partial: root.window.whole === false
             visible: partial
             x: partial ? root.window.x * frame.width : 0
             y: partial ? root.window.y * frame.height : 0
@@ -128,11 +127,13 @@ Item {
     }
 
     readonly property bool active: root.editable && cloudItem.status === "ready"
+    // A painting tool is current: the mask is painted on this view, so nothing may move it (keys, wheel, pinch, the pointer).
+    readonly property bool holdsStill: root.paintTools?.painting ?? false
 
     // A wheel, from the view's own pointer or from the canvas: whether it was this view's.
     function wheelBy(event) {
         const any = root.wheelModifiers === Qt.KeyboardModifierMask
-        if (!root.active || !root.enabled || (!any && (event.modifiers & root.wheelModifiers) !== root.wheelModifiers))
+        if (!root.active || !root.enabled || root.holdsStill || (!any && (event.modifiers & root.wheelModifiers) !== root.wheelModifiers))
             return false
         return orbitModel.wheel(event.angleDelta.y, event.pixelDelta.x, event.pixelDelta.y, event.modifiers,
                                 event.phase !== Qt.NoScrollPhase)
@@ -142,7 +143,7 @@ Item {
         id: pointer
         objectName: "viewportPointer"
         anchors.fill: parent
-        enabled: root.active && !(root.paintTools?.painting ?? false) // a painting tool holds the view still
+        enabled: root.active && !root.holdsStill
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         cursorShape: orbitModel.dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
@@ -178,7 +179,7 @@ Item {
     }
     PinchHandler {
         target: null
-        enabled: root.active && root.wheelModifiers === Qt.KeyboardModifierMask
+        enabled: root.active && !root.holdsStill && root.wheelModifiers === Qt.KeyboardModifierMask
         property real last: 1
         onActiveChanged: last = 1
         onActiveScaleChanged: {
@@ -215,7 +216,8 @@ Item {
             event.accepted = true
             return
         }
-        event.accepted = root.active && orbitModel.key(event.key, event.modifiers)
+        // The keys the view takes are taken and do nothing while a painting tool holds it still (the Graph never gets them).
+        event.accepted = root.active && (root.holdsStill ? orbitModel.handles(event.key, event.modifiers) : orbitModel.key(event.key, event.modifiers))
     }
     onActiveFocusChanged: if (!activeFocus) orbitModel.flush()
 
@@ -428,7 +430,9 @@ Item {
             board: frame
             paint: root.paint
             maskSize: root.maskSize
-            onPressedAt: { root.forceActiveFocus(); root.pressed() }
+            // A step of the view still waiting to be committed lands before the first stroke, never after it.
+            onPressedAt: { orbitModel.flush(); root.forceActiveFocus(); root.pressed() }
+            onPaintingChanged: if (painting) orbitModel.flush()
             onPainted: path => root.maskPainted(path)
         }
     }

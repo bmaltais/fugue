@@ -43,7 +43,15 @@
       "widget": "mask",
       "internal": true,
       "optional": true,
-      "description": "The mask painted on this node's own 3D view (Frame, Brush and Eraser), at the size of the view the camera numbers draw. Rotating the view, or changing the camera numbers or the window, takes the paint away. Without a mask here or linked, nothing is selected."
+      "description": "The mask painted on this node's own 3D view (Frame, Brush and Eraser), at the size of the view the camera numbers draw. Rotating the view, or changing the camera numbers or the window, takes the paint away, and it is read only on the view it was painted on. Without a mask here or linked, nothing is selected."
+    },
+    {
+      "name": "painted_view",
+      "type": "text",
+      "label": "Painted at",
+      "internal": true,
+      "optional": true,
+      "description": "The camera numbers and the window the painted mask was painted at (set with it). The run uses the painted mask only at that view, and says so when the view is another."
     },
     {
       "name": "camera",

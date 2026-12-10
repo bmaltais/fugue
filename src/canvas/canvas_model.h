@@ -937,15 +937,16 @@ public:
     // view3d::FrameShape) is empty for the photo's. Empty for another node.
     Q_INVOKABLE bool isViewport(const QString &node) const;
     Q_INVOKABLE bool isSplatView(const QString &node) const; // and its viewport shows a Gaussian splat (14.7)
-    // `window` is the part of the view the node draws, {x, y, w, h} as fractions (empty for a node without one); a linked `camera` gives the
+    // `window` is the part of the view the node draws, {x, y, w, h, whole} as fractions (empty for a node without one); a linked `camera` gives the
     // numbers and the window of the node it comes from.
     Q_INVOKABLE QVariantMap viewCamera(const QString &node) const;
     // Writes the camera numbers that changed as one undo step ("Move view"); false when nothing changed, the node has
     // no viewport or one of them is linked.
     Q_INVOKABLE bool setViewCamera(const QString &node, const QVariantMap &camera);
     // Select Splat Region's paint (#1110): `viewCamera().paint` is {available, path, hint} for a node with a `painted` input, empty for
-    // another. `path` is the stored mask as it is (empty for none); `available` is false while a mask, a camera or a camera number is
-    // linked, or the window is part of the view (the mask is painted over the whole view), and `hint` says which. `regionMaskSize` is the
+    // another. `path` is the stored mask as it is (empty for none); `available` is false while a mask, a camera or a camera or window number
+    // is linked, or the window is part of the view (the mask is painted over the whole view), and `hint` says which. The mask is stored with
+    // the view it was painted at (`painted_view`), which the run checks. `window.whole` says the window is the whole view. `regionMaskSize` is the
     // pixel size the mask is painted at for a photo of that size: the frame the node renders (view3d::frameSize). `setRegionMask`
     // writes the stored mask (empty: none) as one undo step, "Paint mask" or "Clear mask"; the problem as text, or empty.
     Q_INVOKABLE QSize regionMaskSize(int photoWidth, int photoHeight) const;

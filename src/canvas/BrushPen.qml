@@ -30,6 +30,9 @@ Item {
     // The lasso makes a SELECTION of the target (a MaskLayer, selectPolygon): it replaces it, Shift adds, Alt subtracts
     // (Photoshop's), Shift+Alt intersects. Off, the lasso paints or erases the target as the Mask editor's does.
     property bool selects: false
+    // The wheel zooms and the middle button pans the viewer under the pen. Off where the viewer holds still (a 3D view's face): both go
+    // on to whatever is behind, the canvas, so zooming and panning it over the face keep working while painting.
+    property bool zooms: true
     // The surface's tools: how a lasso that selects joins its result (MaskTools.modeFor: the keys, else the row of modes, #238).
     property MaskTools tools: null
     // The Selection Brush (#380): Alt at the press subtracts instead of sizing the brush ([ and ] size it), and the tool is "selbrush".
@@ -118,7 +121,7 @@ Item {
         objectName: pen.prefix + "Pointer"
         anchors.fill: parent
         hoverEnabled: true
-        acceptedButtons: Qt.LeftButton | Qt.MiddleButton // the middle button pans
+        acceptedButtons: pen.zooms ? Qt.LeftButton | Qt.MiddleButton : Qt.LeftButton // the middle button pans
         preventStealing: true
         cursorShape: pen.spaceHeld ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
                      : pen.brushing ? Qt.BlankCursor : Qt.CrossCursor
@@ -205,7 +208,12 @@ Item {
             }
         }
         // The wheel zooms at the pointer, as the viewer's does (this area is over it).
-        onWheel: wheel => pen.viewer.zoomAt(wheel.x, wheel.y, Math.pow(1.15, wheel.angleDelta.y / 120))
+        onWheel: wheel => {
+            if (pen.zooms)
+                pen.viewer.zoomAt(wheel.x, wheel.y, Math.pow(1.15, wheel.angleDelta.y / 120))
+            else
+                wheel.accepted = false
+        }
         onReleased: mouse => finish(mouse.modifiers)
         // The press was taken away (the pen was hidden by a tool without it): a stroke ends where it is, a shape is dropped.
         onCanceled: if (pen.shaping) cancelDrag(); else finish(Qt.NoModifier)

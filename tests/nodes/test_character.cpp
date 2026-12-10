@@ -433,6 +433,8 @@ private slots:
         QVERIFY(!m_kernels.node("fugue/add-view")->check(check).isEmpty()); // its own window is judged...
         check.linkedInputs.insert("camera");
         QVERIFY(m_kernels.node("fugue/add-view")->check(check).isEmpty()); // ... until a camera that will replace it is wired in
+        QVERIFY(m_kernels.node("fugue/add-view")->unkeyedInputs(check).isEmpty()); // a camera with no value yet replaces nothing: the numbers are keyed
+        check.inputs.insert("camera", wide.value());
         QVERIFY(m_kernels.node("fugue/add-view")->unkeyedInputs(check).contains("azimuth")); // a linked camera replaces the numbers: not in the key
         const Result<Values> notCamera = addView("ViaCamera", picture, {{"camera", m_splat}});
         QVERIFY(!notCamera.ok());

@@ -9,6 +9,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QJsonObject>
 
 #include <algorithm>
@@ -45,6 +46,26 @@ std::vector<float> weightsOf(const splats::Contribution &given, std::size_t coun
     return weights;
 }
 
+// The error of a mask painted at another view than the one this run draws: a mask is a picture of one view, on any other it selects a
+// different part of the splat. The numbers it was painted at are `painted_view` (written with it); an older document has none, and is believed.
+std::optional<Error> paintedFromAnotherView(const NodeContext &context) {
+    const QByteArray recorded = context.input(QStringLiteral("painted_view")).text().toUtf8();
+    if (recorded.isEmpty())
+        return std::nullopt;
+    const QJsonObject was = QJsonDocument::fromJson(recorded).object();
+    const QJsonObject now = viewNumbers(context);
+    const QStringList differing = viewDifference(was, now);
+    if (differing.isEmpty())
+        return std::nullopt;
+    QStringList said;
+    for (const QString &name : differing.mid(0, 3))
+        said << QStringLiteral("%1 was %2, now %3").arg(name).arg(was.value(name).toDouble(), 0, 'g', 6).arg(now.value(name).toDouble(), 0, 'g', 6);
+    return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("painted"),
+                          QStringLiteral("The painted mask was painted from another view (%1%2).").arg(said.join(QStringLiteral("; ")),
+                                                                                                     differing.size() > 3 ? QStringLiteral(", and more") : QString()),
+                          QStringLiteral("Paint it again from this view, or undo the camera change."));
+}
+
 // The mask the node selects by: the `mask` input when it has a picture, else the painted one, else an empty one of the frame's size.
 Result<Pixels> maskFor(const NodeContext &context, const SplatPhoto &viewed) {
     if (context.input(QStringLiteral("mask")).isMedia())
@@ -56,6 +77,8 @@ Result<Pixels> maskFor(const NodeContext &context, const SplatPhoto &viewed) {
     Pixels &mask = read.value();
     if (mask.width == 0)
         return Pixels(viewed.frame.width, viewed.frame.height, 1, 0.0f);
+    if (const std::optional<Error> other = paintedFromAnotherView(context))
+        return Errors{*other};
     const double drawn = double(mask.width) / mask.height, frame = double(viewed.frame.width) / viewed.frame.height;
     if (std::abs(drawn / frame - 1) > kPaintedAspectSlack)
         return makeInputError(QStringLiteral("value_not_accepted"), painted,
@@ -68,6 +91,8 @@ Result<Pixels> maskFor(const NodeContext &context, const SplatPhoto &viewed) {
 class SelectSplatRegionKernel : public NodeKernel {
 public:
     Errors check(const NodeContext &context) const override {
+        if (context.linkedInputs.contains(QStringLiteral("mask")))
+            return {}; // the painted mask is not used
         const std::optional<Error> missing = missingPaintedMask(context, QStringLiteral("painted"));
         return missing ? Errors{*missing} : Errors{};
     }
@@ -153,7 +178,13 @@ public:
         return values;
     }
 
-    QStringList unkeyedInputs(const NodeContext &context) const override { return unkeyedByCamera(context); }
+    // A linked camera's replaces the numbers, and a linked mask the painted one: what they replace does not decide the answer.
+    QStringList unkeyedInputs(const NodeContext &context) const override {
+        QStringList unkeyed = unkeyedByCamera(context);
+        if (context.linkedInputs.contains(QStringLiteral("mask")))
+            unkeyed << QStringLiteral("painted") << QStringLiteral("painted_view");
+        return unkeyed;
+    }
 
     PictureSizes outputSizes(const NodeContext &context) const override {
         const auto mask = context.inputSizes.constFind(QStringLiteral("mask"));

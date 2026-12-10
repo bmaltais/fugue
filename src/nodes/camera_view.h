@@ -41,6 +41,15 @@ Result<SplatPhoto> splatPhoto(const NodeContext &context);
 // roll, distance, target_x, target_y, target_z, lens, x, y, w, h (`cameraNumberNames()`; each one's neutral value is `neutralCamera()`, the window's whole view).
 inline const QString kCameraType = QStringLiteral("fugue/camera");
 QStringList cameraNumberNames();
+// The numbers of the window among them (x, y, w, h): the one list of them.
+const QStringList &windowInputs();
+// The numbers of a view as one JSON object (cameraNumberNames()), each as `held` gives it (none: its neutral value). What a mask painted
+// on a view remembers it was painted at (Select Splat Region's `painted_view`, #1110), and what it is compared with.
+QJsonObject viewNumbers(const std::function<std::optional<double>(const QString &)> &held);
+// The same for the numbers a node runs with: call it on the context withCamera() returns, so a linked camera's numbers are the ones read.
+QJsonObject viewNumbers(const NodeContext &context);
+// The numbers (by name) in which two views differ by more than a hair; none when they are the same view.
+QStringList viewDifference(const QJsonObject &was, const QJsonObject &now);
 Result<Value> writeCameraValue(const QString &workDir, const view3d::Camera &camera, const view3d::Window &window);
 // The context with a linked `camera` input laid over the node's own camera and window numbers (a number the camera lacks is its
 // neutral one, not the node's own); the context itself without one. `input_invalid` on a value that is not a camera. The one place

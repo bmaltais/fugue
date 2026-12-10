@@ -536,6 +536,13 @@ private slots:
         QCOMPARE(m.model->undoStack()->count(), before + 1);
         QCOMPARE(m.model->undoStack()->undoText(), QStringLiteral("Paint mask"));
         QCOMPARE(painted(m), QStringLiteral("region-mask.png"));
+        // The mask carries the view it was painted at (the camera and window numbers the node holds), in the same step.
+        const QJsonObject seen = QJsonDocument::fromJson(m.model->document().graph.nodes.value("pick").inputs.value("painted_view").literal().toString().toUtf8()).object();
+        QCOMPARE(seen.value("azimuth").toDouble(), 5.0);
+        QCOMPARE(seen.value("elevation").toDouble(), 7.0);
+        QCOMPARE(seen.value("w").toDouble(), 1.0);
+        QCOMPARE(seen.value("distance").toDouble(), 1.0); // unset: the neutral number
+        QCOMPARE(seen.keys().size(), 12);
         const QVariantMap camera = m.model->viewCamera("pick").value("camera").toMap();
         QCOMPARE(camera.value("azimuth").toDouble(), 5.0);
         QCOMPARE(camera.value("elevation").toDouble(), 7.0);
@@ -544,8 +551,10 @@ private slots:
         QVERIFY(m.model->setRegionMask("pick", QString()).isEmpty());
         QCOMPARE(m.model->undoStack()->undoText(), QStringLiteral("Clear mask"));
         QVERIFY(painted(m).isEmpty());
+        QVERIFY(!m.model->document().graph.nodes.value("pick").inputs.contains("painted_view")); // cleared with it
         m.model->undoStack()->undo();
         QCOMPARE(painted(m), QStringLiteral("region-mask.png"));
+        QVERIFY(m.model->document().graph.nodes.value("pick").inputs.contains("painted_view"));
         QVERIFY(!m.model->setRegionMask("render", "x.png").isEmpty()); // a node with no mask to paint says so
     }
 
@@ -557,6 +566,7 @@ private slots:
         const int before = m.model->undoStack()->count();
         QVERIFY(m.model->setViewCamera("pick", {{"azimuth", 30.0}}));
         QVERIFY(painted(m).isEmpty());
+        QVERIFY(!m.model->document().graph.nodes.value("pick").inputs.contains("painted_view"));
         QCOMPARE(m.model->undoStack()->count(), before + 1);
         m.model->undoStack()->undo();
         QCOMPARE(painted(m), QStringLiteral("region-mask.png"));
@@ -575,9 +585,28 @@ private slots:
         QVERIFY(!m.model->viewCamera("pick").value("paint").toMap().value("hint").toString().isEmpty());
     }
 
-    // A linked mask, camera or camera number turns the tools off (today's wiring keeps working), and a node with no `painted` has no paint.
+    // The model never paints on a view it cannot see whole: a link (the paint, once made, stays: the run says it was painted from another
+    // view), or a window of part of the view, refuse a new mask, and `window.whole` is the one rule that says whole.
+    void aMaskIsNeverPaintedWhereTheViewIsNotKnown() {
+        Model m;
+        m.model->setDocument(selectGraph(R"("azimuth": 5)"));
+        QVERIFY(m.model->viewCamera("pick").value("window").toMap().value("whole").toBool());
+        QVERIFY(m.model->setRegionMask("pick", "a.png").isEmpty());
+        QVERIFY(m.model->connectPorts("render", "camera", "pick", "camera")); // linked after painting
+        QCOMPARE(painted(m), QStringLiteral("a.png")); // the link is no camera number's change: the run reports it
+        QVERIFY(m.model->document().graph.nodes.value("pick").inputs.contains("painted_view"));
+        QVERIFY(!m.model->viewCamera("pick").value("paint").toMap().value("available").toBool());
+        QVERIFY(!m.model->setRegionMask("pick", "b.png").isEmpty());
+        QVERIFY(m.model->setRegionMask("pick", QString()).isEmpty()); // clearing is always allowed
+        Model w;
+        w.model->setDocument(selectGraph(R"("w": 0.5)"));
+        QVERIFY(!w.model->viewCamera("pick").value("window").toMap().value("whole").toBool());
+        QVERIFY(!w.model->setRegionMask("pick", "c.png").isEmpty());
+    }
+
+    // A linked mask, camera, camera number or window number turns the tools off (today's wiring keeps working), and a node with no `painted` has no paint.
     void aLinkedMaskCameraOrNumberTurnsThePaintToolsOff() {
-        for (const QString linked : {R"("mask": {"from": "render.view"})", R"("camera": {"from": "render.camera"})", R"("elevation": {"from": "num.value"})"}) {
+        for (const QString linked : {R"("mask": {"from": "render.view"})", R"("camera": {"from": "render.camera"})", R"("elevation": {"from": "num.value"})", R"("x": {"from": "num.value"})", R"("h": {"from": "num.value"})"}) {
             Model m;
             m.model->setDocument(selectGraph(linked));
             const QVariantMap paint = m.model->viewCamera("pick").value("paint").toMap();

@@ -97,6 +97,7 @@ Item {
         visible: root.painting
         look: root.look
         viewer: frameView
+        zooms: false // the view holds still: the wheel and the middle button go on to the canvas
         target: maskLayer
         imageSize: root.maskSize
         tool: maskTools.tool

@@ -31,12 +31,6 @@ Error noPose() {
                           QStringLiteral("Use the splat output of Object to 3D."));
 }
 
-// The numbers of a camera value besides the camera's own (`cameraInputs()`, `neutralCamera()`): the window's, as fractions of the view.
-const QStringList &windowInputs() {
-    static const QStringList names{QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("w"), QStringLiteral("h")};
-    return names;
-}
-
 // What an input is when it is not given: the photo's own view, the whole window. The one table of neutral numbers.
 double neutralNumber(const QString &name) { return name == QLatin1String("w") || name == QLatin1String("h") ? 1 : neutralCamera(name); }
 
@@ -59,9 +53,38 @@ std::optional<view3d::Window> windowOf(const NodeContext &context) {
     return window;
 }
 
+constexpr double kSameViewSlack = 1e-6; // a number written and read back as text is the same one
+
 } // namespace
 
+// The numbers of a camera value besides the camera's own (`cameraInputs()`, `neutralCamera()`): the window's, as fractions of the view.
+const QStringList &windowInputs() {
+    static const QStringList names{QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("w"), QStringLiteral("h")};
+    return names;
+}
+
 QStringList cameraNumberNames() { return cameraInputs() + windowInputs(); }
+
+QJsonObject viewNumbers(const std::function<std::optional<double>(const QString &)> &held) {
+    QJsonObject numbers;
+    for (const QString &name : cameraNumberNames()) {
+        const std::optional<double> number = held(name);
+        numbers.insert(name, number && std::isfinite(*number) ? *number : neutralNumber(name));
+    }
+    return numbers;
+}
+
+QJsonObject viewNumbers(const NodeContext &context) {
+    return viewNumbers([&](const QString &name) { return std::optional<double>(numberOf(context, name)); });
+}
+
+QStringList viewDifference(const QJsonObject &was, const QJsonObject &now) {
+    QStringList differing;
+    for (const QString &name : cameraNumberNames())
+        if (std::abs(was.value(name).toDouble(neutralNumber(name)) - now.value(name).toDouble(neutralNumber(name))) > kSameViewSlack)
+            differing << name;
+    return differing;
+}
 
 Result<Value> writeCameraValue(const QString &workDir, const view3d::Camera &camera, const view3d::Window &window) {
     const QJsonObject meta{{"azimuth", camera.azimuth}, {"elevation", camera.elevation}, {"roll", camera.roll},          {"distance", camera.distance},
@@ -93,7 +116,8 @@ Result<NodeContext> withCamera(const NodeContext &context) {
 }
 
 QStringList unkeyedByCamera(const NodeContext &context) {
-    return context.linkedInputs.contains(QStringLiteral("camera")) ? cameraNumberNames() : QStringList();
+    // Keyed on the camera's value, as withCamera reads it: a link whose value is empty leaves the node's own numbers in force.
+    return context.input(QStringLiteral("camera")).isEmpty() ? QStringList() : cameraNumberNames();
 }
 
 bool cameraPending(const NodeContext &context) {

@@ -5,6 +5,7 @@
 // test_splat_render.cpp's.
 
 #include <QDir>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -18,6 +19,8 @@
 #include "nodes/camera_view.h"
 #include "nodes/kernels.h"
 #include "nodes/pixel_io.h"
+
+#include "../engine/scheduler_support.h"
 
 #include <vips/vips8>
 
@@ -104,6 +107,14 @@ class TestSelectSplatRegion : public QObject {
             .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_B_W))
             .write_to_file(QFile::encodeName(path).constData());
         return Value(MediaHandle::probe(MediaType::Image, path, m_hashes).value());
+    }
+    // The camera a Render Splat of the splat draws from, turned to `azimuth`.
+    Value cameraValue(const Value &input, double azimuth = 0) {
+        Values drawing{{"splat", input}, {"azimuth", Value(azimuth)}};
+        const Result<Values> drawn = m_kernels.node("fugue/render-splat")->run(context(drawing, QStringLiteral("fugue/render-splat")));
+        if (!drawn.ok())
+            qFatal("%s", qPrintable(drawn.errors().first().message));
+        return drawn.value().value("camera");
     }
     // White left of kEdge, black right of it, `side` pixels square.
     Value mask(int side = kSide) {
@@ -307,13 +318,99 @@ private slots:
     }
 
     void aLinkedCameraLeavesTheNodesOwnNumbersOutOfItsKey() {
+        const NodeKernel *kernel = m_kernels.node("fugue/select-splat-region").get();
         NodeContext c = context({{"splat", splat("key.ply")}});
-        QVERIFY(m_kernels.node("fugue/select-splat-region")->unkeyedInputs(c).isEmpty());
-        c.linkedInputs.insert("camera");
-        const QStringList left = m_kernels.node("fugue/select-splat-region")->unkeyedInputs(c);
+        QVERIFY(kernel->unkeyedInputs(c).isEmpty());
+        c.linkedInputs.insert("camera"); // linked, and its value not known (or empty): the node's own numbers are the ones used, so they are keyed
+        QVERIFY(kernel->unkeyedInputs(c).isEmpty());
+        c.inputs.insert("camera", cameraValue(splat("key.ply")));
+        const QStringList left = kernel->unkeyedInputs(c);
         QCOMPARE(left, nodes::cameraNumberNames());
         QCOMPARE(left.size(), 12);
         QVERIFY(left.contains("azimuth") && left.contains("lens") && left.contains("h"));
+    }
+
+    // #1110 review: a mask painted at one view is used only at that view. Another view, by a link or a number changed behind the face's back,
+    // is a sentence on `painted`, not a selection of the wrong part; a mask with no record (an older document) is believed.
+    void aPaintedMaskIsUsedOnlyAtTheViewItWasPaintedAt() {
+        const Value input = splat("view.ply");
+        const QString file = mask().media().path();
+        const auto viewOf = [&](const Values &more) {
+            return QString::fromUtf8(QJsonDocument(nodes::viewNumbers(context(more))).toJson(QJsonDocument::Compact));
+        };
+        const QString here = viewOf({});
+        const std::vector<float> wired = weights(input, {{"mask", mask()}, {"feather", Value(0.0)}});
+        QCOMPARE(weights(input, {{"painted", Value(file)}, {"painted_view", Value(here)}, {"feather", Value(0.0)}}), wired);
+        QCOMPARE(weights(input, {{"painted", Value(file)}, {"feather", Value(0.0)}}), wired); // no record: as before
+        // The numbers as a person typed them, a rounding away from the record: the same view.
+        QJsonObject rounded = QJsonDocument::fromJson(here.toUtf8()).object();
+        rounded.insert("azimuth", rounded.value("azimuth").toDouble() + 1e-9);
+        QCOMPARE(weights(input, {{"painted", Value(file)}, {"painted_view", Value(QString::fromUtf8(QJsonDocument(rounded).toJson()))}, {"feather", Value(0.0)}}), wired);
+        // Another yaw, another window, a linked camera (whose numbers replace the node's own).
+        for (const Values &moved : {Values{{"azimuth", Value(25.0)}}, Values{{"w", Value(0.5)}}, Values{{"camera", cameraValue(input, 40.0)}}}) {
+            Values more = moved;
+            more.insert("painted", Value(file));
+            more.insert("painted_view", Value(here));
+            const Result<Values> made = select(input, more);
+            QVERIFY(!made.ok());
+            QCOMPARE(made.errors().first().input, QStringLiteral("painted"));
+            QVERIFY2(made.errors().first().message.contains("another view"), qPrintable(made.errors().first().message));
+            QVERIFY(made.errors().first().message.endsWith(')') || made.errors().first().message.endsWith('.'));
+        }
+        // A wired mask does not care: the paint is not used, whatever it was painted at.
+        Values wiredToo{{"mask", mask()}, {"painted", Value(file)}, {"painted_view", Value(here)}, {"azimuth", Value(25.0)}, {"feather", Value(0.0)}};
+        QVERIFY(select(input, wiredToo).ok());
+        // Nothing painted is no mismatch, whatever the record says.
+        QVERIFY(m_kernels.node("fugue/select-splat-region")->run(context({{"splat", input}, {"painted_view", Value(here)}, {"azimuth", Value(25.0)}})).ok());
+    }
+
+    // #1110 review: a painted file that is not there is no check's failure while a mask is wired (it is not used).
+    void aWiredMaskMakesAMissingPaintedFileNoFault() {
+        const NodeKernel *kernel = m_kernels.node("fugue/select-splat-region").get();
+        NodeContext c = context({{"splat", splat("unused.ply")}, {"painted", Value(m_dir.filePath("gone.png"))}});
+        QCOMPARE(kernel->check(c).size(), 1);
+        c.linkedInputs.insert("mask");
+        QVERIFY(kernel->check(c).isEmpty());
+        QCOMPARE(kernel->unkeyedInputs(c), (QStringList{"painted", "painted_view"}));
+    }
+
+    // #1110 review, through the scheduler: Select Splat Region's cache key follows the camera it is given, not the numbers it ignores. A
+    // changed linked camera (Render Splat's yaw) runs it again; a change that leaves the camera's numbers alone (Render Splat's width), or the
+    // node's own number that the camera overrides, does not. With no camera linked the own number decides.
+    void theSchedulerReRunsSelectSplatRegionForAChangedCameraOnly() {
+        test::World world;
+        world.registry = Registry(); // the real nodes, with a fake source of the splat and a sink beside them
+        world.kernels = Kernels();
+        nodes::addBuiltinNodeTypes(world.registry);
+        nodes::addBuiltinKernels(world.kernels);
+        const Value input = splat("scheduled.ply");
+        world.type("fugue/splat-source", "'inputs': [], 'outputs': [{'name': 'splat', 'type': 'fugue/splat'}]",
+                   [input](const NodeContext &) -> Result<Values> { return Values{{"splat", input}}; });
+        world.type("fugue/value-sink", "'sink': true, 'inputs': [{'name': 'value', 'type': 'fugue/splat'}], 'outputs': []",
+                   [](const NodeContext &) -> Result<Values> { return Values{}; });
+        const auto graph = [&](double yaw, int width, double own, bool linked) {
+            QJsonObject select{{"type", "fugue/select-splat-region"}, {"version", "1.2.0"},
+                               {"inputs", QJsonObject{{"splat", QJsonObject{{"from", "src.splat"}}}, {"azimuth", own}}}};
+            if (linked) {
+                QJsonObject inputs = select.value("inputs").toObject();
+                inputs.insert("camera", QJsonObject{{"from", "render.camera"}});
+                select.insert("inputs", inputs);
+            }
+            return world.graph(QJsonObject{
+                {"src", QJsonObject{{"type", "fugue/splat-source"}}},
+                {"render", QJsonObject{{"type", "fugue/render-splat"}, {"version", "1.1.0"},
+                                       {"inputs", QJsonObject{{"splat", QJsonObject{{"from", "src.splat"}}}, {"azimuth", yaw}, {"width", width}}}}},
+                {"select", select},
+                {"sink", QJsonObject{{"type", "fugue/value-sink"}, {"inputs", QJsonObject{{"value", QJsonObject{{"from", "select.region"}}}}}}}});
+        };
+        const QStringList ran{"node.running select", "node.done select"}, cached{"node.cached select"};
+        const auto first = world.run(graph(10, 0, 99, true));
+        QCOMPARE(first.outcome.status, RunStatus::Ok);
+        QCOMPARE(test::traceOf(world.run(graph(10, 0, 5, true)).events, {"select"}), cached);   // its own yaw: the camera's is the one used
+        QCOMPARE(test::traceOf(world.run(graph(10, 96, 5, true)).events, {"select"}), cached);  // the camera's numbers are the same
+        QCOMPARE(test::traceOf(world.run(graph(20, 96, 5, true)).events, {"select"}), ran);     // the camera's yaw moved
+        QCOMPARE(test::traceOf(world.run(graph(20, 96, 5, false)).events, {"select"}), ran);    // no camera: its own numbers
+        QCOMPARE(test::traceOf(world.run(graph(20, 96, 6, false)).events, {"select"}), ran);
     }
 
     void aValueThatIsNotACameraIsASentence() {
