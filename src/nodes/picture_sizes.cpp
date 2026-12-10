@@ -33,6 +33,22 @@ QSize resize(QSize in, int width, int height, const QString &fit) {
     return {width, height}; // stretch, and cover (which trims the overflow)
 }
 
+QSize snapped(QSize size, double maxMegapixels, int multiple) {
+    multiple = std::max(1, multiple);
+    // The sides in units of the multiple; 1e-9 keeps a side that is exactly on a multiple (4096 of 6000 x 6000 at 16 MP) from
+    // falling one below it by rounding error.
+    double w = double(size.width()) / multiple, h = double(size.height()) / multiple;
+    const double area = double(size.width()) * size.height();
+    const double cap = maxMegapixels * 1024 * 1024;
+    if (cap > 0 && area > cap) {
+        const double scale = std::sqrt(cap / area);
+        w *= scale;
+        h *= scale;
+    }
+    const auto floored = [multiple](double units) { return std::max(1.0, std::floor(units + 1e-9)) * multiple; };
+    return {side(floored(w)), side(floored(h))};
+}
+
 QSize megapixels(QSize in, double megapixels, int multiple) {
     multiple = std::max(1, multiple);
     const double scale = std::sqrt(megapixels * 1024 * 1024 / (double(in.width()) * in.height()));

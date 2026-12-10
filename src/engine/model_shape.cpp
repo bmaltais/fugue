@@ -53,6 +53,8 @@ constexpr int kSd3ClipLWidth = 768;
 constexpr int kSd3ClipGWidth = 1280;
 // Ideogram 4.6 reads 13 layers of Qwen3-VL 8B (the engine's out_layers 1, 4, ..., 34, 36), stacked in one 13 x 4096 wide feature.
 constexpr int kIdeogramTextTaps = 13;
+// Ideogram 4.6 draws sides of 256 to 8192, at most 4096 x 4096 in all, and at most 6:1 (docs/models/ideogram4.md of the engine).
+constexpr SizeLimits kIdeogramSizeLimits{256, 8192, qint64(4096) * 4096, 6};
 
 // Reads a GGUF header field by field, failing once for good on a short or absurd read.
 class GgufReader {
@@ -491,6 +493,7 @@ ModelShape shapeOf(const Header &header) {
         if (ideogram) {
             shape.textTaps = kIdeogramTextTaps;
             shape.readsQwen3Vl = true;
+            shape.sizeLimits = kIdeogramSizeLimits;
         }
         if (moss) {
             shape.llmFamily = QStringLiteral("qwen3.5");
@@ -626,6 +629,18 @@ std::optional<ModelShape> readModelShape(const QString &path) {
     if (!header)
         return std::nullopt;
     return shapeOf(*header);
+}
+
+QString sizeLimitProblem(const SizeLimits &limits, int width, int height) {
+    if (width < limits.minSide || height < limits.minSide)
+        return QStringLiteral("has a side under %1 px").arg(limits.minSide);
+    if (limits.maxSide > 0 && (width > limits.maxSide || height > limits.maxSide))
+        return QStringLiteral("has a side over %1 px").arg(limits.maxSide);
+    if (limits.maxArea > 0 && qint64(width) * height > limits.maxArea)
+        return QStringLiteral("is over %1 megapixels in all").arg(double(limits.maxArea) / (1024 * 1024), 0, 'g', 4);
+    if (limits.maxAspect > 0 && std::max(width, height) > qint64(limits.maxAspect) * std::min(width, height))
+        return QStringLiteral("is more than %1:1").arg(limits.maxAspect);
+    return {};
 }
 
 Fit textEncoderFits(const ModelShape &diffusionModel, const ModelShape &textEncoder) {

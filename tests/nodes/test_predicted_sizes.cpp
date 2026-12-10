@@ -95,6 +95,47 @@ private slots:
                 agree("fugue/resize", {{"width", box.first}, {"height", box.second}, {"fit", fit}, {"method", QString("nearest")}}, 64, 48);
     }
 
+    // Resize's `multiple` floors each side and `max_megapixels` caps the area first (a model's grid and area limit, #1121); a workflow
+    // from before them (neither input) is as it was.
+    void resizeSnapsToAMultipleAndCapsTheArea() {
+        const auto resized = [&](int multiple, double cap, QSize in) {
+            Values inputs{{"width", 0}, {"height", 0}, {"fit", QString("stretch")}, {"method", QString("nearest")}};
+            if (multiple > 0)
+                inputs.insert("multiple", multiple);
+            if (cap >= 0)
+                inputs.insert("max_megapixels", cap);
+            return predict("fugue/resize", inputs, in).value("image");
+        };
+        QCOMPARE(resized(32, 0, QSize(1001, 1999)), QSize(992, 1984));
+        QCOMPARE(resized(32, 0, QSize(1000, 20)), QSize(992, 32)); // never under one multiple
+        QCOMPARE(resized(32, 16, QSize(6000, 6000)), QSize(4096, 4096)); // 16 MP is 4096 x 4096 exactly
+        QCOMPARE(resized(32, 16, QSize(4096, 4096)), QSize(4096, 4096)); // already inside both
+        QCOMPARE(resized(32, 16, QSize(6000, 4000)), QSize(4992, 3328)); // x 0.836, keeping the aspect, then floored
+        QCOMPARE(resized(1, 1, QSize(2000, 1000)), QSize(1448, 724)); // a cap alone: 1 MP is 1024 x 1024 px, the aspect kept
+        QCOMPARE(resized(0, -1, QSize(1001, 1999)), QSize(1001, 1999)); // Resize 1.0.0's inputs
+        const QSize capped = resized(32, 16, QSize(8191, 5003));
+        QVERIFY2(qint64(capped.width()) * capped.height() <= 4096 * 4096 && capped.width() % 32 == 0 && capped.height() % 32 == 0,
+                 qPrintable(QString("%1 x %2").arg(capped.width()).arg(capped.height())));
+        // The box is set first, then the cap and the multiple floor what it came to.
+        QCOMPARE(predict("fugue/resize", {{"width", 1000}, {"height", 0}, {"fit", QString("stretch")}, {"multiple", 64}, {"max_megapixels", 0.0}}, QSize(500, 300))
+                     .value("image"),
+                 QSize(960, 576));
+        // A multiple or a cap wired from a node that has not run is not guessed.
+        NodeContext context;
+        context.node = "n";
+        context.inputs = {{"width", 0}, {"height", 0}, {"fit", QString("stretch")}};
+        context.inputSizes.insert("image", QSize(1001, 1999));
+        context.linkedInputs.insert("multiple");
+        QVERIFY(m_kernels.node("fugue/resize")->outputSizes(context).isEmpty());
+    }
+
+    void resizeWithAMultipleAndACapAgreesWithTheRun() {
+        for (const QSize &in : {QSize(64, 48), QSize(1001, 333)})
+            for (const double cap : {0.0, 0.002})
+                agree("fugue/resize", {{"width", 0}, {"height", 0}, {"fit", QString("stretch")}, {"method", QString("nearest")}, {"multiple", 8}, {"max_megapixels", cap}},
+                      in.width(), in.height());
+    }
+
     void megapixelsUpscaleAndCropAgreeWithTheRun() {
         agree("fugue/resize-megapixels", {{"megapixels", 0.01}, {"multiple", 16}, {"method", QString("nearest")}}, 64, 48);
         agree("fugue/upscale-image", {{"scale", 2.5}, {"method", QString("nearest")}}, 33, 21);

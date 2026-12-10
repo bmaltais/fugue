@@ -1,9 +1,9 @@
 {
   "manifest": 1,
   "id": "fugue/resize",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Resize",
-  "description": "Change an image's size. A width or height of 0 follows the other side; both 0 leave it as it is. Stretch fills the box exactly, cover fills it and trims the overflow from the center, contain fits inside it and keeps the aspect, without padding, so one side can be smaller than the box.",
+  "description": "Change an image's size. A width or height of 0 follows the other side; both 0 leave it as it is. Stretch fills the box exactly, cover fills it and trims the overflow from the center, contain fits inside it and keeps the aspect, without padding, so one side can be smaller than the box. Multiple of floors each side to a multiple, and Max megapixels caps the area first (both after the size above), so a picture can be made the size a model takes: leave Width and Height at 0, set Multiple of to 32 and Max megapixels to 16 and the picture keeps its shape, at most 4096 x 4096. Width and Height give the size made.",
   "category": "Image/Transform",
   "keywords": ["scale", "upscale", "downscale", "zoom", "size"],
   "runtime": {"kind": "builtin"},
@@ -12,9 +12,15 @@
     {"name": "width", "type": "number", "label": "Width", "default": 512, "min": 0, "max": 16384, "step": 1, "integer": true},
     {"name": "height", "type": "number", "label": "Height", "default": 512, "min": 0, "max": 16384, "step": 1, "integer": true},
     {"name": "fit", "type": "text", "label": "Fit", "default": "stretch", "choices": ["stretch", "contain", "cover"]},
-    {"name": "method", "type": "text", "label": "Method", "default": "bicubic", "choices": ["nearest", "bilinear", "bicubic", "lanczos", "area"]}
+    {"name": "method", "type": "text", "label": "Method", "default": "bicubic", "choices": ["nearest", "bilinear", "bicubic", "lanczos", "area"]},
+    {"name": "multiple", "type": "number", "label": "Multiple of", "default": 1, "min": 1, "max": 256, "step": 1, "integer": true,
+     "advanced": true, "description": "Each side is floored to a multiple of this (never up, but at least one multiple), after Max megapixels. 1 leaves the size as it is. 32 is the grid some edit models read references on."},
+    {"name": "max_megapixels", "type": "number", "label": "Max megapixels", "default": 0, "min": 0, "max": 1024, "step": 0.05,
+     "advanced": true, "description": "When the size comes to more than this many megapixels (1 MP is 1024 x 1024 pixels), both sides shrink by the same factor, keeping the shape, until it fits. 0 sets no limit. 16 is 4096 x 4096."}
   ],
   "outputs": [
-    {"name": "image", "type": "image", "label": "Image"}
+    {"name": "image", "type": "image", "label": "Image"},
+    {"name": "width", "type": "number", "label": "Width"},
+    {"name": "height", "type": "number", "label": "Height"}
   ]
 }

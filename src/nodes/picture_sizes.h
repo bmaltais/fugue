@@ -21,6 +21,10 @@ int scaled(int side, int to, int from);
 
 // Resize: a width or height of 0 follows the other (both 0: the picture as it is); `fit` is stretch, contain or cover.
 QSize resize(QSize in, int width, int height, const QString &fit);
+// Resize's `max_megapixels` and `multiple`, after its size is worked out: when the area is over `maxMegapixels` (0: no cap) both sides
+// shrink by the one factor that brings it to that area, keeping the aspect; then each side is floored to a multiple of `multiple`
+// (at least one multiple). The floors only ever shrink, so the result is under the cap, and a side already on the multiple stays.
+QSize snapped(QSize size, double maxMegapixels, int multiple);
 // Resize to megapixels: each side rounded half to even to a multiple, at least one multiple.
 QSize megapixels(QSize in, double megapixels, int multiple);
 // Upscale Image: each side times `scale`, rounded half to even, at least 1.
