@@ -25,6 +25,7 @@
 #include "engine/remote_consent.h"
 #include "engine/remote_helper_provider.h"
 #include "engine/settings.h"
+#include "engine/trust_store.h"
 
 namespace fugue {
 
@@ -147,6 +148,20 @@ bool followsRunOn(const QList<Candidate> &candidates, const QString &target, con
         if (candidate.instance.name == target)
             return !candidate.instance.enabled || known(candidate) == nullptr || canRunCapability(candidate, capability);
     return true;
+}
+
+std::optional<Error> packPinnedToHost(const NodeType &type, const QString &path, const QString &pin, const QList<ProviderInstance> &instances) {
+    if (pin.isEmpty() || type.packVersion.isEmpty() || TrustStore::isBuiltIn(TrustStore::packOf(type.id)))
+        return std::nullopt;
+    for (const ProviderInstance &instance : instances)
+        if (instance.name == pin && (isPairedHelper(instance) || usesSshSession(instance))) {
+            Error error = makeError(QStringLiteral("pack_runs_here_only"),
+                                    QStringLiteral("Node %1 is pinned to %2, but pack nodes run on this computer only.").arg(path, pin),
+                                    QStringLiteral("Run it on this computer: remove the host pin from the node (Use host, --on or --provider)."));
+            error.node = path;
+            return error;
+        }
+    return std::nullopt;
 }
 
 bool applyRunOn(Requirement &requirement, const QString &runOn, const QList<Candidate> &candidates) {

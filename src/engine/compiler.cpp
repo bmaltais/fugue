@@ -313,6 +313,14 @@ void Compiler::checkProviders() {
     for (const Scope &scope : m_scopes)
         for (auto it = scope.nodes->constBegin(); it != scope.nodes->constEnd(); ++it)
             check(it->provider, scope.prefix + it.key());
+    // A pack's program runs on this computer only (packPinnedToHost): said while editing, not at the run.
+    QList<ProviderInstance> instances;
+    for (const ProviderEntry &entry : m_registry.providers())
+        instances.append(entry.instance);
+    for (const Flat &flat : m_flat)
+        if (flat.type && !flat.hidden && flat.mode == NodeMode::Normal)
+            if (const std::optional<Error> refused = packPinnedToHost(*flat.type, flat.path, flat.provider, instances))
+                fail(*refused);
 }
 
 // "Run to here" needs a node that runs, or a group instance (its card on the canvas): the nodes inside it are the end point.

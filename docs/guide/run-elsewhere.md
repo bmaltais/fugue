@@ -28,6 +28,8 @@ and key you set up yourself ([helper/README.md](../../helper/README.md#paired-ho
   CUDA provider (Arch with `onnxruntime-cuda`, or the RunPod image; an SSH host on the release tarball has the CPU
   build only). Generate Image is not one of them: it needs a model server or a cloud service. Loading a picture, previews,
   saves and most text nodes stay on this computer.
+- The nodes of a pack always run on this computer, whatever the choice: a pack is installed and trusted here only. A pack node
+  you pin to a host shows the error "pack nodes run on this computer only" before you press Run; remove its host pin.
 - A machine reads models from its own model folders. One it lacks can be downloaded there when you run (below).
 - A paired or SSH host's model folders may be laid out like ComfyUI's `models` (`loras/`, `vae/`, ...), or be a
   folder of one type named after it (`.../lora`, `.../loras`, `.../vae`), with any folders inside.

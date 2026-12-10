@@ -28,6 +28,8 @@ at once and what to unload.
 - **The estimates are not trusted.** The scheduler measures free memory itself. Report a result's
   `stats.peak_memory_mb` and `peak_vram_mb` so Fugue can refine them.
 - A GPU node runs alone on the GPU unless it set `parallel`. GPU nodes wait for each other.
+- Pack nodes run on this computer only: a pack's program is installed and trusted here, and Fugue sends it to no host. A node pinned
+  to an SSH host, a pod or a paired helper is refused while the person edits (`pack_runs_here_only`), and a workflow's Run on skips it.
 - `network`, `files` and `gpu` are the permissions the trust prompt shows, and the sandbox enforces them: a pack's
   program gets only what it declares (spec 6.7.1).
 - Say `out_of_memory` as the error code when memory really ran out: Fugue frees a resident model and
