@@ -24,6 +24,7 @@
 #include "engine/project.h"
 #include "settings/project_model.h"
 #include "../test_shard.h"
+#include "../need_item.h"
 
 using namespace canvas_test;
 using namespace fugue;
@@ -71,12 +72,7 @@ QQuickItem *findAny(App &app, const QString &name) {
     return nullptr;
 }
 
-#define NEED(name)                                                                                                     \
-    [&] {                                                                                                              \
-        QQuickItem *found = nullptr;                                                                                   \
-        [&] { QTRY_VERIFY2((found = findAny(app, name)), qPrintable(QStringLiteral("no %1").arg(name))); }();      \
-        return found;                                                                                                  \
-    }()
+#define NEED(name) test_support::needItem(name, [&](const QString &n) { return findAny(app, n); })
 
 // Scrolls the flickable that holds `item` until all of it shows.
 bool scrollIntoView(QQuickItem *item) {

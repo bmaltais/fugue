@@ -19,6 +19,7 @@
 #include "workflow/image_inputs.h"
 #include "menu/menus.h"
 #include "../scroll_checks.h"
+#include "../need_item.h"
 #include "../window_grab.h"
 #include "../test_shard.h"
 
@@ -115,7 +116,7 @@ QQuickItem *rowAt(QObject *menu, int index) {
 }
 
 // A visible item that must be there.
-#define NEED(name) [&] { QQuickItem *found = find(app.window, name); if (!found) qFatal("no visible %s", qPrintable(QString(name))); return found; }()
+#define NEED(name) test_support::needItem(name, [&](const QString &n) { return find(app.window, n); })
 
 } // namespace
 

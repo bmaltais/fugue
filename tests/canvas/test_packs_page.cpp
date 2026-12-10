@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "../test_shard.h"
+#include "../need_item.h"
 #include "../window_grab.h"
 
 using namespace canvas_test;
@@ -56,12 +57,7 @@ bool panelOpen(QQuickWindow *window) {
     return window && window->isVisible() && window->isExposed();
 }
 
-#define NEED(name)                                                                                                     \
-    [&] {                                                                                                              \
-        QQuickItem *found = nullptr;                                                                                   \
-        [&] { QTRY_VERIFY2((found = find(app.settingsWindow(), name)), qPrintable(QStringLiteral("no %1").arg(name))); }();      \
-        return found;                                                                                                  \
-    }()
+#define NEED(name) test_support::needItem(name, [&](const QString &n) { return find(app.settingsWindow(), n); })
 
 // Clicks an item once the layouts have placed it: a list that just changed moves its rows
 // when the next frame is polished, so the item must stay put for a few frames first. A refresh
