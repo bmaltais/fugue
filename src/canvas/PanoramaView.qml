@@ -44,8 +44,10 @@ Item {
     signal pressed
     signal leave
 
-    // The largest side the picture is given to the GPU at: every GPU has 8192, and a panorama above it is read smaller, once.
-    readonly property int textureCap: 8192
+    // The widest the picture is given to the GPU at, and why that is enough: 4096 across a panorama is 11 pixels a degree, twice what the
+    // face's frame holds at its default 24 mm (74 degrees over about 400 pixels: 5), and it is 43 MB on the GPU with its mip maps (8192:
+    // 171 MB, 128 MB of it decoded again for each face). A tight zoom magnifies it; the node's saved views are made from the file itself.
+    readonly property int textureCap: 4096
     readonly property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software
     readonly property bool active: editable && views.length > 0
 
@@ -128,17 +130,19 @@ Item {
         color: root.look.canvas
     }
 
-    // The picture, read once per file: the texture the shader samples. Not drawn itself.
+    // The picture: the texture the shader samples. Not drawn itself. A file is read through the "panorama" provider (panorama_provider.h),
+    // which decodes it once at the texture's size and hands the same pixels to a face that is rebuilt and to a second node on the same
+    // picture, so the Image does not cache its own copy.
     Image {
         id: panorama
         readonly property bool unreadable: status === Image.Error && root.source != root.fallback
+        readonly property string file: String(root.source)
         visible: false
-        source: unreadable ? root.fallback : root.source
+        source: unreadable ? root.fallback : file.startsWith("file:///") ? "image://panorama/" + root.textureCap + "/" + file.substring(8) : root.source
         asynchronous: true
         cache: false
         mipmap: true
         smooth: true
-        sourceSize.width: root.pixels.width > root.textureCap ? root.textureCap : 0
     }
 
     // The frame, at the view's aspect ratio, as large as fits between the two bands.

@@ -42,7 +42,7 @@ QImage madeUpPanorama(int width) {
     p.fillRect(image.rect(), sky);
     const auto x = [&](double lon) { return (lon + 180) / 360 * width; };
     const auto y = [&](double lat) { return (90 - lat) / 180 * height; };
-    for (int lon = -180; lon < 180; lon += 15) {
+    for (int lon = -165; lon < 180; lon += 15) { // none on the 0/360 edge itself: a thin line there tells the face from the kernel by its filter, not its edge
         p.setPen(QPen(QColor(255, 255, 255, lon % 90 == 0 ? 190 : 100), lon % 90 == 0 ? width / 700.0 : width / 1400.0));
         p.drawLine(QPointF(x(lon), 0), QPointF(x(lon), height));
     }
@@ -63,13 +63,23 @@ QImage madeUpPanorama(int width) {
         p.setFont(font);
         p.drawText(QRectF(x(lon) - width / 40.0, y(0) + height * 0.01, width / 20.0, height * 0.08), Qt::AlignCenter, QString::number(lon));
     }
-    const struct { double lon, lat; QColor colour; } discs[] = {{0, 0, "#e53935"}, {90, 0, "#43a047"}, {-90, 0, "#1e88e5"}, {180, 0, "#fdd835"},
+    const struct { double lon, lat; QColor colour; } discs[] = {{0, 0, "#e53935"}, {90, 0, "#43a047"}, {-90, 0, "#1e88e5"}, {135, 0, "#fdd835"},
                                                                  {0, 40, "#00acc1"}, {45, 20, "#d81b60"}, {-45, 30, "#fb8c00"}, {0, -40, "#8e24aa"}};
     for (const auto &disc : discs) {
         const double r = width / 360.0 * 4;
         p.setPen(QPen(Qt::white, width / 1000.0));
         p.setBrush(disc.colour);
         p.drawEllipse(QPointF(x(disc.lon), y(disc.lat)), r * 1.8, r * 1.8 * 0.75);
+    }
+    // A soft glow just short of the edge, drawn on both sides of it: smooth, so the bicubic kernel and the face's bilinear filter agree on it, and
+    // steep at the edge, so a texture that stops at its edge (as a coarse mip level does) instead of wrapping round it differs from the kernel.
+    for (const double centre : {178.5, 178.5 - 360}) {
+        QRadialGradient glow(QPointF(x(centre), y(5)), width / 360.0 * 4.5);
+        glow.setColorAt(0, QColor(255, 255, 255, 230));
+        glow.setColorAt(1, QColor(255, 255, 255, 0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(glow);
+        p.drawEllipse(QPointF(x(centre), y(5)), width / 360.0 * 4.5, width / 360.0 * 4.5);
     }
     return image;
 }
@@ -105,12 +115,13 @@ QByteArray graphOf(const QString &file) {
 })").arg(file).toUtf8();
 }
 
-// The mean difference per channel, 0..255, between two pictures of one size, leaving out `border` pixels all round.
-double meanDifference(const QImage &a, const QImage &b, int border) {
+// The mean difference per channel, 0..255, between two pictures of one size, leaving out `border` pixels all round and, when `columns`
+// is given, looking only at those columns (the band of the 0/360 seam).
+double meanDifference(const QImage &a, const QImage &b, int border, std::pair<int, int> columns = {0, 1 << 20}) {
     double sum = 0;
     qint64 n = 0;
     for (int y = border; y < a.height() - border; ++y)
-        for (int x = border; x < a.width() - border; ++x) {
+        for (int x = std::max(border, columns.first); x < std::min(a.width() - border, columns.second); ++x) {
             const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
             sum += qAbs(qRed(p) - qRed(q)) + qAbs(qGreen(p) - qGreen(q)) + qAbs(qBlue(p) - qBlue(q));
             n += 3;
@@ -164,7 +175,9 @@ private slots:
             QVERIFY(whole.copy(area).save(shots + "/" + name + ".png"));
         };
         // The face's own pixels of the frame, and the node's kernel at that size: the same picture.
-        const auto compare = [&](int view, const QString &name) {
+        // `seam`: the view is turned to the picture's 0/360 edge, which then runs down the middle of the frame: its band is compared on its own
+        // (a mean over the whole frame would hide a narrow band a coarse mip level makes where the texture's edge is clamped, not wrapped).
+        const auto compare = [&](int view, const QString &name, bool seam = false) {
             const QVariantMap now = r.app.model.panoramaViews("look");
             const QVariantMap v = now.value("views").toList().at(view).toMap();
             const fugue::panorama::Camera camera{v.value("yaw").toDouble(), v.value("pitch").toDouble(), v.value("roll").toDouble(), v.value("focal").toDouble()};
@@ -181,6 +194,15 @@ private slots:
             const double difference = meanDifference(seen, made, 3);
             qInfo("%s: the face and the saved picture differ by %.2f of 255", qPrintable(name), difference);
             QVERIFY2(difference < 5, qPrintable(QString("%1: %2").arg(name).arg(difference)));
+            if (seam) {
+                const int middle = seen.width() / 2, band = std::max(6, seen.width() / 25);
+                // Column by column: a seam is a line a pixel or two wide, which the band's mean would dilute.
+                double worst = 0;
+                for (int x = middle - band; x < middle + band; ++x)
+                    worst = std::max(worst, meanDifference(seen, made, 3, {x, x + 1}));
+                qInfo("%s: in the band of the seam (%d columns) the worst column differs by %.2f of 255", qPrintable(name), 2 * band, worst);
+                QVERIFY2(worst < 4, qPrintable(QString("%1: the seam band %2").arg(name).arg(worst)));
+            }
         };
 
         QTest::qWait(300);
@@ -227,7 +249,12 @@ private slots:
         QVERIFY(r.app.model.setPanoramaCamera("look", {{"yaw", 180}, {"pitch", 0}, {"focal", 18}}));
         QTest::qWait(300);
         shot("6-over-the-edge");
-        compare(0, "view1-over-the-edge");
+        compare(0, "view1-over-the-edge", true);
+        // Wide, so the texture is read two mip levels down: a texel is then about 4 of the picture's, and the edge is where it shows.
+        QVERIFY(r.app.model.setPanoramaCamera("look", {{"yaw", 180}, {"pitch", 5}, {"focal", 10}}));
+        QTest::qWait(300);
+        shot("6b-over-the-edge-wide");
+        compare(0, "view1-over-the-edge-wide", true);
         QVERIFY(r.app.model.setPanoramaCamera("look", {{"yaw", 20}, {"pitch", 86}, {"focal", 20}}));
         QTest::qWait(300);
         shot("7-at-the-pole");
