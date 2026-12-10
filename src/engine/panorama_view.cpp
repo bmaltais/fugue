@@ -74,6 +74,115 @@ std::array<double, 2> rayOf(double focal, int width, int height, double px, doub
 
 std::array<double, 2> longitudeLatitude(const Vec3 &d) { return {std::atan2(d[0], d[2]), std::asin(std::clamp(d[1], -1.0, 1.0))}; }
 
+QPointF uvOf(const Vec3 &direction) {
+    const auto [lon, lat] = longitudeLatitude(direction);
+    return {lon / (2 * kPi) + 0.5, 0.5 - lat / kPi};
+}
+
+Vec3 directionOf(double u, double v) {
+    const double lon = (u - 0.5) * 2 * kPi, lat = (0.5 - v) * kPi;
+    return {std::cos(lat) * std::sin(lon), std::sin(lat), std::cos(lat) * std::cos(lon)};
+}
+
+QPointF centreAt(double u, double v) { return {(u - 0.5) * 360.0, (0.5 - v) * 180.0}; }
+
+namespace {
+// The frame's ratio as whole numbers; a view that is not valid has none (the 3:2 default).
+std::array<int, 2> ratioOf(const View &view) { return parseAspect(view.aspect).value_or(std::array<int, 2>{3, 2}); }
+// The ray's tangents at the frame point (fx, fy): the kernel's own rayOf on a frame of the ratio's size, at the pixel edge fx, fy name.
+std::array<double, 2> rayAt(const View &view, double fx, double fy) {
+    const auto [across, down] = ratioOf(view);
+    return rayOf(view.camera.focal, across, down, across / 2.0 * (1 + fx) - 0.5, down / 2.0 * (1 - fy) - 0.5);
+}
+} // namespace
+
+QPointF spot(const View &view, double fx, double fy) {
+    const auto [tx, ty] = rayAt(view, fx, fy);
+    return uvOf(direction(rotation(view.camera), tx, ty));
+}
+
+bool contains(const View &view, const Vec3 &d) {
+    const Mat3 m = rotation(view.camera);
+    // The direction in the camera's own axes (the rotation is camera to world, so its transpose goes back).
+    const double x = m[0][0] * d[0] + m[1][0] * d[1] + m[2][0] * d[2];
+    const double y = m[0][1] * d[0] + m[1][1] * d[1] + m[2][1] * d[2];
+    const double z = m[0][2] * d[0] + m[1][2] * d[1] + m[2][2] * d[2];
+    if (z <= 1e-9)
+        return false;
+    const auto [ex, ey] = rayAt(view, 1, 1);
+    return std::fabs(x / z) <= ex + 1e-12 && std::fabs(y / z) <= ey + 1e-12;
+}
+
+double solidAngle(const View &view) {
+    const auto [a, b] = rayAt(view, 1, 1);
+    return 4 * std::asin(a * b / std::sqrt((1 + a * a) * (1 + b * b)));
+}
+
+int viewAt(const QList<View> &views, int selected, double u, double v) {
+    const Vec3 d = directionOf(u, v);
+    int best = -1;
+    double bestSize = 0;
+    for (int i = 0; i < views.size(); ++i) {
+        if (!contains(views.at(i), d))
+            continue;
+        const double size = solidAngle(views.at(i));
+        const bool same = best >= 0 && std::fabs(size - bestSize) <= 1e-9 * bestSize;
+        // A smaller frame wins; of one size the selected view, else the later one (the loop goes up, so a tie is later unless best is selected).
+        const bool wins = best < 0 || (same ? best != selected : size < bestSize);
+        if (wins) {
+            best = i;
+            bestSize = size;
+        }
+    }
+    return best;
+}
+
+QList<QList<QPointF>> footprint(const View &view) {
+    constexpr int kSteps = 32;
+    // Round the frame from its bottom left: along the bottom, up the right, back along the top, down the left.
+    const double corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    QList<QPointF> ring;
+    for (int side = 0; side < 4; ++side)
+        for (int step = 0; step < kSteps; ++step) {
+            const double t = double(step) / kSteps;
+            const double *from = corners[side], *to = corners[(side + 1) % 4];
+            ring.append(spot(view, from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t));
+        }
+    // Cut the ring where a step jumps across the picture (the short way round is over the 0/360 edge).
+    QList<QList<QPointF>> parts;
+    QList<QPointF> now;
+    for (qsizetype i = 0; i < ring.size(); ++i) {
+        const QPointF a = ring.at(i), b = ring.at((i + 1) % ring.size());
+        now.append(a);
+        const double jump = b.x() - a.x();
+        if (std::fabs(jump) <= 0.5)
+            continue;
+        const double edge = jump > 0 ? 0.0 : 1.0; // leaves by the left edge when it jumps right
+        const double beyond = jump > 0 ? b.x() - 1 : b.x() + 1;
+        const double crossAt = a.y() + (b.y() - a.y()) * (edge - a.x()) / (beyond - a.x());
+        now.append({edge, crossAt});
+        parts.append(now);
+        now = {{1 - edge, crossAt}};
+    }
+    if (parts.isEmpty()) {
+        ring.append(ring.first());
+        return {ring};
+    }
+    // The ring is closed: what is left after the last cut goes on into the first part.
+    QList<QPointF> joined = now;
+    joined.append(parts.takeFirst());
+    parts.prepend(joined);
+    if (parts.size() == 1) { // one crossing: the frame goes round a pole, from one edge of the picture to the other
+        const double pole = contains(view, {0, 1, 0}) ? 0.0 : 1.0;
+        QList<QPointF> &line = parts.first();
+        const QPointF first = line.first(), last = line.last();
+        line.append({last.x(), pole});
+        line.append({first.x(), pole});
+        line.append(first);
+    }
+    return parts;
+}
+
 QList<View> viewsFromText(const QString &text, QString *problem) {
     const auto fail = [&](const QString &why) {
         if (problem)

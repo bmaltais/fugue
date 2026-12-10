@@ -77,24 +77,31 @@ private slots:
         QCOMPARE(viewsOf(app.model).first().toObject().value("focal").toDouble(), 24.0);
     }
 
-    void addingAViewKeepsTheCameraAndSelectsTheNewOne() {
+    void addingAViewAtAClickedDirectionKeepsTheLensAndShapeAndTheOthersAsTheyAre() {
         QTemporaryDir files;
         App app(load(graphOf(panoramaFile(files.filePath("a.png")))));
-        QVERIFY(app.model.setPanoramaCamera("look", {{"yaw", 40}, {"pitch", 10}, {"focal", 35}}));
+        QVERIFY(app.model.setPanoramaCamera("look", {{"yaw", 40}, {"pitch", 10}, {"roll", 7}, {"focal", 35}}));
         QVERIFY(app.model.setPanoramaAspect("look", "16:9"));
         QCOMPARE(app.model.undoStack()->count(), 2);
-        QVERIFY(app.model.addPanoramaView("look"));
+        const QJsonObject first = viewsOf(app.model).at(0).toObject();
+        QVERIFY(app.model.addPanoramaView("look", -120.123, 20));
         QCOMPARE(app.model.undoStack()->count(), 3); // views and selected together: one step
         QVariantMap now = app.model.panoramaViews("look");
         QCOMPARE(now.value("selected").toInt(), 1);
         QCOMPARE(now.value("views").toList().size(), 2);
-        QCOMPARE(now.value("views").toList().at(1).toMap().value("yaw").toDouble(), 40.0);
-        QCOMPARE(now.value("views").toList().at(1).toMap().value("aspect").toString(), QString("16:9"));
-        // The new view moves alone.
-        QVERIFY(app.model.setPanoramaCamera("look", {{"yaw", -75}}));
-        QCOMPARE(viewsOf(app.model).at(0).toObject().value("yaw").toDouble(), 40.0);
-        QCOMPARE(viewsOf(app.model).at(1).toObject().value("yaw").toDouble(), -75.0);
-        // Undo takes the move, then the whole add: the one view and its selection come back together.
+        QCOMPARE(viewsOf(app.model).at(0).toObject(), first); // views already there never change
+        const QVariantMap added = now.value("views").toList().at(1).toMap();
+        QCOMPARE(added.value("yaw").toDouble(), -120.12);
+        QCOMPARE(added.value("pitch").toDouble(), 20.0);
+        QCOMPARE(added.value("roll").toDouble(), 0.0);
+        QCOMPARE(added.value("focal").toDouble(), 35.0);
+        QCOMPARE(added.value("aspect").toString(), QString("16:9"));
+        // A direction beyond a pole or a turn is held to its range.
+        QVERIFY(app.model.addPanoramaView("look", 200, 120));
+        QCOMPARE(viewsOf(app.model).at(2).toObject().value("yaw").toDouble(), -160.0);
+        QCOMPARE(viewsOf(app.model).at(2).toObject().value("pitch").toDouble(), 90.0);
+        QVERIFY(!app.model.addPanoramaView("look", qQNaN(), 0));
+        // Undo takes the add: the views and their selection come back together.
         app.model.undo();
         app.model.undo();
         now = app.model.panoramaViews("look");
@@ -104,13 +111,38 @@ private slots:
         QCOMPARE(app.model.panoramaViews("look").value("selected").toInt(), 1);
     }
 
+    // A view moved or zoomed on the map is the view shown from then on, in the same undo step.
+    void aCameraWrittenForAnotherViewSelectsItInOneStep() {
+        QTemporaryDir files;
+        App app(load(graphOf(panoramaFile(files.filePath("a.png")))));
+        QVERIFY(app.model.addPanoramaView("look", 90, 0));
+        QVERIFY(app.model.addPanoramaView("look", -90, 0));
+        QCOMPARE(app.model.panoramaViews("look").value("selected").toInt(), 2);
+        const int steps = app.model.undoStack()->count();
+        QVERIFY(app.model.setPanoramaCamera("look", {{"yaw", 120}, {"pitch", 15}}, 1));
+        QCOMPARE(app.model.undoStack()->count(), steps + 1);
+        QCOMPARE(app.model.panoramaViews("look").value("selected").toInt(), 1);
+        QCOMPARE(viewsOf(app.model).at(1).toObject().value("yaw").toDouble(), 120.0);
+        QCOMPARE(viewsOf(app.model).at(1).toObject().value("pitch").toDouble(), 15.0);
+        QCOMPARE(viewsOf(app.model).at(2).toObject().value("yaw").toDouble(), -90.0); // the others stay
+        QCOMPARE(viewsOf(app.model).at(0).toObject().value("yaw").toDouble(), 0.0);
+        QVERIFY(app.model.setPanoramaCamera("look", {{"focal", 50}}, 0)); // by the wheel over an outline
+        QCOMPARE(app.model.panoramaViews("look").value("selected").toInt(), 0);
+        QCOMPARE(viewsOf(app.model).at(0).toObject().value("focal").toDouble(), 50.0);
+        QVERIFY(!app.model.setPanoramaCamera("look", {{"focal", 50}}, 9)); // no such view
+        app.model.undo();
+        QCOMPARE(app.model.panoramaViews("look").value("selected").toInt(), 1);
+        QCOMPARE(viewsOf(app.model).at(0).toObject().value("focal").toDouble(), 24.0);
+        // The selected view moved by its own index is no selection change.
+        QVERIFY(app.model.setPanoramaCamera("look", {{"yaw", 100}}, 1));
+        QCOMPARE(app.model.panoramaViews("look").value("selected").toInt(), 1);
+    }
+
     void selectingEditingAndRemovingViews() {
         QTemporaryDir files;
         App app(load(graphOf(panoramaFile(files.filePath("a.png")))));
-        for (int i = 0; i < 3; ++i) {
-            QVERIFY(app.model.addPanoramaView("look"));
-            QVERIFY(app.model.setPanoramaCamera("look", {{"yaw", 10.0 * (i + 1)}}));
-        }
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(app.model.addPanoramaView("look", 10.0 * (i + 1), 0));
         QCOMPARE(viewsOf(app.model).size(), 4);
         QCOMPARE(app.model.panoramaViews("look").value("selected").toInt(), 3);
         QVERIFY(app.model.selectPanoramaView("look", 1));
@@ -139,8 +171,8 @@ private slots:
         QTemporaryDir files;
         App app(load(graphOf(panoramaFile(files.filePath("a.png")))));
         for (int i = 1; i < fugue::panorama::kMaxViews; ++i)
-            QVERIFY(app.model.addPanoramaView("look"));
-        QVERIFY(!app.model.addPanoramaView("look"));
+            QVERIFY(app.model.addPanoramaView("look", i, 0));
+        QVERIFY(!app.model.addPanoramaView("look", 0, 0));
         QCOMPARE(viewsOf(app.model).size(), fugue::panorama::kMaxViews);
     }
 
@@ -150,18 +182,18 @@ private slots:
             App app(load(graphOf(panoramaFile(files.filePath("a.png")), R"("views": {"from": "load.image"})")));
             QVERIFY(!app.model.panoramaViews("look").value("editable").toBool());
             QVERIFY(!app.model.setPanoramaCamera("look", {{"yaw", 3}}));
-            QVERIFY(!app.model.addPanoramaView("look"));
+            QVERIFY(!app.model.addPanoramaView("look", 0, 0));
             QCOMPARE(app.model.undoStack()->count(), 0);
         }
         App broken(load(graphOf(panoramaFile(files.filePath("a.png")), R"("views": "[]")")));
         const QVariantMap now = broken.model.panoramaViews("look");
         QVERIFY(!now.value("editable").toBool());
         QVERIFY(now.value("problem").toString().contains("no view"));
-        QVERIFY(!broken.model.addPanoramaView("look"));
+        QVERIFY(!broken.model.addPanoramaView("look", 0, 0));
     }
 
-    // The face in the window: the chips, the pointer and the wheel write through the model, one undo step each.
-    void theFaceAddsSelectsDragsAndZoomsInOneStepEach() {
+    // The face in the window: the map's clicks, drags and wheel and the live view's drag and wheel write through the model, one undo step each.
+    void theMapAddsPicksMovesAndZoomsInOneStepEach() {
         QTemporaryDir files;
         RunApp r(graphOf(panoramaFile(files.filePath("a.png"))));
         QVERIFY(r.app.open());
@@ -176,54 +208,113 @@ private slots:
             QCOMPARE(status->property("text").toString(), QString("The 360 view needs a GPU."));
             QVERIFY(!r.byName("panoramaLook")->isVisible());
         }
-        QQuickItem *add = r.byName("panoramaAdd");
-        QVERIFY(add);
-        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.scene(add, add->width() / 2, add->height() / 2));
+        QVERIFY(!r.byName("panoramaAdd")); // no Add view button, no chips
+        QVERIFY(!r.byName("panoramaChip0"));
+        QQuickItem *map = r.byName("panoramaMap");
+        QVERIFY(map);
+        QCOMPARE(map->width(), 2 * map->height()); // the panorama is 2:1
+        const auto at = [&](double u, double v) { return r.scene(map, u * map->width(), v * map->height()); };
+        const auto view = [&](int i) { return viewsOf(r.app.model).at(i).toObject(); };
+
+        // A click on an empty spot adds a view centred there (yaw from the click's x, pitch from its height), and picks it.
+        QVERIFY(!r.byName("panoramaRemove")->isVisible()); // one view stays: no x
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, at(0.8, 0.3));
         QTRY_COMPARE(viewsOf(r.app.model).size(), 2);
         QCOMPARE(r.steps(), 1);
         QCOMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 1);
+        QVERIFY2(qAbs(view(1).value("yaw").toDouble() - 108) < 1.0, qPrintable(QString::number(view(1).value("yaw").toDouble())));
+        QVERIFY2(qAbs(view(1).value("pitch").toDouble() - 36) < 1.0, qPrintable(QString::number(view(1).value("pitch").toDouble())));
+        QCOMPARE(view(0).value("yaw").toDouble(), 0.0); // the first view never changed
 
-        // A drag: the picture follows the pointer, so dragging right looks left; one step at the release, none for a click.
+        // A click on an outline picks that view, one step; on the picked one nothing is written.
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, at(0.5, 0.5));
+        QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 0);
+        QCOMPARE(r.steps(), 2);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, at(0.5, 0.5));
+        QCOMPARE(r.steps(), 2);
+
+        // A drag on the picked outline moves its centre (the pointer's 0.1 of the width is 36 degrees): one step, none for a click.
+        r.app.drag(Qt::LeftButton, at(0.5, 0.5), at(0.6, 0.5));
+        QTRY_COMPARE(r.steps(), 3);
+        QVERIFY2(qAbs(view(0).value("yaw").toDouble() - 36) < 2.0, qPrintable(QString::number(view(0).value("yaw").toDouble())));
+        QCOMPARE(view(0).value("pitch").toDouble(), 0.0);
+        QCOMPARE(view(1).value("yaw").toDouble(), view(1).value("yaw").toDouble());
+
+        // A drag on another outline moves that view and picks it, in one step.
+        r.app.drag(Qt::LeftButton, at(0.8, 0.3), at(0.7, 0.35));
+        QTRY_COMPARE(r.steps(), 4);
+        QCOMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 1);
+        QVERIFY2(qAbs(view(1).value("yaw").toDouble() - 72) < 2.0, qPrintable(QString::number(view(1).value("yaw").toDouble())));
+        QVERIFY2(qAbs(view(1).value("pitch").toDouble() - 27) < 2.0, qPrintable(QString::number(view(1).value("pitch").toDouble())));
+        QVERIFY2(qAbs(view(0).value("yaw").toDouble() - 36) < 2.0, "the other view stays");
+
+        // The wheel over an outline: a run of notches is one step after a pause, on that view, whichever was picked.
+        const auto wheel = [&](const QPoint &where, int notches) {
+            for (int i = 0; i < notches; ++i) {
+                QWheelEvent event(where, r.app.window->mapToGlobal(where), QPoint(), QPoint(0, 120), Qt::NoButton, {}, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(r.app.window, &event);
+                QTest::qWait(30);
+            }
+        };
+        wheel(at(0.6, 0.5), 3); // view 1 (index 0) is under (0.6, 0.5); view 2 is the picked one
+        QTRY_COMPARE_WITH_TIMEOUT(r.steps(), 5, 3000);
+        QVERIFY(qAbs(view(0).value("focal").toDouble() - 24 * std::pow(1.1, 3)) < 0.2);
+        QCOMPARE(view(1).value("focal").toDouble(), 24.0);
+        QCOMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 0);
+
+        // The live view below the map: a drag looks around (the picture follows the pointer), a click writes nothing.
         QQuickItem *pointer = r.byName("panoramaPointer");
         QVERIFY(pointer);
-        const QPoint from = r.scene(pointer, pointer->width() / 2, pointer->height() / 2);
-        r.app.drag(Qt::LeftButton, from, from + QPoint(60, 0));
-        QTRY_COMPARE(r.steps(), 2);
-        const double yaw = viewsOf(r.app.model).at(1).toObject().value("yaw").toDouble();
-        QVERIFY2(yaw < -3 && yaw > -90, qPrintable(QString::number(yaw)));
-        QCOMPARE(viewsOf(r.app.model).at(0).toObject().value("yaw").toDouble(), 0.0);
+        const QPoint from = r.centre(pointer);
+        const double yaw = view(0).value("yaw").toDouble();
+        r.app.drag(Qt::LeftButton, from, from + QPoint(40, 0));
+        QTRY_COMPARE(r.steps(), 6);
+        QVERIFY(view(0).value("yaw").toDouble() < yaw - 3);
         r.app.drag(Qt::LeftButton, from, from + QPoint(1, 1));
-        QCOMPARE(r.steps(), 2);
-        r.app.drag(Qt::LeftButton, from, from + QPoint(0, 40)); // down: looks up
-        QTRY_COMPARE(r.steps(), 3);
-        QVERIFY(viewsOf(r.app.model).at(1).toObject().value("pitch").toDouble() > 3);
-
-        // The wheel: a run of notches is one step after a pause, and zooming in is a longer focal length.
-        const QPointF at = pointer->mapToScene(QPointF(pointer->width() / 2, pointer->height() / 2));
-        for (int i = 0; i < 3; ++i) {
-            QWheelEvent wheel(at, r.app.window->mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton, {}, Qt::NoScrollPhase, false);
-            QCoreApplication::sendEvent(r.app.window, &wheel);
-            QTest::qWait(30);
-        }
-        QTRY_COMPARE_WITH_TIMEOUT(r.steps(), 4, 3000);
-        QVERIFY(qAbs(viewsOf(r.app.model).at(1).toObject().value("focal").toDouble() - 24 * std::pow(1.1, 3)) < 0.2);
-        QCOMPARE(r.app.model.panoramaViews("look").value("views").toList().size(), 2);
-
-        // Chip 1 selects the first view (a step), and removing the second leaves one.
-        QQuickItem *first = r.byName("panoramaChip0");
-        QVERIFY(first);
-        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.scene(first, first->width() / 2, first->height() / 2));
-        QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 0);
-        QCOMPARE(r.steps(), 5);
-        QQuickItem *remove = r.byName("panoramaRemove");
-        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.scene(remove, remove->width() / 2, remove->height() / 2));
-        QTRY_COMPARE(viewsOf(r.app.model).size(), 1);
         QCOMPARE(r.steps(), 6);
+
+        // Delete removes the picked view, and the x on its outline too; the last one stays.
+        QTest::keyClick(r.app.window, Qt::Key_Delete);
+        QTRY_COMPARE(viewsOf(r.app.model).size(), 1);
+        QCOMPARE(r.steps(), 7);
+        QTest::keyClick(r.app.window, Qt::Key_Delete);
+        QCOMPARE(viewsOf(r.app.model).size(), 1);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, at(0.1, 0.8));
+        QTRY_COMPARE(viewsOf(r.app.model).size(), 2);
+        QQuickItem *remove = r.byName("panoramaRemove");
+        QTRY_VERIFY(remove->isVisible());
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(remove));
+        QTRY_COMPARE(viewsOf(r.app.model).size(), 1);
+        QCOMPARE(r.steps(), 9);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // An outline across the 0/360 edge is picked from both sides of it.
+    void aViewOverTheEdgeIsPickedOnBothSides() {
+        QTemporaryDir files;
+        RunApp r(graphOf(panoramaFile(files.filePath("a.png"))));
+        QVERIFY(r.app.open());
+        r.app.window->resize(1000, 700);
+        QVERIFY(r.app.model.addPanoramaView("look", 90, 0));
+        QVERIFY(r.app.model.setPanoramaCamera("look", {{"yaw", 180}}, 0));
+        QVERIFY(r.app.model.selectPanoramaView("look", 1));
+        r.app.model.select({"look"});
+        QQuickItem *map = nullptr;
+        QTRY_VERIFY((map = r.byName("panoramaMap")) && map->width() > 100);
+        const int base = r.steps();
+        const auto clickAt = [&](double u) { QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.scene(map, u * map->width(), 0.5 * map->height())); };
+        clickAt(0.02); // view 1 looks at yaw 180: its frame spans u 0.9 to 1 and on from 0 to 0.1
+        QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 0);
+        QCOMPARE(r.steps(), base + 1);
+        QVERIFY(r.app.model.selectPanoramaView("look", 1));
+        clickAt(0.98);
+        QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 0);
+        QCOMPARE(r.steps(), base + 3);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
     // A wheel run or a key run waits half a second to be announced; whatever else happens in that time announces it first, so no zoom is
-    // lost: Add view, a chip, the shape, and a write from elsewhere (an undo, an agent, another window).
+    // lost: a click on the map (an add, a pick), the shape, the x, and a write from elsewhere (an undo, an agent, another window).
     void aRunNotAnnouncedYetIsKeptByWhatComesNext() {
         QTemporaryDir files;
         RunApp r(graphOf(panoramaFile(files.filePath("a.png"))));
@@ -231,7 +322,9 @@ private slots:
         r.app.window->resize(1000, 700);
         r.app.model.select({"look"});
         QQuickItem *pointer = nullptr;
+        QQuickItem *map = nullptr;
         QTRY_VERIFY((pointer = r.byName("panoramaPointer")) && pointer->width() > 100);
+        QVERIFY((map = r.byName("panoramaMap")));
         const auto zoom = [&](int notches) {
             const QPointF at = pointer->mapToScene(QPointF(pointer->width() / 2, pointer->height() / 2));
             for (int i = 0; i < notches; ++i) {
@@ -240,41 +333,38 @@ private slots:
                 QTest::qWait(20);
             }
         };
-        const auto click = [&](const QString &name) {
-            QQuickItem *target = r.byName(name);
-            QVERIFY2(target, qPrintable(name));
-            QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(target));
-        };
+        const auto clickMap = [&](double u, double v) { QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.scene(map, u * map->width(), v * map->height())); };
         const auto focalOf = [&](int view) { return viewsOf(r.app.model).at(view).toObject().value("focal").toDouble(); };
 
-        // Add view straight after a zoom: the zoom is the first view's, and the copy has it too.
+        // A click on an empty spot straight after a zoom: the zoom is the first view's, and the new view has it too.
         zoom(3);
-        click("panoramaAdd");
+        clickMap(0.8, 0.3);
         QTRY_COMPARE(viewsOf(r.app.model).size(), 2);
         QVERIFY2(qAbs(focalOf(0) - 24 * std::pow(1.1, 3)) < 0.2, qPrintable(QString::number(focalOf(0))));
         QVERIFY2(qAbs(focalOf(1) - focalOf(0)) < 0.01, qPrintable(QString::number(focalOf(1))));
         QCOMPARE(r.steps(), 2);
 
-        // A chip straight after a zoom of the second view: the zoom is written before the first view is shown.
+        // A pick straight after a zoom of the second view: the zoom is written before the first view is shown.
         zoom(2);
-        click("panoramaChip0");
+        clickMap(0.5, 0.5);
         QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 0);
         QVERIFY2(qAbs(focalOf(1) - 24 * std::pow(1.1, 5)) < 0.3, qPrintable(QString::number(focalOf(1))));
         QCOMPARE(r.steps(), 4);
 
-        // The shape from the menu's own signal path is the same flush; a write from elsewhere keeps the pending zoom, on top of itself.
+        // A write from elsewhere keeps the pending zoom, on top of itself.
         zoom(2);
         QVERIFY(r.app.model.setPanoramaAspect("look", "16:9"));
         QTRY_VERIFY2(qAbs(focalOf(0) - 24 * std::pow(1.1, 5)) < 0.3, qPrintable(QString::number(focalOf(0))));
         QCOMPARE(viewsOf(r.app.model).at(0).toObject().value("aspect").toString(), QString("16:9"));
         QCOMPARE(r.steps(), 6);
 
-        // Remove straight after a zoom: the zoom is written, then the view goes.
-        click("panoramaChip1");
-        QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 1);
+        // The x straight after a zoom: the zoom is written, then the view goes.
+        QVERIFY(r.app.model.selectPanoramaView("look", 1));
         const int steps = r.steps();
         zoom(2);
-        click("panoramaRemove");
+        QQuickItem *remove = r.byName("panoramaRemove");
+        QTRY_VERIFY(remove->isVisible());
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(remove));
         QTRY_COMPARE(viewsOf(r.app.model).size(), 1);
         QCOMPARE(r.steps(), steps + 2);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
@@ -287,7 +377,7 @@ private slots:
         RunApp r(graphOf(panorama));
         QVERIFY(r.app.open());
         QCOMPARE(r.runs->imageFile("look"), panorama); // before a run: the picture it looks into
-        QVERIFY(r.app.model.addPanoramaView("look"));
+        QVERIFY(r.app.model.addPanoramaView("look", 90, 0));
         QVERIFY(r.app.model.setPanoramaAspect("look", "1:1"));
         QVERIFY(r.app.model.selectPanoramaView("look", 0));
         r.run();

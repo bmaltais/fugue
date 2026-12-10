@@ -23,6 +23,7 @@
 #include "engine/freeze.h"
 #include "engine/groups.h"
 #include "engine/media.h"
+#include "engine/panorama_view.h"
 #include "engine/paths.h"
 #include "engine/run_times.h"
 #include "nodes/picture_sizes.h"
@@ -67,8 +68,6 @@ QString predictedText(const QJsonObject &sizes) {
 
 // How much of a text being written its card's overlay gets: more than it can show, and little to lay out ten times a second.
 constexpr qsizetype kLiveTextShown = 1200;
-// 360 View's face (canvas/PanoramaView.qml): height over width of its slot, whatever the shape of the panorama or of the view.
-constexpr qreal kPanoramaFaceAspect = 0.8;
 
 QStringList levelsOf(const QString &path) {
     QStringList levels;
@@ -969,7 +968,7 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         {
             image(cropped.thumbnail, cropped.width, cropped.height, {});
             if (info.panorama)
-                state.insert("thumbnailAspect", kPanoramaFaceAspect); // the slot is the look-around, not the 2:1 picture
+                state.insert("thumbnailAspect", panorama::kFaceAspect); // the slot is the look-around, not the 2:1 picture
             if (!m_tabs.value(tab).nodes.value(info.cropFrom).replayed) // an old run's picture resets no frame
                 state.insert("thumbnailId", cropped.id);
         }

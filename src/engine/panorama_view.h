@@ -16,6 +16,7 @@
 //    tx = (px + 0.5 - W / 2) / (L / 2) * 18 / f, ty = -(py + 0.5 - H / 2) / (L / 2) * 18 / f.
 
 #include <QList>
+#include <QPointF>
 #include <QString>
 
 #include <array>
@@ -35,6 +36,9 @@ constexpr int kMinSide = 64;
 constexpr int kMaxSide = 4096;
 // The most views one node holds (its `selected` input's max is one less: tests/nodes/test_panorama_view.cpp checks the manifest).
 constexpr int kMaxViews = 32;
+// The height over the width of the node's face on the canvas: the map (the panorama, 2:1: half the width) over the lens band and the
+// live view of the selected view (canvas/PanoramaView.qml).
+constexpr double kFaceAspect = 1.25;
 // The shapes a view may take (Image Size's list); "<across>:<down>".
 const QStringList &aspectChoices();
 
@@ -72,6 +76,28 @@ std::array<double, 2> rayOf(double focal, int width, int height, double px, doub
 
 // Longitude and latitude in radians of a world direction (unit).
 std::array<double, 2> longitudeLatitude(const Vec3 &direction);
+
+// ---- The panorama map (#1135): where a view is on the picture ---------------------------------------------------------------
+// A place on the picture is (u, v), each 0..1 from the top left, as in the formulas above; a view's centre is its yaw and pitch.
+
+// The (u, v) of a world direction (unit) and the direction of a (u, v).
+QPointF uvOf(const Vec3 &direction);
+Vec3 directionOf(double u, double v);
+// The yaw and pitch (degrees) that centre a view on (u, v): (yaw, pitch) of a QPointF.
+QPointF centreAt(double u, double v);
+// The (u, v) where the view's frame point (fx, fy) looks, each -1..1 across and up the frame (0, 0 is its middle, 1, 1 its top right).
+QPointF spot(const View &view, double fx, double fy);
+// Whether the world direction (unit) is inside the view's frame, so exactly across the 0/360 edge and over the poles.
+bool contains(const View &view, const Vec3 &direction);
+// The solid angle the frame covers, in steradians.
+double solidAngle(const View &view);
+// The view under a click on (u, v): of those whose frame holds it the smallest, the selected one before the others of its size, then the
+// later one; -1 when none does.
+int viewAt(const QList<View> &views, int selected, double u, double v);
+// The frame's edge on the picture as lines of (u, v), 32 steps to a side: curved (a straight edge of the frame is a great circle), cut
+// where it crosses the 0/360 edge (each piece stops at u = 0 or 1 and goes on at the other), and, when the frame holds a pole, one line from
+// edge to edge closed along the top or bottom of the picture. A frame inside the picture is one closed line (its first point again last).
+QList<QList<QPointF>> footprint(const View &view);
 
 // The views the node's `views` input holds, as JSON text: an array of {yaw, pitch, roll, focal, aspect}. A key left out has its default;
 // one of the wrong type (a number as text, an entry that is no object) is refused, not defaulted. `problem` says what is wrong with

@@ -1,23 +1,29 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
 import Fugue
 import "../kit"
 import "widgets"
 
-// 360 View's face (spec 14.2): the view the node will cut out of its panorama, live. The picture is uploaded to the GPU once and a
-// shader (shaders/panorama/panorama.frag, the kernel's own projection) looks through the selected view's camera, so a drag or the
-// wheel never costs a CPU re-projection. Drag looks around (the picture follows the pointer), the wheel changes the focal length
-// (Shift+wheel rolls), the arrows, + and - do the same from the keyboard. The frame has the view's aspect ratio; the focal length
-// (typed or from the wheel) and the field of view along the frame's long side are shown. The views are chips: select one, Add view
-// keeps the camera as a new one, the shape is a menu and a view can be removed. It knows nothing of nodes or the canvas: give it the
-// views; it announces what a person does, one signal per gesture.
+// 360 View's face (spec 14.2, #1135): the whole panorama as a map with each view's frame drawn on it as a numbered outline, and below
+// it the selected view, live. On the map a click on an empty spot adds a view centred there, a click on an outline picks that view, a
+// drag moves it, the wheel over it changes its focal length and the x on the picked outline (or Delete) removes it. Below, the picture
+// is uploaded to the GPU once and a shader (shaders/panorama/panorama.frag, the kernel's own projection) looks through the selected
+// view's camera, so a drag or the wheel never costs a CPU re-projection. Drag looks around (the picture follows the pointer), the wheel
+// changes the focal length (Shift+wheel rolls), the arrows, + and - do the same from the keyboard (PageUp and PageDown pick the
+// previous and next view, Insert adds one beside this one). The frame has the view's aspect ratio; the focal length (typed or from the
+// wheel) and the field of view along the frame's long side are shown, and the shape is a menu. The outlines are the kernel's own
+// projection too (PanoramaGeometry.footprint), and a click is found by projecting its direction into each view (viewAt), so both are
+// exact across the 0/360 edge and at the poles. It knows nothing of nodes or the canvas: give it the views; it announces what a person
+// does, one signal per gesture.
 //
 // Input:  source (the panorama's file), fallback (a smaller copy of it for a file Qt cannot read), pixels (the file's size), views
 //         ([{yaw, pitch, roll, focal, aspect}]), selected, editable, problem (what is wrong with the views, said instead of the picture),
 //         wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any), ownWheel (off on a canvas card, which gives it the wheel).
-// Output: looked({yaw, pitch, roll, focal}: the numbers the gesture changed) at the end of a drag, a typed focal length, a key, and half a second after the last wheel step
-//         of a run; shaped(aspect), added(), picked(index), removed(index), pressed, leave (Escape: the Graph's keys again).
+// Output: looked({yaw, pitch, roll, focal}: the numbers the gesture changed, index: the view they belong to) at the end of a drag, a typed
+//         focal length, a key, and half a second after the last wheel step of a run; shaped(aspect), added(yaw, pitch), picked(index),
+//         removed(index), pressed, leave (Escape: the Graph's keys again).
 // On the software renderer there is no shader to draw with: it says so, and the rest still works.
 Item {
     id: root
@@ -36,9 +42,9 @@ Item {
     containmentMask: CardTopMask { item: root; card: root.card }
     property real cornerRadius: 0
 
-    signal looked(var camera)
+    signal looked(var camera, int index)
     signal shaped(string aspect)
-    signal added
+    signal added(double yaw, double pitch)
     signal picked(int index)
     signal removed(int index)
     signal pressed
@@ -51,20 +57,28 @@ Item {
     readonly property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software
     readonly property bool active: editable && views.length > 0
 
-    readonly property var chosen: views[Math.min(selected, views.length - 1)] ?? ({yaw: 0, pitch: 0, roll: 0, focal: 24, aspect: "3:2"})
-    // The camera as it is now: a gesture's, until it ends, else the selected view's.
+    // The view shown below the map: the selected one, or the one a gesture on the map is working on until it ends (it is selected then).
     property var live: null
-    property var liveBase: null // the selected view's camera when `live` began: what a gesture changed is what differs from it
+    property int liveIndex: 0 // the view `live` belongs to
+    property var liveBase: null // that view's camera when `live` began: what a gesture changed is what differs from it
+    readonly property int shown: Math.max(0, Math.min(live !== null ? liveIndex : selected, views.length - 1))
+    readonly property var chosen: views[shown] ?? ({yaw: 0, pitch: 0, roll: 0, focal: 24, aspect: "3:2"})
+    // The camera as it is now: a gesture's, until it ends, else the shown view's.
     readonly property var camera: live ?? chosen
     readonly property size shape: PanoramaGeometry.ratio(chosen.aspect)
     readonly property real frameAspect: shape.height > 0 ? shape.width / shape.height : 1.5
     readonly property real fieldOfView: PanoramaGeometry.fieldOfView(camera.focal)
     readonly property var axes: PanoramaGeometry.axes(camera.yaw, camera.pitch, camera.roll)
     readonly property real band: 9 * look.unit
+    readonly property real margin: look.unit
+    readonly property real mapWidth: Math.max(0, width - 2 * margin)
+    readonly property real mapHeight: mapWidth / 2 // the panorama is 2:1
+    readonly property real mapBottom: margin + mapHeight
+    readonly property color mark: look.tabColors.length > 2 ? look.tabColors[2] : look.accent // the picked view, as a chosen chip was
 
     Accessible.role: Accessible.Graphic
     Accessible.name: qsTr("360 view")
-    Accessible.description: qsTr("Drag to look around, the wheel to zoom, Shift and the wheel to roll. The arrows look, plus and minus zoom.")
+    Accessible.description: qsTr("Drag to look around, the wheel to zoom, Shift and the wheel to roll. The arrows look, plus and minus zoom. Page up and down pick a view, Insert adds one, Delete removes it.")
     activeFocusOnTab: true
 
     // The views changed under a gesture that is not announced yet (an undo, an agent's write, an edit elsewhere: the face's own writes
@@ -76,11 +90,16 @@ Item {
         wheelTimer.stop()
         live = null
     }
-    // Shows `changes` of the camera now; `flush` announces them.
-    function aim(changes) {
-        if (live === null)
-            liveBase = {yaw: chosen.yaw, pitch: chosen.pitch, roll: chosen.roll, focal: chosen.focal}
-        const next = Object.assign({yaw: camera.yaw, pitch: camera.pitch, roll: camera.roll, focal: camera.focal}, changes)
+    // Shows `changes` of view `index`'s camera (the shown view's when left out) now; `flush` announces them. Another view's run is announced first.
+    function aim(changes, index = shown) {
+        if (live !== null && index !== liveIndex)
+            flush()
+        const start = live ?? views[index] ?? chosen
+        if (live === null) {
+            liveIndex = index
+            liveBase = {yaw: start.yaw, pitch: start.pitch, roll: start.roll, focal: start.focal}
+        }
+        const next = Object.assign({yaw: start.yaw, pitch: start.pitch, roll: start.roll, focal: start.focal}, changes)
         next.pitch = Math.max(-90, Math.min(90, next.pitch))
         next.focal = Math.max(PanoramaGeometry.minFocal, Math.min(PanoramaGeometry.maxFocal, next.focal))
         live = next
@@ -90,6 +109,7 @@ Item {
         if (live === null)
             return
         const done = live
+        const index = liveIndex
         live = null
         const changed = {}
         for (const key of ["yaw", "pitch", "roll", "focal"]) {
@@ -97,11 +117,11 @@ Item {
                 changed[key] = done[key]
         }
         if (Object.keys(changed).length > 0)
-            root.looked(changed)
+            root.looked(changed, index)
     }
     // A step (a key or the wheel) shows at once and is announced after a pause, so a run of them is one undo step.
-    function step(changes) {
-        aim(changes)
+    function step(changes, index = shown) {
+        aim(changes, index)
         wheelTimer.restart()
     }
     Timer {
@@ -110,17 +130,28 @@ Item {
         onTriggered: root.flush()
     }
 
-    // The wheel, from the view's own pointer or from the canvas: whether it was this view's.
-    function wheelBy(event) {
+    // The view under a point of the map (the item's own coordinates), -1 for none or off the map.
+    function viewAtMap(x, y) {
+        if (x < 0 || y < 0 || x > map.width || y > map.height || map.width <= 0)
+            return -1
+        return PanoramaGeometry.viewAt(views, selected, x / map.width, y / map.height)
+    }
+    // The wheel, from the view's own pointer or from the canvas (`at`: the pointer in the window's coordinates): whether it was this
+    // view's. Over a view's outline on the map it is that view's; anywhere else the shown view's.
+    function wheelBy(event, at) {
+        const local = at !== undefined ? map.mapFromItem(null, at.x, at.y) : null
+        const over = local !== null ? viewAtMap(local.x, local.y) : -1
+        const index = over >= 0 ? over : shown
         const any = root.wheelModifiers === Qt.KeyboardModifierMask
         if (!root.active || !root.enabled || event.angleDelta.y === 0 || (event.modifiers & Qt.ControlModifier)
                 || (!any && (event.modifiers & root.wheelModifiers) !== root.wheelModifiers))
             return false
         const notches = event.angleDelta.y / 120
+        const base = live !== null && index === liveIndex ? live : views[index] ?? chosen
         if (event.modifiers & Qt.ShiftModifier)
-            step({roll: camera.roll + notches})
+            step({roll: base.roll + notches}, index)
         else
-            step({focal: camera.focal * Math.pow(1.1, notches)})
+            step({focal: base.focal * Math.pow(1.1, notches)}, index)
         return true
     }
 
@@ -130,30 +161,182 @@ Item {
         color: root.look.canvas
     }
 
-    // The picture: the texture the shader samples. Not drawn itself. A file is read through the "panorama" provider (panorama_provider.h),
-    // which decodes it once at the texture's size and hands the same pixels to a face that is rebuilt and to a second node on the same
-    // picture, so the Image does not cache its own copy.
-    Image {
-        id: panorama
-        readonly property bool unreadable: status === Image.Error && root.source != root.fallback
-        readonly property string file: String(root.source)
-        visible: false
-        source: unreadable ? root.fallback : file.startsWith("file:///") ? "image://panorama/" + root.textureCap + "/" + file.substring(8) : root.source
-        asynchronous: true
-        cache: false
-        mipmap: true
-        smooth: true
+    // The map: the whole panorama, 2:1, the node's width, and each view's frame on it as a numbered outline. The picture is the texture
+    // the shader below samples too, so it is on the GPU once. A file is read through the "panorama" provider (panorama_provider.h), which
+    // decodes it once at the texture's size and hands the same pixels to a face that is rebuilt and to a second node on the same
+    // picture, so the Image does not cache its own copy. Shown at the map's size it is filtered by its mip maps.
+    Item {
+        id: map
+        objectName: "panoramaMap"
+        Accessible.role: Accessible.Graphic
+        Accessible.name: qsTr("Panorama map")
+        Accessible.description: qsTr("The panorama with each view's frame numbered on it. Click an empty spot to add a view there, click a frame to pick it, drag it to move it, scroll over it to zoom it.")
+        x: root.margin
+        y: root.margin
+        width: root.mapWidth
+        height: root.mapHeight
+        clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.look.kitChip
+        }
+        Image {
+            id: panorama
+            readonly property bool unreadable: status === Image.Error && root.source != root.fallback
+            readonly property string file: String(root.source)
+            anchors.fill: parent
+            fillMode: Image.Stretch // 2:1 whatever it is: a place on it is (u, v)
+            source: unreadable ? root.fallback : file.startsWith("file:///") ? "image://panorama/" + root.textureCap + "/" + file.substring(8) : root.source
+            asynchronous: true
+            cache: false
+            mipmap: true
+            smooth: true
+            opacity: root.active ? 1 : 0.6
+        }
+
+        // A view as the map draws it: the camera being worked on is the gesture's.
+        function viewShown(index) {
+            const view = root.views[index] ?? root.chosen
+            return root.live !== null && index === root.liveIndex ? Object.assign({}, view, root.live) : view
+        }
+        Repeater {
+            model: root.views.length
+            delegate: Item {
+                id: outline
+                required property int index
+                readonly property bool picked: index === root.shown
+                readonly property var view: map.viewShown(index)
+                readonly property var lines: PanoramaGeometry.footprint(view).map(line => line.map(p => Qt.point(p.x * map.width, p.y * map.height)))
+                readonly property point centre: PanoramaGeometry.spot(view, 0, 0)
+                objectName: "panoramaOutline" + index
+                anchors.fill: parent
+                z: picked ? 2 : 1
+
+                Shape {
+                    anchors.fill: parent
+                    preferredRendererType: Shape.GeometryRenderer
+                    ShapePath { // a dark edge under the light one, so the outline reads on sky and on ground alike
+                        strokeColor: Qt.rgba(0, 0, 0, 0.55)
+                        strokeWidth: outline.picked ? 4 : 3
+                        fillColor: "transparent"
+                        joinStyle: ShapePath.RoundJoin
+                        PathMultiline { paths: outline.lines }
+                    }
+                    ShapePath {
+                        strokeColor: outline.picked ? root.mark : Qt.rgba(1, 1, 1, 0.92)
+                        strokeWidth: outline.picked ? 2 : 1
+                        fillColor: outline.picked ? Qt.alpha(root.mark, 0.22) : "transparent"
+                        joinStyle: ShapePath.RoundJoin
+                        PathMultiline { paths: outline.lines }
+                    }
+                }
+                Rectangle { // its number
+                    id: badge
+                    objectName: "panoramaNumber" + outline.index
+                    readonly property real across: 5 * root.look.unit
+                    width: Math.max(across, number.implicitWidth + root.look.unit)
+                    height: across
+                    radius: height / 2
+                    x: Math.max(0, Math.min(map.width - width, outline.centre.x * map.width - width / 2))
+                    y: Math.max(0, Math.min(map.height - height, outline.centre.y * map.height - height / 2))
+                    color: outline.picked ? root.mark : Qt.rgba(0, 0, 0, 0.62)
+                    Text {
+                        id: number
+                        anchors.centerIn: parent
+                        textFormat: Text.PlainText
+                        text: String(outline.index + 1)
+                        font.pixelSize: root.look.captionSize
+                        font.bold: true
+                        color: outline.picked ? root.look.canvas : "white"
+                    }
+                }
+            }
+        }
+
+        KitChip { // the picked outline's x: removes the view (a view always stays)
+            objectName: "panoramaRemove"
+            z: 3
+            visible: root.active && root.views.length > 1
+            look: root.look
+            round: true
+            glyph: "x"
+            tip: qsTr("Remove view")
+            danger: true
+            height: 7 * root.look.unit
+            readonly property point corner: root.views.length > 0 ? PanoramaGeometry.spot(map.viewShown(root.shown), 1, 1) : Qt.point(0, 0)
+            // Its lower left on the frame's top right corner: outside the frame, so it hides none of it (inside the map at an edge).
+            x: Math.max(0, Math.min(map.width - width, corner.x * map.width - width / 4))
+            y: Math.max(0, Math.min(map.height - height, corner.y * map.height - height * 3 / 4))
+            onTapped: { root.flush(); root.removed(root.selected) }
+        }
+
+        MouseArea {
+            id: mapPointer
+            objectName: "panoramaMapPointer"
+            anchors.fill: parent
+            enabled: root.active
+            hoverEnabled: true
+            property int grabbed: -1 // the view the press is on, -1 on an empty spot
+            property bool moved: false
+            property point pressAt
+            property var from
+            property int over: -1
+            cursorShape: pressed && moved ? Qt.ClosedHandCursor : over >= 0 ? Qt.OpenHandCursor : Qt.CrossCursor
+            function fraction(mouse) { return Qt.point(Math.max(0, Math.min(1, mouse.x / width)), Math.max(0, Math.min(1, mouse.y / height))) }
+            onPressed: mouse => {
+                root.forceActiveFocus()
+                root.pressed()
+                root.flush()
+                grabbed = root.viewAtMap(mouse.x, mouse.y)
+                moved = false
+                pressAt = fraction(mouse)
+                from = grabbed >= 0 ? root.views[grabbed] : null
+            }
+            onPositionChanged: mouse => {
+                if (!pressed) {
+                    over = root.viewAtMap(mouse.x, mouse.y)
+                    return
+                }
+                if (grabbed < 0)
+                    return
+                const now = fraction(mouse)
+                if (Math.abs(mouse.x - pressAt.x * width) + Math.abs(mouse.y - pressAt.y * height) > 3)
+                    moved = true
+                if (!moved)
+                    return
+                // The view's centre follows the pointer: the yaw and pitch it moved by.
+                const start = PanoramaGeometry.centreAt(pressAt.x, pressAt.y), end = PanoramaGeometry.centreAt(now.x, now.y)
+                root.aim({yaw: from.yaw + end.x - start.x, pitch: from.pitch + end.y - start.y}, grabbed)
+            }
+            onReleased: mouse => {
+                if (grabbed >= 0 && moved) {
+                    root.flush()
+                } else if (grabbed >= 0) {
+                    if (grabbed !== root.selected)
+                        root.picked(grabbed)
+                } else if (root.views.length < PanoramaGeometry.maxViews) {
+                    const at = PanoramaGeometry.centreAt(pressAt.x, pressAt.y)
+                    root.added(at.x, at.y)
+                }
+                grabbed = -1
+                moved = false
+            }
+            onCanceled: { root.stopGesture(); grabbed = -1; moved = false }
+            onExited: over = -1
+            onWheel: wheel => wheel.accepted = root.ownWheel && root.wheelBy(wheel, mapPointer.mapToItem(null, wheel.x, wheel.y))
+        }
     }
 
-    // The frame, at the view's aspect ratio, as large as fits between the two bands.
+    // The frame, at the view's aspect ratio, as large as fits under the lens band.
     Item {
         id: frame
         objectName: "panoramaFrame"
-        readonly property real room: root.height - 2 * root.band - 2 * root.look.unit
+        readonly property real room: root.height - root.mapBottom - root.band - root.margin
         width: Math.max(0, Math.min(root.width - 2 * root.look.unit, room * root.frameAspect))
         height: root.frameAspect > 0 ? width / root.frameAspect : 0
         x: (root.width - width) / 2
-        y: root.band + (root.height - 2 * root.band - height) / 2
+        y: root.mapBottom + root.band + (room - height) / 2
         clip: true
 
         ShaderEffect {
@@ -199,7 +382,9 @@ Item {
     MouseArea {
         id: pointer
         objectName: "panoramaPointer"
-        anchors.fill: parent
+        y: root.mapBottom
+        width: root.width
+        height: root.height - root.mapBottom
         enabled: root.active
         cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
         property real fromX
@@ -228,18 +413,43 @@ Item {
         }
         onReleased: root.flush()
         onCanceled: root.stopGesture()
-        onWheel: wheel => wheel.accepted = root.ownWheel && root.wheelBy(wheel)
+        onWheel: wheel => wheel.accepted = root.ownWheel && root.wheelBy(wheel, pointer.mapToItem(null, wheel.x, wheel.y))
     }
 
     Keys.onShortcutOverride: event => {
         const chord = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier) // those are the window's
         event.accepted = root.active && (event.key === Qt.Key_Escape || (chord === 0
-                         && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Plus, Qt.Key_Minus, Qt.Key_Equal].indexOf(event.key) >= 0))
+                         && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Plus, Qt.Key_Minus, Qt.Key_Equal, Qt.Key_PageUp, Qt.Key_PageDown,
+                             Qt.Key_Insert, Qt.Key_Delete].indexOf(event.key) >= 0))
     }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape) {
             root.flush()
             root.leave()
+            event.accepted = true
+            return
+        }
+        if (root.active && (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)) {
+            root.flush()
+            const next = root.selected + (event.key === Qt.Key_PageDown ? 1 : -1)
+            if (next >= 0 && next < root.views.length)
+                root.picked(next)
+            event.accepted = true
+            return
+        }
+        if (root.active && event.key === Qt.Key_Delete) {
+            root.flush()
+            if (root.views.length > 1)
+                root.removed(root.selected)
+            event.accepted = true
+            return
+        }
+        if (root.active && event.key === Qt.Key_Insert) {
+            // A new view beside this one: a frame's width further round, so the views lay side by side along the horizon.
+            root.flush()
+            const half = Math.atan(Math.tan(root.fieldOfView * Math.PI / 360) * Math.min(1, root.frameAspect))
+            if (root.views.length < PanoramaGeometry.maxViews)
+                root.added(root.camera.yaw + 2 * half * 180 / Math.PI * 0.9, root.camera.pitch)
             event.accepted = true
             return
         }
@@ -264,13 +474,13 @@ Item {
         border.color: root.look.accent
     }
 
-    // ---- the top band: the focal length and what it sees, and the shape --------------------------------------------
+    // ---- the band under the map: the focal length and what it sees, and the shape --------------------------------------------
 
     Row {
         id: lens
         objectName: "panoramaLens"
         x: root.look.unit
-        y: (root.band - height) / 2
+        y: root.mapBottom + (root.band - height) / 2
         height: 7 * root.look.unit
         spacing: root.look.unit
         Rectangle {
@@ -356,7 +566,7 @@ Item {
         look: root.look
         anchors.right: parent.right
         anchors.rightMargin: root.look.unit
-        y: (root.band - height) / 2
+        y: root.mapBottom + (root.band - height) / 2
         height: 7 * root.look.unit
         text: root.chosen.aspect
         enabled: root.active
@@ -372,71 +582,6 @@ Item {
             anchorWidth: Math.max(aspectChoice.width, 12 * root.look.unit)
             entries: PanoramaGeometry.aspects.map(a => ({text: a, value: a, checked: a === root.chosen.aspect}))
             onPicked: value => { root.flush(); root.shaped(value); root.forceActiveFocus() }
-        }
-    }
-
-    // ---- the bottom band: the views ---------------------------------------------------------------------------------
-
-    Row {
-        id: shelf
-        objectName: "panoramaViews"
-        anchors.left: parent.left
-        anchors.leftMargin: root.look.unit
-        anchors.right: parent.right
-        anchors.rightMargin: root.look.unit
-        y: root.height - root.band + (root.band - height) / 2
-        height: 7 * root.look.unit
-        spacing: root.look.unit
-        ListView {
-            id: chips
-            objectName: "panoramaChips"
-            width: shelf.width - buttons.width - shelf.spacing
-            height: parent.height
-            orientation: ListView.Horizontal
-            spacing: root.look.unit / 2
-            clip: true
-            interactive: contentWidth > width
-            model: root.views.length
-            currentIndex: root.selected
-            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
-            delegate: KitChip {
-                required property int index
-                look: root.look
-                objectName: "panoramaChip" + index
-                height: chips.height
-                text: String(index + 1)
-                success: index === root.selected // the view shown: the quiet marking alone is faint on a dark card
-                enabled: root.active
-                tip: qsTr("View %1: %2, %3 mm").arg(index + 1).arg(root.views[index]?.aspect ?? "").arg(Math.round((root.views[index]?.focal ?? 0) * 10) / 10)
-                onTapped: { root.flush(); root.picked(index) }
-            }
-        }
-        Row {
-            id: buttons
-            spacing: root.look.unit / 2
-            KitChip {
-                objectName: "panoramaRemove"
-                look: root.look
-                height: 7 * root.look.unit
-                round: true
-                glyph: "trash-2"
-                tip: qsTr("Remove view")
-                danger: true
-                enabled: root.active
-                dimmed: root.views.length < 2
-                onTapped: if (root.views.length > 1) { root.flush(); root.removed(root.selected) }
-            }
-            KitChip {
-                objectName: "panoramaAdd"
-                look: root.look
-                height: 7 * root.look.unit
-                glyph: "plus"
-                text: qsTr("Add view")
-                tip: qsTr("Keep this camera and start another view from it")
-                enabled: root.active
-                dimmed: root.views.length >= PanoramaGeometry.maxViews
-                onTapped: if (root.views.length < PanoramaGeometry.maxViews) { root.flush(); root.added() }
-            }
         }
     }
 }
