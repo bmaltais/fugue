@@ -14,6 +14,7 @@
 
 #include <unistd.h>
 
+#include "engine/json.h"
 #include "engine/pack_loader.h"
 #include "engine/pack_manager.h"
 #include "engine/paths.h"
@@ -513,17 +514,60 @@ private slots:
         QVERIFY(QFileInfo(packs() + "/io.example.tools/.venv/ok").isFile());
     }
 
-    // #1108: a pack's own uv cache outlives its setups, so an update with the same lock downloads nothing; `pack remove` deletes it.
-    void aPacksUvCacheIsKeptAcrossSetupsAndRemovedWithThePack() {
-        if (!sandbox::available())
-            QSKIP("only the sandboxed setup has a uv cache");
+    // #1108: one uv cache per installed folder and source, named in its `.fugue-source.json`. An update keeps it; another major or a
+    // reinstall gets its own; `pack remove` deletes that folder's alone, also when a pack made a folder in it unwritable.
+    void eachInstalledFolderHasItsOwnUvCacheThatRemoveDeletes() {
         const QString id = "io.example.cached";
-        const QString cache = sandbox::uvCacheFor(id);
-        QCOMPARE(cache, cacheDir() + "/uv/" + id);
-        QDir(cache).removeRecursively();
+        const auto cacheOf = [](const QString &folder) {
+            return readJsonObject(folder + "/.fugue-source.json")->value("uv_cache").toString();
+        };
+        QVERIFY(addPack(makePack(source() + "/one", id, "1.0.0"), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        QVERIFY(addPack(makePack(source() + "/two", id, "2.0.0", false, {}, "2.0.0"), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        const QString first = cacheOf(packs() + "/" + id);
+        const QString second = cacheOf(packs() + "/" + id + "@2");
+        QVERIFY2(first.startsWith(id + "+") && first.size() == id.size() + 1 + 32, qPrintable(first));
+        QVERIFY(second != first); // another major never shares a cache
+        for (const QString &name : {first, second})
+            QVERIFY(QDir().mkpath(sandbox::uvCacheFor(name)) && QFile(sandbox::uvCacheFor(name) + "/wheel").open(QIODevice::WriteOnly));
+
+        makePack(source() + "/one", id, "1.0.1");
+        QCOMPARE(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes))->size(), 1);
+        QCOMPARE(cacheOf(packs() + "/" + id), first); // an update from the same source keeps it
+
+        // A pack's setup may leave folders nobody can write in; the removal gives the owner the access back.
+        const QString locked = sandbox::uvCacheFor(first) + "/a/b/c";
+        QVERIFY(QDir().mkpath(locked));
+        QVERIFY(QFile(locked + "/file").open(QIODevice::WriteOnly));
+        QVERIFY(QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        QVERIFY(QFile::setPermissions(sandbox::uvCacheFor(first) + "/a", QFileDevice::ReadOwner));
+        const Result<PackSummary> removed = removePack(id, packs(), trustStore(), answering(Answer::Yes));
+        QVERIFY(removed.ok());
+        QVERIFY(removed.warnings().isEmpty());
+        QVERIFY(!QFileInfo(sandbox::uvCacheFor(first)).exists());
+        QVERIFY(QFileInfo(sandbox::uvCacheFor(second) + "/wheel").isFile()); // the other major's stays
+
+        // A folder nested deeper than the removal walks stays: that is a warning, not silence. A missing cache folder is no problem.
+        write(sandbox::uvCacheFor(second) + "/deep/" + QString("d/").repeated(140) + "f", "x");
+        const Result<PackSummary> stuck = removePack(id + "@2", packs(), trustStore(), answering(Answer::Yes));
+        QVERIFY(stuck.ok());
+        QCOMPARE(stuck.warnings().size(), 1);
+        QCOMPARE(stuck.warnings().first().code, QString("cache_not_removed"));
+        QVERIFY(QDir(sandbox::uvCacheFor(second)).removeRecursively());
+        QVERIFY(addPack(makePack(source() + "/one", id, "1.0.1"), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        const QString again = cacheOf(packs() + "/" + id);
+        QVERIFY(again != first && again != second); // a reinstall starts a new cache
+        QVERIFY(removePack(id, packs(), trustStore(), answering(Answer::Yes)).ok()); // its cache was never made
+    }
+
+    // #1108: the setup of an update finds what the first one left in the pack's cache (uv's downloads). Only the sandboxed setup has one.
+    void aSecondSetupOfThePackFindsTheFirstOnesCache() {
+        if (!sandbox::available())
+            QSKIP("only a sandboxed setup gets UV_CACHE_DIR, and the bwrap here is unavailable");
+        const QString id = "io.example.cached";
         // The first run leaves a file in the cache; a later one that finds it says so in the new .venv.
         const QJsonObject setup{{"command", QJsonArray{"sh", "-c", "mkdir -p .venv; test -e \"$UV_CACHE_DIR/first\" && touch .venv/reused; touch \"$UV_CACHE_DIR/first\""}}};
         QVERIFY(addPack(makePack(source(), id, "1.0.0", false, setup), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
+        const QString cache = sandbox::uvCacheFor(readJsonObject(packs() + "/" + id + "/.fugue-source.json")->value("uv_cache").toString());
         QVERIFY(QFileInfo(cache + "/first").isFile());
         QVERIFY(!QFileInfo(packs() + "/" + id + "/.venv/reused").exists());
         makePack(source(), id, "1.0.1", false, setup);
@@ -531,14 +575,6 @@ private slots:
         QVERIFY(QFileInfo(packs() + "/" + id + "/.venv/reused").isFile());
         QVERIFY(removePack(id, packs(), trustStore(), answering(Answer::Yes)).ok());
         QVERIFY(!QFileInfo(cache).exists());
-        // A first install of the id starts from none: a folder no installed pack owns is not reused.
-        QVERIFY(QDir().mkpath(cache));
-        QVERIFY(QFile(cache + "/first").open(QIODevice::WriteOnly));
-        QVERIFY(addPack(makePack(source(), id, "1.0.1", false, setup), {}, packs(), trustStore(), answering(Answer::Yes)).ok());
-        QVERIFY(!QFileInfo(packs() + "/" + id + "/.venv/reused").exists());
-        // Removing a pack whose cache folder is already gone works.
-        QDir(cache).removeRecursively();
-        QVERIFY(removePack(id, packs(), trustStore(), answering(Answer::Yes)).ok());
     }
 
     void updatingAllGoesOnPastOneThatFails() {
@@ -755,18 +791,15 @@ private slots:
 
     // #673: a backup whose delete failed half way is renamed away before the delete, so it never looks like the oldest backup.
     void aBackupThatCannotBeDeletedIsNeverTakenForABackupAgain() {
-        if (geteuid() == 0)
-            QSKIP("root can delete a read-only folder");
         const QString id = "io.example.tools";
         const QString dir = makePack(source(), id, "1.0.0");
         QVERIFY(addPack(dir, {}, packs(), trustStore(), answering(Answer::Yes)).ok());
-        write(packs() + "/" + id + "/locked/f", "x");
-        QVERIFY(QFile::setPermissions(packs() + "/" + id + "/locked", QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        // Not deletable: deeper than the removal walks (a folder without write permission is given it back, so it is no longer one).
+        write(packs() + "/" + id + "/deep/" + QString("d/").repeated(140) + "f", "x");
         write(dir + "/tool/run.sh", "#!/bin/sh\necho changed\n");
         QCOMPARE(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes))->size(), 1);
         QVERIFY(QDir(packs()).entryList({".old-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
         QCOMPARE(QDir(packs()).entryList({".trash-*"}, QDir::Dirs | QDir::Hidden).size(), 1); // swept once this command is gone
-        QProcess::execute("chmod", {"-R", "u+w", packs()}); // so the scratch folder can go
     }
 
     // #673: a backup with no readable pack.json is no pack: it is not put over the target, and is kept as `.rescue-`.

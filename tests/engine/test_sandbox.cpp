@@ -294,7 +294,8 @@ private slots:
         QVERIFY(args.contains("--share-net"));
         write(profile.packDir + "/uv.lock", "lock");
         QDir().mkpath(profile.packDir + "/.venv");
-        profile.uvCache = sandbox::uvCacheFor("io.example.pack");
+        const QString cacheName = sandbox::newUvCacheName("io.example.pack");
+        profile.uvCache = sandbox::uvCacheFor(cacheName);
         const sandbox::Command withLockCommand = sandbox::build(profile);
         const QStringList &withLock = withLockCommand.arguments;
         QVERIFY(boundFd(withLockCommand, "--ro-bind-fd", profile.packDir)); // the pack's own files are read-only
@@ -302,7 +303,9 @@ private slots:
         QVERIFY(!withLock.join(' ').contains("uv.lock")); // uv sync --frozen reads the lock, never writes it
         QVERIFY(!hasPair(withLock, "--bind", profile.packDir, profile.packDir));
         QVERIFY(hasPair(withLock, "--bind-try", profile.uvCache, profile.uvCache));
-        QCOMPARE(profile.uvCache, cacheDir() + "/uv/io.example.pack"); // Fugue's own cache, one per pack, the same at every setup
+        QVERIFY(cacheName.startsWith("io.example.pack+") && cacheName.size() == 15 + 1 + 32); // Fugue's own cache, a new one for each install
+        QCOMPARE(profile.uvCache, cacheDir() + "/uv/" + cacheName);
+        QVERIFY(sandbox::newUvCacheName("io.example.pack") != cacheName);
         QVERIFY(!withLock.join(' ').contains(home() + "/.cache/uv"));
         QVERIFY(!args.contains("--chdir") || hasPair(args, "--chdir", profile.packDir));
         QVERIFY(!hasPair(args, "--bind", profile.packDir, profile.packDir));

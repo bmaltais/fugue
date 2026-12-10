@@ -590,16 +590,29 @@ QString installInterpreter(const QStringList &command, const QString &folder, co
     return done.ok ? QString() : done.output.trimmed();
 }
 
-// The pack's own uv cache (sandbox::uvCacheFor), and the per-setup folders `<id>+<random>` that builds before 6.x left after a crash.
-// A missing folder is fine.
-void removeUvCache(const QString &packId) {
-    for (const QFileInfo &left : QDir(cacheDir() + QStringLiteral("/uv")).entryInfoList({packId, packId + QStringLiteral("+*")}, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden))
-        removeTree(left.filePath());
+// The name of the uv cache folder the record of the pack at `folder` holds, when it is one Fugue made for this id (`<id>+<32 hex>`):
+// the record is a file of ours, but a name is never used as a path before it is checked.
+QString uvCacheNameOf(const QString &folder, const QString &id) {
+    const Result<QJsonObject> read = readJsonObject(folder + QLatin1Char('/') + sourceFile);
+    const QString name = read ? read->value("uv_cache").toString() : QString();
+    const QRegularExpression pattern(QStringLiteral("^%1\\+[0-9a-f]{32}$").arg(QRegularExpression::escape(id)));
+    return pattern.match(name).hasMatch() ? name : QString();
+}
+
+// Deletes a pack's uv cache (sandbox::uvCacheFor). A missing folder is fine; one that cannot go is a warning, not silence.
+Errors removeUvCache(const QString &cacheName) {
+    const QString path = sandbox::uvCacheFor(cacheName);
+    if (cacheName.isEmpty() || !QFileInfo::exists(path) || removeTree(path))
+        return {};
+    Error warning = fail(QStringLiteral("cache_not_removed"), QStringLiteral("The uv cache %1 could not be deleted completely.").arg(path),
+                         QStringLiteral("Delete that folder by hand."));
+    warning.severity = Error::Severity::Warning;
+    return {warning};
 }
 
 // Runs the pack's setup command in `folder`: in the sandbox (the network on, only `.venv` of the pack and Fugue's own uv cache for
-// this pack writable) or as the user. After a sandboxed run `.venv` must still be a folder, not a link.
-ProcessResult runSetupCommand(const QStringList &command, const QString &folder, const QString &packId, bool sandboxed, const PackPrompts &prompts) {
+// this folder writable) or as the user. After a sandboxed run `.venv` must still be a folder, not a link.
+ProcessResult runSetupCommand(const QStringList &command, const QString &folder, const QString &cacheName, bool sandboxed, const PackPrompts &prompts) {
     if (const QString why = uvLockProblem(command, folder); !why.isEmpty())
         return ProcessResult{false, -1, why};
     if (!sandboxed) {
@@ -620,7 +633,7 @@ ProcessResult runSetupCommand(const QStringList &command, const QString &folder,
     profile.packDir = folder;
     profile.program = command.first();
     profile.arguments = command.mid(1);
-    profile.uvCache = sandbox::uvCacheFor(packId);
+    profile.uvCache = sandbox::uvCacheFor(cacheName);
     QDir().mkpath(profile.uvCache);
     const sandbox::Command wrapped = sandbox::build(profile);
     if (!wrapped.refused.isEmpty())
@@ -718,13 +731,15 @@ bool copyTree(const QString &from, const QString &to, QString *problem, CopyBudg
     return true;
 }
 
-Errors writeSource(const QString &folder, const PackSource &source) {
+Errors writeSource(const QString &folder, const PackSource &source, const QString &uvCache = {}) {
     const char *kind = source.kind == PackSource::Kind::Git ? "git" : source.kind == PackSource::Kind::Bundle ? "bundle" : "path";
     QJsonObject object{{"kind", kind}, {"location", source.location}};
     if (source.kind == PackSource::Kind::Git) {
         object.insert("ref", source.ref);
         object.insert("commit", source.commit);
     }
+    if (!uvCache.isEmpty())
+        object.insert("uv_cache", uvCache);
     return writeJsonFile(folder + QLatin1Char('/') + sourceFile, object);
 }
 
@@ -1039,9 +1054,6 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
                             .arg(summary.id),
                         QStringLiteral("The installed version and its environment are unchanged. Update again and accept the setup."));
     }
-    const Errors written = writeSource(staged.folder, staged.source);
-    if (hasErrors(written))
-        return written;
     // From here the packs folder changes: one command at a time. What was asked about before the lock may have moved
     // meanwhile, so the folder is looked at again under it.
     const PacksLock lock(packsDir, prompts.lockWaitMs);
@@ -1055,6 +1067,17 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
     // A stop between the last answer and the first move installs nothing.
     if (prompts.cancelled && prompts.cancelled())
         return fail(QStringLiteral("cancelled"), QStringLiteral("Cancelled; %1 was not %2.").arg(summary.id, replacing ? QStringLiteral("updated") : QStringLiteral("installed")));
+    // The uv cache of this folder from this source: an update from the source the old pack was installed from keeps its cache, any
+    // other install (a first one, another major, another source) starts a new one. The record is written before the first move.
+    const PackSource installed = replacing ? readPackSource(target) : PackSource{};
+    QString cacheName = replacing && !staged.source.location.isEmpty() && installed.kind == staged.source.kind
+                                && installed.location == staged.source.location
+                            ? uvCacheNameOf(target, summary.id) : QString();
+    const bool newCache = cacheName.isEmpty();
+    if (newCache)
+        cacheName = sandbox::newUvCacheName(summary.id);
+    if (const Errors written = writeSource(staged.folder, staged.source, cacheName); hasErrors(written))
+        return written;
     QString backup;
     const QString folderName = QFileInfo(target).fileName();
     // A pack that was removed after a crash must not come back: the sweep would put its old copy over the new install.
@@ -1067,8 +1090,6 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
     // what it did not change. A failed update of the same version puts the trust back, only if the old pack is back as it was.
     const int foldersNow = int(foldersOfPack(summary.id, {packsDir}).size());
     const bool beside = replacing ? foldersNow > 1 : foldersNow > 0;
-    if (!replacing && !beside)
-        removeUvCache(summary.id); // a first install of the id never reuses a cache that no installed pack owns
     // What forget() took away, as the trust file held it under trust.json's own lock (the packs lock does not cover trust:
     // Settings and the window change it without it), so an untrust made at any time before is never undone (#673). Only the same
     // version's is put back, digest included (a secrets edit made since the yes still asks), and restore() puts it back only while
@@ -1107,7 +1128,7 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
     }
     if (runSetup) {
         const QStringList &command = summary.setupCommand;
-        const ProcessResult done = runSetupCommand(command, target, summary.id, setupInSandbox, prompts);
+        const ProcessResult done = runSetupCommand(command, target, cacheName, setupInSandbox, prompts);
         if (!done.ok) {
             const bool stopped = prompts.cancelled && prompts.cancelled(); // a stop kills the setup, so it ends like a failure (#418)
             QString lost;
@@ -1120,6 +1141,8 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
                 else
                     removeTree(target);
             }
+            if (newCache)
+                removeUvCache(cacheName); // nothing records it: the old pack's record (put back) names its own
             const QString outcome = withTrust(!lost.isEmpty() ? lost : replacing ? QStringLiteral("the old version was put back") : QStringLiteral("the pack was not installed"));
             if (stopped)
                 return fail(QStringLiteral("cancelled"), QStringLiteral("The setup of %1 was stopped; %2.").arg(summary.id, outcome));
@@ -1395,6 +1418,7 @@ Result<PackSummary> removePack(const QString &id, const QString &packsDir, Trust
         return lock.busy();
     if (!QFileInfo(folder).isDir() || QFileInfo(folder).isSymLink())
         return fail(QStringLiteral("unknown_pack"), QStringLiteral("The pack %1 is gone already.").arg(id));
+    const QString cacheName = uvCacheNameOf(folder, parsePackRef(id).id); // this folder's own: another major's stays
     if (!removeTree(folder))
         return fail(QStringLiteral("permission_denied"), QStringLiteral("Cannot remove %1 completely.").arg(folder));
     for (const DeadBackup &dead : deadBackupsOf(packsDir, id)) // an old copy a crash left would come back on the next sweep
@@ -1402,11 +1426,10 @@ Result<PackSummary> removePack(const QString &id, const QString &packsDir, Trust
     // Another major of the pack stays trusted.
     const QString packId = parsePackRef(id).id;
     const bool beside = !foldersOfPack(packId, {packsDir}).isEmpty();
-    if (!beside)
-        removeUvCache(packId); // the cache is the id's, shared by its majors: it goes with the last one
     // The pack is gone already: a trust that cannot be forgotten now (trust.json busy or not writable) is a warning, and its keys
     // still go. A stale yes is harmless: any install of the id forgets its version before the new code is in place.
     Errors warnings = beside && !summary.version.isEmpty() ? trust.forget(packId, summary.version) : trust.forget(packId);
+    warnings += removeUvCache(cacheName);
     for (Error &warning : warnings)
         warning = warningOf(warning, QStringLiteral("%1 was removed, but its trust was not forgotten").arg(id));
     if (!beside)
@@ -1498,7 +1521,14 @@ Result<PackSummary> setUpPack(const QString &id, const QString &packsDir, const 
     if (prompts.cancelled && prompts.cancelled())
         return fail(QStringLiteral("cancelled"), QStringLiteral("Stopped before the setup of %1.").arg(summary->id));
     const QStringList &command = summary->setupCommand;
-    const ProcessResult done = runSetupCommand(command, folder, summary->id, *mode, prompts);
+    // The folder's uv cache; a pack installed before caches were kept gets its name recorded now.
+    QString cacheName = uvCacheNameOf(folder, summary->id);
+    if (cacheName.isEmpty()) {
+        cacheName = sandbox::newUvCacheName(summary->id);
+        if (const Errors written = writeSource(folder, readPackSource(folder), cacheName); hasErrors(written))
+            return written;
+    }
+    const ProcessResult done = runSetupCommand(command, folder, cacheName, *mode, prompts);
     if (!done.ok && prompts.cancelled && prompts.cancelled())
         return fail(QStringLiteral("cancelled"), QStringLiteral("The setup of %1 was stopped; its environment may be half made.").arg(summary->id),
                     QStringLiteral("Run the setup again from Get ready."));

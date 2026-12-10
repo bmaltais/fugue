@@ -118,9 +118,14 @@ QString uvPythonDir(const QString &homeFolder) {
     return (data.startsWith(QLatin1Char('/')) ? data : homeOf(homeFolder) + QStringLiteral("/.local/share")) + QStringLiteral("/uv/python");
 }
 
-QString uvCacheFor(const QString &packId) {
-    return cacheDir() + QStringLiteral("/uv/") + packId; // one per pack id, kept across its setups; pack_manager deletes it
+QString newUvCacheName(const QString &packId) {
+    quint64 bits[2];
+    QRandomGenerator::system()->fillRange(bits);
+    return packId + QLatin1Char('+') + // '+' is in no pack id
+           QString::fromLatin1(QByteArray(reinterpret_cast<const char *>(bits), sizeof bits).toHex());
 }
+
+QString uvCacheFor(const QString &cacheName) { return cacheDir() + QStringLiteral("/uv/") + cacheName; }
 
 namespace {
 
