@@ -45,6 +45,15 @@ private slots:
         // Another header under the same name is another model.
         QVERIFY(weightsKey(std::optional<ModelShape>(diffusion(7680, 3072, 32)), "flux-2-klein-9b-Q8_0.gguf") != plain);
     }
+    // Ideogram 4.6 (#1120): the GGUF and the INT8 ConvRot file are one group, as a Q8_0 and an INT8 Klein are.
+    void ideogram46GgufAndInt8AreOneGroup() {
+        ModelShape shape = diffusion(53248, 4608, 32);
+        shape.llmFamily = QStringLiteral("qwen3");
+        const QString key = weightsKey(std::optional<ModelShape>(shape), "ideogram_4.6-Q8_0.gguf");
+        QVERIFY(!key.isEmpty());
+        QCOMPARE(weightsKey(std::optional<ModelShape>(shape), "ideogram_4.6-Q4_K_M.gguf"), key);
+        QCOMPARE(weightsKey(std::optional<ModelShape>(shape), "ideogram_4.6_int8_convrot.safetensors"), key);
+    }
     // No header, no family, no key: such a file is never grouped.
     void unknownIsNeverGrouped() {
         QVERIFY(weightsKey(std::nullopt, "flux-2-klein-9b-Q8_0.gguf").isEmpty());
