@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include <dirent.h>
@@ -152,6 +153,18 @@ bool copyInto(int from, int dir, const QByteArray &relative) {
 
 constexpr int kMaxDepth = 128; // deeper than any folder a program makes in earnest; a deeper one is left for the next sweep
 
+// Gives the owner back rwx on the folder `name` of `parent` (a program in a sandbox may have taken it away to make its removal fail).
+// By descriptor, no link followed: an O_PATH descriptor of the folder itself, chmod through /proc/self/fd. Best effort.
+void allowOwner(int parent, const QByteArray &name) {
+    const int found = openat2Call(parent, name.constData(), O_PATH | O_DIRECTORY | O_NOFOLLOW, 0, kBeneath);
+    if (found < 0)
+        return;
+    const Fd folder(found);
+    struct stat now {};
+    if (::fstat(folder.get(), &now) == 0 && S_ISDIR(now.st_mode))
+        ::chmod(("/proc/self/fd/" + std::to_string(folder.get())).c_str(), (now.st_mode & 07777) | S_IRWXU);
+}
+
 // Removes the entry `name` of the folder `parent`, a tree when it is a folder, never following a link.
 bool removeEntry(int parent, const QByteArray &name, int depth) {
     struct stat info {};
@@ -161,6 +174,8 @@ bool removeEntry(int parent, const QByteArray &name, int depth) {
         return ::unlinkat(parent, name.constData(), 0) == 0 || errno == ENOENT || (remember(errno), false);
     if (depth > kMaxDepth)
         return remember(ELOOP), false;
+    if ((info.st_mode & S_IRWXU) != S_IRWXU)
+        allowOwner(parent, name);
     for (int attempt = 0; attempt < 3; ++attempt) {
         const int sub = openat2Call(parent, name.constData(), O_RDONLY | O_DIRECTORY, 0, kBeneath);
         if (sub < 0) {
@@ -181,10 +196,13 @@ bool removeEntry(int parent, const QByteArray &name, int depth) {
             }
             ::closedir(listing);
         }
+        bool emptied = true;
         for (const QByteArray &entry : entries)
-            removeEntry(folder.get(), entry, depth + 1); // what could not go makes the folder's own removal fail below
+            emptied = removeEntry(folder.get(), entry, depth + 1) && emptied;
         if (::unlinkat(parent, name.constData(), AT_REMOVEDIR) == 0 || errno == ENOENT)
             return true;
+        if (!emptied) // something below stays: another turn would redo the whole walk (3 to the power of the depth)
+            return remember(ENOTEMPTY), false;
         if (errno != ENOTEMPTY && errno != EEXIST)
             return remember(errno), false;
         // Something was added meanwhile (the program is still at work): once more.

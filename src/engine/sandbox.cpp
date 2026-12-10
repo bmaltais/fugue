@@ -118,12 +118,14 @@ QString uvPythonDir(const QString &homeFolder) {
     return (data.startsWith(QLatin1Char('/')) ? data : homeOf(homeFolder) + QStringLiteral("/.local/share")) + QStringLiteral("/uv/python");
 }
 
-QString uvCacheFor(const QString &packId) {
+QString newUvCacheName(const QString &packId) {
     quint64 bits[2];
     QRandomGenerator::system()->fillRange(bits);
-    return cacheDir() + QStringLiteral("/uv/") + packId + QLatin1Char('+') + // '+' is in no pack id
+    return packId + QLatin1Char('+') + // '+' is in no pack id
            QString::fromLatin1(QByteArray(reinterpret_cast<const char *>(bits), sizeof bits).toHex());
 }
+
+QString uvCacheFor(const QString &cacheName) { return cacheDir() + QStringLiteral("/uv/") + cacheName; }
 
 namespace {
 
@@ -387,7 +389,7 @@ Command build(const Profile &profile) {
         if (qEnvironmentVariableIsSet(name))
             env << QStringLiteral("%1=%2").arg(QLatin1String(name), qEnvironmentVariable(name));
     if (setup) {
-        // UV_LINK_MODE=copy: nothing in .venv points into the cache, which goes when the setup ends.
+        // UV_LINK_MODE=copy: nothing in .venv points into the cache, which stays for the pack's next setup.
         env << QStringLiteral("UV_CACHE_DIR=") + profile.uvCache << QStringLiteral("UV_PYTHON_INSTALL_DIR=") + uvPythonDir(home)
             << "UV_PYTHON_DOWNLOADS=never" << "UV_LINK_MODE=copy";
     }
