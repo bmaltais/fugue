@@ -8,10 +8,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
 #include <cmath>
-#include <future>
 
 #include "engine/node_kernel.h"
 #include "engine/splat_file.h"
@@ -23,36 +20,6 @@
 namespace fugue::nodes {
 
 namespace {
-
-// The splat's pose is what the node that made it put in its meta; a splat with none has no photo to be seen from.
-Error noPose() {
-    return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("splat"),
-                          QStringLiteral("The splat carries no camera to draw it from."),
-                          QStringLiteral("Use the splat output of Object to 3D."));
-}
-
-Error badWindow() {
-    return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("w"),
-                          QStringLiteral("The window must have a width and a height above 0."));
-}
-
-double fraction(const NodeContext &context, const char *name, double neutral) {
-    const Value value = context.input(QLatin1String(name));
-    return value.isEmpty() ? neutral : value.number();
-}
-
-// The window as the inputs say it; nothing when it has no area or is not a number.
-std::optional<view3d::Window> windowOf(const NodeContext &context) {
-    view3d::Window window;
-    window.x = fraction(context, "x", 0);
-    window.y = fraction(context, "y", 0);
-    window.width = fraction(context, "w", 1);
-    window.height = fraction(context, "h", 1);
-    if (!std::isfinite(window.x) || !std::isfinite(window.y) || !(window.width > 0 && window.width < 1e6)
-        || !(window.height > 0 && window.height < 1e6))
-        return std::nullopt;
-    return window;
-}
 
 // The output's size: what `width` and `height` say, with 0 for the one the window decides. The window's own proportions
 // are kept: both 0 is the window at the full frame's pixel density, scaled up until its larger side spans the frame (the
@@ -71,45 +38,21 @@ view3d::FrameSize outputSize(const NodeContext &context, const view3d::Window &w
     return {side(window.width * frame.width * scale), side(window.height * frame.height * scale)};
 }
 
-// splats::render() on a thread of its own while this one asks `cancelled` (a std::function) and tells the render, which takes a flag.
-splats::Frame renderCancellable(const splats::Cloud &cloud, const view3d::Source &source, const view3d::Camera &camera, int width, int height,
-                                const std::function<bool()> &cancelled) {
-    std::atomic<bool> stop{false};
-    splats::Options options;
-    options.cancelled = &stop;
-    std::future<splats::Frame> drawing = std::async(std::launch::async, [&] { return splats::render(cloud, source, camera, width, height, options); });
-    while (drawing.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready)
-        if (cancelled && cancelled())
-            stop = true;
-    return drawing.get();
-}
-
 class RenderSplatKernel : public NodeKernel {
 public:
     Result<Values> run(const NodeContext &context) override {
-        const QJsonObject splat = context.input(QStringLiteral("splat")).json().toObject();
-        const QString path = splat.value(QStringLiteral("path")).toString();
-        if (path.isEmpty())
-            return makeInputError(QStringLiteral("missing_input"), QStringLiteral("splat"), QStringLiteral("No splat is given."));
-        const QJsonObject poseJson = splat.value(QStringLiteral("meta")).toObject().value(QStringLiteral("pose")).toObject();
-        const splats::PhotoPose pose = photoPoseFrom(poseJson);
-        const view3d::Source photo = pose.source(poseJson.value(QStringLiteral("width")).toInt(), poseJson.value(QStringLiteral("height")).toInt());
-        if (!photo.valid())
-            return noPose();
-        const std::optional<view3d::Window> window = windowOf(context);
-        if (!window)
-            return badWindow();
-        const std::optional<view3d::FrameSize> frame = view3d::frameSize(photo.width, photo.height, view3d::FrameShape{});
-        if (!frame)
-            return noPose();
+        const Result<SplatPhoto> viewed = splatPhoto(context);
+        if (!viewed)
+            return viewed.errors();
 
         std::string problem;
-        const splats::Cloud saved = splats::read(QFile::encodeName(path).toStdString(), &problem);
+        const splats::Cloud saved = splats::read(QFile::encodeName(viewed->path).toStdString(), &problem);
         if (!problem.empty())
             return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("splat"), QString::fromStdString(problem));
 
-        const view3d::FrameSize size = outputSize(context, *window, *frame);
-        const splats::Frame drawn = renderCancellable(splats::upright(saved, pose.yaw, pose.distance), view3d::windowed(photo, *window), cameraOf(context),
+        const view3d::FrameSize size = outputSize(context, viewed->window, viewed->frame);
+        const splats::Frame drawn = renderCancellable(splats::upright(saved, viewed->pose.yaw, viewed->pose.distance),
+                                                      view3d::windowed(viewed->photo, viewed->window), cameraOf(context),
                                                       size.width, size.height, context.cancelled);
         if (context.cancelled && context.cancelled())
             return makeError(QStringLiteral("cancelled"), QStringLiteral("Render Splat was cancelled."));

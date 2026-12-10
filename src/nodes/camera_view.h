@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <functional>
 #include <optional>
 
 #include "engine/node_kernel.h"
@@ -21,6 +22,22 @@ QJsonObject photoPoseJson(const splats::PhotoPose &pose, int width, int height);
 splats::PhotoPose photoPoseFrom(const QJsonObject &pose);
 // A splat's render as the nodes put it out: `view` (RGB) and `mask` (the splats' alpha). The frame must be drawn (no error).
 Result<Values> splatViewOutputs(const splats::Frame &frame);
+
+// What the nodes that draw a splat through a window (Render Splat, Select Splat Region; spec 14.7) read from their inputs: the
+// `splat` file, the photo's pinhole from its meta's `pose`, the `x`, `y`, `w`, `h` window and the whole view's size.
+// `missing_input` on `splat` without a path, `value_not_accepted` on it with no pose, `value_out_of_range` on `w` or `h` for a
+// window of no area.
+struct SplatPhoto {
+    QString path;
+    splats::PhotoPose pose;
+    view3d::Source photo;
+    view3d::Window window;
+    view3d::FrameSize frame;
+};
+Result<SplatPhoto> splatPhoto(const NodeContext &context);
+// splats::render() on a thread of its own while this one asks `cancelled` and tells the render (`options.cancelled` is set here).
+splats::Frame renderCancellable(const splats::Cloud &cloud, const view3d::Source &source, const view3d::Camera &camera, int width, int height,
+                                const std::function<bool()> &cancelled, splats::Options options = {});
 
 // A camera set for another photo (`source`) does not apply: the photo is seen from its own view (the canvas resets the
 // numbers to match). Nothing changes with a camera number linked, with no `source`, or with a photo of no identity.

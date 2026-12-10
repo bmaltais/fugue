@@ -8,7 +8,10 @@
 #include <vips/vips8>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <future>
 
 #include "engine/file_hashes.h"
 #include "engine/media.h"
@@ -18,6 +21,68 @@
 #include "nodes/pixel_io.h"
 
 namespace fugue::nodes {
+
+namespace {
+
+Error noPose() {
+    return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("splat"),
+                          QStringLiteral("The splat carries no camera to draw it from."),
+                          QStringLiteral("Use the splat output of Object to 3D."));
+}
+
+double fraction(const NodeContext &context, const char *name, double neutral) {
+    const Value value = context.input(QLatin1String(name));
+    return value.isEmpty() ? neutral : value.number();
+}
+
+// The window as the inputs say it; nothing when it has no area or is not a number.
+std::optional<view3d::Window> windowOf(const NodeContext &context) {
+    view3d::Window window;
+    window.x = fraction(context, "x", 0);
+    window.y = fraction(context, "y", 0);
+    window.width = fraction(context, "w", 1);
+    window.height = fraction(context, "h", 1);
+    if (!std::isfinite(window.x) || !std::isfinite(window.y) || !(window.width > 0 && window.width < 1e6)
+        || !(window.height > 0 && window.height < 1e6))
+        return std::nullopt;
+    return window;
+}
+
+} // namespace
+
+Result<SplatPhoto> splatPhoto(const NodeContext &context) {
+    const QJsonObject splat = context.input(QStringLiteral("splat")).json().toObject();
+    SplatPhoto made;
+    made.path = splat.value(QStringLiteral("path")).toString();
+    if (made.path.isEmpty())
+        return makeInputError(QStringLiteral("missing_input"), QStringLiteral("splat"), QStringLiteral("No splat is given."));
+    const QJsonObject poseJson = splat.value(QStringLiteral("meta")).toObject().value(QStringLiteral("pose")).toObject();
+    made.pose = photoPoseFrom(poseJson);
+    made.photo = made.pose.source(poseJson.value(QStringLiteral("width")).toInt(), poseJson.value(QStringLiteral("height")).toInt());
+    if (!made.photo.valid())
+        return noPose();
+    const std::optional<view3d::Window> window = windowOf(context);
+    if (!window)
+        return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("w"),
+                              QStringLiteral("The window must have a width and a height above 0."));
+    made.window = *window;
+    const std::optional<view3d::FrameSize> frame = view3d::frameSize(made.photo.width, made.photo.height, view3d::FrameShape{});
+    if (!frame)
+        return noPose();
+    made.frame = *frame;
+    return made;
+}
+
+splats::Frame renderCancellable(const splats::Cloud &cloud, const view3d::Source &source, const view3d::Camera &camera, int width, int height,
+                                const std::function<bool()> &cancelled, splats::Options options) {
+    std::atomic<bool> stop{false};
+    options.cancelled = &stop;
+    std::future<splats::Frame> drawing = std::async(std::launch::async, [&] { return splats::render(cloud, source, camera, width, height, options); });
+    while (drawing.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready)
+        if (cancelled && cancelled())
+            stop = true;
+    return drawing.get();
+}
 
 Values photoViewInputs(const NodeContext &context, const QString &type, Errors *warnings) {
     Values inputs = context.inputs;

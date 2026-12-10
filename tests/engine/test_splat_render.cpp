@@ -114,6 +114,70 @@ private slots:
         QVERIFY(close(back.opacity, cloud.opacity));
     }
 
+    void aRegionIsWrittenAfterTheFixedPropertiesAndReadBack() {
+        QTemporaryDir dir;
+        const std::string path = dir.filePath("r.ply").toStdString();
+        Cloud cloud;
+        add(cloud, {0, 0, 1}, {0.1, 0.1, 0.1}, {1, 0, 0, 0}, 0.5, {0.1, 0.2, 0.3});
+        add(cloud, {1, 0, 1}, {0.1, 0.1, 0.1}, {1, 0, 0, 0}, 0.5, {0.1, 0.2, 0.3});
+        std::string error;
+        QVERIFY2(write(path, cloud, &error), error.c_str()); // no region: the file is as it was
+        QVERIFY(bytesOf(path).find("region") == std::string::npos);
+        QVERIFY(read(path, &error).region.empty());
+        cloud.region = {0.25f, 1.0f};
+        QVERIFY2(write(path, cloud, &error), error.c_str());
+        QVERIFY(bytesOf(path).find("property float region\nend_header\n") != std::string::npos);
+        const Cloud back = read(path, &error);
+        QVERIFY2(error.empty(), error.c_str());
+        QCOMPARE(back.region, cloud.region);
+        QCOMPARE(back.xyz, cloud.xyz); // the rest is as before
+        cloud.region = {0.5f}; // one for two splats is not a whole cloud
+        QVERIFY(!write(path, cloud, &error));
+    }
+
+    // A `region` that is not a weight is some other file's label: skipped like any scalar, the splat is read as before.
+    void aRegionThatIsNotWeightsIsSkipped_data() {
+        QTest::addColumn<QString>("lines"); // the property lines after the needed ones
+        QTest::addColumn<QByteArray>("bytes"); // their values
+        const auto row = [](const char *name, const char *lines, const std::string &bytes) {
+            QTest::newRow(name) << QString(lines) << QByteArray::fromStdString(bytes);
+        };
+        row("uchar", "property uchar region\n", std::string(1, '\x07'));
+        row("twice", "property float region\nproperty float region\n", floats({0.5f, 0.25f}));
+        row("above one", "property float region\n", floats({2.0f}));
+        row("below zero", "property float region\n", floats({-0.5f}));
+        row("not a number", "property float region\n", floats({std::nanf("")}));
+    }
+
+    void aRegionThatIsNotWeightsIsSkipped() {
+        QFETCH(QString, lines);
+        QFETCH(QByteArray, bytes);
+        QTemporaryDir dir;
+        const std::string path = dir.filePath("a.ply").toStdString();
+        std::string head = header(kNeeded);
+        head.insert(head.find("end_header"), lines.toStdString());
+        put(path, head + floats({1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0}) + bytes.toStdString());
+        std::string error;
+        const Cloud cloud = read(path, &error);
+        QVERIFY2(error.empty(), error.c_str());
+        QCOMPARE(cloud.count(), std::size_t(1));
+        QCOMPARE(cloud.xyz, (std::vector<float>{1, 2, 3}));
+        QVERIFY(cloud.region.empty());
+    }
+
+    void aRegionOfWeightsInAnyPlaceIsRead() {
+        QTemporaryDir dir;
+        const std::string path = dir.filePath("a.ply").toStdString();
+        std::string head = header(kNeeded, 2);
+        head.insert(head.find("end_header"), "property float region\n");
+        const std::string one = floats({1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0});
+        put(path, head + one + floats({0.5f}) + one + floats({1.0f + 1e-7f})); // a rounding past 1 is still a weight
+        std::string error;
+        const Cloud cloud = read(path, &error);
+        QVERIFY2(error.empty(), error.c_str());
+        QCOMPARE(cloud.region, (std::vector<float>{0.5f, 1.0f}));
+    }
+
     void anotherOrderAndMorePropertiesAreRead() {
         QTemporaryDir dir;
         const std::string path = dir.filePath("a.ply").toStdString();
@@ -288,6 +352,72 @@ private slots:
                 difference += std::abs(mean - a.alpha[std::size_t(y) * 96 + std::size_t(x)]);
             }
         QVERIFY2(difference / (96 * 96) < 0.03, qPrintable(QString::number(difference / (96 * 96))));
+    }
+
+    void whatEachSplatGaveToTheFrameAddsUpToTheFramesAlphaForAnyNumberOfThreads() {
+        std::mt19937 random(2);
+        std::uniform_real_distribution<double> u(-1, 1);
+        Cloud cloud;
+        for (int i = 0; i < 1500; ++i)
+            add(cloud, {u(random), u(random), 4 + u(random)}, {0.03 + 0.02 * u(random), 0.04, 0.005},
+                {u(random), u(random), u(random), u(random)}, 0.5 + 0.5 * u(random), {u(random), u(random), u(random)});
+        Camera camera;
+        camera.azimuth = 25;
+        std::vector<float> mask(96 * 96); // the left half
+        for (std::size_t i = 0; i < mask.size(); ++i)
+            mask[i] = i % 96 < 48 ? 1.0f : 0.0f;
+        Options one, many;
+        one.threads = 1;
+        many.threads = 7;
+        const Frame plain = render(cloud, kSource, camera, 96, 96, many);
+        one.mask = many.mask = &mask;
+        const Frame a = render(cloud, kSource, camera, 96, 96, one), b = render(cloud, kSource, camera, 96, 96, many);
+        QCOMPARE(a.rgb, plain.rgb); // asking changes no pixel
+        QCOMPARE(a.alpha, plain.alpha);
+        QVERIFY(plain.contribution.seen.empty());
+        QCOMPARE(a.contribution.seen, b.contribution.seen); // and no number depends on the threads
+        QCOMPARE(a.contribution.inside, b.contribution.inside);
+        QCOMPARE(a.contribution.full, b.contribution.full);
+        QCOMPARE(a.contribution.seen.size(), cloud.count());
+        double alpha = 0, left = 0, seen = 0, inside = 0;
+        for (std::size_t i = 0; i < mask.size(); ++i) {
+            alpha += double(plain.alpha[i]);
+            left += double(plain.alpha[i]) * mask[i];
+        }
+        for (std::size_t i = 0; i < cloud.count(); ++i) {
+            seen += double(a.contribution.seen[i]);
+            inside += double(a.contribution.inside[i]);
+            QVERIFY(a.contribution.inside[i] <= a.contribution.seen[i] * 1.0001f);
+            QVERIFY(a.contribution.seen[i] <= a.contribution.full[i] * 1.5f + 1e-3f); // a sum over pixels of a splat a pixel wide is its integral to within the sampling
+        }
+        QVERIFY2(std::abs(seen - alpha) < 1e-3 * alpha, qPrintable(QString("%1 %2").arg(seen).arg(alpha)));
+        QVERIFY2(std::abs(inside - left) < 1e-3 * left, qPrintable(QString("%1 %2").arg(inside).arg(left)));
+        std::vector<float> wrong(10);
+        many.mask = &wrong;
+        QVERIFY(!render(cloud, kSource, camera, 96, 96, many).error.empty());
+    }
+
+    void whatASplatWouldShowWithNothingInFrontIsTheIntegralOfItsAlpha() {
+        Cloud cloud;
+        add(cloud, {0.0, 0.0, 4}, {0.15, 0.1, 0.1}, {1, 0.2, 0.1, 0.3}, 0.6, {1, 1, 1}); // well inside the frame, not opaque
+        add(cloud, {0.3, 0.2, 5}, {0.1, 0.1, 0.1}, {1, 0, 0, 0}, 0.8, {1, 1, 1}); // behind it, overlapping
+        Camera camera;
+        Options options;
+        const std::vector<float> mask(96 * 96, 1.0f);
+        options.mask = &mask;
+        const Frame frame = render(cloud, kSource, camera, 96, 96, options);
+        QVERIFY(frame.error.empty());
+        const view3d::Pose pose = view3d::pose(camera, kSource);
+        const view3d::Intrinsics view = frameIntrinsics(camera, kSource, 96, 96);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const std::optional<Projected> p = project(cloud, i, pose, view, 0.01, 1000);
+            QVERIFY(p);
+            const double full = p->opacity * 2 * kPi * std::sqrt(p->xx * p->yy - p->xy * p->xy);
+            QVERIFY2(std::abs(frame.contribution.full[i] - full) < 1e-4 * full, qPrintable(QString("%1: %2 %3").arg(i).arg(frame.contribution.full[i]).arg(full)));
+        }
+        // What the second shows is less than it would with nothing in front, and the first shows nearly all of it (the clamp at 0.99 and the sum's end).
+        QVERIFY(frame.contribution.seen[1] < frame.contribution.full[1]);
+        QVERIFY(frame.contribution.seen[0] > 0.97 * frame.contribution.full[0]);
     }
 
     void nothingBehindTheCameraIsDrawn() {

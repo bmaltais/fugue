@@ -18,7 +18,8 @@ namespace {
 constexpr int kRead = 14;
 const char *const kNames[kRead] = {"x",       "y",       "z",       "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
                                    "scale_0", "scale_1", "scale_2", "rot_0",  "rot_1",  "rot_2",  "rot_3"};
-constexpr int kWritten = 17; // with nx, ny, nz after z
+constexpr float kRegionSlack = 1e-6f; // how far a region value may lie outside 0..1 (a float's rounding) and still be a weight
+constexpr int kWritten = 17; // with nx, ny, nz after z, and one more for the region when there is one
 
 bool fail(std::string *error, const std::string &message) {
     if (error)
@@ -99,6 +100,8 @@ Cloud readFile(const std::string &path, std::string *error, std::uint64_t most) 
     bool vertex = false;
     std::array<std::ptrdiff_t, kRead> at;
     at.fill(-1);
+    std::ptrdiff_t regionAt = -1;
+    int regions = 0; // properties named region: one float is the selection, anything else is a scalar like any other
     for (std::size_t i = 2; i + 1 < lines.size(); ++i) {
         const std::string &line = lines[i];
         if (startsWith(line, "comment") || startsWith(line, "obj_info"))
@@ -134,6 +137,11 @@ Cloud readFile(const std::string &path, std::string *error, std::uint64_t most) 
                         return fail(error, bad + ": " + second + " is there twice."), cloud;
                     at[std::size_t(p)] = std::ptrdiff_t(stride);
                 }
+            if (second == "region") {
+                ++regions;
+                if (first == "float" || first == "float32")
+                    regionAt = std::ptrdiff_t(stride);
+            }
             stride += std::size_t(bytes);
             if (stride > kMaxVertexBytes)
                 return fail(error, bad + ": its vertices have too many properties."), cloud;
@@ -146,6 +154,8 @@ Cloud readFile(const std::string &path, std::string *error, std::uint64_t most) 
     for (int p = 0; p < kRead; ++p)
         if (at[std::size_t(p)] < 0)
             return fail(error, bad + ": no " + std::string(kNames[p]) + "."), cloud;
+    if (regions != 1)
+        regionAt = -1; // twice is not a selection
     in.seekg(0, std::ios::end);
     if (std::uint64_t(in.tellg()) != offset + count * stride)
         return fail(error, "The splat " + path + " is cut short or has extra bytes."), cloud;
@@ -155,6 +165,9 @@ Cloud readFile(const std::string &path, std::string *error, std::uint64_t most) 
     cloud.rotation.resize(count * 4);
     cloud.opacity.resize(count);
     cloud.colour.resize(count * 3);
+    if (regionAt >= 0)
+        cloud.region.resize(count);
+    bool shares = regionAt >= 0; // every `region` value is 0..1: else the column is some other label, not a weight
     constexpr std::size_t kBlock = 4096; // vertices read at a time
     std::vector<unsigned char> bytes(kBlock * stride);
     for (std::size_t i = 0; i < count; ++i) {
@@ -172,7 +185,14 @@ Cloud readFile(const std::string &path, std::string *error, std::uint64_t most) 
         const double length = std::sqrt(double(v[10]) * v[10] + double(v[11]) * v[11] + double(v[12]) * v[12] + double(v[13]) * v[13]);
         for (std::size_t c = 0; c < 4; ++c)
             cloud.rotation[i * 4 + c] = length > 0 && std::isfinite(length) ? float(v[10 + c] / length) : 0.0f;
+        if (shares) {
+            const float share = floatAt(bytes.data() + (i % kBlock) * stride + regionAt);
+            shares = share >= -kRegionSlack && share <= 1.0f + kRegionSlack; // not a number fails both
+            cloud.region[i] = std::clamp(share, 0.0f, 1.0f);
+        }
     }
+    if (!shares)
+        cloud.region.clear();
     return cloud;
 }
 
@@ -193,8 +213,9 @@ bool write(const std::string &path, const Cloud &cloud, std::string *error, cons
     const std::size_t count = cloud.count();
     if (!cloud.whole() || count > kMaxSplats)
         return fail(error, "The splat to write is not whole.");
-    // The reader takes 256 header lines and 64 KB: the rest of the header is 21 lines and under 600 bytes.
-    if (comments.size() > 256 - 21)
+    // The reader takes 256 header lines and 64 KB: the rest of the header is 21 lines (22 with a region) and under 600 bytes.
+    const bool regional = !cloud.region.empty();
+    if (comments.size() > std::size_t(256 - 21 - (regional ? 1 : 0)))
         return fail(error, "The splat to write has too many comments.");
     std::string head = "ply\nformat binary_little_endian 1.0\n";
     for (const std::string &comment : comments) {
@@ -210,10 +231,13 @@ bool write(const std::string &path, const Cloud &cloud, std::string *error, cons
         if (p == 2)
             head += "property float nx\nproperty float ny\nproperty float nz\n";
     }
+    if (regional)
+        head += "property float region\n";
     head += "end_header\n";
-    std::vector<unsigned char> bytes(count * kWritten * 4);
+    const std::size_t written = std::size_t(kWritten) + (regional ? 1 : 0);
+    std::vector<unsigned char> bytes(count * written * 4);
     for (std::size_t i = 0; i < count; ++i) {
-        float v[kWritten] = {}; // x y z, nx ny nz, f_dc, opacity, scale, rot
+        float v[kWritten + 1] = {}; // x y z, nx ny nz, f_dc, opacity, scale, rot, region
         for (std::size_t c = 0; c < 3; ++c) {
             v[c] = cloud.xyz[i * 3 + c];
             v[6 + c] = float((cloud.colour[i * 3 + c] - 0.5) / kShC0);
@@ -223,8 +247,10 @@ bool write(const std::string &path, const Cloud &cloud, std::string *error, cons
         v[9] = float(std::log(o / (1 - o)));
         for (std::size_t c = 0; c < 4; ++c)
             v[13 + c] = cloud.rotation[i * 4 + c];
-        for (int p = 0; p < kWritten; ++p)
-            putFloat(bytes.data() + (i * kWritten + std::size_t(p)) * 4, v[p]);
+        if (regional)
+            v[kWritten] = cloud.region[i];
+        for (std::size_t p = 0; p < written; ++p)
+            putFloat(bytes.data() + (i * written + p) * 4, v[p]);
     }
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(head.data(), std::streamsize(head.size()));

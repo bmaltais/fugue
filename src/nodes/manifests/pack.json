@@ -125,6 +125,7 @@
     "object-3d",
     "render-splat",
     "straighten-splat",
+    "select-splat-region",
     "load-character",
     "add-view",
     "remove-background",

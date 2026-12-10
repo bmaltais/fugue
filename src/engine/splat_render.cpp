@@ -13,6 +13,7 @@ namespace fugue::splats {
 
 namespace {
 
+constexpr double kPi = 3.14159265358979323846;
 constexpr int kBandRows = 16; // the rows one thread composites at a time
 // A splat reaching more bands than this is kept in one list all bands read, so the bands' lists stay a few entries a
 // splat however big the splats are.
@@ -129,6 +130,19 @@ namespace {
 
 const char *const kCancelled = "The splat render was cancelled.";
 
+// What one band of rows gives to the contribution of a splat that reaches it.
+struct Tally {
+    std::uint32_t index; // in the cloud
+    float seen, inside;
+};
+
+// A drawn splat's place in the cloud and its whole alpha on screen (the integral of its alpha over the plane, not cut at the
+// frame): kept beside `drawn`, and only for a render that asks for the contribution, so a plain render's Drawn is as small as it was.
+struct Whole {
+    std::uint32_t index;
+    float full;
+};
+
 // render()'s work; `width` and `height` are within the limit. It may throw (memory).
 Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camera &camera, int width, int height,
            const Options &options) {
@@ -141,6 +155,11 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
     for (std::size_t p = 0; p < pixels; ++p)
         for (std::size_t c = 0; c < 3; ++c)
             frame.rgb[p * 3 + c] = unit(options.background[c]);
+    const bool tracked = options.mask != nullptr;
+    if (tracked && options.mask->size() != pixels) {
+        frame.error = "The mask is not the size of the picture.";
+        return frame;
+    }
     if (pixels == 0 || !source.valid() || !cloud.whole() || cloud.count() == 0)
         return frame;
     const int threads = std::clamp(options.threads > 0 ? options.threads : int(std::thread::hardware_concurrency()), 1, 256);
@@ -152,11 +171,14 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
     // Project, in chunks that keep the cloud's order.
     constexpr std::size_t kChunk = 8192;
     std::vector<std::vector<Drawn>> chunks((cloud.count() + kChunk - 1) / kChunk);
+    std::vector<std::vector<Whole>> wholes(tracked ? chunks.size() : 0);
     parallel(threads, chunks.size(), [&](std::size_t chunk) {
         if (cancelled())
             return;
         const std::size_t end = std::min(cloud.count(), (chunk + 1) * kChunk);
         chunks[chunk].reserve(end - chunk * kChunk);
+        if (tracked)
+            wholes[chunk].reserve(end - chunk * kChunk);
         for (std::size_t i = chunk * kChunk; i < end; ++i) {
             const std::optional<Projected> s = project(cloud, i, pose, view, nearest, furthest);
             if (!s)
@@ -190,6 +212,8 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
                   && std::isfinite(d.v) && std::isfinite(d.limit)))
                 continue;
             chunks[chunk].push_back(d);
+            if (tracked)
+                wholes[chunk].push_back({std::uint32_t(i), float(s->opacity * 2 * kPi * std::sqrt(det))});
         }
     });
     if (cancelled()) {
@@ -197,6 +221,7 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
         return frame;
     }
     std::vector<Drawn> drawn;
+    std::vector<Whole> whole; // beside `drawn`, when asked for
     std::size_t total = 0;
     for (const auto &chunk : chunks)
         total += chunk.size();
@@ -204,6 +229,13 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
     for (auto &chunk : chunks) {
         drawn.insert(drawn.end(), chunk.begin(), chunk.end());
         std::vector<Drawn>().swap(chunk);
+    }
+    if (tracked) {
+        whole.reserve(total);
+        for (auto &chunk : wholes) {
+            whole.insert(whole.end(), chunk.begin(), chunk.end());
+            std::vector<Whole>().swap(chunk);
+        }
     }
 
     // Front to back; then each band of rows gets the splats that reach it, as places in that order.
@@ -224,6 +256,7 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
     }
 
     std::atomic<bool> tooMuch{false};
+    std::vector<std::vector<Tally>> tallies(tracked ? bands.size() : 0); // per band, so that what is added up is the same for any thread count
     parallel(threads, bands.size(), [&](std::size_t band) {
         const int first = int(band) * kBandRows, last = std::min(first + kBandRows, height) - 1;
         std::vector<float> left(std::size_t(width) * kBandRows, 1.0f); // what still shows through each pixel
@@ -239,6 +272,7 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
                 return;
             const std::uint32_t k = t >= tall.size() || (o < own.size() && own[o] < tall[t]) ? own[o++] : tall[t++];
             const Drawn &s = drawn[order[k].second];
+            double seen = 0, inside = 0;
             for (int y = std::max(s.top, first); y <= std::min(s.bottom, last); ++y) {
                 ++work;
                 // The row's part of the ellipse: a dx^2 + 2 b dy dx + c dy^2 - limit <= 0.
@@ -266,6 +300,11 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
                     if (!(alpha >= float(kMinAlpha)))
                         continue;
                     const float weight = alpha * left[p];
+                    if (tracked) {
+                        const float in = (*options.mask)[std::size_t(y) * std::size_t(width) + std::size_t(x)];
+                        seen += weight;
+                        inside += double(weight) * in;
+                    }
                     sum[p * 3] += s.red * weight;
                     sum[p * 3 + 1] += s.green * weight;
                     sum[p * 3 + 2] += s.blue * weight;
@@ -274,6 +313,8 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
                         --open;
                 }
             }
+            if (tracked && seen > 0)
+                tallies[band].push_back({whole[order[k].second].index, float(seen), float(inside)});
             if (work > most) {
                 tooMuch.store(true);
                 return;
@@ -292,6 +333,20 @@ Frame draw(const Cloud &cloud, const view3d::Source &source, const view3d::Camer
         frame.error = kCancelled;
     else if (tooMuch.load())
         frame.error = "The splat is too heavy to render: too many large, faint Gaussians cover the picture.";
+    else if (tracked) {
+        // The bands in their order, so that the sums are the same whatever thread drew which band.
+        std::vector<double> seen(cloud.count(), 0.0), inside(cloud.count(), 0.0);
+        for (const std::vector<Tally> &band : tallies)
+            for (const Tally &t : band) {
+                seen[t.index] += t.seen;
+                inside[t.index] += t.inside;
+            }
+        frame.contribution.seen.assign(seen.begin(), seen.end());
+        frame.contribution.inside.assign(inside.begin(), inside.end());
+        frame.contribution.full.assign(cloud.count(), 0.0f);
+        for (const Whole &w : whole)
+            frame.contribution.full[w.index] = w.full;
+    }
     return frame;
 }
 
@@ -318,6 +373,7 @@ Frame render(const Cloud &cloud, const view3d::Source &source, const view3d::Cam
     if (!frame.error.empty()) {
         std::vector<float>().swap(frame.rgb);
         std::vector<float>().swap(frame.alpha);
+        frame.contribution = {};
     }
     return frame;
 }
