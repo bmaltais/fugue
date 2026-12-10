@@ -36,6 +36,8 @@ QVariantMap PanoramaGeometry::axes(double yaw, double pitch, double roll) const 
 
 double PanoramaGeometry::fieldOfView(double focal) const { return panorama::fieldOfView(focal); }
 
+int PanoramaGeometry::matchedSide(double focal, int width) const { return panorama::matchedSide(focal, width); }
+
 QSizeF PanoramaGeometry::ratio(const QString &aspect) const {
     const auto parsed = panorama::parseAspect(aspect);
     return parsed ? QSizeF((*parsed)[0], (*parsed)[1]) : QSizeF(0, 0);

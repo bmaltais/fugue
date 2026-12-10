@@ -14,6 +14,8 @@ namespace {
 
 const QString kViews = QStringLiteral("views");
 const QString kSelected = QStringLiteral("selected");
+const QString kSizeMode = QStringLiteral("size_mode");
+const QString kSize = QStringLiteral("size");
 
 double roundedTo(double value, double step) { return std::round(value / step) * step; }
 
@@ -45,20 +47,25 @@ QVariantMap CanvasModel::panoramaViews(const QString &node) const {
         return {};
     const auto &inputs = m_document.graph.nodes.value(node).inputs;
     const bool linked = inputs.value(kViews).kind() == InputValue::Kind::Link || inputs.value(kSelected).kind() == InputValue::Kind::Link;
-    QVariant text = widgets()->value(node, kViews);
-    if (!text.isValid())
-        text = widgets()->spec(node, kViews).value("default");
+    // An input as the node holds it, else its default.
+    const auto held = [&](const QString &input) {
+        const QVariant value = widgets()->value(node, input);
+        return value.isValid() ? value : widgets()->spec(node, input).value("default");
+    };
+    const QVariant text = held(kViews);
     QString problem;
     const QList<panorama::View> views = panorama::viewsFromText(text.toString(), &problem);
     if (views.isEmpty())
         return {{"views", QVariantList()}, {"selected", 0}, {"editable", false}, {"problem", problem}};
-    QVariant chosen = widgets()->value(node, kSelected);
-    if (!chosen.isValid())
-        chosen = widgets()->spec(node, kSelected).value("default");
+    const QVariant chosen = held(kSelected);
     QVariantList list;
     for (const panorama::View &view : views)
         list.append(panoramaViewMap(view));
+    // How big the views come out (the face says it): at the panorama's own detail, or `size` on the long side (0: linked, not known).
+    const bool sizeLinked = inputs.value(kSize).kind() == InputValue::Kind::Link || inputs.value(kSizeMode).kind() == InputValue::Kind::Link;
     return {{"views", list},
+            {"sizeMatch", held(kSizeMode).toString() == QLatin1String(panorama::kSizeMatch)},
+            {"size", sizeLinked ? 0 : held(kSize).toInt()},
             {"selected", std::clamp(chosen.toInt(), 0, int(views.size()) - 1)},
             {"editable", !linked},
             {"problem", linked ? tr("The views are linked: their value is not known before a run.") : QString()}};

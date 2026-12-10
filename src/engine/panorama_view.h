@@ -34,6 +34,11 @@ constexpr double kMaxFocal = 200;
 constexpr double kDefaultFocal = 24;
 constexpr int kMinSide = 64;
 constexpr int kMaxSide = 4096;
+// The node's `size_mode` choices: every view at `size` on its long side, or each at the panorama's own detail (matchedSide).
+constexpr const char *kSizeFixed = "Fixed";
+constexpr const char *kSizeMatch = "Match the panorama";
+// Match mode's sides are a multiple of this (what image models and upscalers work in steps of).
+constexpr int kSideMultiple = 8;
 // The most views one node holds (its `selected` input's max is one less: tests/nodes/test_panorama_view.cpp checks the manifest).
 constexpr int kMaxViews = 32;
 // The height over the width of the node's face on the canvas: the map (the panorama, 2:1: half the width) over the lens band and the
@@ -60,6 +65,11 @@ using Mat3 = std::array<std::array<double, 3>, 3>; // [row][column]
 
 // The field of view in degrees along the frame's long side.
 double fieldOfView(double focal);
+
+// The long side, in pixels, at which the middle of a view of focal length `focal` has the panorama's own pixels a radian: the long side spans
+// 2 tan(F / 2) = 36 / focal in tangents, and at its middle the panorama holds width / 2 pi pixels a radian. Rounded to a multiple
+// of kSideMultiple and held within kMinSide to kMaxSide. A view cut at this size invents no pixel; later nodes upscale it.
+int matchedSide(double focal, int panoramaWidth);
 
 // `aspect` ("3:2") as across and down, none when it is not two positive whole numbers.
 std::optional<std::array<int, 2>> parseAspect(const QString &aspect);

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 #include "engine/vips.h"
@@ -41,13 +42,29 @@ Result<QList<View>> viewsOf(const NodeContext &context) {
     return views;
 }
 
-// The long side every view is made at, or the error that says it is out of range.
-Result<int> sizeOf(const NodeContext &context) {
+// How big the views are made: every one at `size` on its long side (Fixed), or each at the panorama's own detail (Match the panorama:
+// `size` is not used, so it is not checked), then the short side follows its aspect ratio.
+struct Sizing {
+    bool match = false;
+    int size = 0;
+    // A view's long side, `panoramaWidth` being the picture's.
+    int side(double focal, int panoramaWidth) const { return match ? panorama::matchedSide(focal, panoramaWidth) : size; }
+};
+
+// The sizing the node holds, or the error that says what is wrong with it.
+Result<Sizing> sizingOf(const NodeContext &context) {
+    const QString mode = context.input(QStringLiteral("size_mode")).text(); // not there in a document made before it: Fixed
+    if (mode == QLatin1String(panorama::kSizeMatch))
+        return Sizing{true, 0};
+    if (!mode.isEmpty() && mode != QLatin1String(panorama::kSizeFixed))
+        return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("size_mode"),
+                              QStringLiteral("\"%1\" is not a way to size the views.").arg(mode),
+                              QStringLiteral("Choose %1 or %2.").arg(QLatin1String(panorama::kSizeFixed), QLatin1String(panorama::kSizeMatch)));
     const int size = toInt(context.input(QStringLiteral("size")));
     if (size < panorama::kMinSide || size > panorama::kMaxSide)
         return makeInputError(QStringLiteral("value_out_of_range"), QStringLiteral("size"),
                               QStringLiteral("A size of %1 is outside %2 to %3.").arg(size).arg(panorama::kMinSide).arg(panorama::kMaxSide));
-    return size;
+    return Sizing{false, size};
 }
 
 // A linked input whose value is not there yet (the node upstream has not run): not a wrong one, so a check says nothing of it.
@@ -83,9 +100,9 @@ public:
         const Result<QList<View>> views = viewsOf(context);
         if (!views)
             return views.errors();
-        const Result<int> size = sizeOf(context);
-        if (!size)
-            return size.errors();
+        const Result<Sizing> sizing = sizingOf(context);
+        if (!sizing)
+            return sizing.errors();
         const Result<PanoramaSource> picture = PanoramaSource::of(context.input(QStringLiteral("picture")), QStringLiteral("picture"));
         if (!picture)
             return picture.errors();
@@ -100,7 +117,7 @@ public:
             if (context.progress)
                 context.progress(double(i) / views->size(), QStringLiteral("view"), QStringLiteral("View %1 of %2").arg(i + 1).arg(views->size()));
             const View &view = views->at(i);
-            const auto frame = panorama::frameSize(view.aspect, size.value());
+            const auto frame = panorama::frameSize(view.aspect, sizing->side(view.camera.focal, picture->width()));
             Pixels made = panoramaView(picture.value(), view.camera, (*frame)[0], (*frame)[1], cancelled);
             if (cancelled())
                 return makeError(QStringLiteral("cancelled"), QStringLiteral("Cancelled."));
@@ -117,7 +134,7 @@ public:
     Errors check(const NodeContext &context) const override {
         Errors found;
         QList<View> views;
-        int size = 0;
+        std::optional<Sizing> sizing;
         if (!notKnownYet(context, "views")) {
             const Result<QList<View>> parsed = viewsOf(context);
             if (!parsed)
@@ -125,12 +142,12 @@ public:
             else
                 views = parsed.value();
         }
-        if (!notKnownYet(context, "size")) {
-            const Result<int> side = sizeOf(context);
-            if (!side)
-                found.append(side.errors());
+        if (!notKnownYet(context, "size") && !notKnownYet(context, "size_mode")) {
+            const Result<Sizing> parsed = sizingOf(context);
+            if (!parsed)
+                found.append(parsed.errors());
             else
-                size = side.value();
+                sizing = parsed.value();
         }
         if (!found.isEmpty())
             return found;
@@ -139,13 +156,14 @@ public:
             return found;
         if (!equirectangular(pictureSize))
             return {notEquirectangular(pictureSize)};
-        if (views.isEmpty() || size == 0)
+        // Views at the panorama's own detail are never soft.
+        if (views.isEmpty() || !sizing || sizing->match)
             return found;
         // One warning for all the views that are soft, with the most they ask for (at the middle of the view, as the picture is read).
         QStringList soft;
         double most = 0;
         for (qsizetype i = 0; i < views.size(); ++i) {
-            const double asks = viewPixelsPerDegree(size, views.at(i).camera.focal);
+            const double asks = viewPixelsPerDegree(sizing->size, views.at(i).camera.focal);
             if (asks > panoramaPixelsPerDegree(pictureSize.width()) * 1.05) {
                 soft.append(QString::number(i + 1));
                 most = std::max(most, asks);
@@ -163,13 +181,17 @@ public:
         return found;
     }
 
-    // The first view's size stands for the list's.
+    // The first view's size stands for the list's. In match mode it needs the panorama's width, so nothing is said before that is known.
     PictureSizes outputSizes(const NodeContext &context) const override {
         const Result<QList<View>> views = viewsOf(context);
-        const Result<int> size = sizeOf(context);
-        if (!views || !size)
+        const Result<Sizing> sizing = sizingOf(context);
+        if (!views || !sizing)
             return {};
-        const auto frame = panorama::frameSize(views->first().aspect, size.value());
+        const QSize pictureSize = context.inputSizes.value(QStringLiteral("picture"));
+        if (sizing->match && !pictureSize.isValid())
+            return {};
+        const View &first = views->first();
+        const auto frame = panorama::frameSize(first.aspect, sizing->side(first.camera.focal, pictureSize.width()));
         return {{QStringLiteral("views"), QSize((*frame)[0], (*frame)[1])}};
     }
 

@@ -176,6 +176,52 @@ private slots:
         QCOMPARE(viewsOf(app.model).size(), fugue::panorama::kMaxViews);
     }
 
+    // At the limit a click on an empty spot says so, once, for a moment, and writes nothing; below it there is no hint.
+    void aClickOnAnEmptySpotAtTheLimitSaysAtMostThirtyTwoViews() {
+        QTemporaryDir files;
+        RunApp r(graphOf(panoramaFile(files.filePath("a.png"))));
+        QVERIFY(r.app.open());
+        r.app.window->resize(1000, 700);
+        for (int i = 1; i < fugue::panorama::kMaxViews - 1; ++i)
+            QVERIFY(r.app.model.addPanoramaView("look", i, 0));
+        r.app.model.select({"look"});
+        QQuickItem *map = nullptr;
+        QTRY_VERIFY((map = r.byName("panoramaMap")) && map->width() > 100);
+        QQuickItem *hint = r.byName("panoramaHint");
+        QVERIFY(hint);
+        QVERIFY(!hint->isVisible());
+        const auto click = [&](double u, double v) { QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.scene(map, u * map->width(), v * map->height())); };
+        click(0.1, 0.9); // the 32nd view
+        QTRY_COMPARE(viewsOf(r.app.model).size(), fugue::panorama::kMaxViews);
+        QVERIFY(!hint->isVisible());
+        const int steps = r.steps();
+        click(0.3, 0.1); // the other pole: no frame there
+        QTRY_VERIFY(hint->isVisible());
+        QCOMPARE(hint->property("text").toString(), QString("At most 32 views"));
+        QCOMPARE(viewsOf(r.app.model).size(), fugue::panorama::kMaxViews);
+        QCOMPARE(r.steps(), steps);
+        QTRY_VERIFY_WITH_TIMEOUT(!hint->isVisible(), 5000); // it goes by itself
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // The face says how many pixels the selected view comes out at: `size` in Fixed mode, the panorama's own detail in Match mode.
+    void theFaceShowsTheSizeOfTheSelectedView() {
+        QTemporaryDir files;
+        const auto sizeOf = [&](const QString &inputs, const QString &expected) {
+            RunApp r(graphOf(panoramaFile(files.filePath("a.png")), inputs));
+            QVERIFY(r.app.open());
+            r.app.window->resize(1000, 700);
+            r.app.model.select({"look"});
+            QQuickItem *text = nullptr;
+            QTRY_VERIFY((text = r.byName("panoramaSize")) != nullptr);
+            QTRY_COMPARE(text->property("text").toString(), expected);
+            QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+        };
+        sizeOf({}, "1024 px");
+        sizeOf(R"("size": 640)", "640 px");
+        sizeOf(R"("size_mode": "Match the panorama")", "120 px"); // 24 mm on 512 px: 1.5 * 512 / 2 pi = 122, to a multiple of 8
+    }
+
     void linkedOrBrokenViewsCannotBeEdited() {
         QTemporaryDir files;
         {

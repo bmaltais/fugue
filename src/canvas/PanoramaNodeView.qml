@@ -17,6 +17,8 @@ PanoramaView {
     editable: values.editable !== false
     problem: values.problem ?? ""
     pixels: canvasModel.previewSize(nodeId)
+    sizeMatch: values.sizeMatch ?? false
+    size: values.size ?? 0
     fallback: thumbnail
     // The file is looked up again when the card's picture is another (a new run, another picture): `shown` is that dependency.
     function fileFor(shown: url): url {

@@ -4002,5 +4002,6 @@
   "The 360 view needs a GPU.": "The 360 view needs a GPU.",
   "The views are linked: their value is not known before a run.": "The views are linked: their value is not known before a run.",
   "mm": "mm",
-  "roll %1°": "roll %1°"
+  "roll %1°": "roll %1°",
+  "At most %1 views": "At most %1 views"
 }
